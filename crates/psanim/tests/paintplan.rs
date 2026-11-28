@@ -314,6 +314,31 @@ fn a_plan_inside_a_transparency_group_is_refused() {
         assert_eq!(e.kind, "groupnesting", "{e}");
         assert!(e.message.contains("paint plan"), "{e}");
     }
+    // On the first frame, though the plan has nothing to lay until 2 s
+    // (and none in progress for the overlay to show).
+    let late = "<< /Size [64 36] /Duration 4 /FPS 10 /Persist true >> animation /pkink use
+         /plan [ << /At 2 /For 0.5 /Path { 0 0 moveto 9 9 lineto } /Paint { pop } >> ] paintplan def";
+    for (scene, overlay) in [
+        ("<< >> begingroup plan paintkept endgroup", ""),
+        ("<< >> begingroup plan paintall endgroup", ""),
+        ("", "<< >> begingroup plan paintlive endgroup"),
+    ] {
+        let mut m = Movie::load(
+            &format!("{late} /scene {{ {scene} }} def /overlay {{ {overlay} }} def"),
+            &Options::default(),
+        )
+        .unwrap();
+        let e = frame_err(&mut m, 0);
+        assert_eq!(e.kind, "groupnesting", "{e}");
+        assert!(e.message.contains("paint plan"), "{e}");
+    }
+    // The tip only reads the path: it may be asked for inside a group.
+    let mut m = Movie::load(
+        &format!("{late} /scene {{ }} def /overlay {{ << >> begingroup plan painttip {{ pop pop pop pop }} if endgroup }} def"),
+        &Options::default(),
+    )
+    .unwrap();
+    m.render_frame(22).unwrap_or_else(|e| panic!("{e}"));
     // A group inside a stroke's own procedure is fine.
     let mut m = Movie::load(
         "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use
