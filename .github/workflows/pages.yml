@@ -8,6 +8,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      force:
+        description: Render every film again, whatever the cache holds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,7 +57,11 @@ jobs:
             gallery-${{ steps.engine.outputs.id }}-
             gallery-
       - name: Render the gallery
-        run: NOGIF=1 GALLERY_ENGINE_ID=${{ steps.engine.outputs.id }} scripts/build_gallery.sh
+        env:
+          NOGIF: 1
+          GALLERY_ENGINE_ID: ${{ steps.engine.outputs.id }}
+          FORCE: ${{ inputs.force && '1' || '' }}
+        run: scripts/build_gallery.sh
       - name: Drop films that are no longer in the gallery
         run: |
           for d in site/gallery/*/; do
