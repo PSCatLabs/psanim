@@ -572,6 +572,76 @@ Sub-scores (fidelity, layout, legibility, pacing, motion, overall):
   review), the poem template's third version at 8 and 8 (round 3, two
   reviews).
 
+**The process template's second version, a second blind review**
+(2026-11-28, `out/eval7/review-summary.md`, "Process template v2"). The
+same four films as round 2, re-rendered on the `c85baae` binary, with
+new random tags in a fresh Codex thread. It agreed with the round-2
+review on first and second place and on those films' scores: version 2
+at 8, first ("passes without required revisions"); version 1 at 7,
+second. The from-scratch films swapped third and fourth, each moving by
+a point (Haiku 6 to 7, Sonnet 7 to 6). Sub-scores for version 2: 9 8 9
+8 8 8. Defects named for version 2: the rollback label shown twice, the
+rollback sentence and closing line set apart as a block at the bottom,
+and a gray rollback label and arrow that carry little weight. Both
+templates then had two concurring blind reviews placing them first at 8.
+
+**Round 4: polish from the named defects, two independent blind
+reviews** (2026-11-28, `out/eval8/review-summary.md`, issue #130). The
+minor defects named in rounds 2 and 3 were fixed in both templates:
+
+- For the poem: handoffs aligned to whole frames, so a fading note
+  leaves at most one frame of ghost; a larger heading and kind label,
+  the attribution in the text colour, and no word alone on a note's
+  last line.
+- For the process: the rollback label shown once, its sentence set
+  under its step, the curve and label in the second accent, and
+  arrowheads on the spine.
+
+Each review held the candidate, the shipped version, and the round-1
+Sonnet and Haiku films, with its own tags and order.
+
+| Film | Review 1 (overall, rank) | Review 2 (overall, rank) |
+|---|---|---|
+| Poem candidate | 8, 1st | 8, 1st |
+| Poem shipped (v3) | 8, 2nd | 8, 2nd |
+| Poem, Haiku from scratch | 7, 3rd | 7, 3rd |
+| Poem, Sonnet from scratch | 7, 4th | 7, 4th |
+| Process candidate | 8, 1st | 8, 1st |
+| Process shipped (v2) | 7, 2nd | 8, 2nd |
+| Process, Sonnet from scratch | 7, 3rd | 6, 4th |
+| Process, Haiku from scratch | 7, 4th | 7, 3rd |
+
+Sub-scores (fidelity, layout, legibility, pacing, motion, overall):
+
+| Film | Review 1 | Review 2 |
+|---|---|---|
+| Poem candidate | 10 9 9 8 8 8 | 10 8 9 8 8 8 |
+| Poem shipped | 10 8 8 8 8 8 | 10 8 8 8 8 8 |
+| Process candidate | 10 8 8 8 8 8 | 10 8 8 8 8 8 |
+| Process shipped | 10 7 8 8 8 7 | 10 8 9 8 8 8 |
+
+- **The polish ranks above the shipped version in all four
+  comparisons.** Overall scores rarely move: the polish shows in rank and
+  in sub-scores. Both reviewers, unprompted, found candidate and shipped
+  to be near-twins, listed the same differences, and preferred the
+  candidate.
+- **What it cost.** The process template's description text is smaller
+  than before (review 2: legibility 9 for shipped, 8 for the candidate).
+- **Defects still named, all minor, no revision required.**
+  - Poem:
+    - the note text gone for a moment at about 11.1 s while the card
+      remains;
+    - the closing paragraph arriving while the underlines fade (about
+      22.3 to 23.5 s), two changes at once;
+    - the short turn note held a little long.
+  - Process:
+    - low-contrast forward arrowheads and dots;
+    - the rollback sentence passing through a very dim state at about
+      27 s;
+    - a blank band before the closing line.
+- **Noise again.** The shipped process film scored 7 and 8 here, after
+  8 and 8 in round 3: the same one-point spread as before.
+
 ## What the evaluation supports
 
 - The vocabulary removes the mechanical part of the work: code size
@@ -599,17 +669,14 @@ Sub-scores (fidelity, layout, legibility, pacing, motion, overall):
   no edit was then made to them to measure the benefit.
 - Any claim about reliability: each cell of each table is one run.
 - That templates make better films in general. Two templates, each
-  revised after blind review, now rank first in their sets, one on a
-  single review and one on two; that is two briefs, one run each. A
-  template is only as good as itself: the poem template's second
-  version ranked last.
+  revised after blind review, now rank first in their sets on two
+  reviews each, and their polished versions above those; that is two
+  briefs, one run each. A template is only as good as itself: the poem
+  template's second version ranked last.
 - Any claim about smaller models with and without the libraries: only
   the with-libraries arm was run on Opus, Sonnet and Haiku.
 
 ## What to run next
-
-- A second independent review of the process template's second
-  version, which has one review so far.
 
 - Each comparison five times, to see whether the differences in fix
   rounds and time are real.
