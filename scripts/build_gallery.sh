@@ -5,11 +5,20 @@
 #   scripts/build_gallery.sh [name ...]        # all pieces, or just the named ones
 #   PREVIEW=1 scripts/build_gallery.sh         # half size, for a quick look
 #   NOGIF=1 scripts/build_gallery.sh           # no GIFs (what the published site uses)
+#   FORCE=1 scripts/build_gallery.sh           # render even what is up to date
+# A piece is skipped when its outputs are there and were made from the same sources by the
+# same engine: site/gallery/<name>/.key holds a hash of every file in gallery/<name>/, this
+# script, the options above, and the engine (the binary's hash, or GALLERY_ENGINE_ID when that is set:
+# the published site's build sets it from the engine's sources, which is stable across
+# machines where a binary's bytes need not be).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --release -q -p psanim-cli
 P=target/release/psanim
 scale=${PREVIEW:+--scale 0.5}
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+engine=${GALLERY_ENGINE_ID:-$(sha "$P" | cut -d' ' -f1)}
+rendered=0 kept=0
 names=("$@")
 if [ ${#names[@]} -eq 0 ]; then
   for d in gallery/*/; do names+=("$(basename "$d")"); done
@@ -19,6 +28,21 @@ for name in "${names[@]}"; do
   [ -f "$src" ] || { echo "no $src" >&2; exit 1; }
   out=site/gallery/$name
   mkdir -p "$out"
+  # Every file of the piece (source, data, recordings), by name and content.
+  key=$( { echo "engine $engine preview ${PREVIEW:-} nogif ${NOGIF:-}"
+           sha "$0"
+           find "gallery/$name" -type f | LC_ALL=C sort | while read -r f; do sha "$f"; done; } | sha | cut -d' ' -f1)
+  want=("$out/$name.mp4" "$out/poster.png" "$out/sheet.png" "$out/info.json" "$out/check.json" "$out/render.json" "$out/$name.ps")
+  [ -n "${NOGIF:-}" ] || want+=("$out/$name.gif")
+  fresh=1
+  [ -z "${FORCE:-}" ] && [ -f "$out/.key" ] && [ "$(cat "$out/.key")" = "$key" ] || fresh=0
+  for f in "${want[@]}"; do [ -s "$f" ] || fresh=0; done
+  if [ "$fresh" = 1 ]; then
+    echo "== $name (up to date)"
+    kept=$((kept + 1))
+    continue
+  fi
+  rm -f "$out/.key"
   echo "== $name"
   # A piece that reads host data names its recording: "% Signals: FILE.csv" (beside it).
   sig=()
@@ -41,4 +65,7 @@ for name in "${names[@]}"; do
   fi
   cp "$src" "$out/$name.ps"
   python3 -c "import json;r=json.load(open('$out/render.json'));print('   %d frames %dx%d in %.1fs on %d threads (%.1f fps), %.1f MB' % (r['frames'],r['width'],r['height'],r['total_seconds'],r['threads'],r['frames_per_second'],r['bytes']/1e6))"
+  echo "$key" > "$out/.key"
+  rendered=$((rendered + 1))
 done
+echo "gallery: $rendered rendered, $kept up to date"

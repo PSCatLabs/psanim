@@ -37,8 +37,33 @@ jobs:
         run: cargo build --release -p psanim-cli
       - name: Build the browser engine
         run: scripts/build_wasm.sh
+      # Films rendered by an earlier run. A film is rendered again only when
+      # its own files or the engine's sources changed (scripts/build_gallery.sh
+      # keeps a key beside each one); the rest are reused.
+      - name: The engine's identity
+        id: engine
+        run: echo "id=$(git rev-parse HEAD:crates HEAD:Cargo.lock | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore rendered films
+        uses: actions/cache/restore@v4
+        with:
+          path: site/gallery
+          key: gallery-${{ steps.engine.outputs.id }}-${{ github.sha }}
+          restore-keys: |
+            gallery-${{ steps.engine.outputs.id }}-
+            gallery-
       - name: Render the gallery
-        run: NOGIF=1 scripts/build_gallery.sh
+        run: NOGIF=1 GALLERY_ENGINE_ID=${{ steps.engine.outputs.id }} scripts/build_gallery.sh
+      - name: Drop films that are no longer in the gallery
+        run: |
+          for d in site/gallery/*/; do
+            [ -d "gallery/$(basename "$d")" ] || rm -rf "$d"
+          done
+      - name: Keep rendered films for later runs
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: site/gallery
+          key: gallery-${{ steps.engine.outputs.id }}-${{ github.sha }}
       - name: Build the site
         run: python3 scripts/build_site.py
       - name: Size
