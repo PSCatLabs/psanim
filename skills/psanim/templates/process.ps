@@ -181,7 +181,12 @@ pr-labelmax 3 vmin lt { [ (a step name is too long; keep names under about 14 ch
 /pr-nodex pr-spinex 3 vmin add def
 /pr-textx pr-nodex pr-nodew add 4 vmin add def
 /pr-textw pr-page 0 get pr-page 2 get add pr-textx sub def
-/pr-sumw pr-page 0 get pr-page 2 get add pr-nodex sub def       % the summary, from the nodes' left edge
+% the summary starts at the nodes' left edge if it fits there whole, and
+% at the page's edge (shrinking if it must) if not
+/pr-sumx pr-nodex def
+/body pr-footsize face summary stringwidth pop pr-page 0 get pr-page 2 get add pr-sumx sub gt
+  { /pr-sumx pr-page 0 get def } if
+/pr-sumw pr-page 0 get pr-page 2 get add pr-sumx sub def
 /pr-sumsize /body pr-footsize face summary stringwidth pop 0.01 max pr-sumw exch div pr-footsize mul pr-footsize min def
 pr-sumsize 3.4 vmin lt { [ (/summary is too long for one line; keep it under about 70 characters) ] pr-cats pr-fail } if
 
@@ -313,7 +318,7 @@ pr-textsize 3 vmin lt {
 /pr-backline { % the path back's sentence, under the step it leaves from, in the curve's colour
   /accent2 ink /body pr-whysize face
   0 1 pr-backlines length 1 sub { dup pr-textx exch pr-backy moveto pr-backlines exch get show } for } def
-/pr-summary { /body pr-sumsize face /fg ink pr-nodex pr-sumy moveto summary show } def
+/pr-summary { /body pr-sumsize face /fg ink pr-sumx pr-sumy moveto summary show } def
 
 % ---- the film ----------------------------------------------------------------
 /scene {

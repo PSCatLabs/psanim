@@ -586,7 +586,9 @@ const SOME_INK: usize = 25;
 const GHOST: (f64, f64) = (0.2, 0.8);
 /// The most such frames a handoff may have. A fade needs frames between
 /// whole and gone, and a cut is a pop (`psanim check` flags it); one frame
-/// (1/30 s) is the least a fade can show, wherever the frames fall.
+/// (1/30 s) is the least a fade can show. The template's notes start and
+/// end on frames, so each handoff shows the same one, at a presence of
+/// 0.63 to 0.71 in these films, and none fainter.
 const MAX_GHOSTS: usize = 1;
 
 struct CardScan {
