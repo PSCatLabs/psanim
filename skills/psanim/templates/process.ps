@@ -5,10 +5,12 @@
 % by a line; a token travels down the line, and as it reaches each step
 % the step lights up and one line beside it says what happens there. The
 % step that matters most is flagged in the accent colour, with a line
-% saying why. An optional path back (a rollback, a retry) is drawn and
-% travelled after the main run. It ends on the whole picture with a
-% one-line summary. Its length follows from the text: more steps and
-% longer lines make a longer film.
+% saying why. The line has an arrowhead between each step and the next.
+% An optional path back (a rollback, a retry) is drawn beside the column
+% with its label, travelled after the main run, and said in one line or two
+% under the step it leaves from. It ends on the whole picture with a
+% one-line summary under the steps. Its length follows from the text:
+% more steps and longer lines make a longer film.
 %
 % To use it: copy this file, change only the CONTENT block below, then
 % `psanim check film.ps`, `psanim check film.ps --all` and
@@ -55,7 +57,8 @@
 %   [ from to (label) (what happens) ]
 % from, to:     step numbers, counting from 0; usually to is earlier.
 % label:        one or two words, at most about 16 characters.
-% what happens: one line, at most about 60 characters, label included.
+% what happens: at most about 60 characters, set in one line or two
+%               under the step it leaves from.
 % Write  /pathback [ ] def  for none.
 /pathback [ 2 0 (changes asked) (If the reviewer asks for changes, the author pushes again.) ] def
 
@@ -151,32 +154,20 @@ look usetheme
 /title heading-size face heading stringwidth pop pr-head 2 get gt
   { /heading-size heading-size pr-head 2 get mul heading stringwidth pop div def } if
 heading-size 3.6 vmin lt { [ (/heading is too long; keep it under about 45 characters) ] pr-cats pr-fail } if
-% the foot: the path back's line (with its label) over the summary
+% the summary: one line, set under the steps (placed with the rows below)
 /pr-footsize 4 vmin def  /pr-footlead pr-footsize 1.5 mul def
-/pr-footn pr-hasloop { 2 } { 1 } ifelse def
-/pr-foot [ pr-page 0 get pr-page 1 get pr-page 2 get pr-footn pr-footlead mul ] def
-/pr-footy { pr-footlead mul pr-foot 1 get add pr-footsize 0.3 mul add } def   % k -> baseline of foot line k, 0 the lowest
-/pr-labelgap 2 vmin def
+/pr-sumgap 4 vmin def                                            % between the steps and the summary
 /pr-backlabel pr-hasloop { pathback 2 get } { () } ifelse def
-/pr-footfit { % (text) indent (field) (limit) -> the size it is set at, or a failure naming the field
-  4 2 roll exch /body pr-footsize face stringwidth pop 0.01 max
-  pr-foot 2 get 3 -1 roll sub exch div pr-footsize mul pr-footsize min
-  dup 3.4 vmin lt { pop [ 3 1 roll ( is too long for one line; keep it under about ) exch ( characters) ] pr-cats pr-fail }
-                  { 3 1 roll pop pop } ifelse
-} def
-/pr-sumsize summary 0 (/summary) (70) pr-footfit def
-/pr-backindent pr-hasloop { /title pr-footsize face pr-backlabel stringwidth pop pr-labelgap add } { 0 } ifelse def
-/pr-backsize pr-hasloop { pathback 3 get pr-backindent (/pathback: what happens) (60) pr-footfit } { 0 } ifelse def
 
 % ---- the loop's column, on the left: room for its label and its curve -------
 /pr-bulge 5 vmin def
-/pr-loopsize 3.2 vmin def
+/pr-loopsize 3.6 vmin def
 /pr-labelw 20 vmin def
-/pr-looplabels pr-hasloop { /body pr-loopsize face pr-backlabel pr-labelw wraplines } { [ ] } ifelse def
+/pr-looplabels pr-hasloop { /title pr-loopsize face pr-backlabel pr-labelw wraplines } { [ ] } ifelse def
 pr-looplabels length 2 gt pr-looplabels { stringwidth pop pr-labelw gt or } forall
   { [ (/pathback: the label is too long; keep it under about 16 characters) ] pr-cats pr-fail } if
 /pr-loopw pr-hasloop {
-  /body pr-loopsize face 0 pr-looplabels { stringwidth pop max } forall pr-bulge 1.2 mul add 4 vmin add
+  /title pr-loopsize face 0 pr-looplabels { stringwidth pop max } forall pr-bulge 1.2 mul add 4 vmin add
 } { 0 } ifelse def
 
 % ---- the steps' column: as wide as the longest name needs at most -----------
@@ -190,61 +181,121 @@ pr-labelmax 3 vmin lt { [ (a step name is too long; keep names under about 14 ch
 /pr-nodex pr-spinex 3 vmin add def
 /pr-textx pr-nodex pr-nodew add 4 vmin add def
 /pr-textw pr-page 0 get pr-page 2 get add pr-textx sub def
+% the summary starts at the nodes' left edge if it fits there whole, and
+% at the page's edge (shrinking if it must) if not
+/pr-sumx pr-nodex def
+/body pr-footsize face summary stringwidth pop pr-page 0 get pr-page 2 get add pr-sumx sub gt
+  { /pr-sumx pr-page 0 get def } if
+/pr-sumw pr-page 0 get pr-page 2 get add pr-sumx sub def
+/pr-sumsize /body pr-footsize face summary stringwidth pop 0.01 max pr-sumw exch div pr-footsize mul pr-footsize min def
+pr-sumsize 3.4 vmin lt { [ (/summary is too long for one line; keep it under about 70 characters) ] pr-cats pr-fail } if
 
 % ---- the key step's reason, set under its line: one or two lines ------------
+/pr-lone { % [ (line) ... ] -> true if it takes two lines or more and the last is one word
+  dup length 1 gt { dup length 1 sub get pr-words 1 eq } { pop false } ifelse } def
+/pr-wrap { % (text) size -> its lines at that size in the lines' column; a last
+  % line of one word is avoided by setting it a little narrower (down to
+  % three quarters of the column), in as many lines
+  /body exch face dup pr-textw wraplines
+  dup pr-lone {
+    0.97 -0.03 0.74 { pr-textw mul 2 index exch wraplines
+      dup length 2 index length eq 1 index pr-lone not and { exch pop exit } { pop } ifelse } for
+  } if exch pop } def
 /pr-whymax 4.4 vmin def  /pr-whylead 1.3 def
-/pr-whylines /body pr-whymax face why pr-textw wraplines def
+/pr-whylines why pr-whymax pr-wrap def
 pr-whylines length 2 gt pr-whylines { stringwidth pop pr-textw gt or } forall
   { [ (/why is too long for two lines beside the steps; keep it under about ) pr-textw pr-whymax div 3.5 mul cvi 1 max ( characters) ] pr-cats pr-fail } if
 /pr-whyh pr-whylines length pr-whymax pr-whylead mul mul def     % the room it adds to the key row
+% the path back's sentence: under the step it leaves from, at the steps'
+% size, in one line or two (with no word alone on the second if a slightly
+% narrower setting avoids it)
+/pr-from pr-hasloop { pathback 0 get } { pr-n } ifelse def
+/pr-backwrap { % size -> the path back's lines at that size, in the lines' column
+  pr-hasloop { pathback 3 get exch pr-wrap } { pop [ ] } ifelse } def
+/pr-backlines pr-whymax pr-backwrap def                          % at the largest size
+/pr-backn pr-backlines length def
+pr-backn 2 gt pr-backlines { stringwidth pop pr-textw gt or } forall
+  { [ (/pathback: what happens is too long for two lines beside the steps; keep it under about ) pr-textw pr-whymax div 3.5 mul cvi 1 max ( characters) ] pr-cats pr-fail } if
 
 % ---- rows: as tall as the body allows, no taller than 15 vmin, centred ------
 /pr-bodytop pr-head 1 get 3 vmin sub def
-/pr-bodybot pr-foot 1 get pr-foot 3 get add 3 vmin add def
+/pr-bodybot pr-page 1 get pr-footlead add pr-sumgap add def      % room under it for the summary
 /pr-bodyh pr-bodytop pr-bodybot sub def
-/pr-pitch pr-bodyh pr-whyh sub pr-n div 15 vmin min def
-/pr-nodeh pr-pitch 0.78 mul 10 vmin min def
-/pr-labelsize pr-nodeh 0.5 mul pr-labelmax min 3 vmin max def   % never under 3 vmin
-% now the nodes can narrow to the labels' size, and the lines' column widen;
-% the reason, wrapped again, takes no more lines than before; the rows are
-% centred again on what it now needs
-/pr-nodew pr-namew 2.4 add pr-labelsize mul 20 vmin max def
-/pr-textx pr-nodex pr-nodew add 4 vmin add def
-/pr-textw pr-page 0 get pr-page 2 get add pr-textx sub def
-/pr-whylines /body pr-whymax face why pr-textw wraplines def
-/pr-whyh pr-whylines length pr-whymax pr-whylead mul mul def
-/pr-stack pr-pitch pr-n mul pr-whyh add def
-/pr-top pr-bodytop pr-bodyh pr-stack sub 2 div sub def
-/pr-rowtop { dup pr-pitch mul pr-top exch sub exch key gt { pr-whyh sub } if } def  % i -> top of row i
+/pr-layout { % the rows, with room under the path back's step for pr-backn lines
+  /pr-backh pr-backn pr-whymax pr-whylead mul mul def
+  /pr-pitch pr-bodyh pr-whyh sub pr-backh sub pr-n div 15 vmin min def
+  /pr-nodeh pr-pitch 0.78 mul 10 vmin min def
+  /pr-labelsize pr-nodeh 0.5 mul pr-labelmax min 3 vmin max def   % never under 3 vmin
+  % now the nodes can narrow to the labels' size, and the lines' column widen;
+  % the reason, wrapped again, takes no more lines than before; the rows are
+  % centred again on what it now needs
+  /pr-nodew pr-namew 2.4 add pr-labelsize mul 20 vmin max def
+  /pr-textx pr-nodex pr-nodew add 4 vmin add def
+  /pr-textw pr-page 0 get pr-page 2 get add pr-textx sub def
+  /pr-whylines why pr-whymax pr-wrap def
+  /pr-whyh pr-whylines length pr-whymax pr-whylead mul mul def
+  % the steps and the summary under them, one group centred in the body
+  /pr-stack pr-pitch pr-n mul pr-whyh add pr-backh add def
+  /pr-top pr-bodytop pr-bodyh pr-stack sub 2 div sub def
+  % the lines beside the steps: one size for all, as large as the longest allows
+  /pr-textsize pr-pitch 0.5 mul 4.4 vmin min def
+  /body 100 face
+  steps { 1 get stringwidth pop 100 div 0.01 max pr-textw exch div pr-textsize min /pr-textsize exch def } forall
+} def
+pr-layout
+% the path back may take fewer lines at the size the lines get: then the
+% rows take back the room, unless that makes it need more again
+pr-hasloop {
+  pr-textsize pr-backwrap length dup pr-backn lt {
+    pr-backn exch /pr-backn exch def pr-layout
+    pr-textsize pr-backwrap length pr-backn gt { /pr-backn exch def pr-layout } { pop } ifelse
+  } { pop } ifelse
+} if
+/pr-rowtop { % i -> top of row i (i = n: the bottom of the steps)
+  dup pr-pitch mul pr-top exch sub
+  1 index key gt { pr-whyh sub } if exch pr-from gt { pr-backh sub } if } def
 /pr-rowy { pr-rowtop pr-pitch sub } def                           % i -> bottom of row i's line
 /pr-midy { pr-rowy pr-pitch 2 div add } def                       % i -> its middle
 /pr-node { % i -> the box of step i's node
   pr-rowy pr-pitch pr-nodeh sub 2 div add pr-nodex exch pr-nodew pr-nodeh 4 array astore } def
-
-% the lines beside the steps: one size for all, as large as the longest allows
-/pr-textsize pr-pitch 0.5 mul 4.4 vmin min def
-/body 100 face
-steps { 1 get stringwidth pop 100 div 0.01 max pr-textw exch div pr-textsize min /pr-textsize exch def } forall
 pr-textsize 3 vmin lt {
   0 steps { 1 get length max } forall /pr-long exch def
   [ (a step's line is too long to set at a legible size; with ) pr-n ( steps keep lines under about )
     pr-long pr-textsize mul 3 vmin div cvi 1 max ( characters in this theme’s face \(the longest has ) pr-long (\)) ] pr-cats pr-fail
 } if
 /pr-whysize pr-textsize def                                       % the same size as the steps' lines
+/pr-backlines pr-textsize pr-backwrap def                         % at that size too
 /pr-whyy { % k -> baseline of the reason's line k, under the key step's line
   pr-whysize pr-whylead mul mul key pr-midy pr-textsize 0.35 mul sub exch sub
   pr-whysize pr-whylead mul sub } def
+/pr-backy { % k -> baseline of the path back's line k, under its step's line (and its reason)
+  pr-from key eq { pr-whylines length add } if 1 add
+  pr-whysize pr-whylead mul mul pr-from pr-midy pr-textsize 0.35 mul sub exch sub } def
+/pr-sumy pr-n pr-rowtop pr-sumgap sub pr-footsize 0.75 mul sub def   % the summary's baseline
 
 % ---- things at rest ----------------------------------------------------------
 /pr-station { pr-midy pr-spinex exch } def                       % i -> x y of its stop on the line
 /pr-spine { newpath 0 pr-station moveto pr-n 1 sub pr-station lineto } def
+/pr-headsize pr-pitch 0.22 mul 2 vmin min def
+/pr-heady { dup pr-midy exch 1 add pr-midy add 2 div } def       % i -> halfway from step i to step i+1
+/pr-arrowhead { % i -> an arrowhead on the line there, pointing on to the next step
+  pr-heady pr-spinex exch /pr-hy exch def /pr-hx exch def
+  newpath pr-hx pr-headsize 0.65 mul sub pr-hy pr-headsize 0.5 mul add moveto
+  pr-hx pr-headsize 0.65 mul add pr-hy pr-headsize 0.5 mul add lineto
+  pr-hx pr-hy pr-headsize 0.5 mul sub lineto closepath fill } def
+/pr-heads { % u -> the arrowheads the line has reached when u of it is drawn, each fading in as it passes
+  /pr-u exch def
+  0 1 pr-n 2 sub { /pr-h exch def
+    0 pr-midy pr-h pr-heady sub 0 pr-midy pr-n 1 sub pr-midy sub div   % how far down the line it is
+    pr-u exch sub 0.06 div 0 max 1 min
+    dup 0 gt { gsave setalpha pr-h pr-arrowhead grestore } { pop } ifelse } for } def
 /pr-loopcurve { % the path back, from step `from` to step `to`, bulging left
   newpath pathback 0 get pr-station moveto
   pathback 0 get pr-station exch pr-bulge 1.6 mul sub exch
   pathback 1 get pr-station exch pr-bulge 1.6 mul sub exch
   pathback 1 get pr-station curveto } def
 /pr-looplabel { % beside the curve, at its middle, in one or two lines set right
-  /body pr-loopsize face /fg ink
+  /title pr-loopsize face /accent2 ink
   0 1 pr-looplabels length 1 sub { /pr-q exch def
     pr-spinex pr-bulge 1.2 mul sub 1.5 vmin sub pr-looplabels pr-q get stringwidth pop sub
     pathback 0 get pr-midy pathback 1 get pr-midy add 2 div pr-loopsize 0.35 mul sub
@@ -265,10 +316,10 @@ pr-textsize 3 vmin lt {
   0 1 pr-whylines length 1 sub { dup pr-textx exch pr-whyy moveto pr-whylines exch get show } for } def
 /pr-token { % x y -> the token
   /accent2 ink 1.5 vmin disc } def
-/pr-backline { % the path back's label and line, in the foot over the summary
-  /title pr-footsize face /muted ink pr-foot 0 get 1 pr-footy moveto pr-backlabel show
-  /body pr-backsize face /fg ink pr-foot 0 get pr-backindent add 1 pr-footy moveto pathback 3 get show } def
-/pr-summary { /body pr-sumsize face /fg ink pr-foot 0 get 0 pr-footy moveto summary show } def
+/pr-backline { % the path back's sentence, under the step it leaves from, in the curve's colour
+  /accent2 ink /body pr-whysize face
+  0 1 pr-backlines length 1 sub { dup pr-textx exch pr-backy moveto pr-backlines exch get show } for } def
+/pr-summary { /body pr-sumsize face /fg ink pr-sumx pr-sumy moveto summary show } def
 
 % ---- the film ----------------------------------------------------------------
 /scene {
@@ -278,6 +329,7 @@ pr-textsize 3 vmin lt {
   % the steps arrive down the column as the line draws on
   /build {
     /line ink 0.4 vmin setlinewidth pr-spine 0 0 pr-builddur 0.6 sub /cubic-inout tween trimpath stroke
+    0 pr-builddur 0.6 sub /cubic-inout tween pr-heads              % its arrowheads, as it reaches them
     [ 0 1 pr-n 1 sub { } for ] pr-gap { /pr-c exch def pop
       [/pop pr-in] { /line ink pr-c pr-station 0.7 vmin disc pr-c 0 false pr-stepnode } entering
     } cascade
@@ -307,14 +359,15 @@ pr-textsize 3 vmin lt {
   } frombeat
   % after the walk the token rests on the last step
   /walk { pr-walkdur { pr-n 1 sub pr-station pr-token } after } frombeat
-  % the path back: drawn, labelled, travelled, and its line in the foot; it all stays
+  % the path back: drawn, labelled, travelled, and its sentence under the
+  % step it leaves from; it all stays
   pr-hasloop {
     /back {
-      /muted ink 0.5 vmin setlinewidth pr-loopcurve 0 0.8 /cubic-inout tween arrow
+      /accent2 ink 0.6 vmin setlinewidth pr-loopcurve 0 0.8 /cubic-inout tween arrow
       [/fade pr-in] { pr-looplabel } entering
       0.8 1.8 {                                                    % something travels it
         pr-loopcurve 0 1 /cubic-inout tween {
-          /fg ink 0 0 1.4 vmin 0 0.15 ramp 0.85 1 ramp sub mul disc } onpath newpath
+          /accent2 ink 0 0 1.4 vmin 0 0.15 ramp 0.85 1 ramp sub mul disc } onpath newpath
       } during
       0.8 [/rise pr-in] { pr-backline } enters
     } frombeat

@@ -145,7 +145,11 @@ agent with the report it came from (summarised in
    took three rounds: after blind review and revision, both templates
    rank first in their sets, and the template tests now catch the poem
    template's round-2 defects (two notes legible at once, a card left
-   empty, unfinished sentences, the closing hold) mechanically.
+   empty, unfinished sentences, the closing hold) mechanically. A fourth
+   round polished the minor defects the reviews named (#130); both
+   polished templates rank above their shipped versions on two blind
+   reviews each, and tests now also catch a lingering ghost note, a lone
+   last word and a label shown twice.
 
 ## Next: the engine
 
