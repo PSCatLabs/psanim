@@ -246,7 +246,7 @@ fn content_past_a_limit_fails_with_a_message_naming_the_field() {
         (
             "process.ps",
             "/pathback [ 2 0 (back) (a line for the path back that goes on and on, far past the width of the frame and then further still, until no legible size will hold it) ]",
-            "/pathback: what happens is too long for one line",
+            "/pathback: what happens is too long for two lines",
         ),
     ];
     for (template, params, message) in cases {
@@ -1012,4 +1012,83 @@ fn no_word_is_left_alone_on_the_last_line_of_a_card_text() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ---- the process film's path back --------------------------------------------
+
+/// The last frame of the process template with the brief's content and the
+/// path back labelled `label`, at 640 px wide, flattened.
+fn process_last_frame(label: &str) -> (Vec<u8>, usize, usize) {
+    let dir = dir();
+    let source = format!(
+        "/tpl (process.ps) component\n/film /tpl << /Params << {} >> >> instance\n\
+         << /Size [1280 720] /Duration /film componentduration /FPS 30 >> animation\n\
+         /scene {{ /film << /After /hold >> place }} def\n",
+        film_params("process-deploy.ps").replace("(rollback)", &format!("({label})"))
+    );
+    let options = Options {
+        scale: Scale::Width(640),
+        read_roots: Some(vec![dir.clone()]),
+        base_dir: Some(dir),
+        ..Options::default()
+    };
+    let mut m = Movie::load(&source, &options).unwrap();
+    let meta = m.meta().clone();
+    let matte = meta
+        .background
+        .map_or([0, 0, 0], |c| c.map(|v| (v * 255.0).round() as u8));
+    let f = m.render_frame(meta.frames - 1).unwrap();
+    let mut flat = Vec::new();
+    raster::flatten_onto(f.premultiplied, matte, &mut flat);
+    (flat, meta.pixel_width as usize, meta.pixel_height as usize)
+}
+
+#[test]
+fn the_path_back_label_is_shown_once() {
+    // Round 3's second review of the process film found the rollback label
+    // twice in the finished picture: beside the curve and before its
+    // sentence. Two labels with the same letters in another order set the
+    // same width, so the picture differs only where the label is drawn;
+    // the places are the clusters of differing pixels.
+    let (a, w, h) = process_last_frame("rollback");
+    let (b, _, _) = process_last_frame("kcabllor");
+    let differs: Vec<bool> = (0..w * h)
+        .map(|p| (0..3).any(|c| a[p * 4 + c].abs_diff(b[p * 4 + c]) > 40))
+        .collect();
+    let mut seen = vec![false; w * h];
+    let mut places = Vec::new();
+    let reach = 12i64; // pixels: letters of one label are closer than this
+    for start in 0..w * h {
+        if !differs[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stack = vec![start];
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        while let Some(p) = stack.pop() {
+            let (x, y) = ((p % w) as i64, (p / w) as i64);
+            (x0, y0) = (x0.min(x as usize), y0.min(y as usize));
+            (x1, y1) = (x1.max(x as usize), y1.max(y as usize));
+            for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    let (xx, yy) = (x + dx, y + dy);
+                    if xx < 0 || yy < 0 || xx >= w as i64 || yy >= h as i64 {
+                        continue;
+                    }
+                    let q = yy as usize * w + xx as usize;
+                    if differs[q] && !seen[q] {
+                        seen[q] = true;
+                        stack.push(q);
+                    }
+                }
+            }
+        }
+        places.push((x0, y0, x1, y1));
+    }
+    assert_eq!(
+        places.len(),
+        1,
+        "the path back's label is drawn in {} places (x0 y0 x1 y1 at 640 px): {places:?}",
+        places.len()
+    );
 }
