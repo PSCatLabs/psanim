@@ -212,8 +212,9 @@ pr-whylines length 2 gt pr-whylines { stringwidth pop pr-textw gt or } forall
 /pr-from pr-hasloop { pathback 0 get } { pr-n } ifelse def
 /pr-backwrap { % size -> the path back's lines at that size, in the lines' column
   pr-hasloop { pathback 3 get exch pr-wrap } { pop [ ] } ifelse } def
-/pr-backn pr-whymax pr-backwrap length def                       % lines, at the largest size
-pr-backn 2 gt
+/pr-backlines pr-whymax pr-backwrap def                          % at the largest size
+/pr-backn pr-backlines length def
+pr-backn 2 gt pr-backlines { stringwidth pop pr-textw gt or } forall
   { [ (/pathback: what happens is too long for two lines beside the steps; keep it under about ) pr-textw pr-whymax div 3.5 mul cvi 1 max ( characters) ] pr-cats pr-fail } if
 
 % ---- rows: as tall as the body allows, no taller than 15 vmin, centred ------

@@ -248,6 +248,13 @@ fn content_past_a_limit_fails_with_a_message_naming_the_field() {
             "/pathback [ 2 0 (back) (a line for the path back that goes on and on, far past the width of the frame and then further still, until no legible size will hold it) ]",
             "/pathback: what happens is too long for two lines",
         ),
+        (
+            // One word wider than the column: two lines or fewer, but not
+            // legible in the frame.
+            "process.ps",
+            "/pathback [ 2 0 (back) (WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW) ]",
+            "/pathback: what happens is too long for two lines",
+        ),
     ];
     for (template, params, message) in cases {
         let e = refused(template, params);
