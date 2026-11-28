@@ -539,7 +539,26 @@ fn vocabulary() -> impl Iterator<Item = &'static str> {
     crate::api::API.iter().map(|e| e.name)
 }
 
+/// Whether an error's "command" is a message someone wrote, not a name.
+fn is_sentence(command: &str) -> bool {
+    command.trim().contains(' ')
+}
+
 fn explain(kind: &str, command: Option<&str>) -> Option<String> {
+    // The program's own message needs no gloss.
+    if command == Some("raise") {
+        return None;
+    }
+    if let Some(c) = command.filter(|c| is_sentence(c)) {
+        // PSCat's libraries: `X needs (lib/Y.ps) run first`.
+        let needs = c.split_once(" needs ").and_then(|(lib, rest)| {
+            let file = rest.strip_suffix(" run first")?;
+            Some(format!(
+                "Load PSCat's libraries in the order they need: put `{file} run` before the line that loads {lib}, in setup."
+            ))
+        });
+        return needs;
+    }
     Some(match (kind, command) {
         (
             "rangecheck" | "invalidfont" | "typecheck",
@@ -1511,6 +1530,11 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     e.message = match (&d.command, d.limit, &d.detail) {
         (_, Some(limit), _) => format!("the {} budget ran out ({limit})", phase.name()),
         (_, _, Some(detail)) => format!("syntax error: {detail}"),
+        // A command with spaces in it is no name: it is a sentence, raised
+        // as an error for want of a better way (PSCat's libraries do it for
+        // a missing prerequisite: `drykit needs (lib/paintkit.ps) run
+        // first`). Say it as it is.
+        (Some(c), _, _) if is_sentence(c) => c.clone(),
         (Some(c), _, _) if d.name == "undefined" => format!("undefined name `{c}`"),
         (Some(c), _, _) => format!("{} in `{c}`", d.name),
         (None, _, _) => d.name.to_string(),
