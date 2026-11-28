@@ -784,6 +784,12 @@ The dictionary of transitions. To define your own, put a procedure there: `trans
 
 A value the host supplied for name (`--param name=value`), or default. Call it in setup.
 
+### `raise`
+
+`(message)  raise  -`
+
+Stop with an error whose message is the program's own: `(--param style must be /flat or /round) raise`. For a movie, component or template that checks what it was given. `psanim check` and `--json` show the text as the message, with kind `raised`. Works before `animation` too.
+
 ### `signal`
 
 `/name  signal  num`

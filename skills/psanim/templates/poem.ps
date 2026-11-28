@@ -78,7 +78,7 @@
 /reading /reading reading param def
 
 % ---- checks that need no fonts: counts, indexes, empty fields ---------------
-/pm-fail { cvn errordict /rangecheck get exec } def              % (why) pm-fail
+/pm-fail { raise } def              % (why) pm-fail
 /pm-num { 12 string cvs } def
 /pm-cat { 1 index length 1 index length add string
           dup 0 4 index putinterval dup 3 index length 3 index putinterval

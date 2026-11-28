@@ -76,7 +76,7 @@
 /summary /summary summary param def
 
 % ---- checks that need no fonts: counts, indexes, empty fields ---------------
-/pr-fail { cvn errordict /rangecheck get exec } def              % (why) pr-fail
+/pr-fail { raise } def              % (why) pr-fail
 /pr-num { 12 string cvs } def
 /pr-cat { 1 index length 1 index length add string
           dup 0 4 index putinterval dup 3 index length 3 index putinterval

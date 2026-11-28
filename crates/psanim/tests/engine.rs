@@ -1977,3 +1977,65 @@ fn a_simulation_counts_steps_at_its_step_rate_in_setup_too() {
     let mut m = Movie::load(early, &Options::default()).unwrap();
     assert_eq!(m.take_output(), "30.0\n");
 }
+
+/// `raise` stops with the program's own message, in setup (before
+/// `animation` too) and in a frame.
+#[test]
+fn raise_stops_with_the_programs_own_message() {
+    for source in [
+        "(--param style must be /flat or /round) raise << /Size [8 8] >> animation /scene { } def",
+        "<< /Size [8 8] >> animation (--param style must be /flat or /round) raise /scene { } def",
+    ] {
+        let e = load_err(source);
+        assert_eq!(e.kind, "raised", "{e}");
+        assert_eq!(e.message, "--param style must be /flat or /round", "{e}");
+        assert!(e.hint.is_none(), "{e}");
+    }
+    let mut m = load("/scene { frame 2 eq { (no third frame) raise } if } def");
+    m.render_frame(1).unwrap_or_else(|e| panic!("{e}"));
+    let e = match m.render_frame(2) {
+        Ok(_) => panic!("expected an error"),
+        Err(e) => e,
+    };
+    assert_eq!(e.kind, "raised", "{e}");
+    assert_eq!(e.message, "no third frame", "{e}");
+    // Caught, cleaned up after and stopped again, it is still that error.
+    let e = load_err(
+        "<< /Size [8 8] >> animation { (original reason) raise } stopped { /x 0 param pop stop } if /scene { } def",
+    );
+    assert_eq!(e.kind, "raised", "{e}");
+    assert_eq!(e.message, "original reason", "{e}");
+    // Given the wrong operand, or none, it fails as any word does, with
+    // that error's own advice.
+    for (source, kind) in [("42 raise", "typecheck"), ("raise", "stackunderflow")] {
+        let e = load_err(&format!(
+            "<< /Size [8 8] >> animation {source} /scene {{ }} def"
+        ));
+        assert_eq!(e.kind, kind, "{e}");
+        assert!(e.hint.is_some(), "{e}");
+    }
+    // Caught, it is an error like any other, and does not describe a
+    // later one.
+    let e = load_err(
+        "<< /Size [8 8] >> animation { (first) raise } stopped pop nosuchword /scene { } def",
+    );
+    assert_eq!(e.kind, "undefined", "{e}");
+    assert!(e.message.contains("nosuchword"), "{e}");
+}
+
+/// A PSCat library loaded without what it needs fails with a sentence for
+/// its "command": said plainly, with what to do, and no spelling advice.
+#[test]
+fn a_missing_library_prerequisite_is_said_plainly() {
+    let e = load_err("<< /Size [8 8] >> animation (lib/drykit.ps) run /scene { } def");
+    assert!(
+        e.message.starts_with("drykit needs (lib/") && e.message.ends_with(" run first"),
+        "{e}"
+    );
+    let hint = e.hint.clone().unwrap_or_default();
+    assert!(hint.contains(".ps) run` before"), "{e}");
+    assert!(
+        !hint.contains("spelling") && !format!("{e}").contains("is not defined"),
+        "{e}"
+    );
+}

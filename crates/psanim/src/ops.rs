@@ -1837,6 +1837,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
 
     // --- inputs -------------------------------------------------------------------
+    // (message) raise -    stop with the program's own message
+    reg(interp, ctx, "raise", |i, ctx| {
+        let text = String::from_utf8_lossy(&i.pop_string()?).into_owned();
+        ctx.borrow_mut().raised = Some(text);
+        Err(PsError::Rangecheck)
+    });
     reg(interp, ctx, "param", |i, ctx| {
         let default = i.pop_value()?;
         let name = i.pop_name()?;

@@ -178,6 +178,10 @@ pub(crate) struct Ctx {
     /// to raise, in place of the PostScript error's name (`groupnesting`
     /// says more than `rangecheck`).
     pub failure: Option<(&'static str, String)>,
+    /// The message of the last `raise`. Unlike `failure` it outlasts later
+    /// operator calls: a program may catch the error, clean up and `stop`
+    /// again, and the error that escapes is still that `raise`.
+    pub raised: Option<String>,
     /// The command the error that left `hint` / `failure` names (the
     /// operator, or the missing name of an `undefined`): they describe an
     /// error only if it is the one that escapes (a `stopped` may have
@@ -292,6 +296,7 @@ impl Ctx {
             measured_reels: Vec::new(),
             hint: None,
             failure: None,
+            raised: None,
             hint_op: None,
         }
     }
