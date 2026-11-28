@@ -13,7 +13,7 @@ use pscat::host::Value;
 use pscat::{Interp, PsError};
 
 use crate::ctx::{Canvas, step_reaching};
-use crate::ops::{OpResult, Shared, fail, reg, with_canvas_pixels};
+use crate::ops::{OpResult, Shared, fail, reg};
 
 /// The most strokes a plan may hold, and the most units (a whole stroke,
 /// or one pass of a soak) over all of them: the per-frame work is bounded
@@ -577,12 +577,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // - .paintsettle -    drop PSCat's 16-bit shadow of the canvas before a
     // unit is laid, so each unit composites onto the 8-bit pixels alone:
     // laid on its own step, or with the whole board in one go, or shown in
-    // the overlay, it then gives the same pixels. It swaps the canvas out
-    // and back (`with_canvas_pixels` with nothing to do), relying on
-    // `swap_canvas` clearing the shadow; PSCatLabs/pscat#1506 asks for that
-    // to be documented and for an explicit call, which is the follow-up.
+    // the overlay, it then gives the same pixels (`Interp::drop_fill_shadow`,
+    // PSCatLabs/pscat#1506). Not inside a transparency group: the call
+    // reaches the page below the group, never the group's own layer, so
+    // units laid there would composite on an unsettled shadow, and a movie
+    // played and the same movie sought to could differ.
     reg(interp, ctx, ".paintsettle", |i, ctx| {
-        with_canvas_pixels(i, ctx, |_, _, _, _| {})
+        if crate::groups::groups_open(i) > 0 {
+            return crate::ops::group_fail(
+                ctx,
+                "a paint plan cannot be laid inside begingroup ... endgroup",
+                "`paintkept`, `paintall` and `paintlive` paint each unit onto the canvas's own pixels so that a frame played and the same frame sought to agree, and inside a transparency group the program paints on the group's layer instead. Close the group before the plan, or put a group inside a stroke's /Paint procedure.",
+            );
+        }
+        i.drop_fill_shadow();
+        Ok(())
     });
     // k got want .paintbad -    a stroke's procedure left the stack wrong
     reg(interp, ctx, ".paintbad", |i, ctx| {

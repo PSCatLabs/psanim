@@ -387,9 +387,6 @@ pub struct Movie {
     output_truncated: bool,
     /// The persistent canvas, set aside while a frame's overlay is shown.
     kept: Option<Page>,
-    /// A page the size of the canvas, swapped in and straight back out
-    /// before each step of a persistent movie: see [`Movie::settle_canvas`].
-    spare: Option<Page>,
     /// The overlay procedure of a persistent movie, if it defines one.
     overlay: Option<String>,
     /// Simulation ticks the last render had to apply.
@@ -866,7 +863,6 @@ impl Movie {
             output_truncated: setup_truncated,
             byte_font_text,
             kept: None,
-            spare: None,
             overlay,
             last_ticks: 0,
         };
@@ -1380,26 +1376,12 @@ impl Movie {
     /// so a faint veil laid every step still fades all the way (8 bits
     /// alone stall it once a step would move a pixel under half a level).
     ///
-    /// The shadow is dropped by swapping a spare page in and straight back
-    /// out, which relies on `swap_canvas` clearing it, undocumented at the
-    /// pinned PSCat. PSCatLabs/pscat#1506 asks PSCat to document that and to
-    /// add an explicit host call to drop the shadow; replacing the swap
-    /// here (and in pkink's `.paintsettle`) with that call is the follow-up.
-    fn settle_canvas(&mut self, phase: Phase) -> Result<(), Error> {
-        let spare = match self.spare.take() {
-            Some(p) => p,
-            None => {
-                let (w, h) = self.interp.canvas_size();
-                Page::from_premultiplied_rgba8(w, h, vec![0; w as usize * h as usize * 4])
-                    .ok_or_else(|| Error::new(phase, "internal", "no spare canvas"))?
-            }
-        };
-        let canvas = self
-            .interp
-            .swap_canvas(spare)
-            .map_err(|_| Error::new(phase, "internal", "the canvas could not be swapped"))?;
-        self.spare = self.interp.swap_canvas(canvas).ok();
-        Ok(())
+    /// The shadow is dropped with PSCat's `Interp::drop_fill_shadow`
+    /// (PSCatLabs/pscat#1506), which touches no pixel. (It used to be done
+    /// by swapping a spare page in and straight back out, since a swap
+    /// clears the shadow.)
+    fn settle_canvas(&mut self) {
+        self.interp.drop_fill_shadow();
     }
 
     /// Apply one tick: advance the simulation, and for a persistent movie
@@ -1424,7 +1406,7 @@ impl Movie {
         if self.meta.mode == Mode::Persistent {
             let phase = Phase::Frame { index: tick, time };
             if self.overlay.is_some() || tick.is_multiple_of(self.checkpoint_every) {
-                self.settle_canvas(phase)?;
+                self.settle_canvas();
             }
             self.exec(phase, "cleardictstack save")?;
             let guard = self.pop_save(phase)?;

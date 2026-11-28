@@ -292,6 +292,40 @@ fn a_procedure_that_leaves_the_stack_wrong_is_named() {
     );
 }
 
+/// A plan is laid on the canvas's own pixels. Inside a transparency group
+/// the program paints on the group's layer, whose shadow psanim cannot
+/// settle, so a plan there is refused, by name.
+#[test]
+fn a_plan_inside_a_transparency_group_is_refused() {
+    let head = "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use
+         /plan [ << /At 0 /For 0.5 /Path { 0 0 moveto 9 9 lineto }
+                    /Paint { 0 exch trimpath 1 setgray 0.5 setalpha 3 setlinewidth stroke } >> ] paintplan def";
+    for scene in [
+        "<< >> begingroup plan paintkept endgroup",
+        "<< >> begingroup plan paintall endgroup",
+    ] {
+        let mut m = Movie::load(
+            &format!("{head} /scene {{ {scene} }} def"),
+            &Options::default(),
+        )
+        .unwrap();
+        // The stroke ends at 0.5 s: step 5 is the one that lays it.
+        let e = frame_err(&mut m, 5);
+        assert_eq!(e.kind, "groupnesting", "{e}");
+        assert!(e.message.contains("paint plan"), "{e}");
+    }
+    // A group inside a stroke's own procedure is fine.
+    let mut m = Movie::load(
+        "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use
+         /plan [ << /At 0 /For 0.5 /Path { 0 0 moveto 9 9 lineto }
+                    /Paint { pop << /Alpha 0.5 >> begingroup 1 setgray 0 0 20 20 rectfill endgroup } >> ] paintplan def
+         /scene { plan paintkept } def",
+        &Options::default(),
+    )
+    .unwrap();
+    m.render_frame(8).unwrap_or_else(|e| panic!("{e}"));
+}
+
 #[test]
 fn paintkept_in_the_overlay_and_paintlive_in_the_scene_are_errors() {
     let head = "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use
