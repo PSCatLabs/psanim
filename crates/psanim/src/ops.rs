@@ -100,6 +100,7 @@ fn begin_as_group(i: &mut Interp, ctx: &Shared, end: &LayerEnd) -> OpResult {
     ctx.borrow_mut().fades.push(FadeGroup {
         who: end.who,
         opened: None,
+        depth: 0,
     });
     Ok(())
 }
@@ -1598,24 +1599,45 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         end_layer(i, ctx, opacity, blend, "`beginlayer` ... `endlayerblend`")
     });
     // `.groupfaded` (the prelude) runs a `faded` or `blended` body as a
-    // transparency group: these note the group it opened, and check at the
-    // end that the body left that group the innermost one, neither closing
-    // it (an `endgroup` in the body) nor leaving one of its own open.
+    // transparency group. `.groupopened` notes the group it opened and the
+    // graphics-state depth the body starts at, and leaves the record's
+    // index for `.groupbodydone`, which the prelude carries on the
+    // execution stack, out of the body's reach. `.groupbodydone` drops any
+    // records above its own (fades a caught error abandoned), checks that
+    // the body left its group the innermost one, neither closing it (an
+    // `endgroup` in the body) nor leaving one of its own open, and leaves
+    // twice the number of gsave levels the body left open, for the prelude
+    // to carry across `endgroup`.
     reg(interp, ctx, ".groupopened", |i, ctx| {
         let now = (groups_open(i), innermost_group(i));
-        let mut c = ctx.borrow_mut();
-        match c.fades.last_mut() {
-            Some(f) if f.opened.is_none() => f.opened = Some(now),
-            // `.groupfaded` called on its own (the tests do): a fade.
-            _ => c.fades.push(FadeGroup {
-                who: "`faded`",
-                opened: Some(now),
-            }),
-        }
+        let depth = crate::groups::gsave_depth(i);
+        let index = {
+            let mut c = ctx.borrow_mut();
+            match c.fades.last_mut() {
+                Some(f) if f.opened.is_none() => {
+                    f.opened = Some(now);
+                    f.depth = depth;
+                }
+                // `.groupfaded` called on its own (the tests do): a fade.
+                _ => c.fades.push(FadeGroup {
+                    who: "`faded`",
+                    opened: Some(now),
+                    depth,
+                }),
+            }
+            c.fades.len() - 1
+        };
+        i.push_int(index as i64);
         Ok(())
     });
     reg(interp, ctx, ".groupbodydone", |i, ctx| {
-        let Some(f) = ctx.borrow().fades.last().cloned() else {
+        let index = i.pop_f64()? as usize;
+        let f = {
+            let mut c = ctx.borrow_mut();
+            c.fades.truncate(index + 1);
+            c.fades.get(index).cloned()
+        };
+        let Some(f) = f else {
             return fail(
                 ctx,
                 PsError::Rangecheck,
@@ -1637,6 +1659,22 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "an endgroup belongs in the same procedure as its begingroup: inside a group, `faded` runs its body as a group of its own, and an endgroup in the body closes that one instead",
             );
         }
+        let depth = crate::groups::gsave_depth(i);
+        if depth < f.depth {
+            // The body ran `grestore` past the graphics state it began
+            // with (it popped the guard level the prelude pushed).
+            return group_fail(
+                ctx,
+                format!(
+                    "the body of {} ran grestore past the graphics state it began with",
+                    f.who
+                ),
+                "inside a transparency group, `faded` and `blended` run as a group of their own, and the start of a group is a floor `grestore` cannot pass. Pair every grestore in the body with a gsave in the body.",
+            );
+        }
+        let left = (depth - f.depth) as i64;
+        i.push_int(left);
+        i.push_int(left);
         Ok(())
     });
     // The end of a frame's scene (or overlay), inside its run: a group
@@ -1660,16 +1698,6 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".groupfadedone", |_, ctx| {
         ctx.borrow_mut().fades.pop();
         Ok(())
-    });
-    // `.groupfaded` found that the body ran `grestore` past the graphics
-    // state it began with: a group's start is a floor it cannot pass.
-    reg(interp, ctx, ".groupgrestored", |_, ctx| {
-        let who = ctx.borrow().fades.last().map_or("`faded`", |f| f.who);
-        group_fail(
-            ctx,
-            format!("the body of {who} ran grestore past the graphics state it began with"),
-            "inside a transparency group, `faded` and `blended` run as a group of their own, and the start of a group is a floor `grestore` cannot pass. Pair every grestore in the body with a gsave in the body.",
-        )
     });
     // The native halves of blurlayer and glowlayer, after `.clipmask`.
     reg(interp, ctx, ".blurlayer", |i, ctx| {

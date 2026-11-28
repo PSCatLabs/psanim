@@ -162,26 +162,22 @@
 % start them at 1 and /Normal, and composite at the caller's alpha), and
 % the graphics state it leaves outlasts it, gsave levels included (where
 % `endgroup` would put back the state `begingroup` had and drop the levels
-% opened since). Two flatness values mark the group's own start (a floor
-% `grestore` stops at) and the level the body begins at, so the levels the
-% body left open can be taken off, kept, and put back after `endgroup`.
+% opened since). The body runs one gsave above the group's own level, so a
+% `grestore` past its start shows as a lost level; the native halves read
+% the depth before and after (PSCat's gsave depth), and the levels the body
+% left open are taken off, kept, and put back after `endgroup`. The
+% record's index rides the execution stack in a small procedure, where the
+% body cannot reach it.
 /.groupfaded {
-  currentalpha currentblendmode currentflat
-  1 setalpha /Normal setblendmode 76.375 setflat
-  4 -1 roll begingroup
-  87.625 setflat gsave
-  setflat setblendmode setalpha
+  currentalpha currentblendmode
+  1 setalpha /Normal setblendmode
+  3 -1 roll begingroup
+  gsave
+  setblendmode setalpha
   .groupopened
-  exec
-  .groupbodydone
-  gstate currentgstate
-  0 {
-    grestore
-    currentflat 87.625 sub abs 0.001 lt { exit } if
-    currentflat 76.375 sub abs 0.001 lt { .groupgrestored } if
-    dup 64 ge { .groupgrestored } if
-    gstate currentgstate exch 1 add
-  } loop
+  /exec load exch /.groupbodydone load 4 array astore cvx exec
+  gstate currentgstate 3 1 roll
+  { grestore gstate currentgstate exch } repeat
   endgroup
   { setgstate gsave } repeat
   setgstate

@@ -10,7 +10,7 @@ PSCat to grow, and how the two repositories are built together.
 |---|---|
 | PSCat repository | https://github.com/PSCatLabs/pscat |
 | Branch | `feature/0.8.0`, PSCat's development branch for 0.8.0 (not released) |
-| Pinned revision | `c0a5636`, recorded in `Cargo.lock` |
+| Pinned revision | `cd67023`, recorded in `Cargo.lock` |
 | PSCat version | 0.7.1 (the branch has not bumped it yet) |
 
 The host API psanim needs was developed on `feature/psanim-library-api`
@@ -116,9 +116,13 @@ Found while building psanim, not needed to ship it:
   `innermost_group_serial`. While a group is open `swap_canvas`
   exchanges the page below the group's layer, so a host that draws layers
   by swapping must not do so inside one.
-- **The gsave depth, and whether a capture is open** (PSCatLabs/pscat#1497):
-  psanim marks gsave levels with a flatness sentinel to put a body's
-  levels back across `endgroup`.
+- **The gsave depth.** Done in 0.8.0 (PSCatLabs/pscat#1497):
+  `gsave_depth`, which lets psanim put a body's open gsave levels back
+  across `endgroup`.
+- **Control of the 16-bit fill shadow across `swap_canvas`**
+  (PSCatLabs/pscat#1506): a swap clears it, undocumented; psanim swaps
+  out and back on purpose before a persistent movie's step so that
+  frames played and frames sought to agree.
 - **Virtual files**: a host serving `(name) run` from memory.
 - **A host `image`**: painting host pixels under the current CTM.
 - **Source positions for procedure bodies**, which would turn the
@@ -139,12 +143,13 @@ composites onto whatever page is there at `endgroup`; the end of a run
 interrupt drops them, leaving the page whole; `swap_canvas` inside a
 pattern's `PaintProc` hands the page back.
 
-So a psanim layer opened inside a group is swapped in *below* the group
-and never painted on: its effect is lost, and the group composites onto
-the layer page instead of the frame. `faded` and `blurred` inside a group
-draw at full strength and sharp; `vignette` and `filmgrain` turn the frame
-white (the clip mask they paint lands in the group). A group *inside* a
-psanim layer or motion is fine.
+So a psanim layer opened inside a group would be swapped in *below* the
+group and never painted on: its effect lost, and the group composited
+onto the layer page instead of the frame. Before psanim guarded against
+it, `faded` and `blurred` inside a group drew at full strength and sharp,
+and `vignette` and `filmgrain` turned the frame white (the clip mask they
+paint landed in the group). A group *inside* a psanim layer or motion is
+fine.
 
 What psanim does about it:
 
@@ -163,7 +168,8 @@ What psanim does about it:
   `/multiply`) run as a group of their own (`.groupfaded` in the
   prelude) by a layer's rules: the caller's alpha and blend mode go to
   the marks inside, the graphics state the body leaves outlasts it, gsave
-  levels included (taken off before `endgroup` and put back after), and a
+  levels included (counted with `gsave_depth`, taken off before `endgroup`
+  and put back after, however many and whatever the body set), and a
   body that `grestore`s past its start is refused; a body must leave its
   fade's own group innermost, checked by identity; a frame must close
   its groups (`unclosedgroup`).
@@ -180,18 +186,9 @@ What psanim does about it:
   movie's, all three modes), groups inside layers and motions, and
   parallel renders.
 
-What psanim needs from PSCat, as host API on `Interp`:
-
-- `fn open_group_count(&self) -> usize`: the transparency groups open at
-  the page's level (those whose layer stands between the program's
-  painting and the page `swap_canvas` exchanges), counted as the
-  interpreter does: any `begingroup` counts, however it was called, and
-  a group ended by `endgroup`, `erasepage`, `showpage`, `copypage`, a
-  `restore` or an error does not. An `endgroup` inside a pattern's
-  `PaintProc` does not change it unless it closes a page-level group
-  (which PSCat says it cannot). Callable from inside a host operator.
-- `fn innermost_group_id(&self) -> Option<u64>`: an identifier of the
-  innermost page-level open group, unique among the groups the
-  interpreter has opened (an opened-ever counter at its `begingroup`
-  would do), `None` when none is open. The same group gives the same
-  value while it stays open, and a group opened later never reuses it.
+What psanim uses from PSCat for this, all host API on `Interp`
+(experimental in 0.8.0), read from inside its native operators mid-run:
+`open_group_count`, `innermost_group_serial` and `gsave_depth`. A fade
+abandoned by a caught error leaves its group open, like any group whose
+`endgroup` was skipped; psanim's record of it is dropped when an
+enclosing fade ends or the frame does.

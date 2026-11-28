@@ -9,7 +9,9 @@
 //! when the body ends.
 //!
 //! PSCat answers both questions (`Interp::open_group_count` and
-//! `innermost_group_serial`, PSCatLabs/pscat#1494). An earlier version of
+//! `innermost_group_serial`, PSCatLabs/pscat#1494), and reports the depth
+//! of the graphics-state stack (`gsave_depth`, #1497), which the grouped
+//! fade needs to carry a body's open `gsave` levels across `endgroup`. An earlier version of
 //! this branch counted `begingroup` / `endgroup` by wrapping them in the
 //! prelude; that cannot be made safe (a pattern's `endgroup` closes nothing
 //! at the page's level, and `//begingroup` must stay an operator), so it was
@@ -41,4 +43,14 @@ pub(crate) fn groups_open(interp: &Interp) -> usize {
 /// The innermost open group at the page's level, if any.
 pub(crate) fn innermost_group(interp: &Interp) -> Option<GroupId> {
     interp.innermost_group_serial().map(GroupId)
+}
+
+/// The depth of the graphics-state stack (`gsave` levels), as PSCat counts
+/// it (PSCatLabs/pscat#1497). A `begingroup` takes a level of its own and
+/// `endgroup` lands on the depth before it, dropping any levels the body
+/// left open; `grestore` pops nothing at a group's own level. Read it
+/// before and after a body and take the difference: the body need not
+/// have balanced anything, and the difference can be negative.
+pub(crate) fn gsave_depth(interp: &Interp) -> usize {
+    interp.gsave_depth()
 }

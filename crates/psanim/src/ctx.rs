@@ -239,6 +239,8 @@ pub(crate) struct FadeGroup {
     pub who: &'static str,
     /// Groups open, and the innermost, once its own group was open.
     pub opened: Option<(usize, Option<crate::groups::GroupId>)>,
+    /// The graphics-state depth the body began at.
+    pub depth: usize,
 }
 
 pub(crate) const MAX_SCOPES: usize = 256;

@@ -867,3 +867,92 @@ fn a_group_opened_through_systemdict_is_seen() {
         TOL,
     );
 }
+
+/// A grouped fade keeps the gsave levels its body leaves by reading the
+/// graphics-state depth, not by marking levels: a body may set any
+/// flatness (an earlier version used two flatness values as markers, and a
+/// body that set one of them lost its saved state or was refused), and
+/// may leave any number of levels open (that version stopped at 64).
+#[test]
+fn a_grouped_fade_keeps_the_bodys_gsaves_whatever_the_body_sets() {
+    let red = "1 0 0 setrgbcolor 0 0 64 48 rectfill";
+    for flat in ["87.625", "76.375", "1"] {
+        same(
+            Mode::Pure,
+            "",
+            &format!(
+                "<< >> begingroup 1 0 0 setrgbcolor \
+                 0.5 {{ {flat} setflat gsave 0 0 1 setrgbcolor }} faded grestore \
+                 0 0 64 48 rectfill endgroup"
+            ),
+            red,
+            3,
+            TOL,
+        );
+    }
+    for levels in [1, 64, 65, 200] {
+        same(
+            Mode::Pure,
+            "",
+            &format!(
+                "<< >> begingroup 1 0 0 setrgbcolor \
+                 0.5 {{ {levels} {{ gsave }} repeat 0 0 1 setrgbcolor }} faded \
+                 {levels} {{ grestore }} repeat 0 0 64 48 rectfill endgroup"
+            ),
+            red,
+            3,
+            TOL,
+        );
+    }
+    // The flatness the body leaves is the caller's afterwards, as with a
+    // layer; the caller's own is back after its grestore.
+    frame(
+        Mode::Pure,
+        "",
+        "12 setflat << >> begingroup \
+         0.5 { gsave 34 setflat } faded \
+         currentflat 34 ne { flatnessnotkept } if grestore \
+         currentflat 12 ne { flatnessnotrestored } if endgroup",
+        3,
+    );
+}
+
+/// A grouped fade whose body fails, caught by `stopped`: the fade is
+/// abandoned with its group open (a caught error closes no group). Once
+/// the program has closed what was left open, an enclosing fade is judged
+/// by its own group, not the abandoned one's, and no private state of the
+/// abandoned fade is left in the caller's graphics state.
+#[test]
+fn an_abandoned_grouped_fade_does_not_confuse_the_one_around_it() {
+    frame(
+        Mode::Pure,
+        "",
+        "<< >> begingroup \
+           0.5 { \
+             { 0.5 { << >> begingroup nosuchword } faded } stopped pop \
+             endgroup endgroup \
+             1 0 0 setrgbcolor 0 0 64 48 rectfill \
+           } faded \
+         endgroup",
+        3,
+    );
+    frame(
+        Mode::Pure,
+        "",
+        "12 setflat << >> begingroup \
+           { 0.5 { << >> begingroup nosuchword } faded } stopped pop \
+           endgroup endgroup \
+           currentflat 12 ne { flatnessleaked } if \
+         endgroup",
+        3,
+    );
+    // Left as it is, the abandoned group is still an open group at the
+    // end of the frame.
+    let e = error(
+        Mode::Pure,
+        "",
+        "<< >> begingroup { 0.5 { << >> begingroup nosuchword } faded } stopped pop endgroup",
+        3,
+    );
+    assert_eq!(e.kind, "unclosedgroup", "{e}");
+}
