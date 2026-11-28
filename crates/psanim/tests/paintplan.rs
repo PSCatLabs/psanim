@@ -292,6 +292,79 @@ fn a_procedure_that_leaves_the_stack_wrong_is_named() {
     );
 }
 
+/// A plan is laid on the canvas's own pixels. Inside a transparency group
+/// the program paints on the group's layer, whose shadow psanim cannot
+/// settle, so a plan there is refused, by name.
+#[test]
+fn a_plan_inside_a_transparency_group_is_refused() {
+    let head = "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use
+         /plan [ << /At 0 /For 0.5 /Path { 0 0 moveto 9 9 lineto }
+                    /Paint { 0 exch trimpath 1 setgray 0.5 setalpha 3 setlinewidth stroke } >> ] paintplan def";
+    for scene in [
+        "<< >> begingroup plan paintkept endgroup",
+        "<< >> begingroup plan paintall endgroup",
+    ] {
+        let mut m = Movie::load(
+            &format!("{head} /scene {{ {scene} }} def"),
+            &Options::default(),
+        )
+        .unwrap();
+        // The stroke ends at 0.5 s: `paintkept` lays it on step 5
+        // (`paintall` lays everything on every step).
+        let e = frame_err(&mut m, 5);
+        assert_eq!(e.kind, "groupnesting", "{e}");
+        assert!(e.message.contains("paint plan"), "{e}");
+    }
+    // On the first frame, though the plan has nothing to lay until 2 s
+    // (and none in progress for the overlay to show).
+    let late = "<< /Size [64 36] /Duration 4 /FPS 10 /Persist true >> animation /pkink use
+         /plan [ << /At 2 /For 0.5 /Path { 0 0 moveto 9 9 lineto } /Paint { pop } >> ] paintplan def";
+    for (scene, overlay) in [
+        ("<< >> begingroup plan paintkept endgroup", ""),
+        ("<< >> begingroup plan paintall endgroup", ""),
+        ("", "<< >> begingroup plan paintlive endgroup"),
+    ] {
+        let mut m = Movie::load(
+            &format!("{late} /scene {{ {scene} }} def /overlay {{ {overlay} }} def"),
+            &Options::default(),
+        )
+        .unwrap();
+        let e = frame_err(&mut m, 0);
+        assert_eq!(e.kind, "groupnesting", "{e}");
+        assert!(e.message.contains("paint plan"), "{e}");
+    }
+    // The tip only reads the path: it may be asked for inside a group.
+    let mut m = Movie::load(
+        &format!("{late} /scene {{ }} def /overlay {{ << >> begingroup plan painttip {{ pop pop pop pop }} if endgroup }} def"),
+        &Options::default(),
+    )
+    .unwrap();
+    m.render_frame(22).unwrap_or_else(|e| panic!("{e}"));
+    // Nor inside a pattern's PaintProc, where the canvas is the tile.
+    let mut m = Movie::load(
+        &format!(
+            "{head}
+             /pat << /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 16 16] /XStep 16 /YStep 16
+                     /PaintProc {{ pop plan paintall }} >> matrix makepattern def
+             /scene {{ pat setpattern 0 0 64 36 rectfill }} def"
+        ),
+        &Options::default(),
+    )
+    .unwrap();
+    let e = frame_err(&mut m, 0);
+    assert!(format!("{e}").contains("PaintProc"), "{e}");
+    // A group inside a stroke's own procedure is fine.
+    let mut m = Movie::load(
+        "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use
+         /plan [ << /At 0 /For 0.5 /Path { 0 0 moveto 9 9 lineto }
+                    /Paint { pop << /Alpha 0.5 >> begingroup 1 setgray 0 0 20 20 rectfill endgroup } >> ] paintplan def
+         /scene { plan paintkept } def",
+        &Options::default(),
+    )
+    .unwrap();
+    m.render_frame(8).unwrap_or_else(|e| panic!("{e}"));
+}
+
 #[test]
 fn paintkept_in_the_overlay_and_paintlive_in_the_scene_are_errors() {
     let head = "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use

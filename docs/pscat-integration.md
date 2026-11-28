@@ -10,7 +10,7 @@ PSCat to grow, and how the two repositories are built together.
 |---|---|
 | PSCat repository | https://github.com/PSCatLabs/pscat |
 | Branch | `feature/0.8.0`, PSCat's development branch for 0.8.0 (not released) |
-| Pinned revision | `cd67023`, recorded in `Cargo.lock` |
+| Pinned revision | `7306036`, recorded in `Cargo.lock` |
 | PSCat version | 0.7.1 (the branch has not bumped it yet) |
 
 The host API psanim needs was developed on `feature/psanim-library-api`
@@ -119,10 +119,12 @@ Found while building psanim, not needed to ship it:
 - **The gsave depth.** Done in 0.8.0 (PSCatLabs/pscat#1497):
   `gsave_depth`, which lets psanim put a body's open gsave levels back
   across `endgroup`.
-- **Control of the 16-bit fill shadow across `swap_canvas`**
-  (PSCatLabs/pscat#1506): a swap clears it, undocumented; psanim swaps
-  out and back on purpose before a persistent movie's step so that
-  frames played and frames sought to agree.
+- **Control of the 16-bit fill shadow.** Done in 0.8.0
+  (PSCatLabs/pscat#1506): `drop_fill_shadow`. A `swap_canvas` clears the
+  shadow, so a persistent movie's frames played in order and frames
+  sought to from a checkpoint (a page made from 8-bit pixels) differed by
+  a level in translucent fills; psanim drops it before each step that
+  either path might start from. A `Page` does not carry the shadow.
 - **Virtual files**: a host serving `(name) run` from memory.
 - **A host `image`**: painting host pixels under the current CTM.
 - **Source positions for procedure bodies**, which would turn the

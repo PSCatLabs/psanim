@@ -13,7 +13,7 @@ use pscat::host::Value;
 use pscat::{Interp, PsError};
 
 use crate::ctx::{Canvas, step_reaching};
-use crate::ops::{OpResult, Shared, fail, reg, with_canvas_pixels};
+use crate::ops::{OpResult, Shared, fail, reg};
 
 /// The most strokes a plan may hold, and the most units (a whole stroke,
 /// or one pass of a soak) over all of them: the per-frame work is bounded
@@ -577,12 +577,30 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // - .paintsettle -    drop PSCat's 16-bit shadow of the canvas before a
     // unit is laid, so each unit composites onto the 8-bit pixels alone:
     // laid on its own step, or with the whole board in one go, or shown in
-    // the overlay, it then gives the same pixels. It swaps the canvas out
-    // and back (`with_canvas_pixels` with nothing to do), relying on
-    // `swap_canvas` clearing the shadow; PSCatLabs/pscat#1506 asks for that
-    // to be documented and for an explicit call, which is the follow-up.
+    // the overlay, it then gives the same pixels (`Interp::drop_fill_shadow`,
+    // PSCatLabs/pscat#1506). Not inside a transparency group: the call
+    // reaches the page below the group, never the group's own layer, so
+    // units laid there would composite on an unsettled shadow, and a movie
+    // played and the same movie sought to could differ.
     reg(interp, ctx, ".paintsettle", |i, ctx| {
-        with_canvas_pixels(i, ctx, |_, _, _, _| {})
+        refuse_plan_in_group(i, ctx)?;
+        if !i.drop_fill_shadow() {
+            // Inside a pattern's PaintProc the canvas is the tile, which
+            // PSCat does not let a host settle (nor swap: this failed
+            // there before, too).
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "a paint plan cannot be laid inside a pattern's PaintProc: lay it on the canvas, or paint the pattern inside a stroke's /Paint procedure",
+            );
+        }
+        Ok(())
+    });
+    // - .paintgroupcheck -    the same refusal at the start of `paintkept`,
+    // `paintall` and `paintlive`, so a plan inside a group fails on the
+    // first frame, not on the first frame that has something to lay.
+    reg(interp, ctx, ".paintgroupcheck", |i, ctx| {
+        refuse_plan_in_group(i, ctx)
     });
     // k got want .paintbad -    a stroke's procedure left the stack wrong
     reg(interp, ctx, ".paintbad", |i, ctx| {
@@ -612,6 +630,20 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             format!("paintplan: stroke {k}: /{field} {what}{given}"),
         )
     });
+}
+
+/// A paint plan paints each unit onto the canvas's own pixels, with its
+/// 16-bit shadow dropped first. Inside a transparency group the program
+/// paints on the group's layer, which that drop does not reach.
+fn refuse_plan_in_group(i: &Interp, ctx: &Shared) -> OpResult {
+    if crate::groups::groups_open(i) == 0 {
+        return Ok(());
+    }
+    crate::ops::group_fail(
+        ctx,
+        "a paint plan cannot be laid inside begingroup ... endgroup",
+        "`paintkept`, `paintall` and `paintlive` paint each unit onto the canvas's own pixels so that a frame played and the same frame sought to agree, and inside a transparency group the program paints on the group's layer instead. Close the group before the plan, or put a group inside a stroke's /Paint procedure.",
+    )
 }
 
 #[cfg(test)]
