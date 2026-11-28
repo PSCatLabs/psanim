@@ -2039,3 +2039,53 @@ fn a_missing_library_prerequisite_is_said_plainly() {
         "{e}"
     );
 }
+
+/// One rule for the clock words under `--fps` (PSCatLabs/psanim#122):
+/// `fps` is the rate frames are shown at and `steprate` the rate the movie
+/// steps at, everywhere; `frame` and `dt` count whatever is running, a
+/// step of a persistent scene or a simulation, or a frame shown otherwise;
+/// and setup's `dt` is the one its scene will see (setup here runs after
+/// the procedures are defined, so a simulation is one already). Declared at 30, shown
+/// at 20, frame 4 is t = 0.2: step 6 of a persistent movie.
+#[test]
+fn the_clock_words_follow_one_rule_under_fps() {
+    let report = "frame =only ( ) print dt 600 mul round cvi =only ( ) print fps cvi =only ( ) print steprate cvi ==";
+    let opts = Options {
+        fps: Some(20.0),
+        ..Options::default()
+    };
+    let run = |head: &str, body: &str| {
+        let src = format!(
+            "<< /Size [16 16] /Duration 1 /FPS 30 {head} >> animation\n\
+             {body}\n(setup ) print dt 600 mul round cvi =only ( ) print fps cvi =only ( ) print steprate cvi =="
+        );
+        let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"));
+        let setup = m.take_output();
+        m.render_frame(4).unwrap_or_else(|e| panic!("{e}"));
+        (setup, m.take_output())
+    };
+    // A persistent movie: its scene runs once a declared step, steps 0..=6;
+    // its overlay once, for the frame shown.
+    let (setup, frames) = run(
+        "/Persist true",
+        &format!(
+            "/scene {{ (scene ) print {report} }} def /overlay {{ (overlay ) print {report} }} def"
+        ),
+    );
+    assert_eq!(setup, "setup 20 20 30\n");
+    let mut want: String = (0..=6).map(|k| format!("scene {k} 20 20 30\n")).collect();
+    want.push_str("overlay 4 30 20 30\n");
+    assert_eq!(frames, want);
+    // A simulation at /StepRate 120: its step runs once a tick, its scene
+    // once, for the frame shown.
+    let (setup, frames) = run(
+        "/StepRate 120",
+        &format!("/step {{ }} def /scene {{ (scene ) print {report} }} def"),
+    );
+    assert_eq!(setup, "setup 30 20 120\n");
+    assert_eq!(frames, "scene 4 30 20 120\n");
+    // A pure movie: frames shown, at the shown rate.
+    let (setup, frames) = run("", &format!("/scene {{ (scene ) print {report} }} def"));
+    assert_eq!(setup, "setup 30 20 20\n");
+    assert_eq!(frames, "scene 4 30 20 20\n");
+}
