@@ -115,14 +115,19 @@ pub const API: &[ApiEntry] = &[
         "clock",
         "frame",
         "-  frame  int",
-        "The index of the frame being drawn (the tick index inside `step`).",
+        "The index of what is running: in a persistent movie's scene the step being painted (at the declared FPS, whatever `--fps` it is shown at), inside `step` the tick, otherwise the frame being shown (at `fps`).",
     ),
-    e("clock", "fps", "-  fps  num", "The movie's frame rate."),
+    e(
+        "clock",
+        "fps",
+        "-  fps  num",
+        "The rate frames are shown at: the declared FPS, or the `--fps` the movie is rendered or shown at. The same everywhere; the rate the movie steps at is `steprate`.",
+    ),
     e(
         "clock",
         "dt",
         "-  dt  seconds",
-        "The length of one frame; inside `step`, the length of one simulation tick.",
+        "The length of one of what `frame` counts: in a persistent movie's scene one declared step, inside `step` one simulation tick, otherwise one frame shown. In setup, the `dt` the scene will see.",
     ),
     e(
         "clock",
