@@ -48,7 +48,14 @@ jobs:
       # rest are reused.
       - name: The engine's identity
         id: engine
-        run: echo "id=$(git rev-parse HEAD:crates HEAD:Cargo.lock | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        # What the binary is built from: the engine and CLI sources, the
+        # libraries and catalog compiled into it, and the manifests. Not the
+        # tests or examples: a change to those renders nothing differently.
+        run: |
+          id=$(git rev-parse HEAD:Cargo.lock HEAD:Cargo.toml \
+                 HEAD:crates/psanim/Cargo.toml HEAD:crates/psanim/src HEAD:crates/psanim/lib HEAD:crates/psanim/catalog \
+                 HEAD:crates/psanim-cli/Cargo.toml HEAD:crates/psanim-cli/src | sha256sum | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: Restore rendered films
         uses: actions/cache/restore@v4
         with:
