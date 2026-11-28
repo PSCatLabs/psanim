@@ -165,17 +165,32 @@
 % opened since). The body runs one gsave above the group's own level, so a
 % `grestore` past its start shows as a lost level; the native halves read
 % the depth before and after (PSCat's gsave depth), and the levels the body
-% left open are taken off, kept, and put back after `endgroup`. The
-% record's index rides the execution stack in a small procedure, where the
-% body cannot reach it.
+% left open are taken off, kept, and put back after `endgroup`.
+%
+% The body is run from a small procedure, `[proc] 0 get exec n
+% .groupbodydone`: the record's index n rides the execution stack, where
+% the body cannot reach it, and the body is fetched and `exec`ed, so a
+% body that is an operator, a name or a string runs as `exec` runs it. The
+% operators in it are the ones the prelude saw (a movie that redefines
+% `exec` or `get` changes nothing here). A body that `restore`s a save
+% made outside it erases that procedure (and closes the group):
+% `.groupcheck` then finds the body's end was never recorded.
+%
+% Not detected: a body that `grestore`s past its start and then `gsave`s
+% again. Its depth is unchanged; it gets back the state the fade began
+% with, where a layer would give back the caller's saved level.
+/.execop /exec load def
+/.getop /get load def
 /.groupfaded {
   currentalpha currentblendmode
   1 setalpha /Normal setblendmode
   3 -1 roll begingroup
-  gsave
   setblendmode setalpha
+  gsave
   .groupopened
-  /exec load exch /.groupbodydone load 4 array astore cvx exec
+  exch 1 array astore 0 /.getop load /.execop load 5 -1 roll
+  /.groupbodydone load 6 array astore cvx exec
+  .groupcheck
   gstate currentgstate 3 1 roll
   { grestore gstate currentgstate exch } repeat
   endgroup

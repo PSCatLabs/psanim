@@ -101,6 +101,7 @@ fn begin_as_group(i: &mut Interp, ctx: &Shared, end: &LayerEnd) -> OpResult {
         who: end.who,
         opened: None,
         depth: 0,
+        done: false,
     });
     Ok(())
 }
@@ -1623,6 +1624,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     who: "`faded`",
                     opened: Some(now),
                     depth,
+                    done: false,
                 }),
             }
             c.fades.len() - 1
@@ -1662,7 +1664,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let depth = crate::groups::gsave_depth(i);
         if depth < f.depth {
             // The body ran `grestore` past the graphics state it began
-            // with (it popped the guard level the prelude pushed).
+            // with (it popped the guard level the prelude pushed). A body
+            // that pops it and pushes a level again is not detected: the
+            // depth is the same.
             return group_fail(
                 ctx,
                 format!(
@@ -1672,10 +1676,33 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "inside a transparency group, `faded` and `blended` run as a group of their own, and the start of a group is a floor `grestore` cannot pass. Pair every grestore in the body with a gsave in the body.",
             );
         }
+        if let Some(f) = ctx.borrow_mut().fades.get_mut(index) {
+            f.done = true;
+        }
         let left = (depth - f.depth) as i64;
         i.push_int(left);
         i.push_int(left);
         Ok(())
+    });
+    // After the body's procedure: its end must have been recorded. It is
+    // not when the body ran `restore` on a save made outside it, which
+    // closes the fade's group and erases the procedure that carried the
+    // record's index (it was made after that save).
+    reg(interp, ctx, ".groupcheck", |_, ctx| {
+        let (done, who) = {
+            let c = ctx.borrow();
+            c.fades
+                .last()
+                .map_or((false, "`faded`"), |f| (f.done, f.who))
+        };
+        if done {
+            return Ok(());
+        }
+        group_fail(
+            ctx,
+            format!("the body of {who} ran restore on a save made outside it"),
+            "inside a transparency group, `faded` and `blended` run as a group of their own, and a restore of an earlier save closes that group. Pair a restore in the body with a save in the body, or close the group before the fade.",
+        )
     });
     // The end of a frame's scene (or overlay), inside its run: a group
     // still open there is a misplaced `endgroup`. (PSCat would close it at

@@ -241,6 +241,8 @@ pub(crate) struct FadeGroup {
     pub opened: Option<(usize, Option<crate::groups::GroupId>)>,
     /// The graphics-state depth the body began at.
     pub depth: usize,
+    /// Whether the body's end was recorded (`.groupbodydone` ran).
+    pub done: bool,
 }
 
 pub(crate) const MAX_SCOPES: usize = 256;

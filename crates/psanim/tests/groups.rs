@@ -956,3 +956,77 @@ fn an_abandoned_grouped_fade_does_not_confuse_the_one_around_it() {
     );
     assert_eq!(e.kind, "unclosedgroup", "{e}");
 }
+
+/// A grouped fade runs its body as `exec` would, whatever the body is and
+/// whatever the movie has done to the names `exec` and `get`.
+#[test]
+fn a_grouped_fade_runs_any_body_as_exec_does() {
+    // A movie that redefines `exec`: the body still runs.
+    same(
+        Mode::Pure,
+        "/myexec { pop } def",
+        &format!(
+            "/exec {{ pop }} def /get {{ pop pop 0 }} def << >> begingroup 0.5 {{ {SHAPES} }} faded endgroup"
+        ),
+        &format!("0.5 {{ {SHAPES} }} faded"),
+        3,
+        TOL,
+    );
+    // An operator, an executable name and an executable string as bodies:
+    // the same as with a layer.
+    for (setup, a, b) in [
+        (
+            "",
+            "<< >> begingroup 123 0.5 /pop load faded endgroup",
+            "123 0.5 /pop load faded",
+        ),
+        (
+            "/drawit { 1 0 0 setrgbcolor 26 24 15 0 360 arc fill } def",
+            "<< >> begingroup 0.5 /drawit cvx faded endgroup",
+            "0.5 /drawit cvx faded",
+        ),
+        (
+            "",
+            "<< >> begingroup 0.5 (1 0 0 setrgbcolor 26 24 15 0 360 arc fill) cvx faded endgroup",
+            "0.5 (1 0 0 setrgbcolor 26 24 15 0 360 arc fill) cvx faded",
+        ),
+    ] {
+        same(Mode::Pure, setup, a, b, 3, TOL);
+    }
+}
+
+/// What a grouped fade's body may not do to the graphics-state stack, and
+/// what it cannot be caught doing.
+#[test]
+fn a_grouped_fades_body_and_the_levels_below_it() {
+    // A restore of a save made outside the body closes the fade's group.
+    let e = error(
+        Mode::Pure,
+        "",
+        "<< >> begingroup save 0.5 { restore } faded endgroup",
+        3,
+    );
+    assert_eq!(e.kind, "groupnesting", "{e}");
+    assert!(e.message.contains("restore"), "{e}");
+    // A grestore past the body's start is refused.
+    let e = error(
+        Mode::Pure,
+        "",
+        "gsave << >> begingroup 0.5 { grestore } faded endgroup grestore",
+        3,
+    );
+    assert_eq!(e.kind, "groupnesting", "{e}");
+    // Popping past the start and pushing again is not detected; the body
+    // then has the state the fade began with, the caller's alpha and
+    // blend mode among it, never the group's own.
+    frame(
+        Mode::Pure,
+        "",
+        "<< >> begingroup 0.4 setalpha /Multiply setblendmode \
+         0.5 { grestore gsave } faded \
+         currentalpha 0.4 sub abs 0.001 gt { alphaleaked } if \
+         currentblendmode /Multiply ne { blendleaked } if \
+         grestore endgroup",
+        3,
+    );
+}

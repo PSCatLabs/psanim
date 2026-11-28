@@ -169,8 +169,12 @@ What psanim does about it:
   prelude) by a layer's rules: the caller's alpha and blend mode go to
   the marks inside, the graphics state the body leaves outlasts it, gsave
   levels included (counted with `gsave_depth`, taken off before `endgroup`
-  and put back after, however many and whatever the body set), and a
-  body that `grestore`s past its start is refused; a body must leave its
+  and put back after, however many and whatever the body set); a body
+  that ends below the depth it began at (a `grestore` past its start) or
+  that `restore`s a save made outside it is refused. Not detected: a body
+  that `grestore`s past its start and `gsave`s again, which gets back the
+  state the fade began with, where a layer would give back the caller's
+  saved level; a body must leave its
   fade's own group innermost, checked by identity; a frame must close
   its groups (`unclosedgroup`).
 - What PSCat counts: groups at the page's level, opened by any route
