@@ -309,7 +309,8 @@ fn a_plan_inside_a_transparency_group_is_refused() {
             &Options::default(),
         )
         .unwrap();
-        // The stroke ends at 0.5 s: step 5 is the one that lays it.
+        // The stroke ends at 0.5 s: `paintkept` lays it on step 5
+        // (`paintall` lays everything on every step).
         let e = frame_err(&mut m, 5);
         assert_eq!(e.kind, "groupnesting", "{e}");
         assert!(e.message.contains("paint plan"), "{e}");
@@ -339,6 +340,19 @@ fn a_plan_inside_a_transparency_group_is_refused() {
     )
     .unwrap();
     m.render_frame(22).unwrap_or_else(|e| panic!("{e}"));
+    // Nor inside a pattern's PaintProc, where the canvas is the tile.
+    let mut m = Movie::load(
+        &format!(
+            "{head}
+             /pat << /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 16 16] /XStep 16 /YStep 16
+                     /PaintProc {{ pop plan paintall }} >> matrix makepattern def
+             /scene {{ pat setpattern 0 0 64 36 rectfill }} def"
+        ),
+        &Options::default(),
+    )
+    .unwrap();
+    let e = frame_err(&mut m, 0);
+    assert!(format!("{e}").contains("PaintProc"), "{e}");
     // A group inside a stroke's own procedure is fine.
     let mut m = Movie::load(
         "<< /Size [64 36] /Duration 2 /FPS 10 /Persist true >> animation /pkink use
