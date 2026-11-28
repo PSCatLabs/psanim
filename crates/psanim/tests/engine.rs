@@ -1999,6 +1999,21 @@ fn raise_stops_with_the_programs_own_message() {
     };
     assert_eq!(e.kind, "raised", "{e}");
     assert_eq!(e.message, "no third frame", "{e}");
+    // Caught, cleaned up after and stopped again, it is still that error.
+    let e = load_err(
+        "<< /Size [8 8] >> animation { (original reason) raise } stopped { /x 0 param pop stop } if /scene { } def",
+    );
+    assert_eq!(e.kind, "raised", "{e}");
+    assert_eq!(e.message, "original reason", "{e}");
+    // Given the wrong operand, or none, it fails as any word does, with
+    // that error's own advice.
+    for (source, kind) in [("42 raise", "typecheck"), ("raise", "stackunderflow")] {
+        let e = load_err(&format!(
+            "<< /Size [8 8] >> animation {source} /scene {{ }} def"
+        ));
+        assert_eq!(e.kind, kind, "{e}");
+        assert!(e.hint.is_some(), "{e}");
+    }
     // Caught, it is an error like any other, and does not describe a
     // later one.
     let e = load_err(

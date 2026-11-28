@@ -545,10 +545,6 @@ fn is_sentence(command: &str) -> bool {
 }
 
 fn explain(kind: &str, command: Option<&str>) -> Option<String> {
-    // The program's own message needs no gloss.
-    if command == Some("raise") {
-        return None;
-    }
     if let Some(c) = command.filter(|c| is_sentence(c)) {
         // PSCat's libraries: `X needs (lib/Y.ps) run first`.
         let needs = c.split_once(" needs ").and_then(|(lib, rest)| {
@@ -1555,6 +1551,17 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         e.kind = kind.to_string();
         e.message = message;
     }
+    // A `raise`: the error is its rangecheck, whether it escaped at once or
+    // was caught, cleaned up after and stopped again. (A `raise` given the
+    // wrong operand fails as something else, and is reported as that.)
+    let raised = (d.name == "rangecheck" && d.command.as_deref() == Some("raise"))
+        .then(|| ctx.borrow().raised.clone())
+        .flatten();
+    let is_raised = raised.is_some();
+    if let Some(message) = raised {
+        e.kind = "raised".to_string();
+        e.message = message;
+    }
     // The program's own procedures; the prelude's plumbing (a combinator's
     // `{ exec .timepop }`) would only be noise between them.
     e.backtrace = d
@@ -1585,7 +1592,12 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     stack.reverse();
     e.stack = stack;
     interp.clear_operands();
-    e.hint = hint.or_else(|| explain(d.name, d.command.as_deref()));
+    // The program's own message needs no gloss.
+    e.hint = if is_raised {
+        None
+    } else {
+        hint.or_else(|| explain(d.name, d.command.as_deref()))
+    };
     e
 }
 
