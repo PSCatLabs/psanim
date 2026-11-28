@@ -5,11 +5,47 @@
 #   scripts/build_gallery.sh [name ...]        # all pieces, or just the named ones
 #   PREVIEW=1 scripts/build_gallery.sh         # half size, for a quick look
 #   NOGIF=1 scripts/build_gallery.sh           # no GIFs (what the published site uses)
+#   FORCE=1 scripts/build_gallery.sh           # render even what is up to date
+# A piece is skipped when its outputs are there and were made from the same sources by the
+# same tools: site/gallery/<name>/.key holds a hash of every file in gallery/<name>/, this
+# script, the options above, the encoder (`ffmpeg -version`) and the engine (the binary's
+# hash, or GALLERY_ENGINE_ID when that is set: the published site's build sets it from the
+# engine's sources, which is stable across machines where a binary's bytes need not be).
+# Nothing is skipped while PSCAT_LIB, PSCAT_HOME or PSCAT_ROOT is set: PSCat then reads
+# libraries from disk, which no key here covers.
 set -euo pipefail
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
 cargo build --release -q -p psanim-cli
 P=target/release/psanim
 scale=${PREVIEW:+--scale 0.5}
+# The key of one piece. Any file that cannot be read fails the build: a key made
+# from part of the inputs would let a stale film pass as fresh.
+film_key() {
+  python3 - "$@" <<'PY'
+import hashlib, os, subprocess, sys
+engine, preview, nogif, script, piece = sys.argv[1:6]
+h = hashlib.sha256()
+def add(label, data):
+    h.update(label.encode() + b"\0" + hashlib.sha256(data).digest())
+add("engine", engine.encode()); add("preview", preview.encode()); add("nogif", nogif.encode())
+add("encoder", subprocess.run(["ffmpeg", "-version"], check=True, capture_output=True).stdout)
+add("script", open(script, "rb").read())
+files = sorted(os.path.join(d, f) for d, _, fs in os.walk(piece) for f in fs)
+if not files:
+    sys.exit(f"no files in {piece}")
+for f in files:
+    add(os.path.relpath(f, piece), open(f, "rb").read())
+print(h.hexdigest())
+PY
+}
+if [ -n "${GALLERY_ENGINE_ID:-}" ]; then
+  engine=$GALLERY_ENGINE_ID
+else
+  engine=$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$P")
+fi
+ondisk=${PSCAT_LIB:-}${PSCAT_HOME:-}${PSCAT_ROOT:-}
+rendered=0 kept=0
 names=("$@")
 if [ ${#names[@]} -eq 0 ]; then
   for d in gallery/*/; do names+=("$(basename "$d")"); done
@@ -19,6 +55,21 @@ for name in "${names[@]}"; do
   [ -f "$src" ] || { echo "no $src" >&2; exit 1; }
   out=site/gallery/$name
   mkdir -p "$out"
+  # Every file of the piece (source, data, recordings), by name and content.
+  key=$(film_key "$engine" "${PREVIEW:-}" "${NOGIF:-}" "$self" "gallery/$name")
+  want=("$out/$name.mp4" "$out/poster.png" "$out/sheet.png" "$out/info.json" "$out/check.json" "$out/render.json" "$out/$name.ps")
+  [ -n "${NOGIF:-}" ] || want+=("$out/$name.gif")
+  fresh=1
+  if [ -n "${FORCE:-}" ] || [ -n "$ondisk" ] || [ ! -f "$out/.key" ] || [ "$(cat "$out/.key")" != "$key" ]; then
+    fresh=0
+  fi
+  for f in "${want[@]}"; do [ -s "$f" ] || fresh=0; done
+  if [ "$fresh" = 1 ]; then
+    echo "== $name (up to date)"
+    kept=$((kept + 1))
+    continue
+  fi
+  rm -f "$out/.key"
   echo "== $name"
   # A piece that reads host data names its recording: "% Signals: FILE.csv" (beside it).
   sig=()
@@ -41,4 +92,7 @@ for name in "${names[@]}"; do
   fi
   cp "$src" "$out/$name.ps"
   python3 -c "import json;r=json.load(open('$out/render.json'));print('   %d frames %dx%d in %.1fs on %d threads (%.1f fps), %.1f MB' % (r['frames'],r['width'],r['height'],r['total_seconds'],r['threads'],r['frames_per_second'],r['bytes']/1e6))"
+  echo "$key" > "$out/.key"
+  rendered=$((rendered + 1))
 done
+echo "gallery: $rendered rendered, $kept up to date"
