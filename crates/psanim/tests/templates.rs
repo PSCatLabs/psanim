@@ -543,8 +543,9 @@ fn a_template_edited_in_place_refuses_bad_content() {
 // two notes legible together during a handoff, a card left empty between
 // notes, a sentence shown unfinished while it is revealed, and a closing
 // hold too short or too long. These tests render a poem film at 480 px
-// wide and read the card's column (right of 58% of the width, where only
-// the card is drawn) frame by frame, in grey.
+// wide and read the card's column (right of 58% of the width and below the
+// heading's band, the top 22% of the height, where only the card is drawn)
+// frame by frame, in grey.
 //
 // - A *rest* is a run of at least three identical frames of the column.
 //   The rests before the card are those identical to the first frame.
@@ -577,6 +578,16 @@ const MAX_PARTIAL: usize = 6;
 /// Pixels of legible ink that count as text (a letter of the smallest
 /// type on the card has about this many at 480 px wide).
 const SOME_INK: usize = 25;
+/// The outgoing text is a ghost when its presence (how inked its letters
+/// are, as a fraction of when it is whole, less the ink between them) is
+/// in this range: faded enough to look half gone, present enough to be
+/// seen. Round 3's review 1 caught such a frame at 16.72 s of the brief's
+/// film (frame 501, the "turn" note at about 0.4).
+const GHOST: (f64, f64) = (0.2, 0.8);
+/// The most such frames a handoff may have. A fade needs frames between
+/// whole and gone, and a cut is a pop (`psanim check` flags it); one frame
+/// (1/30 s) is the least a fade can show, wherever the frames fall.
+const MAX_GHOSTS: usize = 1;
 
 struct CardScan {
     fps: f64,
@@ -589,6 +600,9 @@ struct CardScan {
     /// Frames, in a handoff, where the outgoing text is still legible in
     /// its place and other ink is legible beside it.
     overlaps: Vec<usize>,
+    /// Per handoff: the frames where the outgoing text is caught half gone,
+    /// its presence between GHOST.0 and GHOST.1, with the presence.
+    ghosts: Vec<Vec<(usize, f64)>>,
 }
 
 fn grey(rgb: &[u8]) -> u8 {
@@ -609,6 +623,8 @@ fn scan_card(file: &str) -> CardScan {
     let (w, h) = (meta.pixel_width as usize, meta.pixel_height as usize);
     let x0 = (w as f64 * 0.58) as usize;
     let cw = w - x0;
+    let y0 = (h as f64 * 0.22) as usize; // under the heading, which may be wide
+    let ch = h - y0;
     let matte = meta
         .background
         .map_or([0, 0, 0], |c| c.map(|v| (v * 255.0).round() as u8));
@@ -618,7 +634,7 @@ fn scan_card(file: &str) -> CardScan {
     psanim::render::render_frames_from(movie, &source, &options, &indices, 4, |r| {
         raster::flatten_onto(&r.premultiplied, matte, &mut flat);
         let mut col = Vec::with_capacity(cw * h);
-        for y in 0..h {
+        for y in y0..h {
             for x in x0..w {
                 let i = (y * w + x) * 4;
                 col.push(grey(&flat[i..i + 3]));
@@ -629,7 +645,7 @@ fn scan_card(file: &str) -> CardScan {
     })
     .unwrap();
     let n = cols.len();
-    let npix = cw * h;
+    let npix = cw * ch;
 
     let mut rests: Vec<(usize, usize)> = Vec::new();
     let mut a = 0;
@@ -707,8 +723,9 @@ fn scan_card(file: &str) -> CardScan {
     // end up: text passing over it inks letters and gaps alike. It is
     // legible at LEGIBLE or more. The incoming text is whatever legible ink
     // lies outside the outgoing one's letters.
-    let rows = h;
+    let rows = ch;
     let mut overlaps = Vec::new();
+    let mut ghosts = Vec::new();
     for c in 0..texts.len().saturating_sub(1) {
         let (out_end, in_start) = (texts[c].1.1, texts[c + 1].0);
         let f = texts[c].1.0;
@@ -756,6 +773,7 @@ fn scan_card(file: &str) -> CardScan {
                 (letters, gaps)
             })
             .collect();
+        let mut caught = Vec::new();
         for k in out_end..in_start {
             let (letters, gaps): (Vec<usize>, Vec<usize>) = (
                 lines.iter().flat_map(|l| l.0.iter().copied()).collect(),
@@ -771,6 +789,9 @@ fn scan_card(file: &str) -> CardScan {
                 .map(|&p| (diff(k, p) / typical).min(1.0))
                 .sum::<f64>()
                 / gaps.len().max(1) as f64;
+            if (GHOST.0..GHOST.1).contains(&(on - off)) {
+                caught.push((k, on - off));
+            }
             let present = on - off >= LEGIBLE;
             let other = (0..npix)
                 .filter(|&p| !near_mask[p] && diff(k, p) >= LEGIBLE * typical)
@@ -779,6 +800,7 @@ fn scan_card(file: &str) -> CardScan {
                 overlaps.push(k);
             }
         }
+        ghosts.push(caught);
     }
     CardScan {
         fps: meta.fps,
@@ -786,6 +808,7 @@ fn scan_card(file: &str) -> CardScan {
         texts,
         inked,
         overlaps,
+        ghosts,
     }
 }
 
@@ -844,6 +867,22 @@ fn the_card_never_shows_two_notes_legibly_at_once() {
                 k as f64 / s.fps,
                 s.overlaps
             ));
+        }
+    });
+}
+
+#[test]
+fn no_note_lingers_as_a_ghost() {
+    scan_all(|file, s, failures| {
+        for (c, caught) in s.ghosts.iter().enumerate() {
+            if caught.len() > MAX_GHOSTS {
+                failures.push(format!(
+                    "{file}: text {c} is caught half gone in {} frames as it leaves, from {:.2} s: {:?}",
+                    caught.len(),
+                    caught[0].0 as f64 / s.fps,
+                    caught
+                ));
+            }
         }
     });
 }
@@ -936,4 +975,41 @@ fn the_poem_card_adds_no_quotation_marks() {
             );
         }
     }
+}
+
+/// The `/Params` of a poem film, as the text between `<< /Params <<` and
+/// `>> >> instance`.
+fn film_params(file: &str) -> String {
+    let source = template_source(file);
+    let start = source.find("<< /Params <<").unwrap() + "<< /Params <<".len();
+    let end = start + source[start..].find(">> >> instance").unwrap();
+    source[start..end].to_string()
+}
+
+#[test]
+fn no_word_is_left_alone_on_the_last_line_of_a_card_text() {
+    // Round 3's review 2 found "instant." alone on the last line of the
+    // brief's turn note. The card's texts are wrapped at load time; this
+    // runs the template with each film's content and prints the last line
+    // of every text that takes more than one.
+    let mut failures = Vec::new();
+    for (file, _) in CARD_FILMS {
+        let content = if file == "poem.ps" {
+            String::new()
+        } else {
+            format!("<< {} >> {{ def }} forall", film_params(file))
+        };
+        let source = template_source("poem.ps");
+        let marker = "% ===================== nothing below here needs to change";
+        let source = source.replacen(marker, &format!("{content}\n{marker}"), 1)
+            + "\n[ pm-notelines aload pop pm-readlines ] { dup length 1 gt \
+               { dup length 1 sub get = } { pop } ifelse } forall\n";
+        let mut m = load(&source).unwrap_or_else(|e| panic!("{file}: {e}"));
+        for line in m.take_output().lines() {
+            if line.split_whitespace().count() == 1 {
+                failures.push(format!("{file}: a text ends on one word alone: {line:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
