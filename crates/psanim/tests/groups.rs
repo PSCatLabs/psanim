@@ -972,6 +972,17 @@ fn a_grouped_fade_runs_any_body_as_exec_does() {
         3,
         TOL,
     );
+    // Nor does a movie that defines psanim's own private names.
+    same(
+        Mode::Pure,
+        "",
+        &format!(
+            "/.gfops [ /pop load /pop load /pop load ] def /.execop /pop load def /.getop {{ pop pop 0 }} def << >> begingroup 0.5 {{ {SHAPES} }} faded endgroup"
+        ),
+        &format!("0.5 {{ {SHAPES} }} faded"),
+        3,
+        TOL,
+    );
     // An operator, an executable name and an executable string as bodies:
     // the same as with a layer.
     for (setup, a, b) in [
