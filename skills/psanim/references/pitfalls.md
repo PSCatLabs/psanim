@@ -408,6 +408,19 @@ procedure called `step` makes the movie a simulation and the engine
 calls it every tick (usually failing with a stack underflow in your
 procedure, "in step 0"). Rename yours.
 
+## A PSCat library says it needs another
+
+`drykit needs (lib/paintkit.ps) run first`: PSCat's libraries check what
+they are built on when they load. Run the file it names before the one
+that complained; the top of each library file lists its own
+(`% @requires:`).
+
+## Stopping with a message of your own
+
+`(--param style must be /flat or /round) raise` stops the movie with that
+text as the error, in setup or in a frame. Use it to check parameters and
+content; do not print and then run an undefined name.
+
 ## `undefined` for a word that sounds right
 
 Words like `placetext-right` or `showcentered` are easy to imagine and do

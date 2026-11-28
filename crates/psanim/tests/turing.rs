@@ -119,10 +119,10 @@ fn a_machine_that_never_halts_stops_at_max_steps() {
 #[test]
 fn a_run_that_misses_expect_fails_setup() {
     let e = entry("/Expect << /Steps 106 /Ones 13 >>").unwrap_err();
-    assert!(e.contains("turing-run-differs-from-Expect"), "{e}");
+    assert!(e.contains("does not meet /Expect"), "{e}");
     assert!(entry("/Expect << /Steps 107 /Ones 13 /Tape (10111111111111) >>").is_ok());
     let e = entry("/Table [ [/A 0 1 /R /A] ] /MaxSteps 5 /Expect << /Steps 5 >>").unwrap_err();
-    assert!(e.contains("turing-run-differs-from-Expect"), "{e}");
+    assert!(e.contains("does not meet /Expect"), "{e}");
 }
 
 #[test]

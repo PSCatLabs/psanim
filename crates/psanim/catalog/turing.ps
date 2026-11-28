@@ -106,7 +106,7 @@ tm-expect null ne {
   tm-bad {
     (turing: the run does not meet /Expect: ) print tm-n tm-num print ( steps, ) print
     tm-ones tm-num print ( ones, tape ) print tm-final print tm-halted { () } { (, not halted) } ifelse =
-    turing-run-differs-from-Expect
+    (turing: the run does not meet /Expect) raise
   } if
 } if
 

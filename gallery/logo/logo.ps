@@ -22,12 +22,9 @@
 /ground-is { logo-ground eq } def
 
 % A value not in the list stops the movie with an error that names the allowed ones.
-% The message is the error itself: printing in setup is dropped while psanim reads
-% the declaration, so a printed message would not be seen.
 /one-of { % value [allowed ...] (message) -> -
   3 1 roll false exch { 2 index eq or } forall exch pop
-  { pop } {
-    cvn cvx exec } ifelse } def
+  { pop } { raise } ifelse } def
 logo-form [(lockup) (mark) (icon) (social)]
   (--param form must be lockup, mark, icon or social) one-of
 logo-ground [(dark) (light) (github) (transparent)]
