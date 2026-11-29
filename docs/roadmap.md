@@ -159,7 +159,8 @@ agent with the report it came from (summarised in
 PSCat's pixel faces are options of the catalog's devices (#101). Since
 #139 the gallery's terminals and LED signs set one; Banner's printer keeps
 psanim's own font (in a blind before-and-after review its Pinpoint header
-read less like pin impressions at the film's print size). Whether the
+read less like pin impressions at the film's print size; retried in
+Pinpoint-Sparse in #142, whose `#` letters printed lighter). Whether the
 entries' *defaults* should become the faces was decided there; no default
 changed, because a default restyles every user of the entry. Every entry is
 also rendered with its defaults, alone and as a component, by
@@ -187,7 +188,14 @@ today:
   `/PageLines` (as Banner does) changes length, tear times and layout. And
   at Banner's print size Pinpoint's closer columns run its strokes together
   and its 2 by 2 period makes dotted leaders read as squares; smaller dots
-  only made it paler (tried in #139). Users of the default: Banner,
+  only made it paler (tried in #139). Those objections are Draft's:
+  `/Pinpoint-Sparse` (#142) has psanim's cell, dot pitch and one-dot period,
+  so banner pages, tear times and leaders stay as they are. It is still
+  not recommended as the default: it changes the shape of 59 of the 95
+  printable characters as printed, its `#` has 16 dots against psanim's
+  20 so banner letters print lighter (Banner kept psanim's font for that),
+  and PSCat calls its name a working name. Revisit when the name is
+  final, as a choice between two equal-geometry fonts. Users of the default: Banner,
   `crates/psanim/tests/dotmatrix.rs` and `tests/catalog.rs`, and the catalog
   sheet (Boot Sequence passes `/Face`).
 - **`/ledmatrix`: keep psanim's own fonts.** Diode7 needs 8 rows for its

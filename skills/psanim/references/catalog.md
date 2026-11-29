@@ -225,7 +225,7 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /BannerSpeed | `400` | characters a second while a banner is printing (it is printed in a fast mode) |
 | /Bidirectional | `true` | true: prints on the way back too; false: returns blank to the left each line |
 | /Cols | `40` | characters across the paper (longer lines wrap) |
-| /Face | `null` | null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Quality still chooses the passes |
+| /Face | `null` | null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Pinpoint-Sparse: PSCat's 5 dots wide, the same cell as psanim's; /Quality still chooses the passes |
 | /Feed | `0.14` | seconds a line feed takes |
 | /Hold | `1.2` | seconds to rest at the end |
 | /Ink | `0.4` | 0 to 1: how uneven the ribbon is (dots paler in streaks); 0 is perfectly even |
