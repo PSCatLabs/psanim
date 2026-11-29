@@ -1515,7 +1515,7 @@ fn run(
 /// Load psanim's prelude under a name of its own, so that a line PSCat
 /// reports for one of its procedures is not read as a line of the movie.
 fn load_prelude(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>) -> Result<(), Error> {
-    interp.set_main_file_name(Some("psanim's prelude"));
+    interp.set_main_file_name(Some(PRELUDE_FILE));
     let r = run(interp, ctx, Phase::Setup, PRELUDE);
     interp.set_main_file_name(None);
     r
@@ -1527,6 +1527,10 @@ fn load_prelude(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>) -> Result<(), Error
 /// the movie is given this one while it loads; a backtrace line that
 /// carries it is a line of the movie, and is shown without a file.
 const MOVIE_FILE: &str = "<movie>";
+
+/// The name the prelude is read under: a frame that carries it is the
+/// engine's own plumbing, and is left out of a backtrace.
+const PRELUDE_FILE: &str = "<psanim prelude>";
 
 /// Run the movie's source (its setup), named so that its procedures know
 /// their lines.
@@ -1592,6 +1596,7 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
     e.backtrace = d
         .backtrace
         .iter()
+        .filter(|f| f.file.as_deref() != Some(PRELUDE_FILE))
         .filter(|f| {
             !f.excerpt.split_whitespace().any(|w| {
                 let w = w.trim_start_matches(['{', '>', '-']);

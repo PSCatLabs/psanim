@@ -140,8 +140,10 @@ test contents, not starting points.
 
 ## When something fails
 
-Errors name the frame, the command, and each of your procedures that was
-running, with its line in your file and the element:
+Errors name the frame, the command, and your procedures that were
+running, with the line in your file and the element. (A procedure whose
+last word is the call that failed has already been left, and is not
+listed.)
 
 ```
 error in frame 45 (t=1.500s): typecheck in `lineto`

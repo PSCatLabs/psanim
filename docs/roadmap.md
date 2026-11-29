@@ -33,7 +33,8 @@ What psanim does not do today, stated plainly, and what would come next.
 - An error inside a scene names each of the movie's procedures that was
   running, the element, and its line in the movie's source. A procedure
   made at run time (`array`, `copy`, an executable string) or belonging
-  to a pk library has no line.
+  to a pk library has no line, and a procedure whose last element is the
+  failing call is not listed (it has been left: a tail call).
 - Strings are exempt from PostScript's `restore`, so a scene that writes
   into a string made in setup leaks that change to later frames.
 

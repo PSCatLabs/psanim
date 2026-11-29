@@ -2127,6 +2127,18 @@ fn a_frame_error_names_the_line_in_the_movies_source() {
     let e2 = m.render_frame(2).map(|_| ()).unwrap_err();
     assert_eq!(e2.backtrace[0].line, Some(4), "{e2}");
 
+    // The prelude's own procedures are never shown, named or not: a
+    // failure inside `unicodefont`'s branches names the movie's lines only.
+    let inside = "<< /Size [16 16] /Duration 1 /FPS 2 >> animation\n\
+                  /label { /Helvetica findfont dup length dict copy dup /Encoding [] put unicodefont pop 0 pop } def\n\
+                  /scene { label 0 pop } def\n";
+    let mut m = Movie::load(inside, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let e = m.render_frame(0).map(|_| ()).unwrap_err();
+    assert!(!format!("{e}").contains("prelude"), "{e}");
+    assert!(e.backtrace.iter().all(|t| t.file.is_none()), "{e}");
+    assert_eq!(e.backtrace[0].procedure.as_deref(), Some("label"), "{e}");
+    assert_eq!(e.backtrace[0].line, Some(2), "{e}");
+
     // A procedure made at run time has no line, and says none.
     let made = "<< /Size [16 16] /Duration 1 >> animation\n\
                 /built [ /nosuchword cvx ] cvx def\n\
@@ -2142,22 +2154,30 @@ fn a_frame_error_names_the_line_in_the_movies_source() {
 
     // A library's own procedures never show a line as if it were the
     // movie's: a failure inside a pk word names the movie's line only.
+    // (The `0 pop` after each call keeps the caller on the stack: a
+    // procedure whose last element is the call that fails has already
+    // been left, and is not in the backtrace.)
     let lib = "<< /Size [16 16] /Duration 1 >> animation\n\
                /pkstage use /pktype use\n\
                /label {\n\
-               \x20 (x) 5 /c showin\n\
+               \x20 (x) 5 /c showin 0 pop\n\
                } def\n\
-               /scene { label } def\n";
+               /scene { label 0 pop } def\n";
     let mut m = Movie::load(lib, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     let e = m.render_frame(0).map(|_| ()).unwrap_err();
+    assert!(
+        e.backtrace
+            .iter()
+            .any(|t| t.procedure.as_deref() == Some("label")),
+        "{e}"
+    );
     for t in &e.backtrace {
-        if t.procedure.as_deref() == Some("label") {
-            assert_eq!((t.line, t.file.as_deref()), (Some(4), None), "{e}");
-        } else {
-            assert!(
-                t.line.is_none() || t.file.is_some(),
-                "a line with no file that is not the movie's: {e}"
-            );
+        match t.procedure.as_deref() {
+            Some("label") => assert_eq!((t.line, t.file.as_deref()), (Some(4), None), "{e}"),
+            Some("scene") => assert_eq!((t.line, t.file.as_deref()), (Some(6), None), "{e}"),
+            // Anything else would be a library's or the prelude's: it
+            // must not carry a line that reads as the movie's.
+            _ => assert!(t.line.is_none() || t.file.is_some(), "{e}"),
         }
     }
 }
