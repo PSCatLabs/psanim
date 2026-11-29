@@ -392,8 +392,12 @@ The catalog's devices take a face:
   psanim's own font still shows separate pins.
 - `/dotmatrix` with `/Face /Pinpoint-Sparse` keeps psanim's geometry: 5
   dots in a 6-column cell, the same dot pitch and size, a one-dot period,
-  so a banner letter is still 6 columns and 18 lines and the plan's times
-  do not move. Only the letter shapes change (59 of the 95 printable
+  so a full-width banner letter is still 6 columns and 18 lines. A
+  banner's times follow its letters' shapes, so they can move a little:
+  `HELLO` takes the same time in both, but psanim's `I` is 3 columns and
+  Sparse's 5, so a banner `I` runs 5.94 s in psanim's font and 6.19 s in
+  Sparse, and `A` 6.42 s against 6.38 s. Check a film's page breaks and
+  tears after switching. The letter shapes change (59 of the 95 printable
   characters differ as printed, among them the digits 1 to 7 and 9 and
   A B C D G M N R S W). Its `#` is 5 dots high where psanim's is 7
   (16 dots against 20), so banner letters built from `#` print lighter.

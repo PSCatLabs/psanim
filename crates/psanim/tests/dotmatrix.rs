@@ -208,14 +208,21 @@ fn sparse_pinpoint() -> &'static str {
 }
 
 #[test]
-fn the_sparse_pinpoint_face_keeps_the_banner_and_its_pages_as_they_were() {
-    // The same cell as psanim's own font, so the plan does not move: the same
-    // duration with a banner, and the line spans the same cells.
+fn the_sparse_pinpoint_face_keeps_psanims_cell_and_a_banner_follows_its_letters() {
+    // The same cell as psanim's own font: a banner of full-width letters takes
+    // the same time, and a line spans the same cells. A banner's times follow
+    // its letters' shapes, though: psanim's I is 3 columns and the face's 5.
     let face = sparse_pinpoint();
     let job = "/Text (JOB 1\nLEADERS ..... OK) /Banner (HELLO) /PageLines 18 /Tear /each /Speed 70";
     assert_eq!(
         duration(&format!("{RED} {job}")),
         duration(&format!("{RED} {job} /Face /{face}"))
+    );
+    let narrow = "/Banner (I) /Speed 70";
+    assert!(
+        duration(&format!("{RED} {narrow} /Face /{face}"))
+            > duration(&format!("{RED} {narrow}")) + 0.1,
+        "a wider I takes longer to print"
     );
     let text = "/Text (MOW 0042 gjpqy) /Speed 200 /Tear /none";
     let own = at(&mut movie(&format!("{RED} {text}")), 5.0).ink();

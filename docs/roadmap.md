@@ -190,7 +190,10 @@ today:
   and its 2 by 2 period makes dotted leaders read as squares; smaller dots
   only made it paler (tried in #139). Those objections are Draft's:
   `/Pinpoint-Sparse` (#142) has psanim's cell, dot pitch and one-dot period,
-  so banner pages, tear times and leaders stay as they are. It is still
+  so leaders stay dots and a full-width banner letter stays 18 lines;
+  banner times still follow the letters' shapes (a banner `I` is 3 columns
+  in psanim's font and 5 in Sparse, 5.94 s against 6.19 s), so a film
+  checks its page breaks and tears after switching. It is still
   not recommended as the default: it changes the shape of 59 of the 95
   printable characters as printed, its `#` has 16 dots against psanim's
   20 so banner letters print lighter (Banner kept psanim's font for that),
