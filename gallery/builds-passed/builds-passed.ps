@@ -7,6 +7,9 @@
 %   psanim render builds-passed.ps -o a.mp4                       the builds pass
 %   psanim render builds-passed.ps --param result=fail -o b.mp4   one test fails
 
+% ---- the face: the one place this film names it ---------------------------------------
+/crtface /Phosphor def                                              % PSCat's video terminal face
+
 /result (pass) param cvn /result exch def
 /ok result /pass eq def
 
@@ -53,11 +56,11 @@
 
 << /Size [1280 720] /Duration finish /FPS 30 /Seed 5 /Background [0.02 0.03 0.04]
    /Title (The Builds Passed)
-   /Description (A terminal types cargo test, test dots fill in, a pipeline lights up stage by stage, and the screen clears for fireworks and confetti. Each part is a catalog component placed by a short host; --param result=fail ends it quietly instead.)
+   /Description (A terminal in PSCat's Phosphor face types cargo test, test dots fill in, a pipeline lights up stage by stage, and the screen clears for fireworks and confetti. Each part is a catalog component placed by a short host; --param result=fail ends it quietly instead.)
 >> animation
 /pktype use
 
-/tty  /terminal << /Params << /Plan session /Hold ok { 1 } { 5 } ifelse /PowerOn 0.8 >> >> instance
+/tty  /terminal << /Params << /Plan session /Font crtface /Rows 15 /Cols 42 /Hold ok { 1 } { 5 } ifelse /PowerOn 0.8 >> >> instance
 /ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse
          /Times [ ty tb tt ok { tc 0.3 sub } { tt 1 add } ifelse ] >> >> instance
 /dots /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Seconds ta tr sub >> >> instance

@@ -13,10 +13,17 @@
 % what they say; their glow spills red light on the wall behind. The headlines
 % are invented.
 
+% ---- the faces: the one place this film names them ----------------------------
+% PSCat's LED faces. The copy is in capitals, as these signs' was, so Diode7's
+% descender row is never lit and the big sign keeps its 7 rows; the ticker's
+% 5 rows are Diode5's, which is capitals only.
+/signface   /Diode7 def
+/tickerface /Diode5 def
+
 /headlines [
   [ /time /drop 2.2 /amber ]
   [ (TRAM LINE 4 REOPENS MONDAY) /scroll 0 /red ]
-  [ (MARSH FC 3  ROVERS 1) /wipe 2.4 /green ]
+  [ (MARSH 3  ROVERS 1) /wipe 2.4 /green ]
   [ /temp /sparkle 2.2 /amber ]
   [ (LIGHT RAIN EXPECTED AFTER MIDNIGHT) /scroll 0 /red ]
   [ (WEATHER ALERT) /flash 2.6 /amber ]
@@ -25,12 +32,12 @@
 /scores (FINAL   MARSH FC 3  ROVERS 1   *   HARBOUR 0  KESTREL 2   *   ASHFORD 4  NORTHGATE 4   *   SALT MERE 1  OLD TOWN 0   *   TABLE: KESTREL 41  MARSH 39  HARBOUR 36   *      ) def
 
 /main /ledmatrix << /Params << /Items headlines /Grid [96 7] /Look /sign /Pitch 12 /Speed 30 /Repeat false
-                              /Between 0.5 /Clock [21 41] /ClockRate 5 /Temp 54 >> >> instance
-/ticker /ledmatrix << /Params << /Text scores /Effect /marquee /Grid [65 5] /Look /sign /Pitch 12 /Speed 30 /Colour /green >> >> instance
+                              /Between 0.5 /Clock [21 41] /ClockRate 5 /Temp 54 /Font signface >> >> instance
+/ticker /ledmatrix << /Params << /Text scores /Effect /marquee /Grid [65 5] /Look /sign /Pitch 12 /Speed 30 /Colour /green /Font tickerface >> >> instance
 
 << /Size [1280 720] /FPS 30 /Duration 39.9 /Background [0.05 0.035 0.035]
    /Title (News Sign)
-   /Description (A scrolling LED news sign on a brick wall at night: headlines, scores, the time and the temperature, each arriving its own way, with a scores ticker below.)
+   /Description (A scrolling LED news sign on a brick wall at night: headlines, scores, the time and the temperature, each arriving its own way, with a scores ticker below, lit in PSCat's Diode7 and Diode5 LED faces.)
 >> animation
 
 % ---- the wall: bricks, each a little different, lit from the sign ----------------

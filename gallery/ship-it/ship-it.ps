@@ -7,6 +7,9 @@
 % screen. The terminal, the typing and the scoreboard are catalog entries; this
 % file only says what happens, and when.
 
+% ---- the face: the one place this film names it ---------------------------------------
+/crtface /Phosphor def                                  % PSCat's video terminal face
+
 % ---- what is typed, and what comes back -----------------------------------------------
 % one line of a progress bar, and all the frames of one
 /barline { % (label) pct
@@ -125,11 +128,11 @@ ok  cli::help) def
 
 << /Size [1280 720] /Duration session planlength hold add /FPS 30 /Seed 5
    /Title (Ship It)
-   /Description (A hacker-movie night shift at an old green terminal: a release is built, one test goes red, a one-line fix, a green run, and a deploy, while a pipeline, a progress bar and a grid of test dots keep score.)
+   /Description (A hacker-movie night shift at an old green terminal in PSCat's Phosphor face: a release is built, one test goes red, a one-line fix, a green run, and a deploy, while a pipeline, a progress bar and a grid of test dots keep score.)
 >> animation
 
 % ---- the parts: all catalog entries ----------------------------------------------------
-/tty /terminal << /Params << /Plan session /Hold hold /Persistence 0.45 /PowerOn 0.8 >> >> instance
+/tty /terminal << /Params << /Plan session /Font crtface /Rows 16 /Cols 44 /Hold hold /Persistence 0.45 /PowerOn 0.8 >> >> instance
 /pipe1 /pipeline << /Params << /Stages [(build) (test) (ship)] /Fail 1
           /Times [ tb tt tf tf 0.9 add ] >> >> instance
 /pipe2 /pipeline << /Params << /Stages [(build) (test) (ship)]

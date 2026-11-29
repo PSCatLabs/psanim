@@ -154,6 +154,46 @@ agent with the report it came from (summarised in
    reviews each, and tests now also catch a lingering ghost note, a lone
    last word and a label shown twice.
 
+## Decided: the devices' default faces
+
+PSCat's pixel faces are options of the catalog's devices (#101), and since
+#139 every gallery film that shows a terminal, a printer or an LED sign
+sets one. Whether the entries' *defaults* should become the faces was
+decided there; no default changed, because a default restyles every user
+of the entry. The recommendation, entry by entry, with every user today:
+
+- **`/terminal`: change to `/Phosphor`, in a PR of its own, once PSCat's
+  face names are final.** It is a video terminal, and Phosphor is one;
+  Courier-Bold was the stand-in. The gallery no longer depends on the
+  default (Boot Sequence, The Builds Passed and Ship It all pass `/Font`).
+  Restyled by the change: the entry's own demo and its catalog sheet,
+  `crates/psanim/tests/terminal.rs`, and the worked example in
+  `skills/psanim/references/components.md` (a doc fence that runs as a
+  movie). A movie that relies on the default's 50 by 18 grid would get
+  type of the same size but lighter: in #139 both gallery terminals came out
+  better with fewer, larger cells (42 by 15, 44 by 16), so the change should
+  come with a look at the default `/Rows` and `/Cols` too. (Canon's
+  `/terminal` is pkstage's theme, not this entry; its faces are Courier and
+  are a separate question.)
+- **`/dotmatrix`: keep psanim's own font.** Pinpoint's capitals are 7 dots
+  wide, so a `/Banner` letter in the face is 8 columns, 24 lines, where
+  psanim's is 6 columns, 18 lines: a film that lays out banner pages by
+  `/PageLines` (as Banner did) changes length, tear times and layout. With
+  `/BannerFont` (#139) a film can have Pinpoint's text and psanim's letters.
+  If the default ever moves to Pinpoint, `/BannerFont` should default to 7
+  with it. Users of the default: `crates/psanim/tests/dotmatrix.rs` and the
+  catalog sheet (Banner and Boot Sequence pass `/Face`).
+- **`/ledmatrix`: keep psanim's own fonts.** Diode7 needs 8 rows for its
+  lower case and the default grid is 7 rows, so mixed-case text would lose
+  its descenders; Diode7 is proportional, so the time and any static text
+  change width and position; and `/Raw` drives real LED strips, whose
+  output should not change under them (`docs/cli.md`). Users of the
+  default: `crates/psanim/tests/catalog.rs`, `docs/cli.md`'s raw-strip
+  example and the catalog sheet (News Sign and Boot Sequence pass `/Font`).
+- **`/clock-ledsign`: keep it, with `/ledmatrix`**, so the two LED entries
+  match. It shows digits only, so Diode7 would not clip, but no film uses it;
+  its users are `crates/psanim/tests/clocks.rs` and the catalog sheet.
+
 ## Next: the engine
 
 Roughly in order of value:

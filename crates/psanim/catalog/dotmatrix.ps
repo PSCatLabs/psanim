@@ -11,8 +11,8 @@
 % the last picture it holds is the emptied printer after the tear, or with /Tear /none
 % the printout still in the machine.
 % A banner, the classic big letters printed sideways down the paper, is /Banner (HELLO):
-% each letter is a column bitmap of the pixel font, one printed line a pixel
-% row, so the page has to be turned a quarter turn to the left to read it.
+% each letter is a column bitmap of the pixel font (/BannerFont chooses which), one
+% printed line a pixel row, so the page has to be turned a quarter turn to the left to read it.
 %
 % /Sheet true shows one finished page lying flat, the paper alone: the same text and
 % settings give the same page the printer would tear off, so the pages of a banner
@@ -49,6 +49,7 @@
 /Sheet false param dup type /booleantype ne { 0 ne } if /sheetmode exch def  % true: not the printer but one finished page lying flat (the paper alone), for laying the pages of a banner out
 /Page 0 param cvi /pagen exch def                % the page /Sheet shows, from 0
 /Face null param dup type /stringtype eq { cvn } if /face exch def   % null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Quality still chooses the passes
+/BannerFont null param dup type /stringtype eq { dup 0 get 57 le { cvi } { cvn } ifelse } if /bfont exch def  % the big letters' shapes: null, the font the text is printed in; 7 or 9, psanim's own (5 columns); a pixel face's name. With /Face, 7 keeps a banner letter 6 columns of lines, as without one
 /Backdrop true param dup type /booleantype ne { 0 ne } if /backdrop exch def  % the dark inside of the printer behind the paper (false: transparent)
 
 % The font: 9 pins, the 7-row font with g j p q y reaching down to rows 7 and 8,
@@ -58,8 +59,9 @@
 /gwid fnt 77 pixelcols length def                % dot columns of the widest letter (M)
 /cellc gwid 1 add def                            % dot columns a character cell is across
 /gcols { fnt exch pixelcols } def              % character code -> its columns
+/bfnt bfont null eq { fnt } { bfont pixelfont } ifelse def   % the banner's letters
 /upcols { % character code -> its columns, capitals for lower case (the banner has 7 rows)
-  dup 97 ge 1 index 122 le and { 32 sub } if gcols
+  dup 97 ge 1 index 122 le and { 32 sub } if bfnt exch pixelcols
 } def
 
 % ---- the text as lines ----------------------------------------------------------

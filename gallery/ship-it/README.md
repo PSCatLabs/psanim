@@ -1,7 +1,7 @@
 # Ship It
 
 A 37.6 second night shift (1280x720, 30 fps): someone types at an old
-green terminal, builds a release, watches one test go red, fixes it with a
+green terminal, in PSCat's Phosphor face, builds a release, watches one test go red, fixes it with a
 one-line `sed`, runs the tests again and ships. A pipeline, a progress bar
 and a grid of test dots keep score beside the screen, and when the deploy
 finishes the banner prints, the release spinner closes into a check and a
@@ -38,6 +38,17 @@ The scoreboard is timed from those marks (`/Seconds tf tt sub`,
 to the output moves the dots and the pipeline with it. The terminal is
 given the plan (`/Plan session`) rather than the script, so the movie and
 the screen agree on every time.
+
+## The face
+
+The terminal is set in PSCat's Phosphor, the 8x16 video terminal face,
+named once at the top (`/crtface /Phosphor def`, passed as `/Font
+crtface`). The screen is 44 characters by 16 rows (the entry's default is
+50 by 18) so the face, which is lighter than Courier-Bold, is about an
+eighth larger; the widest lines (the SHIPPED banner, 43 characters, and the
+login line) still fit, and the last screen still runs from the passing
+tests to the prompt. Phosphor-Scan was tried on The Builds Passed, the
+sister film, and read fainter on a contact sheet.
 
 ## Techniques
 

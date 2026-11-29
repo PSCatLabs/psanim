@@ -222,6 +222,7 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Banner | `null` | big letters printed sideways after the text (capitals, digits, punctuation): (HELLO) |
 | /BannerChar | `(#)` | the character the big letters are made of |
 | /BannerFeed | `0.05` | seconds a line feed takes in a banner |
+| /BannerFont | `null` | the big letters' shapes: null, the font the text is printed in; 7 or 9, psanim's own (5 columns); a pixel face's name. With /Face, 7 keeps a banner letter 6 columns of lines, as without one |
 | /BannerSpeed | `400` | characters a second while a banner is printing (it is printed in a fast mode) |
 | /Bidirectional | `true` | true: prints on the way back too; false: returns blank to the left each line |
 | /Cols | `40` | characters across the paper (longer lines wrap) |
