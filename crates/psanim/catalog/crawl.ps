@@ -53,7 +53,7 @@ paras type /stringtype eq { /paras [ paras ] def } if
 % --- layout, once --------------------------------------------------------
 % lines: [ [baseline size [ x (word) x (word) ... ] colour] ... ], baselines
 % running down from 0 at the top of the text.
-/font fontname findfont def
+/font fontname findfont unicodefont def                  % reads UTF-8: accents, other scripts, emoji
 /lines [] def
 /addline { lines length 1 add array dup 0 lines putinterval dup dup length 1 sub 4 -1 roll put /lines exch def } bind def
 /y 0 def

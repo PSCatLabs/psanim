@@ -113,10 +113,10 @@
           } ifelse
         } ifelse
       grestore
-      % the name, fitted
-      /Helvetica-Bold findfont 100 scalefont setfont
+      % the name, fitted (read as UTF-8, like `face`)
+      /Helvetica-Bold findfont unicodefont 100 scalefont setfont
       stages i get stringwidth pop /sw0 exch def
-      /Helvetica-Bold findfont 24 nw 76 sub 100 mul sw0 0.001 max div 2 copy gt { exch } if pop scalefont setfont
+      /Helvetica-Bold findfont unicodefont 24 nw 76 sub 100 mul sw0 0.001 max div 2 copy gt { exch } if pop scalefont setfont
       ok { 1 setgray 0.92 setalpha } {
         run isfail or { c aload pop setrgbcolor 1 setalpha } { idle aload pop setrgbcolor 0.4 setalpha } ifelse
       } ifelse

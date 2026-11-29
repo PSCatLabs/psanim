@@ -70,8 +70,12 @@ What psanim does not do today, stated plainly, and what would come next.
   an empty box, and `check` names it); there is no shaping or bidi, so
   Hebrew runs left to right; fallback faces are regular weight. Fonts
   chosen with `findfont` still read bytes (`check` warns on UTF-8 in one).
-  The catalog entries (chat, splitflap, terminal ...) choose their own
-  fonts and are still byte text, and `typingplan` types bytes.
+  Chat, crawl and pipeline read UTF-8, and typing and session plans
+  type by character (#45). Still byte text: the terminal entry (its
+  pixel faces read bytes, while `screenat` counts columns by character,
+  so UTF-8 typed into it drifts), splitflap's 256-entry drum, and chat's
+  big-emoji line, which knows only `:name:` emoji. In a UTF-8 font `'`
+  draws straight; write `’` for the curly one.
 - `showin` and `node` labels do not wrap or shrink a long string by
   themselves; `kinetic` has no tracking option.
 - pkchart has no stacked or grouped bars, no log scales, no unit charts,
