@@ -23,8 +23,8 @@
 
 /chatdemo [
   [ /them (hey, are you around tonight?) << /Time (Today 6:12 PM) >> ]
-  [ /me (always! what's the plan?) ]
-  [ /them (new ramen place on 5th. I'm buying :party:) ]
+  [ /me (always! what’s the plan?) ]
+  [ /them (new ramen place on 5th. I’m buying :party:) ]
   [ /me (say less :fire:) << /React /heart >> ]
   [ /me (7:30?) 0.4 ]
   [ /them (perfect, see you there :thumbsup:) << /React /laugh >> ]
@@ -59,7 +59,7 @@ cscript length 0 eq { /cscript chatdemo def } if
     /p-end clead def /p-prevfrom /none def /p-prevlen 0 def /p-last 0 def
     0 1 p-n 1 sub {
       /p-i exch def /p-m p-a p-i get def
-      /p-len p-m /Text get length def
+      /p-len p-m /Text get charcount def          % characters, not bytes
       /p-typ p-m /Typing known { p-m /Typing get } {
         p-len 0.04 mul 0.45 add 0.8 max 3.2 min
         p-m /From get /me eq { 0.85 mul } if cpace div
@@ -183,7 +183,9 @@ ctheme type /dicttype eq { ctheme { cth 3 1 roll put } forall } if
 } bind def
 
 % the rest, measured with the font: lines, size, gaps, tails
-/cbfont { /Helvetica findfont cfs scalefont setfont } bind def
+% Text a person writes (messages, the contact's name) reads UTF-8: accents, other
+% scripts and colour emoji show as written.
+/cbfont { /Helvetica findfont unicodefont cfs scalefont setfont } bind def
 cbfont
 /cn cmsgs length def
 0 1 cn 1 sub {
@@ -380,9 +382,9 @@ cbfont
   /accent cc 2.6 setlinewidth 1 setlinecap 1 setlinejoin
   newpath cbez 29 add h-c 9 add moveto cbez 20 add h-c lineto cbez 29 add h-c 9 sub lineto stroke
   /accent cc cbez 62 add h-c 19 disc
-  /meText cc /Helvetica-Bold findfont 19 scalefont setfont
-  ccontact 0 1 getinterval dup stringwidth pop 2 div cbez 62 add exch sub h-c 6.5 sub moveto show
-  /themText cc /Helvetica-Bold findfont 17 scalefont setfont
+  /meText cc /Helvetica-Bold findfont unicodefont 19 scalefont setfont
+  ccontact dup .fontoffsets dup length 1 gt { 1 .charpre } { pop } ifelse dup stringwidth pop 2 div cbez 62 add exch sub h-c 6.5 sub moveto show
+  /themText cc /Helvetica-Bold findfont unicodefont 17 scalefont setfont
   ccontact cbez 91 add h-c 1 add moveto show
   /Helvetica findfont 12 scalefont setfont
   ctyping { /accent cc (typing...) } { /muted cc csub } ifelse cbez 91 add h-c 15 sub moveto show
@@ -398,7 +400,7 @@ cbfont
   cmsgs { dup /From get /me eq 1 index /Dots get not and 1 index /Typ get 0 gt and
           1 index /T0 get now le and 1 index /T1 get now gt and { /cp-msg exch def } { pop } ifelse } forall
   gsave [ cbez 14 add 8 add cp-y cp-w 16 sub 38 ] boxpath clip
-    /Helvetica findfont 16 scalefont setfont
+    /Helvetica findfont unicodefont 16 scalefont setfont
     cp-msg null ne {
       cp-msg /Text get now cp-msg /T0 get sub cp-msg /T1 get cp-msg /T0 get sub 0.85 mul div 1 min typed /cp-s exch def
       /themText cc

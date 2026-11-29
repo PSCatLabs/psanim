@@ -194,6 +194,20 @@ out like a phosphor. For a screen to look at, place that entry; to act
 when the session reaches a point, give it the plan and ask `plan /name
 planmark` (see [catalog.md](catalog.md)).
 
+Both plans type a character per key, as `charcount` counts them: an
+accented letter, a flag or a joined emoji such as 👨‍👩‍👧 arrives whole and
+is erased whole, `typedat` never ends inside one, and `screenat` counts
+its columns, and the cursor's, in characters. Slips happen only on ASCII
+letters. Show the text in a `face` font so it reads as UTF-8.
+
+```postscript
+%!PS
+<< /Size [640 200] /Duration 4 /FPS 30 /Background [0.03 0.05 0.04] >> animation
+/pkstage use
+/msg (see you at 6 👍🏽 — Zoë) 4 << /Think 0.3 >> typingplan def
+/scene { /mono 26 face /good ink 40 90 moveto msg now typedat show } def
+```
+
 ```postscript
 %!PS
 << /Size [640 360] /Duration 7 /FPS 30 /Background [0 0 0] >> animation
@@ -631,3 +645,7 @@ the square of it): a third of the way up to the vanishing point they are
 two thirds as wide and under half as tall, and half way up a quarter as
 tall, a texture rather than words. That is where `/Fade` (fractions of
 the way up) should take them away.
+
+The crawl reads its text as UTF-8, like `face` (so `/Text [ (Zoë’s ship…) ]`
+draws as written), and so do the `/chat` entry's messages and contact name
+and `/pipeline`'s stage names.

@@ -328,7 +328,10 @@ Read `psanim check`'s warnings; it names the character and the font.
   Korean, Japanese, Chinese, Thai, Arabic, the Indic scripts, Armenian,
   Georgian and Ethiopic are not in PSCat's fallback faces yet. `check`
   warns `no glyph for U+AC00 (가) in /Helvetica ...`, once per character.
-  Leave the text out, or set it as a picture you draw.
+  Leave the text out, or set it as a picture you draw. (The warning comes
+  from PSCat and may name a Unicode-mode face such as `/NotoSansKR` from
+  an optional font pack; a movie can use one only where that pack is
+  installed, so a film meant to render anywhere should not rely on it.)
 - **Stray accents or blanks**: UTF-8 text in a font chosen with
   `findfont`, which reads one byte per character. `check` warns `UTF-8
   text (é) shown in /Helvetica, a font that reads one byte ...`. Choose the
@@ -342,7 +345,8 @@ Read `psanim check`'s warnings; it names the character and the font.
 - **Half an emoji, a flag as two letters**: a string cut by byte
   (`getinterval`, `length`) can split a character. Cut with `typed` and
   step with `eachglyph`, which take whole characters in a `face` font;
-  `charcount` counts them.
+  `charcount` counts them. `typingplan`, `sessionplan` and `screenat`
+  type, erase and wrap by the same characters.
 
 `check` and `frame` print these warnings; `render` and `sheet` do not.
 

@@ -622,7 +622,7 @@ The first u (0..1) of the string, by the characters the current font draws: a ty
 
 `(text) seed opts  typingplan  plan`
 
-Plan how a person would type a string, from a seed: a key every ~0.1 s with jitter, bursts and slow words, longer gaps after a space, a thinking pause now and then, and an occasional slip to a neighbouring key that is noticed a character or two later, backspaced and retyped. opts: << /Speed 1 (keys-rate multiplier) /Typos 0.02 (chance of a slip per letter) /Slips [4] (letters that always slip) /Pauses 1 /Think 0 (seconds before the first key) >>. Make the plan in setup; `plan t typedat` then gives the text typed by time t, a pure function of t. Same text and seed always type the same way.
+Plan how a person would type a string, from a seed: a key every ~0.1 s with jitter, bursts and slow words, longer gaps after a space, a thinking pause now and then, and an occasional slip to a neighbouring key that is noticed a character or two later, backspaced and retyped. opts: << /Speed 1 (keys-rate multiplier) /Typos 0.02 (chance of a slip per letter) /Slips [4] (letters that always slip) /Pauses 1 /Think 0 (seconds before the first key) >>. Make the plan in setup; `plan t typedat` then gives the text typed by time t, a pure function of t. Same text and seed always type the same way. A key is a character as `charcount` counts it, so an accent, a flag or a joined emoji (👨‍👩‍👧) is typed and erased whole; only ASCII letters slip.
 
 ### `sessionplan`
 
@@ -652,7 +652,7 @@ The line under the cursor at time t: for a `typingplan`, what has been typed so 
 
 `plan t rows cols  screenat  [ (row) ... ] col last`
 
-What a character grid shows at time t: its rows (at most `rows`, top to bottom; long lines wrap at `cols`; the screen scrolls when full), the cursor's column in the last row, and the time of the latest keystroke or line before t (-1 if none), for a cursor that stays solid while typing and blinks at rest. Pure in t, so the screen a moment ago (`t 0.1 sub screenat`) is phosphor persistence.
+What a character grid shows at time t: its rows (at most `rows`, top to bottom; long lines wrap at `cols` characters, counted as `charcount` counts them; the screen scrolls when full), the cursor's column in the last row, in characters, and the time of the latest keystroke or line before t (-1 if none), for a cursor that stays solid while typing and blinks at rest. Pure in t, so the screen a moment ago (`t 0.1 sub screenat`) is phosphor persistence.
 
 ### `showcenter`
 

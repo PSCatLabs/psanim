@@ -22,9 +22,13 @@ use crate::ops::{Shared, fail, reg};
 /// One thing that happens at a time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ev {
-    /// A character appended to the line being typed.
+    /// A one-byte character appended to the line being typed.
     Char(u8),
-    /// The last character of that line erased.
+    /// A character of several bytes appended to the line being typed: one
+    /// key, one grapheme (`é`, `👍🏽`, `👨‍👩‍👧`), held in the plan's texts.
+    Key(usize),
+    /// The last character of that line erased: a whole grapheme of UTF-8,
+    /// or one byte of anything else.
     Back,
     /// The line is finished; a new empty one begins.
     NewLine,
@@ -45,6 +49,7 @@ impl Ev {
             Ev::Text(i) => (3.0, i as f64),
             Ev::Replace(i) => (4.0, i as f64),
             Ev::Clear => (5.0, 0.0),
+            Ev::Key(i) => (6.0, i as f64),
         }
     }
 
@@ -56,6 +61,7 @@ impl Ev {
             3 => Ev::Text(arg as usize),
             4 => Ev::Replace(arg as usize),
             5 => Ev::Clear,
+            6 => Ev::Key(arg as usize),
             _ => return None,
         })
     }
@@ -125,7 +131,7 @@ impl Plan {
         let mut events = Vec::with_capacity(flat.len() / 3);
         for c in flat.chunks_exact(3) {
             let ev = Ev::from_code(c[1], c[2])?;
-            if let Ev::Text(i) | Ev::Replace(i) = ev
+            if let Ev::Text(i) | Ev::Replace(i) | Ev::Key(i) = ev
                 && i >= texts.len()
             {
                 return None;
@@ -162,7 +168,8 @@ pub struct TypeOpts {
     pub speed: f64,
     /// Chance of a slip at each letter.
     pub typos: f64,
-    /// Positions (characters of the text) that always slip.
+    /// Positions (characters of the text, counted as `charcount` counts
+    /// them) that always slip.
     pub slips: Vec<usize>,
     /// Multiplier on word pauses and thinking pauses.
     pub pauses: f64,
@@ -252,20 +259,47 @@ fn neighbour(c: u8, rng: &mut Rng) -> Option<u8> {
 
 const BASE: f64 = 0.095;
 
+/// The characters of `text` one key each: a grapheme of UTF-8, or one byte
+/// of anything else (ASCII, Latin-1), as `charcount` counts them.
+fn keys_of(text: &[u8]) -> Vec<&[u8]> {
+    crate::vocab::char_offsets(text, true)
+        .windows(2)
+        .map(|w| &text[w[0]..w[1]])
+        .collect()
+}
+
+/// How many characters `line` holds, as [`keys_of`] counts them.
+fn char_count(line: &[u8]) -> usize {
+    crate::vocab::char_offsets(line, true).len() - 1
+}
+
 /// The keystrokes that type `text`: (seconds after the first key, key),
-/// where a key is `Ev::Char` or `Ev::Back`.
-pub fn typing_keys(text: &[u8], seed: i64, o: &TypeOpts) -> Vec<(f64, Ev)> {
+/// where a key is `Ev::Char`, `Ev::Key` or `Ev::Back`. A character of
+/// several bytes is one key, kept in `plan`'s texts; the rhythm treats it
+/// as a symbol (shifted, never slipped on), so ASCII types as it always did.
+pub fn typing_keys(text: &[u8], seed: i64, o: &TypeOpts, plan: &mut Plan) -> Vec<(f64, Ev)> {
+    let keys = keys_of(text);
+    // A key's byte for the rhythm: itself, or 0x80 (not ASCII) for a
+    // character of several bytes.
+    let byte = |k: &[u8]| if k.len() == 1 { k[0] } else { 0x80 };
+    let press = |k: &[u8], plan: &mut Plan| {
+        if k.len() == 1 {
+            Ev::Char(k[0])
+        } else {
+            Ev::Key(plan.text(k))
+        }
+    };
     let speed = o.speed.max(0.05);
     let mut rng = Rng::new(seed, 11.0);
-    let mut out = Vec::with_capacity(text.len() + 8);
+    let mut out = Vec::with_capacity(keys.len() + 8);
     let mut t = 0.0;
     let mut burst = 0.55 + 0.8 * rng.draw();
     let mut hot = 0.0f64; // a run of words typed quickly
     let mut slips_left = 2;
     let mut i = 0;
-    while i < text.len() {
-        let c = text[i];
-        let prev = if i > 0 { text[i - 1] } else { b' ' };
+    while i < keys.len() {
+        let c = byte(keys[i]);
+        let prev = if i > 0 { byte(keys[i - 1]) } else { b' ' };
         if i > 0 {
             let mut f = burst * (0.32 * rng.gauss()).exp();
             if hot > 0.0 {
@@ -301,10 +335,10 @@ pub fn typing_keys(text: &[u8], seed: i64, o: &TypeOpts) -> Vec<(f64, Ev)> {
             } else {
                 2
             })
-            .min(text.len() - i - 1);
+            .min(keys.len() - i - 1);
             for j in 1..=extra {
                 t += (BASE / speed * (0.7 + 0.6 * rng.draw())).max(0.03);
-                out.push((t, Ev::Char(text[i + j])));
+                out.push((t, press(keys[i + j], plan)));
             }
             t += (0.2 + 0.3 * rng.draw()) / speed.sqrt(); // noticing it
             for _ in 0..=extra {
@@ -312,9 +346,9 @@ pub fn typing_keys(text: &[u8], seed: i64, o: &TypeOpts) -> Vec<(f64, Ev)> {
                 out.push((t, Ev::Back));
             }
             t += 0.08 + 0.1 * rng.draw();
-            out.push((t, Ev::Char(c)));
+            out.push((t, press(keys[i], plan)));
         } else {
-            out.push((t, Ev::Char(c)));
+            out.push((t, press(keys[i], plan)));
         }
         if c == b' ' {
             burst = 0.55 + 0.8 * rng.draw();
@@ -434,7 +468,7 @@ fn compile_session(items: &[Value], seed: i64, o: &SessionOpts) -> Result<Plan, 
                     plan.events.push((t, Ev::Text(i)));
                 }
                 t += think * (0.7 + 0.6 * hash01(iseed, &[1.0]));
-                let keys = typing_keys(&cmd, iseed, &topts);
+                let keys = typing_keys(&cmd, iseed, &topts, &mut plan);
                 let end = keys.last().map_or(0.0, |k| k.0);
                 for (kt, ev) in keys {
                     plan.events.push((t + kt, ev));
@@ -523,7 +557,7 @@ fn compile_session(items: &[Value], seed: i64, o: &SessionOpts) -> Result<Plan, 
 /// The plan for typing one string on an empty line.
 pub fn typing_plan(text: &[u8], seed: i64, o: &TypeOpts, think: f64) -> Plan {
     let mut plan = Plan::default();
-    for (kt, ev) in typing_keys(text, seed, o) {
+    for (kt, ev) in typing_keys(text, seed, o, &mut plan) {
         plan.events.push((think + kt, ev));
     }
     plan.length = plan.events.last().map_or(think, |e| e.0);
@@ -533,8 +567,9 @@ pub fn typing_plan(text: &[u8], seed: i64, o: &TypeOpts, think: f64) -> Plan {
 // --- the screen -----------------------------------------------------------------
 
 /// The state of the screen at `t`: its rows (the last `rows` of them, each
-/// at most `cols` wide), the cursor's column in the last, and when the last
-/// event up to `t` happened (-1 if none).
+/// at most `cols` characters wide), the cursor's column in the last, and
+/// when the last event up to `t` happened (-1 if none). Columns count
+/// characters as `charcount` does, so a row never ends inside one.
 pub fn screen_at(plan: &Plan, t: f64, rows: usize, cols: usize) -> (Vec<Vec<u8>>, usize, f64) {
     let (lines, last) = lines_at(plan, t);
     let cols = cols.max(1);
@@ -543,19 +578,19 @@ pub fn screen_at(plan: &Plan, t: f64, rows: usize, cols: usize) -> (Vec<Vec<u8>>
         if l.is_empty() {
             phys.push(Vec::new());
         } else {
-            for c in l.chunks(cols) {
-                phys.push(c.to_vec());
+            for c in keys_of(l).chunks(cols) {
+                phys.push(c.concat());
             }
         }
     }
     // A cursor at the end of a full row starts the next.
     if lines
         .last()
-        .is_some_and(|l| !l.is_empty() && l.len() % cols == 0)
+        .is_some_and(|l| !l.is_empty() && char_count(l).is_multiple_of(cols))
     {
         phys.push(Vec::new());
     }
-    let col = phys.last().map_or(0, Vec::len);
+    let col = phys.last().map_or(0, |r| char_count(r));
     let skip = phys.len().saturating_sub(rows.max(1));
     (phys.split_off(skip), col, last)
 }
@@ -571,8 +606,15 @@ fn lines_at(plan: &Plan, t: f64) -> (Vec<Vec<u8>>, f64) {
         last = *et;
         match *ev {
             Ev::Char(c) => lines.last_mut().expect("a line").push(c),
+            Ev::Key(i) => lines
+                .last_mut()
+                .expect("a line")
+                .extend_from_slice(&plan.texts[i]),
             Ev::Back => {
-                lines.last_mut().expect("a line").pop();
+                let l = lines.last_mut().expect("a line");
+                let offs = crate::vocab::char_offsets(l, true);
+                let keep = offs[offs.len().saturating_sub(2)];
+                l.truncate(keep);
             }
             Ev::NewLine => lines.push(Vec::new()),
             Ev::Text(i) => lines
