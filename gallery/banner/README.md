@@ -80,8 +80,13 @@ off at 9.8 s, the banner starts at 11.2 s, the five letters' pages tear at
 
 Cost, from `psanim bench` (48 frames sampled across the film at full size): a
 median of about 16 ms a frame and 41 ms for the slowest; the load was about
-0.6 s before the flat sheets learned to build dots only for their own page, now
-about 0.24 s.
+0.6 s before the flat sheets learned to build dots only for their own page, then
+about 0.24 s. Those numbers are from before the film printed in Pinpoint.
+With the face (#139), measured one run after the other on an Apple M4 at a
+load average of about 11: the load is 0.34 to 0.47 s against 0.22 s for the
+old film (six instances each set up Pinpoint), and the frame median 17 and
+35 ms in two runs against 17 ms, too noisy to say more than that it is not
+much cheaper.
 
 ## Render
 

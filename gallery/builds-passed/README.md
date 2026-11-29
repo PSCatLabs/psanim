@@ -73,7 +73,10 @@ sheet, so the film keeps plain Phosphor under the entry's scanlines.
 
 Measured with `psanim bench` at full size: median 33.6 ms a frame for the
 passing film (p95 58.6 ms in the fireworks), 34.8 ms for the failing one,
-mostly the terminal's glow and the particles.
+mostly the terminal's glow and the particles. Those are from before the
+film used Phosphor. With it (#139) the load went from about 10 to 12 ms to
+about 21 to 35 ms (two runs), Phosphor being loaded once in setup; per-frame times,
+taken on a machine at a load average of about 11, were too noisy to compare.
 
 ## Render
 

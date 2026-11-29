@@ -68,7 +68,10 @@ Cost, measured with `psanim bench` while the machine was busy (load
 average 18 to 31, so these are upper bounds): about 42 ms a frame for the
 whole piece at 1280x720; the terminal alone about 28 ms at 960x720, of
 which the glow is a quarter or so (`/Glow 0` measured 20 ms); each of the
-pipeline, progress bar, test dots and spinner under 1 ms.
+pipeline, progress bar, test dots and spinner under 1 ms. Those are from
+before the film used Phosphor. With it (#139) the load went from about 6 to
+about 19 to 24 ms, Phosphor being loaded once in setup; per-frame times,
+taken at a load average of about 11, were too noisy to compare.
 
 ## Render
 

@@ -67,7 +67,10 @@ shadow under each.
 
 Cost: about 56 ms a frame at full size (`psanim bench`), most of it the
 three blurred layers behind the signs and the wall; the big sign
-alone is about 12 ms.
+alone is about 12 ms. (Measured before the faces. With them, #139, the
+load went from about 9 to about 27 ms in one run, the faces being loaded in setup;
+per-frame times, taken on a machine at a load average of about 11, were too
+noisy to compare.)
 
 ## Render
 
