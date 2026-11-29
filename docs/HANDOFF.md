@@ -59,7 +59,11 @@ Working and tested on macOS (Apple silicon):
   text (`face` fonts read UTF-8 through `unicodefont`, the one place that
   names PSCat's provisional `/PSCatUnicode` key) and the UTF-8 check
   (`Movie::text_warnings`, reported by `check` and `frame` with PSCat's
-  missing-glyph notes).
+  missing-glyph notes). #45 brought the catalog's chat, crawl and
+  pipeline entries under that rule (they select fonts with
+  `unicodefont`), and made `typingplan`, `sessionplan`, `typedat` and
+  `screenat` step by character: a multi-byte character is one key
+  (`Ev::Key`, code 6), and ASCII plans make the same draws as before.
   Transparency groups (`begingroup` / `endgroup`, PSCat's own operators)
   work in movies, inside psanim's layers and motions and around `faded`;
   psanim asks PSCat whether a group is open in one place,
