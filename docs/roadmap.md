@@ -30,8 +30,11 @@ What psanim does not do today, stated plainly, and what would come next.
   up a great deal afterwards.
 - `morphpath` handles one closed outline per shape; it does not match
   the separate contours of two glyphs.
-- Errors inside a scene are located by procedure and element, not by
-  source line: PSCat keeps no source positions for procedure bodies.
+- An error inside a scene names each of the movie's procedures that was
+  running, the element, and its line in the movie's source. A procedure
+  made at run time (`array`, `copy`, an executable string) or belonging
+  to a pk library has no line, and a procedure whose last element is the
+  failing call is not listed (it has been left: a tail call).
 - Strings are exempt from PostScript's `restore`, so a scene that writes
   into a string made in setup leaks that change to later frames.
 
@@ -186,5 +189,5 @@ Roughly in order of value:
    layers (a motion's pose) have no PSCat counterpart. Moving `faded`
    onto groups everywhere was not done: a full-canvas group costs about
    twice the layer here.
-8. **Source positions in PSCat procedures**, for line numbers in
-   backtraces.
+8. **Source positions in PSCat procedures.** Done: PSCat 0.8.0 records
+   them and psanim's backtraces show the line (PSCatLabs/pscat#1405).

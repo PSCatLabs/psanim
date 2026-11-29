@@ -10,7 +10,7 @@ PSCat to grow, and how the two repositories are built together.
 |---|---|
 | PSCat repository | https://github.com/PSCatLabs/pscat |
 | Branch | `feature/0.8.0`, PSCat's development branch for 0.8.0 (not released) |
-| Pinned revision | `7306036`, recorded in `Cargo.lock` |
+| Pinned revision | `286a4e2`, recorded in `Cargo.lock` |
 | PSCat version | 0.7.1 (the branch has not bumped it yet) |
 
 The host API psanim needs was developed on `feature/psanim-library-api`
@@ -127,8 +127,11 @@ Found while building psanim, not needed to ship it:
   either path might start from. A `Page` does not carry the shadow.
 - **Virtual files**: a host serving `(name) run` from memory.
 - **A host `image`**: painting host pixels under the current CTM.
-- **Source positions for procedure bodies**, which would turn the
-  backtrace's excerpts into line numbers.
+- **Source positions for procedure bodies.** Done in 0.8.0
+  (PSCatLabs/pscat#1405): a backtrace frame carries the line the running
+  element was written on. PSCat records it only for a text read under a
+  name, so psanim names the movie's load (and its prelude's, under
+  another name) with `set_main_file_name` and clears the name after.
 - **Dropping an `Interp` during thread-local teardown panics** (the name
   interner's thread-local can be destroyed first). Observed in a test of
   `psanim-wasm`; hosts should drop interpreters explicitly.

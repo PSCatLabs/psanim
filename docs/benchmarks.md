@@ -155,9 +155,14 @@ psanim began asking PSCat whether a group is open.
 Reading it: an empty group is cheaper than an empty layer (PSCat skips
 the rows the layer left transparent), but painting inside a group costs
 more than painting on a psanim layer, about twice for one fill and
-three times for two dozen large overlapping ones. Why was not
-measured; PSCat's design note says a group's layer keeps its own 16-bit
-shadow, which is a likely place to look. So
+three times for two dozen large overlapping ones. PSCat measured why
+afterwards (PSCatLabs/pscat#1495): the cost is the composite at
+`endgroup`, about 3 to 4.5 ms for a full 1280x720 group on its machine;
+painting inside a group costs what painting on the page does, and the
+group's 16-bit shadow is not the cause. Since then PSCat composites only
+the painted span of each row (groups that cover part of the frame, 13
+to 19% faster by its measurement; a full-canvas group, no faster). The
+table above was measured before that change and not again. So
 for a fade alone `faded` stays the cheaper choice in a movie; a group is
 for what `faded` cannot do. The probes are one-line movies; to repeat,
 write the scene and run `psanim bench`.

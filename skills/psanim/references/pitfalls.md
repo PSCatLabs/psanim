@@ -18,8 +18,9 @@
 ## It errors on some frames only
 
 That is normal for a time-dependent program: a branch only taken after
-t = 3. The error names the frame; reproduce it with `psanim frame movie.ps
---frame N`. Run `psanim check --all` (every frame, small) before a long
+t = 3. The error names the frame, and each of your procedures that was
+running with the line it is on (`in petal (line 14): ...`); reproduce it
+with `psanim frame movie.ps --frame N`. Run `psanim check --all` (every frame, small) before a long
 render.
 
 ## `invalidfont`
