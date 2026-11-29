@@ -14,32 +14,26 @@
 % with /Sheet true (one finished page, flat). The film writes only the job and
 % the camera. The job is invented.
 
-% ---- the faces: the one place this film names them ------------------------------------
-% The printer prints in PSCat's 9-pin face; the banner's big letters are the banner
-% program's own, psanim's 5 by 7 font, as they were never the printer's.
-/printface /Pinpoint-Draft def
-/letterfont 7 def
-
 /report (JOB 4471  BANNER RUN  03:12:07\n========================================\nSPOOL     QUEUE 1 OF 1\nFORM      TRACTOR 9.5 X 11 GREENBAR\nPINS      9    MODE DRAFT   70 CPS\nRIBBON    FRESH (CHANGED 03:09)\n\nLOADING BANNER TEXT ......... OK\nSIDEWAYS FEED ............... OK\nPAGES REQUIRED ................ 5\n\nSEE NEXT PAGES. TURN YOUR HEAD LEFT.\n\n----------------------------------------\nEND OF JOB HEADER) def
 /word (HELLO) def
 
 << /Size [1280 720] /FPS 30 /Duration 41 /Background [0.04 0.03 0.03]
    /Title (Banner)
-   /Description (A dot-matrix printer in a dark office prints a job header, tears the page off, then a banner sideways down the paper: the header says to turn your head left, so the picture rolls a quarter turn and the letters stand up as they print, one to a sheet. The five sheets end side by side along their perforations, spelling HELLO. The catalog's dotmatrix entry, printing in PSCat's Pinpoint face.)
+   /Description (A dot-matrix printer in a dark office prints a job header, tears the page off, then a banner sideways down the paper: the header says to turn your head left, so the picture rolls a quarter turn and the letters stand up as they print, one to a sheet. The five sheets end side by side along their perforations, spelling HELLO. The catalog's dotmatrix entry.)
 >> animation
 
 % The job: its 15 lines and the 3 the printer feeds first make the first page of 18
 % lines. A banner letter is 6 columns of 3 lines, 18 lines, so every letter is a
 % page of its own and each page tears off as it fills. The times in the camera
 % below were read from this job's plan, which these parameters fix.
-/job /dotmatrix << /Seed 4471 /Params << /Face printface /BannerFont letterfont /Window [720 1000] /Text report /Banner word /PageLines 18
+/job /dotmatrix << /Seed 4471 /Params << /Window [720 1000] /Text report /Banner word /PageLines 18
       /Tear /each /Speed 70 /Quality /Draft /Paper /greenbar /Backdrop false >> >> instance
 % The finished pages: the same text and settings, one page each, lying flat.
-/s0 /dotmatrix << /Seed 4471 /Params << /Face printface /BannerFont letterfont /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 0 >> >> instance
-/s1 /dotmatrix << /Seed 4471 /Params << /Face printface /BannerFont letterfont /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 1 >> >> instance
-/s2 /dotmatrix << /Seed 4471 /Params << /Face printface /BannerFont letterfont /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 2 >> >> instance
-/s3 /dotmatrix << /Seed 4471 /Params << /Face printface /BannerFont letterfont /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 3 >> >> instance
-/s4 /dotmatrix << /Seed 4471 /Params << /Face printface /BannerFont letterfont /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 4 >> >> instance
+/s0 /dotmatrix << /Seed 4471 /Params << /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 0 >> >> instance
+/s1 /dotmatrix << /Seed 4471 /Params << /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 1 >> >> instance
+/s2 /dotmatrix << /Seed 4471 /Params << /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 2 >> >> instance
+/s3 /dotmatrix << /Seed 4471 /Params << /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 3 >> >> instance
+/s4 /dotmatrix << /Seed 4471 /Params << /Sheet true /Window [720 1000] /Top 0 /Text () /Banner word /PageLines 18 /Page 4 >> >> instance
 /sheets [ /s0 /s1 /s2 /s3 /s4 ] def
 
 % ---- the camera --------------------------------------------------------------------------

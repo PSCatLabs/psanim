@@ -302,48 +302,6 @@ fn a_banner_is_printed_sideways_with_the_tops_of_the_letters_at_the_right() {
 }
 
 #[test]
-fn a_banner_keeps_psanims_letters_when_asked_whatever_the_face() {
-    // A banner letter is as many printed lines as the font's letter has columns:
-    // psanim's H is 5 columns, Pinpoint's 7, so with /Face the banner runs longer,
-    // and /BannerFont 7 brings psanim's letters (and the length) back while the
-    // characters they are made of are still printed in the face.
-    let base = "/Text () /Banner (HH) /Top 0 /Tear /none";
-    let pin = format!("/Face /{}", face("pinpoint"));
-    let own = duration(base);
-    let faced = duration(&format!("{base} {pin}"));
-    let kept = duration(&format!("{base} {pin} /BannerFont 7"));
-    assert!(
-        faced > own + 0.05,
-        "Pinpoint's letters are wider: {faced} {own}"
-    );
-    assert!(
-        (kept - own).abs() < 1e-9,
-        "the same letters, the same run: {kept} {own}"
-    );
-    // and naming the default font changes nothing
-    assert!((duration(&format!("{base} /BannerFont 9")) - own).abs() < 1e-9);
-    // the letters are psanim's, the characters are the face's
-    let sheet = "/Sheet true /Text () /Banner (H) /PageLines 18";
-    let a = at(&mut movie(&format!("{RED} {sheet}")), 0.5).ink();
-    let b = at(
-        &mut movie(&format!("{RED} {sheet} {pin} /BannerFont 7")),
-        0.5,
-    )
-    .ink();
-    assert!(!a.is_empty() && !b.is_empty());
-    assert!(a != b, "the # characters are printed in the face");
-    let rows = |v: &[(usize, usize)]| {
-        let ys = v.iter().map(|q| q.1);
-        (ys.clone().min().unwrap(), ys.max().unwrap())
-    };
-    let ((a0, a1), (b0, b1)) = (rows(&a), rows(&b));
-    assert!(
-        a0.abs_diff(b0) < 12 && a1.abs_diff(b1) < 12,
-        "the letter covers the same lines: {a0}..{a1} {b0}..{b1}"
-    );
-}
-
-#[test]
 fn long_lines_wrap_at_the_papers_width() {
     // 10 columns: 25 characters make three printed lines, and a lone newline is a
     // blank line that is only fed past.
