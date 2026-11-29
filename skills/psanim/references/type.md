@@ -377,13 +377,21 @@ The catalog's devices take a face:
   Courier-Bold).
 - `/dotmatrix` with `/Face /Pinpoint-Draft` prints Pinpoint's letters, 7
   dots wide on the same 9 pins; `/Quality` still chooses one pass or two.
+  A `/Banner`'s big letters take the face's shapes too, so each is 7 columns
+  and its page 24 lines, not 18. Pinpoint's period is 2 by 2 dots, and its
+  columns are closer together than psanim's: at a small print size its
+  strokes run together and dotted leaders read as small squares, where
+  psanim's own font still shows separate pins.
 - `/ledmatrix` with `/Font /Diode7` or `/Diode5` lights the face's lamps;
-  Diode7's lower case needs a grid 8 rows high for its descenders.
+  Diode7's lower case needs a grid 8 rows high for its descenders. Copy in
+  capitals never lights that row, so a 7-row sign takes Diode7 as it is.
 - `/clock-ledsign` with `/Font /Diode7` shows the time in Diode7's digits.
 
 The face names live in one table at the top of pkpixel, so a rename
 touches one line there. The gallery's *Boot Sequence* uses all three
-devices.
+devices; *Builds Passed* and *Ship It* set their terminals in Phosphor and
+*News Sign* lights Diode7 and Diode5. *Banner* keeps psanim's own 9-pin
+font: in Pinpoint, at its print size, the header read less like pins.
 
 ## Captions
 

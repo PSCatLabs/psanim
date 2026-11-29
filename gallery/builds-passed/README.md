@@ -1,7 +1,7 @@
 # The Builds Passed
 
 A 16.9 second film (1280x720, 30 fps) in one continuous story: someone types
-`cargo test` at an old green terminal, a grid of test dots fills in beside it
+`cargo test` at an old green terminal (in PSCat's Phosphor face), a grid of test dots fills in beside it
 while the pipeline lights up a stage at a time, the screen clears, the tube
 shuts to a line, and the dashboard drops to the bottom of a night sky where
 "Huzzah! The builds passed" bursts in with fireworks and confetti.
@@ -55,11 +55,28 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
   with `param`; it picks the session text, which dot fails, which stage
   fails, and whether the finale is placed.
 
+## The face
+
+The terminal shows its session in PSCat's Phosphor, the 8x16 video terminal
+face, named once at the top of the film (`/crtface /Phosphor def`, passed as
+`/Font crtface`) and loaded by the entry in its setup. A Phosphor cell is
+half as wide as it is high and has no leading, against Courier's 0.6 and
+1.2, so at the entry's default 50 by 18 characters the type came out the
+same size as Courier's and lighter. The screen is 42 by 15 instead, which
+the longest line (the failing run's last, `error: test failed, ...`, 41
+characters) still fits, and the type is about a fifth larger.
+Phosphor-Scan, with the entry's own scanlines turned off and more glow, was
+tried and looked more like a tube close up, but read fainter on a contact
+sheet, so the film keeps plain Phosphor under the entry's scanlines.
+
 ## Cost
 
 Measured with `psanim bench` at full size: median 33.6 ms a frame for the
 passing film (p95 58.6 ms in the fireworks), 34.8 ms for the failing one,
-mostly the terminal's glow and the particles.
+mostly the terminal's glow and the particles. Those are from before the
+film used Phosphor. With it (#139) the load went from about 10 to 12 ms to
+about 21 to 35 ms (two runs), Phosphor being loaded once in setup; per-frame times,
+taken on a machine at a load average of about 11, were too noisy to compare.
 
 ## Render
 
