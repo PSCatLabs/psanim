@@ -729,8 +729,8 @@ impl Movie {
             Phase::Setup,
             &format!("{} srand {} noiseseed", decl.seed, decl.seed),
         )?;
-        run(&mut interp, &ctx, Phase::Setup, PRELUDE)?;
-        run(&mut interp, &ctx, Phase::Setup, source)?;
+        load_prelude(&mut interp, &ctx)?;
+        load_movie(&mut interp, &ctx, source)?;
         let mut byte_font_text = ByteFontReport::default();
         collect_byte_font_text(&interp, &mut byte_font_text, true);
         // `reelduration` guessed which names were transitions; everything is
@@ -1512,6 +1512,31 @@ fn run(
     Err(describe(interp, ctx, phase, &err))
 }
 
+/// Load psanim's prelude under a name of its own, so that a line PSCat
+/// reports for one of its procedures is not read as a line of the movie.
+fn load_prelude(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>) -> Result<(), Error> {
+    interp.set_main_file_name(Some("psanim's prelude"));
+    let r = run(interp, ctx, Phase::Setup, PRELUDE);
+    interp.set_main_file_name(None);
+    r
+}
+
+/// The name the movie's own text is read under. PSCat records where a
+/// procedure was written only for a text that has a name (every `run_str`
+/// is a text whose line 1 is its own, and a frame runs a different one), so
+/// the movie is given this one while it loads; a backtrace line that
+/// carries it is a line of the movie, and is shown without a file.
+const MOVIE_FILE: &str = "<movie>";
+
+/// Run the movie's source (its setup), named so that its procedures know
+/// their lines.
+fn load_movie(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, source: &str) -> Result<(), Error> {
+    interp.set_main_file_name(Some(MOVIE_FILE));
+    let r = run(interp, ctx, Phase::Setup, source);
+    interp.set_main_file_name(None);
+    r
+}
+
 fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsError) -> Error {
     let d = interp.error_details(err);
     let mut e = Error::new(phase, d.name, "");
@@ -1579,6 +1604,8 @@ fn describe(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, phase: Phase, err: &PsE
         .map(|f| crate::error::TraceLine {
             procedure: f.procedure.clone(),
             excerpt: f.excerpt.clone(),
+            line: f.line,
+            file: f.file.clone().filter(|n| n != MOVIE_FILE),
         })
         .collect();
     // What the failing operator was looking at.
@@ -1632,9 +1659,9 @@ fn probe(source: &str, options: &Options) -> Result<Probed, Error> {
     interp
         .set_limits(options.budget.setup)
         .map_err(|e| Error::new(Phase::Load, "options", e.to_string()))?;
-    run(&mut interp, &ctx, Phase::Setup, PRELUDE)?;
+    load_prelude(&mut interp, &ctx)?;
     let started = options.clock.map(|clock| clock());
-    run(&mut interp, &ctx, Phase::Setup, source)?;
+    load_movie(&mut interp, &ctx, source)?;
     let seconds = options
         .clock
         .zip(started)

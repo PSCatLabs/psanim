@@ -86,6 +86,12 @@ pub struct TraceLine {
     /// The element that was running, marked `>>> like this <<<`, among its
     /// neighbours in the procedure's body.
     pub excerpt: String,
+    /// The 1-based line of that element in the movie's source, when the
+    /// procedure was written there (not made at run time, and not one of a
+    /// library's).
+    pub line: Option<usize>,
+    /// The file the line is in, when it is not the movie itself.
+    pub file: Option<String>,
 }
 
 impl Error {
@@ -153,7 +159,17 @@ impl Error {
                 "backtrace".into(),
                 self.backtrace
                     .iter()
-                    .map(|t| serde_json::json!({"procedure": t.procedure, "excerpt": t.excerpt}))
+                    .map(|t| {
+                        let mut o =
+                            serde_json::json!({"procedure": t.procedure, "excerpt": t.excerpt});
+                        if let Some(line) = t.line {
+                            o["line"] = line.into();
+                        }
+                        if let Some(file) = &t.file {
+                            o["file"] = file.clone().into();
+                        }
+                        o
+                    })
                     .collect::<Vec<_>>()
                     .into(),
             );
@@ -188,9 +204,15 @@ impl fmt::Display for Error {
         }
         for t in &self.backtrace {
             match &t.procedure {
-                Some(name) => write!(f, "\n  in {name}: {}", t.excerpt)?,
-                None => write!(f, "\n  in {{...}}: {}", t.excerpt)?,
+                Some(name) => write!(f, "\n  in {name}")?,
+                None => write!(f, "\n  in {{...}}")?,
             }
+            match (t.line, &t.file) {
+                (Some(line), Some(file)) => write!(f, " (line {line} of {file})")?,
+                (Some(line), None) => write!(f, " (line {line})")?,
+                _ => {}
+            }
+            write!(f, ": {}", t.excerpt)?;
         }
         if !self.stack.is_empty() {
             write!(f, "\n  operand stack (top last): {}", self.stack.join(" "))?;

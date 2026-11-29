@@ -140,12 +140,13 @@ test contents, not starting points.
 
 ## When something fails
 
-Errors name the frame, the command, the procedure and the element:
+Errors name the frame, the command, and each of your procedures that was
+running, with its line in your file and the element:
 
 ```
 error in frame 45 (t=1.500s): typecheck in `lineto`
-  in petal: 0 0 moveto 10 (x) >>> lineto <<< stroke
-  in flower: >>> petal <<< 90 rotate
+  in petal (line 12): 0 0 moveto 10 (x) >>> lineto <<< stroke
+  in flower (line 15): >>> petal <<< 90 rotate
   operand stack (top last): 0.5 10 (x)
   hint: `lineto` got an operand of the wrong type. ...
 ```

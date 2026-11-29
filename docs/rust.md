@@ -99,7 +99,8 @@ with `--signals`. In the browser the same call is `engine.recordSignal(name, t, 
 `kind` (a PostScript error name, or `declaration`, `options`,
 `stackleft`, `unclosedlayer`, `unclosedgroup`, `groupnesting`), `command`, `line` (setup only),
 `backtrace` (the program's procedures, innermost first, with the failing
-element marked), `stack` (the operands it was looking at), `hint`, and
+element marked and, for a procedure written in the movie's source, its
+`line`), `stack` (the operands it was looking at), `hint`, and
 `printed` (what a failing frame printed before it failed; `printed` in
 `to_json()` when there was any).
 `Display` prints all of it; `to_json()` gives it to tools. After an
