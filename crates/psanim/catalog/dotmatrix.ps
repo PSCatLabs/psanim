@@ -48,11 +48,12 @@
 /Window [720 640] param aload pop /wh exch def /ww exch def  % the picture's size: width height
 /Sheet false param dup type /booleantype ne { 0 ne } if /sheetmode exch def  % true: not the printer but one finished page lying flat (the paper alone), for laying the pages of a banner out
 /Page 0 param cvi /pagen exch def                % the page /Sheet shows, from 0
-/Face null param dup type /stringtype eq { cvn } if /face exch def   % null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Quality still chooses the passes
+/Face null param dup type /stringtype eq { cvn } if /face exch def   % null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Pinpoint-Sparse: PSCat's 5 dots wide, the same cell as psanim's; /Quality still chooses the passes
 /Backdrop true param dup type /booleantype ne { 0 ne } if /backdrop exch def  % the dark inside of the printer behind the paper (false: transparent)
 
 % The font: 9 pins, the 7-row font with g j p q y reaching down to rows 7 and 8,
-% or with /Face PSCat's Pinpoint face, whose glyphs are 7 dots wide on the same pins.
+% or with /Face PSCat's Pinpoint face: Draft and NLQ are 7 dots wide on the same pins,
+% Sparse 5 dots wide like psanim's own.
 /pkpixel use
 /fnt face null eq { 9 } { face } ifelse pixelfont def
 /gwid fnt 77 pixelcols length def                % dot columns of the widest letter (M)

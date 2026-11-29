@@ -43,7 +43,7 @@ Working and tested on macOS (Apple silicon):
   (character rigs). `<psanim-widget>` runs a movie live in a page
   (`docs/widgets.md`). Each piece of this was built on its own branch and
   merged in `integration-0.2`; the merge commits say what met what.
-- PSCat: a git dependency on `feature/0.8.0`, pinned at `286a4e2` by
+- PSCat: a git dependency on `feature/0.8.0`, pinned at `486ba2b` by
   `Cargo.lock`. The host API (PSCatLabs/pscat#1410) is merged there.
   PSCatLabs/pscat#1488 lists 0.8.0's additions (line numbers in errors,
   the UTF-8 check, Unicode text, pixel fonts). psanim uses the pixel fonts
@@ -52,7 +52,10 @@ Working and tested on macOS (Apple silicon):
   option, and the gallery's Boot Sequence shows all three; since #139 the
   terminals and LED signs of the other films use them too (Banner's printer
   keeps psanim's font; the defaults are unchanged: `docs/roadmap.md` says
-  why and what would change). It uses Unicode
+  why and what would change). #142 moved the pin to `486ba2b` for
+  Phosphor's redrawn `%` (Ship It's progress bars) and added
+  `/Pinpoint-Sparse` to pkpixel's table; Banner was retried in it and
+  kept psanim's font (the header was equal, the `#` letters lighter). It uses Unicode
   text (`face` fonts read UTF-8 through `unicodefont`, the one place that
   names PSCat's provisional `/PSCatUnicode` key) and the UTF-8 check
   (`Movie::text_warnings`, reported by `check` and `frame` with PSCat's

@@ -2412,7 +2412,7 @@ fn columns_of(rows: &[String], width: usize) -> Vec<u64> {
 #[test]
 fn every_glyph_of_every_pixel_face_converts_to_its_bitmap() {
     let faces = psanim::pixel_faces();
-    assert_eq!(faces.len(), 6, "pkpixel's table: {faces:?}");
+    assert_eq!(faces.len(), 7, "pkpixel's table: {faces:?}");
     for (name, _) in &faces {
         // For each printable code: the face's rows (through its Encoding), then
         // the columns pixelfont made; the face's cell when it is monospaced.
@@ -2516,6 +2516,64 @@ fn a_pscat_pixel_face_gives_its_bitmaps_as_columns() {
     assert_eq!(out, "true");
     let out = eval_at("", "/Courier pixelface /FontName get ==", 0.0);
     assert_eq!(out, "/Courier");
+}
+
+/// The face in PSCat's pinpoint.ps whose cell is psanim's own (6 dot columns),
+/// found by that property, so the tests name no face but through the table.
+fn sparse_pinpoint() -> String {
+    let path = "lib/fonts/pinpoint.ps";
+    let cell6: Vec<String> = psanim::pixel_faces()
+        .into_iter()
+        .filter(|(_, f)| *f == path)
+        .map(|(n, _)| format!("/{n}"))
+        .filter(|n| eval_at("", &format!("{n} pixelface /Cell get =="), 0.0) == "6")
+        .collect();
+    assert_eq!(
+        cell6.len(),
+        1,
+        "one Pinpoint face with a 6-column cell: {cell6:?}"
+    );
+    cell6[0].clone()
+}
+
+#[test]
+fn the_sparse_pinpoint_face_has_psanims_cell_and_a_one_dot_period() {
+    let sparse = sparse_pinpoint();
+    let cols = |e: &str| nums(&eval_at("", &format!("{e} {{ == }} forall"), 0.0));
+    // five dots and the dark sixth, as psanim's own 9-row font
+    assert_eq!(cols(&format!("{sparse} pixelfont 77 pixelcols")).len(), 5);
+    assert_eq!(cols("9 pixelfont 77 pixelcols").len(), 5);
+    let out = eval_at(
+        "",
+        &format!("{sparse} pixelfont /Rows get == 9 pixelfont /Rows get =="),
+        0.0,
+    );
+    assert_eq!(nums(&out), vec![9.0, 9.0], "{out}");
+    // every printable glyph exactly five columns wide
+    let out = eval_at(
+        "",
+        &format!(
+            "/P {sparse} pixelfont def 32 1 126 {{ P exch pixelcols length 5 ne {{ (wide) print }} if }} for"
+        ),
+        0.0,
+    );
+    assert!(out.is_empty(), "{out}");
+    // the period is one dot, on the baseline row (Draft's is two by two)
+    assert_eq!(
+        cols(&format!("{sparse} pixelfont 46 pixelcols")),
+        vec![0.0, 0.0, 64.0, 0.0, 0.0]
+    );
+    // its dials, through pixelvariant
+    let out = eval_at(
+        &format!("/SparseSq {sparse} << /DotShape /square >> pixelvariant"),
+        "/SparseSq findfont dup /DotShape get == /Cell get ==",
+        0.0,
+    );
+    assert_eq!(
+        out.split_whitespace().collect::<Vec<_>>(),
+        ["/square", "6"],
+        "{out}"
+    );
 }
 
 #[test]
