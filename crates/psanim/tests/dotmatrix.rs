@@ -193,6 +193,53 @@ fn the_pinpoint_face_prints_its_own_letters_in_the_same_cells() {
     assert!((a - b).abs() < 15.0, "{a} {b}");
 }
 
+/// The Pinpoint face whose cell is 6 dot columns, psanim's own: found by that
+/// property among pinpoint.ps's faces in pkpixel's table.
+fn sparse_pinpoint() -> &'static str {
+    let path = "lib/fonts/pinpoint.ps";
+    let cell6: Vec<&str> = psanim::pixel_faces()
+        .into_iter()
+        .filter(|(_, f)| *f == path)
+        .map(|(n, _)| n)
+        .filter(|n| eval("", &format!("/{n} pixelface /Cell get ==")) == "6")
+        .collect();
+    assert_eq!(cell6.len(), 1, "{cell6:?}");
+    cell6[0]
+}
+
+#[test]
+fn the_sparse_pinpoint_face_keeps_psanims_cell_and_a_banner_follows_its_letters() {
+    // The same cell as psanim's own font: a banner of full-width letters takes
+    // the same time, and a line spans the same cells. A banner's times follow
+    // its letters' shapes, though: psanim's I is 3 columns and the face's 5.
+    let face = sparse_pinpoint();
+    let job = "/Text (JOB 1\nLEADERS ..... OK) /Banner (HELLO) /PageLines 18 /Tear /each /Speed 70";
+    assert_eq!(
+        duration(&format!("{RED} {job}")),
+        duration(&format!("{RED} {job} /Face /{face}"))
+    );
+    let narrow = "/Banner (I) /Speed 70";
+    assert!(
+        duration(&format!("{RED} {narrow} /Face /{face}"))
+            > duration(&format!("{RED} {narrow}")) + 0.1,
+        "a wider I takes longer to print"
+    );
+    let text = "/Text (MOW 0042 gjpqy) /Speed 200 /Tear /none";
+    let own = at(&mut movie(&format!("{RED} {text}")), 5.0).ink();
+    let sp = at(&mut movie(&format!("{RED} {text} /Face /{face}")), 5.0).ink();
+    assert!(!sp.is_empty() && own != sp, "the faces print differently");
+    let span = |v: &[(usize, usize)]| {
+        let xs = v.iter().map(|p| p.0);
+        xs.clone().max().unwrap() - xs.min().unwrap()
+    };
+    assert!(
+        span(&own).abs_diff(span(&sp)) < 8,
+        "{} {}",
+        span(&own),
+        span(&sp)
+    );
+}
+
 #[test]
 fn an_unknown_face_is_an_error_that_names_the_faces() {
     let src = "<< /Size [100 100] /Duration 1 >> animation

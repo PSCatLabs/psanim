@@ -10,8 +10,13 @@ PSCat to grow, and how the two repositories are built together.
 |---|---|
 | PSCat repository | https://github.com/PSCatLabs/pscat |
 | Branch | `feature/0.8.0`, PSCat's development branch for 0.8.0 (not released) |
-| Pinned revision | `286a4e2`, recorded in `Cargo.lock` |
+| Pinned revision | `486ba2b`, recorded in `Cargo.lock` |
 | PSCat version | 0.7.1 (the branch has not bumped it yet) |
+
+`486ba2b` (#142) brought PSCatLabs/pscat#1539: Phosphor's redrawn `%`
+and the `/Pinpoint-Sparse` face, which pkpixel's table now names. psanim's
+suite passed unchanged at the new pin, and of the gallery only Ship It's
+frames changed, where they show a `%`.
 
 The host API psanim needs was developed on `feature/psanim-library-api`
 (PR [#1410](https://github.com/PSCatLabs/pscat/pull/1410), issue

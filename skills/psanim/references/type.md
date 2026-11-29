@@ -319,14 +319,22 @@ the [catalog](catalog.md).
 
 ## Pixel faces: terminals, printers, LED signs
 
-PSCat has four pixel fonts, six faces, for things made of dots:
+PSCat has four pixel fonts, seven faces, for things made of dots:
 
 | Face | What it is | One font pixel on one unit at |
 |---|---|---|
 | `/Phosphor`, `/Phosphor-Scan` | a video terminal, 8x16 cell, square pixels (`-Scan` leaves a dark gap between scan lines) | 16 |
 | `/Pinpoint-Draft`, `/Pinpoint-NLQ` | a 9-pin dot-matrix printer, round dots (`-NLQ` adds a dot between neighbours) | 9 |
+| `/Pinpoint-Sparse` | the same printer on a sparser grid: 5 dot columns and a dark sixth (Draft has 7 and an eighth), one-dot strokes, a one-dot period; for small print and for a device that draws its own dots | 9 |
 | `/Diode7` | an LED sign, 7 lamps high and a descender row, proportional | 8 |
 | `/Diode5` | an LED strip, 5 lamps high, capitals only | 5 |
+
+`/Pinpoint-Sparse` (PSCat's working name) was drawn for psanim's Banner,
+where Draft's small print ran together. PSCat's agent learned pkpixel's
+column format from psanim's own 9-pin font; on a 5 by 7 grid many letters
+have one legible form, so PSCat counts 27 of its drawn glyphs dot for dot
+the same as psanim's (E F H L O T U X Z, o x z, 0 8 and some punctuation),
+and elsewhere it uses forms of its own.
 
 `findfont` does not load them by name: asked for one that was never
 loaded, it quietly gives you Helvetica. `/name pixelface` (pkpixel) is
@@ -378,10 +386,21 @@ The catalog's devices take a face:
 - `/dotmatrix` with `/Face /Pinpoint-Draft` prints Pinpoint's letters, 7
   dots wide on the same 9 pins; `/Quality` still chooses one pass or two.
   A `/Banner`'s big letters take the face's shapes too, so each is 7 columns
-  and its page 24 lines, not 18. Pinpoint's period is 2 by 2 dots, and its
+  and its page 24 lines, not 18. Draft's period is 2 by 2 dots, and its
   columns are closer together than psanim's: at a small print size its
   strokes run together and dotted leaders read as small squares, where
   psanim's own font still shows separate pins.
+- `/dotmatrix` with `/Face /Pinpoint-Sparse` keeps psanim's geometry: 5
+  dots in a 6-column cell, the same dot pitch and size, a one-dot period,
+  so a full-width banner letter is still 6 columns and 18 lines. A
+  banner's times follow its letters' shapes, so they can move a little:
+  `HELLO` takes the same time in both, but psanim's `I` is 3 columns and
+  Sparse's 5, so a banner `I` runs 5.94 s in psanim's font and 6.19 s in
+  Sparse, and `A` 6.42 s against 6.38 s. Check a film's page breaks and
+  tears after switching. The letter shapes change (59 of the 95 printable
+  characters differ as printed, among them the digits 1 to 7 and 9 and
+  A B C D G M N R S W). Its `#` is 5 dots high where psanim's is 7
+  (16 dots against 20), so banner letters built from `#` print lighter.
 - `/ledmatrix` with `/Font /Diode7` or `/Diode5` lights the face's lamps;
   Diode7's lower case needs a grid 8 rows high for its descenders. Copy in
   capitals never lights that row, so a 7-row sign takes Diode7 as it is.
@@ -391,7 +410,8 @@ The face names live in one table at the top of pkpixel, so a rename
 touches one line there. The gallery's *Boot Sequence* uses all three
 devices; *Builds Passed* and *Ship It* set their terminals in Phosphor and
 *News Sign* lights Diode7 and Diode5. *Banner* keeps psanim's own 9-pin
-font: in Pinpoint, at its print size, the header read less like pins.
+font: in Pinpoint-Draft its header read less like pins, and in
+Pinpoint-Sparse the header was as good but the big `#` letters were lighter.
 
 ## Captions
 

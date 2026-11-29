@@ -924,7 +924,7 @@ A pixel font of 5, 7 or 9 rows, as a dictionary from character code to the chara
 
 `name  pixelface  font`
 
-`findfont` for PSCat's pixel faces, which `findfont` does not load by name (it hands back a substitute): the first call runs the face's file (lib/fonts/...) in a dictionary of its own, so nothing the file defines (pf-variant, PhosphorDict ...) lands among the movie's names; later calls find it. The faces: /Phosphor and /Phosphor-Scan (an 8x16 video terminal), /Pinpoint-Draft and /Pinpoint-NLQ (a 9-pin dot-matrix printer), /Diode7 and /Diode5 (LED signs). Another name must be a font that exists: a misspelt one is an error, not Helvetica. Call it in setup and keep the font (`/crt /Phosphor pixelface def`, then `crt 32 scalefont setfont` in the scene): called in the scene it loads the file again every frame. Printable ASCII only. The names are kept in one table in pkpixel.
+`findfont` for PSCat's pixel faces, which `findfont` does not load by name (it hands back a substitute): the first call runs the face's file (lib/fonts/...) in a dictionary of its own, so nothing the file defines (pf-variant, PhosphorDict ...) lands among the movie's names; later calls find it. The faces: /Phosphor and /Phosphor-Scan (an 8x16 video terminal), /Pinpoint-Draft, /Pinpoint-NLQ and /Pinpoint-Sparse (a 9-pin dot-matrix printer; Sparse is 5 dots in a 6-column cell, for small print), /Diode7 and /Diode5 (LED signs). Another name must be a font that exists: a misspelt one is an error, not Helvetica. Call it in setup and keep the font (`/crt /Phosphor pixelface def`, then `crt 32 scalefont setfont` in the scene): called in the scene it loads the file again every frame. Printable ASCII only. The names are kept in one table in pkpixel.
 
 ### `pixelcols`
 
