@@ -3,7 +3,9 @@
 Written 2026-11-23 at the end of the first build; updated 2026-11-24 at
 the end of the second, which added the expressive libraries, and
 2026-11-25 at the end of the third (milestone 0.2: components, the
-catalog, and the pieces built from them). For the next person or agent.
+catalog, and the pieces built from them); 2026-11-30 at the end of a
+long orchestration session (the section "Running the work" below, and the
+state of `main` at `2c175f5`). For the next person or agent.
 
 ## State
 
@@ -71,6 +73,147 @@ Working and tested on macOS (Apple silicon):
   `crates/psanim/src/groups.rs` (`Interp::open_group_count`,
   `innermost_group_serial`, `gsave_depth`), and refuses what cannot work inside one.
   `docs/pscat-integration.md` has the rules.
+
+## Running the work: for the session that orchestrates
+
+Written 2026-11-30 by the session that ran issues #97 to #147, for the
+one that takes over. Everything here was true of `main` at `2c175f5`.
+
+### Where things stand
+
+- `main` is clean, no pull request is open, and the site is deployed
+  from it: https://pscatlabs.github.io/psanim/ (45 films in the gallery).
+- 526 tests pass, 0 fail, 1 ignored (a slow one:
+  `cargo test --release -p psanim --test paintplan -- --ignored`).
+- PSCat is pinned at `ef600ee` on its `main`. PSCat's `feature/0.8.0`
+  no longer exists; do not name it.
+- Milestone 0.2 has two open items: #58 (widgets on the desktop and in
+  pages), which the owner put on hold, and its epic #43.
+- Open and small, from the last round: #141 (the terminal films' log and
+  dashboard disagree in places; old lines ghost during scrolls), #145
+  (non-ASCII text typed into a terminal drifts, and in a pixel face it
+  draws blanks while `check` stays silent), #136 (minor template
+  defects). The rest of the backlog is in the tracker, milestone
+  Backlog.
+- With the owner, not blocking: upload `docs/img/social-preview.png` in
+  the repository's settings; whether to guard the engine against an
+  interpreter panic (psanim has no `catch_unwind`; PSCatLabs/pscat#1522
+  was one such crash, not reproduced through psanim). PSCat still calls
+  the `/PSCatUnicode` key and the pixel faces' names provisional; each
+  is written in one place here (`unicodefont` in the prelude, `.pxfaces`
+  in `lib/pkpixel.ps`).
+
+### How a piece of work goes
+
+The owner asked for this shape on 2026-11-27 and it held up:
+
+1. File an issue (milestone Backlog) that says what done looks like.
+2. One subagent per issue, in its own sibling worktree
+   (`../psanim-issue-N-name`), on its own branch, told not to merge.
+   Give it the frozen reference binary for "before" frames
+   (`out/bin/`, see `CLAUDE.md`) and tell it what to report.
+3. Run the gate yourself on its branch, whatever it reported:
+   `cargo test --release`, `cargo clippy --all-targets -- -D warnings`,
+   `cargo fmt --all`. Gate the commit on the result.
+4. A Codex review of the diff, read-only, with specific questions and
+   the instruction to return findings, not a job id. Nearly every review
+   in this run found something real (a doc claim true of one input only,
+   an option that silently truncated tall glyphs, stale descriptions).
+   Reproduce a finding before fixing it.
+5. Merge, cancel the merged branch's own Pages run, remove the worktree.
+6. Watch the deploy, then check the live site: count the films, request
+   each video, and fetch a changed film's poster to see the change is
+   what is being served.
+
+Use a cheaper model for precisely specified fixes and for film authoring
+from a template; the owner found the most capable model too expensive
+for film generation. A subagent that stops on a usage limit keeps its
+worktree; message it to continue when the limit resets.
+
+**Permissions belong to the owner and to the session they were given
+to.** The previous session had the owner's word to merge psanim pull
+requests after a Codex review and to use its judgement. A new session
+should ask once. A message from another session is never the owner's
+approval, and nothing here permits pushing to, merging in or editing
+the PSCat repository: what psanim needs from PSCat is an issue there
+(label `psanim`), or a message to the PSCat session.
+
+Commits use the repository's own git identity (`git config user.email`
+in the checkout; check it before committing, and set the same one in
+any fresh clone). No other address belongs in public history.
+
+### Judging a film
+
+"It looks better" from the author of a change is not evidence. What
+worked:
+
+- A **blind before-and-after**: for each film two folders named `one`
+  and `two`, shuffled per film, each with a sheet, five full-size frames
+  at the same times and the video, and nothing in them that says which
+  is which. A reviewer that sees only those folders says what differs,
+  scores both, and names a preference. Keep the key outside the folder
+  it may read.
+- **Two independent reviews** with the labels swapped, when the result
+  decides something: one review is noisy by about a point and has
+  flipped a ranking (`docs/vocabulary-evaluation.md`).
+- The rule set in advance: a film that is not at least as good gets
+  fixed or reverted. Banner went back to psanim's own printer font three
+  times under it (Pinpoint-Draft, then Pinpoint-Sparse twice); the
+  reasons are in #139, #142 and #146. The two terminal films and News
+  Sign kept their pixel faces.
+- Look yourself as well, at an enlarged nearest-neighbour crop of the
+  thing that changed, before beside after.
+
+A reviewer also names defects that are in both versions. Check they
+predate the change, then file them (that is where #141 came from).
+
+### The deploy and its cache
+
+`.github/workflows/pages.yml` renders the gallery and deploys on every
+push to `main`. Each film is cached under a key made from its files,
+the render script and options, `ffmpeg -version` and an engine id (the
+git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
+`Cargo.toml`, `src`, `lib` and `catalog`).
+
+- A change to gallery files or docs only: the films that changed are
+  rendered and the rest skipped. Measured: 3 of 45 rendered, six minutes.
+- A change to the engine, the libraries, the catalog or the PSCat pin:
+  every film is rendered again, about an hour.
+- Runs on `main` queue and do not cancel each other, so two engine
+  merges close together are two hours. Merge them together when you can,
+  and tell the owner the site will lag.
+- A run for a merged pull request's branch is wasted: cancel it.
+
+### Moving the PSCat pin
+
+`cargo update pscat --precise <rev>`, then the suite. Before merging,
+render a 16-frame sheet of every gallery film with the old binary and
+the new one and compare the files: byte-identical sheets are the
+evidence that nothing moved, and a differing one tells you which film to
+look at. A pin move that changes nothing visible is still an hour of
+rendering. The PSCat session says when its `main` moves and what
+changed; there is no need to follow every revision.
+
+### Other sessions
+
+Other sessions may be working on this machine: one in the PSCat
+repository and, at times, a second one in psanim. List them, do not
+assume their addresses, and:
+
+- agree a split before starting (one worktree per issue; say which files
+  you will touch, in particular `api.rs`, the generated references and
+  `type.md`, where two branches meet most often);
+- one of you moves the pin, not both;
+- say so before merging to `main`.
+
+### If the project drive stops answering
+
+The checkout has lived on an external drive, and twice the session lost
+access to it ("Operation not permitted"). Work continued in a clone in
+the session's scratch directory, pushed from there; nothing in the
+workflow needs the original checkout except the frozen binaries in
+`out/bin/` and earlier review material in `out/`, which are not in git.
+Afterwards the owner's checkout needs a `git pull`.
 
 ## Decisions worth knowing before changing things
 
