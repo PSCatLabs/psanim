@@ -9,7 +9,8 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.88"
 
 [workspace.dependencies]
-# PSCat's 0.8.0 development branch; Cargo.lock pins the revision
+# PSCat's main, its development branch (0.8.0 is not released);
+# Cargo.lock pins the revision
 # (see docs/pscat-integration.md for how to move it or build against a
 # local checkout).
 pscat = { git = "https://github.com/PSCatLabs/pscat", branch = "main", default-features = false }

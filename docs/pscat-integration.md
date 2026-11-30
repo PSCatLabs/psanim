@@ -22,7 +22,7 @@ no host API changed.
 
 `486ba2b` (#142) brought PSCatLabs/pscat#1539: Phosphor's redrawn `%`
 and the `/Pinpoint-Sparse` face, which pkpixel's table now names. psanim's
-suite passed unchanged at the new pin, and of the gallery only Ship It's
+suite passed unchanged at `486ba2b`, and of the gallery only Ship It's
 frames changed, where they show a `%`.
 
 The host API psanim needs was developed on `feature/psanim-library-api`
@@ -106,8 +106,8 @@ Compatibility: additive only. `PsError` gains the `Interrupted` variant
 
 ## Moving to a released PSCat
 
-When the branch is merged and a PSCat release contains it (0.7.1 or
-later), psanim's one dependency line becomes
+When a PSCat release contains the host API (it is merged in `main`,
+not yet released), psanim's one dependency line becomes
 
 ```toml
 pscat = { version = "0.7.1", default-features = false }

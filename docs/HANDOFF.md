@@ -251,5 +251,6 @@ built; `docs/roadmap.md` ranks it.
 
 `docs/roadmap.md`, in two lists. For the vocabulary: equations that
 transform, soft reveal edges (the stroke scheduler is `paintplan`). For
-the engine: get the PSCat branch reviewed and merged; a Worker-based
+the engine: depend on a released PSCat (the host API is merged in its
+`main`, not yet released); a Worker-based
 browser player; an MCP server over the CLI's JSON.
