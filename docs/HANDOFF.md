@@ -99,9 +99,10 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
   the repository's settings; whether to guard the engine against an
   interpreter panic (psanim has no `catch_unwind`; PSCatLabs/pscat#1522
   was one such crash, not reproduced through psanim). PSCat still calls
-  the `/PSCatUnicode` key and the pixel faces' names provisional; each
-  is written in one place here (`unicodefont` in the prelude, `.pxfaces`
-  in `lib/pkpixel.ps`).
+  the `/PSCatUnicode` key and the pixel faces' names provisional. The
+  code looks each up in one place (`.unicodekey` in the prelude, used by
+  `unicodefont`; the `.pxfaces` table in `lib/pkpixel.ps`), though films,
+  tests and docs also spell the names, so a rename is a grep as well.
 
 ### How a piece of work goes
 
@@ -179,9 +180,10 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   rendered and the rest skipped. Measured: 3 of 45 rendered, six minutes.
 - A change to the engine, the libraries, the catalog or the PSCat pin:
   every film is rendered again, about an hour.
-- Runs on `main` queue and do not cancel each other, so two engine
-  merges close together are two hours. Merge them together when you can,
-  and tell the owner the site will lag.
+- On `main` a running deploy always finishes and at most one more
+  waits behind it (a newer merge replaces the one waiting), so two
+  engine merges close together are two hours. Merge them together when
+  you can, and tell the owner the site will lag.
 - A run for a merged pull request's branch is wasted: cancel it.
 
 ### Moving the PSCat pin
