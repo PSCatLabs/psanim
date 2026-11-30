@@ -220,7 +220,7 @@ dependencies = [
 [[package]]
 name = "pscat"
 version = "0.7.1"
-source = "git+https://github.com/PSCatLabs/pscat?branch=feature%2F0.8.0#486ba2b7d6349b4a5f988fb1d43929de2e5df0bc"
+source = "git+https://github.com/PSCatLabs/pscat?branch=main#ef600eebed08a41e6ae9b4b07e20128298c623b8"
 dependencies = [
  "flate2",
  "libc",

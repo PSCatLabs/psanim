@@ -110,7 +110,7 @@ when it arrives and by what motion.
 
 ## Build
 
-psanim builds against PSCat's `feature/0.8.0` branch, which Cargo
+psanim builds against PSCat's `main` branch, which Cargo
 fetches; `Cargo.lock` pins the revision.
 
 ```sh
