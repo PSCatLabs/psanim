@@ -45,8 +45,8 @@ What psanim does not do today, stated plainly, and what would come next.
   have not been run.
 - The browser build is tested in Node and Chromium only, runs on the
   main thread, and has no time limit (step limit only).
-- Not published to crates.io; depends on a PSCat branch that is in review and not merged
-  (PSCatLabs/pscat#1410).
+- Not published to crates.io; depends on PSCat's `main`, which has the host API
+  (PSCatLabs/pscat#1410) but is not in a PSCat release yet.
 
 **Safety**
 
@@ -222,7 +222,8 @@ today:
 
 Roughly in order of value:
 
-1. **Merge the PSCat branch** and depend on a released PSCat. (The
+1. **Depend on a released PSCat.** The host API is merged in PSCat's
+   `main`; no release contains it yet. (The
    vocabulary work needed no further PSCat changes.)
 2. **A Worker-based browser player** with a time budget, and export from
    the page through WebCodecs.

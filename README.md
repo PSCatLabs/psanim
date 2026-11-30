@@ -104,13 +104,13 @@ when it arrives and by what motion.
 - **A gallery** (`gallery/`): forty-five films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
 - **An agent skill** (`skills/psanim/`) and a documentation site built
   from the same text.
-- **A host API for PSCat**, on a feature branch: what PSCat needed to
+- **A host API for PSCat**, merged into PSCat's `main`: what PSCat needed to
   become a library other applications build on.
   [Details](docs/pscat-integration.md).
 
 ## Build
 
-psanim builds against PSCat's `feature/0.8.0` branch, which Cargo
+psanim builds against PSCat's `main` branch, which Cargo
 fetches; `Cargo.lock` pins the revision.
 
 ```sh
@@ -161,8 +161,8 @@ the frame, the command, the procedure and the element, and suggest a fix;
 ## Status
 
 A first version: the engine, CLI, browser build, gallery and docs work
-and are tested on macOS. It depends on a PSCat branch under review
-([PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410)), is not
+and are tested on macOS. It depends on PSCat's unreleased `main` (the host API,
+[PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410), is merged there), is not
 published, and has the limits listed in [the roadmap](docs/roadmap.md).
 
 ## License

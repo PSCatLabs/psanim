@@ -4,7 +4,7 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
 
 - **What this is**: an animation engine for PostScript programs, built on
   the PSCat interpreter as a Rust library. `README.md` has the map.
-- **PSCat is a git dependency**: `feature/0.8.0` of PSCatLabs/pscat,
+- **PSCat is a git dependency**: `main` of PSCatLabs/pscat,
   pinned by `Cargo.lock` (`docs/pscat-integration.md` says how to move
   the pin or build against a local checkout). A change psanim needs in
   PSCat is an issue there (label `psanim`), not an edit from here. Do

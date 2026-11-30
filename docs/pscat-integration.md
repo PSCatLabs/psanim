@@ -9,19 +9,26 @@ PSCat to grow, and how the two repositories are built together.
 | | |
 |---|---|
 | PSCat repository | https://github.com/PSCatLabs/pscat |
-| Branch | `feature/0.8.0`, PSCat's development branch for 0.8.0 (not released) |
-| Pinned revision | `486ba2b`, recorded in `Cargo.lock` |
+| Branch | `main`, PSCat's development branch (0.8.0 is not released) |
+| Pinned revision | `ef600ee`, recorded in `Cargo.lock` |
 | PSCat version | 0.7.1 (the branch has not bumped it yet) |
+
+PSCat merged `feature/0.8.0` into `main` at `ef600ee` (PSCatLabs/pscat#1546)
+and retired the branch (kept as the tag `archive/feature-0.8.0`), so psanim
+follows `main` from that revision. Since `486ba2b` it brings a redrawn
+`#` in `/Pinpoint-Sparse` and operators that charge the step and memory
+limits before they work (`copy`, `array`, `aload`, `putinterval`, `bind`);
+no host API changed.
 
 `486ba2b` (#142) brought PSCatLabs/pscat#1539: Phosphor's redrawn `%`
 and the `/Pinpoint-Sparse` face, which pkpixel's table now names. psanim's
-suite passed unchanged at the new pin, and of the gallery only Ship It's
+suite passed unchanged at `486ba2b`, and of the gallery only Ship It's
 frames changed, where they show a `%`.
 
 The host API psanim needs was developed on `feature/psanim-library-api`
 (PR [#1410](https://github.com/PSCatLabs/pscat/pull/1410), issue
 [#1403](https://github.com/PSCatLabs/pscat/issues/1403)) and merged into
-0.7.1; `feature/0.8.0` carries it forward.
+0.7.1; `main` carries it forward.
 
 ## Building both together
 
@@ -36,7 +43,7 @@ The dependency is declared once, in the workspace `Cargo.toml`:
 
 ```toml
 [workspace.dependencies]
-pscat = { git = "https://github.com/PSCatLabs/pscat", branch = "feature/0.8.0", default-features = false }
+pscat = { git = "https://github.com/PSCatLabs/pscat", branch = "main", default-features = false }
 ```
 
 `Cargo.lock` pins the revision, so a build is reproducible. To move to
@@ -99,8 +106,8 @@ Compatibility: additive only. `PsError` gains the `Interrupted` variant
 
 ## Moving to a released PSCat
 
-When the branch is merged and a PSCat release contains it (0.7.1 or
-later), psanim's one dependency line becomes
+When a PSCat release contains the host API (it is merged in `main`,
+not yet released), psanim's one dependency line becomes
 
 ```toml
 pscat = { version = "0.7.1", default-features = false }
