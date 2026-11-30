@@ -27,7 +27,7 @@ Working and tested on macOS (Apple silicon):
   promise and that they compose. Read `docs/vocabulary-design.md` before
   changing them and `docs/vocabulary-evaluation.md` for what agents did
   with them.
-- `gallery/`: thirty-five pieces. `skills/psanim/`: the agent skill, now
+- `gallery/`: forty-five pieces. `skills/psanim/`: the agent skill, now
   with a chapter per kind of film (`stage`, `type`, `explain`, `ink`,
   `storytelling`). `docs/` + `scripts/build_site.py`: Markdown docs and
   the HTML site, which renders every library example as a looping film.
@@ -89,7 +89,7 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
   no longer exists; do not name it.
 - Milestone 0.2 has two open items: #58 (widgets on the desktop and in
   pages), which the owner put on hold, and its epic #43.
-- Open and small, from the last round: #141 (the terminal films' log and
+- 53 issues are open. Small ones from the last round: #141 (the terminal films' log and
   dashboard disagree in places; old lines ghost during scrolls), #145
   (non-ASCII text typed into a terminal drifts, and in a pixel face it
   draws blanks while `check` stays silent), #136 (minor template
@@ -125,9 +125,9 @@ The owner asked for this shape on 2026-11-27 and it held up:
    each video, and fetch a changed film's poster to see the change is
    what is being served.
 
-Use a cheaper model for precisely specified fixes and for film authoring
-from a template; the owner found the most capable model too expensive
-for film generation. A subagent that stops on a usage limit keeps its
+A precisely specified fix, or a film written from a template, does not
+need the most capable model (`docs/vocabulary-evaluation.md` has the
+template experiment). A subagent that stops on a usage limit keeps its
 worktree; message it to continue when the limit resets.
 
 **Permissions belong to the owner and to the session they were given
@@ -206,14 +206,13 @@ assume their addresses, and:
 - one of you moves the pin, not both;
 - say so before merging to `main`.
 
-### If the project drive stops answering
+### Working from a fresh clone
 
-The checkout has lived on an external drive, and twice the session lost
-access to it ("Operation not permitted"). Work continued in a clone in
-the session's scratch directory, pushed from there; nothing in the
-workflow needs the original checkout except the frozen binaries in
-`out/bin/` and earlier review material in `out/`, which are not in git.
-Afterwards the owner's checkout needs a `git pull`.
+Nothing in this loop needs a particular checkout: a fresh clone builds
+and tests, and work can be pushed from it. Two things are not in git and
+have to be made again there: the frozen binaries in `out/bin/` (build
+one from the commit you are comparing against) and earlier review
+material in `out/`.
 
 ## Decisions worth knowing before changing things
 
