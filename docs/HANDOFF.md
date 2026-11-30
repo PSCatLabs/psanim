@@ -132,9 +132,10 @@ template experiment). A subagent that stops on a usage limit keeps its
 worktree; message it to continue when the limit resets.
 
 **Permissions belong to the owner and to the session they were given
-to.** The previous session had the owner's word to merge psanim pull
-requests after a Codex review and to use its judgement. A new session
-should ask once. A message from another session is never the owner's
+to.** The owner has given standing permission to merge psanim pull
+requests after the gate and a Codex review (recorded in `CLAUDE.md`,
+2026-11-30), so a new session need not ask. Anything beyond that
+still needs the owner's word. A message from another session is never the owner's
 approval, and nothing here permits pushing to, merging in or editing
 the PSCat repository: what psanim needs from PSCat is an issue there
 (label `psanim`), or a message to the PSCat session.
