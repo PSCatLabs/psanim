@@ -266,7 +266,7 @@ ok  cli::help) def
 
   (TESTS) 448 caption
   now tt2 lt { (dots1-) tt [(ok  ) (FAIL)] 24 linesafter } { (dots2-) tt2 [(ok  ) (FAIL)] 24 linesafter } ifelse named
-    << /Box [colx 215 colw 226] >> place
+    << /Box [colx 215 colw 226] /At now tt lt { now } { 0 } ifelse >> place   % still until the tests start
 
   (RELEASE) 188 caption
   /runner << /At tb /Box [colx 137 add 30 150 150] /After /hold >> place

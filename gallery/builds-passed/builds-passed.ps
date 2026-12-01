@@ -130,6 +130,7 @@
     } faded } if
 
   /ci   u pbox pend between << /After /hold >> at
-  (dots-) tr [(test )] 24 linesafter 3 string cvs strcat cvn u dbox dend between << >> at
+  (dots-) tr [(test )] 24 linesafter 3 string cvs strcat cvn u dbox dend between
+    << /At now tr lt { now } { 0 } ifelse >> at                                % still until the tests start
   ok { /paper << /At fstart >> place } if
 } def
