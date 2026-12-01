@@ -467,3 +467,56 @@ fn a_panic_outside_the_engine_is_caught_on_the_worker() {
     assert_eq!(h.load(BAR, opts(1.0)), 0);
     assert_eq!(h.render(0.5), 0);
 }
+
+#[test]
+fn unchanged_says_when_a_frame_would_repeat() {
+    let h = H::new();
+    let unchanged = |t: f64| {
+        // SAFETY: a live handle.
+        unsafe { psanim_unchanged(h.0, t) }
+    };
+    // A light on a signal: no clock.
+    let light = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+                 /scene { /build signal 100 div 0 0 setrgbcolor 0 0 8 8 rectfill } def";
+    assert_eq!(h.load(light, opts(1.0)), 0, "{}", h.error());
+    assert_eq!(unchanged(0.0), 0, "nothing rendered yet");
+    let name = c("build");
+    // SAFETY: a live handle and string.
+    let set = |v: f64| unsafe { psanim_set_signal(h.0, name.as_ptr(), v) };
+    set(0.0);
+    assert_eq!(h.render(0.0), 0);
+    let green = h.pixels();
+    set(0.0);
+    assert_eq!(unchanged(1.5), 1, "the same signal at another time");
+    assert_eq!(h.render(1.5), 0);
+    assert_eq!(h.pixels(), green);
+    set(100.0);
+    assert_eq!(unchanged(1.5), 0, "a new value");
+    // A frame that reads the clock.
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(h.render(0.5), 0);
+    assert_eq!(unchanged(0.5), 1);
+    assert_eq!(unchanged(0.6), 0);
+    // A failed frame, a poisoned movie, an unloaded one: no.
+    assert_eq!(
+        h.load(
+            "<< /Size [8 8] >> animation /scene { nosuchword } def",
+            opts(1.0)
+        ),
+        0
+    );
+    assert_eq!(h.render(0.0), 1);
+    assert_eq!(unchanged(0.0), 0);
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(h.render(0.5), 0);
+    h.on_worker(|| psanim::test_panic_in(Some("now")));
+    assert_eq!(h.render(0.5), 1);
+    assert_eq!(unchanged(0.5), 0, "poisoned");
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(h.render(0.5), 0);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_unload(h.0) }, 0);
+    assert_eq!(unchanged(0.5), 0, "unloaded");
+    // SAFETY: a null handle is allowed.
+    assert_eq!(unsafe { psanim_unchanged(std::ptr::null_mut(), 0.0) }, -1);
+}

@@ -213,6 +213,21 @@ pub extern "C" fn pa_render(time: f64) -> i32 {
     })
 }
 
+/// 1 when rendering the moment `time` now, with the signals and events as
+/// they are, would draw exactly the picture of the last [`pa_render`]
+/// (whose pixels the page still has), so the page can skip it; 0 when it
+/// would not, or the engine cannot tell (no movie, the last render failed).
+/// It runs no PostScript. See `psanim::Movie::unchanged_at`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_unchanged(time: f64) -> i32 {
+    with(|s| {
+        s.movie
+            .as_ref()
+            .is_some_and(|m| m.unchanged_at(time))
+            .into()
+    })
+}
+
 /// Drop the loaded movie and free its memory.
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_unload() {
@@ -386,6 +401,13 @@ mod tests {
             &[0, 0, 0, 255]
         );
         assert!(pa_last_steps() > 0.0);
+        // The frame read the clock (`now`): a later time is a new picture,
+        // the same time with the same signal is not.
+        assert_eq!(pa_unchanged(1.5), 0);
+        assert_eq!(pa_unchanged(1.0), 1);
+        // SAFETY: `name` is a live string.
+        unsafe { pa_set_signal(name.as_ptr(), name.len(), 0.5) };
+        assert_eq!(pa_unchanged(1.0), 0, "a signal it read changed");
 
         // A recorded signal keeps its past: 0 at t=0, 1 at t=1, read half a
         // second late at t=1 is 0.5, a half-red bar.
@@ -408,6 +430,7 @@ mod tests {
         // SAFETY: `bad` is a live string.
         assert_eq!(unsafe { pa_load(bad.as_ptr(), bad.len(), 0.0, 0.0) }, 0);
         assert_eq!(pa_render(0.0), 1);
+        assert_eq!(pa_unchanged(0.0), 0, "a failed frame is drawn again");
         let err = string(pa_error_ptr(), pa_error_len());
         assert!(
             err.contains("\"kind\":\"undefined\"") && err.contains("nosuchword"),

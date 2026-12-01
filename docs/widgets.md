@@ -12,7 +12,8 @@ how far the idea could go.
   movie (a URL, inline text, or a catalog entry by name) with parameters,
   feeds it a wall-clock signal, the pointer and key presses, runs it
   indefinitely, and stops drawing when it is off screen, when the tab is
-  hidden, or when nothing would change.
+  hidden, or when nothing would change (the engine says which frames
+  would repeat: "Sleeping when nothing changes").
 - **Live-use additions to the browser engine** (`crates/psanim-wasm`,
   `web/psanim.js`): parameters at open (`open(src, { params })`, read as
   `--param` reads them), catalog entries by name (`catalog(name)`,
@@ -256,24 +257,78 @@ Each animation frame the widget decides whether to draw:
    change (it changes every frame); a clock widget is woken by its own
    frame rate, so `fps="10"` on a digital clock is a cheap way to make it
    sleep 90% of the time.
+3. **The engine knows the picture would repeat** (issue #78): before
+   rendering, the widget sets the frame's signals and asks the engine
+   (`engine.unchanged(t)`, `Movie::unchanged_at`). If the last frame read
+   no clock, or this is the same time, and every signal and event it read
+   would read the same now, the frame is not rendered and the canvas keeps
+   its picture. The demo page counts these as `unchanged`.
 
-What is **not** done, and what it would take:
+### How the engine knows (read tracking)
 
-- **Knowing that a frame would be identical without rendering it.** The
-  digital clock's picture changes once a second, but the widget redraws
-  it at 10 fps because nothing says the program does not read `now`. The
-  feasible fix is dependency tracking in the engine: record, per frame,
-  whether the program read `now` (or any time word) and which signals it
-  read, with which values. If a frame read no time and the signals it read
-  have the same values, the next frame is the same picture. psanim owns the
-  time words and `signal`, so this is a psanim change, not a PSCat one.
-  It would also need care with components and time scopes, which read
-  time indirectly.
+psanim owns every word that reads the clock or the host's inputs, so it
+records the reads as the frame runs (`crates/psanim/src/reads.rs`):
+
+- **The clock.** `now`, `progress`, `globaltime`, `frame`, `stepnow`,
+  `signaltime`, `realtime`, every time scope (`during`, `delayed`, a
+  reel's clip, a storyboard's beat), a component's clock, the particles,
+  `wiggle` and the other words that read the moment all go through a few
+  accessors of the engine's context, which set one flag. The clock fields
+  are private to that context, so a new word that reads them goes through
+  an accessor or does not compile. `span` and `duration` are lengths, not
+  reads of the clock. Reading the clock is coarse on purpose: a scene
+  that opens a time scope reads it even if nothing in the scope would
+  change, and draws every frame, as before.
+- **The inputs.** `signal`, `signalago`, `signalseries`,
+  `signalbetween`, `hassignal`, `sinceevent` and `eventcount` are each
+  kept with the answer they gave (a series as a hash), up to 4096 reads
+  a frame. To decide, the engine asks each again, against the signals and
+  events as they are now and at the new time, exactly as the word would.
+  So `/build signal` on a held value answers the same at any time;
+  `/click eventcount` stays the same until a click lands; `/click
+  sinceevent` stays at "long ago" until the first click and then moves
+  with time; a recorded track (`record_signal`) read between its readings
+  moves with time.
+- **State.** A stateful or persistent movie also has to be at the same
+  tick (its state is what its steps made of it).
+
+Anything unknown is a change: no frame drawn yet, a failed frame, a
+poisoned movie, a frame that read more than 4096 inputs. Motion blur is
+covered (each sample's reads are asked at that sample's time). A test
+(`crates/psanim/tests/sleep.rs`) renders anyway every time the engine
+says a frame is unchanged and checks the pixels are equal, on small
+movies that read each kind of input, on the build light, and on every
+catalog entry on its own clock and driven by a `/Signal` held still on
+some steps (clock-analog, clock-digital, clock-morph, gauge, pipeline
+and testdots then sleep; the rest read the clock and never do).
+
+Measured (20 s each, 2a1c532 against this change). On the demo page
+(`web/widgets.html`, Chromium driven by Playwright) the pipeline
+widget, resting on its `build` signal, rendered 600 frames before and 0
+after (529 frames the engine said would repeat); during a passing run
+(8 s) it rendered 284 before and 179 after, and 5 s after the run ended
+150 before and 0 after. The clocks, the pointer toy and the spinners
+read the clock and render as before. In the macOS host (`--timer
+--stats`, fixed feeds) the green build light at 15 fps rendered 297
+frames before and 1 after (`hosts/macos/README.md`).
+
+What it relies on: a frame is a function of its time and inputs, which
+is the contract of a pure movie. A frame that reads a file, or keeps
+state in global VM from one frame to the next, is assumed unchanged when
+those change. Skipped frames print nothing.
+
+What it does not do:
+
+- **Clocks still draw at their fps.** The catalog's clocks read the
+  `clock` signal, which the host sets to the second with its fraction
+  every frame, so every frame reads a new value. A digital clock showing
+  whole seconds still draws at its `fps`. Sleeping through that needs the
+  host to feed a coarser clock, or the program to declare how coarse its
+  picture is (a `/Wake` rate: "my picture changes at most once a second"),
+  which trusts the author; neither is built.
 - **Comparing pixels after rendering** costs the render and saves only
-  the copy to the canvas; not worth it at these frame costs.
-- **A declared wake rate** (`/Wake 1` in the declaration: "my picture
-  changes at most once a second") is the cheap version of dependency
-  tracking, at the cost of trusting the author.
+  the copy to the canvas. The macOS host does it anyway, so an identical
+  image is never set on the menu-bar button.
 
 ## Sandboxing and budgets
 
@@ -359,7 +414,7 @@ cited here except `font.rs`:
 | Hit regions: which named path holds a point | PSCat (the query), psanim (`hitregion` as an event) | It is geometry of one paint, as useful to a static form as to a movie. A host could build it today from `current_path` plus the CTM. Not built. |
 | Host ABI: open, set input, render into RGBA, by handle | psanim (#160, `crates/psanim-ffi`) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
 | Panic containment | psanim (#159). Better in PSCat too (PSCatLabs/pscat#1560) | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
-| Sleep and wake | psanim (which time words and signals a frame read, `/Wake`). Host (visibility, display link) | psanim owns the time words and `signal`, so it can record their reads itself. PSCat needs nothing here. |
+| Sleep and wake | psanim (which time words and signals a frame read: `Movie::unchanged_at`, #78). Host (visibility, display link, asking before each frame) | psanim owns the time words and `signal`, so it records their reads itself. PSCat needs nothing here. |
 | Sandbox and budgets | PSCat (roots, limits, interrupt). Host (Worker or process boundary, wall-clock timeout in wasm) | Already general. Gaps: a per-interpreter memory count, and the wall clock being readable by default. |
 | Text and accessibility | PSCat (text out of a render). psanim (a declared `/Label`). Host (ARIA, live region) | What a paint drew as text is a fact of the paint. What to announce is the author's choice. |
 | Sizing | psanim (`/Size` override, #78). Host (the box) | PSCat already takes a page size when an interpreter is made. |
@@ -494,8 +549,11 @@ the config format and what was run. In short:
   web element: frame number at `min(fps, /FPS)`, feed changes as inputs,
   the clock signal not counted, one frame in flight. A surface whose
   window is occluded is not ticked. Sleep, display sleep, screen lock and
-  a session switch pause the display link and the feeds. A frame whose
-  pixels equal the last one's is not set on the button.
+  a session switch pause the display link and the feeds. Before each
+  frame the surface sets the signals and asks the engine
+  (`psanim_unchanged`) whether the frame would repeat the last picture;
+  if so it is not rendered. A frame whose pixels equal the last one's is
+  not set on the button.
 - **Inputs**: a JSON file (`~/.config/psanim/widgets.json` or a path)
   names each widget (a catalog entry or a program file, params, sizes)
   and each signal's feed. A feed is the system clock, a shell command
