@@ -246,7 +246,11 @@ public func systemValue(_ name: String, metric: SystemMetric, interface: String?
 
 /// Reading the counters. Blocking only briefly; call it off the main thread.
 public enum SystemReader {
+    // Each is asked for once: every call adds a reference to the port.
     private static let host: mach_port_t = mach_host_self()
+    // The task's own port, without the C global `mach_task_self_`, which
+    // Swift 6's checker may refuse as shared mutable state.
+    private static let task: mach_port_t = task_self_trap()
 
     static func sources(_ metrics: [SystemMetric]) -> Set<SystemSource> { Set(metrics.map(\.source)) }
 
@@ -297,7 +301,7 @@ public enum SystemReader {
         // The array is the kernel's, mapped into this task: give it back every time.
         defer {
             let size = vm_size_t(infoCount) * vm_size_t(MemoryLayout<integer_t>.stride)
-            vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: info)), size)
+            vm_deallocate(task, vm_address_t(UInt(bitPattern: info)), size)
         }
         let per = Int(CPU_STATE_MAX)
         guard Int(infoCount) >= Int(count) * per else { return .failure(FeedError("host_processor_info: short answer")) }
