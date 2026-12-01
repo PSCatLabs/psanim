@@ -195,16 +195,28 @@ pr-labelmax 3 vmin lt { [ (a step name is too long; keep names under about 14 ch
 pr-sumsize 3.4 vmin lt { [ (/summary is too long for one line; keep it under about 70 characters) ] pr-cats pr-fail } if
 
 % ---- the key step's reason, set under its line: one or two lines ------------
-/pr-lone { % [ (line) ... ] -> true if it takes two lines or more and the last is one word
-  dup length 1 gt { dup length 1 sub get pr-words 1 eq } { pop false } ifelse } def
+/pr-tail { % [ (line) ... ] -> the words on its last line
+  dup length 1 sub get pr-words } def
+/pr-lone { % [ (line) ... ] -> true if it takes two lines or more and the last
+  % is one or two words, or less than half as wide as the first
+  dup length 1 gt { dup pr-tail 2 le exch
+    dup dup length 1 sub get stringwidth pop exch 0 get stringwidth pop 0.5 mul lt or }
+  { pop false } ifelse } def
 /pr-wrap { % (text) size -> its lines at that size in the lines' column; a last
-  % line of one word is avoided by setting it a little narrower (down to
-  % three quarters of the column), in as many lines
+  % line of one or two words, or under half the first's width, is avoided
+  % by setting it a little narrower
+  % (down to three quarters of the column), in as many lines; if no width
+  % avoids it, the width that puts the most words on the last line
   /body exch face dup pr-textw wraplines
   dup pr-lone {
     0.97 -0.03 0.74 { pr-textw mul 2 index exch wraplines
-      dup length 2 index length eq 1 index pr-lone not and { exch pop exit } { pop } ifelse } for
+      dup length 2 index length eq
+        { dup pr-lone not { exch pop exit } if
+          dup pr-tail 2 index pr-tail gt { exch } if pop }
+        { pop } ifelse } for
   } if exch pop } def
+/pr-count { % (text) size -> how many lines it takes in the lines' column (as pr-wrap)
+  /body exch face pr-textw wraplines length } def
 /pr-whymax 4.4 vmin def  /pr-whylead 1.3 def
 /pr-whylines why pr-whymax pr-wrap def
 pr-whylines length 2 gt pr-whylines { stringwidth pop pr-textw gt or } forall
@@ -228,10 +240,10 @@ pr-backn 2 gt pr-backlines { stringwidth pop pr-textw gt or } forall
 /pr-layout { % size -> the rows, with the reason and the path back set at that
   % size under their steps and exactly their room reserved
   /pr-size exch def
-  /pr-whylines why pr-size pr-wrap def
-  /pr-backlines pr-size pr-backwrap def
-  /pr-whyh pr-whylines length pr-size pr-whylead mul mul def
-  /pr-backh pr-backlines length pr-size pr-whylead mul mul def
+  /pr-whyn why pr-size pr-count def
+  /pr-backn pr-hasloop { pathback 3 get pr-size pr-count } { 0 } ifelse def
+  /pr-whyh pr-whyn pr-size pr-whylead mul mul def
+  /pr-backh pr-backn pr-size pr-whylead mul mul def
   /pr-pitch pr-bodyh pr-whyh sub pr-backh sub pr-n div 15 vmin min def
   /pr-nodeh pr-pitch 0.78 mul 10 vmin min def
   /pr-labelsize pr-nodeh 0.5 mul pr-labelmax min 3 vmin max def   % never under 3 vmin
@@ -255,8 +267,8 @@ pr-backn 2 gt pr-backlines { stringwidth pop pr-textw gt or } forall
 /pr-holds { % size -> true if the rows laid out for that size hold it
   dup pr-layout dup pr-layout                                     % twice, so the columns settle
   dup pr-fit 0.001 add le
-  why 2 index pr-wrap length pr-whylines length le and
-  exch pr-backwrap length pr-backlines length le and } def
+  why 2 index pr-count pr-whyn le and
+  pr-hasloop { exch pathback 3 get exch pr-count pr-backn le and } { exch pop } ifelse } def
 { pr-textsize pr-holds pr-textsize 3 vmin le or { exit } if
   /pr-textsize pr-textsize 0.05 vmin sub def
 } loop
