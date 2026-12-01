@@ -1,0 +1,290 @@
+//! What a frame read of its inputs, so a live host can skip a frame that
+//! would come out the same as the last one (issue #78, "true sleep").
+//!
+//! A frame of a pure movie is a function of the moment it draws and of the
+//! host's inputs: signals and event tracks. psanim owns every word that
+//! reads them, so it records the reads as they happen:
+//!
+//! - **The clock.** Every read of the moment (`now`, `progress`,
+//!   `globaltime`, `frame`, `stepnow`, each time scope, a component's clock,
+//!   `signaltime`, `realtime`) passes through an accessor of [`Ctx`] that
+//!   sets one flag. A frame that set it changes whenever the time does.
+//! - **The inputs.** Each `signal`, `signalago`, `signalseries`,
+//!   `signalbetween`, `sinceevent`, `eventcount` and `hassignal` is kept as
+//!   a probe with the answer it gave. Asking again later, against the
+//!   signals and events as they are then and at the new time, says whether
+//!   the frame would see anything different: `/build signal` on a held value
+//!   answers the same at any time, `/click eventcount` until a click lands,
+//!   `/cpu 1 signalago` on a recorded track not once time moves.
+//!
+//! A frame that read no clock and whose probes all answer as before draws
+//! the same picture (for a stateful or persistent movie, also at the same
+//! number of ticks). Anything unknown counts as a change: a log past its
+//! size, a failed frame, a frame not drawn yet.
+//!
+//! [`Ctx`]: crate::ctx::Ctx
+
+use std::cell::{Cell, RefCell};
+
+use crate::ctx::last_step_at;
+use crate::engine::{Meta, Mode};
+use crate::signals::Signals;
+
+/// The most input reads one frame keeps. A frame past it is never called
+/// unchanged (a program reading a signal in a loop pays a render a frame,
+/// as it did before).
+pub(crate) const MAX_PROBES: usize = 4096;
+
+/// One read of the host's inputs.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Probe {
+    /// `/name signal`: the value at the moment.
+    Signal(String),
+    /// `/name dt signalago`.
+    Ago(String, f64),
+    /// `/name span n signalseries`.
+    Series(String, f64, usize),
+    /// `/name t0 t1 n signalbetween`: fixed times, so only the track matters.
+    Between(String, f64, f64, usize),
+    /// `/name sinceevent`.
+    Since(String),
+    /// `/name eventcount`.
+    Count(String),
+    /// `/name hassignal`.
+    Has(String),
+}
+
+/// What a probe answered.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Answer {
+    Real(f64),
+    Int(i64),
+    Bool(bool),
+    Reals(Vec<f64>),
+}
+
+impl Answer {
+    /// The answer as bits, so that equal means the program saw the same
+    /// thing (NaN included); a series is kept as a hash of its readings.
+    fn fingerprint(&self) -> u64 {
+        match self {
+            Answer::Real(v) => v.to_bits(),
+            Answer::Int(n) => *n as u64,
+            Answer::Bool(b) => u64::from(*b),
+            Answer::Reals(vs) => {
+                let mut h = 0xcbf2_9ce4_8422_2325u64 ^ vs.len() as u64;
+                for v in vs {
+                    h = (h ^ v.to_bits()).wrapping_mul(0x0100_0000_01b3);
+                }
+                h
+            }
+        }
+    }
+}
+
+impl Probe {
+    /// Ask: what the word gives the program against `signals` when the
+    /// movie's clock reads `g` (signals are read on the movie's own clock,
+    /// inside components too). The words themselves call this, so a later
+    /// asking computes exactly what they would.
+    pub(crate) fn ask(&self, signals: &Signals, g: f64) -> Answer {
+        match self {
+            Probe::Signal(name) => Answer::Real(signals.value(name, g).unwrap_or(0.0)),
+            Probe::Ago(name, dt) => Answer::Real(signals.value(name, g - dt).unwrap_or(0.0)),
+            Probe::Series(name, span, n) => Answer::Reals(
+                signals
+                    .series(name, g - span, g, *n)
+                    .unwrap_or_else(|| vec![0.0; *n]),
+            ),
+            Probe::Between(name, t0, t1, n) => Answer::Reals(
+                signals
+                    .series(name, *t0, *t1, *n)
+                    .unwrap_or_else(|| vec![0.0; *n]),
+            ),
+            // "Long ago" when there has been none, so decay formulas need no case.
+            Probe::Since(name) => Answer::Real(signals.last_event(name, g).0.unwrap_or(1.0e6)),
+            Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
+            Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Probe::Signal(n)
+            | Probe::Ago(n, _)
+            | Probe::Series(n, _, _)
+            | Probe::Between(n, _, _, _)
+            | Probe::Since(n)
+            | Probe::Count(n)
+            | Probe::Has(n) => n,
+        }
+    }
+
+    fn is_event(&self) -> bool {
+        matches!(self, Probe::Since(_) | Probe::Count(_))
+    }
+}
+
+/// A probe with what it answered, and where in the frame it was asked.
+#[derive(Clone, Debug)]
+struct Entry {
+    probe: Probe,
+    /// The motion-blur sample's offset from the frame's time (0 without
+    /// blur): the movie's clock read `time + offset` when it was asked.
+    offset: f64,
+    answer: u64,
+}
+
+/// The reads of the moment being drawn. Interior mutability, so the
+/// accessors that read the clock through `&Ctx` can note it.
+#[derive(Debug, Default)]
+pub(crate) struct Reads {
+    time: Cell<bool>,
+    entries: RefCell<Vec<Entry>>,
+    overflow: Cell<bool>,
+    /// The blur sample being drawn: its offset from the frame's time.
+    offset: Cell<f64>,
+}
+
+impl Reads {
+    /// Forget everything: a frame is about to be drawn.
+    pub fn reset(&self) {
+        self.time.set(false);
+        self.entries.borrow_mut().clear();
+        self.overflow.set(false);
+        self.offset.set(0.0);
+    }
+
+    /// The next reads belong to the blur sample at `offset` seconds after
+    /// the frame's time.
+    pub fn set_offset(&self, offset: f64) {
+        self.offset.set(offset);
+    }
+
+    /// The program read the clock.
+    pub fn note_time(&self) {
+        self.time.set(true);
+    }
+
+    /// Ask `probe` against `signals` at movie time `g`, keep it, and give
+    /// the answer to the word.
+    pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
+        let answer = probe.ask(signals, g);
+        let mut entries = self.entries.borrow_mut();
+        let offset = self.offset.get();
+        let fingerprint = answer.fingerprint();
+        // The same read twice in a row (a scene reading one signal in two
+        // places) is kept once.
+        let repeat = entries
+            .last()
+            .is_some_and(|e| e.probe == probe && e.offset.to_bits() == offset.to_bits());
+        if !repeat {
+            if entries.len() >= MAX_PROBES {
+                self.overflow.set(true);
+            } else {
+                entries.push(Entry {
+                    probe,
+                    offset,
+                    answer: fingerprint,
+                });
+            }
+        }
+        answer
+    }
+
+    /// What was read, for the movie to keep once the frame is drawn.
+    pub fn take(&self) -> Log {
+        Log {
+            time: self.time.get(),
+            entries: std::mem::take(&mut *self.entries.borrow_mut()),
+            complete: !self.overflow.get(),
+        }
+    }
+}
+
+/// What one drawn frame read.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Log {
+    time: bool,
+    entries: Vec<Entry>,
+    complete: bool,
+}
+
+/// The last frame a movie drew, as far as sleeping goes.
+#[derive(Clone, Debug)]
+pub(crate) struct Drawn {
+    pub time: f64,
+    pub ticks: Option<u64>,
+    pub log: Log,
+}
+
+/// The ticks a stateful or persistent movie's frame at `time` shows (the
+/// engine's own rule, in `Movie::draw`); `None` for a pure movie.
+pub(crate) fn ticks_at(meta: &Meta, time: f64) -> Option<u64> {
+    let last = last_step_at(time, meta.tick_rate).max(0) as u64;
+    match meta.mode {
+        Mode::Pure => None,
+        Mode::Stateful => Some(last),
+        Mode::Persistent => Some(last + 1),
+    }
+}
+
+impl Drawn {
+    /// Whether a frame at `time`, with `signals` as they are now, would read
+    /// exactly what this one read, and so draw the same picture.
+    pub fn unchanged_at(&self, meta: &Meta, signals: &Signals, time: f64) -> bool {
+        if !self.log.complete {
+            return false;
+        }
+        if ticks_at(meta, time) != self.ticks {
+            return false;
+        }
+        if self.log.time && time.to_bits() != self.time.to_bits() {
+            return false;
+        }
+        self.log
+            .entries
+            .iter()
+            .all(|e| e.probe.ask(signals, time + e.offset).fingerprint() == e.answer)
+    }
+
+    pub fn summary(&self) -> FrameReads {
+        let mut signals = Vec::new();
+        let mut events = Vec::new();
+        for e in &self.log.entries {
+            let list = if e.probe.is_event() {
+                &mut events
+            } else {
+                &mut signals
+            };
+            if !list.iter().any(|n: &String| n == e.probe.name()) {
+                list.push(e.probe.name().to_string());
+            }
+        }
+        signals.sort();
+        events.sort();
+        FrameReads {
+            time: self.log.time,
+            signals,
+            events,
+            complete: self.log.complete,
+        }
+    }
+}
+
+/// What the last frame a movie drew read of its inputs
+/// ([`Movie::last_frame_reads`](crate::Movie::last_frame_reads)).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameReads {
+    /// It read the clock: `now`, `progress`, `globaltime`, `frame`, a time
+    /// scope, a component's clock and the like.
+    pub time: bool,
+    /// The signals it read (`signal`, `signalago`, `signalseries`,
+    /// `signalbetween`, `hassignal`), by name, sorted.
+    pub signals: Vec<String>,
+    /// The event tracks it read (`sinceevent`, `eventcount`), sorted.
+    pub events: Vec<String>,
+    /// False when it read more than the engine keeps track of, in which
+    /// case the frame is never called unchanged.
+    pub complete: bool,
+}

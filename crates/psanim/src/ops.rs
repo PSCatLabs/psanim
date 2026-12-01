@@ -21,6 +21,7 @@ use crate::groups::{groups_open, innermost_group};
 use crate::pathmath;
 use crate::plane::{self, Plane};
 use crate::raster::{self, Blend};
+use crate::reads::{Answer, Probe};
 
 pub(crate) type Shared = Rc<RefCell<Ctx>>;
 pub(crate) type OpResult = Result<(), PsError>;
@@ -236,13 +237,23 @@ fn pop_key(i: &mut Interp, ctx: &Shared, usage: &str) -> Result<f64, PsError> {
     }
 }
 
+/// Give the program what a read of its inputs answered.
+fn push_answer(i: &mut Interp, answer: Answer) -> OpResult {
+    match answer {
+        Answer::Real(v) => i.push_real(v),
+        Answer::Int(n) => i.push_int(n),
+        Answer::Bool(b) => i.push_bool(b),
+        Answer::Reals(vs) => i.push_numbers(&vs),
+    }
+    Ok(())
+}
+
 fn push_scope(ctx: &Shared, scope: TimeScope) -> OpResult {
     let mut c = ctx.borrow_mut();
-    if c.scopes.len() >= MAX_SCOPES {
+    if !c.push_scope(scope, MAX_SCOPES) {
         c.hint = Some("time scopes nested too deeply (a combinator calling itself?)".into());
         return Err(PsError::Limitcheck);
     }
-    c.scopes.push(scope);
     Ok(())
 }
 
@@ -785,7 +796,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     reg(interp, ctx, "span", |i, ctx| {
-        i.push_real(ctx.borrow().scope().dur);
+        i.push_real(ctx.borrow().scope_span());
         Ok(())
     });
     reg(interp, ctx, "globaltime", |i, ctx| {
@@ -793,7 +804,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     reg(interp, ctx, "frame", |i, ctx| {
-        i.push_int(ctx.borrow().frame);
+        i.push_int(ctx.borrow().frame());
         Ok(())
     });
     reg(interp, ctx, "fps", |i, ctx| {
@@ -824,7 +835,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     reg(interp, ctx, "duration", |i, ctx| {
-        i.push_real(ctx.borrow().movie_clock().dur);
+        i.push_real(ctx.borrow().movie_length());
         Ok(())
     });
     reg(interp, ctx, "width", |i, ctx| {
@@ -993,10 +1004,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     reg(interp, ctx, ".timepop", |_, ctx| {
-        let mut c = ctx.borrow_mut();
-        if c.scopes.len() > 1 {
-            c.scopes.pop();
-        }
+        ctx.borrow_mut().pop_scope();
         Ok(())
     });
     // [ dur proc dur proc ... ] .sequence -> proc true | false
@@ -1829,7 +1837,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let clip = take_clip(ctx);
         let (seed, frame) = {
             let c = ctx.borrow();
-            (c.seed(), c.frame)
+            (c.seed(), c.frame())
         };
         let (cw, ch) = i.canvas_size();
         let r = ctx.borrow().effect_rect(cw as usize, ch as usize);
@@ -1971,15 +1979,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         comp.dur = dur;
         comp.seed = seed;
         let t = comp.t;
-        if let Some(s) = c.scopes.last_mut() {
-            *s = TimeScope::window(t, dur);
-        }
+        c.replace_scope(TimeScope::window(t, dur));
         Ok(())
     });
     reg(interp, ctx, ".comppop", |_, ctx| {
         let mut c = ctx.borrow_mut();
-        if c.comps.pop().is_some() && c.scopes.len() > 1 {
-            c.scopes.pop();
+        if c.comps.pop().is_some() {
+            c.pop_scope();
         }
         Ok(())
     });
@@ -2018,17 +2024,15 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
 
     reg(interp, ctx, "signal", |i, ctx| {
         let name = i.pop_name()?;
-        let c = ctx.borrow();
-        i.push_real(c.signals.value(&name, c.global_t).unwrap_or(0.0));
-        Ok(())
+        let v = ctx.borrow().ask(Probe::Signal(name));
+        push_answer(i, v)
     });
     // /name dt signalago -> v     the signal dt seconds before now.
     reg(interp, ctx, "signalago", |i, ctx| {
         let dt = i.pop_f64()?;
         let name = i.pop_name()?;
-        let c = ctx.borrow();
-        i.push_real(c.signals.value(&name, c.global_t - dt).unwrap_or(0.0));
-        Ok(())
+        let v = ctx.borrow().ask(Probe::Ago(name, dt));
+        push_answer(i, v)
     });
     // /name span n signalseries -> [v ...]   n readings over the last span
     // seconds, oldest first, the last one now.
@@ -2043,15 +2047,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "signalseries wants 2 to 100000 readings: /cpu 3600 240 signalseries",
             );
         }
-        let c = ctx.borrow();
-        let t = c.global_t;
-        let v = c
-            .signals
-            .series(&name, t - span, t, n as usize)
-            .unwrap_or_else(|| vec![0.0; n as usize]);
-        drop(c);
-        i.push_numbers(&v);
-        Ok(())
+        let v = ctx.borrow().ask(Probe::Series(name, span, n as usize));
+        push_answer(i, v)
     });
     // /name t0 t1 n signalbetween -> [v ...]   n readings from signal time
     // t0 to t1: a fixed grid, for a window that does not slide.
@@ -2067,37 +2064,29 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "signalbetween wants 2 to 100000 readings: /cpu 0 60 240 signalbetween",
             );
         }
-        let v = ctx
-            .borrow()
-            .signals
-            .series(&name, t0, t1, n as usize)
-            .unwrap_or_else(|| vec![0.0; n as usize]);
-        i.push_numbers(&v);
-        Ok(())
+        let v = ctx.borrow().ask(Probe::Between(name, t0, t1, n as usize));
+        push_answer(i, v)
     });
     // The movie time signals are read at: the movie's own, inside a component too.
     reg(interp, ctx, "signaltime", |i, ctx| {
-        i.push_real(ctx.borrow().global_t);
+        i.push_real(ctx.borrow().global_time());
         Ok(())
     });
     reg(interp, ctx, "hassignal", |i, ctx| {
         let name = i.pop_name()?;
-        let known = ctx.borrow().signals.tracks.contains_key(&name);
-        i.push_bool(known);
-        Ok(())
+        let v = ctx.borrow().ask(Probe::Has(name));
+        push_answer(i, v)
     });
     reg(interp, ctx, "sinceevent", |i, ctx| {
         let name = i.pop_name()?;
-        let c = ctx.borrow();
-        // "Long ago" when there has been none, so decay formulas need no case.
-        i.push_real(c.signals.last_event(&name, c.global_t).0.unwrap_or(1.0e6));
-        Ok(())
+        // "Long ago" (1e6) when there has been none: see `Probe::ask`.
+        let v = ctx.borrow().ask(Probe::Since(name));
+        push_answer(i, v)
     });
     reg(interp, ctx, "eventcount", |i, ctx| {
         let name = i.pop_name()?;
-        let c = ctx.borrow();
-        i.push_int(c.signals.last_event(&name, c.global_t).1 as i64);
-        Ok(())
+        let v = ctx.borrow().ask(Probe::Count(name));
+        push_answer(i, v)
     });
 
     // A movie has no pages: `showpage` inside a scene would otherwise copy
@@ -2107,11 +2096,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // Wall-clock time would make a render irreproducible; both read the
     // movie's clock instead, in milliseconds as the originals do.
     reg(interp, ctx, "realtime", |i, ctx| {
-        i.push_int((ctx.borrow().global_t * 1000.0) as i64);
+        i.push_int((ctx.borrow().global_time() * 1000.0) as i64);
         Ok(())
     });
     reg(interp, ctx, "usertime", |i, ctx| {
-        i.push_int((ctx.borrow().global_t * 1000.0) as i64);
+        i.push_int((ctx.borrow().global_time() * 1000.0) as i64);
         Ok(())
     });
 }

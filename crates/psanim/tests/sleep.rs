@@ -1,0 +1,303 @@
+//! True sleep (#78): the engine records what a frame read of the clock,
+//! the signals and the events, and `Movie::unchanged_at` says whether a
+//! frame now would draw the same picture. Whenever it says so, rendering
+//! anyway must give the same pixels: that is checked here on small movies
+//! that read each kind of input, on the macOS host's build light, and on
+//! every catalog entry.
+
+use psanim::{FrameReads, Movie, Options, Param};
+
+fn load(src: &str) -> Movie {
+    Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn pixels(m: &mut Movie, t: f64) -> Vec<u8> {
+    m.render_at(t).unwrap().premultiplied.to_vec()
+}
+
+/// Render at `t0`, then ask about `t1` and check the answer against a real
+/// render at `t1`: a yes must mean the same pixels. Returns the answer.
+fn check(m: &mut Movie, t0: f64, t1: f64, between: impl FnOnce(&mut Movie)) -> bool {
+    let before = pixels(m, t0);
+    between(m);
+    let same = m.unchanged_at(t1);
+    let after = pixels(m, t1);
+    if same {
+        assert_eq!(
+            before, after,
+            "said unchanged from {t0} to {t1}, but the pixels differ"
+        );
+    }
+    same
+}
+
+fn reads(m: &Movie) -> FrameReads {
+    m.last_frame_reads().expect("a frame was drawn")
+}
+
+#[test]
+fn a_still_scene_sleeps_and_one_that_reads_the_clock_does_not() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { 1 0 0 setrgbcolor 0 0 8 8 rectfill } def",
+    );
+    assert!(!m.unchanged_at(0.0), "nothing drawn yet: unknown is a no");
+    assert!(check(&mut m, 0.0, 1.5, |_| {}));
+    let r = reads(&m);
+    assert!(
+        !r.time && r.signals.is_empty() && r.events.is_empty() && r.complete,
+        "{r:?}"
+    );
+
+    for word in [
+        "now",
+        "progress",
+        "globaltime",
+        "frame",
+        "stepnow",
+        "signaltime",
+        "realtime",
+    ] {
+        let mut m = load(&format!(
+            "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+             /scene {{ {word} pop 0 0 8 8 rectfill }} def"
+        ));
+        assert!(!check(&mut m, 0.0, 0.5, |_| {}), "{word} reads the clock");
+        assert!(reads(&m).time, "{word}");
+        // The same moment again is the same picture.
+        pixels(&mut m, 0.5);
+        assert!(m.unchanged_at(0.5), "{word} at the same time");
+    }
+}
+
+#[test]
+fn span_and_duration_are_not_reads_of_the_clock_but_scopes_are() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { span duration add pop 0 0 8 8 rectfill } def",
+    );
+    assert!(check(&mut m, 0.0, 1.0, |_| {}));
+    // A time scope reads the clock to decide what runs.
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { 1 { 0 0 8 8 rectfill } delayed } def",
+    );
+    assert!(!check(&mut m, 0.0, 1.5, |_| {}));
+}
+
+#[test]
+fn a_signal_wakes_the_frame_only_when_its_value_changes() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { /level signal 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    m.set_signal("level", 0.5);
+    m.set_signal("other", 1.0);
+    // Set again to the same value, and another signal changed: asleep.
+    assert!(check(&mut m, 0.0, 1.0, |m| {
+        m.set_signal("level", 0.5);
+        m.set_signal("other", 2.0);
+    }));
+    assert_eq!(reads(&m).signals, vec!["level".to_string()]);
+    assert!(!reads(&m).time);
+    // A new value wakes it.
+    assert!(!check(&mut m, 1.0, 1.0, |m| m.set_signal("level", 0.75)));
+    // A signal that appears where there was none (it read 0) wakes it too.
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { /level signal 0 0 setrgbcolor 0 0 16 8 rectfill
+                  /late hassignal { 0 0 4 4 rectfill } if } def",
+    );
+    m.set_signal("level", 1.0);
+    assert!(check(&mut m, 0.0, 0.5, |_| {}));
+    assert!(!check(&mut m, 0.5, 0.5, |m| m.set_signal("late", 0.0)));
+}
+
+#[test]
+fn a_recorded_signal_is_read_at_the_time_so_it_wakes_as_time_moves() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /scene { /cpu 0.5 signalago 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    m.record_signal("cpu", 0.0, 0.0);
+    m.record_signal("cpu", 2.0, 1.0);
+    assert!(
+        !check(&mut m, 1.0, 1.5, |_| {}),
+        "between two readings the value moves"
+    );
+    // Past the last reading it holds.
+    assert!(check(&mut m, 3.0, 3.5, |_| {}));
+    // A new reading wakes it.
+    assert!(!check(&mut m, 3.5, 3.5, |m| m.record_signal("cpu", 3.0, 0.0)));
+    // A window of readings.
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /scene { 0 /cpu 1 4 signalseries { add } forall 4 div 0 0 setrgbcolor 0 0 16 8 rectfill
+                  /cpu 0 1 3 signalbetween pop } def",
+    );
+    m.record_signal("cpu", 0.0, 0.0);
+    m.record_signal("cpu", 1.0, 1.0);
+    assert!(!check(&mut m, 0.5, 0.75, |_| {}));
+    assert!(check(&mut m, 2.5, 3.0, |_| {}));
+}
+
+#[test]
+fn events_wake_the_frame_when_they_change_what_it_reads() {
+    // A toggle: the count of clicks so far.
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene { /click eventcount 2 mod 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    assert!(check(&mut m, 0.0, 1.0, |_| {}));
+    assert_eq!(reads(&m).events, vec!["click".to_string()]);
+    assert!(!check(&mut m, 1.0, 2.0, |m| m.push_event("click", 1.5)));
+    assert!(check(&mut m, 2.0, 3.0, |_| {}));
+    assert!(!check(&mut m, 3.0, 3.0, |m| m.clear_events("click")));
+    // A flash that fades after a click: asleep until a click, awake while
+    // it fades (time since the click moves), and the fade is drawn exactly.
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene { /click sinceevent 1 min 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    assert!(check(&mut m, 0.0, 1.0, |_| {}));
+    assert!(!check(&mut m, 1.0, 2.0, |m| m.push_event("click", 1.5)));
+    assert!(!check(&mut m, 2.0, 2.1, |_| {}));
+}
+
+#[test]
+fn a_component_reads_its_own_clock() {
+    // A still component: placing it is checked against the pixels, whatever
+    // the engine answers (placing reads the clock to put it on its own).
+    let mut m = load(
+        "<< /Size [32 16] /Duration 4 /FPS 10 >> animation
+         /dot << /Size [10 10] /Duration 2 /Scene { 0 0 10 10 rectfill } >> component
+         /scene { /dot << /Box [0 0 16 16] >> place } def",
+    );
+    check(&mut m, 0.0, 1.0, |_| {});
+    let mut m = load(
+        "<< /Size [32 16] /Duration 4 /FPS 10 >> animation
+         /ticker << /Size [10 10] /Duration 2 /Scene { now 5 mul 0 5 5 rectfill } >> component
+         /scene { /ticker << /Box [0 0 16 16] >> place } def",
+    );
+    assert!(
+        !check(&mut m, 0.0, 1.0, |_| {}),
+        "the component reads its clock"
+    );
+    assert!(reads(&m).time);
+}
+
+#[test]
+fn a_stateful_movie_sleeps_only_within_one_tick() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /n 0 def /step { /n n 1 add def } def
+         /scene { n 40 div 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    assert!(check(&mut m, 1.0, 1.04, |_| {}), "the same tick");
+    assert!(!check(&mut m, 1.04, 1.2, |_| {}), "a later tick");
+}
+
+#[test]
+fn motion_blur_reads_each_sample_on_its_own_clock() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 /MotionBlur 4 /Shutter 0.5 >> animation
+         /scene { /cpu signal 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    m.record_signal("cpu", 0.0, 0.0);
+    m.record_signal("cpu", 2.0, 1.0);
+    assert!(!check(&mut m, 0.5, 0.6, |_| {}));
+    assert!(check(&mut m, 3.0, 3.5, |_| {}));
+}
+
+#[test]
+fn a_failed_frame_is_never_unchanged() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /scene { /bad signal 0 gt { nosuchword } if 0 0 4 4 rectfill } def",
+    );
+    pixels(&mut m, 0.0);
+    assert!(m.unchanged_at(1.0));
+    m.set_signal("bad", 1.0);
+    assert!(m.render_at(1.0).is_err());
+    assert!(m.last_frame_reads().is_none());
+    m.set_signal("bad", 0.0);
+    assert!(
+        !m.unchanged_at(1.0),
+        "after a failure the next frame is drawn"
+    );
+}
+
+#[test]
+fn a_frame_that_reads_too_much_is_always_drawn() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /scene { 0 1 5000 { /s exch def /level signal pop /other signal pop } for 0 0 4 4 rectfill } def",
+    );
+    pixels(&mut m, 0.0);
+    assert!(!reads(&m).complete);
+    assert!(!m.unchanged_at(0.0));
+}
+
+/// The macOS host's build light, the case #78 was measured on: green and
+/// amber hold still, red pulses.
+#[test]
+fn the_build_light_sleeps_unless_it_is_red() {
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../hosts/macos/widgets/build-light.ps"
+    ))
+    .unwrap();
+    for compact in [1.0, 0.0] {
+        let mut opts = Options::default();
+        opts.params.insert("Compact".into(), Param::Number(compact));
+        let mut m = Movie::load(&src, &opts).unwrap();
+        for (build, sleeps) in [(0.0, true), (80.0, true), (100.0, false)] {
+            m.set_signal("build", build);
+            m.set_signal("clock", 100.0);
+            let mut t = 0.0;
+            pixels(&mut m, t);
+            for _ in 0..5 {
+                let next = t + 1.0 / 15.0;
+                let same = check(&mut m, t, next, |m| m.set_signal("clock", 100.0 + next));
+                assert_eq!(
+                    same,
+                    sleeps,
+                    "Compact {compact}, build {build}: {:?}",
+                    reads(&m)
+                );
+                t = next;
+            }
+        }
+    }
+}
+
+/// Every catalog entry, with the signals a host feeds: whenever the engine
+/// says a frame is unchanged, it is.
+#[test]
+fn every_catalog_entry_is_drawn_whenever_it_would_change() {
+    let mut slept = Vec::new();
+    for (name, _) in psanim::CATALOG {
+        let src = psanim::catalog::source(name).unwrap();
+        let mut opts = Options::default();
+        opts.scale = psanim::Scale::Factor(0.25);
+        let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let d = m.meta().duration;
+        let mut asleep = 0;
+        for k in 0..6 {
+            let t0 = d * f64::from(k) / 7.0;
+            let t1 = t0 + 1.0 / m.meta().fps;
+            let same = check(&mut m, t0, t1, |m| {
+                m.set_signal("clock", 3600.0 + t1);
+                m.set_signal("build", if k % 3 == 0 { 100.0 } else { 0.0 });
+                if k == 3 {
+                    m.push_event("click", t1);
+                }
+            });
+            asleep += usize::from(same);
+        }
+        if asleep > 0 {
+            slept.push(format!("{name} {asleep}/6"));
+        }
+    }
+    eprintln!("asleep: {}", slept.join(", "));
+}

@@ -21,6 +21,7 @@ use pscat::{Interp, Limits, Page, PsError};
 use crate::ctx::{Canvas, Ctx, Running, last_step_at, mix64};
 use crate::error::{Error, Phase, closest};
 use crate::raster::Accumulator;
+use crate::reads::{self, FrameReads};
 use crate::signals::Signals;
 
 /// The PostScript prelude, run before every program.
@@ -397,6 +398,9 @@ pub struct Movie {
     /// The panic that stopped this movie, if one did: every later call that
     /// would run PostScript returns it instead (see [`catch_panic`]).
     poisoned: Option<Error>,
+    /// The last frame drawn, if the last render succeeded: its time and
+    /// what it read, for [`Movie::unchanged_at`].
+    last_drawn: Option<reads::Drawn>,
 }
 
 /// UTF-8 text a program showed in a font that reads one character per byte.
@@ -893,6 +897,7 @@ impl Movie {
             overlay,
             last_ticks: 0,
             poisoned: None,
+            last_drawn: None,
         };
         if mode == Mode::Persistent {
             movie.reset_canvas()?;
@@ -1072,6 +1077,36 @@ impl Movie {
         self.ctx.borrow_mut().signals.record(name, t, value);
     }
 
+    /// Whether rendering the moment `time` now, with the signals and events
+    /// as they are, would draw exactly the picture the last render drew. A
+    /// live host asks before each frame and keeps the picture it has when
+    /// the answer is yes: a status light whose signal held still sleeps.
+    ///
+    /// Yes only when the last render succeeded and that frame read no clock
+    /// (`now`, `progress`, `frame`, a time scope, a component's clock...) or
+    /// `time` is the same time; every signal and event it read answers as
+    /// it did then, at `time`; and a stateful or persistent movie is at the
+    /// same tick. Anything unknown is a no. It runs no PostScript.
+    ///
+    /// It relies on the frame being a function of its time and inputs, which
+    /// a pure movie's is: a frame that reads a file, or keeps state in
+    /// global VM between frames, is assumed unchanged when they change.
+    pub fn unchanged_at(&self, time: f64) -> bool {
+        if self.poisoned.is_some() {
+            return false;
+        }
+        let Some(drawn) = &self.last_drawn else {
+            return false;
+        };
+        drawn.unchanged_at(&self.meta, &self.ctx.borrow().signals, time)
+    }
+
+    /// What the last frame drawn read of the clock, the signals and the
+    /// events; `None` when the last render failed or there has been none.
+    pub fn last_frame_reads(&self) -> Option<FrameReads> {
+        self.last_drawn.as_ref().map(reads::Drawn::summary)
+    }
+
     /// Render frame `index` (time `index / fps`).
     pub fn render_frame(&mut self, index: u64) -> Result<Frame<'_>, Error> {
         let time = self.meta.time_of(index);
@@ -1103,9 +1138,20 @@ impl Movie {
         })
     }
 
-    /// [`Movie::draw`], with what the frame printed attached to its error.
+    /// [`Movie::draw`], with what the frame printed attached to its error,
+    /// and what it read kept for [`Movie::unchanged_at`].
     fn draw_reporting(&mut self, index: u64, time: f64) -> Result<bool, Error> {
-        match self.draw(index, time) {
+        self.last_drawn = None;
+        self.ctx.borrow().reads.reset();
+        let drawn = self.draw(index, time);
+        if drawn.is_ok() {
+            self.last_drawn = Some(reads::Drawn {
+                time,
+                ticks: reads::ticks_at(&self.meta, time),
+                log: self.ctx.borrow().reads.take(),
+            });
+        }
+        match drawn {
             Err(mut e) => {
                 // What the frame printed before it failed is often the
                 // clue: the error carries a copy (the movie keeps it too).
@@ -1141,6 +1187,7 @@ impl Movie {
                     for s in 0..mb.samples {
                         let offset = (f64::from(s) + 0.5) / f64::from(mb.samples) * mb.shutter
                             / self.meta.fps;
+                        self.ctx.borrow().reads.set_offset(offset);
                         self.draw_pure(index, time + offset, phase)?;
                         self.accum.add(self.interp.canvas_premultiplied_rgba8());
                     }
@@ -1156,7 +1203,7 @@ impl Movie {
                 self.exec(phase, "save")?;
                 let guard = self.pop_save(phase)?;
                 self.begin(Running::Frame, index as i64, time, 1.0 / self.meta.fps);
-                self.ctx.borrow_mut().step = ticks as i64 - 1;
+                self.ctx.borrow_mut().set_step(ticks as i64 - 1);
                 let drawn = self
                     .exec(phase, &self.draw_program(true))
                     .and_then(|()| self.check_stack(phase, &self.scene.clone()));
@@ -1187,7 +1234,7 @@ impl Movie {
                     self.begin(Running::Frame, index as i64, time, 1.0 / self.meta.fps);
                     {
                         let mut c = self.ctx.borrow_mut();
-                        c.step = ticks as i64 - 1;
+                        c.set_step(ticks as i64 - 1);
                         c.canvas = Canvas::Overlay;
                     }
                     let program = format!(
