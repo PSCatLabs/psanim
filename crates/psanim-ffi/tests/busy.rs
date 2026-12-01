@@ -69,6 +69,19 @@ fn abandoned_threads_never_pass_the_bound() {
     assert!(error(last).contains("\"kind\":\"busy\""), "{}", error(last));
     assert_eq!(load(last), 1);
     assert!(error(last).contains("\"kind\":\"busy\""), "{}", error(last));
+    // A refused load starts no thread: the first retired the handle's
+    // worker, and a retry loop at the bound does not start one to retire
+    // again.
+    let started = testing::workers_started();
+    for _ in 0..8 {
+        assert_eq!(load(last), 1);
+        assert!(error(last).contains("\"kind\":\"busy\""), "{}", error(last));
+    }
+    assert_eq!(
+        testing::workers_started(),
+        started,
+        "a refused load started a thread"
+    );
     // The refused load left no movie behind: nothing renders, and
     // unloading has nothing to do.
     // SAFETY: a live handle.

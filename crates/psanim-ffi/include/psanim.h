@@ -29,7 +29,11 @@
  * threads are running a call with a budget or abandoned and still
  * running; a call that would pass it is not run and fails with kind
  * `busy` (try again later). Calls with no budget (timeout_ms below 0)
- * are not counted and are never abandoned.
+ * are not counted and are never abandoned. A load refused this way still
+ * discards the handle's previous movie (a render then fails with kind
+ * `nomovie`), and a psanim_unload refused this way returns 0 and frees the
+ * movie shortly after it returns, on the thread it ran on, which is then
+ * retired. A refused call starts no thread.
  *
  * Panics. None crosses this boundary. An engine panic is an error of kind
  * `panic`; the movie is poisoned (`psanim_poisoned`), every render returns
@@ -87,7 +91,10 @@ void psanim_close(psanim_movie *h);
  * a number if it parses as one, else text (as --param name=value). */
 int32_t psanim_param(psanim_movie *h, const char *name, const char *value);
 
-/* Load a program, replacing the handle's movie. opts may be NULL. */
+/* Load a program, replacing the handle's movie. opts may be NULL. A load
+ * the library runs and that fails, or is refused with kind `busy`, leaves
+ * no movie; a bad argument (a NULL or non-UTF-8 string) fails first and
+ * leaves the handle as it was. */
 int32_t psanim_load(psanim_movie *h, const char *source, const psanim_options *opts);
 
 /* Load the catalog entry `name` (e.g. "clock-digital"). */
@@ -137,7 +144,8 @@ const char *psanim_error_text(psanim_movie *h);
 /* What the program printed since the last call (at most 64 KB). */
 const char *psanim_output(psanim_movie *h);
 
-/* Interpreter steps the last frame took (when a step cap is set). */
+/* Interpreter steps the last frame took (when a step cap is set); 0 after
+ * a render that ran no frame (a refused one, a poisoned or missing movie). */
 double psanim_last_steps(psanim_movie *h);
 
 /* 1 if a panic in the engine stopped the movie, else 0. */
