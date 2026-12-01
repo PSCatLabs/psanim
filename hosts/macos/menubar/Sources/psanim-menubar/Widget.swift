@@ -16,7 +16,8 @@ final class Widget: NSObject, NSPopoverDelegate {
     private let t0 = CACurrentMediaTime()
     private var signals: [String: Double] = [:]
     private var feedErrors: [String: String] = [:]
-    /// Signals with nothing to read (a Mac with no battery): left unset.
+    /// Signals with nothing to read (a Mac with no battery): left unset,
+    /// said once on stderr, not in the panel.
     private var feedAbsent: [String: String] = [:]
     private var pollers: [FeedPoller] = []
     private var systemPollers: [SystemPoller] = []
@@ -259,9 +260,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         for (name, e) in feedErrors.sorted(by: { $0.key < $1.key }) where signals[name] == nil {
             lines.append("\(name): \(e)")
         }
-        for (name, why) in feedAbsent.sorted(by: { $0.key < $1.key }) {
-            lines.append("\(name): none (\(why))")
-        }
+
         for s in [bar, panel].compactMap({ $0 }) {
             if let e = s.lastError {
                 lines.append("\(s.kind.rawValue): \(e.kind): \(e.message.split(separator: "\n").first ?? "")")

@@ -66,7 +66,7 @@ The panel has a Quit button. Other flags:
 
 | Flag | What it does |
 |---|---|
-| `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. The menu-bar views are also composited over a light and a dark bar. Exits 1 if a widget failed without `"expect_error": true`. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
+| `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). Exits 1 if a widget failed without `"expect_error": true`. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
 | `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
 | `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped. |
 | `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. |
@@ -326,11 +326,12 @@ Xcode; Swift Testing ships with them), one external display at scale
   `queued`, mapped to 80 (amber).
 - The system monitor (#175). `--render-once --at 40` and `--at 60`
   sampled this Mac (no battery) every second and rendered from the
-  readings. Its CPU share agreed with `top -l 7 -s 1` run at the same time
-  (47.6 against 47 to 50 percent busy), and at moments when other work had
-  all ten cores busy it read 100 on each. Memory used (12.5 GB of 16)
-  was below `top`'s "PhysMem used", which counts file cache too, as
-  Activity Monitor's "Memory Used" does not. Looked at: the menu bar at
+  readings. In a run beside `top -l 7 -s 1` its CPU share over the last
+  second, 47.6 percent busy, fell inside `top`'s samples over those
+  seconds (34 to 73), and at moments when other work had all ten cores
+  busy it read 100 on each. Memory used, 14,320,877,568 bytes (13.3 GiB),
+  was below `top`'s "PhysMem: 15G used" just after, which counts file
+  cache too, as Activity Monitor's "Memory Used" does not. Looked at: the menu bar at
   2x and 1x on the light and dark composites (the share reads as dark
   text on the light bar and light on the dark, 1x softer but legible; the
   sparkline's fill shows on both); the panel with and without a battery
@@ -342,14 +343,18 @@ Xcode; Swift Testing ships with them), one external display at scale
   monitor alone, `--timer --stats`, one-second readings, the panel
   closed, measured from 5 s to 65 s after launch with `ps -o time`
   (user plus system CPU of that process): 0.77 s of CPU in 60 s (about
-  1.3 percent of one core), 75 MB resident. The menu-bar surface was
-  asked for 185 frames (2 a second, the config's `fps`), the engine said
-  123 of them would repeat (`slept`), and 62 were drawn, about one per
-  reading. The clock alone, run alongside in the same way, used 1.25 s
-  (127 frames drawn, none slept: it reads the clock). Both numbers
-  include the 30 Hz diagnostic timer (`--timer`), which the screen lock
+  1.3 percent of one core), 75 MB resident. In its first 61 s the
+  menu-bar surface was asked for 185 frames (2 a second, the config's
+  `fps`), the engine said 123 of them would repeat (`slept`), and 62 were
+  drawn, about one per reading. A second run of the same gave 0.64 s.
+  The panel's view (`/Compact 0`, 226 points high), run as the menu-bar
+  surface since the lock keeps a popover
+  occluded: 1.03 s in 60 s, 90 MB resident; 186 frames asked, 124
+  slept, 62 drawn. The clock alone, run alongside the first in the same
+  way, used 1.25 s (127 frames drawn, none slept: it reads the clock).
+  All of these include the 30 Hz diagnostic timer (`--timer`), which the screen lock
   made necessary; the display link was not measured. The load average
-  was about 30 during both runs (other work on the machine); CPU time,
+  was about 30 during the runs (other work on the machine); CPU time,
   not wall time, is what was compared.
 - An HTTP feed against a local `python3 -m http.server`: `runs.0.conclusion`
   = `failure` became 100, and a 404 kept the `initial` value with the
@@ -383,8 +388,8 @@ Xcode; Swift Testing ships with them), one external display at scale
   either (the same lock). Its battery card was drawn from command feeds
   only: this Mac has no battery, so `IOPSCopyPowerSourcesInfo` on a
   laptop (charge, charging) was not run, only the parsing of
-  descriptions in the tests. The panel's cost while open was not
-  measured (the lock keeps its window occluded). The per-interface
+  descriptions in the tests. The panel's cost was measured with its view
+  in the menu-bar surface, not in an open popover. The per-interface
   network counters were checked only as a sum against nothing exact:
   `netstat -ib` shows en0 idle here and traffic on another interface.
 - Lock, unlock, sleep and wake transitions were not exercised (only
