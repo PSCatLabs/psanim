@@ -39,3 +39,25 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --release
+      # The native static library from C (crates/psanim-ffi): after the
+      # tests, never alongside them (both use target/release).
+      - name: FFI smoke (C)
+        run: scripts/ffi_smoke.sh
+
+  # The same C smoke test on macOS, where the desktop widget host (#161)
+  # links the library. Not a required check. macos-latest, as release.yml
+  # uses: the macos-14 image is no longer offered ("not supported").
+  ffi-macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal
+          rustup default 1.96.1
+      - uses: Swatinem/rust-cache@v2
+      - name: FFI unit tests
+        run: cargo test --release -p psanim-ffi
+      - name: FFI smoke (C)
+        run: scripts/ffi_smoke.sh

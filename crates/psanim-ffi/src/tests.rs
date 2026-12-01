@@ -1,0 +1,469 @@
+//! The C ABI, called from Rust as a host would call it.
+
+use super::*;
+
+fn s(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    // SAFETY: the exports return NUL-terminated strings.
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+}
+
+fn c(text: &str) -> CString {
+    CString::new(text).unwrap()
+}
+
+struct H(*mut PsanimMovie);
+
+impl H {
+    fn new() -> H {
+        let h = psanim_new();
+        assert!(!h.is_null());
+        H(h)
+    }
+    fn load(&self, src: &str, opts: PsanimOptions) -> i32 {
+        // SAFETY: a live handle and string.
+        unsafe { psanim_load(self.0, c(src).as_ptr(), &opts) }
+    }
+    fn render(&self, t: f64) -> i32 {
+        // SAFETY: a live handle.
+        unsafe { psanim_render(self.0, t) }
+    }
+    fn error(&self) -> String {
+        // SAFETY: a live handle.
+        s(unsafe { psanim_error(self.0) })
+    }
+    fn pixels(&self) -> Vec<u8> {
+        let mut n = 0usize;
+        // SAFETY: a live handle; the buffer is `n` bytes.
+        unsafe {
+            let p = psanim_pixels(self.0, &mut n);
+            std::slice::from_raw_parts(p, n).to_vec()
+        }
+    }
+    fn size(&self) -> (u32, u32) {
+        // SAFETY: a live handle.
+        unsafe { (psanim_width(self.0), psanim_height(self.0)) }
+    }
+    /// Run `f` on the handle's worker thread.
+    fn on_worker(&self, f: impl FnOnce() + Send + 'static) {
+        // SAFETY: a live handle.
+        let m = unsafe { handle(self.0) }.unwrap();
+        assert!(m.lock().call(None, move |_, _| f()).is_ok());
+    }
+}
+
+impl Drop for H {
+    fn drop(&mut self) {
+        // SAFETY: the handle is live and not used after.
+        unsafe { psanim_close(self.0) };
+    }
+}
+
+const BAR: &str = "<< /Size [32 16] /Duration 2 /FPS 10 >> animation
+                   /scene { /mousex signal 0 0 setrgbcolor now 16 mul 0 4 16 rectfill } def";
+
+fn opts(scale: f64) -> PsanimOptions {
+    PsanimOptions {
+        scale,
+        ..PsanimOptions::default()
+    }
+}
+
+#[test]
+fn loads_renders_and_takes_inputs() {
+    let h = H::new();
+    assert_eq!(h.load(BAR, opts(2.0)), 0, "{}", h.error());
+    // SAFETY: a live handle.
+    let meta = s(unsafe { psanim_meta(h.0) });
+    assert!(meta.contains("\"pixel_width\":64"), "{meta}");
+    // SAFETY: a live handle and string.
+    assert_eq!(
+        unsafe { psanim_set_signal(h.0, c("mousex").as_ptr(), 1.0) },
+        0
+    );
+    assert_eq!(h.render(1.0), 0, "{}", h.error());
+    assert_eq!(h.size(), (64, 32));
+    let px = h.pixels();
+    assert_eq!(px.len(), 64 * 32 * 4);
+    assert_eq!(&px[(16 * 64 + 34) * 4..][..4], &[255, 0, 0, 255]);
+    assert_eq!(&px[(16 * 64 + 10) * 4..][..4], &[0, 0, 0, 255]);
+
+    // A copy into the caller's buffer, and the size it needs.
+    let mut buf = vec![0u8; px.len()];
+    // SAFETY: a live handle; `buf` has `buf.len()` bytes.
+    let n = unsafe { psanim_copy_pixels(h.0, buf.as_mut_ptr(), buf.len()) };
+    assert_eq!((n, &buf), (px.len(), &px));
+    // SAFETY: a live handle; a null buffer only asks the size.
+    assert_eq!(
+        unsafe { psanim_copy_pixels(h.0, std::ptr::null_mut(), 0) },
+        px.len()
+    );
+
+    // Parameters for one load, events from the host.
+    let prog = "<< /Size [8 8] /Duration 1 >> animation
+                /Level 0 param /level exch def /Name () param /nm exch def
+                /scene { level nm length 10 div add /tap sinceevent 1 lt { 1 } { 0 } ifelse
+                         /tap eventcount 4 div setrgbcolor 0 0 8 8 rectfill (hi) = } def";
+    // SAFETY: a live handle and strings.
+    unsafe {
+        assert_eq!(psanim_param(h.0, c("Level").as_ptr(), c("0.5").as_ptr()), 0);
+        assert_eq!(psanim_param(h.0, c("Name").as_ptr(), c("abc").as_ptr()), 0);
+    }
+    assert_eq!(h.load(prog, opts(1.0)), 0, "{}", h.error());
+    // SAFETY: a live handle and string.
+    unsafe { psanim_event(h.0, c("tap").as_ptr(), 2.0) };
+    assert_eq!(h.render(1.5), 0);
+    assert_eq!(&h.pixels()[..3], &[204, 0, 0]);
+    assert_eq!(h.render(2.5), 0);
+    assert_eq!(&h.pixels()[..3], &[204, 255, 64]);
+    // SAFETY: a live handle.
+    assert_eq!(s(unsafe { psanim_output(h.0) }), "hi\nhi\n");
+    // SAFETY: a live handle and string.
+    unsafe { psanim_clear_events(h.0, c("tap").as_ptr()) };
+    assert_eq!(h.render(2.5), 0);
+    assert_eq!(&h.pixels()[..3], &[204, 0, 0]);
+    // The values were for one load.
+    assert_eq!(h.load(prog, opts(1.0)), 0);
+    assert_eq!(h.render(0.0), 0);
+    assert_eq!(h.pixels()[0], 0);
+
+    // A recorded signal keeps its past.
+    let rec = "<< /Size [32 16] /Duration 2 /FPS 10 >> animation
+               /scene { /cpu 0.5 signalago 0 0 setrgbcolor 0 0 32 16 rectfill } def";
+    assert_eq!(h.load(rec, opts(1.0)), 0);
+    // SAFETY: a live handle and string.
+    unsafe {
+        psanim_record_signal(h.0, c("cpu").as_ptr(), 0.0, 0.0);
+        psanim_record_signal(h.0, c("cpu").as_ptr(), 1.0, 1.0);
+    }
+    assert_eq!(h.render(1.0), 0);
+    assert!((126..=129).contains(&h.pixels()[0]));
+
+    // Premultiplied on request: half-transparent red.
+    let half = "<< /Size [4 4] /Duration 1 /Background /transparent >> animation
+                /scene { 0.5 { 1 0 0 setrgbcolor 0 0 4 4 rectfill } faded } def";
+    let pm = PsanimOptions {
+        premultiplied: 1,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(half, pm), 0, "{}", h.error());
+    assert_eq!(h.render(0.0), 0, "{}", h.error());
+    let px = h.pixels();
+    assert!(
+        px[3] > 100 && px[3] < 160 && px[0] == px[3],
+        "{:?}",
+        &px[..4]
+    );
+    let straight = opts(1.0);
+    assert_eq!(h.load(half, straight), 0);
+    assert_eq!(h.render(0.0), 0);
+    assert_eq!(h.pixels()[0], 255);
+
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_unload(h.0) }, 0);
+    assert_eq!(h.render(0.0), 1);
+    assert!(h.error().contains("\"kind\":\"nomovie\""), "{}", h.error());
+}
+
+#[test]
+fn errors_are_reported_and_the_handle_goes_on() {
+    let h = H::new();
+    assert_eq!(
+        h.load(
+            "<< /Size [8 8] >> animation /scene { nosuchword } def",
+            opts(1.0)
+        ),
+        0
+    );
+    assert_eq!(h.render(0.0), 1);
+    let e = h.error();
+    assert!(
+        e.contains("\"kind\":\"undefined\"") && e.contains("nosuchword"),
+        "{e}"
+    );
+    // SAFETY: a live handle.
+    assert!(s(unsafe { psanim_error_text(h.0) }).contains("frame 0"));
+    // A load that fails.
+    assert_eq!(h.load("<< /Size [8 8 >> animation", opts(1.0)), 1);
+    assert!(!h.error().is_empty());
+    assert_eq!(h.render(0.0), 1);
+    // A missing catalog entry, and bad arguments.
+    // SAFETY: a live handle and string; a null options pointer.
+    assert_eq!(
+        unsafe { psanim_load_entry(h.0, c("no-such-entry").as_ptr(), std::ptr::null()) },
+        1
+    );
+    assert!(h.error().contains("nocatalog"), "{}", h.error());
+    // SAFETY: a live handle; null strings are refused, not read.
+    unsafe {
+        assert_eq!(psanim_load(h.0, std::ptr::null(), std::ptr::null()), 1);
+        assert!(h.error().contains("argument"));
+        assert_eq!(psanim_set_signal(h.0, std::ptr::null(), 1.0), 1);
+    }
+    // A null handle.
+    // SAFETY: null handles are allowed.
+    unsafe {
+        assert_eq!(psanim_render(std::ptr::null_mut(), 0.0), -1);
+        assert_eq!(s(psanim_error(std::ptr::null_mut())), "");
+        assert_eq!(psanim_width(std::ptr::null_mut()), 0);
+        psanim_close(std::ptr::null_mut());
+    }
+    // And it still works.
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(h.render(0.5), 0);
+    assert!(h.error().is_empty());
+}
+
+#[test]
+fn catalog_by_name_and_static_strings() {
+    let names = s(psanim_catalog_names());
+    assert!(names.lines().any(|l| l == "clock-digital"), "{names}");
+    // SAFETY: a NUL-terminated string.
+    let src = s(unsafe { psanim_catalog_source(c("spinner").as_ptr()) });
+    assert!(src.contains("/Title"));
+    // SAFETY: a NUL-terminated string.
+    assert!(unsafe { psanim_catalog_source(c("nope").as_ptr()) }.is_null());
+    assert_eq!(s(psanim_version()), env!("CARGO_PKG_VERSION"));
+
+    let h = H::new();
+    // SAFETY: a live handle and strings.
+    unsafe {
+        psanim_param(h.0, c("Start").as_ptr(), c("12:34:56").as_ptr());
+        let o = PsanimOptions {
+            height: 44,
+            ..PsanimOptions::default()
+        };
+        assert_eq!(
+            psanim_load_entry(h.0, c("clock-digital").as_ptr(), &o),
+            0,
+            "{}",
+            h.error()
+        );
+    }
+    assert_eq!(h.render(1.0), 0, "{}", h.error());
+    assert_eq!(h.size(), (132, 44));
+    assert!(h.pixels().chunks(4).filter(|p| p[3] > 0).count() > 500);
+}
+
+#[test]
+fn movies_on_many_handles_and_threads() {
+    let hs: Vec<H> = (0..4).map(|_| H::new()).collect();
+    for (i, h) in hs.iter().enumerate() {
+        assert_eq!(h.load(BAR, opts(1.0 + i as f64)), 0);
+    }
+    // Handles are usable from any thread.
+    let ptrs: Vec<usize> = hs.iter().map(|h| h.0 as usize).collect();
+    let sizes: Vec<(u32, u32)> = std::thread::scope(|scope| {
+        let joins: Vec<_> = ptrs
+            .iter()
+            .map(|&p| {
+                scope.spawn(move || {
+                    let h = p as *mut PsanimMovie;
+                    for k in 0..5 {
+                        // SAFETY: a live handle, used by this thread alone.
+                        assert_eq!(unsafe { psanim_render(h, k as f64 * 0.3) }, 0);
+                    }
+                    // SAFETY: as above.
+                    unsafe { (psanim_width(h), psanim_height(h)) }
+                })
+            })
+            .collect();
+        joins.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    assert_eq!(sizes, vec![(32, 16), (64, 32), (96, 48), (128, 64)]);
+}
+
+#[test]
+fn a_runaway_frame_stops_at_its_budget_and_keeps_the_last_frame() {
+    let h = H::new();
+    let spin = "<< /Size [8 8] /Duration 2 >> animation
+                /scene { now 1 gt { { } loop } if 0 0 8 8 rectfill } def";
+    let o = PsanimOptions {
+        timeout_ms: 1000.0,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(spin, o), 0, "{}", h.error());
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    let before = h.pixels();
+    let t0 = Instant::now();
+    assert_eq!(h.render(1.5), 1);
+    // It returned; it did not hang (a loose bound for shared runners).
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    let e = h.error();
+    // The engine stopped itself at its time limit: the same movie goes on.
+    assert!(e.contains("\"kind\":\"limitexceeded\""), "{e}");
+    // The failed frame left the last good one, its size and pixels agreeing.
+    assert_eq!(h.size(), (8, 8));
+    assert_eq!(h.pixels(), before);
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+}
+
+#[test]
+fn many_short_ticks_past_the_budget_are_interrupted() {
+    // Each tick is far under the per-tick time limit, but a frame far
+    // ahead needs millions of them: the library's interrupt stops it.
+    let h = H::new();
+    let src = "<< /Size [8 8] /Duration 100000 /FPS 10 /StepRate 1000 >> animation
+               /n 0 def /step { /n n 1 add def } def
+               /scene { 0 0 8 8 rectfill } def";
+    let o = PsanimOptions {
+        timeout_ms: 1000.0,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(src, o), 0, "{}", h.error());
+    let t0 = Instant::now();
+    assert_eq!(h.render(90000.0), 1);
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    let e = h.error();
+    assert!(e.contains("\"kind\":\"interrupt\""), "{e}");
+    // The movie goes on.
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+}
+
+#[test]
+fn timeouts_a_host_might_pass() {
+    assert_eq!(timeout_of(0.0), Some(DEFAULT_TIMEOUT));
+    assert_eq!(timeout_of(f64::NAN), Some(DEFAULT_TIMEOUT));
+    assert_eq!(timeout_of(-1.0), None);
+    assert_eq!(timeout_of(f64::INFINITY), None);
+    assert_eq!(timeout_of(1e300), None);
+    assert_eq!(timeout_of(250.0), Some(Duration::from_millis(250)));
+    let h = H::new();
+    let o = PsanimOptions {
+        timeout_ms: f64::INFINITY,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(BAR, o), 0, "{}", h.error());
+    assert_eq!(h.render(0.5), 0);
+}
+
+#[test]
+fn a_stuck_worker_is_abandoned_and_the_handle_goes_on() {
+    let h = H::new();
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    // Work that neither the time limit nor the interrupt can stop.
+    // SAFETY: a live handle.
+    let m = unsafe { handle(h.0) }.unwrap();
+    let t0 = Instant::now();
+    let r = m.lock().call(Some(Duration::from_millis(200)), |_, _| {
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    assert!(matches!(r, Err(Fail::Timeout(_))));
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    // Counted while it runs (no other test abandons a thread), and not
+    // after it ends.
+    assert_eq!(psanim_stuck_threads(), 1);
+    assert_eq!(h.render(0.5), 1);
+    assert!(h.error().contains("nomovie"), "{}", h.error());
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(h.render(0.5), 0);
+    let t1 = Instant::now();
+    while psanim_stuck_threads() > 0 && t1.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(psanim_stuck_threads(), 0);
+}
+
+#[test]
+fn a_success_clears_the_last_error() {
+    let h = H::new();
+    assert_eq!(h.render(0.0), 1);
+    assert!(!h.error().is_empty());
+    // SAFETY: a live handle and strings.
+    unsafe {
+        assert_eq!(psanim_param(h.0, c("A").as_ptr(), c("1").as_ptr()), 0);
+        assert_eq!(h.error(), "");
+        assert_eq!(s(psanim_error_text(h.0)), "");
+        assert_eq!(h.render(0.0), 1);
+        assert_eq!(psanim_unload(h.0), 0);
+        assert_eq!(h.error(), "");
+        assert_eq!(h.load(BAR, opts(1.0)), 0);
+        assert_eq!(h.render(9.0), 0);
+        assert_eq!(psanim_set_signal(h.0, std::ptr::null(), 1.0), 1);
+        assert!(!h.error().is_empty());
+        assert_eq!(psanim_set_signal(h.0, c("mousex").as_ptr(), 1.0), 0);
+        assert_eq!(h.error(), "");
+        assert_eq!(s(psanim_error_text(h.0)), "");
+    }
+}
+
+#[test]
+fn last_steps_counts_failed_frames_and_resets() {
+    let h = H::new();
+    let src = "<< /Size [4 4] /Duration 2 >> animation
+               /scene { 0 1 now 1 gt { 1000000 } { 10 } ifelse { pop } for 0 0 4 4 rectfill } def";
+    let o = PsanimOptions {
+        max_steps: 5000.0,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(src, o), 0, "{}", h.error());
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    // SAFETY: a live handle.
+    let ok = unsafe { psanim_last_steps(h.0) };
+    assert!(ok > 0.0);
+    assert_eq!(h.render(1.5), 1);
+    assert!(h.error().contains("limitexceeded"), "{}", h.error());
+    // SAFETY: a live handle.
+    let failed = unsafe { psanim_last_steps(h.0) };
+    assert!(failed > ok, "{failed} after {ok}");
+    assert_eq!(h.load(src, o), 0);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_last_steps(h.0) }, 0.0);
+    assert_eq!(h.render(0.5), 0);
+    // SAFETY: a live handle.
+    unsafe {
+        assert!(psanim_last_steps(h.0) > 0.0);
+        assert_eq!(psanim_unload(h.0), 0);
+        assert_eq!(psanim_last_steps(h.0), 0.0);
+    }
+}
+
+#[test]
+fn realtime_and_usertime_read_movie_time() {
+    let h = H::new();
+    let src = "<< /Size [1 1] >> animation /scene { realtime == usertime == } def";
+    assert_eq!(h.load(src, opts(1.0)), 0, "{}", h.error());
+    assert_eq!(h.render(1.5), 0);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(h.render(1.5), 0);
+    // SAFETY: a live handle.
+    assert_eq!(s(unsafe { psanim_output(h.0) }), "1500\n1500\n1500\n1500\n");
+}
+
+#[test]
+fn an_engine_panic_poisons_the_movie_not_the_handle() {
+    let h = H::new();
+    let other = H::new();
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(other.load(BAR, opts(1.0)), 0);
+    h.on_worker(|| psanim::test_panic_in(Some("now")));
+    assert_eq!(h.render(0.5), 1);
+    assert!(h.error().contains("\"kind\":\"panic\""), "{}", h.error());
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_poisoned(h.0) }, 1);
+    assert_eq!(h.render(0.6), 1);
+    assert!(h.error().contains("\"kind\":\"panic\""));
+    // Other handles are untouched.
+    assert_eq!(other.render(0.5), 0);
+    // A new load runs on a fresh thread, where nothing panics.
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_poisoned(h.0) }, 0);
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+}
+
+#[test]
+fn a_panic_outside_the_engine_is_caught_on_the_worker() {
+    let h = H::new();
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    // SAFETY: a live handle.
+    let m = unsafe { handle(h.0) }.unwrap();
+    let r = m
+        .lock()
+        .call(None, |_, _| -> () { panic!("a bug in the glue") });
+    assert!(matches!(r, Err(Fail::Panic)));
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(h.render(0.5), 0);
+}

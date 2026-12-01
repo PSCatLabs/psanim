@@ -33,6 +33,26 @@ how far the idea could go.
   (the catalog's clocks on the `clock` signal), a pointer toy reacting to
   hover and clicks, three spinners, and a build-status pipeline driven by a
   signal the page sets from JavaScript.
+- **A native static library for desktop hosts** (`crates/psanim-ffi`,
+  issue #160): the browser engine's operations behind a C ABI
+  (`crates/psanim-ffi/include/psanim.h`), by handle, so a process holds
+  many movies. Each handle owns a worker thread its movie lives on; a
+  call blocks for the worker's answer, so a handle can be used from any
+  host thread. Each load and frame has a wall-clock budget (`timeout_ms`,
+  5000 ms unless set): the engine stops itself at the deadline (kind
+  `limitexceeded`), or the library interrupts it a moment later (kind
+  `interrupt`), and the movie goes on; if it is stuck in native work,
+  0.5 s past the budget at most the call gives up on that thread (the
+  movie is dropped, kind `timeout`) and the next load starts another.
+  Abandoned threads are bounded: at most 64 workers across the process
+  are running a call with a budget or abandoned and still running, and a
+  call past that fails with kind `busy`. No panic crosses the
+  boundary: an engine panic is kind `panic`, the movie is poisoned, and
+  the next load runs on a fresh thread, so PSCat's per-thread name table
+  (PSCatLabs/pscat#1560) is never reused after a panic. Programs read the
+  built-in libraries only, as in the browser. Pixels are straight RGBA,
+  or premultiplied on request (what CoreGraphics prefers). See
+  `docs/rust.md` ("From C, Swift or another native host").
 
 What was run for the Worker player (headless Chromium through
 Playwright, the page served over HTTP): all seven demo widgets drew in
@@ -48,6 +68,28 @@ never waited more than 18.5 ms meanwhile; the same widget with
 run for the Worker player: Firefox, Safari, a hidden tab, a browser
 without `OffscreenCanvas` (the fallback is the same code as
 `thread="main"`), memory per Worker.
+
+What was run for the native library: its Rust tests (the whole ABI,
+four handles rendering from four threads, a runaway frame stopped by
+the engine at a 1 s budget and a stateful movie's many short ticks
+stopped by the interrupt, both movies still usable after, a stuck worker
+abandoned and the handle reloaded, an engine panic poisoning one handle
+and not another), a test that the header matches the Rust signatures,
+and the C smoke test (`scripts/ffi_smoke.sh`: every exported function
+linked, the catalog's digital clock with params at 44 px high, a frame
+at t=1 checked for size and drawn pixels, error paths, two handles at
+once), on macOS (Apple M4) locally; CI runs the smoke test on Linux and
+on macOS (macos-latest). The
+smoke frame matches the one `psanim frame` draws. Measured on that
+laptop, under load (load average 8 to 13 on 10 cores), five interleaved
+runs of 300 frames each: the digital clock at 132x44 (menu bar height at
+2x) took 0.52 to 0.53 ms per frame through the library, including the
+hop to the worker thread and the conversion to straight RGBA, against
+0.51 to 0.58 ms in `psanim bench --count 300 --threads 1`. An earlier
+batch under heavier load read 1.1 to 1.4 ms through the library. The two
+sample different times (consecutive frames from t=1 against frames
+spread over the clock's 24 hours), at the same size and theme. Not run:
+a Swift host (#161), Intel macOS, a host left running for hours.
 
 What was run for the first step: the wasm crate's native ABI test, `scripts/wasm_smoke.mjs` in
 Node 24, and the demo page in headless Chromium through Playwright (all
@@ -306,7 +348,7 @@ cited here except `font.rs`:
 | Program model: a program with inputs, redrawn on demand | PSCat (convention), psanim (movies) | Redrawing with inputs is general. Time, scenes, tweens and `step` checkpoints are animation. |
 | Inputs: named values the program reads | psanim today. PSCat only to standardise | Any host can provide them now with `register_operator`/`define_value`. `sinceevent` and `eventcount` read time, so they stay in psanim. |
 | Hit regions: which named path holds a point | PSCat (the query), psanim (`hitregion` as an event) | It is geometry of one paint, as useful to a static form as to a movie. A host could build it today from `current_path` plus the CTM. Not built. |
-| Host ABI: open, set input, render into RGBA, by handle | psanim (#160, planned) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
+| Host ABI: open, set input, render into RGBA, by handle | psanim (#160, `crates/psanim-ffi`) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
 | Panic containment | psanim (#159). Better in PSCat too (PSCatLabs/pscat#1560) | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
 | Sleep and wake | psanim (which time words and signals a frame read, `/Wake`). Host (visibility, display link) | psanim owns the time words and `signal`, so it can record their reads itself. PSCat needs nothing here. |
 | Sandbox and budgets | PSCat (roots, limits, interrupt). Host (Worker or process boundary, wall-clock timeout in wasm) | Already general. Gaps: a per-interpreter memory count, and the wall clock being readable by default. |
@@ -344,7 +386,8 @@ psanim depends on PSCat.
   `web/widget-worker.js`, `web/widgets.html`, most of this note (the host
   channels, time policies, sizing, sleep rules and the desktop sketch),
   and the planned `hosts/macos/` (#161) with its feeds config. Possibly
-  the native static library (#160), since only hosts use it.
+  the native static library (`crates/psanim-ffi`, #160), since only
+  hosts use it.
 - **Must stay in psanim**: `Movie::push_event` and `clear_events`,
   signals and parameters, the panic guard (#159), `crates/psanim-wasm`
   and `web/psanim.js` (the player uses them too), the catalog, and any
@@ -424,14 +467,14 @@ What that system would need, beyond this first step:
   from a host-side fetcher that turns a JSON feed into signals; the
   widget declares which feeds it wants and never sees a URL.
 
-## A desktop host (sketch, not built)
+## A desktop host (the library is built, the host is not)
 
 A macOS menu-bar or desktop widget host would link the `psanim` crate
 natively (no wasm), so it gets threads, wall-clock budgets and full speed:
 
-- **Shape**: a small Swift (AppKit) app with a Rust static library
-  exposing the same C ABI as `crates/psanim-wasm` (load with params, set
-  signal, push event, render at time). The menu-bar variant renders into
+- **Shape**: a small Swift (AppKit) app linking the static library
+  `crates/psanim-ffi` (built, above: the operations of
+  `crates/psanim-wasm` by handle, from C). The menu-bar variant renders into
   an `NSStatusItem` button image (template image for monochrome, or full
   colour at 22 pt x 2); the desktop variant renders into a borderless,
   non-activating `NSPanel` at desktop level, one per widget, or a
@@ -445,8 +488,8 @@ natively (no wasm), so it gets threads, wall-clock budgets and full speed:
   from the panel's tracking area; and a local feed configuration (a JSON
   file naming widgets, their params and where their signals come from:
   a command's output, an HTTP endpoint polled by the host).
-- **Isolation**: one render thread per widget or one shared pool,
-  `Budget` with wall-clock limits (available natively), and widgets
+- **Isolation**: one render thread per widget (what the library does:
+  a worker per handle) with a wall-clock budget per call, and widgets
   from untrusted sources in a separate process (an XPC service) so a
   crash or a runaway program cannot take down the host. Within one
   process the engine already contains a panic: a panic in PSCat or

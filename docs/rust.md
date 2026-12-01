@@ -121,6 +121,68 @@ unwinds, as native release builds do. The browser build
 (`[profile.wasm]`) has `panic = "abort"`, so there a panic still ends
 the module.
 
+## From C, Swift or another native host
+
+`crates/psanim-ffi` builds `libpsanim_ffi.a`, a static library with a C
+ABI (`crates/psanim-ffi/include/psanim.h`): the browser build's
+operations, by handle, for a desktop host. `scripts/ffi_smoke.sh` builds
+it, compiles a C test against the header and shows the link flags.
+
+```c
+psanim_movie *h = psanim_new();
+psanim_param(h, "Theme", "amber");              /* for the next load only */
+psanim_options o = {0};
+o.height = 44;                                  /* or .scale, or .width */
+o.timeout_ms = 1000;                            /* 0 for 5000 */
+if (psanim_load_entry(h, "clock-digital", &o))  /* or psanim_load(h, source, &o) */
+    fprintf(stderr, "%s\n", psanim_error_text(h));
+psanim_set_signal(h, "clock", seconds_since_midnight);
+if (psanim_render(h, t) == 0) {
+    size_t len;
+    const uint8_t *rgba = psanim_pixels(h, &len);  /* until the next call on h */
+    draw(rgba, psanim_width(h), psanim_height(h));
+}
+psanim_close(h);
+```
+
+- **Threads.** Each handle owns a worker thread, and its `Movie` lives
+  there (a `Movie` is not `Send`). A call blocks until the worker
+  answers, so a handle can be used from any thread, one call at a time;
+  different handles run in parallel. One movie per thread also keeps a
+  fault in one movie away from the others: PSCat's name table is shared
+  by every interpreter on a thread (PSCatLabs/pscat#1560).
+- **Budgets.** A load and each frame have a wall-clock budget. The
+  engine's own time limit stops a runaway program with kind
+  `limitexceeded`; a frame whose work that limit does not see as one
+  piece (a stateful movie's many short ticks) is stopped a moment later
+  by the interrupt, kind `interrupt`. Either way the movie goes on. Work
+  neither can stop (native drawing between the engine's checks): at most
+  0.5 s past the budget the call gives up on the thread, returns kind
+  `timeout` and drops the movie, and the next load starts a new thread.
+  The abandoned thread finishes on its own (`psanim_stuck_threads`
+  counts them). Across the process, at most `PSANIM_MAX_BUSY_THREADS`
+  (64) workers are running a call with a budget or abandoned and still
+  running: each such call reserves one before it is sent, an abandoned
+  worker keeps it until its thread ends, and a call past the limit is not
+  run and fails with kind `busy`.
+- **Time.** `realtime` and `usertime` read the movie's time in
+  milliseconds, as everywhere in psanim; no program reads the wall clock.
+- **Pointers** into the handle: the pixels and the meta stay valid until
+  the next load, render, unload or close; the error strings until the
+  next call that returns a status; the output until the next
+  `psanim_output`. The getters invalidate nothing, and a failed render
+  keeps the last good frame.
+- **Panics.** None crosses the boundary. Kind `panic` poisons the movie
+  (`psanim_poisoned`); every render returns that error until the next
+  load, which runs on a fresh thread. Every exported function also
+  catches a panic of its own.
+- **Sandbox.** Programs read only the interpreter's built-in libraries,
+  as in the browser.
+- **Pixels** are straight RGBA, or premultiplied with
+  `o.premultiplied = 1`.
+- Return codes: 0 success, 1 an error (`psanim_error` as JSON,
+  `psanim_error_text` as the command line prints it), -1 a null handle.
+
 ## Debugging a program from the host
 
 `Movie::take_output()` returns what the program printed with `=`, `==`,

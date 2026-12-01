@@ -211,6 +211,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "psanim-ffi"
+version = "0.1.0"
+dependencies = [
+ "psanim",
+]
+
+[[package]]
 name = "psanim-wasm"
 version = "0.1.0"
 dependencies = [

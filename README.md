@@ -95,6 +95,10 @@ when it arrives and by what motion.
   WebAssembly, a `<psanim-player>` element, a playground, and
   `<psanim-widget>` for movies that keep running in a page with live
   inputs ([widgets](docs/widgets.md)).
+- **A native static library** (`crates/psanim-ffi`): the browser
+  build's operations behind a C ABI, by handle, each movie on a thread
+  of its own with a wall-clock budget, for desktop hosts
+  ([from C or Swift](docs/rust.md#from-c-swift-or-another-native-host)).
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and
