@@ -88,16 +88,17 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
   has been released yet, so it stays as last deployed from `main` until
   the first release or a manual Pages run. The first release is 0.2.0
   (owner, 2026-12-01), cut when milestone 0.2 is done (its remaining
-  items: #43, #170, #76, #150; `docs/RELEASING.md`). #58 moved to the
+  items: #43 and #150; `docs/RELEASING.md`). #58 moved to the
   Widgets milestone (owner, 2026-12-01), which continues independently.
-- 528 tests pass, 0 fail, 1 ignored (a slow one:
+- 570 tests pass, 0 fail, 1 ignored (a slow one:
   `cargo test --release -p psanim --test paintplan -- --ignored`).
 - PSCat is pinned at `dbc1f1d` on its `main` (#170: drykit growth and
   `/Tilt` parts, panic containment, the host clock; no gallery film
   changed; `docs/pscat-integration.md`). PSCat's `feature/0.8.0` no longer
   exists; do not name it.
-- Milestone 0.2: its remaining items are #43 (the gallery epic), #170
-  (this pin move), #76 (bounded layers) and #150 (CI toolchain). #58
+- Milestone 0.2: its remaining items are #43 (the gallery epic) and
+  #150 (CI toolchain); #76 (bounded layers, PR #174) and #170 (this pin
+  move) are done. #58
   (widgets on the desktop and in pages) moved to the Widgets milestone
   (owner, 2026-12-01), which continues independently; its #159 to #162
   are done, #78, #75 and #167 are open.

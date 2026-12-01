@@ -391,7 +391,9 @@ cited here except `font.rs`:
   clock with `set_clock_source`, which psanim uses from #170.)
 - **Panics**: `catch_unwind` appears only around third-party font and
   JPEG parsers (`src/guard.rs`, crate-private) and in the MCP server's
-  tool calls. A panic while a program runs reaches the embedder.
+  tool calls. Since pscat#1560 (in psanim's pin since #170) a panic
+  inside a run returns `PsError::Panicked` and poisons that `Interp`
+  instead of reaching the embedder.
 - **Threads**: an `Interp` holds `Rc` values, so it is not `Send`: it
   stays on the thread that made it (a thread can hold several).
   `docs/pscat-integration.md` notes a panic when an `Interp` is dropped
