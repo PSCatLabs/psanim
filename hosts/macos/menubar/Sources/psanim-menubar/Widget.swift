@@ -1,0 +1,214 @@
+// One widget: its menu-bar item, its panel (a popover with a larger
+// view), its feeds and the signals they set.
+import AppKit
+import PsanimHostCore
+import QuartzCore
+
+final class Widget: NSObject, NSPopoverDelegate {
+    let config: WidgetConfig
+    let host: HostConfig
+    let item: NSStatusItem
+    let bar: Surface
+    private(set) var panel: Surface?
+    private let popover = NSPopover()
+    private let panelImage = NSImageView()
+    private let panelStatus = NSTextField(wrappingLabelWithString: "")
+    private let t0 = CACurrentMediaTime()
+    private var signals: [String: Double] = [:]
+    private var feedErrors: [String: String] = [:]
+    private var pollers: [FeedPoller] = []
+    private let clockNames: [String]
+
+    init(config: WidgetConfig, host: HostConfig) {
+        self.config = config
+        self.host = host
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        bar = Surface(kind: .menubar, widget: config, host: host, heightPx: 36)
+        clockNames = config.signals.filter { $0.value.feed == .clock }.map(\.key)
+        super.init()
+        for (name, feed) in config.signals {
+            if let v = feed.initial { signals[name] = v }
+            guard feed.feed != .clock else { continue }
+            let p = FeedPoller(signal: name, config: feed, widget: config.name)
+            p.onResult = { [weak self] n, r in self?.feedResult(n, r) }
+            pollers.append(p)
+        }
+        if let button = item.button {
+            button.title = config.name   // until the first frame
+            button.imagePosition = .imageOnly
+            button.target = self
+            button.action = #selector(toggle(_:))
+            button.toolTip = config.name
+        }
+        bar.onImage = { [weak self] img, _, err in self?.showBar(img, err) }
+        buildPanel()
+        let px = barHeightPx()
+        if px == bar.heightPx { bar.load() } else { bar.setHeight(px) }   // setHeight loads
+    }
+
+    // MARK: sizes
+
+    var scale: CGFloat { item.button?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
+    /// The menu bar's thickness less a margin, unless the config says.
+    var barHeightPoints: CGFloat {
+        config.menubar.height.map { CGFloat($0) } ?? max(12, min(NSStatusBar.system.thickness, 24) - 4)
+    }
+
+    func barHeightPx() -> Int { Int((barHeightPoints * scale).rounded()) }
+
+    var panelHeightPoints: CGFloat { CGFloat(config.panel.height ?? 120) }
+
+    /// The screen or its scale changed: render at the new pixel size.
+    func screenChanged() {
+        bar.setHeight(barHeightPx())
+        panel?.setHeight(Int((panelHeightPoints * scale).rounded()))
+    }
+
+    // MARK: frames
+
+    func tick(now: CFTimeInterval) {
+        let elapsed = now - t0
+        let sig = frameSignals(signals, clockNames: clockNames)
+        if let w = item.button?.window, w.occlusionState.contains(.visible) {
+            bar.tick(now: now, elapsed: elapsed, signals: sig)
+        }
+        // The panel's first frame is drawn before its window can be
+        // visible: until then the popover has nothing to show, no size.
+        if popover.isShown, let panel,
+           panel.framesDrawn == 0 || panelImage.window?.occlusionState.contains(.visible) == true
+        {
+            panel.tick(now: now, elapsed: elapsed, signals: sig)
+        }
+    }
+
+    private func showBar(_ img: CGImage, _ err: MovieError?) {
+        guard let button = item.button else { return }
+        let s = scale
+        let ns = NSImage(cgImage: img, size: NSSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s))
+        ns.isTemplate = err == nil && config.menubar.template
+        button.image = ns
+        button.title = ""
+        button.toolTip = err.map { "\(config.name): \($0.kind): \($0.message)" } ?? config.name
+        updateStatus()
+    }
+
+    // MARK: feeds
+
+    func startFeeds() { pollers.forEach { $0.start() } }
+    func stopFeeds() { pollers.forEach { $0.stop() } }
+
+    private func feedResult(_ name: String, _ r: Result<Double, FeedError>) {
+        switch r {
+        case .success(let v):
+            feedErrors[name] = nil
+            if signals[name] != v {
+                signals[name] = v
+                bar.markDirty()
+                panel?.markDirty()
+            }
+        case .failure(let e):
+            // The signal keeps its last value; the panel says why it is stale.
+            feedErrors[name] = e.message
+            FileHandle.standardError.write(Data("psanim-menubar: \(config.name): feed \(name): \(e.message)\n".utf8))
+        }
+        updateStatus()
+    }
+
+    /// Everything after the first wake: marks every surface to draw again.
+    func wake() {
+        bar.markDirty()
+        panel?.markDirty()
+    }
+
+    // MARK: panel
+
+    private func buildPanel() {
+        panelImage.imageScaling = .scaleProportionallyUpOrDown
+        panelStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        panelStatus.textColor = .secondaryLabelColor
+        panelStatus.preferredMaxLayoutWidth = 320
+        let quit = NSButton(title: "Quit psanim", target: NSApp, action: #selector(NSApplication.terminate(_:)))
+        quit.bezelStyle = .rounded
+        quit.controlSize = .small
+        let stack = NSStackView(views: [panelImage, panelStatus, quit])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 10, right: 12)
+        let vc = NSViewController()
+        vc.view = stack
+        popover.contentViewController = vc
+        popover.behavior = .transient
+        popover.delegate = self
+    }
+
+    @objc private func toggle(_ sender: Any?) {
+        if popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+        openPanel()
+    }
+
+    func openPanel() {
+        guard let button = item.button, !popover.isShown else { return }
+        if panel == nil {
+            let p = Surface(kind: .panel, widget: config, host: host,
+                            heightPx: Int((panelHeightPoints * scale).rounded()))
+            p.onImage = { [weak self] img, _, err in self?.showPanel(img, err) }
+            panel = p
+            p.load()
+        } else {
+            panel?.markDirty()
+        }
+        updateStatus()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    private func showPanel(_ img: CGImage, _ err: MovieError?) {
+        let s = scale
+        let size = NSSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s)
+        if panelImage.image?.size != size {
+            panelImage.removeConstraints(panelImage.constraints)
+            panelImage.widthAnchor.constraint(equalToConstant: size.width).isActive = true
+            panelImage.heightAnchor.constraint(equalToConstant: size.height).isActive = true
+        }
+        panelImage.image = NSImage(cgImage: img, size: size)
+        updateStatus()
+    }
+
+    private func updateStatus() {
+        var lines: [String] = []
+        for (name, v) in signals.sorted(by: { $0.key < $1.key }) {
+            lines.append("\(name) = \(formatNumber(v))\(feedErrors[name].map { "  (stale: \($0))" } ?? "")")
+        }
+        for (name, e) in feedErrors.sorted(by: { $0.key < $1.key }) where signals[name] == nil {
+            lines.append("\(name): \(e)")
+        }
+        for s in [bar, panel].compactMap({ $0 }) {
+            if let e = s.lastError {
+                lines.append("\(s.kind.rawValue): \(e.kind): \(e.message.split(separator: "\n").first ?? "")")
+            }
+        }
+        panelStatus.stringValue = lines.isEmpty ? config.name : "\(config.name)\n" + lines.joined(separator: "\n")
+    }
+
+    func stats() -> String {
+        func s(_ x: Surface?) -> String {
+            guard let x, let p = x.pacer else { return "-" }
+            return "drawn \(p.framesDrawn) same \(x.framesUnchanged) skipped \(p.frameSkips)\(x.lastError.map { " error \($0.kind)" } ?? "")"
+        }
+        let barVisible = item.button?.window?.occlusionState.contains(.visible) ?? false
+        let panelVisible = panelImage.window?.occlusionState.contains(.visible) ?? false
+        let panelState = popover.isShown ? (panelVisible ? "shown, visible" : "shown, occluded") : "closed"
+        return "\(config.name): bar[\(barVisible ? "visible" : "hidden")] \(s(bar)); panel[\(panelState)] \(s(panel))"
+    }
+
+    func close() {
+        stopFeeds()
+        bar.close()
+        panel?.close()
+        NSStatusBar.system.removeStatusItem(item)
+    }
+}
