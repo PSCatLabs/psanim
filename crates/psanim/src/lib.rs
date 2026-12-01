@@ -79,6 +79,15 @@ pub use ops::TRANSITIONS;
 pub use signals::Signals;
 pub use vocab::{LIBRARIES, pixel_faces};
 
+/// Make the native operator `name` panic when called on this thread
+/// (`None`: none), to test a host's handling of an engine panic. Only in a
+/// build with the hidden `test-panic` feature, which is for tests.
+#[cfg(feature = "test-panic")]
+#[doc(hidden)]
+pub fn test_panic_in(name: Option<&str>) {
+    ops::test_panic::set(name);
+}
+
 /// The PSCat types that appear in this crate's API, re-exported so a host
 /// needs only one dependency.
 pub use pscat::{Limits, Page};

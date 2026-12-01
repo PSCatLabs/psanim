@@ -15,6 +15,6 @@ pscat.workspace = true
 serde_json = "1"
 
 [dev-dependencies]
-# Its tests run the binary with an operator made to panic (see the
-# `test-panic` feature): a test build only, never `cargo build`.
+# Its unit tests make an operator panic (see psanim's `test-panic`
+# feature): a test build only, never `cargo build`.
 psanim = { path = "../psanim", features = ["test-panic"] }

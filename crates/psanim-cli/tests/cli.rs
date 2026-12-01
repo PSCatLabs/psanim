@@ -183,33 +183,3 @@ fn check_does_not_warn_about_definitions_before_animation() {
     );
     assert_eq!(preamble_warning(&r), None);
 }
-
-/// A panic inside the engine is a normal error: exit code 1 and a JSON
-/// error naming it, not an abort. The test build's `test-panic` feature
-/// makes `PSANIM_TEST_PANIC_IN` panic the named operator.
-#[test]
-fn a_panic_in_the_engine_is_an_error_not_an_abort() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let ps = dir.join("panics.ps");
-    std::fs::write(&ps, format!("{HEAD}/scene {{ now pop }} def")).unwrap();
-    for command in ["check", "frame"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
-            .env("PSANIM_TEST_PANIC_IN", "now")
-            .arg(command)
-            .arg(&ps)
-            .args(["--json", "-o"])
-            .arg(dir.join("panics.png"))
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{command}: {text}\n{stderr}");
-        let j: serde_json::Value = serde_json::from_str(text.lines().last().unwrap_or(""))
-            .unwrap_or_else(|e| panic!("{command}: {e}: {text}\n{stderr}"));
-        assert_eq!(j["ok"], false, "{command}: {j}");
-        assert_eq!(j["error"]["kind"], "panic", "{command}: {j}");
-        assert_eq!(j["error"]["phase"], "frame", "{command}: {j}");
-        let message = j["error"]["message"].as_str().unwrap_or("");
-        assert!(message.contains("test panic in `now`"), "{command}: {j}");
-    }
-}

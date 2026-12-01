@@ -108,23 +108,21 @@ fn begin_as_group(i: &mut Interp, ctx: &Shared, end: &LayerEnd) -> OpResult {
 
 /// A panic on demand inside a native operator, for testing the engine's
 /// panic guard (`catch_panic` in `engine.rs`) through the interpreter the
-/// way a real one would come. Compiled only into tests and the hidden
-/// `test-panic` feature, which only test builds turn on (the command-line
-/// tool's dev-dependency): a release build has none of it, and nothing in
-/// PostScript reaches it either way.
+/// way a real one would come. Compiled only into this crate's tests and
+/// the hidden `test-panic` feature, which only test builds turn on (the
+/// command-line tool's dev-dependency): a normal build without
+/// `test-panic` has none of it. Only Rust code reaches it
+/// ([`crate::test_panic_in`]); nothing in PostScript does.
 #[cfg(any(test, feature = "test-panic"))]
 pub(crate) mod test_panic {
     use std::cell::RefCell;
 
     thread_local! {
-        /// The operator that panics when called on this thread. Starts as
-        /// `PSANIM_TEST_PANIC_IN`, so the command-line tool can be tested.
-        static IN: RefCell<Option<String>> =
-            RefCell::new(std::env::var("PSANIM_TEST_PANIC_IN").ok());
+        /// The operator that panics when called on this thread.
+        static IN: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     /// Make operator `name` panic when called on this thread (`None`: none).
-    #[cfg(test)]
     pub(crate) fn set(name: Option<&str>) {
         IN.with(|n| *n.borrow_mut() = name.map(str::to_string));
     }

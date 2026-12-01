@@ -138,17 +138,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(fail) => {
-            let (code, body) = match &fail {
-                Fail::Usage(m) => (
-                    2,
-                    json!({"ok": false, "error": {"phase": "usage", "kind": "usage", "message": m}}),
-                ),
-                Fail::Program(e) => (1, json!({"ok": false, "error": e.to_json()})),
-                Fail::Output(m) => (
-                    3,
-                    json!({"ok": false, "error": {"phase": "output", "kind": "output", "message": m}}),
-                ),
-            };
+            let (code, body) = failure(&fail);
             if json_errors {
                 println!("{body}");
             } else {
@@ -164,6 +154,21 @@ fn main() -> ExitCode {
             }
             ExitCode::from(code)
         }
+    }
+}
+
+/// A failure's exit status and its `--json` report.
+fn failure(fail: &Fail) -> (u8, serde_json::Value) {
+    match fail {
+        Fail::Usage(m) => (
+            2,
+            json!({"ok": false, "error": {"phase": "usage", "kind": "usage", "message": m}}),
+        ),
+        Fail::Program(e) => (1, json!({"ok": false, "error": e.to_json()})),
+        Fail::Output(m) => (
+            3,
+            json!({"ok": false, "error": {"phase": "output", "kind": "output", "message": m}}),
+        ),
     }
 }
 
@@ -1342,4 +1347,59 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
         "\n`psanim api NAME` explains one word; `psanim api --markdown` prints the full reference."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panic inside the engine is a normal failure: exit status 1 and a
+    /// JSON error naming it, not an abort. Run in process, on this thread,
+    /// rather than through `CARGO_BIN_EXE_psanim`: that path is the shared
+    /// `target/release/psanim`, which a plain `cargo build --release` in the
+    /// same target directory replaces with a binary that has no test hook
+    /// (#165). This test's own build always has the `test-panic` feature,
+    /// from the dev-dependency.
+    #[test]
+    fn a_panic_in_the_engine_is_an_error_not_an_abort() {
+        struct Unset;
+        impl Drop for Unset {
+            fn drop(&mut self) {
+                psanim::test_panic_in(None);
+            }
+        }
+        let _unset = Unset;
+        let dir = std::env::temp_dir().join(format!("psanim-cli-panic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ps = dir.join("panics.ps");
+        std::fs::write(
+            &ps,
+            "<< /Size [64 48] /Duration 1 /FPS 10 >> animation\n/scene { now pop } def\n",
+        )
+        .unwrap();
+        let ps = ps.to_string_lossy().to_string();
+        let png = dir.join("panics.png").to_string_lossy().to_string();
+        psanim::test_panic_in(Some("now"));
+        let runs: [(&str, Result<(), Fail>); 2] = [
+            ("check", cmd_check(&[ps.clone(), "--json".into()])),
+            (
+                "frame",
+                cmd_frame(&[ps.clone(), "--json".into(), "-o".into(), png]),
+            ),
+        ];
+        psanim::test_panic_in(None);
+        let _ = std::fs::remove_dir_all(&dir);
+        for (command, result) in runs {
+            let Err(fail) = result else {
+                panic!("{command}: the movie ran through a panic")
+            };
+            let (code, j) = failure(&fail);
+            assert_eq!(code, 1, "{command}: {j}");
+            assert_eq!(j["ok"], false, "{command}: {j}");
+            assert_eq!(j["error"]["kind"], "panic", "{command}: {j}");
+            assert_eq!(j["error"]["phase"], "frame", "{command}: {j}");
+            let message = j["error"]["message"].as_str().unwrap_or("");
+            assert!(message.contains("test panic in `now`"), "{command}: {j}");
+        }
+    }
 }
