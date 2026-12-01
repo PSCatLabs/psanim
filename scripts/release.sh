@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# release.sh X.Y.Z[-rc.N] [--dry-run]: open the release PR for psanim X.Y.Z.
+#
+#   scripts/release.sh 0.2.0-rc.1             # a release candidate
+#   scripts/release.sh 0.2.0                  # the final release
+#   scripts/release.sh 0.2.1                  # a patch
+#   scripts/release.sh 0.2.0-rc.1 --dry-run   # everything up to the local commit
+#
+# Run it on a clean, up-to-date release-X.Y branch (docs/RELEASING.md says
+# how to cut one). It:
+#   1. refuses unless the branch is release-X.Y for this version, the version
+#      is newer than every vX.Y.* tag and than the branch's own version once
+#      that is tagged, the tag vX.Y.Z does not exist, and (for a final X.Y.0)
+#      some vX.Y.0-rc.N tag does: every X.Y.0 gets at least one candidate;
+#   2. creates the branch release/vX.Y.Z;
+#   3. sets the workspace version in Cargo.toml and the three workspace
+#      entries in Cargo.lock, and checks nothing else in the lock moved;
+#   4. for a final version, prepends its section to CHANGELOG.md with
+#      git-cliff (cliff.toml), over the commits since the previous final
+#      release's fork point (tags live on release branches, so main's history
+#      does not hold them); a candidate leaves CHANGELOG.md alone;
+#   5. commits "release: X.Y.Z", pushes release/vX.Y.Z and opens a PR
+#      against release-X.Y.
+#
+# --dry-run does steps 1 to 4 and the commit, then stops: nothing is pushed,
+# no PR is opened, no tag is made. It also accepts a release-X.Y branch that
+# is not on origin yet, so the script can be tried on a local throwaway
+# branch. Discard the result with
+#   git switch release-X.Y && git branch -D release/vX.Y.Z
+#
+# Merging the PR publishes nothing. The tag does, after the owner's approval:
+#   git switch release-X.Y && git pull --ff-only
+#   git tag -a vX.Y.Z -m "psanim X.Y.Z" && git push origin vX.Y.Z
+# starts .github/workflows/release.yml (docs/RELEASING.md).
+#
+# Written for the bash 3.2 that macOS ships: no mapfile, no heredoc inside $(...).
+set -euo pipefail
+
+die() { echo "release.sh: $*" >&2; exit 1; }
+usage="usage: scripts/release.sh X.Y.Z|X.Y.Z-rc.N [--dry-run]"
+
+VERSION="${1:-}"
+[[ -n "$VERSION" && "$VERSION" != -* ]] || die "$usage"
+shift
+DRY=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY=1 ;;
+    *) die "unknown option $arg ($usage)" ;;
+  esac
+done
+
+semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.([1-9][0-9]*))?$'
+[[ "$VERSION" =~ $semver_re ]] || die "$VERSION is not X.Y.Z or X.Y.Z-rc.N"
+MAJOR=${BASH_REMATCH[1]} MINOR=${BASH_REMATCH[2]} PATCH=${BASH_REMATCH[3]}
+PRERELEASE=0
+[[ -n "${BASH_REMATCH[4]}" ]] && PRERELEASE=1
+SERIES="$MAJOR.$MINOR"
+TAG="v$VERSION"
+BRANCH="release/$TAG"
+BASE="release-$SERIES"
+
+# key VERSION: a sortable key, so that 0.2.0-rc.1 < 0.2.0-rc.2 < 0.2.0 < 0.2.1.
+key() {
+  [[ "$1" =~ $semver_re ]] || return 1
+  printf '%06d.%06d.%06d.%06d\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" \
+    "${BASH_REMATCH[5]:-999999}"
+}
+# newer A B: A sorts after B.
+newer() { [[ "$(key "$1")" > "$(key "$2")" ]]; }
+
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+
+cargo_version() {
+  awk '/^\[workspace\.package\]/{p=1; next} /^\[/{p=0} p && /^version *=/{gsub(/.*= *"|".*/, ""); print; exit}' Cargo.toml
+}
+CURRENT=$(cargo_version)
+[[ -n "$CURRENT" ]] || die "no version under [workspace.package] in Cargo.toml"
+
+[[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "the working tree has uncommitted changes"
+[[ "$(git branch --show-current)" == "$BASE" ]] ||
+  die "run this from $BASE (on $(git branch --show-current)); docs/RELEASING.md says how to cut it"
+
+if [[ -z "${RELEASE_SKIP_FETCH:-}" ]]; then
+  git fetch --quiet --tags origin
+  if git rev-parse -q --verify "refs/remotes/origin/$BASE" >/dev/null; then
+    git fetch --quiet origin "$BASE"
+    [[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$BASE")" ]] || die "$BASE is not up to date with origin/$BASE"
+  elif [[ "$DRY" == 1 ]]; then
+    echo "release.sh: origin has no $BASE; going on because this is a dry run" >&2
+  else
+    die "origin has no $BASE; push the release branch first (docs/RELEASING.md)"
+  fi
+  [[ -z "$(git ls-remote --tags origin "refs/tags/$TAG")" ]] || die "the tag $TAG already exists on origin"
+fi
+! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "the tag $TAG already exists"
+! git rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null || die "the branch $BRANCH already exists"
+
+# Newer than everything already released in this series, and than the
+# branch's version if that was released. (An untagged version, such as the
+# 0.1.0 psanim started with, was never released, so it does not count.)
+for t in $(git tag -l "v$SERIES.*"); do
+  v=${t#v}
+  key "$v" >/dev/null || continue
+  newer "$VERSION" "$v" || die "$VERSION is not newer than the existing release $t"
+done
+if git rev-parse -q --verify "refs/tags/v$CURRENT" >/dev/null; then
+  newer "$VERSION" "$CURRENT" || die "$VERSION is not newer than the current version $CURRENT"
+fi
+if [[ "$PRERELEASE" == 0 && "$PATCH" == 0 && -z "$(git tag -l "v$SERIES.0-rc.*")" ]]; then
+  die "$VERSION needs a release candidate first: scripts/release.sh $SERIES.0-rc.1 (SDLC.md, \"Releases\")"
+fi
+
+HAVE_CLIFF=1
+command -v git-cliff >/dev/null || HAVE_CLIFF=0
+if [[ "$PRERELEASE" == 0 && "$HAVE_CLIFF" == 0 && "$DRY" == 0 ]]; then
+  die "git-cliff is not installed, and a release needs it for CHANGELOG.md (brew install git-cliff, or cargo install git-cliff)"
+fi
+
+git switch --quiet -c "$BRANCH"
+CHANGED="Cargo.toml Cargo.lock"
+
+echo "==> Setting the version to $VERSION (was $CURRENT)"
+if [[ "$VERSION" != "$CURRENT" ]]; then
+  awk -v v="$VERSION" '
+    /^\[workspace\.package\]/ {p=1; print; next}
+    /^\[/ {p=0}
+    p && !done && /^version *=/ {print "version = \"" v "\""; done=1; next}
+    {print}' Cargo.toml >Cargo.toml.new && mv Cargo.toml.new Cargo.toml
+  awk -v v="$VERSION" '
+    /^name = "(psanim|psanim-cli|psanim-wasm)"$/ {print; want=1; next}
+    want && /^version = / {print "version = \"" v "\""; want=0; next}
+    {want=0; print}' Cargo.lock >Cargo.lock.new && mv Cargo.lock.new Cargo.lock
+  [[ "$(cargo_version)" == "$VERSION" ]] || die "Cargo.toml did not take the new version"
+  # Exactly the workspace version line in Cargo.toml and the three workspace
+  # entries in Cargo.lock: nothing else (the pscat revision above all) moves.
+  [[ "$(git diff --numstat -- Cargo.toml)" == $'1\t1\tCargo.toml' ]] || die "Cargo.toml changed in more than its version line"
+  [[ "$(git diff --numstat -- Cargo.lock)" == $'3\t3\tCargo.lock' ]] || die "Cargo.lock changed in more than the three workspace entries"
+  cargo metadata --format-version 1 --locked --no-deps >/dev/null || die "Cargo.lock does not match Cargo.toml"
+fi
+
+if [[ "$PRERELEASE" == 1 ]]; then
+  echo "==> CHANGELOG.md: unchanged for a release candidate"
+elif [[ "$HAVE_CLIFF" == 0 ]]; then
+  echo "==> CHANGELOG.md: NOT WRITTEN, git-cliff is not installed (brew install git-cliff); a real run refuses" >&2
+else
+  # The previous final release: the newest final vA.B.C below this one. Its
+  # tag is on a release branch, so the range starts where that branch left
+  # this history (for a patch, the tag itself).
+  PREV=""
+  for t in $(git tag -l 'v*'); do
+    v=${t#v}
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    newer "$VERSION" "$v" || continue
+    [[ -z "$PREV" ]] || newer "$v" "${PREV#v}" || continue
+    PREV=$t
+  done
+  if [[ -n "$PREV" ]]; then
+    RANGE="$(git merge-base HEAD "$PREV")..HEAD"
+    echo "==> CHANGELOG.md: the commits since $PREV ($RANGE)"
+  else
+    RANGE=""
+    echo "==> CHANGELOG.md: the first release, every commit"
+  fi
+  CLIFF_OUT=(--output CHANGELOG.md)
+  [[ -f CHANGELOG.md ]] && CLIFF_OUT=(--prepend CHANGELOG.md)
+  if [[ -n "$RANGE" ]]; then
+    git cliff --tag "$TAG" "${CLIFF_OUT[@]}" "$RANGE"
+  else
+    git cliff --tag "$TAG" "${CLIFF_OUT[@]}"
+  fi
+  grep -q "^## \[$VERSION\]" CHANGELOG.md || die "git-cliff wrote no section for $VERSION"
+  CHANGED="$CHANGED CHANGELOG.md"
+fi
+
+# shellcheck disable=SC2086 # CHANGED is a list of plain file names
+git add -- $CHANGED
+git diff --cached --quiet && die "nothing changed: $VERSION is already the version and no changelog was written"
+git commit --quiet -m "release: $VERSION"
+echo "==> Committed \"release: $VERSION\" on $BRANCH"
+
+if [[ "$DRY" == 1 ]]; then
+  echo "Dry run: nothing pushed, no PR, no tag. Review with: git show --stat HEAD"
+  echo "Discard with: git switch $BASE && git branch -D $BRANCH"
+  exit 0
+fi
+
+git push -u origin "$BRANCH"
+if [[ "$PRERELEASE" == 1 ]]; then
+  TITLE="release: $VERSION (release candidate)"
+  WHAT="This PR sets the version (Cargo.toml, Cargo.lock) only; a release candidate adds no CHANGELOG.md section."
+  AFTER="a GitHub **pre-release** with the CLI archives and the browser player, for testing. It never becomes the latest release."
+else
+  TITLE="release: $VERSION"
+  WHAT="This PR sets the version (Cargo.toml, Cargo.lock) and adds the CHANGELOG.md section; polish the wording here."
+  AFTER="the GitHub Release with the CLI archives and the browser player, and the site deploys from the tag."
+fi
+# read, not $(cat <<EOF): macOS /bin/bash 3.2 misparses an apostrophe in a
+# heredoc inside $(...).
+read -r -d '' BODY <<EOF || true
+Release psanim $VERSION, opened by \`scripts/release.sh $VERSION\` on \`$BASE\`.
+The procedure is [docs/RELEASING.md](docs/RELEASING.md).
+
+$WHAT
+**Merging publishes nothing.** After the merge, push the tag \`$TAG\` on
+\`$BASE\`. That builds and drafts; when the owner approves the \`release\`
+environment, it publishes $AFTER
+
+## Checklist
+
+- [ ] CI is green
+- [ ] For an X.Y.0 candidate: the full Codex pass over the release branch is done and its blocking findings fixed (SDLC.md, "Releases")
+- [ ] After merging: tag on \`$BASE\`, watch \`release.yml\`, review the draft release
+- [ ] The owner approves the \`release\` environment (only the owner; a relayed approval does not count)
+- [ ] After a final release: bring CHANGELOG.md (and the version, for X.Y.0) forward to main (docs/RELEASING.md)
+EOF
+gh pr create --base "$BASE" --head "$BRANCH" --title "$TITLE" --body "$BODY"

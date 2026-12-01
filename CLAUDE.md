@@ -11,9 +11,15 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   not push to PSCat, merge there, or touch a PSCat checkout without
   being asked.
 - **SDLC: issue → branch → PR → gate → Codex review → merge → cleanup**,
-  never straight onto `main`. `SDLC.md` is the policy, including who
-  may merge: agent sessions may merge psanim PRs after the gate and a
-  Codex review, without asking (owner, 2026-11-30). Never PSCat.
+  never straight onto `main`. `main` is the development branch; every
+  PR targets it. `SDLC.md` is the policy, including who may merge:
+  agent sessions may merge psanim PRs after the gate and a Codex review,
+  without asking (owner, 2026-11-30). Never PSCat.
+- **Releases** are cut on `release-X.Y` branches (`docs/RELEASING.md`).
+  Agents may run `scripts/release.sh`, merge the release PR and push the
+  tag; only the owner approves the `release` environment (which
+  publishes) and sends any announcement. The site deploys from release
+  tags, not from every merge.
 - **Build and test**: `cargo build --release`, `cargo test --release`,
   `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`. CI
   (`.github/workflows/ci.yml`, job `test`) runs the same, with

@@ -1,0 +1,55 @@
+# git-cliff configuration for CHANGELOG.md, modelled on PSCat's. The release
+# PR for a final version writes its section (scripts/release.sh):
+#   git cliff --tag vX.Y.Z --prepend CHANGELOG.md <previous release's fork point>..HEAD
+# The commits are squash-merged pull request titles ("area: what changed
+# (#123)"), not Conventional Commits, so they are grouped by their leading
+# area word. Polish the wording in the release PR; the file is meant to be
+# read.
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to psanim, newest first. Each entry is a merged pull
+request. Versions follow semantic versioning; before 1.0 a minor release may
+change the language, the CLI or the library API, and a patch release does
+not. Release candidates (`-rc.N`) have no section of their own: a release's
+section covers its candidates.
+
+"""
+body = """
+{% if version -%}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## [Unreleased]
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {{ commit.message | split(pat="\n") | first | trim }}\
+{% endfor %}
+{% endfor %}\n
+"""
+trim = true
+footer = ""
+
+[git]
+conventional_commits = false
+filter_unconventional = false
+split_commits = false
+protect_breaking_commits = false
+# Final releases only: a candidate's changes belong to its release's section.
+tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+topo_order = false
+sort_commits = "newest"
+commit_parsers = [
+    { message = "^release: [0-9]+\\.[0-9]+\\.[0-9]+", skip = true },
+    # Merge commits (psanim merged that way before 2026-11-30, and a release
+    # branch may carry one): the commits they bring in are listed instead.
+    { message = "^Merge ", skip = true },
+    { message = "(?i)^(fix|[a-z0-9_./ -]+: fix)", group = "<!-- 1 -->Fixes" },
+    { message = "(?i)^(gallery|site|pages|films?)[:( ]", group = "<!-- 3 -->Gallery and site" },
+    { message = "(?i)^(docs?|readme|handoff|roadmap|evaluation|skills?)[:( ]", group = "<!-- 4 -->Documentation" },
+    { message = "(?i)^(ci|release|build|deps|sdlc|chore|tests?|pin pscat)[:( ]", group = "<!-- 5 -->Build, CI and release" },
+    { message = ".*", group = "<!-- 2 -->Features and changes" },
+]

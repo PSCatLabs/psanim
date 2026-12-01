@@ -1,0 +1,270 @@
+# Releasing psanim
+
+The policy is `SDLC.md` ("Branches", "Releases", "Who merges"); this is the
+procedure. A release is a GitHub Release with:
+
+| Asset | What it is |
+|---|---|
+| `psanim-X.Y.Z-aarch64-apple-darwin.tar.gz` | the CLI for macOS on Apple silicon, built on `macos-latest` |
+| `psanim-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | the CLI for Linux on x86_64, built on `ubuntu-latest` against its glibc |
+| `psanim-web-X.Y.Z.zip` | the browser engine `psanim.wasm` and the player (`player.js`, `psanim.js`, the widget files), with `docs/wasm.md` and `docs/widgets.md` |
+| `SHA256SUMS` | the SHA-256 of each of the above |
+
+Each archive also carries `README.md`, psanim's two licences, and under
+`third-party/pscat/` PSCat's licences and notices: the engine compiles in
+PSCat's fonts (Liberation, TeX Gyre and others), which have their own
+licences.
+
+psanim is not published to crates.io: it depends on PSCat through git,
+which crates.io refuses. Nothing else is published: no package registry, no
+announcement unless the owner sends one.
+
+After the one-time setup below, a release is: cut or update `release-X.Y`,
+run `scripts/release.sh`, merge the pull request it opens, push the tag,
+and the owner approves the `release` environment. Agents may do every step
+except the approval (and any announcement). Agents act under the owner's
+GitHub account, so GitHub would let one approve the environment through
+the API: it never does, whatever another session relays.
+
+## The pipeline
+
+`scripts/release.sh X.Y.Z[-rc.N]` opens the release pull request. Run it
+on a clean `release-X.Y` that is up to date with `origin`. It refuses:
+
+- on any branch but `release-X.Y` for that version;
+- a version that is not newer than every `vX.Y.*` tag, or than the
+  branch's own version once that is tagged. In semver order,
+  `0.2.0-rc.1` < `0.2.0-rc.2` < `0.2.0` < `0.2.1`;
+- a tag that already exists, locally or on `origin`;
+- a final `X.Y.0` when no `vX.Y.0-rc.N` tag exists (every `X.Y.0` has a
+  candidate);
+- a final release when `git-cliff` is not installed (`brew install
+  git-cliff` or `cargo install git-cliff`).
+
+It creates `release/vX.Y.Z`, sets the workspace version in `Cargo.toml`
+and the three workspace entries in `Cargo.lock` (and checks that nothing
+else in the lock moved), and for a final version prepends the release's
+section to `CHANGELOG.md` with git-cliff (`cliff.toml`). The section covers
+the commits since the previous final release left this history: for a
+patch, since the last tag on this branch; for `X.Y.0`, since the previous
+release branch was cut. A fix that was cherry-picked into that previous
+release is listed again; strike it in the pull request. A candidate leaves
+`CHANGELOG.md` alone. It commits `release: X.Y.Z`, pushes, and opens the
+pull request against `release-X.Y`. Merging it publishes nothing.
+
+`scripts/release.sh X.Y.Z --dry-run` does everything up to the local
+commit and stops: no push, no pull request, no tag. It accepts a
+`release-X.Y` that is only local, so it can be tried on a throwaway
+branch. It prints how to discard what it made.
+
+Pushing the tag starts `.github/workflows/release.yml`:
+
+| Job | What it does | Permissions |
+|---|---|---|
+| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The quality gate with the pinned toolchain (1.96.1). | read |
+| `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. | read |
+| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. | read |
+| `assemble` | `SHA256SUMS` over the assets. | read |
+| `draft` | A **draft** GitHub Release with the assets; a pre-release for `-rc.N`. The notes are the version's `CHANGELOG.md` section (a short testing note for a candidate). | `contents: write` |
+| `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, then makes the release public (a candidate stays a pre-release and never becomes "latest"). | `contents: write` |
+
+`draft` and `publish` run only for a pushed tag, and only while the
+repository variable `RELEASE_ENABLED` is `true`. Anything else is a **dry
+run** that stops after `assemble`: a manual "Run workflow" on a branch, or
+a pull request that changes the pipeline (`release.yml`,
+`scripts/release.sh`, `scripts/build_wasm.sh`, `cliff.toml`). A dry run
+reports the tag checks without enforcing them.
+
+The draft exists before the approval prompt, so review it (assets, notes,
+checksums) before approving.
+
+The final tag also deploys the site (`.github/workflows/pages.yml`): it
+renders the gallery from the tag (the version is part of the film cache's
+key, so every film renders again, about an hour) and deploys it. That
+deploy does not wait for the `release` approval. A candidate's tag builds
+the site as a check and deploys nothing.
+
+## Cutting a release
+
+### 1. The release branch
+
+When `main` holds what the release should, cut the branch from it and push
+it (the owner protects `release-*` once, below):
+
+```sh
+git switch main && git pull --ff-only
+git switch -c release-X.Y && git push -u origin release-X.Y
+```
+
+The first release is `0.2.0`: `Cargo.toml` has said 0.1.0 since the
+start, which was never released, and the 0.2 milestone is the work it
+ships. Its candidate is `0.2.0-rc.1`.
+
+### 2. The review before a candidate
+
+Before each `-rc.N` of an `X.Y.0`, Codex reviews the release branch's diff
+against the previous release (the previous final tag, or the whole tree
+for the first release), grouped by area (`SDLC.md`, "Codex review").
+Blocking findings are fixed on `main` and cherry-picked.
+
+### 3. A candidate
+
+```sh
+git switch release-X.Y && git pull --ff-only
+scripts/release.sh X.Y.0-rc.1
+```
+
+When CI is green on the pull request, merge it (squash), then tag the
+merge commit on the release branch:
+
+```sh
+git switch release-X.Y && git pull --ff-only
+git tag -a vX.Y.0-rc.1 -m "psanim X.Y.0-rc.1" && git push origin vX.Y.0-rc.1
+```
+
+Watch the `release` run (Actions). When `draft` is done, the Releases page
+has a draft marked **Pre-release**; the owner reviews it and approves the
+`release` environment. Testers download from
+`https://github.com/PSCatLabs/psanim/releases/download/vX.Y.0-rc.1/`.
+
+A problem found in the candidate: fix on `main`, cherry-pick (below), and
+cut `-rc.2`.
+
+### 4. The final release
+
+The same, without the suffix: `scripts/release.sh X.Y.0` writes the
+`CHANGELOG.md` section (edit its wording in the pull request), the merge
+is tagged `vX.Y.0`, the owner approves. The release becomes "latest" and
+the site deploys from the tag.
+
+### 5. Bring the release forward to main
+
+Tags and release commits live on `release-X.Y`, so `main` does not see
+them. After a final release, open a pull request against `main` that
+brings the release commit across, so that `main`'s `CHANGELOG.md` has the
+section and the next release's starts after it:
+
+```sh
+git switch -c changelog-vX.Y.Z origin/main
+git cherry-pick -x <the "release: X.Y.Z" commit>
+```
+
+For `X.Y.0` keep both the version and the changelog. For a patch on an
+older branch, keep only `CHANGELOG.md` when `main` is already on a newer
+version (`git checkout origin/main -- Cargo.toml Cargo.lock` before
+committing).
+
+## Fixes and patches
+
+A fix lands on `main` first, through the usual pull request. Then copy it
+to the release branch through a pull request against it:
+
+```sh
+git switch -c pick-123 origin/release-X.Y
+git cherry-pick -x <the fix's commit on main>
+git push -u origin pick-123
+gh pr create --base release-X.Y --title "<the fix's title> (from #123)" --body "Cherry-picked from main (#123)."
+```
+
+If it does not apply, make the fix on the release branch and bring it
+forward to `main` in a pull request of its own.
+
+A patch (`X.Y.Z`, Z > 0) is `scripts/release.sh X.Y.Z` on the branch, with
+no candidate unless the patch is risky; then step 5.
+
+## Yanking and deprecating
+
+Nothing published is deleted or replaced. Tags are never moved or deleted.
+
+- **A bad release**: edit its notes to start with "**Deprecated:** use
+  X.Y.Z+1 (reason)", and ship the fix as the next version. Do not delete
+  the release or its assets: `SHA256SUMS` and anyone's pinned download
+  refer to them.
+- **A release published by mistake** is deprecated the same way.
+- **A failed run**: use "Re-run failed jobs" on the same run. `draft`
+  refreshes a draft it made before; it never touches a published
+  release, and fails if one exists for the tag. A tag that points at the
+  wrong commit is not moved: release the next version.
+- **The site** after a bad release: run Pages by hand from the last good
+  release tag ("Use workflow from" → the tag).
+
+## One-time setup (owner)
+
+These change repository settings, so an agent does not run them. Each is
+a command for the owner (1081450 is `gh api users/jeromebanks --jq .id`).
+
+1. **The `release` environment**, with the owner as its required
+   reviewer. Self-review is allowed (the owner may push the tag and
+   approve it; this is a single-maintainer repository); admins cannot
+   bypass it; only `v*` tags may deploy to it.
+
+   ```sh
+   gh api -X PUT repos/PSCatLabs/psanim/environments/release --input - <<'EOF'
+   {
+     "reviewers": [{"type": "User", "id": 1081450}],
+     "prevent_self_review": false,
+     "can_admins_bypass": false,
+     "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}
+   }
+   EOF
+   gh api -X POST repos/PSCatLabs/psanim/environments/release/deployment-branch-policies -f name='v*' -f type=tag
+   ```
+
+2. **Let the site deploy from release tags.** The `github-pages`
+   environment admits only `main` today, so a tag's deploy would be
+   refused. Add the tag rule (keep `main`, for a manual deploy from it):
+
+   ```sh
+   gh api -X POST repos/PSCatLabs/psanim/environments/github-pages/deployment-branch-policies -f name='v*' -f type=tag
+   ```
+
+3. **Turn the pipeline on.** Until this variable is `true`, a tag runs a
+   dry run only:
+
+   ```sh
+   gh variable set RELEASE_ENABLED --body true -R PSCatLabs/psanim
+   ```
+
+4. **Protect the release branches** like `main`, when the first one is
+   cut: a pull request and the `test` check, no approvals, no
+   force-pushes, no deletions, admins may bypass.
+
+   ```sh
+   gh api -X POST repos/PSCatLabs/psanim/rulesets --input - <<'EOF'
+   {
+     "name": "release branches",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/heads/release-*"], "exclude": []}},
+     "rules": [
+       {"type": "deletion"},
+       {"type": "non_fast_forward"},
+       {"type": "pull_request", "parameters": {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": false, "require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false}},
+       {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false, "required_status_checks": [{"context": "test"}]}}
+     ],
+     "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
+   }
+   EOF
+   ```
+
+   Admins bypass it, as they do `main`'s protection. Agents act under the
+   owner's account, so the rule that keeps their changes to a release
+   branch in pull requests is `SDLC.md`, not this ruleset.
+
+5. **Release tags cannot be moved or deleted** (optional, recommended):
+
+   ```sh
+   gh api -X POST repos/PSCatLabs/psanim/rulesets --input - <<'EOF'
+   {
+     "name": "release tags",
+     "target": "tag",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+     "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"}],
+     "bypass_actors": []
+   }
+   EOF
+   ```
+
+Read each back (`gh api repos/PSCatLabs/psanim/environments/release`,
+`gh api repos/PSCatLabs/psanim/rulesets`) after applying it.
