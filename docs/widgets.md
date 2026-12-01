@@ -307,7 +307,7 @@ cited here except `font.rs`:
 | Inputs: named values the program reads | psanim today. PSCat only to standardise | Any host can provide them now with `register_operator`/`define_value`. `sinceevent` and `eventcount` read time, so they stay in psanim. |
 | Hit regions: which named path holds a point | PSCat (the query), psanim (`hitregion` as an event) | It is geometry of one paint, as useful to a static form as to a movie. A host could build it today from `current_path` plus the CTM. Not built. |
 | Host ABI: open, set input, render into RGBA, by handle | psanim (#160, planned) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
-| Panic containment | psanim (#159, planned). Better in PSCat too | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
+| Panic containment | psanim (#159). Better in PSCat too (PSCatLabs/pscat#1560) | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
 | Sleep and wake | psanim (which time words and signals a frame read, `/Wake`). Host (visibility, display link) | psanim owns the time words and `signal`, so it can record their reads itself. PSCat needs nothing here. |
 | Sandbox and budgets | PSCat (roots, limits, interrupt). Host (Worker or process boundary, wall-clock timeout in wasm) | Already general. Gaps: a per-interpreter memory count, and the wall clock being readable by default. |
 | Text and accessibility | PSCat (text out of a render). psanim (a declared `/Label`). Host (ARIA, live region) | What a paint drew as text is a fact of the paint. What to announce is the author's choice. |
@@ -359,8 +359,9 @@ psanim depends on PSCat.
   dependency's lockfile, so pswidget's own lock would pick a PSCat commit
   psanim may never have tested, unless pswidget pins PSCat too. Each
   change that crosses the boundary means moving pins, and pswidget's CI
-  would build psanim's wasm (today only the Pages workflow does; the
-  `test` job does not run the widget page). `README.md`, `docs/wasm.md`,
+  would build psanim's wasm (today the Pages and release workflows do,
+  the release one with the Node smoke test; the `test` job does not run
+  the widget page). `README.md`, `docs/wasm.md`,
   `docs/HANDOFF.md`, `skills/psanim/references/modes.md` and
   `scripts/build_site.py` refer to the widget files and would need links.
 - **Cost**: another pin to move, cross-repo changes for most features,
