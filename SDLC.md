@@ -1,6 +1,6 @@
 ---
 repo: PSCatLabs/psanim
-default_branch: main          # the development branch; every pull request targets it
+default_branch: main          # the development branch; every pull request targets it, except cherry-pick and release PRs into release-X.Y
 adopted: 2026-11-30
 modelled_on: PSCatLabs/pscat SDLC.md (sdlcify_version 1), and its policy of 2026-11-30 (PSCatLabs/pscat#1547)
 quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --release"
@@ -56,7 +56,10 @@ of films. `docs/RELEASING.md` has the release procedure.
 ## Branches
 
 - **`main` is the development branch.** Every pull request targets it:
-  ours, outside contributors' and any bot's.
+  ours, outside contributors' and any bot's. The one exception is a
+  release branch's own pull requests: cherry-picks of fixes already on
+  `main`, and the release pull requests `scripts/release.sh` opens, go
+  against `release-X.Y`.
 - **No long-lived feature branches.** A large piece of work may use a
   short-lived branch. Bring `main` into it with a plain `git merge`
   pushed directly, never through a squash pull request, and land it on

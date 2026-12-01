@@ -151,5 +151,26 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Checked again here, just before deploying: the build's answer can be
+      # stale. Push v0.2.0 then v0.3.0, and if v0.3.0's build finishes first
+      # and deploys, v0.2.0's would otherwise deploy after it and roll the
+      # site back. Any tag that is not the newest final release now stops.
+      - name: Still the newest final release?
+        id: recheck
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" != push ]; then echo "deploy=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          newest=$(git ls-remote --tags --refs "https://github.com/$GITHUB_REPOSITORY" 'v*' | sed 's|.*refs/tags/||' |
+                   { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
+          echo "newest final release: $newest; this tag: $TAG"
+          if [ "$newest" = "$TAG" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TAG is no longer the newest final release ($newest); not deploying"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
       - id: deployment
+        if: steps.recheck.outputs.deploy == 'true'
         uses: actions/deploy-pages@v4

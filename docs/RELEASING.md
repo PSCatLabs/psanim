@@ -147,26 +147,49 @@ the site deploys from the tag.
 
 Tags and release commits live on `release-X.Y`, so `main` does not see
 them. After a final release, open a pull request against `main` that
-takes the release branch's `CHANGELOG.md`, so that `main` has the
-section and the next release's starts after it. A cherry-pick of the
-release commit does not apply: its version hunks start from the
-candidate's version, which `main` never had. After an `X.Y.0`, also set
-`main`'s version to `X.Y.0`, so a binary built from `main` does not call
-itself an older version:
+adds the release's own `CHANGELOG.md` section to `main`'s, so the next
+release's section starts after it. Bring that one section, never the
+release branch's whole file: after a patch to an older series, the
+branch's file lacks the newer releases' sections that `main` has, and
+taking it would delete them. The section goes above the first older one,
+so the file stays newest first. A cherry-pick of the release commit does
+not apply either: its version hunks start from the candidate's version,
+which `main` never had. After an `X.Y.0`, also set `main`'s version to
+`X.Y.0`, so a binary built from `main` does not call itself an older
+version.
 
 ```sh
+V=X.Y.Z
 git fetch origin
-git switch -c forward-vX.Y.Z origin/main
-git checkout origin/release-X.Y -- CHANGELOG.md
-# after X.Y.0 only: the version line under [workspace.package], then
+git switch -c "forward-v$V" origin/main
+# The release's section, from its heading to the next one.
+git show "origin/release-${V%.*}:CHANGELOG.md" | awk -v v="$V" '
+  index($0, "## [" v "]") == 1 {on=1; print; next}
+  on && /^## \[/ {exit}
+  on {print}' > section.md
+# Into main's CHANGELOG.md above the first older section (the first
+# release: the release branch's file is the whole of it).
+if [ -f CHANGELOG.md ]; then
+  awk -v v="$V" '
+    function key(s,  a) { split(s, a, "."); return sprintf("%06d%06d%06d", a[1], a[2], a[3]) }
+    FNR == NR {sec = sec $0 "\n"; next}
+    !done && /^## \[/ { w = $0; sub(/^## \[/, "", w); sub(/\].*/, "", w); if (key(w) < key(v)) {printf "%s", sec; done = 1} }
+    {print}
+    END {if (!done) printf "%s", sec}' section.md CHANGELOG.md > CHANGELOG.new && mv CHANGELOG.new CHANGELOG.md
+else
+  git show "origin/release-${V%.*}:CHANGELOG.md" > CHANGELOG.md
+fi
+rm section.md
+# After X.Y.0 only: the version line under [workspace.package], then the lock.
 sed -i.bak '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' Cargo.toml && rm Cargo.toml.bak
 cargo update --workspace     # rewrites only the three workspace entries in Cargo.lock
-git commit -am "release: X.Y.Z, brought forward to main"
+git add CHANGELOG.md Cargo.toml Cargo.lock
+git commit -m "release: $V, brought forward to main"
 ```
 
-Keep that title: `cliff.toml` skips `release: X.Y.Z` commits, so the
-next changelog does not list it. After a patch on an older series, when
-`main` is already on a newer version, take only `CHANGELOG.md`.
+Read the diff before opening the pull request: `CHANGELOG.md` gains one
+section and loses nothing. Keep the title: `cliff.toml` skips `release:
+X.Y.Z` commits, so the next changelog does not list it.
 
 ## Fixes and patches
 

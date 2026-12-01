@@ -52,6 +52,9 @@ env:
   CARGO_TERM_COLOR: always
   # The same toolchain as ci.yml and SDLC.md's rust_toolchain; move them together.
   RELEASE_TOOLCHAIN: "1.96.1"
+  # The one required reviewer of the `release` environment: the owner
+  # (`gh api users/jeromebanks --jq .id`; docs/RELEASING.md, one-time setup).
+  RELEASE_APPROVER_ID: "1081450"
 
 jobs:
   verify:
@@ -125,25 +128,27 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       # A job naming an environment that does not exist creates it, with no
       # protection: `publish` would then run without the owner's approval.
-      # Fail closed on a real release; report on a dry run.
-      - name: The release environment needs the owner's approval
+      # The environment's required reviewers must be exactly the owner: no
+      # other user or team (SDLC.md, "Who merges"). Fail closed on a real
+      # release; report on a dry run.
+      - name: The release environment needs the owner's approval, and only the owner's
         env:
           GH_TOKEN: ${{ github.token }}
           REAL: ${{ steps.what.outputs.real }}
         run: |
           if reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
-                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length'); then
-            echo "release environment: $reviewers required reviewer(s)"
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | "\(.type):\(.reviewer.id)"] | sort | join(",")'); then
+            echo "release environment: required reviewers [$reviewers]"
           else
-            reviewers=0
-            echo "release environment: not found or not readable"
+            reviewers="(not found or not readable)"
+            echo "release environment: $reviewers"
           fi
-          if [ "$reviewers" -lt 1 ]; then
+          if [ "$reviewers" != "User:$RELEASE_APPROVER_ID" ]; then
             if [ "$REAL" = true ]; then
-              echo "::error::the release environment has no required reviewer; do the one-time setup in docs/RELEASING.md first"
+              echo "::error::the release environment's required reviewers must be exactly the owner (User:$RELEASE_APPROVER_ID), found $reviewers; see the one-time setup in docs/RELEASING.md"
               exit 1
             fi
-            echo "::notice::Dry run: the release environment has no required reviewer yet (docs/RELEASING.md, one-time setup)"
+            echo "::warning::Dry run: the release environment's required reviewers are not exactly the owner yet ($reviewers); docs/RELEASING.md, one-time setup"
           fi
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
@@ -363,14 +368,28 @@ jobs:
       TAG: ${{ needs.verify.outputs.tag }}
       PRERELEASE: ${{ needs.verify.outputs.prerelease }}
     steps:
+      # The draft can be edited while the approval waits, SHA256SUMS
+      # included, so it is checked against this run's own artifact: the same
+      # files, byte for byte, nothing added or missing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: built
       - name: The draft holds exactly what this run built
         run: |
-          mkdir draft && cd draft
-          gh release download "$TAG" --pattern '*'
-          sha256sum --check --strict SHA256SUMS
-          listed=$(awk '{print $2}' SHA256SUMS | sort)
-          present=$(for f in *; do [ "$f" = SHA256SUMS ] || echo "$f"; done | sort)
-          [ "$listed" = "$present" ] || { echo "::error::the draft's assets differ from SHA256SUMS"; exit 1; }
+          mkdir draft
+          gh release download "$TAG" --pattern '*' --dir draft
+          built=$(cd built && find . -type f | sort)
+          drafted=$(cd draft && find . -type f | sort)
+          if [ "$built" != "$drafted" ]; then
+            echo "::error::the draft's assets are not the ones this run built"
+            diff <(echo "$built") <(echo "$drafted") || true
+            exit 1
+          fi
+          while IFS= read -r f; do
+            cmp -s "built/$f" "draft/$f" || { echo "::error::$f on the draft differs from this run's build"; exit 1; }
+          done <<< "$built"
+          (cd built && sha256sum --check --strict SHA256SUMS)
       - name: Publish
         run: |
           if [ "$PRERELEASE" = true ]; then

@@ -12,7 +12,8 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   being asked.
 - **SDLC: issue → branch → PR → gate → Codex review → merge → cleanup**,
   never straight onto `main`. `main` is the development branch; every
-  PR targets it. `SDLC.md` is the policy, including who may merge:
+  PR targets it, except cherry-picks and release PRs, which go against
+  a `release-X.Y` branch. `SDLC.md` is the policy, including who may merge:
   agent sessions may merge psanim PRs after the gate and a Codex review,
   without asking (owner, 2026-11-30). Never PSCat.
 - **Releases** are cut on `release-X.Y` branches (`docs/RELEASING.md`).
