@@ -92,7 +92,9 @@ void psanim_close(psanim_movie *h);
 int32_t psanim_param(psanim_movie *h, const char *name, const char *value);
 
 /* Load a program, replacing the handle's movie. opts may be NULL. A load
- * that fails, including one refused with kind `busy`, leaves no movie. */
+ * the library runs and that fails, or is refused with kind `busy`, leaves
+ * no movie; a bad argument (a NULL or non-UTF-8 string) fails first and
+ * leaves the handle as it was. */
 int32_t psanim_load(psanim_movie *h, const char *source, const psanim_options *opts);
 
 /* Load the catalog entry `name` (e.g. "clock-digital"). */
