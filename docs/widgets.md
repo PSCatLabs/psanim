@@ -43,7 +43,9 @@ how far the idea could go.
   `limitexceeded`), or the library interrupts it a moment later (kind
   `interrupt`), and the movie goes on; if it is stuck in native work,
   0.5 s past the budget at most the call gives up on that thread (the
-  movie is dropped, kind `timeout`) and the next load starts another. No panic crosses the
+  movie is dropped, kind `timeout`) and the next load starts another.
+  Abandoned threads are counted (`psanim_stuck_threads`); while 8 are
+  still running, loads are refused (kind `stuck`). No panic crosses the
   boundary: an engine panic is kind `panic`, the movie is poisoned, and
   the next load runs on a fresh thread, so PSCat's per-thread name table
   (PSCatLabs/pscat#1560) is never reused after a panic. Programs read the
@@ -345,7 +347,7 @@ cited here except `font.rs`:
 | Program model: a program with inputs, redrawn on demand | PSCat (convention), psanim (movies) | Redrawing with inputs is general. Time, scenes, tweens and `step` checkpoints are animation. |
 | Inputs: named values the program reads | psanim today. PSCat only to standardise | Any host can provide them now with `register_operator`/`define_value`. `sinceevent` and `eventcount` read time, so they stay in psanim. |
 | Hit regions: which named path holds a point | PSCat (the query), psanim (`hitregion` as an event) | It is geometry of one paint, as useful to a static form as to a movie. A host could build it today from `current_path` plus the CTM. Not built. |
-| Host ABI: open, set input, render into RGBA, by handle | psanim (#160, planned) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
+| Host ABI: open, set input, render into RGBA, by handle | psanim (#160, `crates/psanim-ffi`) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
 | Panic containment | psanim (#159). Better in PSCat too (PSCatLabs/pscat#1560) | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
 | Sleep and wake | psanim (which time words and signals a frame read, `/Wake`). Host (visibility, display link) | psanim owns the time words and `signal`, so it can record their reads itself. PSCat needs nothing here. |
 | Sandbox and budgets | PSCat (roots, limits, interrupt). Host (Worker or process boundary, wall-clock timeout in wasm) | Already general. Gaps: a per-interpreter memory count, and the wall clock being readable by default. |
@@ -383,7 +385,8 @@ psanim depends on PSCat.
   `web/widget-worker.js`, `web/widgets.html`, most of this note (the host
   channels, time policies, sizing, sleep rules and the desktop sketch),
   and the planned `hosts/macos/` (#161) with its feeds config. Possibly
-  the native static library (#160), since only hosts use it.
+  the native static library (`crates/psanim-ffi`, #160), since only
+  hosts use it.
 - **Must stay in psanim**: `Movie::push_event` and `clear_events`,
   signals and parameters, the panic guard (#159), `crates/psanim-wasm`
   and `web/psanim.js` (the player uses them too), the catalog, and any

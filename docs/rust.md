@@ -159,7 +159,9 @@ psanim_close(h);
   neither can stop (native drawing between the engine's checks): at most
   0.5 s past the budget the call gives up on the thread, returns kind
   `timeout` and drops the movie, and the next load starts a new thread.
-  The abandoned thread finishes on its own.
+  The abandoned thread finishes on its own; while
+  `PSANIM_MAX_STUCK_THREADS` (8) of them are still running, every load
+  fails with kind `stuck` (`psanim_stuck_threads` counts them).
 - **Pointers** into the handle: the pixels and the meta stay valid until
   the next load, render, unload or close; the error strings until the
   next call that returns a status; the output until the next

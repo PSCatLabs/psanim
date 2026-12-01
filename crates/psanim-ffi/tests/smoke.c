@@ -28,6 +28,7 @@ static void *const exported[] = {
     (void *)psanim_copy_pixels,  (void *)psanim_meta,          (void *)psanim_error,
     (void *)psanim_error_text,   (void *)psanim_output,        (void *)psanim_last_steps,
     (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
+    (void *)psanim_stuck_threads,
 };
 
 #define CHECK(cond, ...)                                                   \
@@ -117,6 +118,7 @@ int main(int argc, char **argv) {
         CHECK(exported[i] != NULL, "export %zu", i);
     }
     CHECK(psanim_catalog_source("clock-digital") != NULL, "catalog source");
+    CHECK(psanim_stuck_threads() == 0, "stuck threads");
 
     const char *names = psanim_catalog_names();
     CHECK(strstr(names, "clock-digital") != NULL, "catalog names: %s", names);

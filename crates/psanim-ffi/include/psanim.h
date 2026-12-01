@@ -23,7 +23,10 @@
  * (raised by the library a moment later); the movie still works. If the
  * engine is stuck in native work and answers neither, the error is of
  * kind `timeout` and the movie is dropped (load it again). The longest a
- * call can block is about the budget plus 0.5 s.
+ * call can block is about the budget plus 0.5 s. An abandoned thread
+ * keeps running until its work ends; while PSANIM_MAX_STUCK_THREADS of
+ * them are still running, every load fails with kind `stuck`
+ * (psanim_stuck_threads counts them).
  *
  * Panics. None crosses this boundary. An engine panic is an error of kind
  * `panic`; the movie is poisoned (`psanim_poisoned`), every render returns
@@ -48,6 +51,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Abandoned worker threads still running at which a load is refused. */
+#define PSANIM_MAX_STUCK_THREADS 8
 
 /* A movie handle: opaque. */
 typedef struct psanim_movie psanim_movie;
@@ -120,6 +126,9 @@ double psanim_last_steps(psanim_movie *h);
 
 /* 1 if a panic in the engine stopped the movie, else 0. */
 int32_t psanim_poisoned(psanim_movie *h);
+
+/* Abandoned worker threads still running (see Budgets above). */
+size_t psanim_stuck_threads(void);
 
 /* The catalog: entry names one per line, and an entry's source, NULL if
  * there is none (static strings). */

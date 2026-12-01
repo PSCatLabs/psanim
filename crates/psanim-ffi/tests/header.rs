@@ -144,6 +144,16 @@ fn the_header_declares_exactly_the_exported_functions() {
 }
 
 #[test]
+fn the_header_names_the_stuck_thread_limit() {
+    let line = HEADER
+        .lines()
+        .find(|l| l.starts_with("#define PSANIM_MAX_STUCK_THREADS"))
+        .unwrap();
+    let n: usize = line.rsplit(' ').next().unwrap().parse().unwrap();
+    assert_eq!(n, psanim_ffi::MAX_STUCK_THREADS);
+}
+
+#[test]
 fn the_header_options_struct_matches() {
     let body = |src: &str, start: &str| -> Vec<(String, String)> {
         let s = &src[src.find(start).unwrap()..];

@@ -348,14 +348,30 @@ fn a_stuck_worker_is_abandoned_and_the_handle_goes_on() {
     let m = unsafe { handle(h.0) }.unwrap();
     let t0 = Instant::now();
     let r = m.lock().call(Some(Duration::from_millis(200)), |_, _| {
-        std::thread::sleep(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs(2));
     });
     assert!(matches!(r, Err(Fail::Timeout(_))));
     assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    // Counted while it runs (no other test abandons a thread), and not
+    // after it ends.
+    assert_eq!(psanim_stuck_threads(), 1);
     assert_eq!(h.render(0.5), 1);
     assert!(h.error().contains("nomovie"), "{}", h.error());
     assert_eq!(h.load(BAR, opts(1.0)), 0);
     assert_eq!(h.render(0.5), 0);
+    let t1 = Instant::now();
+    while psanim_stuck_threads() > 0 && t1.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(psanim_stuck_threads(), 0);
+}
+
+#[test]
+fn loads_are_refused_at_the_stuck_thread_limit() {
+    assert!(refuse_load(0).is_none());
+    assert!(refuse_load(MAX_STUCK_THREADS - 1).is_none());
+    let msg = refuse_load(MAX_STUCK_THREADS).unwrap();
+    assert!(msg.contains("limit is 8"), "{msg}");
 }
 
 #[test]

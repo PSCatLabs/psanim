@@ -35,7 +35,7 @@
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -58,6 +58,19 @@ const GRACE: Duration = Duration::from_millis(250);
 /// How long a call that runs no PostScript (a signal, an event, close)
 /// waits for a worker that should be idle.
 const QUICK: Duration = Duration::from_secs(2);
+
+/// How many abandoned worker threads (calls that ran past their budget in
+/// work nothing could stop) may still be running before a load is refused:
+/// each holds a thread and its movie until it ends on its own.
+pub const MAX_STUCK_THREADS: usize = 8;
+
+/// Abandoned worker threads still running.
+static STUCK: AtomicUsize = AtomicUsize::new(0);
+
+/// A worker's life, for the count of abandoned ones still running.
+const RUNNING: u8 = 0;
+const ABANDONED: u8 = 1;
+const ENDED: u8 = 2;
 
 /// How a movie is loaded: see `psanim_options` in `include/psanim.h`. All
 /// zeros is the default.
@@ -90,20 +103,43 @@ type Job = Box<dyn FnOnce(&mut Slot) + Send>;
 struct Worker {
     jobs: mpsc::Sender<Job>,
     interrupt: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
 }
 
 impl Worker {
     fn spawn() -> Option<Worker> {
         let (jobs, rx) = mpsc::channel::<Job>();
+        let state = Arc::new(AtomicU8::new(RUNNING));
+        let ends = state.clone();
         std::thread::Builder::new()
             .name("psanim-movie".into())
             .stack_size(WORKER_STACK)
-            .spawn(move || work(rx))
+            .spawn(move || {
+                work(rx);
+                if ends.swap(ENDED, Ordering::SeqCst) == ABANDONED {
+                    STUCK.fetch_sub(1, Ordering::SeqCst);
+                }
+            })
             .ok()?;
         Some(Worker {
             jobs,
             interrupt: Arc::new(AtomicBool::new(false)),
+            state,
         })
+    }
+
+    /// Give up on a worker that has not answered: it counts as stuck
+    /// until its thread ends.
+    fn abandon(self) {
+        STUCK.fetch_add(1, Ordering::SeqCst);
+        if self
+            .state
+            .compare_exchange(RUNNING, ABANDONED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            // It ended meanwhile.
+            STUCK.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -314,6 +350,9 @@ impl Inner {
                 Err(Fail::Panic)
             }
             Err(RecvTimeoutError::Timeout) => {
+                if let Some(w) = self.worker.take() {
+                    w.abandon();
+                }
                 self.retire();
                 Err(Fail::Timeout(deadline))
             }
@@ -341,6 +380,11 @@ impl Inner {
     }
 
     fn load(&mut self, source: String, opts: PsanimOptions) -> i32 {
+        if let Some(msg) = refuse_load(STUCK.load(Ordering::SeqCst)) {
+            self.params.clear();
+            self.set_error(&err_json("stuck", &msg), &msg);
+            return 1;
+        }
         let timeout = timeout_of(opts.timeout_ms);
         self.timeout = timeout;
         self.premultiplied = opts.premultiplied != 0;
@@ -479,6 +523,17 @@ impl Inner {
             }
         }
     }
+}
+
+/// Why a load is refused with `stuck` abandoned threads still running.
+fn refuse_load(stuck: usize) -> Option<String> {
+    (stuck >= MAX_STUCK_THREADS).then(|| {
+        format!(
+            "{stuck} abandoned worker threads are still running (the limit is \
+             {MAX_STUCK_THREADS}): a movie keeps running past its budget in work \
+             that cannot be stopped; no new load until some end"
+        )
+    })
 }
 
 /// The budget for `timeout_ms`: 0 (or not a number) for the default,
@@ -982,6 +1037,14 @@ pub unsafe extern "C" fn psanim_last_steps(h: *mut PsanimMovie) -> f64 {
 pub unsafe extern "C" fn psanim_poisoned(h: *mut PsanimMovie) -> i32 {
     // SAFETY: the caller's contract.
     unsafe { handle(h) }.map_or(0, |m| guard(0, || i32::from(m.lock().poisoned.is_some())))
+}
+
+/// Abandoned worker threads still running: calls that ran past their
+/// budget in work nothing could stop. At [`MAX_STUCK_THREADS`] a load is
+/// refused (kind `stuck`) until some end.
+#[unsafe(no_mangle)]
+pub extern "C" fn psanim_stuck_threads() -> usize {
+    STUCK.load(Ordering::SeqCst)
 }
 
 /// The catalog's entry names, one per line. A static string.
