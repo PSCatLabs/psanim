@@ -211,7 +211,7 @@ public struct HostConfig: Decodable, Equatable {
     public static let fallbackJSON = """
         {"widgets": [{"name": "clock", "entry": "clock-digital", "time": "run", "fps": 2,
           "params": {"Signal": "clock", "Seconds": 0},
-          "menubar": {"template": true, "params": {"Panel": 0}},
+          "menubar": {"template": true, "params": {"Panel": 0, "Slant": 0}},
           "panel": {"height": 80}}]}
         """
 

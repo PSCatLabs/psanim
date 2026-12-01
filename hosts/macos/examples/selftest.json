@@ -12,7 +12,7 @@
       "time": "run",
       "fps": 2,
       "params": { "Signal": "clock", "Seconds": 0 },
-      "menubar": { "template": true, "params": { "Panel": 0 } },
+      "menubar": { "template": true, "params": { "Panel": 0, "Slant": 0 } },
       "panel": { "height": 90, "params": { "Seconds": 1, "Theme": "amber" } },
       "signals": { "clock": { "feed": "clock" } }
     },

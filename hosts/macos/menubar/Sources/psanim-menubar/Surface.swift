@@ -85,6 +85,10 @@ final class Surface {
         let gen = generation
         loading = true
         retry = nil
+        // A frame in flight answers to the old generation and is dropped
+        // without clearing this, so clear it here (the serial queue runs
+        // that frame before the load anyway).
+        inflight = false
         let w = widget, h = host, px = heightPx, params = widget.params(for: surfaceConfig)
         queue.async { [weak self] in
             var result: Result<MovieMeta, MovieError>
@@ -199,6 +203,7 @@ final class Surface {
 
     func close() {
         generation += 1
+        inflight = false
         let m = movie
         movie = nil
         queue.async { m?.close() }

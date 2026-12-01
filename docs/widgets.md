@@ -518,7 +518,8 @@ renders every widget through the app's own path to PNG. It rendered a
 runaway widget (stopped at its 300 ms budget, error glyph drawn) and,
 after it, the clock and the build light in its three states. The app
 itself was launched in the background with the screen locked. It
-detected the lock and paused. With a diagnostic timer in place of the
+detected the lock and paused, so the display link was never seen to
+tick. With a diagnostic timer in place of the
 display link it ran for 15 s through the runaway widget's repeated
 failures, and the clock drew about two frames a second. No one has looked
 at it in a real menu bar yet: its legibility, flicker and the popover

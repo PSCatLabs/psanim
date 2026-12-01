@@ -6,9 +6,10 @@ import Foundation
 import PsanimHostCore
 
 enum RenderOnce {
-    /// Menu-bar height in points when the config gives none (the app
-    /// measures the real bar; here there is none).
-    static let barPoints = 18.0
+    /// Menu-bar height in points when the config gives none: what the app
+    /// uses on a 24-point bar (its thickness less 4). The app measures the
+    /// real bar; here there is none.
+    static let barPoints = 20.0
 
     static func run(_ config: HostConfig, out: URL, at elapsed: Double) -> Int32 {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)

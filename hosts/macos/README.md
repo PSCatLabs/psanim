@@ -66,7 +66,7 @@ holds the two first widgets:
       "time": "run",
       "fps": 2,
       "params": { "Signal": "clock", "Seconds": 0 },
-      "menubar": { "template": true, "params": { "Panel": 0 } },
+      "menubar": { "template": true, "params": { "Panel": 0, "Slant": 0 } },
       "panel": { "height": 90, "params": { "Seconds": 1, "Theme": "amber" } },
       "signals": { "clock": { "feed": "clock" } }
     },
@@ -183,9 +183,10 @@ beside the lamp.
 
 ## What was run
 
-On an Apple M4 laptop, macOS 27.2, Swift 6.4.2 command-line tools. The
-screen was locked during the app runs below. On CI, `hosts/macos/build.sh
-test` runs on macos-latest (`ffi-macos` job).
+On an Apple M4 Mac, macOS 27.2.1, Swift 6.4.2 command-line tools (no
+Xcode; Swift Testing ships with them), one external display at scale
+1.0. The screen was locked during every app run below. CI runs
+`hosts/macos/build.sh test` on macos-latest (the `ffi-macos` job).
 
 - `swift build -c release` and `swift test`: 20 tests of config parsing,
   feed values (numbers, maps, defaults, quotes, booleans), JSON key paths
@@ -197,13 +198,14 @@ test` runs on macos-latest (`ffi-macos` job).
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote
-  the error glyph. After it, the clock (108x36 at 2x, 54x18 at 1x, panel
+  the error glyph. After it, the clock (120x40 at 2x, 60x20 at 1x, panel
   540x180) and the build light as failed, passed and running (from
   `echo failure`, a quoted `"success"` and an unmapped `in_progress`, so
   100, 0 and 80) each rendered in 2 to 7 ms, load included. The template
   clock reads as dark digits on the light bar and light digits on the
-  dark one, with the unlit segments barely visible. At 1x it is soft but
-  readable.
+  dark one, with the unlit segments barely visible. At 1x, upright digits
+  (`Slant 0`, now in the examples) were visibly sharper than the
+  catalog's default slant, whose diagonal strokes blur; both read.
 - `--render-once` with `examples/widgets.json`: the `gh` command answered
   `queued`, mapped to 80 (amber).
 - An HTTP feed against a local `python3 -m http.server`: `runs.0.conclusion`
@@ -221,15 +223,19 @@ test` runs on macos-latest (`ffi-macos` job).
     and 80 MB resident. The build light at 15 fps rendered 285 frames,
     283 of them identical.
   - `--open-panel clock` drew the panel's first frame. Then its window
-    reported itself occluded (the screen was locked) and no more frames
-    were drawn.
+    reported itself occluded and no more frames were drawn. The lock is
+    the likely cause, not a checked one.
 
 ## Not verified, and limits
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at
   on an unlocked screen, so these are untested: the clock's legibility on
   a real light or dark bar, flicker, the popover's look and placement,
-  and the display link's tick rate. A person should run it once, unlocked.
+  and the display link, which was never seen to tick at all: the
+  default pacing is unverified end to end. Whether the panel animates
+  after its first frame (its window reporting itself visible) is
+  unverified too. A person should run it once, unlocked, with `--stats
+  --open-panel clock`.
 - Lock, unlock, sleep and wake transitions were not exercised (only
   "started while locked"). Neither was a screen with another scale, a
   second display (one display link, on the first item's screen), or an
