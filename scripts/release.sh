@@ -109,7 +109,7 @@ if git rev-parse -q --verify "refs/tags/v$CURRENT" >/dev/null; then
   newer "$VERSION" "$CURRENT" || die "$VERSION is not newer than the current version $CURRENT"
 fi
 if [[ "$PRERELEASE" == 0 && "$PATCH" == 0 && -z "$(git tag -l "v$SERIES.0-rc.*")" ]]; then
-  die "$VERSION needs a release candidate first: scripts/release.sh $SERIES.0-rc.1 (SDLC.md, \"Releases\")"
+  die "$VERSION needs a release candidate first: scripts/release.sh $SERIES.0-rc.1 (SDLC.md, \"Release lifecycle\")"
 fi
 
 HAVE_CLIFF=1
@@ -210,7 +210,7 @@ environment, it publishes $AFTER
 ## Checklist
 
 - [ ] CI is green
-- [ ] For an X.Y.0 candidate: the full Codex pass over the release branch is done and its blocking findings fixed (SDLC.md, "Releases")
+- [ ] For an X.Y.0 candidate: the full Codex pass over the release branch is done and its blocking findings fixed (SDLC.md, Lifecycle step 8)
 - [ ] After merging: tag on \`$BASE\`, watch \`release.yml\`, review the draft release
 - [ ] The owner approves the \`release\` environment (only the owner; a relayed approval does not count)
 - [ ] After a final release: bring CHANGELOG.md (and the version, for X.Y.0) forward to main (docs/RELEASING.md)

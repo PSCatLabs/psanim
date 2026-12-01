@@ -1,7 +1,7 @@
-# The quality gate (SDLC.md, `quality_gate`): format, lint and the whole
-# test suite, on every pull request and every push to main or a release-*
-# branch. Branch protection requires the `test` job before a pull request
-# can merge.
+# The quality gate (SDLC.md, `quality_gate`): format, lint, the whole
+# test suite and the FFI smoke test, on every pull request and every push
+# to main or a release-* branch. Branch protection requires the `test` job
+# before a pull request can merge.
 name: CI
 
 on:

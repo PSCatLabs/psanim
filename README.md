@@ -176,3 +176,12 @@ published, and has the limits listed in [the roadmap](docs/roadmap.md).
 
 MIT OR Apache-2.0, as PSCat's code is. The gallery pieces are original
 work in this repository under the same terms.
+
+<!-- sdlcify:managed:start -->
+## Development process
+
+This repo's lifecycle (issue → branch from `main` → PR →
+review → merge → cleanup), who may merge, and the release process are in
+`SDLC.md` (the authoritative source). Day-to-day issue work uses
+the `work-issue` skill.
+<!-- sdlcify:managed:end -->

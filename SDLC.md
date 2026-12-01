@@ -3,7 +3,7 @@ sdlcify_version: 1
 repo: PSCatLabs/psanim
 default_branch: main
 generated: 2026-11-30
-quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --release"
+quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --release && bash scripts/ffi_smoke.sh"
 development_branch: main
 release_branches:
   pattern: "release-X.Y"
@@ -75,7 +75,8 @@ this repo's own and survives regeneration.
    change.
 4. **Implement**, commit at coherent checkpoints, not one giant commit.
 5. **Quality gate clean before opening a PR**: `cargo fmt --all -- --check
-   && cargo clippy --all-targets -- -D warnings && cargo test --release` —
+   && cargo clippy --all-targets -- -D warnings && cargo test --release &&
+   bash scripts/ffi_smoke.sh` —
    the same checks CI runs, so the PR isn't the first
    place a break shows up. The string is `quality_gate` in the frontmatter
    above.
@@ -355,6 +356,13 @@ rules below are psanim's own and have no frontmatter field.
 - **The toolchain is pinned.** CI pins Rust 1.96.1 (`ci.yml` and
   `release.yml`, moved together in a pull request of their own). Run the
   gate with the same version, since a newer clippy adds lints.
+- **Repo rules live in `CLAUDE.md`.** Where the skills say `AGENTS.md`
+  (the code quality bar, the docs a change updates), read `CLAUDE.md`;
+  `AGENTS.md` only points there.
+- **The FFI smoke test** (`scripts/ffi_smoke.sh`, the last step of the
+  gate) builds the static library and a C program against it; it needs a
+  C compiler (`cc`). Run it after the tests, never alongside them: both
+  use `target/release`.
 - **No light gate.** Every `postscript` fence in `docs/` and `skills/` runs
   as a movie under `cargo test` (`crates/psanim/tests/docs.rs`), so a docs
   change needs the full gate too.

@@ -19,9 +19,10 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   `/sdlcify` (`.claude/skills/sdlcify/`) regenerates `SDLC.md` from its
   frontmatter.
 - **Build and test**: `cargo build --release`, `cargo test --release`,
-  `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`. CI
+  `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`,
+  `bash scripts/ffi_smoke.sh` (after the tests). CI
   (`.github/workflows/ci.yml`, job `test`) runs the same, with
-  `fmt --check`.
+  `fmt --check`: `quality_gate` in `SDLC.md`.
 - **To author or debug a movie**, use the skill in `skills/psanim/`
   (also linked at `.claude/skills/psanim`). Always `psanim check`, then
   look at a `psanim sheet`.
