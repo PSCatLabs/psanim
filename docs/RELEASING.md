@@ -91,7 +91,7 @@ nothing.
 ### 1. The release branch
 
 When `main` holds what the release should, cut the branch from it and push
-it (the owner protects `release-*` once, below):
+it (`release-*` is protected once, by sdlcify; below):
 
 ```sh
 git switch main && git pull --ff-only
@@ -228,8 +228,9 @@ Nothing published is deleted or replaced. Tags are never moved or deleted.
 
 ## One-time setup (owner)
 
-These change repository settings, so an agent does not run them. Each is
-a command for the owner (1081450 is `gh api users/jeromebanks --jq .id`).
+These change repository settings. Steps 1 to 3 and 5 are the owner's
+(1081450 is `gh api users/jeromebanks --jq .id`); step 4 is applied by the
+`sdlcify` skill, which an agent may run.
 
 1. **The `release` environment**, with the owner as its required
    reviewer. Self-review is allowed (the owner may push the tag and
@@ -267,9 +268,11 @@ a command for the owner (1081450 is `gh api users/jeromebanks --jq .id`).
    gh variable set RELEASE_ENABLED --body true -R PSCatLabs/psanim
    ```
 
-4. **Protect the release branches** like `main`, when the first one is
-   cut: a pull request and the `test` check, no approvals, no
-   force-pushes, no deletions, admins may bypass.
+4. **Protect the release branches** like `main`: a pull request and the
+   `test` check, no approvals, no force-pushes, no deletions, admins may
+   bypass. `sdlcify` applies this ruleset (its Phase 4, item 8, because
+   `SDLC.md` sets `release_branches.glob`) whenever it runs, and reads it
+   back; it is not an owner step. The payload it sends is this one:
 
    ```sh
    gh api -X POST repos/PSCatLabs/psanim/rulesets --input - <<'EOF'

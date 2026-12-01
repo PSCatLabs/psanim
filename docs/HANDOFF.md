@@ -126,19 +126,24 @@ copied unchanged: a change to them is an issue in PSCat, not an edit here.
 What an orchestrating session adds, as the owner asked on 2026-11-27:
 
 1. File an issue (milestone Backlog) that says what done looks like.
-2. One subagent per issue, running `/work-issue <N>`, told not to merge
-   when you mean to batch it. Give it the frozen reference binary for
-   "before" frames (`out/bin/`, see `CLAUDE.md`) and tell it what to
-   report.
-3. Run the gate yourself on its branch, whatever it reported (`SDLC.md`,
-   "Who merges"). Nearly every Codex review in the run of 2026-11-30
-   found something real (a doc claim true of one input only, an option
-   that silently truncated tall glyphs, stale descriptions); several
-   pull requests ready at once go through the wave batch (`SDLC.md`,
-   Lifecycle step 8).
+2. One subagent per issue, running `/work-issue <N>`. Left alone it
+   merges its own pull request once its gate, CI and Codex review are
+   clean; tell it not to merge (it stops with CI green) when you mean to
+   batch it. Give it the frozen reference binary for "before" frames
+   (`out/bin/`, see `CLAUDE.md`), tell it the psanim steps the skill
+   cannot see (4 and 5 below), and tell it what to report.
+3. For a pull request you merge yourself (a batch, or one handed back
+   unmerged), run the gate on its branch, whatever was reported
+   (`SDLC.md`, "Who merges"). Several pull requests ready at once go
+   through the wave batch (`SDLC.md`, Lifecycle step 8). Nearly every
+   Codex review in the run of 2026-11-30 found something real (a doc
+   claim true of one input only, an option that silently truncated tall
+   glyphs, stale descriptions).
 4. A visible change gets the blind before-and-after review ("Judging a
-   film", below) before it merges; the skill does not run it by itself.
-5. After the merge, cancel the merged branch's own Pages run.
+   film", below) before it merges, by whoever merges it; the skill does
+   not run it by itself.
+5. After a merge, whoever merged cancels the merged branch's own Pages
+   run.
 6. After a release (`docs/RELEASING.md`), or a manual Pages run, check
    the live site: count the films, request each video, and fetch a
    changed film's poster to see the change is what is being served.

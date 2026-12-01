@@ -2,7 +2,7 @@
 sdlcify_version: 1
 repo: PSCatLabs/psanim
 default_branch: main
-generated: 2026-11-30
+generated: 2026-12-01
 quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --release && bash scripts/ffi_smoke.sh"
 development_branch: main
 release_branches:
@@ -155,9 +155,12 @@ this repo's own and survives regeneration.
      what was done about them), fixes on the pull requests' own branches,
      and then merges them one by one. A single pull request is reviewed on
      its own.
-   - **Rounds.** Round 2 reviews only the fix diff. After the last round a
-     crash, and a regression of something that worked on `main`, block as
-     well as a correctness or data-loss defect.
+   - **Rounds.** Round 2 reviews only the fix diff. psanim adopts PSCat's
+     "nitpicks don't block" rule above as written (owner, 2026-12-01): from
+     round 2 on a nitpick never blocks, even one that is technically a
+     correctness defect; a crash or panic, a security or data-loss defect,
+     wrong output on realistic input and a regression of something that
+     worked on `main` for realistic input still block.
    - **A full pass before each release candidate.** Codex reviews the
      release branch's diff against the previous release (the whole tree for
      the first release), grouped by area, before `-rc.N` is tagged. Its
@@ -241,7 +244,7 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
 
 - **The owner's standing permission (2026-11-30).** Agent sessions merge
   every psanim pull request once the gate passes, CI is green and the Codex
-  review is clean: into `main`, and into a `release-X.Y` branch
+  review is clean (or deferred, step 8): into `main`, and into a `release-X.Y` branch
   (cherry-picks and release pull requests). A session need not ask again.
   There are no owner-only paths: pin moves, workflows, manifests and the
   release scripts included.
@@ -251,7 +254,8 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   differently) pass the blind before-and-after review in `docs/HANDOFF.md`
   ("Judging a film") before merging. A film that is not at least as good is
   fixed or reverted. A pull request that fails it twice does not merge; it
-  goes to the owner as a judgement call (tier (c)), not a permission. This
+  goes to the owner as a judgement call (tier (c)), not a permission; one
+  that passes it merges as tier (a). This
   is psanim's visible-change review: `visible_change_review` is not set,
   since psanim keeps no taste doc or review log, so the work-issue skill
   does not run this review by itself; the agent does it before merging.
@@ -320,10 +324,10 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
 - **The site follows the release.** `.github/workflows/pages.yml` deploys
   on a final release tag and on a manual run, not on every push to `main`,
   so the public site shows the released version while `main` runs ahead.
-- **Not in place yet.** The `release-*` protection and the tag ruleset of
-  items 1 and 4 are owner steps in `docs/RELEASING.md` ("One-time setup",
-  4 and 5; the tag ruleset is optional there), applied when the first
-  release branch is cut. sdlcify does not apply them in psanim.
+- **Who applies what.** sdlcify applies the `release-*` protection of
+  item 1 (the "release branches" ruleset, `docs/RELEASING.md`, "One-time
+  setup", 4); an agent may run it. The tag ruleset of item 4 is an
+  optional owner step there (5) and is not in place yet.
 - **Deprecating** a bad release means its notes start with
   "**Deprecated:**"; nothing published is deleted or replaced.
 <!-- sdlc:repo-local:end release-detail -->
@@ -381,9 +385,9 @@ rules below are psanim's own and have no frontmatter field.
   account and GitHub refuses self-approval, so any required approval would
   block every merge. **Admin bypass is on** so the owner can push past
   protection in an emergency.
-- **`release-*` protection** is applied by the owner when the first release
-  branch is cut (`docs/RELEASING.md`, "One-time setup", 4). Until then there
-  is no release branch to protect.
+- **`release-*` protection** is the ruleset sdlcify applies (Phase 4,
+  item 8), whenever it runs; it covers release branches before the first
+  one is cut.
 - The merge button is squash only. Before 2026-11-30 psanim merged with
   merge commits; history before then keeps them.
 
@@ -391,14 +395,16 @@ rules below are psanim's own and have no frontmatter field.
 
 Edit the frontmatter (and any `sdlc:repo-local` block) in a pull request,
 then apply any GitHub-side change (protection, merge button, labels) by
-hand with `gh api` and read it back. The `release` environment, the
-`github-pages` environment's tag rule and the release-branch protection are
-set by the owner (`docs/RELEASING.md`, "One-time setup").
+hand with `gh api` and read it back, or by running sdlcify. The `release`
+environment, the `github-pages` environment's tag rule and
+`RELEASE_ENABLED` are set by the owner (`docs/RELEASING.md`, "One-time
+setup").
 
 This file was adopted on 2026-11-30, modelled on PSCat's `SDLC.md` and the
 policy PSCat's owner set that day (PSCatLabs/pscat#1547), so the owner's
 projects share one process; it was regenerated from the `sdlcify` template
-the same day. Sections other files may still cite by their old names:
+on 2026-12-01, with the owner's decisions of that day (the deferred Codex
+review, nitpicks). Sections other files may still cite by their old names:
 "Branches" is now Lifecycle step 2 and "Release lifecycle"; "Releases" is
 "Release lifecycle"; "Codex review" is Lifecycle step 8; the frontmatter's
 old `rust_toolchain` is "The toolchain is pinned" above.

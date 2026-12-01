@@ -14,8 +14,10 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   never straight onto `main`; "Development process" below says where the
   policy is. The skill reads only `SDLC.md`'s frontmatter, so also follow
   its psanim blocks by hand: the blind before-and-after review of a
-  visible change (`docs/HANDOFF.md`, "Judging a film") and cancelling the
-  merged branch's Pages run. Merging covers psanim only, never PSCat.
+  visible change (`docs/HANDOFF.md`, "Judging a film"), telling any other
+  psanim session before merging to `main` (and merging engine changes
+  together), and cancelling the merged branch's Pages run. Merging covers
+  psanim only, never PSCat.
   `/sdlcify` (`.claude/skills/sdlcify/`) regenerates `SDLC.md` from its
   frontmatter.
 - **Build and test**: `cargo build --release`, `cargo test --release`,
