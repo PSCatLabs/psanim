@@ -1,0 +1,35 @@
+%!PS
+% build-light: a build-status light for the macOS menu-bar host.
+% The host sets the signal `build` from a feed (hosts/macos/README.md):
+% below 70 is passed (green), 70 to 90 running (amber), 90 and over
+% failed (red, pulsing). The thresholds, the lamp and the card are the
+% catalog's status entry's (pkchart's thresholdrole, statuslight, panel),
+% with the state in words where the entry shows the number.
+%
+% /Compact 1 (the menu bar): one lamp, nothing else.
+% /Compact 0 (the panel): a card with the lamp, its name and the state.
+/Compact 0 param /compact exch def      % 1: the lamp alone, for the menu bar
+/Label (build) param /label exch def    % the lamp's name in the panel
+/Title (CI) param /ttl exch def         % the card's title
+compact 1 eq
+  { << /Size [40 40] /Duration 12 /Loop true /Background /transparent /Title (Build light) >> animation }
+  { << /Size [300 120] /Duration 12 /Loop true /Background /transparent /Title (Build light) >> animation }
+ifelse
+/pkchart use
+/ths [/good 70 /warn 90 /bad] def
+/words << /good (passed) /warn (running) /bad (failed) >> def
+/pulse { role /bad eq { globaltime 360 mul 2.2 mul sin 0.12 mul 1 add mul } if } def
+/scene {
+  /role /build signal ths thresholdrole def
+  compact 1 eq {
+    20 20 12 pulse role statuslight
+  } {
+    canvasbox 3 inset << /Size height 0.075 mul /Title ttl >> panel
+    aload pop /bh exch def /bw exch def /by exch def /bx exch def
+    /fs bh 0.42 mul bh 0.12 mul min def
+    /cy by bh 0.5 mul add def
+    bx fs 0.6 mul add cy fs 0.42 mul pulse role statuslight
+    /fg ink /body fs face bx fs 1.6 mul add cy fs 0.36 mul sub moveto label show
+    role ink /body fs face bx bw add cy fs 0.36 mul sub moveto words role get showright
+  } ifelse
+} def

@@ -1,0 +1,4 @@
+module CPsanim [system] {
+    header "shim.h"
+    export *
+}

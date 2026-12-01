@@ -1,0 +1,41 @@
+{
+  "widgets": [
+    {
+      "name": "runaway",
+      "source": "runaway.ps",
+      "timeout_ms": 300,
+      "expect_error": true
+    },
+    {
+      "name": "clock",
+      "entry": "clock-digital",
+      "time": "run",
+      "fps": 2,
+      "params": { "Signal": "clock", "Seconds": 0 },
+      "menubar": { "template": true, "params": { "Panel": 0, "Slant": 0 } },
+      "panel": { "height": 90, "params": { "Seconds": 1, "Theme": "amber" } },
+      "signals": { "clock": { "feed": "clock" } }
+    },
+    {
+      "name": "build-failed",
+      "source": "../widgets/build-light.ps",
+      "time": "loop",
+      "menubar": { "params": { "Compact": 1 } },
+      "signals": { "build": { "feed": "command", "command": "echo failure", "map": { "success": 0, "failure": 100 }, "default": 80 } }
+    },
+    {
+      "name": "build-ok",
+      "source": "../widgets/build-light.ps",
+      "time": "loop",
+      "menubar": { "params": { "Compact": 1 } },
+      "signals": { "build": { "feed": "command", "command": "printf '\"success\"\\n'", "map": { "success": 0, "failure": 100 }, "default": 80 } }
+    },
+    {
+      "name": "build-running",
+      "source": "../widgets/build-light.ps",
+      "time": "loop",
+      "menubar": { "params": { "Compact": 1 } },
+      "signals": { "build": { "feed": "command", "command": "echo in_progress", "map": { "success": 0, "failure": 100 }, "default": 80 } }
+    }
+  ]
+}

@@ -99,6 +99,9 @@ when it arrives and by what motion.
   build's operations behind a C ABI, by handle, each movie on a thread
   of its own with a wall-clock budget, for desktop hosts
   ([from C or Swift](docs/rust.md#from-c-swift-or-another-native-host)).
+- **A macOS menu-bar host** (`hosts/macos/`): widgets in the menu bar,
+  in Swift over that library, fed by the clock, shell commands and HTTP
+  JSON endpoints from a config file ([README](hosts/macos/README.md)).
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and

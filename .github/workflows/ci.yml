@@ -44,8 +44,10 @@ jobs:
       - name: FFI smoke (C)
         run: scripts/ffi_smoke.sh
 
-  # The same C smoke test on macOS, where the desktop widget host (#161)
-  # links the library. Not a required check. macos-latest, as release.yml
+  # The same C smoke test on macOS, and the menu-bar widget host (#161,
+  # hosts/macos/) that links the library: built with SwiftPM, its Swift
+  # tests, and a headless render of every self-test widget. Not a
+  # required check. macos-latest, as release.yml
   # uses: the macos-14 image is no longer offered ("not supported").
   ffi-macos:
     runs-on: macos-latest
@@ -61,3 +63,8 @@ jobs:
         run: cargo test --release -p psanim-ffi
       - name: FFI smoke (C)
         run: scripts/ffi_smoke.sh
+      - name: Swift version
+        run: swift --version
+      # After the smoke test, never alongside cargo (both use target/release).
+      - name: Menu-bar host (Swift)
+        run: hosts/macos/build.sh test

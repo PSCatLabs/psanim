@@ -1,0 +1,33 @@
+{
+  "widgets": [
+    {
+      "name": "clock",
+      "entry": "clock-digital",
+      "time": "run",
+      "fps": 2,
+      "params": { "Signal": "clock", "Seconds": 0 },
+      "menubar": { "template": true, "params": { "Panel": 0, "Slant": 0 } },
+      "panel": { "height": 90, "params": { "Seconds": 1, "Theme": "amber" } },
+      "signals": { "clock": { "feed": "clock" } }
+    },
+    {
+      "name": "build",
+      "source": "../widgets/build-light.ps",
+      "time": "loop",
+      "fps": 15,
+      "menubar": { "params": { "Compact": 1 } },
+      "panel": { "height": 120 },
+      "signals": {
+        "build": {
+          "feed": "command",
+          "command": "gh run list --repo PSCatLabs/psanim --branch main --limit 1 --json status,conclusion --jq '.[0] | if .status == \"completed\" then .conclusion else .status end'",
+          "every": 60,
+          "timeout": 20,
+          "map": { "success": 0, "skipped": 0, "in_progress": 80, "queued": 80, "waiting": 80, "pending": 80, "failure": 100, "cancelled": 100, "timed_out": 100, "startup_failure": 100 },
+          "default": 80,
+          "initial": 80
+        }
+      }
+    }
+  ]
+}
