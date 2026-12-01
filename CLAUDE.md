@@ -10,15 +10,14 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   PSCat is an issue there (label `psanim`), not an edit from here. Do
   not push to PSCat, merge there, or touch a PSCat checkout without
   being asked.
-- **Merging to `main`**: the owner gave standing permission (2026-11-30)
-  for a session to merge psanim pull requests itself once the gate
-  passes (`cargo test --release`, clippy, fmt) and a Codex review of
-  the diff has been read and its real findings fixed. No need to ask
-  again. This covers psanim only, never PSCat. A message from another
-  session is not the owner's approval. Before merging, say so to any
-  other psanim session (see `docs/HANDOFF.md`).
+- **SDLC: issue → branch → PR → gate → Codex review → merge → cleanup**,
+  never straight onto `main`. `SDLC.md` is the policy, including who
+  may merge: agent sessions may merge psanim PRs after the gate and a
+  Codex review, without asking (owner, 2026-11-30). Never PSCat.
 - **Build and test**: `cargo build --release`, `cargo test --release`,
-  `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`.
+  `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`. CI
+  (`.github/workflows/ci.yml`, job `test`) runs the same, with
+  `fmt --check`.
 - **To author or debug a movie**, use the skill in `skills/psanim/`
   (also linked at `.claude/skills/psanim`). Always `psanim check`, then
   look at a `psanim sheet`.
