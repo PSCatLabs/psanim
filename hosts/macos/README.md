@@ -457,15 +457,17 @@ Xcode; Swift Testing ships with them), one external display at scale
     the likely cause, not a checked one.
 
 - **Desktop widgets** (#203), on the same Mac, with the screen unlocked
-  this time, on one 3440 by 1440 display at scale 1.0. `swift test`: 20
-  more tests, 67 in all: `place` and the `desktop` block (defaults, each
+  this time, on one 3440 by 1440 display at scale 1.0. `swift test`: 22
+  more tests, 69 in all: `place` and the `desktop` block (defaults, each
   key, mistakes refused, the example configs), the positions file (a
   round trip, directories made, a missing, corrupt or newer file), and
   the geometry (fitting, the pixel size to load at by width or height
   within 4096, size limits, resizing from each edge and corner with and
   without the shape kept, which edges a press grabs, keeping a window on
-  a screen when a display goes, first places, snapping to pixels, the
-  pointer in movie units, loop rounds). `--render-once` of `selftest.json`
+  a screen when a display goes, first places, where the picture is drawn
+  (1:1 when it fits, scaled while a resize waits), a box of the movie's
+  shape loading by its height, snapping to pixels, the pointer in movie
+  units, loop rounds). `--render-once` of `selftest.json`
   from this build and from `main`'s: the build lights, the runaway
   widget and the menu-bar clock byte-identical; the panel clock (it shows
   seconds) and the monitor (live readings) differ, as they do between two
