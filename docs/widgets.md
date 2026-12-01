@@ -320,7 +320,8 @@ lock pins `ef600eeb`. Between the two, `src/` changed only in fonts,
 cited here except `font.rs`:
 
 - **Host API** (`src/host.rs`): `register_operator` (it can also replace
-  a built-in, which is how psanim overrides `realtime` and `showpage`),
+  a built-in, which is how psanim overrides `showpage`, and until #170
+  `realtime`),
   `pop_value`/`push_value`/`lookup`/`define_value`,
   `current_path`/`set_current_path` (user space), `error_details`,
   `set_interrupt`, `add_virtual_file`, `draw_page`.
@@ -331,7 +332,8 @@ cited here except `font.rs`:
   (`src/memtrack.rs`), not one interpreter's share. The PostScript
   `realtime` and `usertime` read the wall clock (`src/ops/level2.rs`).
   psanim replaces both with movie time, so "no wall clock" is a psanim
-  rule, not a PSCat one.
+  rule, not a PSCat one. (Since PSCatLabs/pscat#1566 a host supplies the
+  clock with `set_clock_source`, which psanim uses from #170.)
 - **Panics**: `catch_unwind` appears only around third-party font and
   JPEG parsers (`src/guard.rs`, crate-private) and in the MCP server's
   tool calls. A panic while a program runs reaches the embedder.

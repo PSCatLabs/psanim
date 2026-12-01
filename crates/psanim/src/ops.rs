@@ -107,8 +107,10 @@ fn begin_as_group(i: &mut Interp, ctx: &Shared, end: &LayerEnd) -> OpResult {
 }
 
 /// A panic on demand inside a native operator, for testing the engine's
-/// panic guard (`catch_panic` in `engine.rs`) through the interpreter the
-/// way a real one would come. Compiled only into this crate's tests and
+/// panic guard through the interpreter the way a real one would come:
+/// PSCat contains it at the run (`PsError::Panicked`, pscat#1560) and the
+/// engine maps that to kind `panic` (`run` and `Movie::guarded` in
+/// `engine.rs`). Compiled only into this crate's tests and
 /// the hidden `test-panic` feature, which only test builds turn on (the
 /// command-line tool's dev-dependency): a normal build without
 /// `test-panic` has none of it. Only Rust code reaches it

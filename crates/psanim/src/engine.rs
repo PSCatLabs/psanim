@@ -634,10 +634,12 @@ impl Movie {
     /// the first checkpoint.
     ///
     /// A panic inside the interpreter while loading is returned as an error
-    /// of kind `panic` (native builds; see [`catch_panic`]).
+    /// of kind `panic` (native builds): PSCat contains one inside a run and
+    /// [`run`] maps it, and [`catch_panic`] catches one anywhere else.
     pub fn load(source: &str, options: &Options) -> Result<Movie, Error> {
         // Nothing outlives a panic here: the interpreters and the context
-        // built so far are dropped as it unwinds.
+        // built so far are dropped, as the error returns or as the panic
+        // unwinds (PSCat supports dropping a poisoned interpreter).
         catch_panic(Phase::Load, || Movie::load_unguarded(source, options))?
     }
 
