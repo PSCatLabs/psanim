@@ -200,7 +200,7 @@ fn blur_glow_and_grain_inside_a_component_stay_in_its_box() {
     );
     let f = m.render_at(0.0).unwrap();
     let w = f.width as usize;
-    for (k, p) in f.premultiplied.chunks_exact(4).enumerate() {
+    for (k, p) in f.premultiplied.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (k % w, k / w);
         let inside = (80..120).contains(&x) && (30..70).contains(&y);
         if !inside {
@@ -223,7 +223,7 @@ fn a_glow_inside_a_within_inside_a_component_stays_in_the_within_box() {
     );
     let f = m.render_at(0.0).unwrap();
     let w = f.width as usize;
-    for (k, p) in f.premultiplied.chunks_exact(4).enumerate() {
+    for (k, p) in f.premultiplied.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (k % w, k / w);
         if !((90..110).contains(&x) && (40..60).contains(&y)) {
             assert_eq!(
@@ -286,7 +286,9 @@ fn a_rotated_component_keeps_its_blurred_drawing() {
     let f = m.render_at(0.0).unwrap();
     let red = f
         .premultiplied
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[0] > 128)
         .count();
     assert!(
@@ -314,7 +316,9 @@ fn blurlayer_inside_a_component_keeps_the_movie_drawing_around_it() {
     let f = m.render_at(0.0).unwrap();
     let green = f
         .premultiplied
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[1] > 200)
         .count();
     assert!(green > 200 * 100 * 9 / 10, "{green} green pixels left");

@@ -141,14 +141,18 @@ fn place(entry: &str, params: &str, at: f64) -> Frame {
 
 fn lit(f: &Frame, pred: impl Fn(u8, u8, u8) -> bool) -> usize {
     f.premultiplied
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| pred(p[0], p[1], p[2]))
         .count()
 }
 
 fn mean(f: &Frame) -> f64 {
     f.premultiplied
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| f64::from(p[0]) + f64::from(p[1]) + f64::from(p[2]))
         .sum::<f64>()
         / f.premultiplied.len() as f64
@@ -232,7 +236,7 @@ fn check_cells(font: &str) {
             f.premultiplied.to_vec()
         })
         .collect();
-    let count = |f: &Vec<u8>| f.chunks_exact(4).filter(|p| lit(p)).count();
+    let count = |f: &Vec<u8>| f.as_chunks::<4>().0.iter().filter(|p| lit(*p)).count();
     let on = frames.iter().max_by_key(|f| count(f)).unwrap();
     let off = frames.iter().min_by_key(|f| count(f)).unwrap();
     // The cursor: a block lit when it is on and not when it is off, so the

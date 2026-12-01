@@ -96,9 +96,9 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
   `/Tilt` parts, panic containment, the host clock; no gallery film
   changed; `docs/pscat-integration.md`). PSCat's `feature/0.8.0` no longer
   exists; do not name it.
-- Milestone 0.2: its remaining items are #43 (the gallery epic) and
-  #150 (CI toolchain); #76 (bounded layers, PR #174) and #170 (this pin
-  move) are done. #58
+- Milestone 0.2: its remaining item is #43 (the gallery epic);
+  #76 (bounded layers, PR #174), #170 (the PSCat pin move) and #150 (CI
+  toolchain, now 1.100.1) are done. #58
   (widgets on the desktop and in pages) moved to the Widgets milestone
   (owner, 2026-12-01), which continues independently; its #159 to #162
   are done, #78, #75 and #167 are open.

@@ -48,7 +48,12 @@ pub fn composite(dst: &mut [u8], src: &[u8], opacity: f64, blend: Blend) {
     if op == 0 {
         return;
     }
-    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+    for (d, s) in dst
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<4>().0)
+    {
         if s[3] == 0 && (blend != Blend::Add || (s[0] | s[1] | s[2]) == 0) {
             continue;
         }
@@ -467,7 +472,13 @@ pub fn mask_multiply(
 /// the pixel as it was (`orig`); in between, a mix by coverage. For an
 /// effect run on a canvas that has things outside the clip to keep.
 pub fn mask_mix(buf: &mut [u8], orig: &[u8], alpha: &[u8]) {
-    for ((p, o), a) in buf.chunks_exact_mut(4).zip(orig.chunks_exact(4)).zip(alpha) {
+    for ((p, o), a) in buf
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(orig.as_chunks::<4>().0)
+        .zip(alpha)
+    {
         match *a {
             255 => {}
             0 => p.copy_from_slice(o),
@@ -556,7 +567,7 @@ impl Accumulator {
 /// Premultiplied pixels as straight (unassociated) RGBA.
 pub fn to_straight(premul: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(premul.len());
-    for p in premul.chunks_exact(4) {
+    for p in premul.as_chunks::<4>().0 {
         let a = u32::from(p[3]);
         if a == 255 || a == 0 {
             out.extend_from_slice(p);
@@ -573,7 +584,7 @@ pub fn to_straight(premul: &[u8]) -> Vec<u8> {
 pub fn flatten_onto(premul: &[u8], matte: [u8; 3], out: &mut Vec<u8>) {
     out.clear();
     out.reserve(premul.len());
-    for p in premul.chunks_exact(4) {
+    for p in premul.as_chunks::<4>().0 {
         if p[3] == 255 {
             out.extend_from_slice(p);
         } else {
@@ -604,7 +615,7 @@ pub fn downscale(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<
             let mut sum = [0u32; 4];
             for y in y0..y1 {
                 let row = &src[(y * sw + x0) * 4..(y * sw + x1) * 4];
-                for p in row.chunks_exact(4) {
+                for p in row.as_chunks::<4>().0 {
                     for c in 0..4 {
                         sum[c] += u32::from(p[c]);
                     }
@@ -644,7 +655,7 @@ pub fn stats(rgba: &[u8], w: usize, h: usize) -> Stats {
     // The most common colour, by a coarse 4-bit-per-channel histogram.
     let mut hist = vec![0u32; 4096];
     let mut sum = [0u64; 3];
-    for p in rgba.chunks_exact(4) {
+    for p in rgba.as_chunks::<4>().0 {
         hist[(usize::from(p[0] >> 4) << 8)
             | (usize::from(p[1] >> 4) << 4)
             | usize::from(p[2] >> 4)] += 1;
@@ -658,7 +669,7 @@ pub fn stats(rgba: &[u8], w: usize, h: usize) -> Stats {
         .max_by_key(|(_, c)| **c)
         .map_or(0, |(i, _)| i);
     let (mut covered, mut bbox) = (0usize, None::<[u32; 4]>);
-    for (i, p) in rgba.chunks_exact(4).enumerate() {
+    for (i, p) in rgba.as_chunks::<4>().0.iter().enumerate() {
         let bin =
             (usize::from(p[0] >> 4) << 8) | (usize::from(p[1] >> 4) << 4) | usize::from(p[2] >> 4);
         if bin != mode {
@@ -1059,7 +1070,7 @@ mod tests {
                 src[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].copy_from_slice(&[255; 4]);
             }
         }
-        for p in src.chunks_exact_mut(4) {
+        for p in src.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
         assert_eq!(
@@ -1076,7 +1087,7 @@ mod tests {
     fn stats_find_the_subject() {
         let (w, h) = (10, 10);
         let mut img = vec![0u8; w * h * 4];
-        for p in img.chunks_exact_mut(4) {
+        for p in img.as_chunks_mut::<4>().0 {
             p.copy_from_slice(&[20, 20, 20, 255]);
         }
         for y in 2..5 {
@@ -1103,7 +1114,7 @@ mod tests {
     fn square(x: usize, y: usize, side: usize) -> Vec<u8> {
         let (w, h) = (32, 16);
         let mut img = vec![0u8; w * h * 4];
-        for p in img.chunks_exact_mut(4) {
+        for p in img.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
         for yy in y..y + side {

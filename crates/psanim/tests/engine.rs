@@ -1783,7 +1783,7 @@ fn onplane_cuts_away_what_is_behind_the_eye_and_fades_the_distance() {
         "/scene { 1 setgray { 0 0 64 48 rectfill } << /Depth 500 /Fade [100 200] >> onplane } def",
     );
     let f = m.render_frame(0).unwrap();
-    assert!(f.premultiplied.chunks_exact(4).all(|p| p[0] < 10));
+    assert!(f.premultiplied.as_chunks::<4>().0.iter().all(|p| p[0] < 10));
 }
 
 #[test]

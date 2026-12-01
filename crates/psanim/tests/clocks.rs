@@ -110,7 +110,7 @@ fn every_theme_draws_every_clock() {
             let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("/{name} {theme}: {e}"));
             let px = at(&mut m, 1.0);
             assert!(
-                px.chunks_exact(4).any(|p| p[3] > 0),
+                px.as_chunks::<4>().0.iter().any(|p| p[3] > 0),
                 "/{name} {theme} is empty"
             );
             assert!(

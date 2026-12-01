@@ -480,7 +480,7 @@ impl Ctx {
         if let Some(m) = self.clip_taken.take().flatten() {
             self.recycle_mask(m);
         }
-        let ends: Vec<LayerEnd> = self.pending.drain(..).collect();
+        let ends: Vec<LayerEnd> = std::mem::take(&mut self.pending);
         for m in ends.into_iter().filter_map(|e| e.clip) {
             self.recycle_mask(m);
         }

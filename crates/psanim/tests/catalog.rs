@@ -14,7 +14,7 @@ fn face(file: &str) -> &'static str {
 }
 
 fn has_ink(px: &[u8]) -> bool {
-    px.chunks_exact(4).any(|p| p[3] > 0)
+    px.as_chunks::<4>().0.iter().any(|p| p[3] > 0)
 }
 
 #[test]
@@ -63,7 +63,9 @@ fn every_entry_places_as_a_component_inside_its_box() {
         let w = f.width as usize;
         let left_empty = f
             .premultiplied
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .all(|(i, p)| i % w >= w / 2 || p[3] == 0);
         assert!(left_empty, "/{name} drew outside its box");
@@ -178,7 +180,9 @@ fn fire_stays_inside_its_box_at_the_extremes() {
                 // The glow is light: its faint tail may reach past the box, but nothing solid does.
                 assert!(
                     f.premultiplied
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .enumerate()
                         .all(|(i, p)| i % w + 40 >= w / 2 || p[3] < 12),
                     "{style} wind {wind} t={t}: drew outside its box"
@@ -202,7 +206,9 @@ fn fire_reaches_a_candle_a_campfire_and_a_torch() {
         let f = m.render_at(1.0).unwrap();
         let n = f
             .premultiplied
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[0] > 128)
             .count();
         assert!(n > 100, "{params}: nearly nothing drawn");
@@ -450,7 +456,9 @@ fn a_raw_led_movie_is_the_grid_itself() {
     // One canvas unit an LED: pure on or off, one colour, nothing in between.
     let colours: std::collections::BTreeSet<[u8; 4]> = f
         .premultiplied
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect();
     assert!(
@@ -963,7 +971,9 @@ fn automaton_with_no_ground_shows_what_is_behind_it() {
     let f = m.render_at(1.0).unwrap();
     let px = f.premultiplied;
     let blue = px
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[2] > 200 && p[0] < 40 && p[1] < 40)
         .count();
     let total = px.len() / 4;

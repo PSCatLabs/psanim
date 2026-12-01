@@ -129,7 +129,7 @@ impl Plan {
             })
             .collect::<Option<_>>()?;
         let mut events = Vec::with_capacity(flat.len() / 3);
-        for c in flat.chunks_exact(3) {
+        for c in flat.as_chunks::<3>().0 {
             let ev = Ev::from_code(c[1], c[2])?;
             if let Ev::Text(i) | Ev::Replace(i) | Ev::Key(i) = ev
                 && i >= texts.len()
