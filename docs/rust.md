@@ -109,9 +109,10 @@ checkpoint.
 
 The one exception is kind `panic`: the engine itself panicked (a bug in
 psanim or PSCat, never the program's fault). `Movie::load`, `render_frame`,
-`render_at` and `string_snapshot` catch an unwinding panic and return it
-as an error that names the panic's message and the phase and time it
-happened at. The movie is then *poisoned*: the interpreter may be half
+`render_at` and `string_snapshot` return it as an error that names the
+panic's message and the phase and time it happened at: PSCat contains a
+panic inside a run (`PsError::Panicked`, PSCatLabs/pscat#1560) and the
+engine catches one anywhere else. The movie is then *poisoned*: the interpreter may be half
 way through an operation, so it is not touched again, and every later
 call that would run PostScript returns the same error
 (`Movie::poisoned()` says so too). The signal and event calls run no
@@ -148,9 +149,11 @@ psanim_close(h);
 - **Threads.** Each handle owns a worker thread, and its `Movie` lives
   there (a `Movie` is not `Send`). A call blocks until the worker
   answers, so a handle can be used from any thread, one call at a time;
-  different handles run in parallel. One movie per thread also keeps a
-  fault in one movie away from the others: PSCat's name table is shared
-  by every interpreter on a thread (PSCatLabs/pscat#1560).
+  different handles run in parallel. The threads are for that
+  parallelism and for the budgets below, not for isolation: PSCat's name
+  table is shared by every interpreter on a thread, and since
+  PSCatLabs/pscat#1560 a panic leaves it whole, so a panic in one movie
+  does not reach another on the same thread either.
 - **Budgets.** A load and each frame have a wall-clock budget. The
   engine's own time limit stops a runaway program with kind
   `limitexceeded`; a frame whose work that limit does not see as one

@@ -10,7 +10,7 @@ PSCat to grow, and how the two repositories are built together.
 |---|---|
 | PSCat repository | https://github.com/PSCatLabs/pscat |
 | Branch | `main`, PSCat's development branch (0.8.0 is not released) |
-| Pinned revision | `ef600ee`, recorded in `Cargo.lock` |
+| Pinned revision | `dbc1f1d`, recorded in `Cargo.lock` |
 | PSCat version | 0.7.1 (the branch has not bumped it yet) |
 
 PSCat merged `feature/0.8.0` into `main` at `ef600ee` (PSCatLabs/pscat#1546)
@@ -19,6 +19,30 @@ follows `main` from that revision. Since `486ba2b` it brings a redrawn
 `#` in `/Pinpoint-Sparse` and operators that charge the step and memory
 limits before they work (`copy`, `array`, `aload`, `putinterval`, `bind`);
 no host API changed.
+
+`dbc1f1d` (#170) brought:
+
+- **Visible, in drykit (chalk):** PSCatLabs/pscat#1420, a growing stroke's
+  `/Tilt` lanes cut where the stroke is cut (fewer seams; the tip of a
+  growing `/Tilt` stroke is one straight cut), and PSCatLabs/pscat#1419,
+  a growing `/From 0 /To t` stroke keeps the whole stroke's chunks, so
+  its edge no longer shifts at a chunk boundary. The gallery's chalk
+  films change in their growth frames; the rest is byte-identical (the
+  pull request for #170 lists them).
+- **Panics contained at the `Interp` boundary** (PSCatLabs/pscat#1560): a
+  panic inside a run returns `PsError::Panicked` and poisons that
+  interpreter (`Interp::poisoned`), and other interpreters on the thread
+  keep working. psanim maps it to its kind `panic` and poisons the movie
+  as it did for an unwinding panic (#159), whose `catch_unwind` stays as
+  a second line of defence.
+- **A host clock** (PSCatLabs/pscat#1566): `Interp::set_clock_source`.
+  psanim's `realtime` and `usertime` read movie time through
+  `ClockSource::host` instead of replacing the two operators.
+- `languagelevel`, `version`, `product` and `revision` are values now
+  (`version` is `(2017)`, `revision` PSCat's release); nothing in psanim
+  reads them. Also a DOS EPS header (PSCatLabs/pscat#1572), SVG output
+  unchanged by a `--max-time` stop (PSCatLabs/pscat#1558) and a
+  performance guide (PSCatLabs/pscat#1580).
 
 `486ba2b` (#142) brought PSCatLabs/pscat#1539: Phosphor's redrawn `%`
 and the `/Pinpoint-Sparse` face, which pkpixel's table now names. psanim's
@@ -78,6 +102,8 @@ Only the supported, documented API (`docs.rs` surface), nothing hidden:
 | draw on layers and composite them; keep a canvas across frames | `Interp::swap_canvas`, `Page::transparent`, `premultiplied_rgba8_mut`, `from_premultiplied_rgba8` | yes |
 | say where in the program a frame failed | `Interp::error_details`, `host::ErrorDetails::backtrace` | yes |
 | cancel a render | `Interp::set_interrupt`, `PsError::Interrupted` | yes |
+| survive a panic in a run | `PsError::Panicked`, `Interp::poisoned` | yes (PSCatLabs/pscat#1560) |
+| make `realtime` and `usertime` read movie time | `Interp::set_clock_source`, `host::ClockSource::host` | yes (PSCatLabs/pscat#1566) |
 | encode PNGs, lay out contact sheets | `Page::to_png`, `pscat::sheet` | |
 | roll frames back | the PostScript operators `save` / `restore` | |
 | know whether a transparency group is open, and which | `Interp::open_group_count`, `innermost_group_serial` (0.8.0, experimental) | yes (PSCatLabs/pscat#1494) |

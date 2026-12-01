@@ -10,20 +10,24 @@
 //!   movie lives and dies there. A call sends the work to the worker and
 //!   blocks for the reply, so a handle can be used from any host thread
 //!   (one call at a time per handle; calls on different handles run in
-//!   parallel). PSCat keeps per-thread state that every interpreter on a
-//!   thread shares (its name table, PSCatLabs/pscat#1560), so one movie
-//!   per thread also means a fault in one movie cannot reach another.
+//!   parallel). The threads are for that parallelism and for the
+//!   budgets below (a stuck call can be abandoned with its thread), not
+//!   for isolation: since PSCatLabs/pscat#1560 a panic in one interpreter
+//!   leaves the per-thread state every interpreter on a thread shares
+//!   (its name table) whole, so other movies are unaffected either way.
 //! - **A wall-clock budget per call.** A load or a frame that runs past
 //!   its `timeout_ms` returns an error instead of holding the host: the
 //!   engine stops at the deadline when it can, the worker is interrupted
 //!   shortly after, and if it still has not answered the handle gives up
 //!   on that thread (it is left to finish on its own) and starts another.
 //!
-//! No panic crosses the boundary: the engine turns an interpreter panic
-//! into an error of kind `panic` (and poisons that movie), the worker
-//! catches anything else, and every exported function catches what is
-//! left. After a panic the handle's worker thread is retired, so the next
-//! load runs on a fresh thread.
+//! No panic crosses the boundary: PSCat contains a panic inside a run and
+//! the engine turns it into an error of kind `panic` (and poisons that
+//! movie), the engine catches one outside a run, the worker catches
+//! anything else, and every exported function catches what is left. After
+//! a panic the handle's worker thread is retired and the poisoned movie is
+//! never touched again (it is leaked, not dropped), so the next load runs
+//! on a fresh thread with nothing left over.
 //!
 //! Strings go in as NUL-terminated UTF-8. Strings and pixels come out as
 //! pointers into the handle: the pixels and the meta stay valid until the

@@ -101,8 +101,9 @@ git switch -c release-X.Y && git push -u origin release-X.Y
 The first release is **0.2.0** (owner, 2026-12-01), matching the 0.2
 milestone: cut `release-0.2` and start at `0.2.0-rc.1`. 0.1.0 is skipped;
 `Cargo.toml` said 0.1.0 from the start but it was never released. The
-branch is cut when milestone 0.2 is done (its last item is #58, the
-widgets), unless the owner asks for it earlier. The first
+branch is cut when milestone 0.2 is done (its remaining items: #43,
+#170, #76, #150), unless the owner asks for it earlier; the Widgets
+milestone (#58) continues independently. The first
 final release's `CHANGELOG.md` section lists every commit since the
 start, including the branch commits from before squash merges: replace it
 by hand in the release pull request with a short summary.
