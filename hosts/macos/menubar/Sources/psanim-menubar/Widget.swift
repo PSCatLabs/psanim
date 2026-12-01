@@ -79,7 +79,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         if config.windowPlace != nil {
             let d = Desk(config: config, host: host, index: deskIndex, positions: positions)
             d.widgetStart = t0
-            d.onOpenPanel = { [weak self] in self?.openPanel() }
+            d.onOpenPanel = { [weak self] view in self?.openPanel(from: view) }
             d.onImage = { [weak self] _ in self?.updateStatus() }
             desk = d
         }
@@ -245,9 +245,10 @@ final class Widget: NSObject, NSPopoverDelegate {
         openPanel()
     }
 
-    func openPanel() {
-        // Under the menu-bar item, else beside the desktop window.
-        guard let anchor = item?.button ?? desk?.view, !popover.isShown else { return }
+    /// The panel, beside `view` (the desktop window, from its menu), else
+    /// under the menu-bar item, else beside the desktop window.
+    func openPanel(from view: NSView? = nil) {
+        guard let anchor = view ?? item?.button ?? desk?.view, !popover.isShown else { return }
         if panel == nil {
             let p = Surface(kind: .panel, widget: config, host: host,
                             heightPx: Int((panelHeightPoints * scale).rounded()))

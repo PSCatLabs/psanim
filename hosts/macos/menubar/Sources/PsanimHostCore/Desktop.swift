@@ -227,7 +227,9 @@ public enum DesktopGeometry {
         let h = max(1, (box.height * scale).rounded(.down))
         guard let aspect, aspect > 0, box.width > 0, box.height > 0 else { return (nil, Int(min(maxPixels, h))) }
         let fitted = fit(aspect, in: CGRect(origin: .zero, size: box))
-        if box.width / box.height < aspect {
+        // A box made as height times the shape can come out a hair under
+        // it; that is the shape, loaded by the height.
+        if box.width / box.height < aspect * (1 - 1e-6) {
             // Width-limited: give the width.
             let w = min(maxPixels, max(1, (fitted.width * scale).rounded(.down)))
             return (Int(w), Int(max(1, (w / aspect).rounded())))
@@ -335,6 +337,24 @@ public enum DesktopGeometry {
     public static func snap(_ p: CGPoint, scale: CGFloat) -> CGPoint {
         let s = max(scale, 1)
         return CGPoint(x: (p.x * s).rounded() / s, y: (p.y * s).rounded() / s)
+    }
+
+    /// Where a picture of `pixels` at `scale` is drawn in a view of
+    /// `bounds`: 1:1, centred on the pixel grid, when it is the size the
+    /// view fits (to a point: the pixels were rounded), so it stays crisp;
+    /// else (a resize not yet drawn at the new size, growing or shrinking)
+    /// scaled to fit.
+    public static func imageRect(pixels: CGSize, scale: CGFloat, bounds: CGRect) -> CGRect {
+        let s = max(scale, 1)
+        let pts = CGSize(width: pixels.width / s, height: pixels.height / s)
+        guard pts.width > 0, pts.height > 0 else { return bounds }
+        let fitted = fit(pts.width / pts.height, in: bounds)
+        if abs(pts.width - fitted.width) <= 1 && abs(pts.height - fitted.height) <= 1 {
+            let o = snap(CGPoint(x: bounds.minX + (bounds.width - pts.width) / 2,
+                                 y: bounds.minY + (bounds.height - pts.height) / 2), scale: s)
+            return CGRect(origin: o, size: pts)
+        }
+        return fitted
     }
 
     /// The pointer at `point` (view coordinates, y up) in the movie's

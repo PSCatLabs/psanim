@@ -240,6 +240,32 @@ private func scratchURL() -> URL {
     #expect(p == CGRect(x: 40, y: 765, width: 100, height: 50))
 }
 
+@Test func whereThePictureIsDrawn() {
+    let px = CGSize(width: 360, height: 120)
+    // The size the window fits: 1:1, centred on the grid.
+    #expect(DesktopGeometry.imageRect(pixels: px, scale: 2, bounds: CGRect(x: 0, y: 0, width: 180, height: 60))
+        == CGRect(x: 0, y: 0, width: 180, height: 60))
+    // A free box with room around: 1:1 in the middle.
+    #expect(DesktopGeometry.imageRect(pixels: px, scale: 2, bounds: CGRect(x: 0, y: 0, width: 180, height: 100))
+        == CGRect(x: 0, y: 20, width: 180, height: 60))
+    // Growing, before the new size is drawn: scaled up to fit, not left small.
+    #expect(DesktopGeometry.imageRect(pixels: px, scale: 2, bounds: CGRect(x: 0, y: 0, width: 360, height: 120))
+        == CGRect(x: 0, y: 0, width: 360, height: 120))
+    // Shrinking: scaled down.
+    #expect(DesktopGeometry.imageRect(pixels: px, scale: 1, bounds: CGRect(x: 0, y: 0, width: 180, height: 60))
+        == CGRect(x: 0, y: 0, width: 180, height: 60))
+    // Pixels rounded down by one: still 1:1, on the grid.
+    #expect(DesktopGeometry.imageRect(pixels: CGSize(width: 359, height: 120), scale: 2,
+                                      bounds: CGRect(x: 0, y: 0, width: 180, height: 60))
+        == CGRect(x: 0.5, y: 0, width: 179.5, height: 60))
+}
+
+@Test func aBoxOfTheMoviesShapeLoadsByHeight() {
+    let a: CGFloat = 960.0 / 320.0
+    let h: CGFloat = 61.7
+    #expect(DesktopGeometry.renderSize(box: CGSize(width: h * a, height: h), aspect: a, scale: 2).width == nil)
+}
+
 @Test func snappingToPixels() {
     #expect(DesktopGeometry.snap(CGPoint(x: 10.3, y: 7.8), scale: 1) == CGPoint(x: 10, y: 8))
     #expect(DesktopGeometry.snap(CGPoint(x: 10.3, y: 7.8), scale: 2) == CGPoint(x: 10.5, y: 8))

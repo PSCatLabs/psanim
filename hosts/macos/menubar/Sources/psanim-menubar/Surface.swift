@@ -136,7 +136,7 @@ final class Surface {
         // without clearing this, so clear it here (the serial queue runs
         // that frame before the load anyway).
         inflight = false
-        let w = widget, h = host, px = heightPx, wpx = widthPx, params = params
+        let w = widget, h = host, px = heightPx, wpx = widthPx, params = self.params
         queue.async { [weak self] in
             var result: Result<MovieMeta, MovieError>
             var movie: Movie?

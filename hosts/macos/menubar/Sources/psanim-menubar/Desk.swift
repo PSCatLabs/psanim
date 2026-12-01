@@ -95,6 +95,9 @@ final class Desk: NSObject, NSWindowDelegate {
     /// Whether the box came from the config's `size` or a remembered size
     /// (else it follows the movie's shape at the configured height).
     private var boxGiven: Bool
+    /// The user resized the widget (now or before): its size is
+    /// remembered. A move alone keeps the config's size in charge.
+    private var sizeChosen: Bool
     private(set) var locked: Bool
     private(set) var hidden = false
     /// The size of the picture shown, in pixels (nil before the first).
@@ -105,7 +108,8 @@ final class Desk: NSObject, NSWindowDelegate {
     private var reloadTimer: Timer?
     private var errorText: String?
 
-    var onOpenPanel: (() -> Void)?
+    /// Open the widget's panel beside this view.
+    var onOpenPanel: ((NSView) -> Void)?
     var onHide: (() -> Void)?
     var onImage: ((MovieError?) -> Void)?
 
@@ -118,10 +122,12 @@ final class Desk: NSObject, NSWindowDelegate {
         self.positions = positions
         let saved = positions[config.name]
         locked = saved?.locked ?? false
-        if let w = saved?.width, let h = saved?.height, w > 0, h > 0 {
+        if config.desktop.resize != .fixed, let w = saved?.width, let h = saved?.height, w > 0, h > 0 {
             box = CGSize(width: w, height: h)
             boxGiven = true
+            sizeChosen = true
         } else {
+            sizeChosen = false
             box = config.desktopBox(aspect: nil)
             boxGiven = config.desktop.size != nil
         }
@@ -191,12 +197,9 @@ final class Desk: NSObject, NSWindowDelegate {
         let first = aspect == nil
         aspect = meta.aspect.map { CGFloat($0) }
         if first, let a = aspect {
-            if !boxGiven {
-                // The configured height, at the movie's shape.
-                setBox(config.desktopBox(aspect: Double(a)), save: false)
-            } else {
-                setBox(clamped(box), save: false)
-            }
+            // The configured height at the movie's shape, or the given box,
+            // within the size limits.
+            setBox(clamped(boxGiven ? box : config.desktopBox(aspect: Double(a))), save: false)
             applySize()
         }
     }
@@ -226,16 +229,7 @@ final class Desk: NSObject, NSWindowDelegate {
     /// when it fits, else (a resize not yet re-rendered) fitted.
     func layoutImage() {
         let b = view.bounds
-        var r = b
-        if let px = shownPixels {
-            let pts = CGSize(width: px.width / scale, height: px.height / scale)
-            if pts.width <= b.width + 0.5, pts.height <= b.height + 0.5 {
-                let o = DesktopGeometry.snap(CGPoint(x: (b.width - pts.width) / 2, y: (b.height - pts.height) / 2), scale: scale)
-                r = CGRect(origin: o, size: pts)
-            } else {
-                r = DesktopGeometry.fit(pts.width / max(pts.height, 1), in: b)
-            }
-        }
+        let r = shownPixels.map { DesktopGeometry.imageRect(pixels: $0, scale: scale, bounds: b) } ?? b
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         view.imageLayer.frame = r
@@ -273,7 +267,8 @@ final class Desk: NSObject, NSWindowDelegate {
     private func remember() {
         let f = window.frame
         positions.set(config.name, SavedPlace(
-            x: Double(f.minX), top: Double(f.maxY), width: Double(box.width), height: Double(box.height), locked: locked))
+            x: Double(f.minX), top: Double(f.maxY),
+            width: sizeChosen ? Double(box.width) : nil, height: sizeChosen ? Double(box.height) : nil, locked: locked))
     }
 
     /// The displays changed: back to the remembered place if it is on a
@@ -366,7 +361,10 @@ final class Desk: NSObject, NSWindowDelegate {
     func mouseUp(_ e: NSEvent) {
         if let d = drag {
             drag = nil
-            if case .resize = d.kind { applySize() }
+            if case .resize = d.kind, window.frame.size != d.frame.size {
+                sizeChosen = true
+                applySize()
+            }
             if window.frame != d.frame { remember() }
             return
         }
@@ -422,7 +420,7 @@ final class Desk: NSObject, NSWindowDelegate {
         NSMenu.popUpContextMenu(menu, with: e, for: view)
     }
 
-    @objc private func openPanel() { onOpenPanel?() }
+    @objc private func openPanel() { onOpenPanel?(view) }
 
     @objc private func toggleLock() {
         locked.toggle()
