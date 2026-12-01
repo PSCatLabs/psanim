@@ -12,12 +12,12 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   being asked.
 - **An issue ships with `/work-issue <N>`** (`.claude/skills/work-issue/`),
   never straight onto `main`; "Development process" below says where the
-  policy is. The skill reads only `SDLC.md`'s frontmatter, so also follow
-  its psanim blocks by hand: the blind before-and-after review of a
-  visible change (`docs/HANDOFF.md`, "Judging a film"), telling any other
-  psanim session before merging to `main` (and merging engine changes
-  together), and cancelling the merged branch's Pages run. Merging covers
-  psanim only, never PSCat.
+  policy is. The skill reads `SDLC.md`'s frontmatter, this file as the
+  repo rules, and `docs/merge-checklist.md` before every merge (the blind
+  before-and-after review of a visible change, cancelling the merged
+  branch's Pages run). Follow by hand only what is in neither: telling
+  any other psanim session before merging to `main` (and merging engine
+  changes together). Merging covers psanim only, never PSCat.
   `/sdlcify` (`.claude/skills/sdlcify/`) regenerates `SDLC.md` from its
   frontmatter.
 - **Build and test**: `cargo build --release`, `cargo test --release`,
