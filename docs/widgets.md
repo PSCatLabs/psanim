@@ -262,8 +262,9 @@ clocks, pointer, visibility, feeds, threads, processes. PSCat's
 7). Widgets need nothing new from PSCat to exist.
 
 What PSCat has today was read at commit `92dbb728` of its `main`. The
-lock pins `ef600eeb`, and between the two only `src/interp.rs` and
-`src/ops/font.rs` changed:
+lock pins `ef600eeb`. Between the two, `src/` changed only in fonts,
+`gfx.rs`, `pdf*.rs` and three lines of `interp.rs`; none of the files
+cited here except `font.rs`:
 
 - **Host API** (`src/host.rs`): `register_operator` (it can also replace
   a built-in, which is how psanim overrides `realtime` and `showpage`),
@@ -281,9 +282,11 @@ lock pins `ef600eeb`, and between the two only `src/interp.rs` and
 - **Panics**: `catch_unwind` appears only around third-party font and
   JPEG parsers (`src/guard.rs`, crate-private) and in the MCP server's
   tool calls. A panic while a program runs reaches the embedder.
-- **Threads**: an `Interp` holds `Rc` values, so it is not `Send`. That
-  means one interpreter per thread. Dropping an `Interp` during
-  thread-local teardown panics (`docs/pscat-integration.md`).
+- **Threads**: an `Interp` holds `Rc` values, so it is not `Send`: it
+  stays on the thread that made it (a thread can hold several).
+  `docs/pscat-integration.md` notes a panic when an `Interp` is dropped
+  during thread-local teardown; PSCatLabs/pscat#1404 is closed, not
+  rechecked here.
 - **Shared data**: the bundled font faces are parsed once per process (a
   static `OnceLock` in `src/font.rs`). The 12 to 18 MB per widget
   measured above is one wasm module instance per widget, a psanim-wasm
@@ -294,8 +297,9 @@ lock pins `ef600eeb`, and between the two only `src/interp.rs` and
   drew, but only for the SVG and PDF exporters. A host accessor for a
   raster render was not found (not checked further).
 - **C ABI**: `src/wasm.rs` (`ps_begin`, `ps_step`, `ps_pixels`, ...)
-  holds one global program that runs to completion. It has no handles
-  and no way to call a procedure again with new inputs.
+  keeps one interpreter in a `thread_local` and runs one program once,
+  stepped or whole. It has no handles and no call to run a procedure
+  again with new inputs.
 
 | Part | Owner | Why |
 |---|---|---|
@@ -312,13 +316,17 @@ lock pins `ef600eeb`, and between the two only `src/interp.rs` and
 
 ### What PSCat would add for a NeWS-style widget without psanim
 
-These are needed for a widget written against PSCat alone:
+Missing today, for a widget written against PSCat alone:
 
 1. A handle-based C ABI over `Interp`: open a program, define a value, call a named procedure, read RGBA, close. The wasm ABI does not cover this.
-2. A documented convention for interactive programs: a named procedure, for example `/redraw`, that the host calls after setting inputs with `define_value`, plus an example.
-3. Hit regions: an operator that tags the current path with a name while painting, and an `Interp` query for which tag holds a device point (built on `infill`).
-4. Text out of a raster render: the strings shown, with their device boxes, for a screen-reader label.
-5. A sandbox switch that makes `realtime`/`usertime` read a clock the host supplies, so a widget is reproducible without overriding operators.
+2. Text out of a raster render: the strings shown, with their device boxes, for a screen-reader label.
+
+Possible today through the host API; the ask is a standard form, so
+every host does not build its own:
+
+3. A documented convention for interactive programs: a named procedure, for example `/redraw`, that the host calls after setting inputs with `define_value`, plus an example.
+4. Hit regions: an operator that tags the current path with a name while painting, and an `Interp` query for which tag holds a device point (built on `infill`).
+5. A sandbox switch that makes `realtime`/`usertime` read a clock the host supplies, instead of each host replacing the operators.
 
 These would help psanim but are not needed for it to work:
 
@@ -347,9 +355,14 @@ psanim depends on PSCat.
   hosts) and copy a built `psanim.wasm` plus `psanim.js` for the web,
   which is a second artifact to version by hand. psanim publishes no
   release (roadmap: not on crates.io), so the pin would be a commit.
-  Each change that crosses the boundary means moving that pin, and CI in
-  pswidget would build psanim's wasm. psanim's CI does not build wasm or
-  run the widget page today.
+  psanim names PSCat by branch (`Cargo.toml`), and Cargo ignores a
+  dependency's lockfile, so pswidget's own lock would pick a PSCat commit
+  psanim may never have tested, unless pswidget pins PSCat too. Each
+  change that crosses the boundary means moving pins, and pswidget's CI
+  would build psanim's wasm (today only the Pages workflow does; the
+  `test` job does not run the widget page). `README.md`, `docs/wasm.md`,
+  `docs/HANDOFF.md`, `skills/psanim/references/modes.md` and
+  `scripts/build_site.py` refer to the widget files and would need links.
 - **Cost**: another pin to move, cross-repo changes for most features,
   and a third set of docs and CI. The gain is a smaller psanim and a
   boundary that keeps the host ABI honest.
