@@ -131,8 +131,10 @@ public enum FeedFetcher {
 
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = commandPath()
-        let argv = ["/bin/sh", "-c", command].map { strdup($0) } + [nil]
-        let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        // Typed out: Swift 6.3 cannot infer these (CI's toolchain).
+        let shellArgs: [String] = ["/bin/sh", "-c", command]
+        let argv: [UnsafeMutablePointer<CChar>?] = shellArgs.map { strdup($0) } + [nil]
+        let envp: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer {
             argv.forEach { free($0) }
             envp.forEach { free($0) }
