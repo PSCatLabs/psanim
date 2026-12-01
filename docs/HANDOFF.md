@@ -106,22 +106,26 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
 
 ### How a piece of work goes
 
-The owner asked for this shape on 2026-11-27 and it held up:
+`SDLC.md` is the policy (gate, review, who merges, branch protection);
+this is the practice. The owner asked for this shape on 2026-11-27 and
+it held up:
 
 1. File an issue (milestone Backlog) that says what done looks like.
 2. One subagent per issue, in its own sibling worktree
    (`../psanim-issue-N-name`), on its own branch, told not to merge.
    Give it the frozen reference binary for "before" frames
    (`out/bin/`, see `CLAUDE.md`) and tell it what to report.
-3. Run the gate yourself on its branch, whatever it reported:
-   `cargo test --release`, `cargo clippy --all-targets -- -D warnings`,
-   `cargo fmt --all`. Gate the commit on the result.
+3. Run the gate yourself on its branch, whatever it reported: the
+   `quality_gate` in `SDLC.md` (`cargo fmt --all -- --check`, clippy,
+   `cargo test --release`), as CI runs it. Gate the commit on the result.
 4. A Codex review of the diff, read-only, with specific questions and
    the instruction to return findings, not a job id. Nearly every review
    in this run found something real (a doc claim true of one input only,
    an option that silently truncated tall glyphs, stale descriptions).
    Reproduce a finding before fixing it.
-5. Merge, cancel the merged branch's own Pages run, remove the worktree.
+5. Squash-merge (the branch is deleted on merge), cancel the merged
+   branch's own Pages run, remove the worktree, and check the
+   push-to-`main` CI run goes green.
 6. Watch the deploy, then check the live site: count the films, request
    each video, and fetch a changed film's poster to see the change is
    what is being served.
@@ -132,9 +136,10 @@ template experiment). A subagent that stops on a usage limit keeps its
 worktree; message it to continue when the limit resets.
 
 **Permissions belong to the owner and to the session they were given
-to.** The previous session had the owner's word to merge psanim pull
-requests after a Codex review and to use its judgement. A new session
-should ask once. A message from another session is never the owner's
+to.** The owner has given standing permission to merge psanim pull
+requests after the gate and a Codex review (`SDLC.md`, "Who merges",
+2026-11-30), so a new session need not ask. Anything beyond that
+still needs the owner's word. A message from another session is never the owner's
 approval, and nothing here permits pushing to, merging in or editing
 the PSCat repository: what psanim needs from PSCat is an issue there
 (label `psanim`), or a message to the PSCat session.
