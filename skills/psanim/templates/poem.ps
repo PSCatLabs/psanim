@@ -116,29 +116,33 @@ notes length 1 lt notes length 5 gt or
 % ---- time, from the text ------------------------------------------------------
 % A note comes in whole: its kind, its words and its explanation fade in
 % together in a quarter of a second, stay for as long as they take to read
-% (0.24 s a word) and a second more, and fade out in a tenth of a second.
+% (0.24 s a word of the explanation, half that for the marked words, which
+% are already in the poem) and three quarters of a second more, and fade
+% out in a tenth of a second. Its words light up in the poem, with a rule
+% under them, and dim with it: nothing is left on the poem when it goes.
 % Each note starts and ends on a frame (of 30 a second, the template's
 % rate, with the film placed at 0), so its fade-out shows the same two
 % frames every time, at about 96% and 70%: no frame catches a note faint.
 % The next note starts the moment the last has gone, so no frame shows two
-% notes, and the next is a frame into its fade-in as it starts, so no
-% frame shows neither; the card's frame and the rule under its kind stay
-% throughout.
-% The reading comes in the same way and stays: the finished picture holds,
-% still, for its reading time and 2 s more, at least 3 s.
+% notes, and the next is two frames into its fade-in as it starts (more
+% than half there), so no frame shows neither; it is drawn from half a
+% frame before its start, so rounding cannot put that frame before it. The
+% card's frame and the rule under its kind stay throughout.
+% The reading comes in the same way, the only change on the screen, and
+% stays: the finished picture holds, still, for its reading time and 2 s
+% more, at least 3 s.
 /pm-rate 0.24 def                                                % seconds a word
 /pm-in 0.4 def                                                   % a line of the poem rising in
 /pm-tin 0.25 def                                                 % card text fading in
 /pm-tout 0.1 def                                                 % card text fading out: three frames
 /pm-onframe { 30 mul 0.001 sub ceiling 30 div } def              % seconds -> the next whole frame
 /pm-linegap { pm-words 0.25 mul 0.5 add } def                    % (line) -> gap before the next
-/pm-notedurs [ notes { dup 1 get pm-words exch 3 get pm-words add
-  pm-rate mul 1.0 add pm-tin add pm-tout add 3 max pm-onframe } forall ] def   % each note's time on the card
+/pm-notedurs [ notes { dup 1 get pm-words 0.5 mul exch 3 get pm-words add
+  pm-rate mul 0.75 add pm-tin add pm-tout add 3 max pm-onframe } forall ] def   % each note's time on the card
 /pm-notestarts [ 0 pm-notedurs { 1 index add } forall ] def      % and when each starts; the last, the reading
 /pm-walkdur pm-notestarts dup length 1 sub get def
-/pm-leave 0.4 def                                                % the rules under the words leaving at the close
 /pm-holddur reading pm-words pm-rate mul 2.0 add 3 max def       % the finished picture, still
-/pm-closedur pm-leave pm-holddur add def
+/pm-closedur pm-tin pm-holddur add def
 /pm-poemdur 0 poem { pm-linegap add } forall pm-in add 1.0 add
   0.25 add pm-onframe 0.25 sub def                               % so the walk starts on a frame
 /pm-total 0.25 pm-poemdur add pm-walkdur add pm-closedur add def
@@ -280,9 +284,13 @@ pm-cardy pm-cardh add pm-body 1 get pm-body 3 get add gt
   dup neg exch pm-tin exch sub /cubic-out tween } def
 /pm-alpha { % d lead -> the opacity of card text shown for d seconds: in, held, out
   pm-ahead exch dup pm-tout sub exch /cubic-in tween 1 exch sub min } def
-% a text after the first is a frame ahead as it fades in, so the frame
-% where the last has just gone already shows it, and the card is never blank
+% a text after the first is two frames ahead as it fades in, so the frame
+% where the last has just gone already shows it, more than half there, and
+% the card is never blank; it is drawn from half a frame early, so that
+% frame is never left out by the rounding of a sum of seconds
 /pm-frame 1 30 div def
+/pm-half pm-frame 2 div def
+/pm-lead pm-frame 2 mul pm-half sub def                          % its clock's lead, from half a frame early
 
 % ---- the film ----------------------------------------------------------------
 /scene {
@@ -302,23 +310,18 @@ pm-cardy pm-cardh add pm-body 1 get pm-body 3 get add gt
   % the card arrives with the first note and stays to the end
   /walk { /fade { pm-cardground } entering } frombeat
   /walk {
-    % each note's words are underlined as it arrives; the rules stay until
-    % the reading comes, then leave the poem clean
+    % each note: its words light up in the poem with a rule drawn under
+    % them, and the card says why, whole; then all three make way for the next
     0 1 notes length 1 sub { /pm-j exch def
-      pm-notestarts pm-j get pm-walkdur pm-leave add {
-        gsave pm-walkdur pm-notestarts pm-j get sub dup pm-leave add ramp 1 exch sub setalpha
-        notes pm-j get 0.1 0.6 /cubic-out tween pm-rule grestore
+      /pm-early pm-j 0 gt { pm-half } { 0 } ifelse def
+      pm-notestarts pm-j get pm-early sub dup pm-notedurs pm-j get add pm-early add {
+        span pm-j 0 gt { pm-lead } { 0 } ifelse pm-alpha /pm-a exch def
+        notes pm-j get pm-a pm-mark
+        gsave pm-a setalpha notes pm-j get 0.1 0.6 /cubic-out tween pm-rule grestore
+        gsave pm-a setalpha pm-j pm-note grestore
       } during
     } for
-    % each note: its words light up in the poem, and the card says why,
-    % whole, then makes way for the next
-    0 1 notes length 1 sub { /pm-j exch def
-      pm-notestarts pm-j get dup pm-notedurs pm-j get add {
-        notes pm-j get 0 pm-tin ramp span pm-tout sub span ramp sub pm-mark
-        gsave span pm-j 0 gt { pm-frame } { 0 } ifelse pm-alpha setalpha pm-j pm-note grestore
-      } during
-    } for
+    % the reading, whole, on the finished picture, the moment the last note has gone
+    pm-walkdur pm-half sub { gsave pm-lead pm-ahead setalpha pm-close grestore } after
   } frombeat
-  % the reading, whole, on the finished picture
-  /close { gsave pm-frame pm-ahead setalpha pm-close grestore } frombeat
 } def
