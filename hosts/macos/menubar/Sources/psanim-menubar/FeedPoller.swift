@@ -41,3 +41,42 @@ final class FeedPoller {
         DispatchQueue.main.async { [weak self] in self?.onResult?(name, r) }
     }
 }
+
+/// Samples a widget's `system` signals that share a rate: one timer and one
+/// reading of the counters for all of them, then each signal's value.
+final class SystemPoller {
+    let every: Double
+    private var group: SystemGroup   // touched on the queue only
+    private let queue: DispatchQueue
+    private var timer: DispatchSourceTimer?
+    /// On the main thread: each signal's value (or why there is none).
+    var onResult: (([(String, SystemValue)]) -> Void)?
+
+    init(signals: [(name: String, feed: FeedConfig)], every: Double, widget: String) {
+        self.every = every
+        group = SystemGroup(signals: signals)
+        queue = DispatchQueue(label: "psanim.system.\(widget).\(formatNumber(every))", qos: .utility)
+    }
+
+    func start() {
+        guard timer == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now(), repeating: every, leeway: .milliseconds(Int(every * 100)))
+        t.setEventHandler { [weak self] in self?.poll() }
+        timer = t
+        t.resume()
+    }
+
+    /// Stop (sleep, screen lock). The last sample is forgotten, so the
+    /// first rate after `start` is over one interval, not over the pause.
+    func stop() {
+        timer?.cancel()
+        timer = nil
+        queue.async { [weak self] in self?.group.reset() }
+    }
+
+    private func poll() {
+        let r = group.poll()
+        DispatchQueue.main.async { [weak self] in self?.onResult?(r) }
+    }
+}

@@ -52,6 +52,8 @@ final class Surface {
     private var streak = FailureStreak()
     private var retry: (at: CFTimeInterval, what: Recovery)?
     private var lastPixels: Data?
+    /// Which recorded readings the current movie has been given.
+    private var cursor = RecordCursor()
     private(set) var lastError: MovieError?
     /// Frames rendered.
     private(set) var framesDrawn = 0
@@ -125,6 +127,7 @@ final class Surface {
                     self.meta = meta
                     self.pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
                     self.lastPixels = nil
+                    self.cursor = RecordCursor()   // a new handle: give it the whole window
                 case .failure(let e):
                     self.movie = nil
                     if let m = movie { self.queue.async { m.close() } }
@@ -156,7 +159,7 @@ final class Surface {
     private(set) var gaveUp = false
 
     /// One display-link tick while this surface is visible.
-    func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)]) {
+    func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog) {
         if loading || gaveUp { return }
         if let r = retry {
             guard now >= r.at else { return }
@@ -171,6 +174,13 @@ final class Surface {
         let at = p.next(elapsed: elapsed, busy: inflight)
         pacer = p
         guard let at, let movie else { return }
+        // Recorded readings at their times on the movie's clock (the
+        // widget's clock through the time mode: `run` keeps them in order),
+        // and `sampletime`, the newest one's, for a window that moves only
+        // when a reading comes (`signalbetween`), so the frame can sleep.
+        let readings = cursor.take(from: log).map { ($0.name, p.movieTime($0.t), $0.value) }
+        var signals = signals
+        if let latest = log.latestTime { signals.append(("sampletime", p.movieTime(latest))) }
         inflight = true
         let gen = generation
         let template = kind == .menubar && surfaceConfig.template
@@ -179,6 +189,7 @@ final class Surface {
         // worker, an image that could not be made), so render.
         let showingFrame = lastPixels != nil
         queue.async { [weak self] in
+            for (k, t, v) in readings { movie.recordSignal(k, at: t, v) }
             for (k, v) in signals { movie.setSignal(k, v) }
             // The engine knows this frame would be the picture already
             // shown (it read no clock, or the same time, and none of the

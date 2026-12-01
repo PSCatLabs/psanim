@@ -1,0 +1,182 @@
+%!PS
+% monitor: CPU, memory, network and battery for the macOS menu-bar host.
+% The host's `system` feeds record these signals (hosts/macos/README.md):
+%   cpu           busy share of all cores, 0 to 100
+%   core          the number of cores; core0, core1 ... each core's share
+%   memory        memory used, percent of RAM; memory_used, memory_total in bytes
+%   pressure      memory pressure: 0 normal, 1 warning, 2 critical
+%   net_in        bytes a second received; net_out, sent
+%   battery       charge, percent; charging, 1 or 0 (unset on a Mac without one)
+%   sampletime    set by the host: the movie time of the newest reading
+% Every window of the past is read with `signalbetween` on times counted
+% back from `sampletime`, never from the clock, so the engine knows a frame
+% would repeat until a reading comes, and the host sleeps through it.
+%
+% /Compact 1 (the menu bar): a CPU sparkline and the CPU share, in white,
+%   for a template image (macOS tints it for a light or dark bar).
+% /Compact 0 (the panel): cards for the CPU (and each core), memory, the
+%   network, and the battery when there is one.
+/Compact 0 param /compact exch def      % 1: the menu-bar view
+/Window 60 param /win exch def          % seconds of the past in the panel's sparklines
+/BarWindow 30 param /barwin exch def    % in the menu bar's
+/Step 1 param /step exch def            % seconds between readings: the feeds' `every`
+compact 1 eq
+  { << /Size [56 20] /Duration 60 /FPS 2 /Background /transparent /Title (System monitor) >> animation }
+  { << /Size [360 226] /Duration 60 /FPS 2 /Background /transparent /Title (System monitor) >> animation }
+ifelse
+/pkchart use
+/ths [/good 70 /warn 90 /bad] def
+
+% the movie time of the newest reading; -1 before the first
+/st { /sampletime hassignal { /sampletime signal } { -1 } ifelse } def
+% /name has -> bool       a reading of it has come
+/has { hassignal st 0 ge and } def
+% /name latest -> v       its newest reading
+/latest { st st 2 signalbetween 1 get } def
+% /name w hist -> [v ...] from     its readings over the last w seconds (or
+%   since the first reading, at movie time 0), one a step, and where the
+%   first sits as a fraction of the window (sparkline's /From)
+/hist {
+  /hw exch def /hn exch def
+  /ht0 st hw sub 0 max def
+  /hk st ht0 sub step div floor cvi def
+  hk 1 ge {
+    hn st hk step mul sub st hk 1 add signalbetween
+    1 hk step mul hw div sub
+  } { [ ] 1 } ifelse
+} def
+% [v ...] -> hi     the largest
+/peak { 0 exch { max } forall } def
+% bytes/s -> (text)
+/fmtrate {
+  dup 1e3 lt { 0 fmtnum ( B/s) strcat } {
+    dup 1e6 lt { 1e3 div (KB/s) } { dup 1e9 lt { 1e6 div (MB/s) } { 1e9 div (GB/s) } ifelse } ifelse
+    exch dup 9.95 lt { 1 } { 0 } ifelse fmtnum ( ) strcat exch strcat
+  } ifelse
+} def
+/gib 1073741824 def
+% x y size nodata -     a quiet dash where a value has not come yet
+/nodata { /muted ink /title exch face moveto (\342\200\223) show } def
+
+% --- the menu bar ---------------------------------------------------------
+/menubar {
+  /cpu has {
+    /cpu barwin hist /fr exch def /vs exch def
+    vs length 2 ge {
+      vs [1 3.5 20 13] << /Range [0 100] /Role [1 1 1] /Fill 0.6 /Width 1.2 /Dot false /From fr /To 1 >> sparkline
+    } if
+    1 setgray /Helvetica-Bold 12 face
+    55 6 moveto /cpu latest 0 fmtnum (%) strcat showright
+  } {
+    0.6 setgray /Helvetica-Bold 12 face 55 6 moveto (\342\200\223) showright
+  } ifelse
+} def
+
+% --- the panel ------------------------------------------------------------
+/titlesize 11 def
+% box (title) card -> box     a card with a title; the box inside it
+/card { << /Title 3 -1 roll /Size titlesize >> panel } def
+
+/cpucard {
+  (CPU) card aload pop /bh exch def /bw exch def /by exch def /bx exch def
+  /cpu has {
+    /v /cpu latest def
+    % the share, large, in its threshold's colour
+    v ths thresholdrole ink /title 30 face
+    bx by 34 add moveto v 0 fmtnum show
+    /muted ink /title 14 face ( %) show
+    % the last minute
+    /cpu win hist /fr exch def /vs exch def
+    vs length 2 ge {
+      vs [bx 100 add by 30 add bw 100 sub bh 30 sub] << /Range [0 100] /Role /accent2 /Fill 0.16 /From fr /To 1 >> sparkline
+    } if
+  } { bx by 34 add 30 nodata } ifelse
+  % each core: a thin bar filled to its share, red only when the core is flat out
+  /core has {
+    /n /core latest cvi def
+    n 0 gt {
+      /gap 3 def /cw bw gap n 1 sub mul sub n div def
+      0 1 n 1 sub { /i exch def
+        /nm (core) i 4 string cvs strcat cvn def
+        /x bx i cw gap add mul add def
+        /line ink gsave 0.45 setalpha x by cw 20 rectfill grestore
+        nm has {
+          /cv nm latest def
+          cv [/accent2 90 /bad] thresholdrole ink x by cw cv 100 div 0 1 clamp 20 mul rectfill
+        } if
+      } for
+    } if
+  } if
+} def
+
+% Memory: how full, calmly (a full memory is normal on macOS), with the
+% pressure, which is what matters, as the card's lamp.
+/memcard {
+  << /Title (Memory) /Size titlesize
+     /pressure has { /Status /pressure latest [/good 0.5 /warn 1.5 /bad] thresholdrole } if >> panel /mb exch def
+  /memory has {
+    /memory latest
+    [ mb 0 get mb 1 get 12 add mb 2 get mb 3 get 12 sub ]
+    << /Range [0 100] /Thresholds [/accent2] /Unit (%) /Thick 0.15 >> dial
+    /memory_used has /memory_total has and {
+      /muted ink /body 10 face
+      mb 0 get mb 2 get 2 div add mb 1 get 1 add moveto
+      /memory_used latest gib div 1 fmtnum ( of ) strcat /memory_total latest gib div 0 fmtnum strcat ( GB) strcat showcenter
+    } if
+  } { mb 0 get 4 add mb 1 get 30 add 30 nodata } ifelse
+} def
+
+% (label) /signal role y0 h netrow -
+/netrow {
+  /rh exch def /ry exch def /rrole exch def /rsig exch def /rlab exch def
+  /muted ink /body 10 face bx ry rh 0.62 mul add moveto rlab show
+  rsig has {
+    /fg ink /title 17 face bx ry rh 0.12 mul add moveto rsig latest fmtrate show
+    rsig win hist /fr exch def /vs exch def
+    vs length 2 ge {
+      vs [bx 104 add ry 3 add bw 104 sub rh 6 sub]
+        << /Range [0 vs peak 1.15 mul 10000 max] /Role rrole /Fill 0.16 /From fr /To 1 >> sparkline
+    } if
+  } { bx ry rh 0.12 mul add 17 nodata } ifelse
+} def
+
+/netcard {
+  (Network) card aload pop /bh exch def /bw exch def /by exch def /bx exch def
+  (In) /net_in /accent2 by bh 2 div add bh 2 div netrow
+  (Out) /net_out /accent3 by bh 2 div netrow
+} def
+
+/batterycard {
+  (Battery) card aload pop /bh exch def /bw exch def /by exch def /bx exch def
+  /b /battery latest def
+  /chg /charging has { /charging latest 0.5 gt } { false } ifelse def
+  /role chg { /good } { b 20 lt { /bad } { b 40 lt { /warn } { /good } ifelse } ifelse } ifelse def
+  role ink /title 26 face bx by 30 add moveto b 0 fmtnum show
+  /muted ink /title 12 face ( %) show
+  % a battery drawn to its charge
+  /iw bw 10 sub 60 min def /ih 16 def /ix bx def /iy by 4 add def
+  /line ink 1.5 setlinewidth newpath [ix iy iw ih] 3 roundpath stroke
+  ix iw add 1.5 add iy 5 add 2.5 6 rectfill
+  role ink ix 3 add iy 3 add iw 6 sub b 100 div 0 1 clamp mul ih 6 sub rectfill
+  % charging: a bolt across it
+  chg {
+    /fg ink newpath
+    ix iw 2 div add iy translate
+    -1 ih 0.92 mul moveto 4 ih 0.48 mul lineto 0.5 ih 0.48 mul lineto 1.5 ih 0.08 mul lineto
+    -4 ih 0.54 mul lineto -0.5 ih 0.54 mul lineto closepath
+    gsave /surface ink 2 setlinewidth 1 setlinejoin stroke grestore fill
+  } if
+} def
+
+/panelview {
+  /top [3 117 236 106] def
+  /battery has {
+    top cpucard [242 117 115 106] memcard
+    [3 3 236 108] netcard [242 3 115 108] batterycard
+  } {
+    top cpucard [242 117 115 106] memcard
+    [3 3 354 108] netcard
+  } ifelse
+} def
+
+/scene { compact 1 eq { menubar } { panelview } ifelse } def

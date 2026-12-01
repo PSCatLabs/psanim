@@ -1,6 +1,8 @@
 // --render-once DIR: the host's own path (config, one poll of each feed,
 // load, signals, render, premultiplied CGImage, PNG) for every widget and
-// surface, without any UI. For checking a config, and for CI.
+// surface, without any UI. For checking a config, and for CI. A `system`
+// feed is sampled every `every` seconds from 0 to `--at` (at least once
+// past the first sample, since a rate needs two), in real time.
 import CoreGraphics
 import Foundation
 import PsanimHostCore
@@ -17,7 +19,8 @@ enum RenderOnce {
         var mismatches = 0
         for w in config.widgets {
             var signals: [String: Double] = [:]
-            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock {
+            var log = SignalLog()
+            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock && feed.feed != .system {
                 if let v = feed.initial { signals[name] = v }
                 switch FeedFetcher.fetch(feed) {
                 case .success(let v):
@@ -26,7 +29,9 @@ enum RenderOnce {
                 case .failure(let e):
                     print("  \(w.name): feed \(name): \(e.message)\(signals[name].map { " (using \(formatNumber($0)))" } ?? "")")
                 }
+                if feed.record, let v = signals.removeValue(forKey: name) { log.append(name, t: 0, value: v) }
             }
+            sampleSystem(w, until: elapsed, into: &log, held: &signals)
             let clockNames = w.signals.filter { $0.value.feed == .clock }.map(\.key)
             let frameSig = frameSignals(signals, clockNames: clockNames)
             var failed = false
@@ -53,6 +58,8 @@ enum RenderOnce {
                             params: w.params(for: surface), height: px, timeoutMs: w.timeoutMs)
                         var pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
                         let at = pacer.next(elapsed: elapsed) ?? 0
+                        for r in log.window { movie.recordSignal(r.name, at: pacer.movieTime(r.t), r.value) }
+                        if let latest = log.latestTime { movie.setSignal("sampletime", pacer.movieTime(latest)) }
                         for (k, v) in frameSig { movie.setSignal(k, v) }
                         var f = try movie.render(at: at)
                         if template { f.pixels = Images.templatePixels(f) }
@@ -72,8 +79,9 @@ enum RenderOnce {
                     var files = ["\(base).png"]
                     do {
                         try Images.writePNG(img, to: out.appendingPathComponent("\(base).png"))
-                        if kind == .menubar {
-                            // As it would sit on a light and on a dark menu bar.
+                        do {
+                            // As it would sit on a light and on a dark menu bar,
+                            // or in a light and a dark popover.
                             let isTemplate = template && error == nil
                             for (bgName, bg) in [("light", (0.93, 0.93, 0.93)), ("dark", (0.16, 0.16, 0.17))] {
                                 if let c = Images.composite(img, over: bg, template: isTemplate) {
@@ -101,5 +109,45 @@ enum RenderOnce {
         }
         print(mismatches == 0 ? "ok" : "\(mismatches) widget(s) not as expected")
         return mismatches == 0 ? 0 : 1
+    }
+
+    /// Sample the widget's `system` feeds every `every` seconds from 0 to
+    /// `until` (and at least one interval, for a first rate), recording
+    /// each value at its time (or holding the last, when not recorded);
+    /// print the last of each.
+    static func sampleSystem(_ w: WidgetConfig, until: Double, into log: inout SignalLog, held: inout [String: Double]) {
+        let feeds = w.signals.filter { $0.value.feed == .system }.sorted { $0.key < $1.key }
+        guard !feeds.isEmpty else { return }
+        var groups: [Double: SystemGroup] = [:]
+        for (every, list) in Dictionary(grouping: feeds, by: { $0.value.every }) {
+            groups[every] = SystemGroup(signals: list.map { ($0.key, $0.value) })
+        }
+        let span = max(until, groups.keys.max() ?? 1)
+        // Every group's sample times, in order.
+        var times: [(Double, Double)] = []
+        for every in groups.keys {
+            var t = 0.0
+            while t <= span + 1e-9 { times.append((t, every)); t += every }
+        }
+        times.sort { $0.0 < $1.0 }
+        let start = Date()
+        var last: [String: String] = [:]
+        for (t, every) in times {
+            let wait = t - Date().timeIntervalSince(start)
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+            let now = Date().timeIntervalSince(start)
+            for (name, value) in groups[every]!.poll(now: ProcessInfo.processInfo.systemUptime) {
+                let recorded = w.signals[name]?.record ?? true
+                switch value {
+                case .values(let vs):
+                    for (n, v) in vs { if recorded { log.append(n, t: now, value: v) } else { held[n] = v } }
+                    last[name] = vs.map { "\($0.0) = \(formatNumber(($0.1 * 100).rounded() / 100))" }.joined(separator: ", ")
+                case .pending: last[name] = last[name] ?? "\(name): no value yet (a rate needs two samples)"
+                case .absent(let why): last[name] = "\(name): none (\(why))"
+                case .failure(let e): last[name] = "\(name): \(e.message)"
+                }
+            }
+        }
+        for (name, _) in feeds { print("  \(w.name): system \(last[name] ?? name)") }
     }
 }

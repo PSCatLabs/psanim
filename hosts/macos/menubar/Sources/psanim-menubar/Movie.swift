@@ -124,6 +124,14 @@ final class Movie {
         _ = psanim_set_signal(h, name, value)
     }
 
+    /// Add a reading of `name` at movie time `t`, keeping the earlier ones
+    /// (`signalago`, `signalseries`, `signalbetween` read them). A reading
+    /// earlier than the track's newest starts the track again.
+    func recordSignal(_ name: String, at t: Double, _ value: Double) {
+        guard let h = handle, !name.contains("\0") else { return }
+        _ = psanim_record_signal(h, name, t, value)
+    }
+
     /// Whether rendering `t` now, with the signals as set, would draw the
     /// last render's picture again (the engine knows which time words,
     /// signals and events that frame read). False when it cannot tell.

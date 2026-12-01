@@ -20,7 +20,8 @@ let package = Package(
         .systemLibrary(name: "CPsanim", path: "Sources/CPsanim"),
         // Config, feeds and frame pacing: no AppKit and no library, so
         // `swift test` runs without the Rust build.
-        .target(name: "PsanimHostCore"),
+        // IOKit for the system feed's battery (power sources).
+        .target(name: "PsanimHostCore", linkerSettings: [.linkedFramework("IOKit")]),
         .executableTarget(
             name: "psanim-menubar",
             dependencies: ["CPsanim", "PsanimHostCore"],

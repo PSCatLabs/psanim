@@ -64,6 +64,9 @@ public enum FeedKind: String, Decodable {
     case command
     /// An HTTP GET every `every` seconds; the JSON value at `path` is the value.
     case http
+    /// The machine's CPU, memory, network or battery (`metric`), read through
+    /// host APIs every `every` seconds (default 1).
+    case system
 }
 
 public struct FeedConfig: Decodable, Equatable {
@@ -84,9 +87,18 @@ public struct FeedConfig: Decodable, Equatable {
     public var otherwise: Double?
     /// The value before the first poll answers.
     public var initial: Double?
+    /// A `system` feed: what it reads.
+    public var metric: SystemMetric?
+    /// A `system` feed of `net_in` or `net_out`: one interface (`en0`); all
+    /// but loopback without it.
+    public var interface: String?
+    /// Keep each reading with its time (the movie's `signalago`,
+    /// `signalseries` and `signalbetween` read the past), instead of
+    /// holding the latest. Default: true for a `system` feed, else false.
+    public var record: Bool
 
     enum CodingKeys: String, CodingKey {
-        case feed, command, url, path, every, timeout, cwd, map, initial
+        case feed, command, url, path, every, timeout, cwd, map, initial, metric, interface, record
         case otherwise = "default"
     }
 
@@ -96,21 +108,40 @@ public struct FeedConfig: Decodable, Equatable {
         command = try c.decodeIfPresent(String.self, forKey: .command)
         url = try c.decodeIfPresent(String.self, forKey: .url)
         path = try c.decodeIfPresent(String.self, forKey: .path)
-        every = try c.decodeIfPresent(Double.self, forKey: .every) ?? 60
+        every = try c.decodeIfPresent(Double.self, forKey: .every) ?? (feed == .system ? 1 : 60)
         timeout = try c.decodeIfPresent(Double.self, forKey: .timeout) ?? min(30, max(1, every))
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         map = try c.decodeIfPresent([String: Double].self, forKey: .map) ?? [:]
         otherwise = try c.decodeIfPresent(Double.self, forKey: .otherwise)
         initial = try c.decodeIfPresent(Double.self, forKey: .initial)
+        metric = try c.decodeIfPresent(SystemMetric.self, forKey: .metric)
+        interface = try c.decodeIfPresent(String.self, forKey: .interface)
+        record = try c.decodeIfPresent(Bool.self, forKey: .record) ?? (feed == .system)
         switch feed {
         case .command where command == nil:
             throw DecodingError.dataCorruptedError(forKey: .command, in: c, debugDescription: "a command feed needs `command`")
         case .http where url == nil:
             throw DecodingError.dataCorruptedError(forKey: .url, in: c, debugDescription: "an http feed needs `url`")
+        case .system where metric == nil:
+            throw DecodingError.dataCorruptedError(
+                forKey: .metric, in: c,
+                debugDescription: "a system feed needs `metric`: \(SystemMetric.allCases.map(\.rawValue).joined(separator: ", "))")
         default: break
         }
-        if !(every >= 1 && every <= 86400) {
-            throw DecodingError.dataCorruptedError(forKey: .every, in: c, debugDescription: "`every` is 1 to 86400 seconds")
+        if metric != nil && feed != .system {
+            throw DecodingError.dataCorruptedError(forKey: .metric, in: c, debugDescription: "`metric` is for a system feed")
+        }
+        if interface != nil && !(metric == .netIn || metric == .netOut) {
+            throw DecodingError.dataCorruptedError(forKey: .interface, in: c, debugDescription: "`interface` is for net_in and net_out")
+        }
+        if record && feed == .clock {
+            throw DecodingError.dataCorruptedError(forKey: .record, in: c, debugDescription: "a clock feed is not recorded")
+        }
+        // A system reading is cheap, so it may be taken more often than a command.
+        let least = feed == .system ? 0.25 : 1
+        if !(every >= least && every <= 86400) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .every, in: c, debugDescription: "`every` is \(formatNumber(least)) to 86400 seconds")
         }
         if !(timeout > 0 && timeout <= 600) {
             throw DecodingError.dataCorruptedError(forKey: .timeout, in: c, debugDescription: "`timeout` is above 0 and at most 600 seconds")

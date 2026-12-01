@@ -28,6 +28,26 @@
           "initial": 80
         }
       }
+    },
+    {
+      "name": "monitor",
+      "source": "../widgets/monitor.ps",
+      "time": "run",
+      "fps": 2,
+      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "panel": { "height": 226 },
+      "signals": {
+        "cpu": { "feed": "system", "metric": "cpu" },
+        "core": { "feed": "system", "metric": "cores" },
+        "memory": { "feed": "system", "metric": "memory" },
+        "memory_used": { "feed": "system", "metric": "memory_used" },
+        "memory_total": { "feed": "system", "metric": "memory_total" },
+        "pressure": { "feed": "system", "metric": "pressure" },
+        "net_in": { "feed": "system", "metric": "net_in" },
+        "net_out": { "feed": "system", "metric": "net_out" },
+        "battery": { "feed": "system", "metric": "battery" },
+        "charging": { "feed": "system", "metric": "charging" }
+      }
     }
   ]
 }
