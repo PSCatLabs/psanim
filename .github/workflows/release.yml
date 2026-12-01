@@ -1,14 +1,14 @@
 # The release pipeline. The procedure, the owner's one-time setup and what
 # to do when a stage fails are in docs/RELEASING.md; the policy is SDLC.md,
-# "Releases".
+# "Release lifecycle".
 #
 # Trigger: push the tag vX.Y.Z (or vX.Y.Z-rc.N) on the release PR's merge
 # commit on release-X.Y (scripts/release.sh opens that PR). Stages,
 # reversible first:
 #
 #   verify    the tag equals v + Cargo.toml's version and is on release-X.Y;
-#             the quality gate (SDLC.md, quality_gate) with the pinned
-#             toolchain
+#             the quality gate's cargo steps (SDLC.md, quality_gate) with
+#             the pinned toolchain; its FFI smoke test runs in ci.yml
 #   binaries  the CLI: aarch64-apple-darwin, x86_64-unknown-linux-gnu
 #   wasm      the browser engine (scripts/build_wasm.sh) and the web player,
 #             smoke-tested in Node, as one zip
@@ -50,7 +50,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The same toolchain as ci.yml and SDLC.md's rust_toolchain; move them together.
+  # The same toolchain as ci.yml (SDLC.md, "The toolchain is pinned"); move them together.
   RELEASE_TOOLCHAIN: "1.96.1"
   # The one required reviewer of the `release` environment: the owner
   # (`gh api users/jeromebanks --jq .id`; docs/RELEASING.md, one-time setup).
@@ -103,7 +103,7 @@ jobs:
             echo "::$level::the tag $TAG does not match Cargo.toml's version $VERSION"
             problems=1
           fi
-          # Release tags live on release-X.Y (SDLC.md, "Branches").
+          # Release tags live on release-X.Y (SDLC.md, "Release lifecycle").
           if git rev-parse -q --verify "refs/remotes/origin/release-$SERIES" >/dev/null &&
              git merge-base --is-ancestor HEAD "origin/release-$SERIES"; then
             echo "HEAD is on release-$SERIES"

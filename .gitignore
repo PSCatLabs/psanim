@@ -5,3 +5,8 @@
 /web/psanim.wasm
 /.playwright-mcp
 /site/
+
+# sdlcify: common ignores
+*.swp
+*.swo
+*~

@@ -1,6 +1,6 @@
 # Builds the site (docs and rendered films) and deploys it to GitHub Pages.
 #
-# When it deploys (SDLC.md, "Releases"; PSCat's policy, PSCatLabs/pscat#1547
+# When it deploys (SDLC.md, "Release lifecycle"; PSCat's policy, PSCatLabs/pscat#1547
 # item 7): on a final release tag vX.Y.Z, and on a manual "Run workflow".
 # Not on every push to main. main runs ahead of the release, so the public
 # site now shows the released psanim, and a merge to main no longer costs
