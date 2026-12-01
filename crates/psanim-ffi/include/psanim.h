@@ -100,6 +100,16 @@ int32_t psanim_unload(psanim_movie *h);
  * width * height * 4 bytes of RGBA, rows top to bottom. */
 int32_t psanim_render(psanim_movie *h, double time);
 
+/* 1 when rendering `time` now, with the inputs as they are, would draw
+ * exactly the picture psanim_pixels holds from the last render (the frame
+ * read no clock, or this is the same time, and no signal or event it read
+ * changed), so a host can keep that picture and skip the render. 0 when it
+ * would not, or the library cannot tell (nothing rendered, the last render
+ * failed, a poisoned movie, a busy worker); -1 for a NULL handle. Runs no
+ * PostScript and leaves the error strings alone. Set the frame's signals
+ * first, then ask. */
+int32_t psanim_unchanged(psanim_movie *h, double time);
+
 /* Inputs for the frames rendered from now on. */
 int32_t psanim_set_signal(psanim_movie *h, const char *name, double value);
 int32_t psanim_record_signal(psanim_movie *h, const char *name, double t, double value);

@@ -28,7 +28,7 @@ static void *const exported[] = {
     (void *)psanim_copy_pixels,  (void *)psanim_meta,          (void *)psanim_error,
     (void *)psanim_error_text,   (void *)psanim_output,        (void *)psanim_last_steps,
     (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
-    (void *)psanim_stuck_threads,
+    (void *)psanim_stuck_threads, (void *)psanim_unchanged,
 };
 
 #define CHECK(cond, ...)                                                   \
@@ -145,6 +145,11 @@ int main(int argc, char **argv) {
     CHECK(psanim_copy_pixels(h, copy, len) == len && memcmp(copy, px, len) == 0, "copy");
     free(copy);
     CHECK(psanim_error(h)[0] == '\0', "error after success: %s", psanim_error(h));
+    /* The clock reads its start and the movie's time: the same moment is
+     * the same picture, a second later is not. */
+    CHECK(psanim_unchanged(h, 1.0) == 1, "unchanged at the same time");
+    CHECK(psanim_unchanged(h, 2.0) == 0, "changed a second later");
+    CHECK(psanim_unchanged(NULL, 1.0) == -1, "unchanged on a null handle");
 
     /* A second handle at once, on its own thread. */
     psanim_movie *g = psanim_new();

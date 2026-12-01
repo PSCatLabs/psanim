@@ -292,12 +292,22 @@ Xcode; Swift Testing ships with them), one external display at scale
   tested in its Rust tests; it was not triggered through this host. The
   `timeout` kind (native work past the budget) was not triggered either.
   The runaway fixture is stopped by the engine's own limit.
-- **Wasted frames.** A movie that loops at 30 fps is rendered at its
-  frame rate even when its picture does not change, as the build light
-  does when green or amber. The host only avoids setting an identical
-  image. Knowing a frame is unchanged without rendering it needs
-  dependency tracking in the engine (`docs/widgets.md`, "Sleeping when
-  nothing changes"). Meanwhile, set `fps` low.
+- **Wasted frames** (issue #78). Before each frame a surface asks the
+  library (`psanim_unchanged`) whether the frame would repeat the last
+  picture, and does not render it if so: the engine records which time
+  words, signals and events a frame read (`docs/widgets.md`, "Sleeping
+  when nothing changes"). The green and amber build lights now render
+  once and then sleep. Measured with `--timer --stats` for 20 s and the
+  feeds fixed (`echo success`, `echo in_progress`, `echo failure`), 15
+  fps, 2a1c532 against this change: the green light rendered 297 frames
+  (295 with the same pixels) before and 1 after, the engine saying the
+  other 297 would repeat; amber 299 (297 the same) before and 1 after.
+  The red light pulses (it reads `globaltime`) and still renders every
+  frame (300 before, 299 after). The clock reads the `clock` signal,
+  which changes every tick, so it still renders at its `fps`. `--stats`
+  prints, per surface: `asked` (frames the pacer sent), `slept` (the
+  engine said they would repeat), `drawn` (rendered), `same` (rendered,
+  pixels unchanged) and `skipped`.
 - No pointer or key input reaches the widgets (`mousex`, `click` ...), and
   no events.
 - All widgets run in one process. A runaway or panicking movie is

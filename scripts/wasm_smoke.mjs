@@ -44,6 +44,10 @@ const noon = Uint8Array.from(engine.render(0).data);
 assert.deepEqual(Uint8Array.from(engine.render(5000).data), noon, "a signal-driven clock ignores movie time");
 engine.setSignal("clock", 13 * 3600);
 assert.notDeepEqual(Uint8Array.from(engine.render(0).data), noon, "and follows its signal");
+// True sleep: the clock reads its signal, not the movie's time.
+assert.equal(engine.unchanged(10), true, "the same signal at another time is the same picture");
+engine.setSignal("clock", 13 * 3600 + 1);
+assert.equal(engine.unchanged(10), false, "a new signal value is a new picture");
 engine.open("<< /Size [8 8] >> animation /scene { /tap sinceevent 1 lt { 1 } { 0 } ifelse 0 0 setrgbcolor 0 0 8 8 rectfill } def");
 engine.event("tap", 2);
 assert.equal(engine.render(1.5).data[0], 0, "no event before 2 s");

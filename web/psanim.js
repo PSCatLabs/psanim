@@ -8,6 +8,7 @@
 //   engine.open(engine.catalog("clock-digital"), { params: { Signal: "clock" } });
 //   engine.setSignal("clock", 12 * 3600);               // live inputs
 //   engine.event("click", 3.2);                         // an event at movie time 3.2
+//   if (!engine.unchanged(1.3)) draw(engine.render(1.3)); // skip a frame that would repeat
 //
 // The module is the same engine as the native `psanim` binary; there is no
 // generated glue, only the C ABI in crates/psanim-wasm.
@@ -97,6 +98,17 @@ export class PsAnim {
     const height = this.x.pa_height();
     const data = new Uint8ClampedArray(this.x.memory.buffer, this.x.pa_pixels_ptr(), width * height * 4);
     return { width, height, data };
+  }
+
+  /**
+   * Whether rendering `time` now, with the signals and events as they are,
+   * would draw exactly the last render's picture: true only when the
+   * engine knows (the last frame read no clock, or this is the same time,
+   * and every signal and event it read is as it was). A live host asks
+   * before each frame and keeps the picture it has on true.
+   */
+  unchanged(time) {
+    return this.x.pa_unchanged(time) === 1;
   }
 
   /** Set a signal the program reads with `/name signal`. */

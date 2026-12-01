@@ -124,6 +124,14 @@ final class Movie {
         _ = psanim_set_signal(h, name, value)
     }
 
+    /// Whether rendering `t` now, with the signals as set, would draw the
+    /// last render's picture again (the engine knows which time words,
+    /// signals and events that frame read). False when it cannot tell.
+    func unchanged(at t: Double) -> Bool {
+        guard let h = handle else { return false }
+        return psanim_unchanged(h, t) == 1
+    }
+
     func render(at t: Double) throws -> Frame {
         guard let h = handle else { throw MovieError(kind: "closed", message: "the movie is closed") }
         if psanim_render(h, t) != 0 { throw lastError() }
