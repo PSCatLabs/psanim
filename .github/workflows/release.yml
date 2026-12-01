@@ -92,9 +92,12 @@ jobs:
             REAL=false
             TAG="v$VERSION"
           fi
+          # A real run fails on these; a dry run only warns.
+          level=warning
+          [ "$REAL" = true ] && level=error
           problems=0
           if [ "$TAG" != "v$VERSION" ]; then
-            echo "::error::the tag $TAG does not match Cargo.toml's version $VERSION"
+            echo "::$level::the tag $TAG does not match Cargo.toml's version $VERSION"
             problems=1
           fi
           # Release tags live on release-X.Y (SDLC.md, "Branches").
@@ -102,7 +105,7 @@ jobs:
              git merge-base --is-ancestor HEAD "origin/release-$SERIES"; then
             echo "HEAD is on release-$SERIES"
           else
-            echo "::error::$(git rev-parse --short HEAD) is not on origin/release-$SERIES"
+            echo "::$level::$(git rev-parse --short HEAD) is not on origin/release-$SERIES"
             problems=1
           fi
           if [ "$REAL" = true ] && [ "$problems" = 1 ]; then

@@ -1,11 +1,12 @@
 # The quality gate (SDLC.md, `quality_gate`): format, lint and the whole
-# test suite, on every pull request and every push to main. Branch
-# protection requires the `test` job before a pull request can merge.
+# test suite, on every pull request and every push to main or a release-*
+# branch. Branch protection requires the `test` job before a pull request
+# can merge.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release-*"]
   pull_request:
   workflow_dispatch:
 
