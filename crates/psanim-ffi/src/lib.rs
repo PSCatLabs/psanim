@@ -492,8 +492,11 @@ impl Inner {
                 1
             }
             Err(fail) => {
-                // Not loaded: refused (busy), abandoned or panicked.
-                self.loaded = false;
+                // Not loaded: refused (busy), abandoned or panicked. A
+                // refused load never reached the worker, so the movie
+                // before is still there: retire the worker, which drops
+                // it on its own thread, so no movie is left behind.
+                self.retire();
                 let (json, text) = fail.json();
                 self.set_error(&json, &text);
                 1
@@ -512,6 +515,8 @@ impl Inner {
             return 1;
         }
         let premultiplied = self.premultiplied;
+        // Steps belong to the frame tried now, even if no answer comes.
+        self.last_steps = 0;
         let result = self.call(self.timeout, move |slot, _| {
             let Some(movie) = slot.movie.as_mut() else {
                 let msg = "no movie is loaded";
@@ -807,20 +812,29 @@ pub unsafe extern "C" fn psanim_unload(h: *mut PsanimMovie) -> i32 {
         if !inner.loaded {
             return 0;
         }
-        let r = match inner.call(Some(QUICK), |slot, _| {
+        match inner.call(Some(QUICK), |slot, _| {
             if let Some(m) = slot.movie.take() {
                 drop_quietly(m);
             }
         }) {
-            Ok(()) => 0,
+            Ok(()) => {
+                inner.loaded = false;
+                0
+            }
+            Err(Fail::Busy) => {
+                // Not sent: retire the idle worker instead, which drops
+                // the movie on its own thread as it ends.
+                inner.retire();
+                0
+            }
             Err(fail) => {
+                // Abandoned or panicked: the worker is already retired.
+                inner.retire();
                 let (json, text) = fail.json();
                 inner.set_error(&json, &text);
                 1
             }
-        };
-        inner.loaded = false;
-        r
+        }
     })
 }
 
@@ -1146,19 +1160,37 @@ pub unsafe extern "C" fn psanim_catalog_source(name: *const c_char) -> *const c_
 pub mod testing {
     use super::*;
 
-    /// Run on the worker of `h` a job that sleeps for `sleep`, under
+    /// A gate stuck jobs wait at until the test opens it.
+    #[derive(Default)]
+    pub struct Gate {
+        open: Mutex<bool>,
+        cv: std::sync::Condvar,
+    }
+
+    impl Gate {
+        pub fn open(&self) {
+            *self.open.lock().unwrap() = true;
+            self.cv.notify_all();
+        }
+
+        fn wait(&self) {
+            let mut open = self.open.lock().unwrap();
+            while !*open {
+                open = self.cv.wait(open).unwrap();
+            }
+        }
+    }
+
+    /// Run on the worker of `h` a job that waits at `gate`, under
     /// `deadline`: `"ok"`, `"timeout"` (abandoned), `"busy"` (refused) or
     /// `"other"`.
     ///
     /// # Safety
     /// `h` must be a live handle.
-    pub unsafe fn stall(h: *mut PsanimMovie, deadline: Duration, sleep: Duration) -> &'static str {
+    pub unsafe fn stall(h: *mut PsanimMovie, deadline: Duration, gate: Arc<Gate>) -> &'static str {
         // SAFETY: the caller's contract.
         let m = unsafe { handle(h) }.expect("a live handle");
-        match m
-            .lock()
-            .call(Some(deadline), move |_, _| std::thread::sleep(sleep))
-        {
+        match m.lock().call(Some(deadline), move |_, _| gate.wait()) {
             Ok(()) => "ok",
             Err(Fail::Timeout(_)) => "timeout",
             Err(Fail::Busy) => "busy",

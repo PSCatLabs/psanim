@@ -2,6 +2,7 @@
 //! binary of its own, since it fills that bound for the whole process.
 
 use std::ffi::{CStr, CString};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use psanim_ffi::*;
@@ -36,19 +37,19 @@ fn abandoned_threads_never_pass_the_bound() {
         })
         .collect();
 
-    // Concurrent: n calls at once, each stuck past its budget.
+    // Concurrent: n calls at once, each stuck past its budget at a gate
+    // that stays shut until the end, so no place is given back meanwhile
+    // and the counts do not depend on timing.
+    let gate = Arc::new(testing::Gate::default());
     let results: Vec<&str> = std::thread::scope(|scope| {
         let joins: Vec<_> = hs[..n]
             .iter()
             .map(|&h| {
+                let gate = gate.clone();
                 scope.spawn(move || {
                     // SAFETY: a live handle, used by this thread alone.
                     unsafe {
-                        testing::stall(
-                            h as *mut PsanimMovie,
-                            Duration::from_millis(300),
-                            Duration::from_secs(4),
-                        )
+                        testing::stall(h as *mut PsanimMovie, Duration::from_millis(100), gate)
                     }
                 })
             })
@@ -60,26 +61,39 @@ fn abandoned_threads_never_pass_the_bound() {
     assert_eq!(count("busy"), extra, "{results:?}");
     assert_eq!(psanim_stuck_threads(), MAX_BUSY_THREADS);
 
-    // Sequential: a render on a loaded movie, then a load, are refused
-    // without running while the abandoned threads hold the bound.
+    // Sequential, at the bound: a render on a loaded movie and a load are
+    // refused without running.
     let last = hs[n] as *mut PsanimMovie;
-    let t0 = Instant::now();
     // SAFETY: a live handle.
     assert_eq!(unsafe { psanim_render(last, 0.5) }, 1);
     assert!(error(last).contains("\"kind\":\"busy\""), "{}", error(last));
     assert_eq!(load(last), 1);
     assert!(error(last).contains("\"kind\":\"busy\""), "{}", error(last));
-    assert!(
-        t0.elapsed() < Duration::from_millis(200),
-        "{:?}",
-        t0.elapsed()
-    );
+    // The refused load left no movie behind: nothing renders, and
+    // unloading has nothing to do.
+    // SAFETY: a live handle.
+    unsafe {
+        assert_eq!(psanim_render(last, 0.5), 1);
+        assert!(error(last).contains("nomovie"), "{}", error(last));
+        assert_eq!(psanim_unload(last), 0);
+    }
+    // An unload at the bound still drops the movie (a handle whose stall
+    // was refused still has its movie loaded).
+    let refused = results.iter().position(|r| *r == "busy").unwrap();
+    let other = hs[refused] as *mut PsanimMovie;
+    // SAFETY: a live handle.
+    unsafe {
+        assert_eq!(psanim_unload(other), 0, "{}", error(other));
+        assert_eq!(psanim_render(other, 0.5), 1);
+        assert!(error(other).contains("nomovie"), "{}", error(other));
+    }
     assert_eq!(psanim_stuck_threads(), MAX_BUSY_THREADS);
 
-    // As the abandoned threads end, their places come back.
+    // Open the gate: as the abandoned threads end, their places come back.
+    gate.open();
     let t1 = Instant::now();
-    while psanim_stuck_threads() > 0 && t1.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(50));
+    while psanim_stuck_threads() > 0 && t1.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(psanim_stuck_threads(), 0);
     assert_eq!(load(last), 0, "{}", error(last));
