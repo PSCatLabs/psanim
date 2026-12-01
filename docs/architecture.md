@@ -195,7 +195,12 @@ gets a frame.
   caller makes one).
 - **Layers** swap the interpreter's canvas for a transparent page
   (`pscat`'s `swap_canvas`) and composite in `raster.rs`: opacity, blend
-  modes, a three-pass box blur.
+  modes, a three-pass box blur. The page is canvas-sized (PSCat draws
+  only onto one), but the work is not: a layer's end finds the box of
+  what was painted on it, and blur, glow, clip and composite touch only
+  that box grown by the spread and cut to the component's box. Finished
+  pages are kept as spares with the box they are dirty in, so the next
+  layer clears only that.
 - **Parallelism** (`render.rs`): an interpreter is not `Send`, so each
   worker thread loads its own `Movie` and renders the frames it pulls
   from a shared counter; the calling thread reorders them for the sink.
