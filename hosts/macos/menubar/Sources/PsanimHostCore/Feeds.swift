@@ -231,7 +231,8 @@ public enum FeedFetcher {
         return fetch.result.get()
     }
 
-    /// One poll of a command or HTTP feed (not the clock).
+    /// One poll of a command or HTTP feed. A clock feed reads the clock; a
+    /// system feed is read by a `SystemGroup`, which keeps the reading before.
     public static func fetch(_ feed: FeedConfig) -> Result<Double, FeedError> {
         switch feed.feed {
         case .clock:
@@ -242,6 +243,8 @@ public enum FeedFetcher {
         case .http:
             return get(feed.url ?? "", timeout: feed.timeout)
                 .flatMap { httpFeedValue($0, path: feed.path, map: feed.map, otherwise: feed.otherwise) }
+        case .system:
+            return .failure(FeedError("a system feed is read by its group"))
         }
     }
 }

@@ -16,8 +16,16 @@ final class Widget: NSObject, NSPopoverDelegate {
     private let t0 = CACurrentMediaTime()
     private var signals: [String: Double] = [:]
     private var feedErrors: [String: String] = [:]
+    /// Signals with nothing to read (a Mac with no battery): left unset,
+    /// said once on stderr, not in the panel.
+    private var feedAbsent: [String: String] = [:]
     private var pollers: [FeedPoller] = []
+    private var systemPollers: [SystemPoller] = []
     private let clockNames: [String]
+    /// Readings of the recorded signals, given to each movie with their times.
+    private var log = SignalLog()
+    /// The signals that are recorded rather than set (a `cores` feed adds one per core).
+    private var recorded: Set<String> = []
 
     init(config: WidgetConfig, host: HostConfig) {
         self.config = config
@@ -26,12 +34,25 @@ final class Widget: NSObject, NSPopoverDelegate {
         bar = Surface(kind: .menubar, widget: config, host: host, heightPx: 36)
         clockNames = config.signals.filter { $0.value.feed == .clock }.map(\.key)
         super.init()
-        for (name, feed) in config.signals {
-            if let v = feed.initial { signals[name] = v }
-            guard feed.feed != .clock else { continue }
-            let p = FeedPoller(signal: name, config: feed, widget: config.name)
-            p.onResult = { [weak self] n, r in self?.feedResult(n, r) }
-            pollers.append(p)
+        var system: [Double: [(name: String, feed: FeedConfig)]] = [:]
+        for (name, feed) in config.signals.sorted(by: { $0.key < $1.key }) {
+            if feed.record { recorded.insert(name) }
+            if let v = feed.initial {
+                if feed.record { log.append(name, t: 0, value: v) } else { signals[name] = v }
+            }
+            switch feed.feed {
+            case .clock: continue
+            case .system: system[feed.every, default: []].append((name, feed))
+            case .command, .http:
+                let p = FeedPoller(signal: name, config: feed, widget: config.name)
+                p.onResult = { [weak self] n, r in self?.feedResult(n, r) }
+                pollers.append(p)
+            }
+        }
+        for (every, group) in system.sorted(by: { $0.key < $1.key }) {
+            let p = SystemPoller(signals: group, every: every, widget: config.name)
+            p.onResult = { [weak self] r in self?.systemResult(r) }
+            systemPollers.append(p)
         }
         if let button = item.button {
             button.title = config.name   // until the first frame
@@ -71,14 +92,14 @@ final class Widget: NSObject, NSPopoverDelegate {
         let elapsed = now - t0
         let sig = frameSignals(signals, clockNames: clockNames)
         if let w = item.button?.window, w.occlusionState.contains(.visible) {
-            bar.tick(now: now, elapsed: elapsed, signals: sig)
+            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log)
         }
         // The panel's first frame is drawn before its window can be
         // visible: until then the popover has nothing to show, no size.
         if popover.isShown, let panel,
            panel.framesDrawn == 0 || panelImage.window?.occlusionState.contains(.visible) == true
         {
-            panel.tick(now: now, elapsed: elapsed, signals: sig)
+            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log)
         }
     }
 
@@ -95,24 +116,75 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     // MARK: feeds
 
-    func startFeeds() { pollers.forEach { $0.start() } }
-    func stopFeeds() { pollers.forEach { $0.stop() } }
+    func startFeeds() {
+        pollers.forEach { $0.start() }
+        systemPollers.forEach { $0.start() }
+    }
+
+    func stopFeeds() {
+        pollers.forEach { $0.stop() }
+        systemPollers.forEach { $0.stop() }
+    }
 
     private func feedResult(_ name: String, _ r: Result<Double, FeedError>) {
         switch r {
-        case .success(let v):
-            feedErrors[name] = nil
-            if signals[name] != v {
-                signals[name] = v
-                bar.markDirty()
-                panel?.markDirty()
-            }
-        case .failure(let e):
-            // The signal keeps its last value; the panel says why it is stale.
-            feedErrors[name] = e.message
-            FileHandle.standardError.write(Data("psanim-menubar: \(config.name): feed \(name): \(e.message)\n".utf8))
+        case .success(let v): took([(name, v)])
+        case .failure(let e): failed(name, e.message)
         }
         updateStatus()
+    }
+
+    private func systemResult(_ results: [(String, SystemValue)]) {
+        var values: [(String, Double)] = []
+        for (name, r) in results {
+            switch r {
+            case .values(let vs):
+                // A `cores` feed's per-core signals are recorded as the feed is.
+                if config.signals[name]?.record == true { vs.forEach { recorded.insert($0.0) } }
+                values += vs
+                feedErrors[name] = nil
+            case .pending:
+                break
+            case .absent(let why):
+                if feedAbsent[name] != why {
+                    FileHandle.standardError.write(Data("psanim-menubar: \(config.name): feed \(name): \(why); left unset\n".utf8))
+                }
+                feedAbsent[name] = why
+            case .failure(let e):
+                failed(name, e.message)
+            }
+        }
+        took(values)
+        updateStatus()
+    }
+
+    /// New values: recorded with the time they came, or held until the next.
+    private func took(_ values: [(String, Double)]) {
+        let t = CACurrentMediaTime() - t0
+        var changed = false
+        for (name, v) in values {
+            feedErrors[name] = nil
+            if recorded.contains(name) {
+                log.append(name, t: t, value: v)
+                changed = true
+            } else if signals[name] != v {
+                signals[name] = v
+                changed = true
+            }
+        }
+        if changed {
+            bar.markDirty()
+            panel?.markDirty()
+        }
+    }
+
+    /// A failed poll: the signal keeps its last value, and the panel says
+    /// why it is stale. The same reason again is not printed again.
+    private func failed(_ name: String, _ message: String) {
+        if feedErrors[name] != message {
+            FileHandle.standardError.write(Data("psanim-menubar: \(config.name): feed \(name): \(message)\n".utf8))
+        }
+        feedErrors[name] = message
     }
 
     /// Everything after the first wake: marks every surface to draw again.
@@ -180,12 +252,15 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     private func updateStatus() {
         var lines: [String] = []
+        // Recorded signals are what the widget draws, often many: only
+        // their errors are listed.
         for (name, v) in signals.sorted(by: { $0.key < $1.key }) {
             lines.append("\(name) = \(formatNumber(v))\(feedErrors[name].map { "  (stale: \($0))" } ?? "")")
         }
         for (name, e) in feedErrors.sorted(by: { $0.key < $1.key }) where signals[name] == nil {
             lines.append("\(name): \(e)")
         }
+
         for s in [bar, panel].compactMap({ $0 }) {
             if let e = s.lastError {
                 lines.append("\(s.kind.rawValue): \(e.kind): \(e.message.split(separator: "\n").first ?? "")")

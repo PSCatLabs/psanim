@@ -20,7 +20,8 @@ let usage = """
     --open-panel NAME
                diagnostics: open that widget's panel at launch, as a click would
     --render-once DIR
-               no UI: poll each feed once, render each widget's menu-bar and
+               no UI: poll each feed once (a system feed every `every` seconds
+               until --at, in real time), render each widget's menu-bar and
                panel views to PNG files in DIR, and exit (1 if a widget failed
                that was not marked "expect_error")
     --at S     with --render-once: seconds since the widget opened (default 1)
