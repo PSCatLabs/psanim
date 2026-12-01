@@ -126,22 +126,102 @@ ok  cli::help) def
 /tdbar   session /dbar    planmark def
 /ts      session /shipped planmark def
 
+% ---- one clock: the scoreboard reads the screen's own session ---------------------------
+% The plan is data: its /Events are t kind arg triples, where kind 3 prints Texts[arg] as a
+% new line and kind 4 redraws the last line with it. The bar, the dots and the screen's
+% persistence all read the plan, so the screen and the scoreboard agree on every frame.
+/evs session /Events get def  /txs session /Texts get def
+/printed? { % j -> bool : event j prints or redraws a line
+  evs exch 1 add get dup 3 eq exch 4 eq or
+} def
+/linesafter { % t0 [(prefix) ...] cap -> n : lines starting with a prefix, printed from t0 to now (at most cap)
+  /la-cap exch def /la-pre exch def /la-t0 exch def /la-n 0 def
+  0 3 evs length 1 sub { /j exch def
+    evs j get now gt { exit } if
+    evs j get la-t0 ge evs j 1 add get 3 eq and {
+      txs evs j 2 add get cvi get /la-s exch def
+      false la-pre { la-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
+      { /la-n la-n 1 add def } if
+    } if
+  } for
+  la-n la-cap min
+} def
+/barframe? { % (text) (label) -> pct true | false : is the text a frame of that label's bar?
+  ( [) strcat anchorsearch {
+    pop (] ) search { pop pop (%) search { exch pop exch pop cvi true } { pop false } ifelse } { pop false } ifelse
+  } { pop false } ifelse
+} def
+/barnow { % (label) -> pct : the frame of that bar on the screen now (0 before the first)
+  /bn-l exch def /bn-p 0 def
+  0 3 evs length 1 sub { /j exch def
+    evs j get now gt { exit } if
+    j printed? { txs evs j 2 add get cvi get bn-l barframe? { /bn-p exch def } if } if
+  } for
+  bn-p
+} def
+/barwhen { % (label) pct -> t : when that bar's frame first reads pct (1000 if never)
+  /bw-p exch def /bw-l exch def /bw-t 1000 def
+  0 3 evs length 1 sub { /j exch def
+    j printed? bw-t 1000 eq and {
+      txs evs j 2 add get cvi get bw-l barframe? { bw-p eq { /bw-t evs j get def } if } if
+    } if
+  } for
+  bw-t
+} def
+/barvalues { % (label) -> [pct ...] : every value that bar shows
+  /bv-l exch def
+  [ txs { bv-l barframe? not { } if } forall ]
+} def
+
 << /Size [1280 720] /Duration session planlength hold add /FPS 30 /Seed 5
    /Title (Ship It)
    /Description (A hacker-movie night shift at an old green terminal in PSCat's Phosphor face: a release is built, one test goes red, a one-line fix, a green run, and a deploy, while a pipeline, a progress bar and a grid of test dots keep score.)
 >> animation
 
 % ---- the parts: all catalog entries ----------------------------------------------------
-/tty /terminal << /Params << /Plan session /Font crtface /Rows 16 /Cols 44 /Hold hold /Persistence 0.45 /PowerOn 0.8 >> >> instance
+% the screen, twice: as it is, and without persistence for the moments it scrolls
+/ttyopts { << /Plan session /Font crtface /Rows 16 /Cols 44 /Hold hold /PowerOn 0.8 >> } def
+/tty  /terminal << /Seed 5 /Params ttyopts dup /Persistence 0.45 put >> instance
+/ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
 /pipe1 /pipeline << /Params << /Stages [(build) (test) (ship)] /Fail 1
           /Times [ tb tt tf tf 0.9 add ] >> >> instance
 /pipe2 /pipeline << /Params << /Stages [(build) (test) (ship)]
           /Times [ -1 0 tp 0.3 add tt2 sub ts tt2 sub ] >> >> instance
-/dots1 /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Seconds tf tt sub >> >> instance
-/dots2 /testdots << /Params << /Count 24 /Cols 8 /Fails [] /Seconds tp tt2 sub >> >> instance
-/bar1 /progress << /Params << /Seconds tbarend tbar sub /Ease /linear >> >> instance
-/bar2 /progress << /Params << /Seconds ts tdbar sub /Ease /linear /Color [0.55 0.9 0.4] >> >> instance
+% the dots and the bars show what the screen shows: a still for each value it reaches
+/named { % (prefix) n -> /prefixn
+  3 string cvs strcat cvn
+} def
+0 1 24 { /k exch def
+  (dots1-) k named /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value k 24 div >> >> instance
+  (dots2-) k named /testdots << /Params << /Count 24 /Cols 8 /Fails [] /Mode /value /Value k 24 div >> >> instance
+} for
+/barcolor << (build) [0.36 0.78 0.98] (deploy) [0.55 0.9 0.4] >> def
+[ (build) (deploy) ] { /bl exch def
+  bl barvalues { /bp exch def
+    bl (-) strcat bp named /progress << /Params << /Mode /value /Value bp 100 div /Color barcolor bl get >> >> instance
+  } forall
+  % at 100% it finishes on its own clock, to turn green and shine as it does
+  bl (-done) strcat cvn /progress << /Params << /Seconds 1 /Ease /linear /Color barcolor bl get >> >> instance
+} forall
 /runner /spinner << /Params << /Resolve ts tb sub /Color [0.4 0.85 0.55] >> >> instance
+
+/bar { % (label) box : that bar, at the screen's value
+  /br-b exch def /br-l exch def
+  br-l barnow dup 100 ge {
+    pop br-l (-done) strcat cvn << /At br-l 100 barwhen 1.3 sub /Box br-b /After /hold >> place
+  } {
+    br-l (-) strcat exch named << /Box br-b >> place
+  } ifelse
+} def
+/scrolled { % -> bool : the screen's top rows moved in the last 0.2 s (a scroll or a clear)
+  now 0.2 ge {
+    session now 16 44 screenat pop pop /sa exch def
+    session now 0.2 sub 16 44 screenat pop pop /sb exch def
+    false 0 1 1 { /r exch def
+      r sa length lt r sb length lt and { sa r get sb r get ne or } if
+    } for
+  } { false } ifelse
+} def
 
 % ---- the picture ------------------------------------------------------------------------
 /colx 830 def  /colw 425 def
@@ -175,19 +255,18 @@ ok  cli::help) def
 /scene {
   wall
   pulse
-  /tty << /Box [25 60 780 585] /After /hold >> place
+  scrolled { /ttyq } { /tty } ifelse << /Box [25 60 780 585] /After /hold >> place
 
   (PIPELINE) 690 caption
   0 tt2 { /pipe1 << /Box [colx 590 colw 85] /Before /hold /After /hold >> place } during
   tt2 1000 { /pipe2 << /Box [colx 590 colw 85] /After /hold >> place } during
 
   now td lt { (BUILD) } { (DEPLOY) } ifelse 560 caption
-  0 td { /bar1 << /At tbar 0.3 sub /Box [colx 480 colw 65] /Before /hold /After /hold >> place } during
-  td 1000 { /bar2 << /At tdbar td sub 0.3 sub /Box [colx 480 colw 65] /Before /hold /After /hold >> place } during
+  now td lt { (build) } { (deploy) } ifelse [colx 480 colw 65] bar
 
   (TESTS) 448 caption
-  0 tt2 { /dots1 << /At tt 0.3 sub /Box [colx 215 colw 226] /Before /hold /After /hold >> place } during
-  tt2 1000 { /dots2 << /At -0.3 /Box [colx 215 colw 226] /Before /hold /After /hold >> place } during
+  now tt2 lt { (dots1-) tt [(ok  ) (FAIL)] 24 linesafter } { (dots2-) tt2 [(ok  ) (FAIL)] 24 linesafter } ifelse named
+    << /Box [colx 215 colw 226] /At now tt lt { now } { 0 } ifelse >> place   % still until the tests start
 
   (RELEASE) 188 caption
   /runner << /At tb /Box [colx 137 add 30 150 150] /After /hold >> place

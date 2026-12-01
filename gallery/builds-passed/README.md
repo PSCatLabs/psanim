@@ -36,11 +36,18 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
   dashboard to the stage (`u pbox pend between`: boxes are plain arrays).
 - **Time comes from one place.** The terminal's session is a plan the host
   makes (`sessionplan`) and gives to the terminal as `/Plan`, so the host can
-  ask it for marks (`session /built planmark`). The dots start at the mark
-  where the tests begin and run as long as the test lines do
-  (`/Seconds ta tr sub`); the pipeline's stage boundaries are marks
-  (`/Times [ ty tb tt ... ]`). Slow the typing or add a line and everything
-  after it moves.
+  ask it for marks (`session /built planmark`). The pipeline's stage
+  boundaries are marks (`/Times [ ty tb tt ... ]`). The dots read the plan
+  itself: its `/Events` say when each line is printed, so on every frame
+  the host counts the `test ` lines on the screen since the run began and
+  places the matching still of the dots (`/Mode /value`, one instance for
+  each count). On their own clock they ran behind the screen (#141). Slow
+  the typing or add a line and everything after it moves.
+- **Persistence, but not while scrolling.** The terminal is made twice,
+  with `/Persistence` 0.6 and 0, and the host places the second whenever
+  the screen's top rows differ from those of 0.2 s before: a scroll, or the
+  clear before the finale. Otherwise the ghost of the old screen, one row
+  off, doubled the words.
 - **`componentduration`** sets the film's length: the finale starts half a
   second after the screen clears, and the movie lasts as long as the finale
   does (`fstart /cheer componentduration add`). Instances are made before the

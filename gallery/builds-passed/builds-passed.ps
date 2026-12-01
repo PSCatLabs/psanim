@@ -44,6 +44,32 @@
 /tb session /built planmark def   /tr session /run planmark def     /ta session /ran planmark def
 /tt session /result planmark def  /tc ok { session /clear planmark } { 1000 } ifelse def   /ty session /typed planmark def
 
+% ---- one clock: the dots read the screen's own session ------------------------------------
+% The plan is data: its /Events are t kind arg triples, where kind 3 prints Texts[arg] as a line. The dots
+% count the test lines the screen has printed, so the two agree on every frame.
+/evs session /Events get def  /txs session /Texts get def
+/linesafter { % t0 [(prefix) ...] cap -> n : lines starting with a prefix, printed from t0 to now (at most cap)
+  /la-cap exch def /la-pre exch def /la-t0 exch def /la-n 0 def
+  0 3 evs length 1 sub { /j exch def
+    evs j get now gt { exit } if
+    evs j get la-t0 ge evs j 1 add get 3 eq and {
+      txs evs j 2 add get cvi get /la-s exch def
+      false la-pre { la-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
+      { /la-n la-n 1 add def } if
+    } if
+  } for
+  la-n la-cap min
+} def
+/scrolled { % -> bool : the screen's top rows moved in the last 0.2 s (a scroll or a clear)
+  now 0.2 ge {
+    session now 15 42 screenat pop pop /sa exch def
+    session now 0.2 sub 15 42 screenat pop pop /sb exch def
+    false 0 1 1 { /r exch def
+      r sa length lt r sb length lt and { sa r get sb r get ne or } if
+    } for
+  } { false } ifelse
+} def
+
 % ---- the parts -----------------------------------------------------------------------------
 /bursts [0.5 1.0 1.4 1.8 2.1 2.4 2.7 3.0 3.3] def                  % the finale's event track
 /cheer /fireworks << /Seed 7 /Params << /Style /finale /Bursts bursts /Message (Huzzah!)
@@ -60,10 +86,17 @@
 >> animation
 /pktype use
 
-/tty  /terminal << /Params << /Plan session /Font crtface /Rows 15 /Cols 42 /Hold ok { 1 } { 5 } ifelse /PowerOn 0.8 >> >> instance
+% the screen, twice: as it is, and without persistence for the moments it scrolls or clears
+/ttyopts { << /Plan session /Font crtface /Rows 15 /Cols 42 /Hold ok { 1 } { 5 } ifelse /PowerOn 0.8 >> } def
+/tty  /terminal << /Seed 5 /Params ttyopts dup /Persistence 0.6 put >> instance
+/ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
 /ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse
          /Times [ ty tb tt ok { tc 0.3 sub } { tt 1 add } ifelse ] >> >> instance
-/dots /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Seconds ta tr sub >> >> instance
+% the dots show what the screen shows: a still for each count of test lines
+0 1 24 { /k exch def
+  (dots-) k 3 string cvs strcat cvn
+    /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value k 24 div >> >> instance
+} for
 
 % ---- the picture ------------------------------------------------------------------------------
 /term [30 60 800 600] def
@@ -86,7 +119,7 @@
   off 1 lt {
     ok { 1 } { 1 tt 1.5 add tt 2.8 add ramp sub } ifelse {                    % (a failed run's screen just fades)
       gsave term /c boxpoint translate 1 1 off sub 0.01 max scale term /c boxpoint neg exch neg exch translate
-        /tty << /Box term /After /hold >> place
+        scrolled { /ttyq } { /tty } ifelse << /Box term /After /hold >> place
       grestore } faded } if
   ok not {                                                                   % ... or it stays, and goes quiet
     1 0.2 0.2 setrgbcolor [tt] sincelast -3 mul 2.718281828 exch exp 0.2 mul setalpha 0 0 width height rectfill 1 setalpha
@@ -97,6 +130,7 @@
     } faded } if
 
   /ci   u pbox pend between << /After /hold >> at
-  /dots u dbox dend between << /At tr 0.3 sub /Before /hold /After /hold >> at
+  (dots-) tr [(test )] 24 linesafter 3 string cvs strcat cvn u dbox dend between
+    << /At now tr lt { now } { 0 } ifelse >> at                                % still until the tests start
   ok { /paper << /At fstart >> place } if
 } def
