@@ -251,22 +251,116 @@ on the demo page cost about 100 MB. Two ways down, neither built:
   a Worker per widget (above), which keeps that isolation and costs a
   module instance each, as before.
 
-## What belongs in PSCat and what in psanim
+## Which layer owns what (issue #162)
 
-- **PSCat**: the interpreter, the sandbox (read roots, no writes, step
-  and memory limits), drawing, fonts. A widget system needs nothing new
-  from PSCat to exist. Things that would belong there if wanted: a
-  cheaper way to share one set of fonts and libraries between many
-  interpreters in one process (it would help any host, not only
-  widgets), and a per-interpreter memory limit that does not need a
-  process-wide tracking allocator.
-- **psanim**: time, signals, events, parameters, components, the catalog,
-  and everything in this note: the time policies, live events, dependency
-  tracking for sleep, hit regions, the host elements. These are about
-  animation and its inputs, which PSCat deliberately knows nothing about
-  (`docs/HANDOFF.md`, decision 7).
-- **The host** (a page, a desktop app): the wall clock, the pointer, the
-  event loop, scheduling and visibility. psanim never reads these itself.
+**The rule.** A feature goes to PSCat if a host with no timeline would
+need it: a NeWS-style widget, a PostScript program with inputs that is
+redrawn when they change. It stays in psanim if it involves time, scenes
+or the catalog. It goes to the host if it touches the OS or the page:
+clocks, pointer, visibility, feeds, threads, processes. PSCat's
+`pscat::host` knows nothing about animation (`docs/HANDOFF.md`, decision
+7). Widgets need nothing new from PSCat to exist.
+
+What PSCat has today was read at commit `92dbb728` of its `main`. The
+lock pins `ef600eeb`, and between the two only `src/interp.rs` and
+`src/ops/font.rs` changed:
+
+- **Host API** (`src/host.rs`): `register_operator` (it can also replace
+  a built-in, which is how psanim overrides `realtime` and `showpage`),
+  `pop_value`/`push_value`/`lookup`/`define_value`,
+  `current_path`/`set_current_path` (user space), `error_details`,
+  `set_interrupt`, `add_virtual_file`, `draw_page`.
+- **Sandbox**: no write roots by default (`src/write_roots.rs`), read
+  roots, and `Limits` for steps, wall time and memory (`src/limits.rs`).
+  Wall time is not enforced in wasm, which has no clock. The memory limit
+  counts the whole process heap through a global `TrackingAllocator`
+  (`src/memtrack.rs`), not one interpreter's share. The PostScript
+  `realtime` and `usertime` read the wall clock (`src/ops/level2.rs`).
+  psanim replaces both with movie time, so "no wall clock" is a psanim
+  rule, not a PSCat one.
+- **Panics**: `catch_unwind` appears only around third-party font and
+  JPEG parsers (`src/guard.rs`, crate-private) and in the MCP server's
+  tool calls. A panic while a program runs reaches the embedder.
+- **Threads**: an `Interp` holds `Rc` values, so it is not `Send`. That
+  means one interpreter per thread. Dropping an `Interp` during
+  thread-local teardown panics (`docs/pscat-integration.md`).
+- **Shared data**: the bundled font faces are parsed once per process (a
+  static `OnceLock` in `src/font.rs`). The 12 to 18 MB per widget
+  measured above is one wasm module instance per widget, a psanim-wasm
+  matter (#78), not a PSCat one. Not measured: what each interpreter's
+  setup costs natively.
+- **Hit testing**: `infill`, `instroke`, `inufill` and `inustroke` test a
+  point against a path. Text runs (`src/textrun.rs`) record what `show`
+  drew, but only for the SVG and PDF exporters. A host accessor for a
+  raster render was not found (not checked further).
+- **C ABI**: `src/wasm.rs` (`ps_begin`, `ps_step`, `ps_pixels`, ...)
+  holds one global program that runs to completion. It has no handles
+  and no way to call a procedure again with new inputs.
+
+| Part | Owner | Why |
+|---|---|---|
+| Program model: a program with inputs, redrawn on demand | PSCat (convention), psanim (movies) | Redrawing with inputs is general. Time, scenes, tweens and `step` checkpoints are animation. |
+| Inputs: named values the program reads | psanim today. PSCat only to standardise | Any host can provide them now with `register_operator`/`define_value`. `sinceevent` and `eventcount` read time, so they stay in psanim. |
+| Hit regions: which named path holds a point | PSCat (the query), psanim (`hitregion` as an event) | It is geometry of one paint, as useful to a static form as to a movie. A host could build it today from `current_path` plus the CTM. Not built. |
+| Host ABI: open, set input, render into RGBA, by handle | psanim (#160, planned) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
+| Panic containment | psanim (#159, planned). Better in PSCat too | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
+| Sleep and wake | psanim (which time words and signals a frame read, `/Wake`). Host (visibility, display link) | psanim owns the time words and `signal`, so it can record their reads itself. PSCat needs nothing here. |
+| Sandbox and budgets | PSCat (roots, limits, interrupt). Host (Worker or process boundary, wall-clock timeout in wasm) | Already general. Gaps: a per-interpreter memory count, and the wall clock being readable by default. |
+| Text and accessibility | PSCat (text out of a render). psanim (a declared `/Label`). Host (ARIA, live region) | What a paint drew as text is a fact of the paint. What to announce is the author's choice. |
+| Sizing | psanim (`/Size` override, #78). Host (the box) | PSCat already takes a page size when an interpreter is made. |
+| The catalog and composition | psanim | Entries are movies with parameters and components. |
+
+### What PSCat would add for a NeWS-style widget without psanim
+
+These are needed for a widget written against PSCat alone:
+
+1. A handle-based C ABI over `Interp`: open a program, define a value, call a named procedure, read RGBA, close. The wasm ABI does not cover this.
+2. A documented convention for interactive programs: a named procedure, for example `/redraw`, that the host calls after setting inputs with `define_value`, plus an example.
+3. Hit regions: an operator that tags the current path with a name while painting, and an `Interp` query for which tag holds a device point (built on `infill`).
+4. Text out of a raster render: the strings shown, with their device boxes, for a screen-reader label.
+5. A sandbox switch that makes `realtime`/`usertime` read a clock the host supplies, so a widget is reproducible without overriding operators.
+
+These would help psanim but are not needed for it to work:
+
+6. Panic containment at the `Interp` boundary: a run that panics returns an error and leaves the interpreter poisoned. #159 does this in psanim for now.
+7. A memory limit per interpreter, instead of the whole-process `TrackingAllocator` count.
+8. Cloning an interpreter after its setup (libraries loaded, prelude defined), so many widgets do not each repeat it. Not measured whether setup cost matters.
+
+### A third repository, `pswidget`?
+
+The owner asked whether the widget framework should live in a repository
+of its own, depending on psanim (and through it PSCat) by git pin, as
+psanim depends on PSCat.
+
+- **Would move**: `web/widget.js`, `web/widget-core.js`,
+  `web/widget-worker.js`, `web/widgets.html`, most of this note (the host
+  channels, time policies, sizing, sleep rules and the desktop sketch),
+  and the planned `hosts/macos/` (#161) with its feeds config. Possibly
+  the native static library (#160), since only hosts use it.
+- **Must stay in psanim**: `Movie::push_event` and `clear_events`,
+  signals and parameters, the panic guard (#159), `crates/psanim-wasm`
+  and `web/psanim.js` (the player uses them too), the catalog, and any
+  engine work for sleep (read tracking) or hit regions. Most widget
+  features touch both: a hit-region change is an engine word plus a host
+  event, so it would be two PRs in two repositories.
+- **Pins and releases**: pswidget would pin psanim in `Cargo.lock` (Rust
+  hosts) and copy a built `psanim.wasm` plus `psanim.js` for the web,
+  which is a second artifact to version by hand. psanim publishes no
+  release (roadmap: not on crates.io), so the pin would be a commit.
+  Each change that crosses the boundary means moving that pin, and CI in
+  pswidget would build psanim's wasm. psanim's CI does not build wasm or
+  run the widget page today.
+- **Cost**: another pin to move, cross-repo changes for most features,
+  and a third set of docs and CI. The gain is a smaller psanim and a
+  boundary that keeps the host ABI honest.
+
+**Recommendation: not now. Split when two things are true:** the C ABI
+(#160) and the menu-bar host (#161) have shipped, and a host change can
+land without an engine change. A reasonable test is three widget PRs in a
+row that touch only `web/widget*` or `hosts/`. A Swift package with its
+own build is also the natural first piece to move. Until then, keep the
+hosts in `hosts/` and `web/widget*` in this repository, so that one PR
+can change the engine and the host together.
 
 ## Brainstorm: NeWS on steroids
 
