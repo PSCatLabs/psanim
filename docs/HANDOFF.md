@@ -86,7 +86,8 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
   From the release process on (`SDLC.md`, "Releases"), the site deploys
   from final release tags and manual runs, not from every merge; nothing
   has been released yet, so it stays as last deployed from `main` until
-  the first release (0.2.0) or a manual Pages run.
+  the first release or a manual Pages run. The first version number
+  (0.1.0 or 0.2.0) is the owner's to choose (`docs/RELEASING.md`).
 - 526 tests pass, 0 fail, 1 ignored (a slow one:
   `cargo test --release -p psanim --test paintplan -- --ignored`).
 - PSCat is pinned at `ef600ee` on its `main`. PSCat's `feature/0.8.0`
@@ -132,9 +133,9 @@ it held up:
    Codex review (up to 5 pull requests or 2000 changed lines, grouped
    by area), the round recorded on each pull request (`SDLC.md`, "Codex
    review").
-5. Squash-merge (the branch is deleted on merge), remove the worktree,
-   and check the push-to-`main` CI run goes green. A merge no longer
-   deploys.
+5. Squash-merge (the branch is deleted on merge), cancel the merged
+   branch's own Pages run, remove the worktree, and check the
+   push-to-`main` CI run goes green. A merge no longer deploys.
 6. After a release (`docs/RELEASING.md`), or a manual Pages run, check
    the live site: count the films, request each video, and fetch a
    changed film's poster to see the change is what is being served.
@@ -200,6 +201,7 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   every film is rendered again, about an hour.
 - A release changes the version in `Cargo.toml`, which is in the engine
   id, so a release tag renders every film again before it deploys.
+- A run for a merged pull request's branch is wasted: cancel it.
 - Merging engine changes together still saves rendering: each one
   re-renders the gallery in the next nightly run and in its pull
   request's own Pages run.

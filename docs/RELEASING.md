@@ -61,7 +61,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 
 | Job | What it does | Permissions |
 |---|---|---|
-| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The quality gate with the pinned toolchain (1.96.1). | read |
+| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.96.1). | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. | read |
 | `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. | read |
 | `assemble` | `SHA256SUMS` over the assets. | read |
@@ -80,9 +80,11 @@ checksums) before approving.
 
 The final tag also deploys the site (`.github/workflows/pages.yml`): it
 renders the gallery from the tag (the version is part of the film cache's
-key, so every film renders again, about an hour) and deploys it. That
-deploy does not wait for the `release` approval. A candidate's tag builds
-the site as a check and deploys nothing.
+key, so every film renders again, about an hour) and deploys it, if the
+tag is the newest final release (a patch to an older series does not
+roll the site back). That deploy does not wait for the `release`
+approval. A candidate's tag builds the site as a check and deploys
+nothing.
 
 ## Cutting a release
 
@@ -96,9 +98,13 @@ git switch main && git pull --ff-only
 git switch -c release-X.Y && git push -u origin release-X.Y
 ```
 
-The first release is `0.2.0`: `Cargo.toml` has said 0.1.0 since the
-start, which was never released, and the 0.2 milestone is the work it
-ships. Its candidate is `0.2.0-rc.1`.
+The first version number is the owner's call. `Cargo.toml` has said 0.1.0
+since the start and 0.1.0 was never released, so `release.sh` accepts
+either `0.1.0-rc.1` (on `release-0.1`) or `0.2.0-rc.1` (on `release-0.2`,
+matching the 0.2 milestone); the latter is the suggestion. The first
+final release's `CHANGELOG.md` section lists every commit since the
+start, including the branch commits from before squash merges: replace it
+by hand in the release pull request with a short summary.
 
 ### 2. The review before a candidate
 
@@ -141,18 +147,26 @@ the site deploys from the tag.
 
 Tags and release commits live on `release-X.Y`, so `main` does not see
 them. After a final release, open a pull request against `main` that
-brings the release commit across, so that `main`'s `CHANGELOG.md` has the
-section and the next release's starts after it:
+takes the release branch's `CHANGELOG.md`, so that `main` has the
+section and the next release's starts after it. A cherry-pick of the
+release commit does not apply: its version hunks start from the
+candidate's version, which `main` never had. After an `X.Y.0`, also set
+`main`'s version to `X.Y.0`, so a binary built from `main` does not call
+itself an older version:
 
 ```sh
-git switch -c changelog-vX.Y.Z origin/main
-git cherry-pick -x <the "release: X.Y.Z" commit>
+git fetch origin
+git switch -c forward-vX.Y.Z origin/main
+git checkout origin/release-X.Y -- CHANGELOG.md
+# after X.Y.0 only: the version line under [workspace.package], then
+sed -i.bak '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' Cargo.toml && rm Cargo.toml.bak
+cargo update --workspace     # rewrites only the three workspace entries in Cargo.lock
+git commit -am "release: X.Y.Z, brought forward to main"
 ```
 
-For `X.Y.0` keep both the version and the changelog. For a patch on an
-older branch, keep only `CHANGELOG.md` when `main` is already on a newer
-version (`git checkout origin/main -- Cargo.toml Cargo.lock` before
-committing).
+Keep that title: `cliff.toml` skips `release: X.Y.Z` commits, so the
+next changelog does not list it. After a patch on an older series, when
+`main` is already on a newer version, take only `CHANGELOG.md`.
 
 ## Fixes and patches
 
@@ -218,7 +232,11 @@ a command for the owner (1081450 is `gh api users/jeromebanks --jq .id`).
    gh api -X POST repos/PSCatLabs/psanim/environments/github-pages/deployment-branch-policies -f name='v*' -f type=tag
    ```
 
-3. **Turn the pipeline on.** Until this variable is `true`, a tag runs a
+3. **Turn the pipeline on**, after step 1 and never before it. A job
+   that names an environment which does not exist makes it, with no
+   protection, so `publish` would run without an approval; `verify`
+   refuses a real release when the environment has no required reviewer,
+   but do the steps in order. Until this variable is `true`, a tag runs a
    dry run only:
 
    ```sh

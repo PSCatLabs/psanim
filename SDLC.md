@@ -109,10 +109,12 @@ of films. `docs/RELEASING.md` has the release procedure.
 10. **Merge** (squash), once CI's `test` check is green and the review is
     clean. See "Who merges".
 11. **After merging**: the branch is deleted on merge; remove the
-    worktree, confirm the issue closed, and check that the push-to-`main`
-    CI run for the merge went green (stop and report if not). A merge no
-    longer deploys the site (see "Releases"); the nightly Pages run renders
-    what changed and keeps the film cache current.
+    worktree, cancel the merged branch's own Pages run (a pull request
+    build that is no longer needed), confirm the issue closed, and check
+    that the push-to-`main` CI run for the merge went green (stop and
+    report if not). A merge no longer deploys the site (see "Releases");
+    the nightly Pages run renders what changed and keeps the film cache
+    current.
 
 ## Codex review
 

@@ -59,6 +59,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: read # to read the `release` environment's protection
     outputs:
       real: ${{ steps.what.outputs.real }}
       tag: ${{ steps.what.outputs.tag }}
@@ -119,6 +120,28 @@ jobs:
             if [ "$REAL" = true ]; then echo "**Real release** $TAG (pre-release: $PRERELEASE)"
             else echo "**Dry run** for $TAG: nothing is drafted or published"; fi
           } >> "$GITHUB_STEP_SUMMARY"
+      # A job naming an environment that does not exist creates it, with no
+      # protection: `publish` would then run without the owner's approval.
+      # Fail closed on a real release; report on a dry run.
+      - name: The release environment needs the owner's approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REAL: ${{ steps.what.outputs.real }}
+        run: |
+          if reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length'); then
+            echo "release environment: $reviewers required reviewer(s)"
+          else
+            reviewers=0
+            echo "release environment: not found or not readable"
+          fi
+          if [ "$reviewers" -lt 1 ]; then
+            if [ "$REAL" = true ]; then
+              echo "::error::the release environment has no required reviewer; do the one-time setup in docs/RELEASING.md first"
+              exit 1
+            fi
+            echo "::notice::Dry run: the release environment has no required reviewer yet (docs/RELEASING.md, one-time setup)"
+          fi
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Rust ${{ env.RELEASE_TOOLCHAIN }}
@@ -145,8 +168,7 @@ jobs:
           - target: aarch64-apple-darwin
             os: macos-latest
           # glibc, built on ubuntu-latest: it runs on distributions with that
-          # glibc or newer. Not musl: musl's allocator is slow under the
-          # renderer's allocation pattern, and nothing here needs static linking.
+          # glibc or newer. A static musl build was not tried.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
     env:
@@ -238,6 +260,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: assets
+          pattern: "{cli-*,web}"
           merge-multiple: true
       - name: SHA256SUMS
         run: |

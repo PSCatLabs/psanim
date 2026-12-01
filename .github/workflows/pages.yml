@@ -6,7 +6,9 @@
 # site now shows the released psanim, and a merge to main no longer costs
 # up to an hour of rendering before anyone sees it. The price: a change
 # merged to main (a new film, a docs fix) is not public until the next
-# release, or until someone runs this workflow by hand. Pick the latest
+# release, or until someone runs this workflow by hand. A final tag that
+# is not the newest final release (a patch to an older series) builds but
+# does not deploy, so the site never rolls back. Pick the latest
 # release tag under "Use workflow from" to redeploy the release; picking
 # main publishes main as it stands (before the first release that is the
 # only way to deploy). A release candidate's tag builds the site, which
@@ -53,8 +55,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      newest: ${{ steps.newest.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
+      - name: Is this tag the newest final release?
+        id: newest
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          newest=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' |
+                   { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
+          echo "newest final release: $newest; this tag: $TAG"
+          echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Rust, with the wasm target
@@ -118,11 +132,12 @@ jobs:
           path: site
 
   deploy:
-    # A manual run, or a final release tag (not -rc.N). The github-pages
-    # environment must admit the v* tags (docs/RELEASING.md, one-time setup).
+    # A manual run, or the newest final release tag (not -rc.N, not a patch
+    # to an older series). The github-pages environment must admit the v*
+    # tags (docs/RELEASING.md, one-time setup).
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref_type == 'tag' && !contains(github.ref_name, '-rc.'))
+      (github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.newest == 'true')
     needs: build
     runs-on: ubuntu-latest
     # One deploy at a time, whichever ref started it.
