@@ -520,3 +520,31 @@ fn unchanged_says_when_a_frame_would_repeat() {
     // SAFETY: a null handle is allowed.
     assert_eq!(unsafe { psanim_unchanged(std::ptr::null_mut(), 0.0) }, -1);
 }
+
+#[test]
+fn last_steps_belong_to_the_frame_just_tried() {
+    let h = H::new();
+    let steps = || {
+        // SAFETY: a live handle.
+        unsafe { psanim_last_steps(h.0) }
+    };
+    let counted = PsanimOptions {
+        max_steps: 1e9,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(BAR, counted), 0, "{}", h.error());
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    assert!(steps() > 0.0, "a counted frame has steps");
+    // A frame that panics poisons the movie; the renders it then refuses
+    // ran nothing, so they have no steps.
+    h.on_worker(|| psanim::test_panic_in(Some("now")));
+    assert_eq!(h.render(0.6), 1);
+    assert!(h.error().contains("\"kind\":\"panic\""), "{}", h.error());
+    assert_eq!(h.render(0.7), 1);
+    assert_eq!(steps(), 0.0, "a refused render keeps no steps");
+    // No movie: the same.
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_unload(h.0) }, 0);
+    assert_eq!(h.render(0.5), 1);
+    assert_eq!(steps(), 0.0);
+}

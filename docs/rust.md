@@ -167,7 +167,10 @@ psanim_close(h);
   (64) workers are running a call with a budget or abandoned and still
   running: each such call reserves one before it is sent, an abandoned
   worker keeps it until its thread ends, and a call past the limit is not
-  run and fails with kind `busy`.
+  run, starts no thread, and fails with kind `busy`. A load refused so
+  still discards the handle's previous movie, and an unload refused so
+  returns 0 and frees the movie shortly after it returns, on the thread
+  it ran on.
 - **Time.** `realtime` and `usertime` read the movie's time in
   milliseconds, as everywhere in psanim; no program reads the wall clock.
 - **Sleep.** `psanim_unchanged(h, t)` (`Movie::unchanged_at` in Rust)

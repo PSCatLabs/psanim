@@ -224,6 +224,7 @@ name = "psanim-ffi"
 version = "0.1.0"
 dependencies = [
  "psanim",
+ "psanim-ffi",
 ]
 
 [[package]]

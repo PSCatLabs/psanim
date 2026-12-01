@@ -75,6 +75,11 @@ pub const MAX_BUSY_THREADS: usize = 64;
 /// workers still running.
 static BUSY: AtomicUsize = AtomicUsize::new(0);
 
+/// Worker threads started, for the tests that check a refused call starts
+/// none.
+#[cfg(feature = "testing")]
+static STARTED: AtomicUsize = AtomicUsize::new(0);
+
 /// Abandoned worker threads still running.
 static STUCK: AtomicUsize = AtomicUsize::new(0);
 
@@ -154,6 +159,8 @@ impl Worker {
                 }
             })
             .ok()?;
+        #[cfg(feature = "testing")]
+        STARTED.fetch_add(1, Ordering::SeqCst);
         Some(Worker {
             jobs,
             interrupt: Arc::new(AtomicBool::new(false)),
@@ -348,15 +355,17 @@ impl Inner {
         deadline: Option<Duration>,
         f: impl FnOnce(&mut Slot, &Arc<AtomicBool>) -> R + Send + 'static,
     ) -> Result<R, Fail> {
-        if self.worker.is_none() {
-            self.worker = Some(Worker::spawn().ok_or(Fail::Spawn)?);
-            self.loaded = false;
-        }
         // A call that can be abandoned holds a reservation while it runs.
+        // It is taken before any thread is started: a call refused at the
+        // bound starts nothing.
         let reservation = match deadline {
             Some(_) => Some(Reservation::take().ok_or(Fail::Busy)?),
             None => None,
         };
+        if self.worker.is_none() {
+            self.worker = Some(Worker::spawn().ok_or(Fail::Spawn)?);
+            self.loaded = false;
+        }
         let Some(worker) = self.worker.as_ref() else {
             return Err(Fail::Spawn);
         };
@@ -526,6 +535,9 @@ impl Inner {
     }
 
     fn render(&mut self, time: f64) -> i32 {
+        // Steps belong to the frame tried now, even if no answer comes (a
+        // refused render, a poisoned movie, no movie).
+        self.last_steps = 0;
         if let Some((json, text)) = self.poisoned.clone() {
             self.set_error(&json, &text);
             return 1;
@@ -536,8 +548,6 @@ impl Inner {
             return 1;
         }
         let premultiplied = self.premultiplied;
-        // Steps belong to the frame tried now, even if no answer comes.
-        self.last_steps = 0;
         let result = self.call(self.timeout, move |slot, _| {
             let Some(movie) = slot.movie.as_mut() else {
                 let msg = "no movie is loaded";
@@ -1197,6 +1207,9 @@ pub unsafe extern "C" fn psanim_catalog_source(name: *const c_char) -> *const c_
 }
 
 /// For this crate's tests in a process of their own (`tests/busy.rs`).
+/// Compiled only with the `testing` feature, which the crate's own tests
+/// turn on (a dev-dependency on itself): a normal build has none of it.
+#[cfg(feature = "testing")]
 #[doc(hidden)]
 pub mod testing {
     use super::*;
@@ -1220,6 +1233,11 @@ pub mod testing {
                 open = self.cv.wait(open).unwrap();
             }
         }
+    }
+
+    /// Worker threads started in this process so far.
+    pub fn workers_started() -> usize {
+        super::STARTED.load(Ordering::SeqCst)
     }
 
     /// Run on the worker of `h` a job that waits at `gate`, under

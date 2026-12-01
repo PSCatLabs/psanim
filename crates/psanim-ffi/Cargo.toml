@@ -13,7 +13,15 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 psanim = { path = "../psanim" }
 
+[features]
+# The test helpers in `testing` (a gate to stall a worker at, a count of the
+# threads started): for this crate's tests only, turned on below, so that no
+# build of the library for a host carries them.
+testing = []
+
 [dev-dependencies]
+# This crate's own tests, with the helpers.
+psanim-ffi = { path = ".", features = ["testing"] }
 # The tests make an operator panic (see psanim's `test-panic` feature): a
 # test build only, never `cargo build`.
 psanim = { path = "../psanim", features = ["test-panic"] }
