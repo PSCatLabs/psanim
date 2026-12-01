@@ -115,9 +115,9 @@ it held up:
    (`../psanim-issue-N-name`), on its own branch, told not to merge.
    Give it the frozen reference binary for "before" frames
    (`out/bin/`, see `CLAUDE.md`) and tell it what to report.
-3. Run the gate yourself on its branch, whatever it reported:
-   `cargo test --release`, `cargo clippy --all-targets -- -D warnings`,
-   `cargo fmt --all`. Gate the commit on the result.
+3. Run the gate yourself on its branch, whatever it reported: the
+   `quality_gate` in `SDLC.md` (`cargo fmt --all -- --check`, clippy,
+   `cargo test --release`), as CI runs it. Gate the commit on the result.
 4. A Codex review of the diff, read-only, with specific questions and
    the instruction to return findings, not a job id. Nearly every review
    in this run found something real (a doc claim true of one input only,
