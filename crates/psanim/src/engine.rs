@@ -8,7 +8,7 @@
 //! 0 to 299. Stateful movies advance a simulation in fixed ticks between
 //! nested checkpoints instead; see [`Mode`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -394,6 +394,9 @@ pub struct Movie {
     /// UTF-8 text shown in a font that reads bytes, one per font, kept
     /// across runs (PSCat forgets its findings when the next run starts).
     byte_font_text: ByteFontReport,
+    /// The panic that stopped this movie, if one did: every later call that
+    /// would run PostScript returns it instead (see [`catch_panic`]).
+    poisoned: Option<Error>,
 }
 
 /// UTF-8 text a program showed in a font that reads one character per byte.
@@ -624,7 +627,16 @@ impl Movie {
     /// Load `source` as a movie: find its `animation` declaration, build an
     /// interpreter of the right size, run the program's top level, and take
     /// the first checkpoint.
+    ///
+    /// A panic inside the interpreter while loading is returned as an error
+    /// of kind `panic` (native builds; see [`catch_panic`]).
     pub fn load(source: &str, options: &Options) -> Result<Movie, Error> {
+        // Nothing outlives a panic here: the interpreters and the context
+        // built so far are dropped as it unwinds.
+        catch_panic(Phase::Load, || Movie::load_unguarded(source, options))?
+    }
+
+    fn load_unguarded(source: &str, options: &Options) -> Result<Movie, Error> {
         // Pass 1, the probe: run just far enough to read the declaration,
         // which decides the canvas the real interpreter is built with.
         let probed = probe(source, options)?;
@@ -880,6 +892,7 @@ impl Movie {
             kept: None,
             overlay,
             last_ticks: 0,
+            poisoned: None,
         };
         if mode == Mode::Persistent {
             movie.reset_canvas()?;
@@ -967,6 +980,10 @@ impl Movie {
     /// two differ exactly in the strings a scene wrote into: see
     /// [`StringSnapshot::changed_since`].
     pub fn string_snapshot(&mut self) -> Result<Option<StringSnapshot>, Error> {
+        self.guarded(Phase::Setup, Movie::string_snapshot_unguarded)
+    }
+
+    fn string_snapshot_unguarded(&mut self) -> Result<Option<StringSnapshot>, Error> {
         if self.meta.mode != Mode::Pure {
             return Ok(None);
         }
@@ -988,8 +1005,46 @@ impl Movie {
         Ok(Some(snap))
     }
 
+    /// Run `f`, which drives the interpreter, unless the movie is poisoned,
+    /// in which case return the panic that poisoned it. A panic in `f`
+    /// poisons the movie and is returned as an error of kind `panic`.
+    fn guarded<T>(
+        &mut self,
+        start: Phase,
+        f: impl FnOnce(&mut Movie) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        if let Some(e) = &self.poisoned {
+            return Err(e.clone());
+        }
+        match catch_panic(start, || f(self)) {
+            Ok(result) => result,
+            Err(mut e) => {
+                // The movie's own record of what was printed is plain Rust
+                // state, not the interpreter's, so it is still sound to read.
+                e.printed = Printed {
+                    text: self.output.clone(),
+                    truncated: self.output_truncated,
+                };
+                self.poisoned = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    /// The panic that stopped this movie, if one did. A poisoned movie
+    /// renders nothing more: each call that would run PostScript returns
+    /// this error. Load the movie again to go on.
+    pub fn poisoned(&self) -> Option<&Error> {
+        self.poisoned.as_ref()
+    }
+
     /// Replace the value of signal `name` from now on: what a live host
     /// calls before each frame with the mouse position or an audio level.
+    ///
+    /// This and the other signal and event calls run no PostScript (they
+    /// record a value for the next frame to read), so they cannot panic in
+    /// the interpreter; on a poisoned movie they are harmless and the next
+    /// render returns the panic.
     pub fn set_signal(&mut self, name: &str, value: f64) {
         self.ctx.borrow_mut().signals.set(name, value);
     }
@@ -1029,19 +1084,9 @@ impl Movie {
     }
 
     fn render(&mut self, index: u64, time: f64) -> Result<Frame<'_>, Error> {
-        let from_accum = match self.draw(index, time) {
-            Ok(a) => a,
-            Err(mut e) => {
-                // What the frame printed before it failed is often the
-                // clue: the error carries a copy (the movie keeps it too).
-                e.printed = Printed {
-                    text: self.output.clone(),
-                    truncated: self.output_truncated,
-                };
-                e.text_warnings = self.text_warnings();
-                return Err(e);
-            }
-        };
+        let from_accum = self.guarded(Phase::Frame { index, time }, |m| {
+            m.draw_reporting(index, time)
+        })?;
         let (width, height) = self.interp.canvas_size();
         Ok(Frame {
             index,
@@ -1054,6 +1099,23 @@ impl Movie {
                 self.interp.canvas_premultiplied_rgba8()
             },
         })
+    }
+
+    /// [`Movie::draw`], with what the frame printed attached to its error.
+    fn draw_reporting(&mut self, index: u64, time: f64) -> Result<bool, Error> {
+        match self.draw(index, time) {
+            Err(mut e) => {
+                // What the frame printed before it failed is often the
+                // clue: the error carries a copy (the movie keeps it too).
+                e.printed = Printed {
+                    text: self.output.clone(),
+                    truncated: self.output_truncated,
+                };
+                e.text_warnings = self.text_warnings();
+                Err(e)
+            }
+            ok => ok,
+        }
     }
 
     /// Draw frame `index` at `time` onto the canvas; true when the frame
@@ -1500,12 +1562,54 @@ fn is_prelude_word(interp: &mut Interp, name: &str) -> bool {
     same
 }
 
+thread_local! {
+    /// The phase this thread's interpreter was last asked to run, so that a
+    /// caught panic can say where in the movie it happened: [`run`] sets
+    /// it, [`catch_panic`] resets it.
+    static RUNNING: Cell<Phase> = const { Cell::new(Phase::Load) };
+}
+
+/// Run `f`, turning a panic inside it into an error of kind `panic` that
+/// names the panic's message and the phase (frame and time, step, setup)
+/// the interpreter was running. `Ok` is what `f` returned; `Err` is the
+/// panic. `start` is the phase reported if it panics before running any
+/// PostScript.
+///
+/// This is the engine's only `catch_unwind`, and it sits only at the public
+/// entries that run PostScript ([`Movie::load`], and through
+/// [`Movie::guarded`] the renders and [`Movie::string_snapshot`]). It
+/// catches only in a build that unwinds: the browser build (`[profile.wasm]`)
+/// has `panic = "abort"`, where a panic still ends the process.
+///
+/// `AssertUnwindSafe` is sound here because nothing `f` may have left
+/// half-updated is used again: in [`Movie::load`] everything `f` built is
+/// dropped as it unwinds, and in [`Movie::guarded`] the movie is poisoned,
+/// so no later call reaches its interpreter or its context. (Dropping them
+/// is all that happens to them.)
+fn catch_panic<T>(start: Phase, f: impl FnOnce() -> T) -> Result<T, Error> {
+    RUNNING.with(|r| r.set(start));
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "no message".to_string());
+        Error::new(
+            RUNNING.with(Cell::get),
+            "panic",
+            format!("the engine panicked: {message}"),
+        )
+        .hint("this is a bug in psanim or PSCat, not in the movie: please report it with the movie. This movie can no longer be used; load it again to go on")
+    })
+}
+
 fn run(
     interp: &mut Interp,
     ctx: &Rc<RefCell<Ctx>>,
     phase: Phase,
     program: &str,
 ) -> Result<(), Error> {
+    RUNNING.with(|r| r.set(phase));
     let Err(err) = interp.run_str(program) else {
         return Ok(());
     };
@@ -1895,5 +1999,110 @@ impl Declaration {
             });
         }
         Ok(d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::test_panic;
+
+    const SPIN: &str = "<< /Size [64 48] /Duration 1 /FPS 10 >> animation
+        /scene { 32 24 translate now 90 mul rotate 0.9 0.3 0.1 setrgbcolor -10 -10 20 20 rectfill } def";
+
+    /// Unset the hook even when an assertion fails, so another test on
+    /// this thread is not hit by it.
+    struct Unset;
+    impl Drop for Unset {
+        fn drop(&mut self) {
+            test_panic::set(None);
+        }
+    }
+
+    #[test]
+    fn a_panic_in_a_frame_poisons_that_movie_only() {
+        let _unset = Unset;
+        let mut bystander = Movie::load(SPIN, &Options::default()).unwrap();
+        let mut movie = Movie::load(SPIN, &Options::default()).unwrap();
+        let before = movie.render_frame(5).unwrap().premultiplied.to_vec();
+
+        test_panic::set(Some("now"));
+        let e = match movie.render_frame(5) {
+            Err(e) => e,
+            Ok(_) => panic!("the frame rendered through a panic"),
+        };
+        test_panic::set(None);
+        assert_eq!(e.kind, "panic");
+        assert_eq!(
+            e.phase,
+            Phase::Frame {
+                index: 5,
+                time: 0.5
+            }
+        );
+        assert!(e.message.contains("test panic in `now`"), "{e}");
+        let text = e.to_string();
+        assert!(text.contains("frame 5 (t=0.500s)"), "{text}");
+        assert_eq!(movie.poisoned(), Some(&e));
+
+        // Poisoned: every later call that runs PostScript says the same,
+        // whatever it asks for, and the calls that run none still work.
+        assert_eq!(movie.render_frame(0).err().as_ref(), Some(&e));
+        assert_eq!(movie.render_at(0.25).err().as_ref(), Some(&e));
+        assert_eq!(movie.string_snapshot().err().as_ref(), Some(&e));
+        movie.set_signal("x", 1.0);
+        movie.push_event("click", 0.1);
+        let _ = movie.text_warnings();
+        let _ = movie.take_printed();
+        assert_eq!(movie.render_frame(5).err().as_ref(), Some(&e));
+        drop(movie);
+
+        // Another movie on the same thread, loaded before and after, still
+        // renders, and draws what an untouched movie draws.
+        assert_eq!(
+            bystander.render_frame(5).unwrap().premultiplied,
+            &before[..]
+        );
+        let mut fresh = Movie::load(SPIN, &Options::default()).unwrap();
+        assert_eq!(fresh.render_frame(5).unwrap().premultiplied, &before[..]);
+    }
+
+    #[test]
+    fn a_panic_in_setup_is_a_load_error() {
+        let _unset = Unset;
+        let src = format!("{SPIN}\n/t0 now def");
+        test_panic::set(Some("now"));
+        let e = match Movie::load(&src, &Options::default()) {
+            Err(e) => e,
+            Ok(_) => panic!("the movie loaded through a panic"),
+        };
+        test_panic::set(None);
+        assert_eq!(e.kind, "panic");
+        assert_eq!(e.phase, Phase::Setup);
+        assert!(e.message.contains("test panic in `now`"), "{e}");
+        assert!(e.hint.as_deref().unwrap_or("").contains("load it again"));
+        Movie::load(&src, &Options::default())
+            .unwrap()
+            .render_frame(3)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_panic_in_a_step_names_the_step() {
+        let _unset = Unset;
+        let src = "<< /Size [32 32] /Duration 2 /FPS 10 /Step /advance >> animation
+            /n 0 def
+            /advance { /n n now add def } def
+            /scene { n 0.01 mul setgray clippath fill } def";
+        let mut movie = Movie::load(src, &Options::default()).unwrap();
+        movie.render_frame(2).unwrap();
+        test_panic::set(Some("now"));
+        let Err(e) = movie.render_frame(9) else {
+            panic!("the step ran through a panic")
+        };
+        test_panic::set(None);
+        assert_eq!(e.kind, "panic");
+        assert!(matches!(e.phase, Phase::Step { .. }), "{:?}", e.phase);
+        assert_eq!(movie.render_frame(2).err().as_ref(), Some(&e));
     }
 }

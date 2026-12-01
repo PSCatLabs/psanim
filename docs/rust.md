@@ -107,6 +107,20 @@ element marked and, for a procedure written in the movie's source, its
 error the movie is still usable: the next frame starts from the
 checkpoint.
 
+The one exception is kind `panic`: the engine itself panicked (a bug in
+psanim or PSCat, never the program's fault). `Movie::load`, `render_frame`,
+`render_at` and `string_snapshot` catch an unwinding panic and return it
+as an error that names the panic's message and the phase and time it
+happened at. The movie is then *poisoned*: the interpreter may be half
+way through an operation, so it is not touched again, and every later
+call that would run PostScript returns the same error
+(`Movie::poisoned()` says so too). The signal and event calls run no
+PostScript and stay harmless. To go on, load the movie again; other
+movies in the process are unaffected. This holds only in a build that
+unwinds, as native release builds do. The browser build
+(`[profile.wasm]`) has `panic = "abort"`, so there a panic still ends
+the module.
+
 ## Debugging a program from the host
 
 `Movie::take_output()` returns what the program printed with `=`, `==`,

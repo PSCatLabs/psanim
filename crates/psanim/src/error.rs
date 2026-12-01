@@ -46,7 +46,9 @@ pub struct Error {
     /// A short machine-readable kind: a PostScript error name
     /// (`undefined`, `typecheck`, `limitexceeded`, `interrupt`, ...) or one
     /// of psanim's own (`declaration`, `options`, `unclosedlayer`,
-    /// `unclosedgroup`, `groupnesting`).
+    /// `unclosedgroup`, `groupnesting`), or `panic` when the engine itself
+    /// panicked (a bug; the movie is then poisoned, see
+    /// [`crate::Movie::poisoned`]).
     pub kind: String,
     /// The offending PostScript command, when the interpreter knows it.
     pub command: Option<String>,
