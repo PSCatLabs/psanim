@@ -95,7 +95,12 @@ fn exercise(what: &str, source: &str, dir: Option<&Path>) -> Result<(), String> 
     for k in picks {
         let f = movie.render_frame(k).map_err(|e| format!("{what}: {e}"))?;
         let first = &f.premultiplied[..4];
-        any_ink |= f.premultiplied.chunks_exact(4).any(|p| p != first);
+        any_ink |= f
+            .premultiplied
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p != first);
     }
     if !any_ink {
         return Err(format!("{what}: every sampled frame is one flat colour"));

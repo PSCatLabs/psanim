@@ -1925,7 +1925,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 let (x, y) = (k % w, k / w);
                 x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
             };
-            for (k, p) in px.chunks_exact_mut(4).enumerate() {
+            for (k, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 if !inside(k) {
                     continue;
                 }

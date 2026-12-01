@@ -36,7 +36,9 @@ impl Frame {
     }
     fn pixels(&self, pred: impl Fn(u8, u8, u8) -> bool) -> Vec<(usize, usize)> {
         self.px
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .filter(|(_, p)| pred(p[0], p[1], p[2]))
             .map(|(i, _)| (i % W, i / W))

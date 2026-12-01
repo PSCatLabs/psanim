@@ -357,7 +357,7 @@ rules below are psanim's own and have no frontmatter field.
   parallel.
 - **Commits** use the checkout's own `git config user.email`. No other
   address belongs in public history.
-- **The toolchain is pinned.** CI pins Rust 1.96.1 (`ci.yml` and
+- **The toolchain is pinned.** CI pins Rust 1.100.1 (`ci.yml` and
   `release.yml`, moved together in a pull request of their own). Run the
   gate with the same version, since a newer clippy adds lints.
 - **Repo rules live in `CLAUDE.md`.** Where the skills say `AGENTS.md`

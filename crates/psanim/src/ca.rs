@@ -661,8 +661,8 @@ pub fn mask(rgb: &[u8], cols: usize, ground: [u8; 3]) -> Vec<u8> {
     let rows = rgb.len() / 3 / cols.max(1);
     let stride = cols.div_ceil(8);
     let mut out = vec![0u8; stride * rows];
-    for (k, c) in rgb.chunks_exact(3).enumerate() {
-        if c != ground {
+    for (k, c) in rgb.as_chunks::<3>().0.iter().enumerate() {
+        if *c != ground {
             let (x, y) = (k % cols, k / cols);
             out[y * stride + x / 8] |= 0x80 >> (x % 8);
         }

@@ -23,7 +23,9 @@ fn place(entry: &str, params: &str, at: f64) -> Frame {
 
 fn lit(f: &Frame, pred: impl Fn(u8, u8, u8) -> bool) -> usize {
     f.premultiplied
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| pred(p[0], p[1], p[2]))
         .count()
 }
@@ -147,7 +149,9 @@ fn signal_driven_entries_follow_the_signal_and_stay_on_screen_past_their_own_clo
         let mut m = Movie::load(&src(entry, params), &opts).unwrap();
         let f = m.render_at(t).unwrap();
         f.premultiplied
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| pred(p[0], p[1], p[2]))
             .count()
     };

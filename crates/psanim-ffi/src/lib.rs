@@ -84,11 +84,18 @@ struct Reservation;
 
 impl Reservation {
     fn take() -> Option<Reservation> {
-        BUSY.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-            (n < MAX_BUSY_THREADS).then_some(n + 1)
-        })
-        .ok()
-        .map(|_| Reservation)
+        // A compare-and-swap loop, not `fetch_update`: that is deprecated for
+        // `try_update`, which is newer than the workspace's `rust-version`.
+        let mut n = BUSY.load(Ordering::SeqCst);
+        loop {
+            if n >= MAX_BUSY_THREADS {
+                return None;
+            }
+            match BUSY.compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Some(Reservation),
+                Err(seen) => n = seen,
+            }
+        }
     }
 }
 
