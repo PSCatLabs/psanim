@@ -1,0 +1,231 @@
+// The feed file: which widgets to show, what they draw, and where each
+// signal comes from. hosts/macos/README.md documents the format.
+import Foundation
+
+/// A parameter value: the library reads text as `--param` does (a number
+/// if it parses as one, else a string), so numbers and booleans become text.
+public struct ParamValue: Decodable, Equatable {
+    public var text: String
+
+    public init(_ text: String) { self.text = text }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) {
+            text = s
+        } else if let b = try? c.decode(Bool.self) {
+            text = b ? "true" : "false"
+        } else if let d = try? c.decode(Double.self) {
+            text = formatNumber(d)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: c, debugDescription: "a parameter is text, a number or true/false (arrays cannot be passed)")
+        }
+    }
+}
+
+/// How the widget's clock (seconds since it opened) maps to movie time,
+/// as `time` on `<psanim-widget>`.
+public enum TimeMode: String, Decodable {
+    case loop, hold, run
+}
+
+/// One place a widget is drawn: the menu bar or its panel.
+public struct SurfaceConfig: Decodable, Equatable {
+    /// Height in points; the movie is rendered at this times the screen's scale.
+    public var height: Double?
+    /// Parameters added to (and overriding) the widget's own for this surface.
+    public var params: [String: ParamValue]
+    /// Menu bar only: draw as a template image (brightness becomes
+    /// opacity; macOS tints it for a light or dark bar).
+    public var template: Bool
+
+    public init(height: Double? = nil, params: [String: ParamValue] = [:], template: Bool = false) {
+        self.height = height
+        self.params = params
+        self.template = template
+    }
+
+    enum CodingKeys: String, CodingKey { case height, params, template }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        height = try c.decodeIfPresent(Double.self, forKey: .height)
+        params = try c.decodeIfPresent([String: ParamValue].self, forKey: .params) ?? [:]
+        template = try c.decodeIfPresent(Bool.self, forKey: .template) ?? false
+    }
+}
+
+/// Where a signal's value comes from.
+public enum FeedKind: String, Decodable {
+    /// Local seconds since midnight, set before every frame.
+    case clock
+    /// A shell command run every `every` seconds; its standard output is the value.
+    case command
+    /// An HTTP GET every `every` seconds; the JSON value at `path` is the value.
+    case http
+}
+
+public struct FeedConfig: Decodable, Equatable {
+    public var feed: FeedKind
+    public var command: String?
+    public var url: String?
+    /// A key path into the JSON: `a.b.0.c` (a number indexes an array).
+    public var path: String?
+    /// Seconds between polls.
+    public var every: Double
+    /// Seconds a poll may take before it is abandoned (and a command killed).
+    public var timeout: Double
+    /// The working directory for a command.
+    public var cwd: String?
+    /// Text to number, for output that is not a number (signals are numbers).
+    public var map: [String: Double]
+    /// The value for text the map does not name; without it, such text is an error.
+    public var otherwise: Double?
+    /// The value before the first poll answers.
+    public var initial: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case feed, command, url, path, every, timeout, cwd, map, initial
+        case otherwise = "default"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        feed = try c.decode(FeedKind.self, forKey: .feed)
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+        every = try c.decodeIfPresent(Double.self, forKey: .every) ?? 60
+        timeout = try c.decodeIfPresent(Double.self, forKey: .timeout) ?? min(30, max(1, every))
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        map = try c.decodeIfPresent([String: Double].self, forKey: .map) ?? [:]
+        otherwise = try c.decodeIfPresent(Double.self, forKey: .otherwise)
+        initial = try c.decodeIfPresent(Double.self, forKey: .initial)
+        switch feed {
+        case .command where command == nil:
+            throw DecodingError.dataCorruptedError(forKey: .command, in: c, debugDescription: "a command feed needs `command`")
+        case .http where url == nil:
+            throw DecodingError.dataCorruptedError(forKey: .url, in: c, debugDescription: "an http feed needs `url`")
+        default: break
+        }
+        if every < 1 {
+            throw DecodingError.dataCorruptedError(forKey: .every, in: c, debugDescription: "`every` is at least 1 second")
+        }
+    }
+}
+
+public struct WidgetConfig: Decodable, Equatable {
+    public var name: String
+    /// A catalog entry (`clock-digital`), or
+    public var entry: String?
+    /// a program file, relative to the config file's directory.
+    public var source: String?
+    public var params: [String: ParamValue]
+    public var time: TimeMode?
+    /// The most frames a second to draw (at most the movie's /FPS).
+    public var fps: Double?
+    /// The wall-clock budget for a load and each frame, in milliseconds.
+    public var timeoutMs: Double
+    public var menubar: SurfaceConfig
+    public var panel: SurfaceConfig
+    public var signals: [String: FeedConfig]
+    /// For `--render-once` only: this widget is meant to fail (a test fixture).
+    public var expectError: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case name, entry, source, params, time, fps, menubar, panel, signals
+        case timeoutMs = "timeout_ms"
+        case expectError = "expect_error"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        entry = try c.decodeIfPresent(String.self, forKey: .entry)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        params = try c.decodeIfPresent([String: ParamValue].self, forKey: .params) ?? [:]
+        time = try c.decodeIfPresent(TimeMode.self, forKey: .time)
+        fps = try c.decodeIfPresent(Double.self, forKey: .fps)
+        timeoutMs = try c.decodeIfPresent(Double.self, forKey: .timeoutMs) ?? 1000
+        menubar = try c.decodeIfPresent(SurfaceConfig.self, forKey: .menubar) ?? SurfaceConfig()
+        panel = try c.decodeIfPresent(SurfaceConfig.self, forKey: .panel) ?? SurfaceConfig()
+        signals = try c.decodeIfPresent([String: FeedConfig].self, forKey: .signals) ?? [:]
+        expectError = try c.decodeIfPresent(Bool.self, forKey: .expectError) ?? false
+        if (entry == nil) == (source == nil) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .entry, in: c, debugDescription: "widget \(name): give exactly one of `entry` and `source`")
+        }
+        if timeoutMs <= 0 {
+            throw DecodingError.dataCorruptedError(forKey: .timeoutMs, in: c, debugDescription: "`timeout_ms` is above 0")
+        }
+    }
+
+    /// The parameters for one surface: the widget's, then the surface's over them.
+    public func params(for surface: SurfaceConfig) -> [String: String] {
+        var out: [String: String] = [:]
+        for (k, v) in params { out[k] = v.text }
+        for (k, v) in surface.params { out[k] = v.text }
+        return out
+    }
+}
+
+public struct HostConfig: Decodable, Equatable {
+    public var widgets: [WidgetConfig]
+    /// The directory `source` paths are read from (the config file's).
+    public var baseDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+
+    enum CodingKeys: String, CodingKey { case widgets }
+
+    public init(widgets: [WidgetConfig], baseDirectory: URL) {
+        self.widgets = widgets
+        self.baseDirectory = baseDirectory
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        widgets = try c.decode([WidgetConfig].self, forKey: .widgets)
+        var seen = Set<String>()
+        for w in widgets where !seen.insert(w.name).inserted {
+            throw DecodingError.dataCorruptedError(forKey: .widgets, in: c, debugDescription: "two widgets are named \(w.name)")
+        }
+    }
+
+    public static func parse(_ data: Data, baseDirectory: URL) throws -> HostConfig {
+        var config = try JSONDecoder().decode(HostConfig.self, from: data)
+        config.baseDirectory = baseDirectory
+        return config
+    }
+
+    public static func load(_ url: URL) throws -> HostConfig {
+        try parse(Data(contentsOf: url), baseDirectory: url.deletingLastPathComponent())
+    }
+
+    /// ~/.config/psanim/widgets.json
+    public static var defaultPath: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/psanim/widgets.json")
+    }
+
+    /// What runs when there is no config file: the clock alone.
+    public static let fallbackJSON = """
+        {"widgets": [{"name": "clock", "entry": "clock-digital", "time": "run", "fps": 2,
+          "params": {"Signal": "clock", "Seconds": 0},
+          "menubar": {"template": true, "params": {"Panel": 0}},
+          "panel": {"height": 80}}]}
+        """
+
+    /// A widget's program file, resolved against the config's directory.
+    public func sourceURL(_ widget: WidgetConfig) -> URL? {
+        guard let s = widget.source else { return nil }
+        let expanded = (s as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
+        return baseDirectory.appendingPathComponent(expanded).standardizedFileURL
+    }
+}
+
+/// A number as short text: 2 not 2.0.
+public func formatNumber(_ d: Double) -> String {
+    if d.rounded() == d, abs(d) < 1e15 { return String(Int64(d)) }
+    return String(d)
+}

@@ -1,0 +1,42 @@
+// swift-tools-version:6.0
+// The macOS menu-bar widget host (issue #161): AppKit in code, built with
+// SwiftPM alone (no Xcode project). It links the static library that
+// `cargo build --release -p psanim-ffi` writes to the repository's
+// target/release; `build.sh` does both.
+import Foundation
+import PackageDescription
+
+// The repository root, three levels up from this file, so a plain
+// `swift build` finds the library wherever the checkout is.
+let root = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+let staticLib = "\(root)/target/release/libpsanim_ffi.a"
+
+let package = Package(
+    name: "psanim-menubar",
+    platforms: [.macOS(.v14)],
+    targets: [
+        // The C header, crates/psanim-ffi/include/psanim.h, through a shim.
+        .systemLibrary(name: "CPsanim", path: "Sources/CPsanim"),
+        // Config, feeds and frame pacing: no AppKit and no library, so
+        // `swift test` runs without the Rust build.
+        .target(name: "PsanimHostCore"),
+        .executableTarget(
+            name: "psanim-menubar",
+            dependencies: ["CPsanim", "PsanimHostCore"],
+            // Swift 5 mode: AppKit callbacks and the library's blocking
+            // calls are kept on the main thread and on serial queues by
+            // hand, which Swift 6's checker cannot see.
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: [
+                // By path, so no other libpsanim_ffi is picked up. The
+                // system libraries are the ones rustc prints with
+                // --print native-static-libs (scripts/ffi_smoke.sh).
+                .unsafeFlags([staticLib]),
+                .linkedLibrary("iconv"),
+                .linkedLibrary("m"),
+            ]
+        ),
+        .testTarget(name: "PsanimHostCoreTests", dependencies: ["PsanimHostCore"]),
+    ]
+)

@@ -1,0 +1,30 @@
+%!PS
+% build-light: a build-status light for the macOS menu-bar host.
+% The host sets the signal `build` from a feed (hosts/macos/README.md):
+% below 70 is good (green), 70 to 90 is running (amber), 90 and over is
+% failed (red, pulsing). The thresholds are the catalog's status entry's.
+%
+% /Compact 1 (the menu bar): one lamp, nothing else.
+% /Compact 0 (the panel): the catalog's status entry on the same signal,
+% placed as an instance, since a host cannot pass it an array parameter.
+/Compact 0 param /compact exch def      % 1: the lamp alone, for the menu bar
+/Label (build) param /label exch def    % the lamp's name in the panel
+compact 1 eq
+  { << /Size [40 40] /Duration 12 /Loop true /Background /transparent /Title (Build light) >> animation }
+  { << /Size [300 120] /Duration 12 /Loop true /Background /transparent /Title (Build light) >> animation }
+ifelse
+/pkchart use
+/ths [/good 70 /warn 90 /bad] def
+compact 1 ne {
+  /svc /status << /Params << /Width 300 /Height 120 /Signals [/build] /Labels [label] /Title (CI) /Thresholds ths >> >> instance
+} if
+/scene {
+  compact 1 eq {
+    /v /build signal def
+    /role v ths thresholdrole def
+    /r 12 role /bad eq { globaltime 360 mul 2.2 mul sin 0.12 mul 1 add mul } if def
+    20 20 r role statuslight
+  } {
+    /svc << /Box canvasbox >> place
+  } ifelse
+} def

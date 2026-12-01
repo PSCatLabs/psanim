@@ -53,6 +53,14 @@ how far the idea could go.
   built-in libraries only, as in the browser. Pixels are straight RGBA,
   or premultiplied on request (what CoreGraphics prefers). See
   `docs/rust.md` ("From C, Swift or another native host").
+- **A macOS menu-bar host** (`hosts/macos/`, issue #161): a Swift and
+  AppKit app built with SwiftPM alone, over that library. Each widget in
+  `~/.config/psanim/widgets.json` gets a menu-bar item and a panel with a
+  larger view. Its signals come from the clock, from shell commands
+  polled every N seconds, and from HTTP JSON endpoints, with text mapped
+  to numbers. The first widgets are a template-image digital clock and a
+  build-status light fed by `gh run list`. See "A desktop host" below and
+  `hosts/macos/README.md`.
 
 What was run for the Worker player (headless Chromium through
 Playwright, the page served over HTTP): all seven demo widgets drew in
@@ -89,7 +97,8 @@ hop to the worker thread and the conversion to straight RGBA, against
 batch under heavier load read 1.1 to 1.4 ms through the library. The two
 sample different times (consecutive frames from t=1 against frames
 spread over the clock's 24 hours), at the same size and theme. Not run:
-a Swift host (#161), Intel macOS, a host left running for hours.
+Intel macOS, a host left running for hours. The Swift host (#161) is
+below.
 
 What was run for the first step: the wasm crate's native ABI test, `scripts/wasm_smoke.mjs` in
 Node 24, and the demo page in headless Chromium through Playwright (all
@@ -385,7 +394,7 @@ psanim depends on PSCat.
 - **Would move**: `web/widget.js`, `web/widget-core.js`,
   `web/widget-worker.js`, `web/widgets.html`, most of this note (the host
   channels, time policies, sizing, sleep rules and the desktop sketch),
-  and the planned `hosts/macos/` (#161) with its feeds config. Possibly
+  and `hosts/macos/` (#161) with its feeds config. Possibly
   the native static library (`crates/psanim-ffi`, #160), since only
   hosts use it.
 - **Must stay in psanim**: `Movie::push_event` and `clear_events`,
@@ -467,36 +476,58 @@ What that system would need, beyond this first step:
   from a host-side fetcher that turns a JSON feed into signals; the
   widget declares which feeds it wants and never sees a URL.
 
-## A desktop host (the library is built, the host is not)
+## A desktop host: the macOS menu bar (issue #161)
 
-A macOS menu-bar or desktop widget host would link the `psanim` crate
-natively (no wasm), so it gets threads, wall-clock budgets and full speed:
+`hosts/macos/` holds the menu-bar variant of the desktop host:
+`psanim-menubar`, Swift and AppKit in code, built with SwiftPM alone (the
+Xcode command-line tools, no Xcode project). It links `libpsanim_ffi.a`
+and has no Dock icon. `hosts/macos/README.md` covers building, running,
+the config format and what was run. In short:
 
-- **Shape**: a small Swift (AppKit) app linking the static library
-  `crates/psanim-ffi` (built, above: the operations of
-  `crates/psanim-wasm` by handle, from C). The menu-bar variant renders into
-  an `NSStatusItem` button image (template image for monochrome, or full
-  colour at 22 pt x 2); the desktop variant renders into a borderless,
-  non-activating `NSPanel` at desktop level, one per widget, or a
-  WidgetKit extension (which only updates on a timeline, so it suits
-  `hold`-style status, not animation).
-- **Clock**: a `CVDisplayLink` (or `CADisplayLink` on macOS 14+) per
-  screen drives frames; the same skip rules as the web element apply.
-  Occlusion (`NSWindow.occlusionState`) replaces `IntersectionObserver`;
-  screen lock and sleep pause everything.
-- **Inputs**: the `clock` signal from the system time; pointer and click
-  from the panel's tracking area; and a local feed configuration (a JSON
-  file naming widgets, their params and where their signals come from:
-  a command's output, an HTTP endpoint polled by the host).
-- **Isolation**: one render thread per widget (what the library does:
-  a worker per handle) with a wall-clock budget per call, and widgets
-  from untrusted sources in a separate process (an XPC service) so a
-  crash or a runaway program cannot take down the host. Within one
-  process the engine already contains a panic: a panic in PSCat or
-  psanim becomes an error of kind `panic` for that movie alone, the
-  `Movie` is poisoned, and the host reloads it (see `docs/rust.md`,
-  "Errors"). That holds natively, where builds unwind; the wasm build
-  aborts on a panic, so in the browser the Worker around each widget is
-  the boundary.
-- **Order of work**: only after the web element and the Worker player
-  have settled the time, sleep and input rules, so both hosts share them.
+- **Shape**: one `NSStatusItem` per widget, whose button image is the
+  frame. With `template: true` brightness becomes opacity and macOS tints
+  it for a light or dark bar. A click opens an `NSPopover` with the same
+  widget at a larger size, on its own movie handle. Each handle has a
+  serial queue of its own, since the library's calls block.
+- **Clock**: one display link (`NSView.displayLink`, macOS 14) on the
+  first item's view paces every widget. The skip rules are those of the
+  web element: frame number at `min(fps, /FPS)`, feed changes as inputs,
+  the clock signal not counted, one frame in flight. A surface whose
+  window is occluded is not ticked. Sleep, display sleep, screen lock and
+  a session switch pause the display link and the feeds. A frame whose
+  pixels equal the last one's is not set on the button.
+- **Inputs**: a JSON file (`~/.config/psanim/widgets.json` or a path)
+  names each widget (a catalog entry or a program file, params, sizes)
+  and each signal's feed. A feed is the system clock, a shell command
+  polled every N seconds, or an HTTP endpoint with a key path into its
+  JSON. Text is turned into numbers by a `map`, since signals are
+  numbers. Pointer and keys are not passed yet.
+- **Errors**: a failed load or frame shows a red glyph with the error in
+  the tooltip and the panel. After `timeout` or `panic` the movie is
+  reloaded, after `limitexceeded`, `interrupt` or `busy` a frame is
+  retried, waiting 2, 4, 8 ... up to 60 s. The other widgets carry on.
+- **Isolation** is the library's: a thread per handle, a budget per call,
+  and a panic contained and the movie poisoned. Widgets from untrusted
+  sources would still belong in a separate process (an XPC service).
+  That is not built, and neither is the desktop-level `NSPanel` variant
+  or a WidgetKit extension.
+
+What was run: `swift build`, `swift test` (feed parsing, config, the
+pacer's rules, the recovery policy), and a headless `--render-once` that
+renders every widget through the app's own path to PNG. It rendered a
+runaway widget (stopped at its 300 ms budget, error glyph drawn) and,
+after it, the clock and the build light in its three states. The app
+itself was launched in the background with the screen locked. It
+detected the lock and paused. With a diagnostic timer in place of the
+display link it ran for 15 s through the runaway widget's repeated
+failures, and the clock drew about two frames a second. No one has looked
+at it in a real menu bar yet: its legibility, flicker and the popover
+are unverified. In CI, the `ffi-macos` job builds the host, runs its
+tests and the self-test.
+
+The **build light** is a program file (`hosts/macos/widgets/build-light.ps`),
+not the catalog's `status` entry by name, because `status` takes its
+signal names as an array and a host cannot pass an array parameter. In
+the panel it places the `status` entry as an instance with
+`/Signals [/build]`; in the menu bar it draws one `statuslight` lamp at
+the same thresholds.

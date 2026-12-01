@@ -1,0 +1,206 @@
+// One place a widget is drawn (the menu bar, or its panel): a movie
+// handle on a serial queue of its own, a pacer that decides when to draw,
+// and the error state. Everything here but the queue's work runs on the
+// main thread.
+import CoreGraphics
+import Foundation
+import PsanimHostCore
+import QuartzCore
+
+enum SurfaceKind: String {
+    case menubar, panel
+}
+
+/// What the program is: a catalog entry, or a file's text.
+struct Program {
+    var entry: String?
+    var source: String?
+
+    static func of(_ w: WidgetConfig, in host: HostConfig) throws -> Program {
+        if let e = w.entry { return Program(entry: e, source: nil) }
+        guard let url = host.sourceURL(w) else { throw MovieError(kind: "config", message: "no program") }
+        do {
+            return Program(entry: nil, source: try String(contentsOf: url, encoding: .utf8))
+        } catch {
+            throw MovieError(kind: "config", message: "cannot read \(url.path): \(error.localizedDescription)")
+        }
+    }
+}
+
+/// The signals for one frame: the feeds' values, then the clock (as
+/// `clock`, and under any other name a clock feed was given).
+func frameSignals(_ feeds: [String: Double], clockNames: [String], date: Date = Date()) -> [(String, Double)] {
+    let clock = secondsSinceMidnight(date)
+    var out = feeds.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+    out.append(("clock", clock))
+    for n in clockNames where n != "clock" { out.append((n, clock)) }
+    return out
+}
+
+final class Surface {
+    let kind: SurfaceKind
+    let widget: WidgetConfig
+    let host: HostConfig
+    private let queue: DispatchQueue
+    private var movie: Movie?
+    private(set) var meta: MovieMeta?
+    private(set) var pacer: FramePacer?
+    private(set) var heightPx: Int
+    private var loading = false
+    private var inflight = false
+    private var generation = 0
+    private var failures = 0
+    private var retry: (at: CFTimeInterval, what: Recovery)?
+    private var lastPixels: Data?
+    private(set) var lastError: MovieError?
+    private(set) var framesDrawn = 0
+    private(set) var framesUnchanged = 0
+
+    /// A new picture (or the error glyph, with the error) for the main thread.
+    var onImage: ((CGImage, Frame?, MovieError?) -> Void)?
+
+    var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
+
+    init(kind: SurfaceKind, widget: WidgetConfig, host: HostConfig, heightPx: Int) {
+        self.kind = kind
+        self.widget = widget
+        self.host = host
+        self.heightPx = heightPx
+        queue = DispatchQueue(label: "psanim.\(widget.name).\(kind.rawValue)", qos: .userInitiated)
+    }
+
+    /// Pixels and the time a frame is drawn at don't change; an input did.
+    func markDirty() { pacer?.markDirty() }
+
+    func setHeight(_ px: Int) {
+        guard px != heightPx else { return }
+        heightPx = px
+        load()
+    }
+
+    /// (Re)load the movie on the queue. A frame or load in flight finishes
+    /// first (the queue is serial); its answer is dropped by generation.
+    func load() {
+        generation += 1
+        let gen = generation
+        loading = true
+        retry = nil
+        let w = widget, h = host, px = heightPx, params = widget.params(for: surfaceConfig)
+        queue.async { [weak self] in
+            var result: Result<MovieMeta, MovieError>
+            var movie: Movie?
+            do {
+                let program = try Program.of(w, in: h)
+                let m = try Movie()
+                movie = m
+                result = .success(try m.load(
+                    entry: program.entry, source: program.source, params: params,
+                    height: px, timeoutMs: w.timeoutMs))
+            } catch let e as MovieError {
+                result = .failure(e)
+            } catch {
+                result = .failure(MovieError(kind: "error", message: "\(error)"))
+            }
+            DispatchQueue.main.async {
+                guard let self, gen == self.generation else { return }
+                self.loading = false
+                // The old handle is closed on the queue, after any call on it.
+                let old = self.movie
+                self.queue.async { old?.close() }
+                switch result {
+                case .success(let meta):
+                    self.movie = movie
+                    self.meta = meta
+                    self.pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
+                    self.lastPixels = nil
+                case .failure(let e):
+                    self.movie = nil
+                    if let m = movie { self.queue.async { m.close() } }
+                    self.fail(e, loaded: false, poisoned: false)
+                }
+            }
+        }
+    }
+
+    private func fail(_ e: MovieError, loaded: Bool, poisoned: Bool) {
+        failures += 1
+        lastError = e
+        lastPixels = nil
+        let what = recovery(kind: e.kind, loaded: loaded, poisoned: poisoned, failuresInARow: failures)
+        let after: Double
+        switch what {
+        case .reload(let a), .retryFrame(let a): after = a
+        }
+        retry = (CACurrentMediaTime() + after, what)
+        FileHandle.standardError.write(Data(
+            "psanim-menubar: \(widget.name) (\(kind.rawValue)): \(e.kind): \(e.message.split(separator: "\n").first ?? "")\n".utf8))
+        if let img = Images.errorImage(height: heightPx) { onImage?(img, nil, e) }
+    }
+
+    /// One display-link tick while this surface is visible.
+    func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)]) {
+        if loading { return }
+        if let r = retry {
+            guard now >= r.at else { return }
+            retry = nil
+            switch r.what {
+            case .reload: load(); return
+            case .retryFrame: pacer?.markDirty()
+            }
+        }
+        guard movie != nil, var p = pacer else { return }
+        let at = p.next(elapsed: elapsed, busy: inflight)
+        pacer = p
+        guard let at, let movie else { return }
+        inflight = true
+        let gen = generation
+        let template = kind == .menubar && surfaceConfig.template
+        queue.async { [weak self] in
+            for (k, v) in signals { movie.setSignal(k, v) }
+            var result: Result<(Frame, CGImage), MovieError>
+            var poisoned = false
+            do {
+                var f = try movie.render(at: at)
+                if template { f.pixels = Images.templatePixels(f) }
+                if let img = Images.image(f) {
+                    result = .success((f, img))
+                } else {
+                    result = .failure(MovieError(kind: "image", message: "could not make an image"))
+                }
+            } catch let e as MovieError {
+                result = .failure(e)
+                poisoned = movie.poisoned
+            } catch {
+                result = .failure(MovieError(kind: "error", message: "\(error)"))
+            }
+            DispatchQueue.main.async {
+                guard let self, gen == self.generation else { return }
+                self.inflight = false
+                switch result {
+                case .success(let (frame, img)):
+                    self.failures = 0
+                    self.lastError = nil
+                    self.framesDrawn += 1
+                    // The same picture again: leave the image alone, so
+                    // nothing is redrawn and nothing can flicker.
+                    if frame.pixels == self.lastPixels {
+                        self.framesUnchanged += 1
+                        return
+                    }
+                    self.lastPixels = frame.pixels
+                    self.onImage?(img, frame, nil)
+                case .failure(let e):
+                    if e.kind == "timeout" || poisoned { self.movie = nil }
+                    self.fail(e, loaded: true, poisoned: poisoned || e.kind == "timeout")
+                }
+            }
+        }
+    }
+
+    func close() {
+        generation += 1
+        let m = movie
+        movie = nil
+        queue.async { m?.close() }
+    }
+}

@@ -1,0 +1,265 @@
+# psanim in the macOS menu bar
+
+`psanim-menubar` is a menu-bar-only app (no Dock icon, no window) that
+runs psanim widgets: a digital clock, a build-status light, any catalog
+entry or program file. Each widget gets a menu-bar item; clicking it opens
+a small panel with a larger view of the same widget. Signals come from
+the system clock, from shell commands polled every N seconds, and from
+HTTP JSON endpoints, as a config file says. It is Swift and AppKit in
+code, built with Swift Package Manager alone (no Xcode project), over the
+native static library `crates/psanim-ffi` (issue #161; the library is
+#160).
+
+## Build
+
+Needs Rust (the workspace's toolchain) and Swift 6 (the Xcode
+command-line tools are enough; Xcode is not needed). macOS 14 or later.
+
+```sh
+hosts/macos/build.sh          # cargo build --release -p psanim-ffi, then swift build -c release
+hosts/macos/build.sh test     # also swift test, and the --render-once self-test below
+```
+
+The binary is `hosts/macos/menubar/.build/release/psanim-menubar`. A
+plain `swift build` in `hosts/macos/menubar/` works too, once
+`target/release/libpsanim_ffi.a` exists: `Package.swift` links it by
+its full path, with `-liconv -lm` (what `rustc --print
+native-static-libs` lists; `scripts/ffi_smoke.sh`). As with the smoke
+test, build after `cargo test`, not alongside it: both use
+`target/release`.
+
+The package lives in `menubar/`, not in `hosts/macos/` itself: with the
+Swift 6.4 command-line tools, a package whose directory is named `macos`
+builds, but its tests fail to compile (`plugin for module
+'TestingMacros' not found`). The same package in a directory with
+another name passes.
+
+## Run
+
+```sh
+hosts/macos/menubar/.build/release/psanim-menubar                         # ~/.config/psanim/widgets.json
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/widgets.json
+```
+
+Without a config file it shows the clock alone and says so on stderr.
+The panel has a Quit button. Other flags:
+
+| Flag | What it does |
+|---|---|
+| `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. The menu-bar views are also composited over a light and a dark bar. Exits 1 if a widget failed without `"expect_error": true`. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
+| `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
+| `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped. |
+| `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. |
+| `--open-panel NAME` | Diagnostics. Opens that widget's panel at launch, as a click would. |
+
+## The config file
+
+`~/.config/psanim/widgets.json`, or the path given. `examples/widgets.json`
+holds the two first widgets:
+
+```json
+{
+  "widgets": [
+    {
+      "name": "clock",
+      "entry": "clock-digital",
+      "time": "run",
+      "fps": 2,
+      "params": { "Signal": "clock", "Seconds": 0 },
+      "menubar": { "template": true, "params": { "Panel": 0 } },
+      "panel": { "height": 90, "params": { "Seconds": 1, "Theme": "amber" } },
+      "signals": { "clock": { "feed": "clock" } }
+    },
+    {
+      "name": "build",
+      "source": "../widgets/build-light.ps",
+      "time": "loop",
+      "fps": 15,
+      "menubar": { "params": { "Compact": 1 } },
+      "panel": { "height": 120 },
+      "signals": {
+        "build": {
+          "feed": "command",
+          "command": "gh run list --repo PSCatLabs/psanim --branch main --limit 1 --json status,conclusion --jq '.[0] | if .status == \"completed\" then .conclusion else .status end'",
+          "every": 60,
+          "timeout": 20,
+          "map": { "success": 0, "skipped": 0, "in_progress": 80, "queued": 80, "waiting": 80, "pending": 80,
+                   "failure": 100, "cancelled": 100, "timed_out": 100, "startup_failure": 100 },
+          "default": 80,
+          "initial": 80
+        }
+      }
+    }
+  ]
+}
+```
+
+A widget:
+
+| Key | Meaning |
+|---|---|
+| `name` | Unique; used in messages and the panel. |
+| `entry` or `source` | A catalog entry (`psanim catalog` lists them), or a program file. A relative path is relative to the config file's directory, and `~` is expanded. Exactly one of the two. |
+| `params` | `/Name default param` values: text, numbers or booleans, read as `--param` reads them. Arrays cannot be passed (the library has no way to write one). |
+| `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. |
+| `fps` | The most frames a second to draw, never above the movie's `/FPS`. |
+| `timeout_ms` | The wall-clock budget for a load and for each frame (default 1000). |
+| `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, and `template`. With `template: true` the frame becomes a template image: brightness becomes opacity, squared against the brightest pixel so the clock's faint unlit segments stay faint, and macOS tints it black or white to suit the bar. |
+| `panel` | `height` in points (default 120) and `params`, for the larger view. |
+| `signals` | Signal name to feed, below. |
+
+A feed:
+
+| Key | Meaning |
+|---|---|
+| `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. |
+| `command`, `cwd` | The command line and its working directory. |
+| `url`, `path` | The endpoint, and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). |
+| `every` | Seconds between polls (default 60, at least 1). A poll still running when the next is due is not overlapped. |
+| `timeout` | Seconds a poll may take (default `every`, between 1 and 30). A command is killed past it. |
+| `map` | Text to number. Signals are numbers, so text output must be mapped. A number is read as a number unless the map names it. The text is trimmed and one pair of quotes is removed; it is looked up exactly, then ignoring case; `true` and `false` are 1 and 0. |
+| `default` | The value for text the map does not name. Without it, such text is an error. |
+| `initial` | The value before the first poll answers. |
+
+The clock signal `clock` is always set, as the web element sets it; a
+`clock` feed under another name sets that name too.
+
+A failed poll (a non-zero exit, a timeout, an HTTP error, text with no
+mapping) keeps the signal's last value, prints the reason to stderr, and
+shows it in the panel as stale. Commands run with the app's PATH plus
+`/opt/homebrew/bin` and `/usr/local/bin`. An app started from Finder or
+Login Items has a short PATH; give a full path if a tool is elsewhere.
+`gh` uses its own stored login.
+
+## The build light
+
+`widgets/build-light.ps` reads the signal `build`: below 70 is green,
+70 to 90 amber, 90 and over red, and the red lamp pulses. These are the
+catalog's `status` entry's thresholds. With `/Compact 1` (the menu bar) it
+draws one lamp with pkchart's `statuslight`. Otherwise (the panel) it
+places the catalog's `status` entry as an instance with `/Signals [/build]`.
+It is a program file rather than the `status` entry by name because
+`status` takes its signal names as an array, and a host cannot pass an
+array parameter. With the text value `Signals=build` the entry fails
+(`signalago` gets a string). The panel shows the number (0, 80 or 100)
+beside the lamp.
+
+## How it works
+
+- **Threads.** Each widget has one movie handle for the menu bar and
+  one for the panel. Each handle has a serial queue of its own: calls
+  into the library block for up to the budget plus 0.5 s, so none is
+  made on the main thread. Pixels and error text are copied on that
+  queue before the next call can invalidate them. A generation number
+  drops answers from a movie that has since been reloaded.
+- **Pacing.** The display link of the first menu-bar item's view
+  (`NSView.displayLink`, macOS 14) drives every widget. On each tick,
+  `FramePacer` decides whether to draw, by the rules of `web/widget.js`:
+  - the frame number on the movie's clock, at `min(fps, /FPS)`;
+  - a change from a feed counts as an input, but the clock signal does
+    not;
+  - a new loop round counts as a change;
+  - a stateful movie is rendered at its own ticks;
+  - one frame in flight at a time.
+
+  A surface whose window is not visible (`occlusionState`) is not ticked.
+  The panel's first frame is the exception: the popover has no size until
+  it has a picture. A frame whose pixels equal the last one's is not set
+  on the button, so nothing is redrawn.
+- **Pause.** Sleep, display sleep, screen lock (also when the app starts
+  while the screen is locked), and switching to another user's session
+  pause the display link and stop every feed. Waking resumes them, polls
+  every feed at once, and marks every widget to draw.
+- **Errors.** A failed load or frame shows a red error glyph in the item.
+  The tooltip and the panel give the error's kind and message, and the
+  host carries on. After `timeout`, `panic` or a failed load the movie is
+  loaded again. After `limitexceeded` or `interrupt` (the movie still
+  works) or `busy`, a frame is tried again. The wait grows 2, 4, 8 ... up
+  to 60 s.
+- **Pixels.** The movie is loaded at the surface's height in pixels (the
+  height in points times the screen's scale) with premultiplied output.
+  The RGBA bytes become a `CGImage` (`premultipliedLast`, big-endian)
+  without conversion. A screen change re-renders at the new size.
+
+## What was run
+
+On an Apple M4 laptop, macOS 27.2, Swift 6.4.2 command-line tools. The
+screen was locked during the app runs below. On CI, `hosts/macos/build.sh
+test` runs on macos-latest (`ffi-macos` job).
+
+- `swift build -c release` and `swift test`: 20 tests of config parsing,
+  feed values (numbers, maps, defaults, quotes, booleans), JSON key paths
+  and HTTP bodies, command feeds (output, non-zero exit with stderr, a
+  `sleep 10` killed at 0.5 s), the pacer's rules (time modes, the fps
+  cap, skips until an input changes, a busy tick that keeps the change,
+  a held movie at its end, a new loop round, stateful ticks), and the
+  recovery policy.
+- `--render-once` with `examples/selftest.json`, then looking at the
+  PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
+  failed each surface after about 300 ms with `limitexceeded` and wrote
+  the error glyph. After it, the clock (108x36 at 2x, 54x18 at 1x, panel
+  540x180) and the build light as failed, passed and running (from
+  `echo failure`, a quoted `"success"` and an unmapped `in_progress`, so
+  100, 0 and 80) each rendered in 2 to 7 ms, load included. The template
+  clock reads as dark digits on the light bar and light digits on the
+  dark one, with the unlit segments barely visible. At 1x it is soft but
+  readable.
+- `--render-once` with `examples/widgets.json`: the `gh` command answered
+  `queued`, mapped to 80 (amber).
+- An HTTP feed against a local `python3 -m http.server`: `runs.0.conclusion`
+  = `failure` became 100, and a 404 kept the `initial` value with the
+  error printed.
+- The app, run in the background and killed by PID:
+  - With the display link and the screen locked, it started, detected
+    the lock, paused (`paused (lock)`) and drew nothing (0 ticks).
+  - With `--timer --stats` and `selftest.json` for 15 s, it stayed up
+    while the runaway widget failed three times, each try about 300 ms
+    and the waits between them 2 s and then 4 s. The clock drew about 2 frames a second and skipped
+    the other ticks. The build lights drew every frame at 30 fps; the
+    unchanged ones were all "same" (pixels equal, image not set).
+  - `examples/widgets.json` with `--timer` for 20 s used 1.06 s of CPU
+    and 80 MB resident. The build light at 15 fps rendered 285 frames,
+    283 of them identical.
+  - `--open-panel clock` drew the panel's first frame. Then its window
+    reported itself occluded (the screen was locked) and no more frames
+    were drawn.
+
+## Not verified, and limits
+
+- **Seen in a real menu bar: nothing.** The menu bar was never looked at
+  on an unlocked screen, so these are untested: the clock's legibility on
+  a real light or dark bar, flicker, the popover's look and placement,
+  and the display link's tick rate. A person should run it once, unlocked.
+- Lock, unlock, sleep and wake transitions were not exercised (only
+  "started while locked"). Neither was a screen with another scale, a
+  second display (one display link, on the first item's screen), or an
+  Intel Mac.
+- Panics: the `panic` path (reload on a fresh thread) is the library's,
+  tested in its Rust tests; it was not triggered through this host. The
+  `timeout` kind (native work past the budget) was not triggered either.
+  The runaway fixture is stopped by the engine's own limit.
+- **Wasted frames.** A movie that loops at 30 fps is rendered at its
+  frame rate even when its picture does not change, as the build light
+  does when green or amber. The host only avoids setting an identical
+  image. Knowing a frame is unchanged without rendering it needs
+  dependency tracking in the engine (`docs/widgets.md`, "Sleeping when
+  nothing changes"). Meanwhile, set `fps` low.
+- No pointer or key input reaches the widgets (`mousex`, `click` ...), and
+  no events.
+- All widgets run in one process. A runaway or panicking movie is
+  contained by the library (budgets, poisoning, a fresh thread), but a
+  crash in native code would take the host down. Untrusted widgets
+  belong in a separate process (an XPC service), not built.
+- The config is read once at launch; edit it and restart.
+
+## Owner steps (not done)
+
+- **Signing and notarisation.** The binary is ad-hoc signed by the
+  linker. To hand it to others: wrap it in an `.app` bundle with an
+  `Info.plist` (`LSUIElement` true, a bundle id), sign it with a Developer
+  ID (`codesign --options runtime --timestamp`), notarise it
+  (`xcrun notarytool submit --wait`), and staple the ticket.
+- **Login Items.** To start it at login: the `.app` bundle, then System
+  Settings > General > Login Items, or `SMAppService.mainApp.register()`
+  in a signed bundle. A bare binary can be started by a LaunchAgent plist
+  instead. Either way, check the PATH that commands see.
