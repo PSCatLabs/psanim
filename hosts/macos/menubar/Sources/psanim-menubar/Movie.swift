@@ -36,11 +36,29 @@ final class Movie {
         handle = h
     }
 
-    deinit { close() }
+    /// A handle not closed explicitly is closed on a background queue:
+    /// psanim_close can block briefly, and a deinit may run on the main thread.
+    deinit { closeInBackground() }
 
+    /// On the movie's own queue (the call blocks briefly).
     func close() {
         if let h = handle { psanim_close(h) }
         handle = nil
+    }
+
+    func closeInBackground() {
+        guard let h = handle else { return }
+        handle = nil
+        DispatchQueue.global(qos: .utility).async { psanim_close(h) }
+    }
+
+    /// Abandoned worker threads still running, across the process.
+    static var stuckThreads: Int { Int(psanim_stuck_threads()) }
+
+    /// Text for the library: a NUL would cut it short, so it is refused.
+    private static func checked(_ s: String, _ what: String) throws -> String {
+        if s.contains("\0") { throw MovieError(kind: "config", message: "\(what) contains a NUL byte") }
+        return s
     }
 
     static var version: String { String(cString: psanim_version()) }
@@ -66,17 +84,19 @@ final class Movie {
     func load(entry: String?, source: String?, params: [String: String], height: Int, timeoutMs: Double) throws -> MovieMeta {
         guard let h = handle else { throw MovieError(kind: "closed", message: "the movie is closed") }
         for (k, v) in params.sorted(by: { $0.key < $1.key }) {
-            _ = psanim_param(h, k, v)
+            if psanim_param(h, try Self.checked(k, "a parameter name"), try Self.checked(v, "parameter \(k)")) != 0 {
+                throw lastError()
+            }
         }
         var o = psanim_options()
-        o.height = UInt32(max(1, height))
+        o.height = UInt32(min(4096, max(1, height)))
         o.timeout_ms = timeoutMs
         o.premultiplied = 1
         let status: Int32
         if let entry {
-            status = psanim_load_entry(h, entry, &o)
+            status = psanim_load_entry(h, try Self.checked(entry, "the entry name"), &o)
         } else {
-            status = psanim_load(h, source ?? "", &o)
+            status = psanim_load(h, try Self.checked(source ?? "", "the program"), &o)
         }
         if status != 0 { throw lastError() }
         return try meta()
@@ -100,7 +120,8 @@ final class Movie {
     }
 
     func setSignal(_ name: String, _ value: Double) {
-        if let h = handle { _ = psanim_set_signal(h, name, value) }
+        guard let h = handle, !name.contains("\0") else { return }
+        _ = psanim_set_signal(h, name, value)
     }
 
     func render(at t: Double) throws -> Frame {

@@ -505,7 +505,10 @@ the config format and what was run. In short:
 - **Errors**: a failed load or frame shows a red glyph with the error in
   the tooltip and the panel. After `timeout` or `panic` the movie is
   reloaded, after `limitexceeded`, `interrupt` or `busy` a frame is
-  retried, waiting 2, 4, 8 ... up to 60 s. The other widgets carry on.
+  retried, waiting 2, 4, 8 ... up to 60 s. After three `timeout`s in a
+  row a surface gives up, since each leaves an abandoned worker thread
+  and the library allows 64. The other widgets carry on. A feed command
+  runs in a process group of its own, killed whole at its timeout.
 - **Isolation** is the library's: a thread per handle, a budget per call,
   and a panic contained and the movie poisoned. Widgets from untrusted
   sources would still belong in a separate process (an XPC service).
@@ -527,8 +530,7 @@ are unverified. In CI, the `ffi-macos` job builds the host, runs its
 tests and the self-test.
 
 The **build light** is a program file (`hosts/macos/widgets/build-light.ps`),
-not the catalog's `status` entry by name, because `status` takes its
-signal names as an array and a host cannot pass an array parameter. In
-the panel it places the `status` entry as an instance with
-`/Signals [/build]`; in the menu bar it draws one `statuslight` lamp at
-the same thresholds.
+not the catalog's `status` entry by name: `status` takes its signal names
+as an array, which a host cannot pass, and shows the value as a number.
+It draws with the same pkchart words and thresholds (one lamp in the menu
+bar; in the panel a card with the lamp and the state in words).

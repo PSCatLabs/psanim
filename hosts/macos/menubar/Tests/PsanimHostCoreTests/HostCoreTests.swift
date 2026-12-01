@@ -74,6 +74,55 @@ import Testing
     #expect(Date().timeIntervalSince(started) < 4)
 }
 
+/// Processes whose command line contains `marker`.
+private func processes(matching marker: String) -> String {
+    switch FeedFetcher.runCommand("ps -axo pid=,command= | grep -F -- '\(marker)' | grep -v grep || true", cwd: nil, timeout: 5) {
+    case .success(let s): return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    case .failure(let e): return "ps failed: \(e)"
+    }
+}
+
+@Test func aTimedOutPipelineIsKilledWhole() {
+    // Every process of the pipeline holds the pipes; killing only the
+    // shell would leave the reads waiting. Each must be gone.
+    let marker = "31.4159\(Int.random(in: 1000...9999))"
+    let started = Date()
+    let r = FeedFetcher.runCommand("sleep \(marker) | cat | cat; echo never", cwd: nil, timeout: 0.5)
+    let took = Date().timeIntervalSince(started)
+    #expect(r.isFailure)
+    #expect(took < 2.5)
+    usleep(200_000)
+    #expect(processes(matching: "sleep \(marker)") == "")
+}
+
+@Test func manyTimedOutPipelinesLeaveNothingBehind() {
+    let marker = "27.1828\(Int.random(in: 1000...9999))"
+    for _ in 0..<8 {
+        #expect(FeedFetcher.runCommand("sleep \(marker) | cat", cwd: nil, timeout: 0.2).isFailure)
+    }
+    usleep(200_000)
+    #expect(processes(matching: "sleep \(marker)") == "")
+    // And a command still works after them.
+    #expect(FeedFetcher.runCommand("echo 5", cwd: nil, timeout: 5) == .success("5\n"))
+}
+
+@Test func commandOutputIsCapped() {
+    guard case .success(let out) = FeedFetcher.runCommand("head -c 1000000 /dev/zero | tr '\\0' x", cwd: nil, timeout: 10) else {
+        Issue.record("expected output")
+        return
+    }
+    #expect(out.utf8.count == FeedFetcher.outputCap)
+}
+
+@Test func aCommandRunsInItsDirectory() {
+    #expect(FeedFetcher.runCommand("pwd", cwd: "/usr", timeout: 5) == .success("/usr\n"))
+}
+
+@Test func onlyHttpUrls() {
+    #expect(FeedFetcher.get("file:///etc/hosts", timeout: 1).isFailure)
+    #expect(FeedFetcher.get("not a url", timeout: 1).isFailure)
+}
+
 @Test func secondsSinceMidnightIsLocal() {
     var cal = Calendar(identifier: .gregorian)
     cal.timeZone = TimeZone(identifier: "UTC")!
@@ -128,6 +177,9 @@ import Testing
     #expect(fails(#"{"widgets": [{"name": "a", "entry": "x", "signals": {"s": {"feed": "http"}}}]}"#))
     #expect(fails(#"{"widgets": [{"name": "a", "entry": "x", "signals": {"s": {"feed": "command", "command": "x", "every": 0.1}}}]}"#))
     #expect(fails(#"{"widgets": [{"name": "a", "entry": "x", "time": "sometimes"}]}"#))
+    #expect(fails(#"{"widgets": [{"name": "a", "entry": "x", "signals": {"s": {"feed": "command", "command": "x", "timeout": 0}}}]}"#))
+    #expect(fails(#"{"widgets": [{"name": "a", "entry": "x", "signals": {"s": {"feed": "command", "command": "x", "every": 1e9}}}]}"#))
+    #expect(fails(#"{"widgets": [{"name": "a", "entry": "x", "signals": {"s": {"feed": "http", "url": "file:///etc/hosts"}}}]}"#))
 }
 
 @Test func theFallbackConfigParses() throws {
@@ -203,6 +255,11 @@ import Testing
     #expect(recovery(kind: "limitexceeded", loaded: true, poisoned: false, failuresInARow: 1) == .retryFrame(after: 2))
     #expect(recovery(kind: "syntaxerror", loaded: false, poisoned: false, failuresInARow: 3) == .reload(after: 8))
     #expect(backoff(20) == 60)
+    // Repeated timeouts give up: each leaves an abandoned thread behind.
+    #expect(recovery(kind: "timeout", loaded: true, poisoned: false, failuresInARow: 3, timeoutsInARow: 3) == .giveUp)
+    #expect(recovery(kind: "timeout", loaded: false, poisoned: false, failuresInARow: 2, timeoutsInARow: 2) == .reload(after: 4))
+    // Many stuck threads in the process: reload at the longest delay.
+    #expect(recovery(kind: "panic", loaded: true, poisoned: true, failuresInARow: 1, stuckThreads: 20) == .reload(after: 60))
 }
 
 extension Result {

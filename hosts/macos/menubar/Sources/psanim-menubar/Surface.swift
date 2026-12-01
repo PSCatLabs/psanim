@@ -50,6 +50,7 @@ final class Surface {
     private var inflight = false
     private var generation = 0
     private var failures = 0
+    private var timeouts = 0
     private var retry: (at: CFTimeInterval, what: Recovery)?
     private var lastPixels: Data?
     private(set) var lastError: MovieError?
@@ -73,7 +74,7 @@ final class Surface {
     func markDirty() { pacer?.markDirty() }
 
     func setHeight(_ px: Int) {
-        guard px != heightPx else { return }
+        guard px != heightPx, !gaveUp else { return }
         heightPx = px
         load()
     }
@@ -106,7 +107,11 @@ final class Surface {
                 result = .failure(MovieError(kind: "error", message: "\(error)"))
             }
             DispatchQueue.main.async {
-                guard let self, gen == self.generation else { return }
+                guard let self, gen == self.generation else {
+                    // A stale load: its handle is closed on the queue too.
+                    if let m = movie, let q = self?.queue { q.async { m.close() } } else { movie?.closeInBackground() }
+                    return
+                }
                 self.loading = false
                 // The old handle is closed on the queue, after any call on it.
                 let old = self.movie
@@ -128,28 +133,38 @@ final class Surface {
 
     private func fail(_ e: MovieError, loaded: Bool, poisoned: Bool) {
         failures += 1
-        lastError = e
+        timeouts = e.kind == "timeout" ? timeouts + 1 : 0
         lastPixels = nil
-        let what = recovery(kind: e.kind, loaded: loaded, poisoned: poisoned, failuresInARow: failures)
-        let after: Double
+        let what = recovery(kind: e.kind, loaded: loaded, poisoned: poisoned, failuresInARow: failures,
+                            timeoutsInARow: timeouts, stuckThreads: Movie.stuckThreads)
+        var note = ""
         switch what {
-        case .reload(let a), .retryFrame(let a): after = a
+        case .reload(let a), .retryFrame(let a):
+            retry = (CACurrentMediaTime() + a, what)
+        case .giveUp:
+            retry = nil
+            gaveUp = true
+            note = " (gave up after \(timeouts) timeouts in a row; restart the app to try again)"
         }
-        retry = (CACurrentMediaTime() + after, what)
+        lastError = MovieError(kind: e.kind, message: e.message + note)
         FileHandle.standardError.write(Data(
-            "psanim-menubar: \(widget.name) (\(kind.rawValue)): \(e.kind): \(e.message.split(separator: "\n").first ?? "")\n".utf8))
-        if let img = Images.errorImage(height: heightPx) { onImage?(img, nil, e) }
+            "psanim-menubar: \(widget.name) (\(kind.rawValue)): \(e.kind): \(e.message.split(separator: "\n").first ?? "")\(note)\n".utf8))
+        if let img = Images.errorImage(height: heightPx) { onImage?(img, nil, lastError) }
     }
+
+    /// Stopped for good after repeated timeouts (see `Recovery.giveUp`).
+    private(set) var gaveUp = false
 
     /// One display-link tick while this surface is visible.
     func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)]) {
-        if loading { return }
+        if loading || gaveUp { return }
         if let r = retry {
             guard now >= r.at else { return }
             retry = nil
             switch r.what {
             case .reload: load(); return
             case .retryFrame: pacer?.markDirty()
+            case .giveUp: return
             }
         }
         guard movie != nil, var p = pacer else { return }
@@ -194,7 +209,12 @@ final class Surface {
                     self.lastPixels = frame.pixels
                     self.onImage?(img, frame, nil)
                 case .failure(let e):
-                    if e.kind == "timeout" || poisoned { self.movie = nil }
+                    if e.kind == "timeout" || poisoned {
+                        // Dropped, and closed on the queue, not here.
+                        let m = self.movie
+                        self.movie = nil
+                        self.queue.async { m?.close() }
+                    }
                     self.fail(e, loaded: true, poisoned: poisoned || e.kind == "timeout")
                 }
             }

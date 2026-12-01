@@ -10,7 +10,18 @@ public enum Recovery: Equatable {
     /// error in one frame), or the process was at its thread limit
     /// (`busy`): show the error and try a frame again after the delay.
     case retryFrame(after: Double)
+    /// Stop: keep showing the error. Each `timeout` leaves an abandoned
+    /// worker thread running, and the library allows 64 across the
+    /// process, so a widget that keeps timing out would starve the others.
+    case giveUp
 }
+
+/// Consecutive `timeout` errors after which a surface stops reloading.
+public let maxTimeoutsInARow = 3
+
+/// Abandoned threads still running (psanim_stuck_threads) at or above
+/// which a reload waits the longest delay, to leave room for the others.
+public let stuckThreadsCaution = 16
 
 /// The delay grows with each failure in a row: 2, 4, 8 ... up to 60 s.
 public func backoff(_ failuresInARow: Int) -> Double {
@@ -22,12 +33,15 @@ private func pow2(_ n: Int) -> Double {
 }
 
 /// `loaded`: whether the failed call was a frame on a loaded movie.
-public func recovery(kind: String, loaded: Bool, poisoned: Bool, failuresInARow: Int) -> Recovery {
-    let wait = backoff(failuresInARow)
-    if !loaded || poisoned { return .reload(after: wait) }
-    switch kind {
-    case "timeout", "panic": return .reload(after: wait)
-    case "busy": return .retryFrame(after: min(wait, 5))
-    default: return .retryFrame(after: wait)
+/// `timeoutsInARow` counts this failure if it is a `timeout`.
+public func recovery(kind: String, loaded: Bool, poisoned: Bool, failuresInARow: Int,
+                     timeoutsInARow: Int = 0, stuckThreads: Int = 0) -> Recovery {
+    if timeoutsInARow >= maxTimeoutsInARow { return .giveUp }
+    var wait = backoff(failuresInARow)
+    let reload = !loaded || poisoned || kind == "timeout" || kind == "panic"
+    if reload {
+        if stuckThreads >= stuckThreadsCaution { wait = 60 }
+        return .reload(after: wait)
     }
+    return kind == "busy" ? .retryFrame(after: min(wait, 5)) : .retryFrame(after: wait)
 }

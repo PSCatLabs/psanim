@@ -16,6 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var widgets: [Widget] = []
     private var link: CADisplayLink?
     private var timer: Timer?
+    /// When the display link last ticked, and the timer that stands in for
+    /// it while it does not (its view hidden by a notch or a menu-bar
+    /// manager, or on no screen) and nothing is paused.
+    private var lastLinkTick = CACurrentMediaTime()
+    private var fallback: Timer?
     /// Why everything is paused (sleep, screen sleep, lock, session switch).
     private var pausedBy = Set<String>()
     private var ticks = 0
@@ -46,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             observePause()
             // Started while the screen is locked: no notification will say so.
             if screenIsLocked() { pause("lock") }
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.watchLink() }
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -65,7 +71,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         widgets.forEach { $0.close() }
     }
 
-    @objc private func tick(_ link: CADisplayLink) { step() }
+    @objc private func tick(_ link: CADisplayLink) {
+        lastLinkTick = CACurrentMediaTime()
+        if fallback != nil {
+            fallback?.invalidate()
+            fallback = nil
+            log("psanim-menubar: the display link ticks again; fallback timer stopped")
+        }
+        step()
+    }
+
+    /// Once a second: if the display link has not ticked for 2 s while
+    /// nothing is paused, pace with a 30 Hz timer until it does.
+    private func watchLink() {
+        guard link != nil, pausedBy.isEmpty, fallback == nil,
+              CACurrentMediaTime() - lastLinkTick > 2 else { return }
+        log("psanim-menubar: the display link has not ticked for 2 s; pacing with a timer until it does")
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.step() }
+        RunLoop.main.add(t, forMode: .common)
+        fallback = t
+    }
 
     private func step() {
         ticks += 1
@@ -105,6 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard was else { return }
         log("psanim-menubar: paused (\(why))")
         link?.isPaused = true
+        fallback?.invalidate()
+        fallback = nil
         widgets.forEach { $0.stopFeeds() }
     }
 
@@ -115,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             $0.wake()
             $0.startFeeds()
         }
+        lastLinkTick = CACurrentMediaTime()
         link?.isPaused = false
     }
 

@@ -109,8 +109,14 @@ public struct FeedConfig: Decodable, Equatable {
             throw DecodingError.dataCorruptedError(forKey: .url, in: c, debugDescription: "an http feed needs `url`")
         default: break
         }
-        if every < 1 {
-            throw DecodingError.dataCorruptedError(forKey: .every, in: c, debugDescription: "`every` is at least 1 second")
+        if !(every >= 1 && every <= 86400) {
+            throw DecodingError.dataCorruptedError(forKey: .every, in: c, debugDescription: "`every` is 1 to 86400 seconds")
+        }
+        if !(timeout > 0 && timeout <= 600) {
+            throw DecodingError.dataCorruptedError(forKey: .timeout, in: c, debugDescription: "`timeout` is above 0 and at most 600 seconds")
+        }
+        if feed == .http, let u = url.flatMap(URL.init(string:)), !["http", "https"].contains(u.scheme?.lowercased() ?? "") {
+            throw DecodingError.dataCorruptedError(forKey: .url, in: c, debugDescription: "an http feed's `url` is http or https")
         }
     }
 }

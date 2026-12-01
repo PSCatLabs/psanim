@@ -8,7 +8,6 @@ final class FeedPoller {
     let config: FeedConfig
     private let queue: DispatchQueue
     private var timer: DispatchSourceTimer?
-    private var polling = false   // touched on `queue` only
     /// On the main thread: the signal's new value, or the poll's error.
     var onResult: ((String, Result<Double, FeedError>) -> Void)?
 
@@ -34,11 +33,10 @@ final class FeedPoller {
         timer = nil
     }
 
+    /// On the serial queue: a poll still running when the timer fires
+    /// again delays that tick (the timer source coalesces), never overlaps.
     private func poll() {
-        if polling { return }   // the last poll is still running: skip this one
-        polling = true
         let r = FeedFetcher.fetch(config)
-        polling = false
         let name = signal
         DispatchQueue.main.async { [weak self] in self?.onResult?(name, r) }
     }

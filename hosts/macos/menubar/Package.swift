@@ -32,6 +32,9 @@ let package = Package(
                 // By path, so no other libpsanim_ffi is picked up. The
                 // system libraries are the ones rustc prints with
                 // --print native-static-libs (scripts/ffi_smoke.sh).
+                // SwiftPM does not track this file: after a new cargo
+                // build, `swift build` alone may not relink (build.sh
+                // touches a source when the library is newer).
                 .unsafeFlags([staticLib]),
                 .linkedLibrary("iconv"),
                 .linkedLibrary("m"),

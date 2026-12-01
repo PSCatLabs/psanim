@@ -29,10 +29,15 @@ test, build after `cargo test`, not alongside it: both use
 `target/release`.
 
 The package lives in `menubar/`, not in `hosts/macos/` itself: with the
-Swift 6.4 command-line tools, a package whose directory is named `macos`
-builds, but its tests fail to compile (`plugin for module
-'TestingMacros' not found`). The same package in a directory with
-another name passes.
+Swift 6.4 command-line tools, a one-test probe package in a directory
+named `macos` built, but its tests failed to compile (`plugin for module
+'TestingMacros' not found`), from a clean build. The same package in a
+directory with another name passed. The same error also came once from
+an incremental `swift test` in `menubar/` and went away after deleting
+`.build`. `build.sh test` retries once from clean when it sees it. After
+a new `cargo build`, a plain `swift build` may not relink the library
+(SwiftPM does not track it); `build.sh` touches a source when the
+library is newer than the binary.
 
 ## Run
 
@@ -101,7 +106,7 @@ A widget:
 | `name` | Unique; used in messages and the panel. |
 | `entry` or `source` | A catalog entry (`psanim catalog` lists them), or a program file. A relative path is relative to the config file's directory, and `~` is expanded. Exactly one of the two. |
 | `params` | `/Name default param` values: text, numbers or booleans, read as `--param` reads them. Arrays cannot be passed (the library has no way to write one). |
-| `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. |
+| `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. A widget driven by the `clock` signal that is not a loop needs `run`: with `hold` a movie stops drawing at its end (the catalog clocks declare 24 hours), and a held movie draws only when a feed changes. |
 | `fps` | The most frames a second to draw, never above the movie's `/FPS`. |
 | `timeout_ms` | The wall-clock budget for a load and for each frame (default 1000). |
 | `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, and `template`. With `template: true` the frame becomes a template image: brightness becomes opacity, squared against the brightest pixel so the clock's faint unlit segments stay faint, and macOS tints it black or white to suit the bar. |
@@ -114,9 +119,9 @@ A feed:
 |---|---|
 | `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. |
 | `command`, `cwd` | The command line and its working directory. |
-| `url`, `path` | The endpoint, and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). |
-| `every` | Seconds between polls (default 60, at least 1). A poll still running when the next is due is not overlapped. |
-| `timeout` | Seconds a poll may take (default `every`, between 1 and 30). A command is killed past it. |
+| `url`, `path` | The endpoint (http or https only), and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). Bodies over 1 MB are refused. |
+| `every` | Seconds between polls (default 60; 1 to 86400). A poll still running when the next is due is not overlapped. |
+| `timeout` | Seconds a poll may take in all (default `every`, between 1 and 30; at most 600 if given). Past it a command's whole process group is killed (TERM, then KILL half a second later), so the other processes of a pipeline go too, and an HTTP request is cancelled. |
 | `map` | Text to number. Signals are numbers, so text output must be mapped. A number is read as a number unless the map names it. The text is trimmed and one pair of quotes is removed; it is looked up exactly, then ignoring case; `true` and `false` are 1 and 0. |
 | `default` | The value for text the map does not name. Without it, such text is an error. |
 | `initial` | The value before the first poll answers. |
@@ -133,27 +138,36 @@ Login Items has a short PATH; give a full path if a tool is elsewhere.
 
 ## The build light
 
-`widgets/build-light.ps` reads the signal `build`: below 70 is green,
-70 to 90 amber, 90 and over red, and the red lamp pulses. These are the
-catalog's `status` entry's thresholds. With `/Compact 1` (the menu bar) it
-draws one lamp with pkchart's `statuslight`. Otherwise (the panel) it
-places the catalog's `status` entry as an instance with `/Signals [/build]`.
-It is a program file rather than the `status` entry by name because
-`status` takes its signal names as an array, and a host cannot pass an
-array parameter. With the text value `Signals=build` the entry fails
-(`signalago` gets a string). The panel shows the number (0, 80 or 100)
-beside the lamp.
+`widgets/build-light.ps` reads the signal `build`: below 70 is passed
+(green), 70 to 90 running (amber), 90 and over failed (red, pulsing).
+These are the catalog's `status` entry's thresholds, and it draws with
+the same pkchart words as that entry (`thresholdrole`, `statuslight`,
+`panel`). With `/Compact 1` (the menu bar) it draws one lamp. Otherwise
+(the panel) it draws a card with the lamp, its name and the state in
+words ("passed", "running", "failed"), where the `status` entry would
+show the number.
+
+It is a program file rather than the `status` entry by name for two
+reasons. `status` takes its signal names as an array, and a host cannot
+pass an array parameter (with the text value `Signals=build` the entry
+fails: `signalago` gets a string). And it always shows the value as a
+number.
 
 ## How it works
 
 - **Threads.** Each widget has one movie handle for the menu bar and
   one for the panel. Each handle has a serial queue of its own: calls
   into the library block for up to the budget plus 0.5 s, so none is
-  made on the main thread. Pixels and error text are copied on that
+  made on the main thread. That includes `psanim_close`: a dropped
+  handle is closed on its queue, and a handle released anywhere else is
+  closed on a background queue. Pixels and error text are copied on that
   queue before the next call can invalidate them. A generation number
   drops answers from a movie that has since been reloaded.
 - **Pacing.** The display link of the first menu-bar item's view
-  (`NSView.displayLink`, macOS 14) drives every widget. On each tick,
+  (`NSView.displayLink`, macOS 14) drives every widget. If it has not
+  ticked for 2 s while nothing is paused (that item hidden by the notch
+  or a menu-bar manager, say), a 30 Hz timer stands in until it ticks
+  again. On each tick,
   `FramePacer` decides whether to draw, by the rules of `web/widget.js`:
   - the frame number on the movie's clock, at `min(fps, /FPS)`;
   - a change from a feed counts as an input, but the clock signal does
@@ -175,7 +189,15 @@ beside the lamp.
   host carries on. After `timeout`, `panic` or a failed load the movie is
   loaded again. After `limitexceeded` or `interrupt` (the movie still
   works) or `busy`, a frame is tried again. The wait grows 2, 4, 8 ... up
-  to 60 s.
+  to 60 s. Each `timeout` leaves a worker thread running in the library,
+  which allows 64 across the process. So after three `timeout`s in a row
+  a surface stops trying and keeps its error (restart the app to try
+  again). A reload waits the full 60 s while 16 or more such threads are
+  still running.
+- **Feeds.** A command runs in a process group of its own, through
+  `posix_spawn`, with no descriptor of the app's but its pipes. The
+  polling thread reads both pipes itself (no extra thread), keeps at most
+  16 KB of each, and kills the group at the timeout.
 - **Pixels.** The movie is loaded at the surface's height in pixels (the
   height in points times the screen's scale) with premultiplied output.
   The RGBA bytes become a `CGImage` (`premultipliedLast`, big-endian)
@@ -188,13 +210,17 @@ Xcode; Swift Testing ships with them), one external display at scale
 1.0. The screen was locked during every app run below. CI runs
 `hosts/macos/build.sh test` on macos-latest (the `ffi-macos` job).
 
-- `swift build -c release` and `swift test`: 20 tests of config parsing,
-  feed values (numbers, maps, defaults, quotes, booleans), JSON key paths
-  and HTTP bodies, command feeds (output, non-zero exit with stderr, a
-  `sleep 10` killed at 0.5 s), the pacer's rules (time modes, the fps
+- `swift build -c release` and `swift test`: 25 tests of config parsing
+  and validation, feed values (numbers, maps, defaults, quotes,
+  booleans), JSON key paths and HTTP bodies, command feeds (output, a
+  working directory, non-zero exit with stderr, output capped at 16 KB, a
+  `sleep 10` killed at 0.5 s, a `sleep | cat | cat` pipeline past its
+  timeout with no process of it left afterwards, eight timed-out
+  pipelines in a row with none left and a command still working after
+  them), non-http URLs refused, the pacer's rules (time modes, the fps
   cap, skips until an input changes, a busy tick that keeps the change,
   a held movie at its end, a new loop round, stateful ticks), and the
-  recovery policy.
+  recovery policy (including giving up after three timeouts).
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote

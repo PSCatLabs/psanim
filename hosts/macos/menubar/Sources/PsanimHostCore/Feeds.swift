@@ -89,66 +89,139 @@ public enum FeedFetcher {
         return parts.joined(separator: ":")
     }
 
-    /// Run `/bin/sh -c command`; its trimmed standard output, or an error
-    /// for a non-zero exit or a run past `timeout` (the process is killed).
+    /// The most of a command's output, or an HTTP body, that is kept.
+    public static let outputCap = 16 * 1024
+    public static let bodyCap = 1024 * 1024
+
+    /// Run `/bin/sh -c command` in a process group of its own; its
+    /// standard output (at most `outputCap` bytes), or an error for a
+    /// non-zero exit or a run past `timeout`. Past it the whole group is
+    /// killed (TERM, then KILL half a second later), so a pipeline's other
+    /// processes go too, and the pipes are closed. No thread is started:
+    /// this thread polls the pipes and the process.
     public static func runCommand(_ command: String, cwd: String?, timeout: Double) -> Result<String, FeedError> {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", command]
+        if command.contains("\0") || (cwd?.contains("\0") ?? false) {
+            return .failure(FeedError("the command contains a NUL byte"))
+        }
+        var outFds: [Int32] = [-1, -1], errFds: [Int32] = [-1, -1]
+        guard pipe(&outFds) == 0 else { return .failure(FeedError("pipe: \(String(cString: strerror(errno)))")) }
+        guard pipe(&errFds) == 0 else {
+            close(outFds[0]); close(outFds[1])
+            return .failure(FeedError("pipe: \(String(cString: strerror(errno)))"))
+        }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, outFds[1], 1)
+        posix_spawn_file_actions_adddup2(&actions, errFds[1], 2)
+        if let cwd { posix_spawn_file_actions_addchdir_np(&actions, (cwd as NSString).expandingTildeInPath) }
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        // Its own process group (to kill it whole), no other descriptor of
+        // ours inherited, and default signal handling.
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        posix_spawnattr_setpgroup(&attr, 0)
+        var all = sigset_t(), none = sigset_t()
+        sigfillset(&all)
+        sigemptyset(&none)
+        posix_spawnattr_setsigdefault(&attr, &all)
+        posix_spawnattr_setsigmask(&attr, &none)
+
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = commandPath()
-        p.environment = env
-        if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: (cwd as NSString).expandingTildeInPath) }
-        let out = Pipe(), err = Pipe()
-        p.standardOutput = out
-        p.standardError = err
-        p.standardInput = FileHandle.nullDevice
-        let done = DispatchSemaphore(value: 0)
-        p.terminationHandler = { _ in done.signal() }
-        do { try p.run() } catch {
-            return .failure(FeedError("could not run the command: \(error.localizedDescription)"))
+        let argv = ["/bin/sh", "-c", command].map { strdup($0) } + [nil]
+        let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
         }
-        // Read both pipes while it runs, so a full pipe cannot block it.
-        let outData = Locked(Data()), errData = Locked(Data())
-        let readers = DispatchGroup()
-        DispatchQueue.global().async(group: readers) { outData.set(out.fileHandleForReading.readDataToEndOfFile()) }
-        DispatchQueue.global().async(group: readers) { errData.set(err.fileHandleForReading.readDataToEndOfFile()) }
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            p.terminate()
-            if done.wait(timeout: .now() + 1) == .timedOut { kill(p.processIdentifier, SIGKILL) }
-            _ = readers.wait(timeout: .now() + 1)
+        var pid: pid_t = 0
+        let rc = posix_spawn(&pid, "/bin/sh", &actions, &attr, argv, envp)
+        close(outFds[1])
+        close(errFds[1])
+        guard rc == 0 else {
+            close(outFds[0]); close(errFds[0])
+            return .failure(FeedError("could not run the command: \(String(cString: strerror(rc)))"))
+        }
+        for fd in [outFds[0], errFds[0]] { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        var out = Data(), err = Data()
+        var open = [outFds[0]: true, errFds[0]: true]
+        var status: Int32 = 0
+        var exited = false
+        var timedOut = false
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let left = deadline.timeIntervalSinceNow
+            if left <= 0 { timedOut = true; break }
+            let wait = Int32(min(left, 0.05) * 1000) + 1
+            var fds = open.filter(\.value).map { pollfd(fd: $0.key, events: Int16(POLLIN), revents: 0) }
+            _ = poll(&fds, nfds_t(fds.count), wait)   // with no descriptors, a sleep
+            for p in fds where p.revents != 0 {
+                while true {
+                    let n = read(p.fd, &buf, buf.count)
+                    if n > 0 {
+                        if p.fd == outFds[0] {
+                            if out.count < outputCap { out.append(contentsOf: buf[0..<min(n, outputCap - out.count)]) }
+                        } else if err.count < outputCap {
+                            err.append(contentsOf: buf[0..<min(n, outputCap - err.count)])
+                        }
+                        continue   // drain past the cap, so the command never blocks on a full pipe
+                    }
+                    if n == 0 || (errno != EAGAIN && errno != EINTR) { open[p.fd] = false }
+                    break
+                }
+            }
+            if !exited, waitpid(pid, &status, WNOHANG) == pid { exited = true }
+            if exited && !open.values.contains(true) { break }
+        }
+        if timedOut {
+            kill(-pid, SIGTERM)
+            let grace = Date().addingTimeInterval(0.5)
+            while !exited && Date() < grace {
+                if waitpid(pid, &status, WNOHANG) == pid { exited = true } else { usleep(10_000) }
+            }
+            kill(-pid, SIGKILL)   // the rest of the group, whatever the shell did
+            if !exited { waitpid(pid, &status, 0) }
+        }
+        close(outFds[0])
+        close(errFds[0])
+        if timedOut {
             return .failure(FeedError("the command ran past \(formatNumber(timeout)) s and was stopped"))
         }
-        _ = readers.wait(timeout: .now() + 2)
-        if p.terminationStatus != 0 {
-            let msg = String(decoding: errData.get(), as: UTF8.self)
-                .split(separator: "\n").first.map(String.init) ?? ""
-            return .failure(FeedError("the command exited \(p.terminationStatus)\(msg.isEmpty ? "" : ": " + msg)"))
+        let code = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+        if code != 0 {
+            let msg = String(decoding: err, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
+            return .failure(FeedError("the command exited \(code)\(msg.isEmpty ? "" : ": " + msg)"))
         }
-        return .success(String(decoding: outData.get(), as: UTF8.self))
+        return .success(String(decoding: out, as: UTF8.self))
     }
 
-    /// GET `url`; the body, or an error for a non-2xx answer or a timeout.
+    /// GET `url` (http or https only); the body (at most `bodyCap`
+    /// bytes), or an error for a non-2xx answer or a request that takes
+    /// longer than `timeout` in all. The request is cancelled then.
     public static func get(_ url: String, timeout: Double) -> Result<Data, FeedError> {
-        guard let u = URL(string: url) else { return .failure(FeedError("not a URL: \(url)")) }
+        guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return .failure(FeedError("not an http or https URL: \(url)"))
+        }
         var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let result = Locked<Result<Data, FeedError>>(.failure(FeedError("no answer")))
-        let done = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: req) { data, response, error in
-            if let error {
-                result.set(.failure(FeedError(error.localizedDescription)))
-            } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                result.set(.failure(FeedError("HTTP \(http.statusCode)")))
-            } else {
-                result.set(.success(data ?? Data()))
-            }
-            done.signal()
-        }.resume()
-        if done.wait(timeout: .now() + timeout + 1) == .timedOut {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout   // total, not idle
+        let fetch = CappedFetch(cap: bodyCap)
+        let session = URLSession(configuration: config, delegate: fetch, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: req)
+        task.resume()
+        if fetch.done.wait(timeout: .now() + timeout + 0.5) == .timedOut {
+            task.cancel()
             return .failure(FeedError("no answer in \(formatNumber(timeout)) s"))
         }
-        return result.get()
+        return fetch.result.get()
     }
 
     /// One poll of a command or HTTP feed (not the clock).
@@ -173,4 +246,43 @@ final class Locked<T>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
     func set(_ v: T) { lock.lock(); value = v; lock.unlock() }
     func get() -> T { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+/// Collects a body, cancelling past `cap` bytes.
+final class CappedFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    let cap: Int
+    let done = DispatchSemaphore(value: 0)
+    let result = Locked<Result<Data, FeedError>>(.failure(FeedError("no answer")))
+    private var body = Data()   // touched on the session's delegate queue only
+    private var status = 200
+    private var tooBig = false
+
+    init(cap: Int) { self.cap = cap }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        status = (response as? HTTPURLResponse)?.statusCode ?? 200
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        body.append(data)
+        if body.count > cap {
+            tooBig = true
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if tooBig {
+            result.set(.failure(FeedError("the answer is over \(cap / 1024) KB")))
+        } else if let error {
+            result.set(.failure(FeedError(error.localizedDescription)))
+        } else if !(200..<300).contains(status) {
+            result.set(.failure(FeedError("HTTP \(status)")))
+        } else {
+            result.set(.success(body))
+        }
+        done.signal()
+    }
 }
