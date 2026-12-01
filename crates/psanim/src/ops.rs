@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use pscat::host::{PathSegment, Value};
+use pscat::host::{ClockSource, PathSegment, Value};
 use pscat::{Interp, Page, PsError};
 
 use crate::ctx::{
@@ -108,8 +108,10 @@ fn begin_as_group(i: &mut Interp, ctx: &Shared, end: &LayerEnd) -> OpResult {
 }
 
 /// A panic on demand inside a native operator, for testing the engine's
-/// panic guard (`catch_panic` in `engine.rs`) through the interpreter the
-/// way a real one would come. Compiled only into this crate's tests and
+/// panic guard through the interpreter the way a real one would come:
+/// PSCat contains it at the run (`PsError::Panicked`, pscat#1560) and the
+/// engine maps that to kind `panic` (`run` and `Movie::guarded` in
+/// `engine.rs`). Compiled only into this crate's tests and
 /// the hidden `test-panic` feature, which only test builds turn on (the
 /// command-line tool's dev-dependency): a normal build without
 /// `test-panic` has none of it. Only Rust code reaches it
@@ -2165,16 +2167,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // the canvas aside and arm an erase.
     reg(interp, ctx, "showpage", |_, _| Ok(()));
     reg(interp, ctx, "copypage", |_, _| Ok(()));
-    // Wall-clock time would make a render irreproducible; both read the
-    // movie's clock instead, in milliseconds as the originals do.
-    reg(interp, ctx, "realtime", |i, ctx| {
-        i.push_int((ctx.borrow().global_time() * 1000.0) as i64);
-        Ok(())
-    });
-    reg(interp, ctx, "usertime", |i, ctx| {
-        i.push_int((ctx.borrow().global_time() * 1000.0) as i64);
-        Ok(())
-    });
+    // Wall-clock time would make a render irreproducible: `realtime` and
+    // `usertime` both read the movie's clock instead, in milliseconds as
+    // the originals do, through PSCat's host clock (pscat#1566).
+    let clock = ctx.clone();
+    interp.set_clock_source(ClockSource::host(move |_| {
+        (clock.borrow().global_time() * 1000.0) as i64
+    }));
 }
 
 /// One clip of a reel, placed on the timeline.

@@ -49,8 +49,10 @@ how far the idea could go.
   are running a call with a budget or abandoned and still running, and a
   call past that fails with kind `busy`. No panic crosses the
   boundary: an engine panic is kind `panic`, the movie is poisoned, and
-  the next load runs on a fresh thread, so PSCat's per-thread name table
-  (PSCatLabs/pscat#1560) is never reused after a panic. Programs read the
+  the next load runs on a fresh thread. (Since #170 PSCat contains the
+  panic itself and keeps its per-thread name table whole,
+  PSCatLabs/pscat#1560, so the fresh thread is no longer needed for
+  isolation.) Programs read the
   built-in libraries only, as in the browser. Pixels are straight RGBA,
   or premultiplied on request (what CoreGraphics prefers). See
   `docs/rust.md` ("From C, Swift or another native host").
@@ -373,7 +375,8 @@ lock pins `ef600eeb`. Between the two, `src/` changed only in fonts,
 cited here except `font.rs`:
 
 - **Host API** (`src/host.rs`): `register_operator` (it can also replace
-  a built-in, which is how psanim overrides `realtime` and `showpage`),
+  a built-in, which is how psanim overrides `showpage`, and until #170
+  `realtime`),
   `pop_value`/`push_value`/`lookup`/`define_value`,
   `current_path`/`set_current_path` (user space), `error_details`,
   `set_interrupt`, `add_virtual_file`, `draw_page`.
@@ -384,10 +387,13 @@ cited here except `font.rs`:
   (`src/memtrack.rs`), not one interpreter's share. The PostScript
   `realtime` and `usertime` read the wall clock (`src/ops/level2.rs`).
   psanim replaces both with movie time, so "no wall clock" is a psanim
-  rule, not a PSCat one.
+  rule, not a PSCat one. (Since PSCatLabs/pscat#1566 a host supplies the
+  clock with `set_clock_source`, which psanim uses from #170.)
 - **Panics**: `catch_unwind` appears only around third-party font and
   JPEG parsers (`src/guard.rs`, crate-private) and in the MCP server's
-  tool calls. A panic while a program runs reaches the embedder.
+  tool calls. Since pscat#1560 (in psanim's pin since #170) a panic
+  inside a run returns `PsError::Panicked` and poisons that `Interp`
+  instead of reaching the embedder.
 - **Threads**: an `Interp` holds `Rc` values, so it is not `Send`: it
   stays on the thread that made it (a thread can hold several).
   `docs/pscat-integration.md` notes a panic when an `Interp` is dropped
@@ -413,7 +419,7 @@ cited here except `font.rs`:
 | Inputs: named values the program reads | psanim today. PSCat only to standardise | Any host can provide them now with `register_operator`/`define_value`. `sinceevent` and `eventcount` read time, so they stay in psanim. |
 | Hit regions: which named path holds a point | PSCat (the query), psanim (`hitregion` as an event) | It is geometry of one paint, as useful to a static form as to a movie. A host could build it today from `current_path` plus the CTM. Not built. |
 | Host ABI: open, set input, render into RGBA, by handle | psanim (#160, `crates/psanim-ffi`) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
-| Panic containment | psanim (#159). Better in PSCat too (PSCatLabs/pscat#1560) | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
+| Panic containment | psanim (#159), and PSCat since PSCatLabs/pscat#1560 (used from #170) | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
 | Sleep and wake | psanim (which time words and signals a frame read: `Movie::unchanged_at`, #78). Host (visibility, display link, asking before each frame) | psanim owns the time words and `signal`, so it records their reads itself. PSCat needs nothing here. |
 | Sandbox and budgets | PSCat (roots, limits, interrupt). Host (Worker or process boundary, wall-clock timeout in wasm) | Already general. Gaps: a per-interpreter memory count, and the wall clock being readable by default. |
 | Text and accessibility | PSCat (text out of a render). psanim (a declared `/Label`). Host (ARIA, live region) | What a paint drew as text is a fact of the paint. What to announce is the author's choice. |
@@ -432,11 +438,11 @@ every host does not build its own:
 
 3. A documented convention for interactive programs: a named procedure, for example `/redraw`, that the host calls after setting inputs with `define_value`, plus an example.
 4. Hit regions: an operator that tags the current path with a name while painting, and an `Interp` query for which tag holds a device point (built on `infill`).
-5. A sandbox switch that makes `realtime`/`usertime` read a clock the host supplies, instead of each host replacing the operators.
+5. A sandbox switch that makes `realtime`/`usertime` read a clock the host supplies, instead of each host replacing the operators. Done: `Interp::set_clock_source` (PSCatLabs/pscat#1566), which psanim uses since #170.
 
 These would help psanim but are not needed for it to work:
 
-6. Panic containment at the `Interp` boundary: a run that panics returns an error and leaves the interpreter poisoned. #159 does this in psanim for now.
+6. Panic containment at the `Interp` boundary: a run that panics returns an error and leaves the interpreter poisoned. Done (PSCatLabs/pscat#1560); psanim maps it to kind `panic` since #170 and keeps #159's guard as a second line.
 7. A memory limit per interpreter, instead of the whole-process `TrackingAllocator` count.
 8. Cloning an interpreter after its setup (libraries loaded, prelude defined), so many widgets do not each repeat it. Not measured whether setup cost matters.
 

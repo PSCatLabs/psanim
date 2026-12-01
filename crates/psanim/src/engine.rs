@@ -398,6 +398,11 @@ pub struct Movie {
     /// The panic that stopped this movie, if one did: every later call that
     /// would run PostScript returns it instead (see [`catch_panic`]).
     poisoned: Option<Error>,
+    /// The first panic PSCat contained in this movie's interpreter (it
+    /// returns `PsError::Panicked` and poisons itself), kept so that the
+    /// error a later run on the poisoned interpreter returns, under another
+    /// phase, does not replace it. [`Movie::guarded`] takes it.
+    contained: Option<Error>,
     /// The last frame drawn, if the last render succeeded: its time and
     /// what it read, for [`Movie::unchanged_at`].
     last_drawn: Option<reads::Drawn>,
@@ -633,10 +638,12 @@ impl Movie {
     /// the first checkpoint.
     ///
     /// A panic inside the interpreter while loading is returned as an error
-    /// of kind `panic` (native builds; see [`catch_panic`]).
+    /// of kind `panic` (native builds): PSCat contains one inside a run and
+    /// [`run`] maps it, and [`catch_panic`] catches one anywhere else.
     pub fn load(source: &str, options: &Options) -> Result<Movie, Error> {
         // Nothing outlives a panic here: the interpreters and the context
-        // built so far are dropped as it unwinds.
+        // built so far are dropped, as the error returns or as the panic
+        // unwinds (PSCat supports dropping a poisoned interpreter).
         catch_panic(Phase::Load, || Movie::load_unguarded(source, options))?
     }
 
@@ -897,6 +904,7 @@ impl Movie {
             overlay,
             last_ticks: 0,
             poisoned: None,
+            contained: None,
             last_drawn: None,
         };
         if mode == Mode::Persistent {
@@ -1013,6 +1021,13 @@ impl Movie {
     /// Run `f`, which drives the interpreter, unless the movie is poisoned,
     /// in which case return the panic that poisoned it. A panic in `f`
     /// poisons the movie and is returned as an error of kind `panic`.
+    ///
+    /// A panic comes one of two ways. Inside a PSCat run (its own code or
+    /// one of psanim's operators) PSCat contains it: the run returns
+    /// `PsError::Panicked` and the interpreter is poisoned
+    /// (`Interp::poisoned`), which [`Movie::exec`] records. Anywhere else in
+    /// `f` it unwinds to [`catch_panic`], the second line of defence. Either
+    /// way the movie is poisoned the same way, with the first panic.
     fn guarded<T>(
         &mut self,
         start: Phase,
@@ -1021,21 +1036,30 @@ impl Movie {
         if let Some(e) = &self.poisoned {
             return Err(e.clone());
         }
-        match catch_panic(start, || f(self)) {
-            Ok(result) => result,
-            Err(mut e) => {
-                // The movie's own record of what was printed is plain Rust
-                // state, not the interpreter's, so it is still sound to read.
-                // It holds what earlier runs printed: the panicking run's
-                // output was still in the interpreter, and stays there.
-                e.printed = Printed {
-                    text: self.output.clone(),
-                    truncated: self.output_truncated,
-                };
-                self.poisoned = Some(e.clone());
-                Err(e)
-            }
-        }
+        let outcome = catch_panic(start, || f(self));
+        let contained = self.contained.take().or_else(|| {
+            // Poisoned by a run whose error was not passed on.
+            self.interp
+                .poisoned()
+                .map(|message| panic_error(RUNNING.with(Cell::get), message))
+        });
+        let mut e = match (outcome, contained) {
+            (Ok(result), None) => return result,
+            // The panic PSCat contained came first: anything after it (an
+            // unwind from cleanup on the poisoned interpreter) is its echo.
+            (_, Some(e)) => e,
+            (Err(e), None) => e,
+        };
+        // The movie's own record of what was printed is plain Rust state,
+        // not the interpreter's, so it is still sound to read. It holds what
+        // earlier runs printed: the panicking run's output was still in the
+        // interpreter, and stays there.
+        e.printed = Printed {
+            text: self.output.clone(),
+            truncated: self.output_truncated,
+        };
+        self.poisoned = Some(e.clone());
+        Err(e)
     }
 
     /// The panic that stopped this movie, if one did. A poisoned movie
@@ -1266,6 +1290,18 @@ impl Movie {
 
     fn exec(&mut self, phase: Phase, program: &str) -> Result<(), Error> {
         let r = run(&mut self.interp, &self.ctx, phase, program);
+        if let Some(message) = self.interp.poisoned() {
+            // PSCat contained a panic (this run's or an earlier one's):
+            // read nothing more from the interpreter, and keep the first.
+            let first = self
+                .contained
+                .get_or_insert_with(|| match &r {
+                    Err(e) => e.clone(),
+                    Ok(()) => panic_error(phase, message),
+                })
+                .clone();
+            return Err(first);
+        }
         collect_byte_font_text(&self.interp, &mut self.byte_font_text, false);
         let printed = self.interp.captured_stdout();
         if !printed.is_empty() {
@@ -1646,13 +1682,16 @@ fn catch_panic<T>(start: Phase, f: impl FnOnce() -> T) -> Result<T, Error> {
             .map(|s| s.to_string())
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "no message".to_string());
-        Error::new(
-            RUNNING.with(Cell::get),
-            "panic",
-            format!("the engine panicked: {message}"),
-        )
-        .hint("this is a bug in psanim or PSCat, not in the movie: please report it with the movie. Load the movie again to go on (a movie that panicked renders nothing more)")
+        panic_error(RUNNING.with(Cell::get), &message)
     })
+}
+
+/// The error of kind `panic` for a panic with `message` in `phase`, the
+/// same whether PSCat contained it (`PsError::Panicked`) or
+/// [`catch_panic`] caught it.
+fn panic_error(phase: Phase, message: &str) -> Error {
+    Error::new(phase, "panic", format!("the engine panicked: {message}"))
+        .hint("this is a bug in psanim or PSCat, not in the movie: please report it with the movie. Load the movie again to go on (a movie that panicked renders nothing more)")
 }
 
 fn run(
@@ -1665,7 +1704,14 @@ fn run(
     let Err(err) = interp.run_str(program) else {
         return Ok(());
     };
-    Err(describe(interp, ctx, phase, &err))
+    match err {
+        // PSCat contained a panic and poisoned the interpreter: ask it
+        // nothing more (`describe` would read its error details).
+        PsError::Panicked(message) => Err(panic_error(phase, &message)),
+        // `PsError` is `#[non_exhaustive]`: every other error, today's and
+        // tomorrow's, is described from the interpreter's error details.
+        err => Err(describe(interp, ctx, phase, &err)),
+    }
 }
 
 /// Load psanim's prelude under a name of its own, so that a line PSCat
@@ -2096,6 +2142,9 @@ mod tests {
         let text = e.to_string();
         assert!(text.contains("frame 5 (t=0.500s)"), "{text}");
         assert_eq!(movie.poisoned(), Some(&e));
+        // PSCat contained it (pscat#1560): the run returned an error and
+        // the interpreter is poisoned, nothing unwound into the engine.
+        assert_eq!(movie.interp.poisoned(), Some("test panic in `now`"));
 
         // Poisoned: every later call that runs PostScript says the same,
         // whatever it asks for, and the calls that run none still work.
@@ -2161,5 +2210,51 @@ mod tests {
         assert_eq!(e.kind, "panic");
         assert!(matches!(e.phase, Phase::Step { .. }), "{:?}", e.phase);
         assert_eq!(movie.render_frame(2).err().as_ref(), Some(&e));
+    }
+
+    /// A stateful frame cleans up after its scene fails (it puts the
+    /// operand stack and the save back, then restores). After a contained
+    /// panic that cleanup meets a poisoned interpreter; the error is still
+    /// the scene's panic, and the movie is poisoned with it.
+    #[test]
+    fn a_panic_in_a_stateful_scene_is_reported_once() {
+        let _unset = Unset;
+        let src = "<< /Size [32 32] /Duration 2 /FPS 10 /Step /advance >> animation
+            /n 0 def
+            /advance { /n n 1 add def } def
+            /scene { now pop n 0.01 mul setgray clippath fill } def";
+        let mut movie = Movie::load(src, &Options::default()).unwrap();
+        movie.render_frame(2).unwrap();
+        test_panic::set(Some("now"));
+        let Err(e) = movie.render_frame(4) else {
+            panic!("the scene ran through a panic")
+        };
+        test_panic::set(None);
+        assert_eq!(e.kind, "panic");
+        assert_eq!(
+            e.phase,
+            Phase::Frame {
+                index: 4,
+                time: 0.4
+            }
+        );
+        assert!(e.message.contains("test panic in `now`"), "{e}");
+        assert_eq!(movie.poisoned(), Some(&e));
+        assert_eq!(movie.render_frame(2).err().as_ref(), Some(&e));
+    }
+
+    /// psanim's own `catch_unwind` stays as the second line of defence, for
+    /// a panic outside any PSCat run: it is the same error PSCat's
+    /// containment gives.
+    #[test]
+    fn a_panic_outside_a_run_is_caught_too() {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let caught = catch_panic(Phase::Setup, || -> () { panic!("not in a run") });
+        std::panic::set_hook(hook);
+        let e = caught.unwrap_err();
+        assert_eq!(e, panic_error(Phase::Setup, "not in a run"));
+        assert_eq!(e.kind, "panic");
+        assert_eq!(e.message, "the engine panicked: not in a run");
     }
 }

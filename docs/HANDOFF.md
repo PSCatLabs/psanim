@@ -46,8 +46,8 @@ Working and tested on macOS (Apple silicon):
   (`docs/widgets.md`). Each piece of this was built on its own branch and
   merged in `integration-0.2`; the merge commits say what met what.
 - PSCat: a git dependency on `main` (PSCat retired `feature/0.8.0` into
-  it at `ef600ee`, PSCatLabs/pscat#1546), pinned at `ef600ee` by
-  `Cargo.lock`. The host API (PSCatLabs/pscat#1410) is merged there.
+  it at `ef600ee`, PSCatLabs/pscat#1546), pinned at `dbc1f1d` by
+  `Cargo.lock` (#170). The host API (PSCatLabs/pscat#1410) is merged there.
   PSCatLabs/pscat#1488 lists 0.8.0's additions (line numbers in errors,
   the UTF-8 check, Unicode text, pixel fonts). psanim uses the pixel fonts
   (#101): pkpixel's `pixelface` loads them, `pixelfont` reads their
@@ -87,17 +87,21 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
   deploys from final release tags and manual runs, not from every merge; nothing
   has been released yet, so it stays as last deployed from `main` until
   the first release or a manual Pages run. The first release is 0.2.0
-  (owner, 2026-12-01), cut when milestone 0.2 is done
-  (`docs/RELEASING.md`).
-- 528 tests pass, 0 fail, 1 ignored (a slow one:
+  (owner, 2026-12-01), cut when milestone 0.2 is done (its remaining
+  items: #43 and #150; `docs/RELEASING.md`). #58 moved to the
+  Widgets milestone (owner, 2026-12-01), which continues independently.
+- 570 tests pass, 0 fail, 1 ignored (a slow one:
   `cargo test --release -p psanim --test paintplan -- --ignored`).
-- PSCat is pinned at `ef600ee` on its `main`. PSCat's `feature/0.8.0`
-  no longer exists; do not name it.
-- Milestone 0.2: #58 (widgets on the desktop and in pages) and its epic
-  #43. The owner lifted the hold on 2026-12-01. The remaining work is
-  #159 (panic guard), #160 (a native static library), #161 (a macOS
-  menu-bar host) and #162 (what belongs in PSCat, psanim or a separate
-  `pswidget` repository; it decides where #160 and #161 live).
+- PSCat is pinned at `dbc1f1d` on its `main` (#170: drykit growth and
+  `/Tilt` parts, panic containment, the host clock; no gallery film
+  changed; `docs/pscat-integration.md`). PSCat's `feature/0.8.0` no longer
+  exists; do not name it.
+- Milestone 0.2: its remaining items are #43 (the gallery epic) and
+  #150 (CI toolchain); #76 (bounded layers, PR #174) and #170 (this pin
+  move) are done. #58
+  (widgets on the desktop and in pages) moved to the Widgets milestone
+  (owner, 2026-12-01), which continues independently; its #159 to #162
+  are done, #78, #75 and #167 are open.
 - 59 issues are open. #136, #141 and #145 were fixed on 2026-12-01
   (PRs #155, #153, #152). Their follow-ups: #156, #157, #158 and
   PSCatLabs/pscat#1556. Also open: #150 (move CI to current stable Rust)
