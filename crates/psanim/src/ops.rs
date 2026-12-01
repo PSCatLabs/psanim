@@ -106,6 +106,34 @@ fn begin_as_group(i: &mut Interp, ctx: &Shared, end: &LayerEnd) -> OpResult {
     Ok(())
 }
 
+/// A panic on demand inside a native operator, for testing the engine's
+/// panic guard (`catch_panic` in `engine.rs`) through the interpreter the
+/// way a real one would come. Compiled only into this crate's tests and
+/// the hidden `test-panic` feature, which only test builds turn on (the
+/// command-line tool's dev-dependency): a normal build without
+/// `test-panic` has none of it. Only Rust code reaches it
+/// ([`crate::test_panic_in`]); nothing in PostScript does.
+#[cfg(any(test, feature = "test-panic"))]
+pub(crate) mod test_panic {
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// The operator that panics when called on this thread.
+        static IN: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Make operator `name` panic when called on this thread (`None`: none).
+    pub(crate) fn set(name: Option<&str>) {
+        IN.with(|n| *n.borrow_mut() = name.map(str::to_string));
+    }
+
+    pub(crate) fn check(op: &str) {
+        if IN.with(|n| n.borrow().as_deref() == Some(op)) {
+            panic!("test panic in `{op}`");
+        }
+    }
+}
+
 pub(crate) fn reg<F>(interp: &mut Interp, ctx: &Shared, name: &str, f: F)
 where
     F: Fn(&mut Interp, &Shared) -> OpResult + 'static,
@@ -114,6 +142,8 @@ where
     let op: Rc<str> = name.into();
     interp
         .register_operator(name, move |i| {
+            #[cfg(any(test, feature = "test-panic"))]
+            test_panic::check(&op);
             // A hint or failure describes the error this call raises, and
             // nothing later: one a `stopped` caught must not be read as the
             // diagnosis of the error that finally escapes.

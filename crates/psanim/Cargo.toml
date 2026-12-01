@@ -8,3 +8,10 @@ license.workspace = true
 pscat.workspace = true
 serde_json = "1"
 unicode-segmentation = "1"
+
+[features]
+# Hidden, for tests only: `psanim::test_panic_in(Some("<operator>"))` makes
+# that native operator panic on the calling thread, to test the engine's
+# panic guard from outside the crate. psanim-cli's dev-dependency turns it
+# on; nothing else should.
+test-panic = []

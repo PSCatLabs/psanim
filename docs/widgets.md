@@ -448,6 +448,12 @@ natively (no wasm), so it gets threads, wall-clock budgets and full speed:
 - **Isolation**: one render thread per widget or one shared pool,
   `Budget` with wall-clock limits (available natively), and widgets
   from untrusted sources in a separate process (an XPC service) so a
-  crash or a runaway program cannot take down the host.
+  crash or a runaway program cannot take down the host. Within one
+  process the engine already contains a panic: a panic in PSCat or
+  psanim becomes an error of kind `panic` for that movie alone, the
+  `Movie` is poisoned, and the host reloads it (see `docs/rust.md`,
+  "Errors"). That holds natively, where builds unwind; the wasm build
+  aborts on a panic, so in the browser the Worker around each widget is
+  the boundary.
 - **Order of work**: only after the web element and the Worker player
   have settled the time, sleep and input rules, so both hosts share them.
