@@ -1,6 +1,6 @@
-// The app: menu-bar only (no Dock icon), one status item per widget, one
-// display link pacing them all, and everything paused while the screen is
-// locked or asleep.
+// The app: no Dock icon; per widget a status item in the menu bar, a
+// window on the desktop or floating, or both; one display link pacing
+// them all, and everything paused while the screen is locked or asleep.
 import AppKit
 import PsanimHostCore
 import QuartzCore
@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let timerPacing: Bool
     /// Diagnostics: the widget whose panel opens at launch.
     let openPanel: String?
+    /// Where desktop widgets' positions and sizes are remembered.
+    let positionsURL: URL
     private var widgets: [Widget] = []
     private var link: CADisplayLink?
     private var timer: Timer?
@@ -25,8 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pausedBy = Set<String>()
     private var ticks = 0
 
-    init(config: HostConfig, stats: Bool, timerPacing: Bool, openPanel: String?) {
+    init(config: HostConfig, stats: Bool, timerPacing: Bool, openPanel: String?, positionsURL: URL) {
         self.config = config
+        self.positionsURL = positionsURL
         self.openPanel = openPanel
         self.stats = stats
         self.timerPacing = timerPacing
@@ -34,16 +37,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("psanim-menubar: library \(Movie.version); \(config.widgets.count) widget(s)")
-        widgets = config.widgets.map { Widget(config: $0, host: config) }
+        let positions = Positions(url: positionsURL)
+        var deskIndex = 0
+        widgets = config.widgets.map { w in
+            let widget = Widget(config: w, host: config, deskIndex: deskIndex, positions: positions)
+            if w.windowPlace != nil { deskIndex += 1 }
+            return widget
+        }
+        if deskIndex > 0 { log("psanim-menubar: \(deskIndex) desktop widget(s); places kept in \(positionsURL.path)") }
+        for w in widgets { w.desk?.onHide = { [weak self] in self?.hidden() } }
         widgets.forEach { $0.startFeeds() }
-        // The display link of the first item's view: it follows the screen
-        // the menu bar is on (macOS 14's NSView.displayLink).
+        // The display link of the first menu-bar item's view (it follows
+        // the screen the menu bar is on; macOS 14's NSView.displayLink), or
+        // of the first desktop window's when no widget is in the menu bar.
         if timerPacing {
             let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.step() }
             RunLoop.main.add(t, forMode: .common)
             timer = t
             log("psanim-menubar: pacing with a timer (diagnostics), not the display link")
-        } else if let view = widgets.first?.item.button {
+        } else if let view = widgets.lazy.compactMap({ $0.item?.button }).first
+            ?? widgets.lazy.compactMap({ $0.desk?.view }).first
+        {
             let l = view.displayLink(target: self, selector: #selector(tick(_:)))
             l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: 30)
             l.add(to: .main, forMode: .common)
@@ -96,6 +110,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ticks += 1
         let now = CACurrentMediaTime()
         for w in widgets { w.tick(now: now) }
+    }
+
+    /// A desktop widget was hidden: with nothing left to show (no menu-bar
+    /// item, no window), nothing could bring one back, so quit.
+    private func hidden() {
+        let shown = widgets.contains { $0.item != nil || ($0.desk.map { !$0.hidden } ?? false) }
+        if !shown {
+            log("psanim-menubar: every widget is hidden; quitting")
+            NSApp.terminate(nil)
+        }
     }
 
     @objc private func screensChanged() {

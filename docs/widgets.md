@@ -574,8 +574,8 @@ the config format and what was run. In short:
   past, and a panel opened later is given the last 300 readings. The
   host also sets `sampletime`, the time of the newest reading: a window
   counted back from it reads no clock, so a sparkline is redrawn when a
-  reading comes and sleeps in between. Pointer and keys are not passed
-  yet.
+  reading comes and sleeps in between. The pointer reaches desktop
+  windows (below); keys reach no widget.
 - **Errors**: a failed load or frame shows a red glyph with the error in
   the tooltip and the panel. After `timeout` or `panic` the movie is
   reloaded, after `limitexceeded`, `interrupt` or `busy` a frame is
@@ -586,8 +586,26 @@ the config format and what was run. In short:
 - **Isolation** is the library's: a thread per handle, a budget per call,
   and a panic contained and the movie poisoned. Widgets from untrusted
   sources would still belong in a separate process (an XPC service).
-  That is not built, and neither is the desktop-level `NSPanel` variant
-  or a WidgetKit extension.
+  That is not built, and neither is a WidgetKit extension.
+- **On the desktop** (issue #203): a widget's `place` can be `desktop`
+  (a window just above the desktop's icons, below every other window),
+  `floating` (above other windows), or either with `menubar`. The window
+  is a borderless, non-activating `NSPanel`, one per widget, transparent
+  around the movie's pixels and without a shadow unless `shadow` asks, on
+  every Space unless `spaces` is `current`. Command-drag moves it; an edge
+  or corner drag (or a Command-drag from the bottom-right) resizes it,
+  keeping the movie's shape unless `resize` is `free` (or `fixed`: no
+  resizing). While a resize is under way the last frame is shown scaled;
+  when it pauses the movie is opened again at the new pixel size, so it
+  is drawn 1:1. The position, size and a lock are remembered per widget
+  name in `~/Library/Application Support/psanim/desktop-widgets.json`,
+  and a window is kept on a screen when displays change. A click reaches
+  the movie as the `click` event and the pointer as `mousex`, `mousey`,
+  `mousedown` and `hover`, as `<psanim-widget>` gives them; a loop's new
+  round clears the events. `click_through` makes the window ignore the
+  mouse. Right-click gives Open Panel, Lock or Unlock Position, Hide
+  Until Relaunch and Quit. Pacing, sleep and pausing are the menu-bar
+  item's, and a window that is covered is not drawn.
 
 What was run: `swift build`, `swift test` (feed parsing, config, the
 pacer's rules, the recovery policy), and a headless `--render-once` that

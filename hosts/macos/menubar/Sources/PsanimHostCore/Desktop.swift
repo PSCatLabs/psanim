@@ -1,0 +1,379 @@
+// Widgets on the desktop (issue #203): where a widget lives, how its
+// window looks and resizes, the positions and sizes remembered across
+// launches, and the geometry (fitting, keeping on screen, the pointer in
+// movie units). No AppKit here, so `swift test` covers it.
+import CoreGraphics
+import Foundation
+
+/// Where a widget is shown. A widget may be in the menu bar and on the
+/// desktop (or floating) at once.
+public enum Place: String, Decodable, CaseIterable {
+    /// A status item in the menu bar, with its panel (the default).
+    case menubar
+    /// A window on the desktop, below other windows.
+    case desktop
+    /// A window above other windows.
+    case floating
+}
+
+/// Which Spaces a desktop widget is on.
+public enum Spaces: String, Decodable {
+    case all, current
+}
+
+/// How a desktop widget may be resized.
+public enum ResizeMode: String, Decodable {
+    /// Keep the movie's shape (the default).
+    case aspect
+    /// Any box; the movie is fitted inside it, transparent around.
+    case free
+    /// Not resizable.
+    case fixed
+}
+
+/// `place`: one place or a list of them.
+struct PlaceList: Decodable {
+    var places: [Place]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let one = try? c.decode(Place.self) {
+            places = [one]
+            return
+        }
+        guard let many = try? c.decode([Place].self) else {
+            throw DecodingError.dataCorruptedError(
+                in: c, debugDescription: "`place` is \(Place.allCases.map(\.rawValue).joined(separator: ", ")), or a list of them")
+        }
+        places = many
+    }
+}
+
+/// The `desktop` block: the widget's window on the desktop or floating.
+public struct DesktopConfig: Decodable, Equatable {
+    /// A box in points the movie is fitted into (its shape kept).
+    public var size: CGSize?
+    /// Height in points, when there is no `size` (default: the panel's).
+    public var height: Double?
+    /// Parameters over the widget's and the panel's.
+    public var params: [String: ParamValue]
+    /// A window shadow (default none).
+    public var shadow: Bool
+    public var spaces: Spaces
+    /// Ignore the mouse entirely: clicks go to the window beneath.
+    public var clickThrough: Bool
+    public var resize: ResizeMode
+    /// The first position, the top-left corner in points from the top-left
+    /// of the main display, until the widget is moved (the move is remembered).
+    public var position: CGPoint?
+
+    public init(size: CGSize? = nil, height: Double? = nil, params: [String: ParamValue] = [:], shadow: Bool = false,
+                spaces: Spaces = .all, clickThrough: Bool = false, resize: ResizeMode = .aspect, position: CGPoint? = nil)
+    {
+        self.size = size
+        self.height = height
+        self.params = params
+        self.shadow = shadow
+        self.spaces = spaces
+        self.clickThrough = clickThrough
+        self.resize = resize
+        self.position = position
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case size, height, params, shadow, spaces, resize, position
+        case clickThrough = "click_through"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func pair(_ key: CodingKeys, positive: Bool) throws -> [Double]? {
+            guard let v = try c.decodeIfPresent([Double].self, forKey: key) else { return nil }
+            guard v.count == 2, v.allSatisfy({ $0.isFinite && (!positive || $0 > 0) }) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: key, in: c, debugDescription: "`\(key.rawValue)` is [width, height]\(positive ? ", both above 0" : "")")
+            }
+            return v
+        }
+        size = try pair(.size, positive: true).map { CGSize(width: $0[0], height: $0[1]) }
+        position = try pair(.position, positive: false).map { CGPoint(x: $0[0], y: $0[1]) }
+        height = try c.decodeIfPresent(Double.self, forKey: .height)
+        params = try c.decodeIfPresent([String: ParamValue].self, forKey: .params) ?? [:]
+        shadow = try c.decodeIfPresent(Bool.self, forKey: .shadow) ?? false
+        spaces = try c.decodeIfPresent(Spaces.self, forKey: .spaces) ?? .all
+        clickThrough = try c.decodeIfPresent(Bool.self, forKey: .clickThrough) ?? false
+        resize = try c.decodeIfPresent(ResizeMode.self, forKey: .resize) ?? .aspect
+        if let h = height, !(h > 0 && h.isFinite) {
+            throw DecodingError.dataCorruptedError(forKey: .height, in: c, debugDescription: "`height` is above 0")
+        }
+        if size != nil && height != nil {
+            throw DecodingError.dataCorruptedError(forKey: .height, in: c, debugDescription: "give `size` or `height`, not both")
+        }
+    }
+}
+
+// MARK: remembered positions
+
+/// One widget's window as the user left it: the top-left corner and the
+/// size in points (Cocoa's global coordinates: y up, from the main
+/// display's bottom-left), and whether it is locked.
+public struct SavedPlace: Codable, Equatable {
+    public var x: Double
+    /// The window's top edge.
+    public var top: Double
+    public var width: Double?
+    public var height: Double?
+    public var locked: Bool
+
+    public init(x: Double, top: Double, width: Double? = nil, height: Double? = nil, locked: Bool = false) {
+        self.x = x
+        self.top = top
+        self.width = width
+        self.height = height
+        self.locked = locked
+    }
+
+    enum CodingKeys: String, CodingKey { case x, top, width, height, locked }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        x = try c.decode(Double.self, forKey: .x)
+        top = try c.decode(Double.self, forKey: .top)
+        width = try c.decodeIfPresent(Double.self, forKey: .width)
+        height = try c.decodeIfPresent(Double.self, forKey: .height)
+        locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+    }
+
+    /// The window frame this describes (bottom-left origin).
+    public var frame: CGRect? {
+        guard let w = width, let h = height, w > 0, h > 0 else { return nil }
+        return CGRect(x: x, y: top - h, width: w, height: h)
+    }
+}
+
+/// The positions file: one entry per widget name. A missing or unreadable
+/// file is an empty store (the widgets take their default places), and the
+/// file is written whole, atomically, after a move, a resize or a lock.
+public struct PositionStore: Equatable {
+    public let url: URL
+    public private(set) var places: [String: SavedPlace]
+
+    public init(url: URL, places: [String: SavedPlace] = [:]) {
+        self.url = url
+        self.places = places
+    }
+
+    struct File: Codable {
+        var version: Int
+        var widgets: [String: SavedPlace]
+    }
+
+    /// ~/Library/Application Support/psanim/desktop-widgets.json
+    public static var defaultURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("psanim/desktop-widgets.json")
+    }
+
+    /// The store at `url`; `problem` says why an existing file was not read.
+    public static func load(_ url: URL) -> (store: PositionStore, problem: String?) {
+        guard let data = try? Data(contentsOf: url) else { return (PositionStore(url: url), nil) }
+        do {
+            let f = try JSONDecoder().decode(File.self, from: data)
+            return (PositionStore(url: url, places: f.widgets), nil)
+        } catch {
+            return (PositionStore(url: url), "cannot read \(url.path) (\(error)); starting from the default places")
+        }
+    }
+
+    public subscript(name: String) -> SavedPlace? {
+        get { places[name] }
+        set { places[name] = newValue }
+    }
+
+    public func save() throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(File(version: 1, widgets: places)).write(to: url, options: .atomic)
+    }
+}
+
+// MARK: geometry
+
+public enum DesktopGeometry {
+    /// The smallest side a widget window may have, in points.
+    public static let minSide: CGFloat = 16
+    /// The library renders at most this many pixels on a side.
+    public static let maxPixels: CGFloat = 4096
+    /// A widget's first place: this far in from the screen's top-right
+    /// corner, each further widget below the last.
+    public static let margin: CGFloat = 20
+
+    /// The largest rectangle of the movie's shape (`aspect` = width /
+    /// height) inside `box`, centred.
+    public static func fit(_ aspect: CGFloat, in box: CGRect) -> CGRect {
+        guard aspect > 0, box.width > 0, box.height > 0 else { return box }
+        var w = box.width, h = box.height
+        if w / h > aspect { w = h * aspect } else { h = w / aspect }
+        return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
+    }
+
+    /// The pixel size to load the movie at so it fills `box` (points) at
+    /// `scale`: by width when the box is relatively wider than the movie is
+    /// not, else by height. One of the two is given; the library derives
+    /// the other from the movie's shape.
+    public static func renderSize(box: CGSize, aspect: CGFloat?, scale: CGFloat) -> (width: Int?, height: Int) {
+        let h = max(1, (box.height * scale).rounded(.down))
+        guard let aspect, aspect > 0, box.width > 0, box.height > 0 else { return (nil, Int(min(maxPixels, h))) }
+        let fitted = fit(aspect, in: CGRect(origin: .zero, size: box))
+        if box.width / box.height < aspect {
+            // Width-limited: give the width.
+            let w = min(maxPixels, max(1, (fitted.width * scale).rounded(.down)))
+            return (Int(w), Int(max(1, (w / aspect).rounded())))
+        }
+        let hh = min(maxPixels, max(1, (fitted.height * scale).rounded(.down)))
+        return (nil, Int(hh))
+    }
+
+    /// The size limits for a widget window in points: at least `minSide` on
+    /// each side (more on the long side when the shape is kept), at most
+    /// the screen's visible area and the library's pixel limit.
+    public static func limits(aspect: CGFloat?, mode: ResizeMode, screen: CGSize, scale: CGFloat)
+        -> (min: CGSize, max: CGSize)
+    {
+        let cap = maxPixels / max(scale, 1)
+        var maxS = CGSize(width: min(screen.width, cap), height: min(screen.height, cap))
+        var minS = CGSize(width: minSide, height: minSide)
+        if mode == .aspect, let a = aspect, a > 0 {
+            minS = a >= 1 ? CGSize(width: minSide * a, height: minSide) : CGSize(width: minSide, height: minSide / a)
+            maxS = fit(a, in: CGRect(origin: .zero, size: maxS)).size
+        }
+        return (minS, maxS)
+    }
+
+    /// `size` within the limits, keeping the shape in `aspect` mode.
+    public static func clamp(_ size: CGSize, aspect: CGFloat?, mode: ResizeMode, screen: CGSize, scale: CGFloat) -> CGSize {
+        let (lo, hi) = limits(aspect: aspect, mode: mode, screen: screen, scale: scale)
+        if mode == .aspect, let a = aspect, a > 0, size.width > 0, size.height > 0 {
+            // The movie's shape inside `size`, then scaled as a whole into the limits.
+            let s = fit(a, in: CGRect(origin: .zero, size: size)).size
+            var k: CGFloat = 1
+            if s.width * k < lo.width { k = lo.width / s.width }
+            if s.height * k < lo.height { k = lo.height / s.height }
+            if s.width * k > hi.width { k = hi.width / s.width }
+            if s.height * k > hi.height { k = hi.height / s.height }
+            return CGSize(width: s.width * k, height: s.height * k)
+        }
+        return CGSize(width: min(max(size.width, lo.width), hi.width), height: min(max(size.height, lo.height), hi.height))
+    }
+
+    /// A new frame for a resize: `start` with its `edges` moved by the
+    /// pointer's travel `delta` (points, y up), within the limits, keeping
+    /// the shape in `aspect` mode. The opposite edges stay put.
+    public static func resized(_ start: CGRect, edges: ResizeEdges, delta: CGSize, aspect: CGFloat?, mode: ResizeMode,
+                               screen: CGSize, scale: CGFloat) -> CGRect
+    {
+        var w = start.width, h = start.height
+        if edges.contains(.right) { w += delta.width }
+        if edges.contains(.left) { w -= delta.width }
+        if edges.contains(.top) { h += delta.height }
+        if edges.contains(.bottom) { h -= delta.height }
+        var size = CGSize(width: w, height: h)
+        if mode == .aspect, let a = aspect, a > 0 {
+            // A side edge alone sets the width; a top or bottom alone the
+            // height; a corner whichever moved further.
+            let horizontal = !edges.isDisjoint(with: [.left, .right])
+            let vertical = !edges.isDisjoint(with: [.top, .bottom])
+            if horizontal && (!vertical || abs(w - start.width) / a >= abs(h - start.height)) {
+                size.height = w / a
+            } else {
+                size.width = h * a
+            }
+        }
+        size = clamp(size, aspect: aspect, mode: mode, screen: screen, scale: scale)
+        let x = edges.contains(.left) ? start.maxX - size.width : start.minX
+        let y = edges.contains(.bottom) ? start.maxY - size.height : start.minY
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    /// Keep `frame` on a screen: on the screen it overlaps most (the first,
+    /// when it overlaps none), moved fully inside its visible area, and
+    /// shrunk only if it is larger than that area.
+    public static func keepOnScreen(_ frame: CGRect, screens: [CGRect]) -> CGRect {
+        guard let first = screens.first else { return frame }
+        var best = first, bestArea: CGFloat = -1
+        for s in screens {
+            let i = s.intersection(frame)
+            let area = i.isNull ? 0 : i.width * i.height
+            if area > bestArea { best = s; bestArea = area }
+        }
+        if bestArea <= 0 { best = first }
+        var f = frame
+        f.size.width = min(f.width, best.width)
+        f.size.height = min(f.height, best.height)
+        f.origin.x = min(max(f.minX, best.minX), best.maxX - f.width)
+        f.origin.y = min(max(f.minY, best.minY), best.maxY - f.height)
+        return f
+    }
+
+    /// The `index`th widget's first place on `screen` (a visible frame):
+    /// down the right-hand side from the top, `margin` apart.
+    public static func defaultFrame(index: Int, size: CGSize, screen: CGRect, above: CGFloat = 0) -> CGRect {
+        let x = screen.maxX - margin - size.width
+        let top = screen.maxY - margin - above
+        return keepOnScreen(CGRect(x: x, y: top - size.height, width: size.width, height: size.height), screens: [screen])
+    }
+
+    /// A config `position` (top-left, y down from the main display's top)
+    /// as a frame in Cocoa's coordinates, where the main display is `main`.
+    public static func frame(position: CGPoint, size: CGSize, main: CGRect) -> CGRect {
+        CGRect(x: main.minX + position.x, y: main.maxY - position.y - size.height, width: size.width, height: size.height)
+    }
+
+    /// An origin on the pixel grid, so a frame drawn 1:1 stays crisp.
+    public static func snap(_ p: CGPoint, scale: CGFloat) -> CGPoint {
+        let s = max(scale, 1)
+        return CGPoint(x: (p.x * s).rounded() / s, y: (p.y * s).rounded() / s)
+    }
+
+    /// The pointer at `point` (view coordinates, y up) in the movie's
+    /// units (y up), where the picture is drawn in `image` and the movie
+    /// is `units` wide and high. Outside the picture it is clamped to its
+    /// edge.
+    public static func pointer(_ point: CGPoint, image: CGRect, units: CGSize) -> CGPoint {
+        guard image.width > 0, image.height > 0 else { return .zero }
+        let fx = min(max((point.x - image.minX) / image.width, 0), 1)
+        let fy = min(max((point.y - image.minY) / image.height, 0), 1)
+        return CGPoint(x: fx * units.width, y: fy * units.height)
+    }
+}
+
+/// The edges a resize drag moves.
+public struct ResizeEdges: OptionSet, Equatable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let left = ResizeEdges(rawValue: 1)
+    public static let right = ResizeEdges(rawValue: 2)
+    public static let top = ResizeEdges(rawValue: 4)
+    public static let bottom = ResizeEdges(rawValue: 8)
+
+    /// Which edges a press at `point` (view coordinates, y up) grabs, in a
+    /// view of `size`: those within `band` points of it. Corners take
+    /// twice the band, so they are easy to find.
+    public static func at(_ point: CGPoint, size: CGSize, band: CGFloat) -> ResizeEdges {
+        var e: ResizeEdges = []
+        let corner = band * 2
+        let nearL = point.x <= band, nearR = point.x >= size.width - band
+        let nearB = point.y <= band, nearT = point.y >= size.height - band
+        let cornerL = point.x <= corner, cornerR = point.x >= size.width - corner
+        let cornerB = point.y <= corner, cornerT = point.y >= size.height - corner
+        if nearL || (cornerL && (nearB || nearT)) { e.insert(.left) }
+        if nearR || (cornerR && (nearB || nearT)) { e.insert(.right) }
+        if nearB || (cornerB && (nearL || nearR)) { e.insert(.bottom) }
+        if nearT || (cornerT && (nearL || nearR)) { e.insert(.top) }
+        if e.contains(.left) && e.contains(.right) { e.remove(.left) }
+        if e.contains(.top) && e.contains(.bottom) { e.remove(.top) }
+        return e
+    }
+}

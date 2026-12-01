@@ -8,6 +8,8 @@
       "params": { "Signal": "clock", "Seconds": 0 },
       "menubar": { "template": true, "params": { "Panel": 0, "Slant": 0 } },
       "panel": { "height": 90, "params": { "Seconds": 1, "Theme": "amber" } },
+      "place": ["menubar", "desktop"],
+      "desktop": { "height": 60, "params": { "Panel": 0 } },
       "signals": { "clock": { "feed": "clock" } }
     },
     {

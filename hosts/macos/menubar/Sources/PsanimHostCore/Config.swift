@@ -1,5 +1,6 @@
 // The feed file: which widgets to show, what they draw, and where each
 // signal comes from. hosts/macos/README.md documents the format.
+import CoreGraphics
 import Foundation
 
 /// A parameter value: the library reads text as `--param` does (a number
@@ -167,11 +168,16 @@ public struct WidgetConfig: Decodable, Equatable {
     public var menubar: SurfaceConfig
     public var panel: SurfaceConfig
     public var signals: [String: FeedConfig]
+    /// Where the widget is shown: the menu bar (default), the desktop, or
+    /// floating above other windows; the menu bar and one of the others.
+    public var place: [Place]
+    /// The desktop or floating window.
+    public var desktop: DesktopConfig
     /// For `--render-once` only: this widget is meant to fail (a test fixture).
     public var expectError: Bool
 
     enum CodingKeys: String, CodingKey {
-        case name, entry, source, params, time, fps, menubar, panel, signals
+        case name, entry, source, params, time, fps, menubar, panel, signals, place, desktop
         case timeoutMs = "timeout_ms"
         case expectError = "expect_error"
     }
@@ -189,6 +195,16 @@ public struct WidgetConfig: Decodable, Equatable {
         panel = try c.decodeIfPresent(SurfaceConfig.self, forKey: .panel) ?? SurfaceConfig()
         signals = try c.decodeIfPresent([String: FeedConfig].self, forKey: .signals) ?? [:]
         expectError = try c.decodeIfPresent(Bool.self, forKey: .expectError) ?? false
+        place = try c.decodeIfPresent(PlaceList.self, forKey: .place)?.places ?? [.menubar]
+        desktop = try c.decodeIfPresent(DesktopConfig.self, forKey: .desktop) ?? DesktopConfig()
+        if place.isEmpty || Set(place).count != place.count {
+            throw DecodingError.dataCorruptedError(
+                forKey: .place, in: c, debugDescription: "widget \(name): `place` names each place once, and at least one")
+        }
+        if place.contains(.desktop) && place.contains(.floating) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .place, in: c, debugDescription: "widget \(name): `place` is desktop or floating, not both")
+        }
         if (entry == nil) == (source == nil) {
             throw DecodingError.dataCorruptedError(
                 forKey: .entry, in: c, debugDescription: "widget \(name): give exactly one of `entry` and `source`")
@@ -196,6 +212,25 @@ public struct WidgetConfig: Decodable, Equatable {
         if timeoutMs <= 0 {
             throw DecodingError.dataCorruptedError(forKey: .timeoutMs, in: c, debugDescription: "`timeout_ms` is above 0")
         }
+    }
+
+    /// The desktop or floating place, if the widget has one.
+    public var windowPlace: Place? { place.first { $0 != .menubar } }
+
+    /// The desktop window's parameters: the widget's, the panel's, then the
+    /// desktop block's (the desktop view starts as the panel's view).
+    public var desktopParams: [String: String] {
+        var out = params(for: panel)
+        for (k, v) in desktop.params { out[k] = v.text }
+        return out
+    }
+
+    /// The desktop window's first box in points: `size`, else `height` (or
+    /// the panel's) by the movie's shape, once known.
+    public func desktopBox(aspect: Double?) -> CGSize {
+        if let s = desktop.size { return s }
+        let h = desktop.height ?? panel.height ?? 120
+        return CGSize(width: h * (aspect ?? 1), height: h)
     }
 
     /// The parameters for one surface: the widget's, then the surface's over them.

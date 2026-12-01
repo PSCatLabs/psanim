@@ -8,7 +8,7 @@ import PsanimHostCore
 import QuartzCore
 
 enum SurfaceKind: String {
-    case menubar, panel
+    case menubar, panel, desktop
 }
 
 /// What the program is: a catalog entry, or a file's text.
@@ -46,6 +46,13 @@ final class Surface {
     private(set) var meta: MovieMeta?
     private(set) var pacer: FramePacer?
     private(set) var heightPx: Int
+    /// Load by this width instead of the height (a desktop window fitted
+    /// to a box that is relatively narrower than the movie).
+    private(set) var widthPx: Int?
+    /// Event tracks used so far, and the loop round of the last event or
+    /// frame: a new round clears them (`web/widget.js`, `#rollover`).
+    private var eventNames = Set<String>()
+    private var eventRound: Int?
     private var loading = false
     private var inflight = false
     private var generation = 0
@@ -64,8 +71,13 @@ final class Surface {
 
     /// A new picture (or the error glyph, with the error) for the main thread.
     var onImage: ((CGImage, Frame?, MovieError?) -> Void)?
+    /// A load succeeded (on the main thread).
+    var onLoad: ((MovieMeta) -> Void)?
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
+
+    /// The parameters this surface loads with.
+    var params: [String: String] { kind == .desktop ? widget.desktopParams : widget.params(for: surfaceConfig) }
 
     init(kind: SurfaceKind, widget: WidgetConfig, host: HostConfig, heightPx: Int) {
         self.kind = kind
@@ -79,9 +91,38 @@ final class Surface {
     func markDirty() { pacer?.markDirty() }
 
     func setHeight(_ px: Int) {
-        guard px != heightPx, !gaveUp else { return }
-        heightPx = px
-        load()
+        setSize(width: nil, height: px)
+    }
+
+    /// Load at `width` pixels wide when given, else `height` high (the
+    /// height is also the error glyph's).
+    func setSize(width: Int?, height: Int) {
+        guard (width != widthPx || height != heightPx), !gaveUp else { return }
+        let same = width != nil && width == widthPx
+        widthPx = width
+        heightPx = height
+        if !same { load() }
+    }
+
+    /// An event now (`elapsed` on the widget's clock), at that movie time.
+    func event(_ name: String, elapsed: Double) {
+        guard !loading, let movie, let p = pacer else { return }
+        rollover(elapsed)
+        eventNames.insert(name)
+        let t = p.movieTime(elapsed)
+        queue.async { movie.event(name, at: t) }
+        pacer?.markDirty()
+    }
+
+    /// A new loop round: the events of the last are in this one's future.
+    private func rollover(_ elapsed: Double) {
+        guard let movie, let p = pacer else { return }
+        let r = p.round(elapsed)
+        if let last = eventRound, last != r, !eventNames.isEmpty {
+            let names = eventNames
+            queue.async { names.forEach { movie.clearEvents($0) } }
+        }
+        eventRound = r
     }
 
     /// (Re)load the movie on the queue. A frame or load in flight finishes
@@ -95,7 +136,7 @@ final class Surface {
         // without clearing this, so clear it here (the serial queue runs
         // that frame before the load anyway).
         inflight = false
-        let w = widget, h = host, px = heightPx, params = widget.params(for: surfaceConfig)
+        let w = widget, h = host, px = heightPx, wpx = widthPx, params = params
         queue.async { [weak self] in
             var result: Result<MovieMeta, MovieError>
             var movie: Movie?
@@ -105,7 +146,7 @@ final class Surface {
                 movie = m
                 result = .success(try m.load(
                     entry: program.entry, source: program.source, params: params,
-                    height: px, timeoutMs: w.timeoutMs))
+                    height: px, width: wpx, timeoutMs: w.timeoutMs))
             } catch let e as MovieError {
                 result = .failure(e)
             } catch {
@@ -128,6 +169,9 @@ final class Surface {
                     self.pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
                     self.lastPixels = nil
                     self.cursor = RecordCursor()   // a new handle: give it the whole window
+                    self.eventNames = []
+                    self.eventRound = nil
+                    self.onLoad?(meta)
                 case .failure(let e):
                     self.movie = nil
                     if let m = movie { self.queue.async { m.close() } }
@@ -170,7 +214,9 @@ final class Surface {
             case .giveUp: return
             }
         }
-        guard movie != nil, var p = pacer else { return }
+        guard movie != nil else { return }
+        rollover(elapsed)
+        guard var p = pacer else { return }
         let at = p.next(elapsed: elapsed, busy: inflight)
         pacer = p
         guard let at, let movie else { return }

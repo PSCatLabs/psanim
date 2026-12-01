@@ -1,5 +1,5 @@
-// One widget: its menu-bar item, its panel (a popover with a larger
-// view), its feeds and the signals they set.
+// One widget: its menu-bar item, its desktop or floating window, its
+// panel (a popover with a larger view), its feeds and the signals they set.
 import AppKit
 import PsanimHostCore
 import QuartzCore
@@ -7,8 +7,11 @@ import QuartzCore
 final class Widget: NSObject, NSPopoverDelegate {
     let config: WidgetConfig
     let host: HostConfig
-    let item: NSStatusItem
-    let bar: Surface
+    /// The menu-bar item and its surface, when `place` has the menu bar.
+    let item: NSStatusItem?
+    let bar: Surface?
+    /// The desktop or floating window, when `place` has one.
+    private(set) var desk: Desk?
     private(set) var panel: Surface?
     private let popover = NSPopover()
     private let panelImage = NSImageView()
@@ -27,11 +30,17 @@ final class Widget: NSObject, NSPopoverDelegate {
     /// The signals that are recorded rather than set (a `cores` feed adds one per core).
     private var recorded: Set<String> = []
 
-    init(config: WidgetConfig, host: HostConfig) {
+    /// `deskIndex`: this widget's place among the desktop widgets.
+    init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions) {
         self.config = config
         self.host = host
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        bar = Surface(kind: .menubar, widget: config, host: host, heightPx: 36)
+        if config.place.contains(.menubar) {
+            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            bar = Surface(kind: .menubar, widget: config, host: host, heightPx: 36)
+        } else {
+            item = nil
+            bar = nil
+        }
         clockNames = config.signals.filter { $0.value.feed == .clock }.map(\.key)
         super.init()
         var system: [Double: [(name: String, feed: FeedConfig)]] = [:]
@@ -54,22 +63,33 @@ final class Widget: NSObject, NSPopoverDelegate {
             p.onResult = { [weak self] r in self?.systemResult(r) }
             systemPollers.append(p)
         }
-        if let button = item.button {
+        if let button = item?.button {
             button.title = config.name   // until the first frame
             button.imagePosition = .imageOnly
             button.target = self
             button.action = #selector(toggle(_:))
             button.toolTip = config.name
         }
-        bar.onImage = { [weak self] img, _, err in self?.showBar(img, err) }
+        bar?.onImage = { [weak self] img, _, err in self?.showBar(img, err) }
         buildPanel()
-        let px = barHeightPx()
-        if px == bar.heightPx { bar.load() } else { bar.setHeight(px) }   // setHeight loads
+        if let bar {
+            let px = barHeightPx()
+            if px == bar.heightPx { bar.load() } else { bar.setHeight(px) }   // setHeight loads
+        }
+        if config.windowPlace != nil {
+            let d = Desk(config: config, host: host, index: deskIndex, positions: positions)
+            d.widgetStart = t0
+            d.onOpenPanel = { [weak self] in self?.openPanel() }
+            d.onImage = { [weak self] _ in self?.updateStatus() }
+            desk = d
+        }
     }
 
     // MARK: sizes
 
-    var scale: CGFloat { item.button?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    var scale: CGFloat {
+        item?.button?.window?.backingScaleFactor ?? desk?.scale ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
 
     /// The menu bar's thickness less a margin, unless the config says.
     var barHeightPoints: CGFloat {
@@ -82,8 +102,9 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     /// The screen or its scale changed: render at the new pixel size.
     func screenChanged() {
-        bar.setHeight(barHeightPx())
+        bar?.setHeight(barHeightPx())
         panel?.setHeight(Int((panelHeightPoints * scale).rounded()))
+        desk?.screensChanged()
     }
 
     // MARK: frames
@@ -91,9 +112,10 @@ final class Widget: NSObject, NSPopoverDelegate {
     func tick(now: CFTimeInterval) {
         let elapsed = now - t0
         let sig = frameSignals(signals, clockNames: clockNames)
-        if let w = item.button?.window, w.occlusionState.contains(.visible) {
+        if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
             bar.tick(now: now, elapsed: elapsed, signals: sig, log: log)
         }
+        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log)
         // The panel's first frame is drawn before its window can be
         // visible: until then the popover has nothing to show, no size.
         if popover.isShown, let panel,
@@ -104,7 +126,7 @@ final class Widget: NSObject, NSPopoverDelegate {
     }
 
     private func showBar(_ img: CGImage, _ err: MovieError?) {
-        guard let button = item.button else { return }
+        guard let button = item?.button else { return }
         let s = scale
         let ns = NSImage(cgImage: img, size: NSSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s))
         ns.isTemplate = err == nil && config.menubar.template
@@ -172,10 +194,7 @@ final class Widget: NSObject, NSPopoverDelegate {
                 changed = true
             }
         }
-        if changed {
-            bar.markDirty()
-            panel?.markDirty()
-        }
+        if changed { markAllDirty() }
     }
 
     /// A failed poll: the signal keeps its last value, and the panel says
@@ -188,9 +207,12 @@ final class Widget: NSObject, NSPopoverDelegate {
     }
 
     /// Everything after the first wake: marks every surface to draw again.
-    func wake() {
-        bar.markDirty()
+    func wake() { markAllDirty() }
+
+    private func markAllDirty() {
+        bar?.markDirty()
         panel?.markDirty()
+        desk?.surface.markDirty()
     }
 
     // MARK: panel
@@ -224,7 +246,8 @@ final class Widget: NSObject, NSPopoverDelegate {
     }
 
     func openPanel() {
-        guard let button = item.button, !popover.isShown else { return }
+        // Under the menu-bar item, else beside the desktop window.
+        guard let anchor = item?.button ?? desk?.view, !popover.isShown else { return }
         if panel == nil {
             let p = Surface(kind: .panel, widget: config, host: host,
                             heightPx: Int((panelHeightPoints * scale).rounded()))
@@ -235,7 +258,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             panel?.markDirty()
         }
         updateStatus()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     private func showPanel(_ img: CGImage, _ err: MovieError?) {
@@ -261,7 +284,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             lines.append("\(name): \(e)")
         }
 
-        for s in [bar, panel].compactMap({ $0 }) {
+        for s in [bar, desk?.surface, panel].compactMap({ $0 }) {
             if let e = s.lastError {
                 lines.append("\(s.kind.rawValue): \(e.kind): \(e.message.split(separator: "\n").first ?? "")")
             }
@@ -277,16 +300,19 @@ final class Widget: NSObject, NSPopoverDelegate {
             // skipped: ticks with no new frame number or input.
             return "asked \(p.framesDrawn) slept \(x.framesSlept) drawn \(x.framesDrawn) same \(x.framesUnchanged) skipped \(p.frameSkips)\(x.lastError.map { " error \($0.kind)" } ?? "")"
         }
-        let barVisible = item.button?.window?.occlusionState.contains(.visible) ?? false
+        let barVisible = item?.button?.window?.occlusionState.contains(.visible) ?? false
         let panelVisible = panelImage.window?.occlusionState.contains(.visible) ?? false
         let panelState = popover.isShown ? (panelVisible ? "shown, visible" : "shown, occluded") : "closed"
-        return "\(config.name): bar[\(barVisible ? "visible" : "hidden")] \(s(bar)); panel[\(panelState)] \(s(panel))"
+        let barPart = item == nil ? "" : "bar[\(barVisible ? "visible" : "hidden")] \(s(bar)); "
+        let deskPart = desk.map { "\($0.stats()) \(s($0.surface)); " } ?? ""
+        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))"
     }
 
     func close() {
         stopFeeds()
-        bar.close()
+        bar?.close()
         panel?.close()
-        NSStatusBar.system.removeStatusItem(item)
+        desk?.close()
+        if let item { NSStatusBar.system.removeStatusItem(item) }
     }
 }

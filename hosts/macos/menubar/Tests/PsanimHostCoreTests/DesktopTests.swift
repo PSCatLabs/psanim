@@ -1,0 +1,265 @@
+// Desktop widgets (issue #203): the config, the remembered places, and
+// the geometry the window uses.
+import CoreGraphics
+import Foundation
+import Testing
+@testable import PsanimHostCore
+
+private func parse(_ widget: String) throws -> WidgetConfig {
+    try HostConfig.parse(Data(#"{"widgets": [\#(widget)]}"#.utf8), baseDirectory: URL(fileURLWithPath: "/")).widgets[0]
+}
+
+private func fails(_ widget: String) -> Bool { (try? parse(widget)) == nil }
+
+// MARK: config
+
+@Test func placeDefaultsToTheMenuBar() throws {
+    let w = try parse(#"{"name": "a", "entry": "x"}"#)
+    #expect(w.place == [.menubar])
+    #expect(w.windowPlace == nil)
+    #expect(w.desktop == DesktopConfig())
+    #expect(w.desktop.resize == .aspect)
+    #expect(w.desktop.spaces == .all)
+    #expect(!w.desktop.shadow)
+    #expect(!w.desktop.clickThrough)
+}
+
+@Test func placeIsOneOrAList() throws {
+    #expect(try parse(#"{"name": "a", "entry": "x", "place": "desktop"}"#).place == [.desktop])
+    #expect(try parse(#"{"name": "a", "entry": "x", "place": "floating"}"#).windowPlace == .floating)
+    let both = try parse(#"{"name": "a", "entry": "x", "place": ["menubar", "desktop"]}"#)
+    #expect(both.place == [.menubar, .desktop])
+    #expect(both.windowPlace == .desktop)
+}
+
+@Test func placeMistakes() {
+    #expect(fails(#"{"name": "a", "entry": "x", "place": "dock"}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "place": []}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "place": ["desktop", "desktop"]}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "place": ["desktop", "floating"]}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "place": 3}"#))
+}
+
+@Test func theDesktopBlock() throws {
+    let w = try parse(#"""
+        {"name": "a", "entry": "x", "place": "floating",
+         "params": {"A": 1, "B": 1},
+         "panel": {"height": 90, "params": {"B": 2, "C": 2}},
+         "desktop": {"size": [200, 80], "params": {"C": 3}, "shadow": true, "spaces": "current",
+                     "click_through": true, "resize": "free", "position": [40, 60]}}
+        """#)
+    let d = w.desktop
+    #expect(d.size == CGSize(width: 200, height: 80))
+    #expect(d.shadow && d.clickThrough)
+    #expect(d.spaces == .current)
+    #expect(d.resize == .free)
+    #expect(d.position == CGPoint(x: 40, y: 60))
+    // The widget's, then the panel's, then the desktop block's.
+    #expect(w.desktopParams == ["A": "1", "B": "2", "C": "3"])
+    #expect(w.desktopBox(aspect: 3) == CGSize(width: 200, height: 80))
+}
+
+@Test func theDesktopBoxFollowsThePanelHeight() throws {
+    let w = try parse(#"{"name": "a", "entry": "x", "place": "desktop", "panel": {"height": 90}}"#)
+    #expect(w.desktopBox(aspect: 3) == CGSize(width: 270, height: 90))
+    #expect(w.desktopBox(aspect: nil) == CGSize(width: 90, height: 90))
+    let h = try parse(#"{"name": "a", "entry": "x", "place": "desktop", "desktop": {"height": 50}}"#)
+    #expect(h.desktopBox(aspect: 2) == CGSize(width: 100, height: 50))
+    #expect(try parse(#"{"name": "a", "entry": "x", "place": "desktop"}"#).desktopBox(aspect: 1).height == 120)
+}
+
+@Test func desktopMistakes() {
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"size": [100]}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"size": [100, 0]}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"size": [100, 50], "height": 50}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"height": -1}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"spaces": "some"}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"resize": "stretch"}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"position": [1, 2, 3]}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "desktop": {"shadow": "yes"}}"#))
+}
+
+@Test func theExampleConfigsParse() throws {
+    let examples = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("examples")
+    let c = try HostConfig.load(examples.appendingPathComponent("widgets.json"))
+    #expect(c.widgets.contains { $0.windowPlace != nil })
+    _ = try HostConfig.load(examples.appendingPathComponent("selftest.json"))
+}
+
+// MARK: remembered places
+
+private func scratchURL() -> URL {
+    FileManager.default.temporaryDirectory
+        .appendingPathComponent("psanim-positions-\(UUID().uuidString)/sub/desktop-widgets.json")
+}
+
+@Test func positionsRoundTrip() throws {
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    var s = PositionStore.load(url).store
+    #expect(s.places.isEmpty)
+    s["clock"] = SavedPlace(x: 100.5, top: 800, width: 270, height: 90, locked: true)
+    s["monitor"] = SavedPlace(x: -1200, top: 400)   // on a display left of the main one
+    try s.save()   // makes the directories
+    let (back, problem) = PositionStore.load(url)
+    #expect(problem == nil)
+    #expect(back == s)
+    #expect(back["clock"]?.frame == CGRect(x: 100.5, y: 710, width: 270, height: 90))
+    #expect(back["monitor"]?.frame == nil)
+    #expect(back["monitor"]?.locked == false)
+    s["clock"] = nil
+    try s.save()
+    #expect(PositionStore.load(url).store["clock"] == nil)
+}
+
+@Test func anUnreadablePositionsFileStartsEmpty() throws {
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    #expect(PositionStore.load(url).problem == nil)   // missing: no complaint
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("{not json".utf8).write(to: url)
+    let (s, problem) = PositionStore.load(url)
+    #expect(s.places.isEmpty)
+    #expect(problem != nil)
+    // A file from an older or newer host with extra fields still reads.
+    try Data(#"{"version": 2, "widgets": {"a": {"x": 1, "top": 2, "z": 3}}}"#.utf8).write(to: url)
+    #expect(PositionStore.load(url).store["a"] == SavedPlace(x: 1, top: 2))
+}
+
+@Test func theDefaultPositionsFile() {
+    #expect(PositionStore.defaultURL.path.hasSuffix("Library/Application Support/psanim/desktop-widgets.json"))
+}
+
+// MARK: geometry
+
+@Test func fittingTheMovieInABox() {
+    let r = DesktopGeometry.fit(3, in: CGRect(x: 0, y: 0, width: 300, height: 300))
+    #expect(r == CGRect(x: 0, y: 100, width: 300, height: 100))
+    let t = DesktopGeometry.fit(0.5, in: CGRect(x: 10, y: 0, width: 300, height: 100))
+    #expect(t == CGRect(x: 135, y: 0, width: 50, height: 100))
+}
+
+@Test func renderSizes() {
+    // Unknown shape: by the height.
+    #expect(DesktopGeometry.renderSize(box: CGSize(width: 50, height: 90), aspect: nil, scale: 2) == (nil, 180))
+    // A box the shape of the movie, or wider: by the height.
+    #expect(DesktopGeometry.renderSize(box: CGSize(width: 270, height: 90), aspect: 3, scale: 2) == (nil, 180))
+    #expect(DesktopGeometry.renderSize(box: CGSize(width: 400, height: 90), aspect: 3, scale: 1) == (nil, 90))
+    // Narrower than the movie: by the width.
+    #expect(DesktopGeometry.renderSize(box: CGSize(width: 150, height: 90), aspect: 3, scale: 2) == (300, 100))
+    // Never above the library's 4096 pixels.
+    #expect(DesktopGeometry.renderSize(box: CGSize(width: 9000, height: 3000), aspect: 3, scale: 2).height == 4096)
+    #expect(DesktopGeometry.renderSize(box: CGSize(width: 3000, height: 3000), aspect: 3, scale: 2).width == 4096)
+}
+
+@Test func sizeLimits() {
+    let screen = CGSize(width: 1440, height: 875)
+    // Free: 16 points a side at least, the screen at most.
+    #expect(DesktopGeometry.clamp(CGSize(width: 2, height: 5000), aspect: 3, mode: .free, screen: screen, scale: 1)
+        == CGSize(width: 16, height: 875))
+    // The shape kept: the short side at least 16, the whole within the screen.
+    #expect(DesktopGeometry.clamp(CGSize(width: 3, height: 1), aspect: 3, mode: .aspect, screen: screen, scale: 1)
+        == CGSize(width: 48, height: 16))
+    #expect(DesktopGeometry.clamp(CGSize(width: 3000, height: 1000), aspect: 3, mode: .aspect, screen: screen, scale: 1)
+        == CGSize(width: 1440, height: 480))
+    // A remembered box of another shape becomes the movie's shape inside it.
+    #expect(DesktopGeometry.clamp(CGSize(width: 300, height: 300), aspect: 3, mode: .aspect, screen: screen, scale: 2)
+        == CGSize(width: 300, height: 100))
+    // At 2x the library's 4096 pixels are 2048 points.
+    let big = CGSize(width: 5000, height: 3000)
+    #expect(DesktopGeometry.limits(aspect: nil, mode: .free, screen: big, scale: 2).max == CGSize(width: 2048, height: 2048))
+}
+
+@Test func resizingFromAnEdgeOrCorner() {
+    let start = CGRect(x: 100, y: 100, width: 300, height: 100)
+    let screen = CGSize(width: 1440, height: 875)
+    // The bottom-right corner, dragged right and down, shape kept: the
+    // top-left corner stays put.
+    let f = DesktopGeometry.resized(start, edges: [.right, .bottom], delta: CGSize(width: 150, height: -10),
+                                    aspect: 3, mode: .aspect, screen: screen, scale: 2)
+    #expect(f.size == CGSize(width: 450, height: 150))
+    #expect(f.minX == 100 && f.maxY == 200)
+    // The left edge, free: only the width, the right edge stays.
+    let g = DesktopGeometry.resized(start, edges: [.left], delta: CGSize(width: 100, height: 40),
+                                    aspect: 3, mode: .free, screen: screen, scale: 2)
+    #expect(g == CGRect(x: 200, y: 100, width: 200, height: 100))
+    // The top edge with the shape kept: the width follows the height.
+    let h = DesktopGeometry.resized(start, edges: [.top], delta: CGSize(width: 0, height: 50),
+                                    aspect: 3, mode: .aspect, screen: screen, scale: 2)
+    #expect(h.size == CGSize(width: 450, height: 150))
+    #expect(h.minY == 100)
+    // Too small: held at the minimum, the anchored corner still put.
+    let s = DesktopGeometry.resized(start, edges: [.left, .bottom], delta: CGSize(width: 1000, height: 1000),
+                                    aspect: 3, mode: .aspect, screen: screen, scale: 2)
+    #expect(s.size == CGSize(width: 48, height: 16))
+    #expect(s.maxX == 400 && s.maxY == 200)
+}
+
+@Test func whichEdgesAPressGrabs() {
+    let size = CGSize(width: 300, height: 100)
+    #expect(ResizeEdges.at(CGPoint(x: 150, y: 50), size: size, band: 6) == [])
+    #expect(ResizeEdges.at(CGPoint(x: 2, y: 50), size: size, band: 6) == [.left])
+    #expect(ResizeEdges.at(CGPoint(x: 298, y: 50), size: size, band: 6) == [.right])
+    #expect(ResizeEdges.at(CGPoint(x: 150, y: 99), size: size, band: 6) == [.top])
+    #expect(ResizeEdges.at(CGPoint(x: 150, y: 1), size: size, band: 6) == [.bottom])
+    // Corners take twice the band along the edge.
+    #expect(ResizeEdges.at(CGPoint(x: 290, y: 2), size: size, band: 6) == [.right, .bottom])
+    #expect(ResizeEdges.at(CGPoint(x: 2, y: 91), size: size, band: 6) == [.left, .top])
+    // A view thinner than two bands is not grabbed at both sides.
+    #expect(ResizeEdges.at(CGPoint(x: 5, y: 50), size: CGSize(width: 8, height: 100), band: 6) == [.right])
+}
+
+@Test func keepingAWindowOnScreen() {
+    let main = CGRect(x: 0, y: 0, width: 1440, height: 875)
+    let left = CGRect(x: -1920, y: 0, width: 1920, height: 1055)
+    // On a screen: left alone.
+    let f = CGRect(x: 100, y: 100, width: 200, height: 80)
+    #expect(DesktopGeometry.keepOnScreen(f, screens: [main, left]) == f)
+    // On the left display: left alone while it is there...
+    let g = CGRect(x: -1000, y: 500, width: 200, height: 80)
+    #expect(DesktopGeometry.keepOnScreen(g, screens: [main, left]) == g)
+    // ...and on the main display, at its nearest edge, once it is gone.
+    #expect(DesktopGeometry.keepOnScreen(g, screens: [main]) == CGRect(x: 0, y: 500, width: 200, height: 80))
+    // Half off the right edge: moved in.
+    let h = CGRect(x: 1400, y: 860, width: 200, height: 80)
+    #expect(DesktopGeometry.keepOnScreen(h, screens: [main]) == CGRect(x: 1240, y: 795, width: 200, height: 80))
+    // Larger than the screen: shrunk to it.
+    #expect(DesktopGeometry.keepOnScreen(CGRect(x: 0, y: 0, width: 3000, height: 80), screens: [main]).width == 1440)
+    // No screens (none attached yet): unchanged.
+    #expect(DesktopGeometry.keepOnScreen(g, screens: []) == g)
+}
+
+@Test func firstPlaces() {
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
+    let a = DesktopGeometry.defaultFrame(index: 0, size: CGSize(width: 270, height: 90), screen: screen)
+    #expect(a == CGRect(x: 1150, y: 765, width: 270, height: 90))
+    // From a config's `position`: top-left, y down from the main display's top.
+    let p = DesktopGeometry.frame(position: CGPoint(x: 40, y: 60), size: CGSize(width: 100, height: 50), main: screen)
+    #expect(p == CGRect(x: 40, y: 765, width: 100, height: 50))
+}
+
+@Test func snappingToPixels() {
+    #expect(DesktopGeometry.snap(CGPoint(x: 10.3, y: 7.8), scale: 1) == CGPoint(x: 10, y: 8))
+    #expect(DesktopGeometry.snap(CGPoint(x: 10.3, y: 7.8), scale: 2) == CGPoint(x: 10.5, y: 8))
+}
+
+@Test func thePointerInMovieUnits() {
+    let image = CGRect(x: 10, y: 0, width: 270, height: 90)
+    let units = CGSize(width: 960, height: 320)
+    #expect(DesktopGeometry.pointer(CGPoint(x: 10, y: 0), image: image, units: units) == .zero)
+    #expect(DesktopGeometry.pointer(CGPoint(x: 145, y: 45), image: image, units: units) == CGPoint(x: 480, y: 160))
+    #expect(DesktopGeometry.pointer(CGPoint(x: 500, y: -5), image: image, units: units) == CGPoint(x: 960, y: 0))
+}
+
+// MARK: events and loops
+
+@Test func eventRounds() {
+    let loop = FramePacer(timing: MovieTiming(duration: 4, fps: 30, loop: true, pure: true), mode: nil, fps: nil)
+    #expect(loop.round(3.9) == 0)
+    #expect(loop.round(4.1) == 1)
+    #expect(loop.round(13) == 3)
+    let run = FramePacer(timing: MovieTiming(duration: 4, fps: 30, loop: true, pure: true), mode: .run, fps: nil)
+    #expect(run.round(13) == 0)
+}
