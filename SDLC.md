@@ -385,9 +385,8 @@ below are psanim's own and have no frontmatter field.
   block every merge. **Admin bypass is on** so the owner can push past
   protection in an emergency.
 - **`release-*` protection** is the ruleset sdlcify applies (Phase 4,
-  item 8) when its GitHub changes are confirmed. It was not in place on
-  2026-12-01 (#184 read it); it is to be applied before the first release
-  branch is cut.
+  item 8) when its GitHub changes are confirmed; apply it before the first
+  release branch is cut.
 - The merge button is squash only. Before 2026-11-30 psanim merged with
   merge commits; history before then keeps them.
 

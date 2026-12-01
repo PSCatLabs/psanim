@@ -8,14 +8,10 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
 ## Before merge
 
-1. **Decide whether the change is visible.** A change is visible when a
-   gallery film, a doc page's picture or anything else psanim renders
-   could come out different: the engine, the pk libraries, the catalog,
-   a film's source, the PSCat pin, the site's styles. A change that only
-   touches tests, workflows, scripts that render nothing, or prose is not.
-   When you cannot rule it out, render the films the change could reach
-   with both binaries and compare the files: byte-identical output means
-   no visible change.
+1. **Decide whether the change is visible**: a film, the gallery,
+   anything that renders differently. Byte-identical renders from the old
+   and the new binary are evidence that nothing moved (as for a pin move:
+   `docs/HANDOFF.md`, "Moving the PSCat pin").
 2. **A visible change gets the blind before-and-after review** in
    `docs/HANDOFF.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,
@@ -26,10 +22,10 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    is set in advance: a film that is not at least as good is fixed (or the
    change reverted) and reviewed again.
 3. **Two fails go to the owner.** A pull request whose visible change
-   fails the blind review twice does not merge: it is tier (c). Write the
-   Decision block at the top of its body (what changed, both reviews'
-   verdicts, the before and after frames pinned to the head commit, a
-   recommendation), wait for green CI, and stop. A pass merges as tier (a).
+   fails the blind review twice does not merge: it is tier (c), a judgement
+   call for the owner, not a permission. Write the Decision block at the
+   top of its body (the work-issue skill's `perceptual-review.md`, "The
+   Decision block"), wait for green CI, and stop. A pass merges as tier (a).
    psanim keeps no taste doc or review log, so `SDLC.md` leaves
    `merge_policy.visible_change_review` unset and this item is how a
    visible change is reviewed.
