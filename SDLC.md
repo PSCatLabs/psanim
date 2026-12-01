@@ -3,13 +3,18 @@ sdlcify_version: 1
 repo: PSCatLabs/psanim
 default_branch: main
 generated: 2026-12-01
+skills_source:
+  repo: PSCatLabs/pscat
+  commit: 1a87b40c
 quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --release && bash scripts/ffi_smoke.sh"
+toolchain: "1.100.1"
 development_branch: main
 release_branches:
   pattern: "release-X.Y"
   glob: "release-*"
   cut_from: main
   backport: cherry-pick-x
+  ruleset: sdlcify
 merge_policy:
   mode: agent-full
   owner_only:
@@ -29,7 +34,7 @@ merge_button:
   rebase_merge: false
   delete_branch_on_merge: true
 independent_review:
-  cross_family_paths: ["*"]
+  all_paths: true
   codex_timing: wave-batch
   deferred_label: codex-deferred
   max_rounds: 2
@@ -40,10 +45,17 @@ release:
   environment: release
   tag_pattern: "v*"
   rc_policy: major-only
+  tag_ruleset: false
+  registries: []
+  site:
+    workflow: .github/workflows/pages.yml
+    deploys_on: release-tag
 work_issue:
   branch_prefixes: {feature: feature, bug: fix}
-  hooks:
-    review_tier: "echo cross-family"
+  notes_dir: null
+  references:
+    rules_doc: CLAUDE.md
+    merge_checklist: docs/merge-checklist.md
 ---
 
 # SDLC — psanim
@@ -54,6 +66,9 @@ lifecycle works *and* the config `sdlcify` and the `work-issue` skill read
 on every run — edit the frontmatter above to change policy, then re-run
 `sdlcify` to apply it to GitHub. Prose between `sdlc:repo-local` markers is
 this repo's own and survives regeneration.
+The `sdlcify` and `work-issue` skills here are copies of
+`PSCatLabs/pscat` at `1a87b40c` (`skills_source`); a later
+sync starts from that commit.
 
 ## Lifecycle
 
@@ -66,7 +81,10 @@ this repo's own and survives regeneration.
    for bugs). There are no long-lived feature branches. A large epic may use
    a short-lived branch: bring `main` into it with a plain
    `git merge` pushed directly (never a squash PR, which loses the shared
-   history), and land it on `main` once.
+   history), and land it on `main` once. The `work-issue`
+   skill names the branch `feature/<N>-<slug>` (`fix/...` for a
+   bug) and its worktree
+   `../<repo folder>-issue-<N>`, and resumes a run by that suffix.
    A fix for a shipped release lands on `main` first and is
    cherry-picked to its release branch ("Release lifecycle").
 3. **Plan, reviewed before implementation starts.** Write the approach
@@ -80,6 +98,8 @@ this repo's own and survives regeneration.
    the same checks CI runs, so the PR isn't the first
    place a break shows up. The string is `quality_gate` in the frontmatter
    above.
+   CI pins the toolchain to `1.100.1` (`toolchain`); the gate runs with
+   the same version.
 6. **Diff reviewed** before the PR is called done — a second look at the
    actual changes, not just the plan.
 7. **Open the PR**, referencing the issue (`Closes #N`; `Refs #N` for
@@ -89,23 +109,30 @@ this repo's own and survives regeneration.
    implementation checks the diff cold. Must come back clean to proceed:
    **clean** means no open blocking finding, and every other finding has a
    written response.
-   Which reviewer depends on risk, not size (`independent_review` in the
-   frontmatter; the work-issue skill's `review_tier` hook, or its by-hand
-   rule, decides, and an error means cross-family):
+   Every PR gets the same reviewer, whatever it touches
+   (`independent_review.all_paths: true`):
    - **Cross-family** (a reviewer from another model family, e.g. Codex)
-     when the diff touches a `cross_family_paths` entry (`*`: every path,
-     so every psanim PR). The dispatcher may also ask for it on any PR. A
-     `bot_merge_authors` PR is exempt: green CI is its review.
-   - **Agent** (a same-family, blank-context reviewer) for everything else.
-     A visible change still gets the perceptual review when
+     on every PR. A visible change still gets the perceptual review when
      `visible_change_review` is set.
-   **Batched per wave** (`codex_timing: wave-batch`): the dispatcher runs one
-   cross-family review for a batch of PRs, before any of them merges.
+   **Batched per wave** (`codex_timing: wave-batch`): when several PRs are
+   ready together, the session that dispatched them merges them into one
+   local integration branch off `main`, runs the full gate
+   on it, and runs **one** combined cross-family review over it, before any
+   of them merges. A batch holds up to `wave_batch_max_prs`
+   (5) PRs or `wave_batch_max_changed_lines`
+   (2000) changed lines, whichever comes first,
+   grouped by area so the reviewer has context. Each round is recorded on
+   every PR in the batch (the findings that concern it and what was done),
+   fixes go on the PRs' own branches, and then the PRs merge one by one. A
+   PR that is ready alone is reviewed on its own, as under `before-merge`.
+   **Under every timing**: a full cross-family pass over each release
+   branch's diff against the previous release runs before every release
+   candidate. A finding category that appears a third time gets a lint, a
+   test or a checklist entry.
    **When the cross-family reviewer is unavailable** (a quota or usage
    limit, an auth failure, or its runtime down after the stale-runtime
    checks), its review is **deferred**, never a reason to stop: the PR gets
-   an independent blank-context agent review instead (for limits code,
-   checked against the repo's limits checklist), merges on green CI plus
+   an independent blank-context agent review instead, merges on green CI plus
    that review, says "Codex review deferred (unavailable), batch review
    pending" in its body, and is labelled `codex-deferred`
    (`independent_review.deferred_label`). When the reviewer is back, the
@@ -115,8 +142,10 @@ this repo's own and survives regeneration.
    merged PR in its range still carries the label.
 
    **At most `max_rounds` (2) review rounds**, counting from 1.
-   After the last round, only a finding that is a real correctness,
-   security or data-loss defect blocks the merge. Every other open finding
+   After the last round, only a **blocking defect** blocks the merge: wrong
+   output on realistic input, a crash or panic, an exploitable security or
+   data-loss defect, or a regression of behaviour that worked before for
+   realistic input. Every other open finding
    is answered in the round's table and listed as a proposed follow-up. A
    fix for a blocking finding made after the last round is pushed, and gets
    one confirmation review limited to that fix; if that one still finds a
@@ -128,52 +157,38 @@ this repo's own and survives regeneration.
    work judges a nitpick does not block, even if it is technically a
    correctness defect the PR introduced. A nitpick is an edge case that only
    crafted input reaches and does no harm beyond a small, bounded
-   difference. What still blocks: wrong output on realistic input, a crash
-   or panic, an exploitable security or data-loss defect, or a regression of
-   behaviour that worked before for realistic input. The agent proposes each
+   difference. What still blocks is a blocking defect, the list above. The
+   agent proposes each
    nitpick as a follow-up marked `codex-nitpick` with the reviewer's repro,
    and may instead fix one whose fix is one line and pinned by a test.
    <!-- sdlc:repo-local:start review-detail -->
    **psanim specifics.**
    - **Codex reviews every pull request before the merge**, whatever it
      touches, as the owner put it: "merge after codex reviews"
-     (`cross_family_paths: ["*"]`, and the `review_tier` hook answers
-     `cross-family` for any diff). PSCat moved most of its pull requests to
-     review after merge, with a daily batched Codex review of the new
-     commits on `main`; the owner has not chosen that for psanim, and
-     changing to it is a change to this file.
+     (`all_paths: true`, with `codex_timing: wave-batch`). PSCat moved most
+     of its pull requests to review after merge, with a daily batched Codex
+     review of the new commits on `main`; the owner has not chosen that for
+     psanim, and changing to it is a change to this file. The deferred
+     path for an unavailable Codex and the "nitpicks don't block" rule, as
+     written above, are the owner's decisions of 2026-12-01.
    - **How to ask.** Read-only, with specific questions, asking for
      findings, not a job id. Reproduce a finding before fixing it.
-   - **The wave batch.** When several pull requests are ready together,
-     the session that dispatches them merges them into one local
-     integration branch off `origin/main`, runs the full gate on it, and
-     runs **one** combined Codex review over it: batches of up to 5 pull
-     requests or 2000 changed lines (`wave_batch_max_prs`,
-     `wave_batch_max_changed_lines`), grouped by area (engine, libraries,
-     gallery, docs, workflows). It records the round on each pull request
-     (a comment: the batch, the findings that concern this pull request and
-     what was done about them), fixes on the pull requests' own branches,
-     and then merges them one by one. A single pull request is reviewed on
-     its own.
-   - **Rounds.** Round 2 reviews only the fix diff. psanim adopts PSCat's
-     "nitpicks don't block" rule above as written (owner, 2026-12-01): from
-     round 2 on a nitpick never blocks, even one that is technically a
-     correctness defect; a crash or panic, a security or data-loss defect,
-     wrong output on realistic input and a regression of something that
-     worked on `main` for realistic input still block.
-   - **A full pass before each release candidate.** Codex reviews the
-     release branch's diff against the previous release (the whole tree for
-     the first release), grouped by area, before `-rc.N` is tagged. Its
-     blocking findings are fixed on `main` and cherry-picked, like any fix.
-   - **Repeat findings become checks.** Each round tallies its findings by
-     category. A category that turns up a third time gets a lint, a test or
-     a checklist entry, so it stops costing a review.
-   - **Codex unavailable**: the deferred path above, decided by the owner on
-     2026-12-01.
+   - **Areas.** A wave batch, a deferred batch and the pass before a
+     release candidate group by area: engine, libraries, gallery, docs,
+     workflows.
+   - **Rounds.** Round 2 reviews only the fix diff. Each round tallies its
+     findings by category, which is how a third repeat is noticed.
+   - **The pass before a candidate** covers the whole tree for the first
+     release, and its blocking findings are fixed on `main` and
+     cherry-picked (`docs/RELEASING.md`, "The review before a candidate").
    <!-- sdlc:repo-local:end review-detail -->
 9. **Merge**, per `merge_policy.mode` (`agent-full`).
    `agent-full`: an agent merges any PR once CI is green and independent
    review is clean, regardless of diff size or which files it touches.
+   Every merge also follows `docs/merge-checklist.md`
+   (`work_issue.references.merge_checklist`): its items are done before the
+   merge, an item it says goes to the owner makes the PR tier (c), and its
+   after-merge items run right after the merge.
    The only steps an agent never takes are the owner's
    (`merge_policy.owner_only`): approving the `release` environment, and
    approving sending any announcement. If
@@ -212,14 +227,14 @@ Every PR falls in one of tiers (a) to (c) below, checked in the order (c),
 is on `main`, never from the PR's copy, so a PR cannot
 change the rule it is judged by.
 
-- **(a) No visible change.** A change that cannot alter what a user sees,
-  or one a mechanical check proves does not: the agent merges it per
+- **(a) Everything else.** Any PR not in tier (c): the agent merges it per
   `merge_policy.mode`, once CI is green and the independent review is clean.
 - **(c) Owner decision.** A PR does not merge, and goes to the owner with a
   **Decision** block at the top of its body, only for a real judgement call:
   a visible change that failed the perceptual review twice, a confirmation
   review that still blocks, or a design choice the owner has to make (hard
-  to reverse, or the issue says so). The agent waits for CI to go green,
+  to reverse, or the issue says so). So does a PR that
+  an item of `docs/merge-checklist.md` sends to the owner. The agent waits for CI to go green,
   writes the block (what to look at, the choice, a recommendation, any
   images pinned to the commit SHA), and stops. A PR is never sent here just
   because of the paths it touches (unless the legacy `owner_merge_file` is
@@ -250,15 +265,6 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   release scripts included.
 - **The session that merges runs the gate itself** on the branch, whatever
   an agent reported.
-- **Visible changes** (a film, the gallery, anything that renders
-  differently) pass the blind before-and-after review in `docs/HANDOFF.md`
-  ("Judging a film") before merging. A film that is not at least as good is
-  fixed or reverted. A pull request that fails it twice does not merge; it
-  goes to the owner as a judgement call (tier (c)), not a permission; one
-  that passes it merges as tier (a). This
-  is psanim's visible-change review: `visible_change_review` is not set,
-  since psanim keeps no taste doc or review log, so the work-issue skill
-  does not run this review by itself; the agent does it before merging.
 - **Relayed approvals never count**, for any step. The owner approves in
   the session that acts, or does it themselves; the `release` environment
   takes only the owner's own click. Agents work under the owner's GitHub
@@ -289,7 +295,7 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
    the changelog, and opens the PR against the release branch. It goes
    through the lifecycle above like any PR, and an agent may merge it.
 4. **Tag.** An agent or the owner pushes a `v*` tag on the
-   release PR's merge commit. A tag ruleset makes release tags immutable.
+   release PR's merge commit.
 5. **Pipeline.** The release workflow verifies and builds, then creates a
    draft release. Publishing waits in the protected `release`
    environment (`release.environment`) for the owner's approval, the only
@@ -301,6 +307,9 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
    it onto the release branch and tag the patch there. If the pick does not
    apply, fix it on the release branch and bring the fix forward.
 8. **Yank or deprecate, never delete.** The fix ships as a new version.
+9. **The site.** `.github/workflows/pages.yml` deploys the site on a final
+   release tag (and on a manual run), not on every push to
+   `main`, so the public site shows the released version.
 
 <!-- sdlc:repo-local:start release-detail -->
 **psanim specifics.**
@@ -321,20 +330,17 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
   Publishing is the `publish` job of `.github/workflows/release.yml`
   making the drafted GitHub Release public; the tag runs the gate, builds
   the archives and drafts the release first.
-- **The site follows the release.** `.github/workflows/pages.yml` deploys
-  on a final release tag and on a manual run, not on every push to `main`,
-  so the public site shows the released version while `main` runs ahead.
 - **Who applies what.** sdlcify applies the `release-*` protection of
   item 1 (the "release branches" ruleset, `docs/RELEASING.md`, "One-time
-  setup", 4); an agent may run it. The tag ruleset of item 4 is an
-  optional owner step there (5) and is not in place yet.
+  setup", 4); an agent may run it. A tag ruleset that makes release tags
+  immutable is an optional owner step there (5) and is not in place yet
+  (`release.tag_ruleset: false`).
 - **Deprecating** a bad release means its notes start with
   "**Deprecated:**"; nothing published is deleted or replaced.
 <!-- sdlc:repo-local:end release-detail -->
 
-sdlcify only documents this. It does not create the environment, the tag
-ruleset or the registry trusted publishers; `docs/RELEASING.md` lists those as
-owner steps.
+sdlcify only documents this. It does not create the environment;
+`docs/RELEASING.md` lists it as an owner step.
 
 ## Labels
 
@@ -346,23 +352,20 @@ the merge is verified, so closed issues carry neither.
 ## psanim practice
 
 `docs/HANDOFF.md` ("Running the work") has the practice around this
-policy: worktrees, reference binaries, the judging of films, the deploy and
-its cache. An issue ships with `/work-issue <N>` (the skill in
-`.claude/skills/work-issue/`), which reads this file's frontmatter. The
-rules below are psanim's own and have no frontmatter field.
+policy: reference binaries, the judging of films, the deploy and its
+cache. An issue ships with `/work-issue <N>` (the skill in
+`.claude/skills/work-issue/`), which reads this file's frontmatter and,
+before every merge, `docs/merge-checklist.md` (the blind review of a
+visible change; cancelling the merged branch's Pages run). The rules
+below are psanim's own and have no frontmatter field.
 
 - **Issues** go in milestone Backlog and say what done looks like.
-- **One worktree per issue**, a sibling of the checkout
-  (`../psanim-issue-<N>`, as `/work-issue` makes it), when agents work in
-  parallel.
 - **Commits** use the checkout's own `git config user.email`. No other
   address belongs in public history.
-- **The toolchain is pinned.** CI pins Rust 1.100.1 (`ci.yml` and
-  `release.yml`, moved together in a pull request of their own). Run the
-  gate with the same version, since a newer clippy adds lints.
-- **Repo rules live in `CLAUDE.md`.** Where the skills say `AGENTS.md`
-  (the code quality bar, the docs a change updates), read `CLAUDE.md`;
-  `AGENTS.md` only points there.
+- **Moving the toolchain.** The pin is in `ci.yml` and in `release.yml`
+  (`RELEASE_TOOLCHAIN`); the two move together, in a pull request of
+  their own, and `toolchain` above moves with them. A newer clippy adds
+  lints, which is why the gate runs on the pinned version.
 - **The FFI smoke test** (`scripts/ffi_smoke.sh`, the last step of the
   gate) builds the static library and a C program against it; it needs a
   C compiler (`cc`). Run it after the tests, never alongside them: both
@@ -374,10 +377,6 @@ rules below are psanim's own and have no frontmatter field.
   binary in `out/bin/` (`CLAUDE.md`), not one that changes under them.
 - **Never run a review, or a plain `cargo build`, in the worktree where the
   gate is running.**
-- **After merging**, also cancel the merged branch's own Pages run (a pull
-  request build that is no longer needed). A merge does not deploy the
-  site; the nightly Pages run renders what changed and keeps the film cache
-  current (`docs/HANDOFF.md`, "The deploy and its cache").
 
 ## Branch protection: psanim notes
 
@@ -386,8 +385,8 @@ rules below are psanim's own and have no frontmatter field.
   block every merge. **Admin bypass is on** so the owner can push past
   protection in an emergency.
 - **`release-*` protection** is the ruleset sdlcify applies (Phase 4,
-  item 8), whenever it runs; it covers release branches before the first
-  one is cut.
+  item 8) when its GitHub changes are confirmed; apply it before the first
+  release branch is cut.
 - The merge button is squash only. Before 2026-11-30 psanim merged with
   merge commits; history before then keeps them.
 
@@ -404,10 +403,15 @@ This file was adopted on 2026-11-30, modelled on PSCat's `SDLC.md` and the
 policy PSCat's owner set that day (PSCatLabs/pscat#1547), so the owner's
 projects share one process; it was regenerated from the `sdlcify` template
 on 2026-12-01, with the owner's decisions of that day (the deferred Codex
-review, nitpicks). Sections other files may still cite by their old names:
-"Branches" is now Lifecycle step 2 and "Release lifecycle"; "Releases" is
-"Release lifecycle"; "Codex review" is Lifecycle step 8; the frontmatter's
-old `rust_toolchain` is "The toolchain is pinned" above.
+review, nitpicks), and again the same day from the skills of PSCat
+`1a87b40c` (PSCatLabs/pscat#1590: `all_paths`, `toolchain`, the merge
+checklist, the release site; #184). Sections other files may still cite by
+their old names: "Branches" is now Lifecycle step 2 and "Release
+lifecycle"; "Releases" is "Release lifecycle"; "Codex review" is Lifecycle
+step 8; the frontmatter's old `rust_toolchain`, and later "The toolchain is
+pinned", are now `toolchain` (Lifecycle step 5) and "Moving the toolchain"
+above; "After merging" and the visible-change rule of "Who merges" are now
+`docs/merge-checklist.md`.
 <!-- sdlc:repo-local:end sections -->
 
 ## Regenerating this file

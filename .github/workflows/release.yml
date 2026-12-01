@@ -50,7 +50,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The same toolchain as ci.yml (SDLC.md, "The toolchain is pinned"); move them together.
+  # The same toolchain as ci.yml (SDLC.md, `toolchain`); move them together.
   RELEASE_TOOLCHAIN: "1.100.1"
   # The one required reviewer of the `release` environment: the owner
   # (`gh api users/jeromebanks --jq .id`; docs/RELEASING.md, one-time setup).

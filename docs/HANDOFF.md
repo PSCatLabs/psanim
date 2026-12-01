@@ -134,8 +134,8 @@ What an orchestrating session adds, as the owner asked on 2026-11-27:
    merges its own pull request once its gate, CI and Codex review are
    clean; tell it not to merge (it stops with CI green) when you mean to
    batch it. Give it the frozen reference binary for "before" frames
-   (`out/bin/`, see `CLAUDE.md`), tell it the psanim steps the skill
-   cannot see (4 and 5 below), and tell it what to report.
+   (`out/bin/`, see `CLAUDE.md`), tell it about any other session working
+   in psanim ("Other sessions", below), and tell it what to report.
 3. For a pull request you merge yourself (a batch, or one handed back
    unmerged), run the gate on its branch, whatever was reported
    (`SDLC.md`, "Who merges"). Several pull requests ready at once go
@@ -144,10 +144,11 @@ What an orchestrating session adds, as the owner asked on 2026-11-27:
    claim true of one input only, an option that silently truncated tall
    glyphs, stale descriptions).
 4. A visible change gets the blind before-and-after review ("Judging a
-   film", below) before it merges, by whoever merges it; the skill does
-   not run it by itself.
+   film", below) before it merges, by whoever merges it. It is in
+   `docs/merge-checklist.md`, which the skill reads before every merge;
+   a session merging by hand follows it too.
 5. After a merge, whoever merged cancels the merged branch's own Pages
-   run.
+   run (also in `docs/merge-checklist.md`).
 6. After a release (`docs/RELEASING.md`), or a manual Pages run, check
    the live site: count the films, request each video, and fetch a
    changed film's poster to see the change is what is being served.
