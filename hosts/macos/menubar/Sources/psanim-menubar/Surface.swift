@@ -53,7 +53,11 @@ final class Surface {
     private var retry: (at: CFTimeInterval, what: Recovery)?
     private var lastPixels: Data?
     private(set) var lastError: MovieError?
+    /// Frames rendered.
     private(set) var framesDrawn = 0
+    /// Frames the engine knew would repeat the last picture: not rendered.
+    private(set) var framesSlept = 0
+    /// Frames rendered whose pixels equalled the last ones.
     private(set) var framesUnchanged = 0
 
     /// A new picture (or the error glyph, with the error) for the main thread.
@@ -170,8 +174,23 @@ final class Surface {
         inflight = true
         let gen = generation
         let template = kind == .menubar && surfaceConfig.template
+        // Only a rendered picture can be kept: after an error the glyph is
+        // shown, and the engine's last good frame may still stand (a busy
+        // worker, an image that could not be made), so render.
+        let showingFrame = lastPixels != nil
         queue.async { [weak self] in
             for (k, v) in signals { movie.setSignal(k, v) }
+            // The engine knows this frame would be the picture already
+            // shown (it read no clock, or the same time, and none of the
+            // signals it read changed): sleep through it.
+            if showingFrame && movie.unchanged(at: at) {
+                DispatchQueue.main.async {
+                    guard let self, gen == self.generation else { return }
+                    self.inflight = false
+                    self.framesSlept += 1
+                }
+                return
+            }
             var result: Result<(Frame, CGImage), MovieError>
             var poisoned = false
             do {

@@ -11,8 +11,8 @@ use pscat::{Interp, PsError};
 
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
-    OpResult, Shared, begin_layer, ease_named, fail, flat_path, refuse_unclosed_inside, reg,
-    with_canvas_pixels,
+    OpResult, Shared, begin_layer, ease_named, fail, flat_path, put_spare, refuse_unclosed_inside,
+    reg, with_canvas_pixels,
 };
 use crate::raster::{self, Placement};
 use crate::{code, pathmath};
@@ -844,9 +844,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let (w, h) = (w as usize, h as usize);
         // What was painted, before any blur spreads it: the motion's box.
         let rest = raster::painted_box(i.canvas_premultiplied_rgba8(), w, h);
+        // Outside this the layer is transparent: what was painted, and as
+        // far as the blur spread it.
+        let mut dirty = rest.map_or([0, 0, 0, 0], |(x0, y0, x1, y1)| [x0, y0, x1, y1]);
         if pose.blur > 0.0 && rest.is_some() {
             with_canvas_pixels(i, ctx, |p, w, h, scratch| {
-                raster::blur(p, w, h, pose.blur * px, scratch)
+                dirty = raster::blur_within(p, w, h, pose.blur * px, scratch, dirty);
             })?;
         }
         let Some(mut below) = ctx.borrow_mut().layers.pop() else {
@@ -905,7 +908,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             );
         }
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
-        ctx.borrow_mut().spare = Some(layer);
+        put_spare(ctx, layer, dirty);
         Ok(())
     });
     // -  motionnames  array     the built-in motions, for a catalogue.

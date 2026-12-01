@@ -62,6 +62,7 @@ pub mod pathmath;
 pub mod plane;
 pub mod playlist;
 pub mod raster;
+mod reads;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod render;
 pub mod sheet;
@@ -76,6 +77,7 @@ pub use engine::{
 };
 pub use error::{Error, Phase, TraceLine};
 pub use ops::TRANSITIONS;
+pub use reads::FrameReads;
 pub use signals::Signals;
 pub use vocab::{LIBRARIES, pixel_faces};
 

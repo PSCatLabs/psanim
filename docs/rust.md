@@ -170,6 +170,12 @@ psanim_close(h);
   run and fails with kind `busy`.
 - **Time.** `realtime` and `usertime` read the movie's time in
   milliseconds, as everywhere in psanim; no program reads the wall clock.
+- **Sleep.** `psanim_unchanged(h, t)` (`Movie::unchanged_at` in Rust)
+  answers 1 when a render at `t`, with the signals as set, would draw
+  exactly the picture `psanim_pixels` holds: the engine records which
+  time words, signals and events each frame read. Set the frame's
+  signals, ask, and keep the picture on 1 (`docs/widgets.md`, "Sleeping
+  when nothing changes"). `Movie::last_frame_reads()` lists the reads.
 - **Pointers** into the handle: the pixels and the meta stay valid until
   the next load, render, unload or close; the error strings until the
   next call that returns a status; the output until the next

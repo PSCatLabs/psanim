@@ -47,7 +47,9 @@
 //
 // It draws only when there is something new to draw: when the movie's
 // frame number changes (at `fps`) or an input changed, and one frame at a
-// time. It stops drawing while it is off screen or the tab is hidden. It
+// time. Even then the engine is asked first, and a frame it knows would
+// repeat the picture (it read no clock and none of the inputs it read
+// changed) is not rendered: a status light on a steady signal sleeps. It stops drawing while it is off screen or the tab is hidden. It
 // dispatches psanim-load (detail: metadata) and psanim-error (detail: the
 // structured error).
 
@@ -208,7 +210,8 @@ export class PsAnimWidget extends HTMLElement {
     this.visible = true;
     this.running = false;
     this.frameMs = 0;               // cost of the last frame drawn
-    this.framesDrawn = 0;
+    this.framesDrawn = 0;           // frames rendered
+    this.framesSlept = 0;           // frames the engine knew would repeat, not rendered
     this.frameSkips = 0;            // animation frames with nothing new to draw
     this.#wire();
   }
@@ -590,6 +593,10 @@ export class PsAnimWidget extends HTMLElement {
     this.#guard(driver.frame(at, signals), "a frame")
       .then((r) => {
         if (generation !== this.generation) return;
+        if (r.slept) {
+          this.framesSlept++;
+          return;
+        }
         this.frameMs = r.ms;
         this.framesDrawn++;
         this.err.textContent = "";

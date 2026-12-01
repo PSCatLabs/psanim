@@ -890,6 +890,31 @@ fn a_blur_ends_inside_the_clip_it_began_in() {
 }
 
 #[test]
+fn a_layer_reused_from_another_frame_starts_empty() {
+    // Layers are cleared only where they were painted, and kept between
+    // frames: every frame, rendered in any order on one movie, must equal
+    // the same frame rendered by a fresh one. The drawing moves from frame
+    // to frame, nests layers, spreads them past a clip and a component's
+    // box, and places a moving, blurred motion.
+    let body = "/pkmotion use /scene {
+        /dx frame 5 mod 11 mul def
+        0.6 { 1 0 0 setrgbcolor dx 0 30 30 rectfill
+              3 1 { 0 1 0 setrgbcolor 40 dx sub 20 10 10 rectfill } glowing } faded
+        gsave 8 4 40 30 rectclip
+          2 { 0 0 1 setrgbcolor dx 2 div 30 8 8 rectfill } blurred grestore
+        [10 10 30 20] { frame 2 mod 4 mul 1.2 { 1 setgray 0 0 12 12 rectfill } glowing } within
+        beginlayer 1 1 0 setrgbcolor frame 7 mul 64 mod 5 6 6 rectfill 0.5 /add endlayerblend
+        0 /pop { 0.5 setgray 30 dx add 10 12 12 rectfill } enters
+      } def";
+    let fresh = |k: u64| load(body).render_frame(k).unwrap().premultiplied.to_vec();
+    let mut m = load(body);
+    for k in [0, 7, 1, 13, 2, 3, 19, 4, 6, 5, 11, 0] {
+        let got = m.render_frame(k).unwrap().premultiplied.to_vec();
+        assert!(got == fresh(k), "frame {k} differs from a fresh render");
+    }
+}
+
+#[test]
 fn an_unclosed_layer_is_reported_and_does_not_poison_the_next_frame() {
     let mut m = load("/scene { frame 1 eq { beginlayer } if 1 setgray 0 0 64 48 rectfill } def");
     let e = m.render_frame(1).unwrap_err();

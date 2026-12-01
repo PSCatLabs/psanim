@@ -98,6 +98,28 @@ pub fn composite(dst: &mut [u8], src: &[u8], opacity: f64, blend: Blend) {
     }
 }
 
+/// [`composite`] over the rectangle `area` (x0, y0, x1, y1, exclusive
+/// ends) of two canvases `w` pixels wide. Where every pixel of `src`
+/// outside `area` is transparent black this gives the bytes a whole-canvas
+/// [`composite`] gives, without visiting the rest.
+pub fn composite_area(
+    dst: &mut [u8],
+    src: &[u8],
+    w: usize,
+    area: [usize; 4],
+    opacity: f64,
+    blend: Blend,
+) {
+    let [x0, y0, x1, y1] = area;
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    for y in y0..y1 {
+        let span = (y * w + x0) * 4..(y * w + x1) * 4;
+        composite(&mut dst[span.clone()], &src[span], opacity, blend);
+    }
+}
+
 /// One box-blur pass along rows (`horizontal`) or columns.
 fn box_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horizontal: bool) {
     let (lines, len) = if horizontal { (h, w) } else { (w, h) };
@@ -240,25 +262,119 @@ pub fn composite_placed(dst: &mut [u8], src: &[u8], w: usize, h: usize, place: &
     }
 }
 
+/// Whether any byte of `bytes` is not zero: an OR over 32-byte blocks,
+/// which the compiler vectorises, rather than a test per byte.
+fn any_set(bytes: &[u8]) -> bool {
+    let (blocks, rest) = bytes.as_chunks::<32>();
+    blocks.iter().any(|b| b.iter().fold(0, |a, v| a | v) != 0) || rest.iter().any(|v| *v != 0)
+}
+
+/// The index of the first pixel of a row (4 bytes a pixel) that is not
+/// transparent black, and of the last.
+fn inked_span(row: &[u8]) -> Option<(usize, usize)> {
+    const B: usize = 32;
+    let first =
+        (0..row.len().div_ceil(B)).find(|k| any_set(&row[k * B..((k + 1) * B).min(row.len())]))?;
+    let last = (first..row.len().div_ceil(B))
+        .rev()
+        .find(|k| any_set(&row[k * B..((k + 1) * B).min(row.len())]))?;
+    let block = |k: usize| k * B..((k + 1) * B).min(row.len());
+    let a = row[block(first)].iter().position(|v| *v != 0)? + first * B;
+    let b = row[block(last)].iter().rposition(|v| *v != 0)? + last * B;
+    Some((a / 4, b / 4))
+}
+
 /// The smallest rectangle holding every pixel that is not fully
 /// transparent black, as `(x0, y0, x1, y1)` with exclusive ends.
 fn ink_box(buf: &[u8], w: usize, h: usize) -> Option<(usize, usize, usize, usize)> {
-    let row_has = |y: usize| buf[y * w * 4..(y + 1) * w * 4].iter().any(|b| *b != 0);
-    let y0 = (0..h).find(|y| row_has(*y))?;
-    let y1 = (y0..h).rev().find(|y| row_has(*y))? + 1;
+    let row = |y: usize| &buf[y * w * 4..(y + 1) * w * 4];
+    let y0 = (0..h).find(|y| any_set(row(*y)))?;
+    let y1 = (y0..h).rev().find(|y| any_set(row(*y)))? + 1;
     let (mut x0, mut x1) = (w, 0);
     for y in y0..y1 {
-        let row = &buf[y * w * 4..(y + 1) * w * 4];
-        if let Some(first) = row.chunks_exact(4).position(|p| p != [0, 0, 0, 0]) {
-            x0 = x0.min(first);
-            let last = row
-                .chunks_exact(4)
-                .rposition(|p| p != [0, 0, 0, 0])
-                .unwrap_or(first);
-            x1 = x1.max(last + 1);
+        if let Some((a, b)) = inked_span(row(y)) {
+            x0 = x0.min(a);
+            x1 = x1.max(b + 1);
         }
     }
     Some((x0, y0, x1, y1))
+}
+
+/// [`ink_box`] as `[x0, y0, x1, y1]`, or none when nothing is painted.
+pub fn ink_area(buf: &[u8], w: usize, h: usize) -> Option<[usize; 4]> {
+    ink_box(buf, w, h).map(|(x0, y0, x1, y1)| [x0, y0, x1, y1])
+}
+
+/// The overlap of two rectangles; empty ones come out as `[0, 0, 0, 0]`.
+pub fn intersect(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
+    let r = [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ];
+    if r[2] <= r[0] || r[3] <= r[1] {
+        [0, 0, 0, 0]
+    } else {
+        r
+    }
+}
+
+/// Zero the rectangle `area` of a canvas `w` pixels wide.
+pub fn clear_area(buf: &mut [u8], w: usize, area: [usize; 4]) {
+    let [x0, y0, x1, y1] = area;
+    if x1 <= x0 {
+        return;
+    }
+    for y in y0..y1 {
+        buf[(y * w + x0) * 4..(y * w + x1) * 4].fill(0);
+    }
+}
+
+/// The box radius of the three-box approximation to a Gaussian of
+/// standard deviation `sigma` on a `w` by `h` image, or none when the
+/// blur would change nothing.
+fn box_radius(sigma: f64, w: usize, h: usize) -> Option<usize> {
+    if !(sigma.is_finite() && sigma > 0.05) || w == 0 || h == 0 {
+        return None;
+    }
+    // Three boxes of radius r have variance r(r+1): pick r to match sigma^2.
+    let ideal = ((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0;
+    Some((ideal.round() as usize).clamp(1, w.max(h)))
+}
+
+/// The part of a `w` by `h` image a blur of box radius `r` can change
+/// when what is drawn lies in `ink`: `ink` grown by the kernel's reach
+/// (three passes of `r`), on the image.
+fn blur_reach(ink: [usize; 4], w: usize, h: usize, r: usize) -> [usize; 4] {
+    let reach = 3 * r;
+    [
+        ink[0].saturating_sub(reach),
+        ink[1].saturating_sub(reach),
+        (ink[2] + reach).min(w),
+        (ink[3] + reach).min(h),
+    ]
+}
+
+/// The three box-blur passes over a whole `w` by `h` image.
+fn blur_passes(buf: &mut [u8], w: usize, h: usize, r: usize, scratch: &mut Vec<u8>) {
+    scratch.resize(buf.len(), 0);
+    for _ in 0..3 {
+        box_pass(buf, scratch, w, h, r, true);
+        box_pass(scratch, buf, w, h, r, false);
+    }
+}
+
+/// Copy the rectangle `area` out of a canvas `w` pixels wide, rows packed.
+fn copy_area(buf: &[u8], w: usize, area: [usize; 4], out: &mut Vec<u8>) {
+    let [x0, y0, x1, y1] = area;
+    let cw = x1 - x0;
+    out.clear();
+    out.resize(cw * (y1 - y0) * 4, 0);
+    for y in y0..y1 {
+        let src = (y * w + x0) * 4;
+        out[(y - y0) * cw * 4..(y - y0 + 1) * cw * 4].copy_from_slice(&buf[src..src + cw * 4]);
+    }
 }
 
 /// Blur `buf` in place with an approximately Gaussian kernel of standard
@@ -269,62 +385,73 @@ fn ink_box(buf: &[u8], w: usize, h: usize) -> Option<(usize, usize, usize, usize
 /// around what is drawn, grown by the kernel's reach. A layer with one
 /// small bright thing on it costs a fraction of a full frame.
 pub fn blur(buf: &mut [u8], w: usize, h: usize, sigma: f64, scratch: &mut Vec<u8>) {
-    if !(sigma.is_finite() && sigma > 0.05) || w == 0 || h == 0 {
-        return;
+    if let Some(ink) = ink_area(buf, w, h) {
+        blur_within(buf, w, h, sigma, scratch, ink);
     }
-    // Three boxes of radius r have variance r(r+1): pick r to match sigma^2.
-    let ideal = ((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0;
-    let r = (ideal.round() as usize).clamp(1, w.max(h));
-    let Some((x0, y0, x1, y1)) = ink_box(buf, w, h) else {
-        return; // nothing drawn: nothing to blur
+}
+
+/// [`blur`] when every pixel outside `ink` is already known to be
+/// transparent black (`ink` may be larger than what is drawn). Returns the
+/// rectangle it may have written: outside it, `buf` is still transparent.
+pub fn blur_within(
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    sigma: f64,
+    scratch: &mut Vec<u8>,
+    ink: [usize; 4],
+) -> [usize; 4] {
+    let Some(r) = box_radius(sigma, w, h) else {
+        return ink;
     };
-    // Three passes each reach r pixels.
-    let reach = 3 * r;
-    let (x0, y0) = (x0.saturating_sub(reach), y0.saturating_sub(reach));
-    let (x1, y1) = ((x1 + reach).min(w), (y1 + reach).min(h));
+    let area = blur_reach(ink, w, h, r);
+    let [x0, y0, x1, y1] = area;
     let (cw, ch) = (x1 - x0, y1 - y0);
     if cw == w && ch == h {
-        scratch.resize(buf.len(), 0);
-        for _ in 0..3 {
-            box_pass(buf, scratch, w, h, r, true);
-            box_pass(scratch, buf, w, h, r, false);
-        }
-        return;
+        blur_passes(buf, w, h, r, scratch);
+        return area;
     }
     // Work on a copy of the region. Its edges are transparent (the region
     // was grown by the kernel's reach), so repeating the border there is
     // the same as the transparency beyond it; where the region meets the
     // image's own edge it repeats that edge, as the full blur does.
-    let mut region = vec![0u8; cw * ch * 4];
-    for y in 0..ch {
-        let src = ((y0 + y) * w + x0) * 4;
-        region[y * cw * 4..(y + 1) * cw * 4].copy_from_slice(&buf[src..src + cw * 4]);
-    }
-    scratch.resize(region.len(), 0);
-    for _ in 0..3 {
-        box_pass(&region, scratch, cw, ch, r, true);
-        box_pass(scratch, &mut region, cw, ch, r, false);
-    }
+    let mut region = Vec::new();
+    copy_area(buf, w, area, &mut region);
+    blur_passes(&mut region, cw, ch, r, scratch);
     for y in 0..ch {
         let dst = ((y0 + y) * w + x0) * 4;
         buf[dst..dst + cw * 4].copy_from_slice(&region[y * cw * 4..(y + 1) * cw * 4]);
     }
+    area
 }
 
 /// Confine `buf` to a clip: scale every pixel by its coverage in `alpha`
-/// (one byte a pixel), zero outside `support` (x0, y0, x1, y1).
-pub fn mask_multiply(buf: &mut [u8], w: usize, h: usize, alpha: &[u8], support: [usize; 4]) {
+/// (one byte a pixel), zero outside `support` (x0, y0, x1, y1). Only the
+/// rectangle `within` is visited: the caller knows `buf` is transparent
+/// black outside it.
+pub fn mask_multiply(
+    buf: &mut [u8],
+    w: usize,
+    alpha: &[u8],
+    support: [usize; 4],
+    within: [usize; 4],
+) {
+    let [wx0, wy0, wx1, wy1] = within;
+    if wx1 <= wx0 {
+        return;
+    }
     let [x0, y0, x1, y1] = support;
-    for y in 0..h {
+    for y in wy0..wy1 {
         let row = &mut buf[y * w * 4..(y + 1) * w * 4];
-        if y < y0 || y >= y1 || x1 <= x0 {
-            row.fill(0);
+        let keep = intersect([x0, y0, x1, y1], [wx0, y, wx1, y + 1]);
+        if keep[2] <= keep[0] {
+            row[wx0 * 4..wx1 * 4].fill(0);
             continue;
         }
-        row[..x0 * 4].fill(0);
-        row[x1 * 4..].fill(0);
+        row[wx0 * 4..keep[0] * 4].fill(0);
+        row[keep[2] * 4..wx1 * 4].fill(0);
         let a = &alpha[y * w..(y + 1) * w];
-        for x in x0..x1 {
+        for x in keep[0]..keep[2] {
             let k = u32::from(a[x]);
             if k == 255 {
                 continue;
@@ -358,12 +485,42 @@ pub fn mask_mix(buf: &mut [u8], orig: &[u8], alpha: &[u8]) {
 /// Add a blurred copy of `buf` back onto itself, `strength` times: a glow
 /// around everything bright. `strength` 1 is a full-strength halo.
 pub fn glow(buf: &mut [u8], w: usize, h: usize, sigma: f64, strength: f64, scratch: &mut Vec<u8>) {
-    let mut halo = buf.to_vec();
-    blur(&mut halo, w, h, sigma, scratch);
-    composite(buf, &halo, strength, Blend::Add);
-    if strength > 1.0 {
-        composite(buf, &halo, strength - 1.0, Blend::Add);
+    if let Some(ink) = ink_area(buf, w, h) {
+        glow_within(buf, w, h, sigma, strength, scratch, ink);
     }
+}
+
+/// [`glow`] when every pixel outside `ink` is already known to be
+/// transparent black. Only the halo's reach is copied, blurred and added
+/// back. Returns the rectangle it may have written.
+pub fn glow_within(
+    buf: &mut [u8],
+    w: usize,
+    h: usize,
+    sigma: f64,
+    strength: f64,
+    scratch: &mut Vec<u8>,
+    ink: [usize; 4],
+) -> [usize; 4] {
+    // With no blur the halo is the drawing itself, which lies in `ink`.
+    let area = box_radius(sigma, w, h).map_or(ink, |r| blur_reach(ink, w, h, r));
+    let [x0, y0, x1, y1] = area;
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut halo = Vec::new();
+    copy_area(buf, w, area, &mut halo);
+    if let Some(r) = box_radius(sigma, w, h) {
+        // The radius is the whole image's, as `blur` picks it.
+        blur_passes(&mut halo, cw, ch, r, scratch);
+    }
+    for y in 0..ch {
+        let row = &mut buf[((y0 + y) * w + x0) * 4..((y0 + y) * w + x1) * 4];
+        let hrow = &halo[y * cw * 4..(y + 1) * cw * 4];
+        composite(row, hrow, strength, Blend::Add);
+        if strength > 1.0 {
+            composite(row, hrow, strength - 1.0, Blend::Add);
+        }
+    }
+    area
 }
 
 /// Sums frames to average them: motion blur by temporal supersampling.
@@ -719,11 +876,158 @@ mod tests {
     }
 
     fn whole_blur(buf: &mut [u8], w: usize, h: usize, r: usize, scratch: &mut Vec<u8>) {
-        scratch.resize(buf.len(), 0);
-        for _ in 0..3 {
-            box_pass(buf, scratch, w, h, r, true);
-            box_pass(scratch, buf, w, h, r, false);
+        blur_passes(buf, w, h, r, scratch);
+    }
+
+    /// A `w` by `h` layer, transparent but for a few translucent blocks
+    /// (premultiplied) at `(x, y, side)`.
+    fn blocks(w: usize, h: usize, at: &[(usize, usize, usize)]) -> Vec<u8> {
+        let mut img = vec![0u8; w * h * 4];
+        for (n, &(sx, sy, side)) in at.iter().enumerate() {
+            let a = [255u8, 180, 90][n % 3];
+            for y in sy..(sy + side).min(h) {
+                for x in sx..(sx + side).min(w) {
+                    img[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&[
+                        a,
+                        a / 2,
+                        a / 3,
+                        a,
+                    ]);
+                }
+            }
         }
+        img
+    }
+
+    /// The glow as it was first written: a whole-canvas copy, blurred, and
+    /// added back over the whole canvas.
+    fn whole_glow(buf: &mut [u8], w: usize, h: usize, sigma: f64, strength: f64) {
+        let mut halo = buf.to_vec();
+        if let Some(r) = box_radius(sigma, w, h) {
+            whole_blur(&mut halo, w, h, r, &mut Vec::new());
+        }
+        composite(buf, &halo, strength, Blend::Add);
+        if strength > 1.0 {
+            composite(buf, &halo, strength - 1.0, Blend::Add);
+        }
+    }
+
+    #[test]
+    fn the_ink_box_is_the_painted_pixels() {
+        let (w, h) = (100, 40);
+        assert_eq!(ink_area(&vec![0u8; w * h * 4], w, h), None);
+        for at in [
+            vec![(0, 0, 1)],
+            vec![(99, 39, 1)],
+            vec![(7, 3, 2), (60, 30, 9)],
+            vec![(31, 0, 1), (33, 39, 1)],
+        ] {
+            let img = blocks(w, h, &at);
+            let naive = {
+                let ink = |x: usize, y: usize| img[(y * w + x) * 4..(y * w + x) * 4 + 4] != [0; 4];
+                let (mut b, mut any) = ([w, h, 0, 0], false);
+                for y in 0..h {
+                    for x in 0..w {
+                        if ink(x, y) {
+                            any = true;
+                            b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+                        }
+                    }
+                }
+                any.then_some(b)
+            };
+            assert_eq!(ink_area(&img, w, h), naive, "{at:?}");
+        }
+        // A pixel with colour but no alpha (an additive one) counts.
+        let mut img = vec![0u8; w * h * 4];
+        img[(5 * w + 70) * 4 + 1] = 3;
+        assert_eq!(ink_area(&img, w, h), Some([70, 5, 71, 6]));
+    }
+
+    #[test]
+    fn bounded_glow_equals_the_whole_canvas_glow() {
+        let (w, h) = (96, 64);
+        for at in [
+            vec![(40, 30, 6)],
+            vec![(0, 10, 5), (88, 58, 8)],
+            vec![(2, 2, 90)],
+        ] {
+            for (sigma, strength) in [(2.5, 1.0), (4.0, 1.6), (0.0, 0.7), (40.0, 2.0)] {
+                let img = blocks(w, h, &at);
+                let mut whole = img.clone();
+                whole_glow(&mut whole, w, h, sigma, strength);
+                let mut bounded = img.clone();
+                let ink = ink_area(&img, w, h).unwrap();
+                let area = glow_within(&mut bounded, w, h, sigma, strength, &mut Vec::new(), ink);
+                assert_eq!(bounded, whole, "{at:?} sigma {sigma} strength {strength}");
+                // Nothing outside the rectangle it returns.
+                let mut outside = bounded.clone();
+                clear_area(&mut outside, w, area);
+                assert!(outside.iter().all(|b| *b == 0));
+                // A box larger than the drawing gives the same bytes.
+                let mut loose = img.clone();
+                let big = [
+                    ink[0].saturating_sub(5),
+                    ink[1],
+                    (ink[2] + 9).min(w),
+                    ink[3],
+                ];
+                glow_within(&mut loose, w, h, sigma, strength, &mut Vec::new(), big);
+                assert_eq!(loose, whole, "loose box, {at:?} sigma {sigma}");
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_blur_from_a_loose_box_equals_the_whole_blur() {
+        let (w, h) = (96, 64);
+        let img = blocks(w, h, &[(30, 20, 7), (50, 40, 3)]);
+        let mut whole = img.clone();
+        whole_blur(&mut whole, w, h, 2, &mut Vec::new());
+        let mut loose = img.clone();
+        let area = blur_within(&mut loose, w, h, 2.5, &mut Vec::new(), [20, 10, 70, 50]);
+        assert_eq!(loose, whole);
+        assert_eq!(area, [14, 4, 76, 56]);
+    }
+
+    #[test]
+    fn compositing_an_area_equals_the_whole_canvas() {
+        let (w, h) = (40, 30);
+        let src = blocks(w, h, &[(5, 4, 6), (20, 18, 9)]);
+        let mut under = vec![0u8; w * h * 4];
+        for (k, p) in under.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let v = (k * 7 % 256) as u8;
+            *p = [v / 2, v / 3, v / 4, v];
+        }
+        let area = ink_area(&src, w, h).unwrap();
+        for blend in [Blend::Normal, Blend::Add, Blend::Screen, Blend::Multiply] {
+            let mut whole = under.clone();
+            composite(&mut whole, &src, 0.7, blend);
+            let mut part = under.clone();
+            composite_area(&mut part, &src, w, area, 0.7, blend);
+            assert_eq!(part, whole, "{blend:?}");
+        }
+    }
+
+    #[test]
+    fn masking_an_area_equals_masking_the_whole_canvas() {
+        let (w, h) = (40, 30);
+        let img = blocks(w, h, &[(5, 4, 12), (20, 18, 9)]);
+        let alpha: Vec<u8> = (0..w * h)
+            .map(|k| {
+                if (k % w) < 25 {
+                    (k * 13 % 256) as u8
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let support = [3, 2, 25, 26];
+        let mut whole = img.clone();
+        mask_multiply(&mut whole, w, &alpha, support, [0, 0, w, h]);
+        let mut part = img.clone();
+        mask_multiply(&mut part, w, &alpha, support, ink_area(&img, w, h).unwrap());
+        assert_eq!(part, whole);
     }
 
     #[test]

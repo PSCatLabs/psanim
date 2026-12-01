@@ -425,6 +425,23 @@ impl Inner {
         }
     }
 
+    /// Whether a render at `time` would draw the picture of the last one:
+    /// 1 or 0, and 0 whenever it cannot tell.
+    fn unchanged(&mut self, time: f64) -> i32 {
+        if self.poisoned.is_some() || !self.loaded || self.pixels.is_empty() {
+            return 0;
+        }
+        match self.call(Some(QUICK), move |slot, _| {
+            slot.movie.as_ref().is_some_and(|m| m.unchanged_at(time))
+        }) {
+            Ok(same) => i32::from(same),
+            // Unknown is a render. Busy: nothing was sent, and the render
+            // will say so. A worker that did not answer was retired, as any
+            // call would retire it: the render then says no movie is loaded.
+            Err(_) => 0,
+        }
+    }
+
     fn load(&mut self, source: String, opts: PsanimOptions) -> i32 {
         let timeout = timeout_of(opts.timeout_ms);
         self.timeout = timeout;
@@ -855,6 +872,26 @@ pub unsafe extern "C" fn psanim_render(h: *mut PsanimMovie, time: f64) -> i32 {
         return -1;
     };
     status(m, |inner| inner.render(time))
+}
+
+/// 1 when rendering the moment `time` now, with the signals and events as
+/// they are, would draw exactly the picture [`psanim_pixels`] holds from
+/// the last render, so a host can keep it and skip the frame; 0 when it
+/// would not or the library cannot tell (nothing rendered yet, the last
+/// render failed, a poisoned movie, a busy worker); -1 for a null handle.
+/// It runs no PostScript and leaves the error strings alone. See
+/// `psanim::Movie::unchanged_at`: the engine records which time words,
+/// signals and events each frame read.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_unchanged(h: *mut PsanimMovie, time: f64) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(0, || m.lock().unchanged(time))
 }
 
 /// Set the signal `name` for the frames rendered from now on.

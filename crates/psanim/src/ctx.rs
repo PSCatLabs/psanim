@@ -86,11 +86,13 @@ pub(crate) struct Ctx {
     /// Device pixels per canvas unit.
     pub px_scale: f64,
 
-    // The moment being rendered.
-    pub frame: i64,
-    pub global_t: f64,
+    // The moment being rendered. The clock is private: every read goes
+    // through an accessor below that notes it in `reads`, so a live host
+    // can tell a frame that read no clock (see `reads.rs`).
+    frame: i64,
+    global_t: f64,
     pub dt: f64,
-    pub scopes: Vec<TimeScope>,
+    scopes: Vec<TimeScope>,
     /// The rate the movie steps at: for a persistent movie the declared
     /// FPS (its canvas is painted a step a frame of that rate whatever
     /// rate it is shown at), for a simulation its step rate, otherwise the
@@ -104,7 +106,7 @@ pub(crate) struct Ctx {
     /// The last step run at this moment (-1 before the first): in a
     /// persistent movie's scene the step being painted, in its overlay the
     /// last step the kept canvas holds; in a pure movie the frame.
-    pub step: i64,
+    step: i64,
     /// What the moment draws on: a canvas that is not kept, a persistent
     /// movie's kept canvas (its scene) or its overlay.
     pub canvas: Canvas,
@@ -123,9 +125,11 @@ pub(crate) struct Ctx {
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
-    /// A canvas-sized page kept for operations that need the canvas out of
-    /// the interpreter for a moment.
-    pub spare: Option<Page>,
+    /// Canvas-sized pages kept for layers and for operations that need the
+    /// canvas out of the interpreter for a moment, each with the rectangle
+    /// (x0, y0, x1, y1) outside which it is known to be transparent black:
+    /// a layer reusing one clears only that.
+    pub spares: Vec<(Page, [usize; 4])>,
     pub scratch: Vec<u8>,
     /// The clip `.clipmask` just captured, for the effect that asked for
     /// it: `Some(None)` when nothing is clipped away.
@@ -134,7 +138,11 @@ pub(crate) struct Ctx {
     pub mask_pool: Vec<Vec<u8>>,
 
     pub params: BTreeMap<String, Value>,
+    /// The host's inputs. Read only through [`Ctx::ask`], which notes the
+    /// read in `reads`.
     pub signals: Signals,
+    /// What the moment being drawn has read of the clock and the inputs.
+    pub reads: crate::reads::Reads,
     /// Names `param` was asked for and the defaults given, for `info`.
     pub params_seen: BTreeMap<String, String>,
     /// Reels `reelduration` measured while the program's top level ran, with
@@ -277,12 +285,13 @@ impl Ctx {
             fades: Vec::new(),
             poses: Vec::new(),
             views: Vec::new(),
-            spare: None,
+            spares: Vec::new(),
             scratch: Vec::new(),
             clip_taken: None,
             mask_pool: Vec::new(),
             params: BTreeMap::new(),
             signals: Signals::default(),
+            reads: crate::reads::Reads::default(),
             params_seen: BTreeMap::new(),
             comps: Vec::new(),
             particles: Vec::new(),
@@ -344,8 +353,15 @@ impl Ctx {
     }
 
     /// Movie time and length as the running program sees them: inside a
-    /// component, its own.
+    /// component, its own. A read of the clock.
     pub fn movie_clock(&self) -> TimeScope {
+        self.reads.note_time();
+        self.movie_window()
+    }
+
+    /// The movie's (or the component's) clock, unnoted: for its length,
+    /// which does not change with time.
+    fn movie_window(&self) -> TimeScope {
         self.comps
             .last()
             .map_or(TimeScope::window(self.global_t, self.duration), |c| {
@@ -355,12 +371,13 @@ impl Ctx {
 
     /// The clock steps are counted on, as the running program sees it:
     /// (movie time, step rate, last step reached, canvas, inside a
-    /// component). Inside a component the time is the component's own and
+    /// component). A read of the clock. Inside a component the time is the component's own and
     /// the step is reached on it at the movie's step rate (a component has
     /// no kept canvas: its frames are drawn whole), so a delayed, sped-up
     /// or looping instance counts its own steps; its canvas is `Fresh`,
     /// unless it is being drawn into a persistent movie's kept canvas.
     pub fn step_view(&self) -> (f64, f64, i64, Canvas, bool) {
+        self.reads.note_time();
         match self.comps.last() {
             Some(c) => (
                 c.t,
@@ -377,12 +394,77 @@ impl Ctx {
         }
     }
 
-    /// The innermost time scope: local time and window.
+    /// The innermost time scope: local time and window. A read of the clock.
     pub fn scope(&self) -> TimeScope {
+        self.reads.note_time();
+        self.top_scope()
+    }
+
+    fn top_scope(&self) -> TimeScope {
         self.scopes
             .last()
             .copied()
             .unwrap_or(TimeScope::window(self.global_t, self.duration))
+    }
+
+    /// The innermost scope's window (`span`): its length, not a read of
+    /// the clock. Which scope is open may depend on the time, but opening
+    /// it read the clock.
+    pub fn scope_span(&self) -> f64 {
+        self.top_scope().dur
+    }
+
+    /// The movie's (or the component's) length (`duration`): not a read of
+    /// the clock.
+    pub fn movie_length(&self) -> f64 {
+        self.movie_window().dur
+    }
+
+    /// The frame number being drawn. A read of the clock.
+    pub fn frame(&self) -> i64 {
+        self.reads.note_time();
+        self.frame
+    }
+
+    /// The movie's own time, inside a component too. A read of the clock.
+    pub fn global_time(&self) -> f64 {
+        self.reads.note_time();
+        self.global_t
+    }
+
+    /// What the program reads of the host's inputs: `probe`'s answer at
+    /// the moment, kept so a later frame can tell whether it would read
+    /// the same. Signals are read on the movie's own clock.
+    pub fn ask(&self, probe: crate::reads::Probe) -> crate::reads::Answer {
+        self.reads.ask(probe, &self.signals, self.global_t)
+    }
+
+    /// Set the last step reached at this moment (see `step`).
+    pub fn set_step(&mut self, step: i64) {
+        self.step = step;
+    }
+
+    /// Open a time scope; false (and nothing opened) at the limit.
+    pub fn push_scope(&mut self, scope: TimeScope, limit: usize) -> bool {
+        if self.scopes.len() >= limit {
+            return false;
+        }
+        self.scopes.push(scope);
+        true
+    }
+
+    /// Close the innermost time scope; the movie's own is never closed.
+    pub fn pop_scope(&mut self) {
+        if self.scopes.len() > 1 {
+            self.scopes.pop();
+        }
+    }
+
+    /// Replace the innermost time scope (a component's, once its length is known).
+    pub fn replace_scope(&mut self, scope: TimeScope) {
+        if let Some(s) = self.scopes.last_mut() {
+            *s = scope;
+        }
     }
 
     /// Start a moment: global time `t`, the scope stack holding just the

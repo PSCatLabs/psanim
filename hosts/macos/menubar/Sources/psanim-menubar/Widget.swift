@@ -197,7 +197,10 @@ final class Widget: NSObject, NSPopoverDelegate {
     func stats() -> String {
         func s(_ x: Surface?) -> String {
             guard let x, let p = x.pacer else { return "-" }
-            return "drawn \(p.framesDrawn) same \(x.framesUnchanged) skipped \(p.frameSkips)\(x.lastError.map { " error \($0.kind)" } ?? "")"
+            // asked: frames the pacer sent; slept: the engine knew they would
+            // repeat; drawn: rendered; same: rendered, pixels as before;
+            // skipped: ticks with no new frame number or input.
+            return "asked \(p.framesDrawn) slept \(x.framesSlept) drawn \(x.framesDrawn) same \(x.framesUnchanged) skipped \(p.frameSkips)\(x.lastError.map { " error \($0.kind)" } ?? "")"
         }
         let barVisible = item.button?.window?.occlusionState.contains(.visible) ?? false
         let panelVisible = panelImage.window?.occlusionState.contains(.visible) ?? false
