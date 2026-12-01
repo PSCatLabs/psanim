@@ -98,10 +98,11 @@ git switch main && git pull --ff-only
 git switch -c release-X.Y && git push -u origin release-X.Y
 ```
 
-The first version number is the owner's call. `Cargo.toml` has said 0.1.0
-since the start and 0.1.0 was never released, so `release.sh` accepts
-either `0.1.0-rc.1` (on `release-0.1`) or `0.2.0-rc.1` (on `release-0.2`,
-matching the 0.2 milestone); the latter is the suggestion. The first
+The first release is **0.2.0** (owner, 2026-12-01), matching the 0.2
+milestone: cut `release-0.2` and start at `0.2.0-rc.1`. 0.1.0 is skipped;
+`Cargo.toml` said 0.1.0 from the start but it was never released. The
+branch is cut when milestone 0.2 is done (its last item is #58, the
+widgets), unless the owner asks for it earlier. The first
 final release's `CHANGELOG.md` section lists every commit since the
 start, including the branch commits from before squash merges: replace it
 by hand in the release pull request with a short summary.
