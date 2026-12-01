@@ -197,6 +197,61 @@ They now process only the box around what was drawn, grown by the
 kernel's reach (bit-identical output, checked by a test). Afterglow went
 from 41 ms to 19 ms a frame.
 
+## Layers bounded to what is painted on them (#76)
+
+Every `faded`, `blurred` and `glowing` used to clear, composite and (for
+a glow) copy a whole canvas-sized layer, however little was drawn on it,
+and each `blurred` or `glowing` paid that twice, once more for the layer
+that captures its clip. Now a layer's end finds the box of what was
+painted on it, and blur, glow, clip and composite touch only that box
+grown by the spread and cut to the component's box; the page stays
+canvas-sized (PSCat paints only onto one), is kept for the next layer
+with the box it is dirty in, and the next layer clears only that box.
+The output is byte for byte what it was: every gallery film's 16-frame
+sheet, at the default size and at full size, and the catalog sheet, are
+identical before and after.
+
+Measured on 2026-12-01 on the same M4, on a machine other jobs were
+loading: the 1-minute load average, read after each run, ranged from 4
+to 103 (median 8, above 40 for 18 of the 120 runs).
+`psanim bench <movie> -j 1 --count 48`, main's binary (`2a1c532`), the
+branch's, and a second copy of main's as a control, interleaved, five
+rounds. The first figures are the median ms a frame `bench` reports
+(wall clock, so loaded), best of five and the middle run. The CPU
+column is the user and system time of the whole run (loading the
+movie, the 48 frames one by one, then the same 48 again on one worker),
+best of five. Main against its own copy shows the noise
+floor: within 5% at best of five. The fire, fireworks and terminal probes place the catalog entry
+in a 1280x720 movie: fire in a 400 by 400 box, fireworks over the
+whole frame, the terminal in an 800 by 500 box. The last four are
+one-line probes with an 80 by 40 rectangle.
+
+| Movie | main ms/frame | #76 ms/frame | control ms/frame | main CPU s | #76 CPU s |
+|---|---|---|---|---|---|
+| fire, placed | 8.9, 9.4 | 7.2, 7.6 | 9.2, 9.5 | 0.86 | 0.69 |
+| fireworks, whole frame | 41.4, 44.3 | 37.0, 42.6 | 40.5, 48.3 | 3.44 | 3.07 |
+| terminal, placed | 26.6, 29.3 | 21.3, 27.5 | 26.1, 33.0 | 2.53 | 2.05 |
+| News Sign | 59.7, 73.1 | 54.5, 77.6 | 59.9, 62.5 | 5.71 | 5.22 |
+| a small `faded` | 0.64, 0.68 | 0.24, 0.27 | 0.65, 0.84 | 0.06 | 0.02 |
+| a small `blurred` | 2.08, 2.85 | 0.78, 0.86 | 2.08, 2.24 | 0.20 | 0.08 |
+| a small `glowing` | 2.67, 2.95 | 0.79, 0.82 | 2.64, 3.65 | 0.26 | 0.08 |
+| the same inside a `rectclip` | 3.02, 4.01 | 0.74, 0.82 | 3.01, 4.59 | 0.29 | 0.07 |
+
+Reading it:
+
+- **A small layer is now cheap.** A small `blurred` or `glowing` went
+  from 2 to 4 ms a frame to under 1 ms. What is left was not measured
+  piece by piece; it likely includes `.clipmask` painting the clip on a
+  layer of its own (a full-canvas rectangle when nothing is clipped) and
+  one read of the layer to find what was painted.
+- **Placed components gain a few ms a frame**: the fire about 20%, the
+  terminal about 20% at best of five.
+- **A large layer gains little.** The fireworks glow over the whole frame
+  and News Sign's radius-60 blurs reach most of its width, so their
+  layers were already as big as the canvas; they move by about 10%, at
+  the edge of the noise. Their remaining cost was not broken down; the
+  blur of a large area and the drawing itself are the likely bulk.
+
 ## PSCat's libraries, per frame
 
 What one typical use of each library costs when it is redrawn on every

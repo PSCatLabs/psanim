@@ -125,9 +125,11 @@ pub(crate) struct Ctx {
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
-    /// A canvas-sized page kept for operations that need the canvas out of
-    /// the interpreter for a moment.
-    pub spare: Option<Page>,
+    /// Canvas-sized pages kept for layers and for operations that need the
+    /// canvas out of the interpreter for a moment, each with the rectangle
+    /// (x0, y0, x1, y1) outside which it is known to be transparent black:
+    /// a layer reusing one clears only that.
+    pub spares: Vec<(Page, [usize; 4])>,
     pub scratch: Vec<u8>,
     /// The clip `.clipmask` just captured, for the effect that asked for
     /// it: `Some(None)` when nothing is clipped away.
@@ -283,7 +285,7 @@ impl Ctx {
             fades: Vec::new(),
             poses: Vec::new(),
             views: Vec::new(),
-            spare: None,
+            spares: Vec::new(),
             scratch: Vec::new(),
             clip_taken: None,
             mask_pool: Vec::new(),
