@@ -39,11 +39,11 @@ how far the idea could go.
   many movies. Each handle owns a worker thread its movie lives on; a
   call blocks for the worker's answer, so a handle can be used from any
   host thread. Each load and frame has a wall-clock budget (`timeout_ms`,
-  5000 ms unless set): the engine stops itself at the deadline with an
-  error of kind `limitexceeded` and the movie goes on; if it is stuck in
-  native work, the call raises the interrupt, and 0.5 s past the budget
-  at most it gives up on that thread (the movie is dropped, kind
-  `timeout`) and the next load starts another. No panic crosses the
+  5000 ms unless set): the engine stops itself at the deadline (kind
+  `limitexceeded`), or the library interrupts it a moment later (kind
+  `interrupt`), and the movie goes on; if it is stuck in native work,
+  0.5 s past the budget at most the call gives up on that thread (the
+  movie is dropped, kind `timeout`) and the next load starts another. No panic crosses the
   boundary: an engine panic is kind `panic`, the movie is poisoned, and
   the next load runs on a fresh thread, so PSCat's per-thread name table
   (PSCatLabs/pscat#1560) is never reused after a panic. Programs read the
@@ -67,21 +67,26 @@ without `OffscreenCanvas` (the fallback is the same code as
 `thread="main"`), memory per Worker.
 
 What was run for the native library: its Rust tests (the whole ABI,
-four handles rendering from four threads, a runaway frame stopped at a
-300 ms budget with the movie still usable, a stuck worker abandoned
-within 1.2 s and the handle reloaded, an engine panic poisoning one
-handle and not another), a test that the header matches the Rust
-signatures, and the C smoke test (`scripts/ffi_smoke.sh`: the catalog's
-digital clock with params at 44 px high, a frame at t=1 checked for size
-and drawn pixels, error paths, two handles at once), on macOS (Apple M4)
-locally; CI runs the smoke test on Linux and on macOS (macos-14). The
+four handles rendering from four threads, a runaway frame stopped by
+the engine at a 1 s budget and a stateful movie's many short ticks
+stopped by the interrupt, both movies still usable after, a stuck worker
+abandoned and the handle reloaded, an engine panic poisoning one handle
+and not another), a test that the header matches the Rust signatures,
+and the C smoke test (`scripts/ffi_smoke.sh`: every exported function
+linked, the catalog's digital clock with params at 44 px high, a frame
+at t=1 checked for size and drawn pixels, error paths, two handles at
+once), on macOS (Apple M4) locally; CI runs the smoke test on Linux and
+on macOS (macos-14). The
 smoke frame matches the one `psanim frame` draws. Measured on that
-laptop, under load (load average 13 on 10 cores): the digital clock at
-132x44 (menu bar height at 2x) takes 0.52 ms per frame through the
-library, including the hop to the worker thread and the conversion to
-straight RGBA, against 0.52 ms in `psanim bench` (`--count 300
---threads 1`). Not run: a Swift host (#161), Intel macOS, a host left
-running for hours.
+laptop, under load (load average 8 to 13 on 10 cores), five interleaved
+runs of 300 frames each: the digital clock at 132x44 (menu bar height at
+2x) took 0.52 to 0.53 ms per frame through the library, including the
+hop to the worker thread and the conversion to straight RGBA, against
+0.51 to 0.58 ms in `psanim bench --count 300 --threads 1`. An earlier
+batch under heavier load read 1.1 to 1.4 ms through the library. The two
+sample different times (consecutive frames from t=1 against frames
+spread over the clock's 24 hours), at the same size and theme. Not run:
+a Swift host (#161), Intel macOS, a host left running for hours.
 
 What was run for the first step: the wasm crate's native ABI test, `scripts/wasm_smoke.mjs` in
 Node 24, and the demo page in headless Chromium through Playwright (all

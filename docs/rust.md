@@ -153,11 +153,18 @@ psanim_close(h);
   by every interpreter on a thread (PSCatLabs/pscat#1560).
 - **Budgets.** A load and each frame have a wall-clock budget. The
   engine's own time limit stops a runaway program with kind
-  `limitexceeded`, and the movie goes on. Work the engine cannot stop
-  (native drawing between its checks) gets the interrupt raised; at most
+  `limitexceeded`; a frame whose work that limit does not see as one
+  piece (a stateful movie's many short ticks) is stopped a moment later
+  by the interrupt, kind `interrupt`. Either way the movie goes on. Work
+  neither can stop (native drawing between the engine's checks): at most
   0.5 s past the budget the call gives up on the thread, returns kind
   `timeout` and drops the movie, and the next load starts a new thread.
   The abandoned thread finishes on its own.
+- **Pointers** into the handle: the pixels and the meta stay valid until
+  the next load, render, unload or close; the error strings until the
+  next call that returns a status; the output until the next
+  `psanim_output`. The getters invalidate nothing, and a failed render
+  keeps the last good frame.
 - **Panics.** None crosses the boundary. Kind `panic` poisons the movie
   (`psanim_poisoned`); every render returns that error until the next
   load, which runs on a fresh thread. Every exported function also

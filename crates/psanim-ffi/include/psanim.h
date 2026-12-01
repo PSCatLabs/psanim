@@ -10,15 +10,20 @@
  * Threads. Each handle owns a worker thread; its movie lives and dies
  * there. A call blocks until the worker answers, so a handle may be used
  * from any thread, one call at a time (calls on different handles run in
- * parallel). A pointer a call returns is valid until the next call on the
- * same handle; the static strings (version, catalog) live for the process.
+ * parallel). Pointers into the handle: the pixels and the meta stay valid
+ * until the next psanim_load, psanim_load_entry, psanim_render,
+ * psanim_unload or psanim_close; the error strings until the next call
+ * that returns an int32_t status; the output until the next psanim_output
+ * or psanim_close. The getters (size, pixels, copy, meta, error)
+ * invalidate nothing. The static strings (version, catalog) live for the process.
  *
  * Budgets. A load and each later call have a wall-clock budget
  * (`timeout_ms`, 5000 ms unless set). Past it the call returns 1 with an
- * error of kind `limitexceeded` or `interrupt` (the movie still works), or,
- * if the engine is stuck in native work, of kind `timeout` (the movie is
- * dropped; load it again). The longest a call can block is about the
- * budget plus 0.5 s.
+ * error of kind `limitexceeded` (the engine's own limit) or `interrupt`
+ * (raised by the library a moment later); the movie still works. If the
+ * engine is stuck in native work and answers neither, the error is of
+ * kind `timeout` and the movie is dropped (load it again). The longest a
+ * call can block is about the budget plus 0.5 s.
  *
  * Panics. None crosses this boundary. An engine panic is an error of kind
  * `panic`; the movie is poisoned (`psanim_poisoned`), every render returns
@@ -53,7 +58,7 @@ typedef struct psanim_options {
     uint32_t width;         /* output width in pixels, when scale is 0 */
     uint32_t height;        /* output height in pixels, when scale and width are 0 */
     double max_steps;       /* interpreter steps for setup and each frame; 0 for no cap */
-    double timeout_ms;      /* wall-clock budget per call; 0 for 5000, below 0 for none */
+    double timeout_ms;      /* wall-clock budget per call; 0 for 5000, below 0 or infinite for none */
     uint32_t premultiplied; /* 1 for premultiplied RGBA pixels, 0 for straight */
 } psanim_options;
 
@@ -90,8 +95,9 @@ int32_t psanim_event(psanim_movie *h, const char *name, double t);
 int32_t psanim_clear_events(psanim_movie *h, const char *name);
 
 /* The last rendered frame: size, and its pixels (straight RGBA unless the
- * load asked for premultiplied). psanim_pixels sets *len (if len is not
- * NULL); psanim_copy_pixels copies into buf when cap is large enough and
+ * load asked for premultiplied); a failed render keeps the last good one.
+ * psanim_pixels sets *len (if len is not NULL) and is NULL before a first
+ * frame; psanim_copy_pixels copies into buf when cap is large enough and
  * returns the byte count either way. */
 uint32_t psanim_width(psanim_movie *h);
 uint32_t psanim_height(psanim_movie *h);

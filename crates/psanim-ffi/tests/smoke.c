@@ -18,6 +18,18 @@
 
 static int failures = 0;
 
+/* Every function in the header, so a missing export fails the link. */
+static void *const exported[] = {
+    (void *)psanim_version,      (void *)psanim_new,           (void *)psanim_close,
+    (void *)psanim_param,        (void *)psanim_load,          (void *)psanim_load_entry,
+    (void *)psanim_unload,       (void *)psanim_render,        (void *)psanim_set_signal,
+    (void *)psanim_record_signal, (void *)psanim_event,        (void *)psanim_clear_events,
+    (void *)psanim_width,        (void *)psanim_height,        (void *)psanim_pixels,
+    (void *)psanim_copy_pixels,  (void *)psanim_meta,          (void *)psanim_error,
+    (void *)psanim_error_text,   (void *)psanim_output,        (void *)psanim_last_steps,
+    (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
+};
+
 #define CHECK(cond, ...)                                                   \
     do {                                                                   \
         if (!(cond)) {                                                     \
@@ -101,6 +113,10 @@ int main(int argc, char **argv) {
         return write_frame(argv[2]);
     }
     printf("psanim %s\n", psanim_version());
+    for (size_t i = 0; i < sizeof exported / sizeof exported[0]; i++) {
+        CHECK(exported[i] != NULL, "export %zu", i);
+    }
+    CHECK(psanim_catalog_source("clock-digital") != NULL, "catalog source");
 
     const char *names = psanim_catalog_names();
     CHECK(strstr(names, "clock-digital") != NULL, "catalog names: %s", names);
@@ -151,8 +167,19 @@ int main(int argc, char **argv) {
     CHECK(strstr(psanim_error(g), "nocatalog") != NULL, "error: %s", psanim_error(g));
     CHECK(psanim_render(NULL, 0.0) == -1, "null handle");
 
-    /* The first handle is unaffected. */
+    /* Inputs, output and the poison flag on the first handle, which the
+     * errors above did not touch. */
+    CHECK(psanim_set_signal(h, "clock", 45296.0) == 0, "signal");
+    CHECK(psanim_record_signal(h, "cpu", 0.5, 0.25) == 0, "record");
+    CHECK(psanim_event(h, "click", 0.5) == 0, "event");
+    CHECK(psanim_clear_events(h, "click") == 0, "clear events");
     CHECK(psanim_render(h, 2.0) == 0, "render again: %s", psanim_error_text(h));
+    CHECK(psanim_output(h)[0] == '\0', "output: %s", psanim_output(h));
+    CHECK(psanim_poisoned(h) == 0, "poisoned");
+    CHECK(psanim_last_steps(h) >= 0.0, "steps");
+    CHECK(psanim_unload(h) == 0, "unload");
+    CHECK(psanim_pixels(h, &len) == NULL && len == 0, "pixels after unload");
+    CHECK(psanim_render(h, 2.0) == 1, "render after unload");
     psanim_close(g);
     psanim_close(h);
 

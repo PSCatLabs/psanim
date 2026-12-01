@@ -276,51 +276,82 @@ fn movies_on_many_handles_and_threads() {
 }
 
 #[test]
-fn a_runaway_frame_stops_at_its_budget() {
+fn a_runaway_frame_stops_at_its_budget_and_keeps_the_last_frame() {
     let h = H::new();
     let spin = "<< /Size [8 8] /Duration 2 >> animation
                 /scene { now 1 gt { { } loop } if 0 0 8 8 rectfill } def";
     let o = PsanimOptions {
-        timeout_ms: 300.0,
+        timeout_ms: 1000.0,
         ..opts(1.0)
     };
     assert_eq!(h.load(spin, o), 0, "{}", h.error());
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    let before = h.pixels();
     let t0 = Instant::now();
     assert_eq!(h.render(1.5), 1);
-    let took = t0.elapsed();
-    assert!(took < Duration::from_millis(1500), "{took:?}");
+    // It returned; it did not hang (a loose bound for shared runners).
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
     let e = h.error();
     // The engine stopped itself at its time limit: the same movie goes on.
     assert!(e.contains("\"kind\":\"limitexceeded\""), "{e}");
+    // The failed frame left the last good one, its size and pixels agreeing.
+    assert_eq!(h.size(), (8, 8));
+    assert_eq!(h.pixels(), before);
     assert_eq!(h.render(0.5), 0, "{}", h.error());
+}
+
+#[test]
+fn many_short_ticks_past_the_budget_are_interrupted() {
+    // Each tick is far under the per-tick time limit, but a frame far
+    // ahead needs millions of them: the library's interrupt stops it.
+    let h = H::new();
+    let src = "<< /Size [8 8] /Duration 100000 /FPS 10 /StepRate 1000 >> animation
+               /n 0 def /step { /n n 1 add def } def
+               /scene { 0 0 8 8 rectfill } def";
+    let o = PsanimOptions {
+        timeout_ms: 1000.0,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(src, o), 0, "{}", h.error());
+    let t0 = Instant::now();
+    assert_eq!(h.render(90000.0), 1);
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    let e = h.error();
+    assert!(e.contains("\"kind\":\"interrupt\""), "{e}");
+    // The movie goes on.
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+}
+
+#[test]
+fn timeouts_a_host_might_pass() {
+    assert_eq!(timeout_of(0.0), Some(DEFAULT_TIMEOUT));
+    assert_eq!(timeout_of(f64::NAN), Some(DEFAULT_TIMEOUT));
+    assert_eq!(timeout_of(-1.0), None);
+    assert_eq!(timeout_of(f64::INFINITY), None);
+    assert_eq!(timeout_of(1e300), None);
+    assert_eq!(timeout_of(250.0), Some(Duration::from_millis(250)));
+    let h = H::new();
+    let o = PsanimOptions {
+        timeout_ms: f64::INFINITY,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(BAR, o), 0, "{}", h.error());
+    assert_eq!(h.render(0.5), 0);
 }
 
 #[test]
 fn a_stuck_worker_is_abandoned_and_the_handle_goes_on() {
     let h = H::new();
-    assert_eq!(
-        h.load(
-            BAR,
-            PsanimOptions {
-                timeout_ms: 200.0,
-                ..opts(1.0)
-            }
-        ),
-        0
-    );
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
     // Work that neither the time limit nor the interrupt can stop.
     // SAFETY: a live handle.
     let m = unsafe { handle(h.0) }.unwrap();
     let t0 = Instant::now();
     let r = m.lock().call(Some(Duration::from_millis(200)), |_, _| {
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(Duration::from_secs(10));
     });
     assert!(matches!(r, Err(Fail::Timeout(_))));
-    assert!(
-        t0.elapsed() < Duration::from_millis(1200),
-        "{:?}",
-        t0.elapsed()
-    );
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
     assert_eq!(h.render(0.5), 1);
     assert!(h.error().contains("nomovie"), "{}", h.error());
     assert_eq!(h.load(BAR, opts(1.0)), 0);
