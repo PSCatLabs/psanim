@@ -1,0 +1,1013 @@
+//! psanim as a native static library, for desktop hosts.
+//!
+//! The same operations as the browser build (`crates/psanim-wasm`) behind
+//! a C ABI (`include/psanim.h`), with three differences a native host
+//! needs:
+//!
+//! - **Handles.** A process can hold many movies: [`psanim_new`] makes a
+//!   handle, and every call names one.
+//! - **A thread per handle.** Each handle owns a worker thread, and its
+//!   movie lives and dies there. A call sends the work to the worker and
+//!   blocks for the reply, so a handle can be used from any host thread
+//!   (one call at a time per handle; calls on different handles run in
+//!   parallel). PSCat keeps per-thread state that every interpreter on a
+//!   thread shares (its name table, PSCatLabs/pscat#1560), so one movie
+//!   per thread also means a fault in one movie cannot reach another.
+//! - **A wall-clock budget per call.** A load or a frame that runs past
+//!   its `timeout_ms` returns an error instead of holding the host: the
+//!   engine stops at the deadline when it can, the worker is interrupted
+//!   shortly after, and if it still has not answered the handle gives up
+//!   on that thread (it is left to finish on its own) and starts another.
+//!
+//! No panic crosses the boundary: the engine turns an interpreter panic
+//! into an error of kind `panic` (and poisons that movie), the worker
+//! catches anything else, and every exported function catches what is
+//! left. After a panic the handle's worker thread is retired, so the next
+//! load runs on a fresh thread.
+//!
+//! Strings go in as NUL-terminated UTF-8. Strings and pixels come out as
+//! pointers into the handle, valid until the next call on that handle.
+
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+use psanim::{Budget, Limits, Movie, Options, Param, Scale};
+
+/// The stack each worker gets: what PSCat gives a render thread of its
+/// own, since a deep PostScript recursion is a stack overflow that no
+/// panic guard can catch.
+const WORKER_STACK: usize = 8 << 20;
+
+/// A load's or a frame's wall-clock budget when `timeout_ms` is 0.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long past its deadline a call waits for the engine's own time
+/// limit to answer, and then again after raising the interrupt, before it
+/// gives up on the worker.
+const GRACE: Duration = Duration::from_millis(250);
+
+/// How long a call that runs no PostScript (a signal, an event, close)
+/// waits for a worker that should be idle.
+const QUICK: Duration = Duration::from_secs(2);
+
+/// How a movie is loaded: see `psanim_options` in `include/psanim.h`. All
+/// zeros is the default.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PsanimOptions {
+    /// Output pixels per canvas unit; 0 to size by `width` or `height`.
+    pub scale: f64,
+    /// Output width in pixels, when `scale` is 0.
+    pub width: u32,
+    /// Output height in pixels, when `scale` and `width` are 0.
+    pub height: u32,
+    /// Interpreter steps for setup and for each frame; 0 for no cap.
+    pub max_steps: f64,
+    /// Wall-clock budget in milliseconds for the load and for each later
+    /// call; 0 for 5000, below 0 for none.
+    pub timeout_ms: f64,
+    /// 1 for premultiplied RGBA pixels, 0 for straight.
+    pub premultiplied: u32,
+}
+
+/// What a handle's worker owns.
+#[derive(Default)]
+struct Slot {
+    movie: Option<Movie>,
+}
+
+type Job = Box<dyn FnOnce(&mut Slot) + Send>;
+
+struct Worker {
+    jobs: mpsc::Sender<Job>,
+    interrupt: Arc<AtomicBool>,
+}
+
+impl Worker {
+    fn spawn() -> Option<Worker> {
+        let (jobs, rx) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("psanim-movie".into())
+            .stack_size(WORKER_STACK)
+            .spawn(move || work(rx))
+            .ok()?;
+        Some(Worker {
+            jobs,
+            interrupt: Arc::new(AtomicBool::new(false)),
+        })
+    }
+}
+
+/// The worker's loop: run jobs until the handle lets go of it.
+fn work(rx: mpsc::Receiver<Job>) {
+    let mut slot = Slot::default();
+    while let Ok(job) = rx.recv() {
+        if catch_unwind(AssertUnwindSafe(|| job(&mut slot))).is_err() {
+            // The movie may be half way through an operation: never touch
+            // it again, not even to drop it. The job's reply channel was
+            // dropped with it, so the caller sees the panic.
+            std::mem::forget(slot.movie.take());
+            return;
+        }
+    }
+    // Drop the movie here, before the thread's own teardown: an
+    // interpreter must not outlive the thread-locals it uses.
+    if let Some(movie) = slot.movie.take() {
+        drop_quietly(movie);
+    }
+}
+
+fn drop_quietly(movie: Movie) {
+    let mut movie = Some(movie);
+    if catch_unwind(AssertUnwindSafe(|| drop(movie.take()))).is_err() {
+        std::mem::forget(movie);
+    }
+}
+
+/// Why a call to the worker did not return a value.
+enum Fail {
+    /// Past the deadline; the worker was abandoned.
+    Timeout(Duration),
+    /// The worker panicked outside the engine's own guard.
+    Panic,
+    /// No thread could be started.
+    Spawn,
+}
+
+impl Fail {
+    fn json(&self) -> (String, String) {
+        match self {
+            Fail::Timeout(d) => {
+                let msg = format!(
+                    "the call ran past its {} ms budget; the movie was dropped, load it again",
+                    d.as_millis()
+                );
+                (err_json("timeout", &msg), msg)
+            }
+            Fail::Panic => {
+                let msg = "the engine panicked; the movie was dropped, load it again";
+                (err_json("panic", msg), msg.into())
+            }
+            Fail::Spawn => {
+                let msg = "could not start a worker thread";
+                (err_json("thread", msg), msg.into())
+            }
+        }
+    }
+}
+
+fn err_json(kind: &str, message: &str) -> String {
+    format!(
+        "{{\"phase\":\"load\",\"kind\":{},\"message\":{}}}",
+        json_str(kind),
+        json_str(message)
+    )
+}
+
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A C string from Rust text, with any NUL cut out.
+fn cstring(s: &str) -> CString {
+    CString::new(s.replace('\0', "")).unwrap_or_default()
+}
+
+/// The host side of a handle.
+struct Inner {
+    worker: Option<Worker>,
+    /// Parameters for the next load, from [`psanim_param`].
+    params: BTreeMap<String, Param>,
+    /// Whether a movie is loaded on the worker.
+    loaded: bool,
+    /// The error every render returns after a panic, until a new load.
+    poisoned: Option<(String, String)>,
+    timeout: Option<Duration>,
+    premultiplied: bool,
+    pixels: Vec<u8>,
+    size: (u32, u32),
+    last_steps: u64,
+    meta: CString,
+    error: CString,
+    error_text: CString,
+    output: CString,
+}
+
+/// A handle: one movie (or none) and the thread it runs on. Opaque to C.
+pub struct PsanimMovie {
+    inner: Mutex<Inner>,
+}
+
+impl PsanimMovie {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        // A panic while the lock was held (caught at the boundary) leaves
+        // plain data behind: go on with it.
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Inner {
+    fn new() -> Inner {
+        Inner {
+            worker: None,
+            params: BTreeMap::new(),
+            loaded: false,
+            poisoned: None,
+            timeout: Some(DEFAULT_TIMEOUT),
+            premultiplied: false,
+            pixels: Vec::new(),
+            size: (0, 0),
+            last_steps: 0,
+            meta: CString::default(),
+            error: CString::default(),
+            error_text: CString::default(),
+            output: CString::default(),
+        }
+    }
+
+    fn set_error(&mut self, json: &str, text: &str) {
+        self.error = cstring(json);
+        self.error_text = cstring(text);
+    }
+
+    fn clear_error(&mut self) {
+        self.error = CString::default();
+        self.error_text = CString::default();
+    }
+
+    /// Give up on the worker (and the movie on it).
+    fn retire(&mut self) {
+        self.worker = None;
+        self.loaded = false;
+    }
+
+    /// Run `f` on the worker and wait for its answer, at most `deadline`
+    /// (then the grace periods). `None` waits as long as it takes.
+    fn call<R: Send + 'static>(
+        &mut self,
+        deadline: Option<Duration>,
+        f: impl FnOnce(&mut Slot, &Arc<AtomicBool>) -> R + Send + 'static,
+    ) -> Result<R, Fail> {
+        if self.worker.is_none() {
+            self.worker = Some(Worker::spawn().ok_or(Fail::Spawn)?);
+            self.loaded = false;
+        }
+        let Some(worker) = self.worker.as_ref() else {
+            return Err(Fail::Spawn);
+        };
+        let interrupt = worker.interrupt.clone();
+        interrupt.store(false, Ordering::SeqCst);
+        let (tx, rx) = mpsc::sync_channel::<R>(1);
+        let flag = interrupt.clone();
+        let job: Job = Box::new(move |slot| {
+            let r = f(slot, &flag);
+            let _ = tx.send(r);
+        });
+        if worker.jobs.send(job).is_err() {
+            self.retire();
+            return Err(Fail::Panic);
+        }
+        let Some(deadline) = deadline else {
+            return rx.recv().map_err(|_| {
+                self.retire();
+                Fail::Panic
+            });
+        };
+        match rx.recv_timeout(deadline + GRACE) {
+            Ok(r) => return Ok(r),
+            Err(RecvTimeoutError::Disconnected) => {
+                self.retire();
+                return Err(Fail::Panic);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        // The engine did not stop at its own limit (native work between
+        // its checks): ask it to stop, then give up on the thread.
+        interrupt.store(true, Ordering::SeqCst);
+        match rx.recv_timeout(GRACE) {
+            Ok(r) => Ok(r),
+            Err(RecvTimeoutError::Disconnected) => {
+                self.retire();
+                Err(Fail::Panic)
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                self.retire();
+                Err(Fail::Timeout(deadline))
+            }
+        }
+    }
+
+    /// A call that runs no PostScript: on a loaded movie only, and with a
+    /// short deadline.
+    fn quick(&mut self, f: impl FnOnce(&mut Movie) + Send + 'static) -> i32 {
+        if !self.loaded {
+            return 0;
+        }
+        match self.call(Some(QUICK), move |slot, _| {
+            if let Some(m) = slot.movie.as_mut() {
+                f(m);
+            }
+        }) {
+            Ok(()) => 0,
+            Err(fail) => {
+                let (json, text) = fail.json();
+                self.set_error(&json, &text);
+                1
+            }
+        }
+    }
+
+    fn load(&mut self, source: String, opts: PsanimOptions) -> i32 {
+        let timeout = if opts.timeout_ms < 0.0 {
+            None
+        } else if opts.timeout_ms == 0.0 {
+            Some(DEFAULT_TIMEOUT)
+        } else {
+            Some(Duration::from_secs_f64(opts.timeout_ms / 1000.0))
+        };
+        self.timeout = timeout;
+        self.premultiplied = opts.premultiplied != 0;
+        self.poisoned = None;
+        self.pixels = Vec::new();
+        self.size = (0, 0);
+        self.meta = CString::default();
+        let params = std::mem::take(&mut self.params);
+        let scale = if opts.scale > 0.0 {
+            Scale::Factor(opts.scale)
+        } else if opts.width > 0 {
+            Scale::Width(opts.width)
+        } else if opts.height > 0 {
+            Scale::Height(opts.height)
+        } else {
+            Scale::Factor(1.0)
+        };
+        let mut limits = Limits::none();
+        if opts.max_steps >= 1.0 {
+            limits = limits.with_max_steps(opts.max_steps as u64);
+        }
+        if let Some(t) = timeout {
+            limits = limits.with_max_time(t);
+        }
+        let result = self.call(timeout, move |slot, interrupt| {
+            // The movie before goes first, on this thread.
+            if let Some(old) = slot.movie.take() {
+                drop_quietly(old);
+            }
+            let options = Options {
+                params,
+                scale,
+                budget: Budget {
+                    setup: limits,
+                    frame: limits,
+                },
+                // Only the interpreter's built-in libraries, as in the
+                // browser: no file on disk.
+                read_roots: Some(Vec::new()),
+                interrupt: Some(interrupt.clone()),
+                clock: Some(clock),
+                ..Options::default()
+            };
+            match Movie::load(&source, &options) {
+                Ok(movie) => {
+                    let meta = movie.meta().to_json().to_string();
+                    slot.movie = Some(movie);
+                    Ok(meta)
+                }
+                Err(e) => Err((e.to_json().to_string(), e.to_string(), e.kind == "panic")),
+            }
+        });
+        match result {
+            Ok(Ok(meta)) => {
+                self.loaded = true;
+                self.meta = cstring(&meta);
+                self.clear_error();
+                0
+            }
+            Ok(Err((json, text, panicked))) => {
+                self.loaded = false;
+                if panicked {
+                    // A fresh thread for the next load.
+                    self.retire();
+                }
+                self.set_error(&json, &text);
+                1
+            }
+            Err(fail) => {
+                let (json, text) = fail.json();
+                self.set_error(&json, &text);
+                1
+            }
+        }
+    }
+
+    fn render(&mut self, time: f64) -> i32 {
+        if let Some((json, text)) = self.poisoned.clone() {
+            self.set_error(&json, &text);
+            return 1;
+        }
+        if !self.loaded {
+            let msg = "no movie is loaded";
+            self.set_error(&err_json("nomovie", msg), msg);
+            return 1;
+        }
+        let premultiplied = self.premultiplied;
+        let pixels = std::mem::take(&mut self.pixels);
+        let result = self.call(self.timeout, move |slot, _| {
+            let Some(movie) = slot.movie.as_mut() else {
+                let msg = "no movie is loaded";
+                return Err((err_json("nomovie", msg), msg.to_string(), false));
+            };
+            let result = match movie.render_at(time) {
+                Ok(frame) => {
+                    let mut pixels = pixels;
+                    if premultiplied {
+                        pixels.clear();
+                        pixels.extend_from_slice(frame.premultiplied);
+                    } else {
+                        pixels = frame.to_rgba8();
+                    }
+                    Ok(((frame.width, frame.height), pixels))
+                }
+                Err(e) => Err((e.to_json().to_string(), e.to_string(), e.kind == "panic")),
+            };
+            let steps = movie.last_frame_steps();
+            if movie.poisoned().is_some()
+                && let Some(m) = slot.movie.take()
+            {
+                // Never touched again, not even dropped.
+                std::mem::forget(m);
+            }
+            result.map(|(size, px)| (size, px, steps))
+        });
+        match result {
+            Ok(Ok((size, pixels, steps))) => {
+                self.size = size;
+                self.pixels = pixels;
+                self.last_steps = steps;
+                self.clear_error();
+                0
+            }
+            Ok(Err((json, text, panicked))) => {
+                if panicked {
+                    self.retire();
+                    self.poisoned = Some((json.clone(), text.clone()));
+                }
+                self.set_error(&json, &text);
+                1
+            }
+            Err(fail) => {
+                let (json, text) = fail.json();
+                if matches!(fail, Fail::Panic) {
+                    self.poisoned = Some((json.clone(), text.clone()));
+                }
+                self.set_error(&json, &text);
+                1
+            }
+        }
+    }
+}
+
+/// Seconds since the first call: the clock the engine times a program's
+/// code before `animation` with.
+fn clock() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+/// Run an exported function's body, so that no panic crosses the boundary.
+fn guard<R>(fallback: R, f: impl FnOnce() -> R) -> R {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
+/// Read a NUL-terminated UTF-8 string from the host.
+///
+/// # Safety
+/// `p` must be null or point to a NUL-terminated string.
+unsafe fn arg<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: the caller's contract.
+    unsafe { CStr::from_ptr(p) }.to_str().ok()
+}
+
+/// The handle behind a pointer from [`psanim_new`].
+///
+/// # Safety
+/// `h` must be null or a live handle from [`psanim_new`].
+unsafe fn handle<'a>(h: *mut PsanimMovie) -> Option<&'a PsanimMovie> {
+    // SAFETY: the caller's contract.
+    unsafe { h.as_ref() }
+}
+
+fn bad_argument(inner: &mut Inner, what: &str) -> i32 {
+    let msg = format!("{what} is null or not UTF-8");
+    inner.set_error(&err_json("argument", &msg), &msg);
+    1
+}
+
+/// The library's version, as a static string.
+#[unsafe(no_mangle)]
+pub extern "C" fn psanim_version() -> *const c_char {
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+}
+
+/// A new handle with no movie loaded, or null if no thread could be
+/// started. Free it with [`psanim_close`].
+#[unsafe(no_mangle)]
+pub extern "C" fn psanim_new() -> *mut PsanimMovie {
+    guard(std::ptr::null_mut(), || {
+        let mut inner = Inner::new();
+        match Worker::spawn() {
+            Some(w) => inner.worker = Some(w),
+            None => return std::ptr::null_mut(),
+        }
+        Box::into_raw(Box::new(PsanimMovie {
+            inner: Mutex::new(inner),
+        }))
+    })
+}
+
+/// Drop the handle's movie and the handle. The worker thread ends on its
+/// own; this does not wait for it past a short deadline.
+///
+/// # Safety
+/// `h` must be null or a live handle from [`psanim_new`], not used after.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_close(h: *mut PsanimMovie) {
+    if h.is_null() {
+        return;
+    }
+    guard((), || {
+        // SAFETY: the caller's contract: a handle from `psanim_new`.
+        let b = unsafe { Box::from_raw(h) };
+        let mut inner = b.lock();
+        if inner.loaded {
+            let _ = inner.call(Some(QUICK), |slot, _| {
+                if let Some(m) = slot.movie.take() {
+                    drop_quietly(m);
+                }
+            });
+        }
+        inner.retire();
+    });
+}
+
+/// Give the next load a value for the program's `/name default param`,
+/// read as the command line reads `--param name=value`: a number if it
+/// parses as one, else text. The values apply to one load.
+///
+/// # Safety
+/// `h` must be a live handle; `name` and `value` NUL-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_param(
+    h: *mut PsanimMovie,
+    name: *const c_char,
+    value: *const c_char,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        // SAFETY: the caller's contract.
+        match unsafe { (arg(name), arg(value)) } {
+            (Some(n), Some(v)) => {
+                inner.params.insert(n.to_string(), Param::parse(v));
+                0
+            }
+            _ => bad_argument(&mut inner, "a parameter's name or value"),
+        }
+    })
+}
+
+/// Load a program, replacing the handle's movie. `opts` may be null for
+/// the defaults. Returns 0, or 1 with the error in [`psanim_error`].
+///
+/// # Safety
+/// `h` must be a live handle; `source` a NUL-terminated string; `opts`
+/// null or a valid `psanim_options`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_load(
+    h: *mut PsanimMovie,
+    source: *const c_char,
+    opts: *const PsanimOptions,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        // SAFETY: the caller's contract.
+        let opts = unsafe { opts.as_ref() }.copied().unwrap_or_default();
+        // SAFETY: the caller's contract.
+        match unsafe { arg(source) } {
+            Some(src) => inner.load(src.to_string(), opts),
+            None => bad_argument(&mut inner, "the source"),
+        }
+    })
+}
+
+/// Load the catalog entry `name` (`clock-digital`, `spinner`, ...) as the
+/// handle's movie, as [`psanim_load`] loads a source.
+///
+/// # Safety
+/// As [`psanim_load`], with `name` a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_load_entry(
+    h: *mut PsanimMovie,
+    name: *const c_char,
+    opts: *const PsanimOptions,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        // SAFETY: the caller's contract.
+        let opts = unsafe { opts.as_ref() }.copied().unwrap_or_default();
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }) else {
+            return bad_argument(&mut inner, "the entry name");
+        };
+        match psanim::catalog::source(name) {
+            Some(src) => inner.load(src.to_string(), opts),
+            None => {
+                inner.params.clear();
+                let msg = format!("no catalog entry is named {name}");
+                inner.set_error(&err_json("nocatalog", &msg), &msg);
+                1
+            }
+        }
+    })
+}
+
+/// Drop the handle's movie and its pixels. The handle stays usable.
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_unload(h: *mut PsanimMovie) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        inner.pixels = Vec::new();
+        inner.size = (0, 0);
+        inner.poisoned = None;
+        inner.meta = CString::default();
+        if !inner.loaded {
+            return 0;
+        }
+        let r = match inner.call(Some(QUICK), |slot, _| {
+            if let Some(m) = slot.movie.take() {
+                drop_quietly(m);
+            }
+        }) {
+            Ok(()) => 0,
+            Err(fail) => {
+                let (json, text) = fail.json();
+                inner.set_error(&json, &text);
+                1
+            }
+        };
+        inner.loaded = false;
+        r
+    })
+}
+
+/// Render the moment `time` seconds in. Returns 0, after which
+/// [`psanim_pixels`] holds `width * height * 4` bytes of RGBA; or 1 with
+/// the error in [`psanim_error`].
+///
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_render(h: *mut PsanimMovie, time: f64) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || m.lock().render(time))
+}
+
+/// Set the signal `name` for the frames rendered from now on.
+///
+/// # Safety
+/// `h` must be a live handle; `name` a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_set_signal(
+    h: *mut PsanimMovie,
+    name: *const c_char,
+    value: f64,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }).map(str::to_string) else {
+            return bad_argument(&mut inner, "the signal name");
+        };
+        inner.quick(move |movie| movie.set_signal(&name, value))
+    })
+}
+
+/// Add a reading of signal `name` taken at movie time `t`, keeping the
+/// earlier ones (`signalago`, `signalseries`).
+///
+/// # Safety
+/// `h` must be a live handle; `name` a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_record_signal(
+    h: *mut PsanimMovie,
+    name: *const c_char,
+    t: f64,
+    value: f64,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }).map(str::to_string) else {
+            return bad_argument(&mut inner, "the signal name");
+        };
+        inner.quick(move |movie| movie.record_signal(&name, t, value))
+    })
+}
+
+/// Add an event at movie time `t` to the track `name`, for the program's
+/// `sinceevent` and `eventcount`: a click, a key.
+///
+/// # Safety
+/// `h` must be a live handle; `name` a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_event(h: *mut PsanimMovie, name: *const c_char, t: f64) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }).map(str::to_string) else {
+            return bad_argument(&mut inner, "the event name");
+        };
+        inner.quick(move |movie| movie.push_event(&name, t))
+    })
+}
+
+/// Forget the events of the track `name` (a looping host's clock wrapped).
+///
+/// # Safety
+/// `h` must be a live handle; `name` a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_clear_events(h: *mut PsanimMovie, name: *const c_char) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    guard(1, || {
+        let mut inner = m.lock();
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }).map(str::to_string) else {
+            return bad_argument(&mut inner, "the event name");
+        };
+        inner.quick(move |movie| movie.clear_events(&name))
+    })
+}
+
+/// The last rendered frame's width in pixels (0 before one).
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_width(h: *mut PsanimMovie) -> u32 {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(0, |m| guard(0, || m.lock().size.0))
+}
+
+/// The last rendered frame's height in pixels (0 before one).
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_height(h: *mut PsanimMovie) -> u32 {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(0, |m| guard(0, || m.lock().size.1))
+}
+
+/// The last rendered frame's pixels, `width * height * 4` bytes of RGBA
+/// (straight unless the load asked for premultiplied), rows top to
+/// bottom. `len` (if not null) gets the byte count. Valid until the next
+/// call on the handle.
+///
+/// # Safety
+/// `h` must be null or a live handle; `len` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_pixels(h: *mut PsanimMovie, len: *mut usize) -> *const u8 {
+    // SAFETY: the caller's contract.
+    let (ptr, n) = unsafe { handle(h) }.map_or((std::ptr::null(), 0), |m| {
+        guard((std::ptr::null(), 0), || {
+            let inner = m.lock();
+            (inner.pixels.as_ptr(), inner.pixels.len())
+        })
+    });
+    if !len.is_null() {
+        // SAFETY: the caller's contract.
+        unsafe { *len = n };
+    }
+    ptr
+}
+
+/// Copy the last rendered frame's pixels into `buf` if `cap` bytes hold
+/// them. Returns the frame's byte count either way.
+///
+/// # Safety
+/// `h` must be null or a live handle; `buf` null or `cap` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_copy_pixels(
+    h: *mut PsanimMovie,
+    buf: *mut u8,
+    cap: usize,
+) -> usize {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return 0;
+    };
+    guard(0, || {
+        let inner = m.lock();
+        let n = inner.pixels.len();
+        if !buf.is_null() && cap >= n {
+            // SAFETY: the caller's contract: `cap >= n` writable bytes.
+            unsafe { std::ptr::copy_nonoverlapping(inner.pixels.as_ptr(), buf, n) };
+        }
+        n
+    })
+}
+
+/// The loaded movie's metadata as JSON (`psanim info --json`'s `movie`);
+/// empty when none is loaded. Valid until the next call on the handle.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_meta(h: *mut PsanimMovie) -> *const c_char {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(c"".as_ptr(), |m| {
+        guard(c"".as_ptr(), || m.lock().meta.as_ptr())
+    })
+}
+
+/// The last error as JSON (`phase`, `kind`, `message`, ...); empty after a
+/// success. Valid until the next call on the handle.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_error(h: *mut PsanimMovie) -> *const c_char {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(c"".as_ptr(), |m| {
+        guard(c"".as_ptr(), || m.lock().error.as_ptr())
+    })
+}
+
+/// The last error as the text the command-line tool prints.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_error_text(h: *mut PsanimMovie) -> *const c_char {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(c"".as_ptr(), |m| {
+        guard(c"".as_ptr(), || m.lock().error_text.as_ptr())
+    })
+}
+
+/// What the program printed (`=`, `==`, `print`, `pstack`) since the last
+/// call, at most 64 KB. Valid until the next call on the handle.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_output(h: *mut PsanimMovie) -> *const c_char {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return c"".as_ptr();
+    };
+    guard(c"".as_ptr(), || {
+        let mut inner = m.lock();
+        let text = if inner.loaded {
+            inner
+                .call(Some(QUICK), |slot, _| {
+                    slot.movie
+                        .as_mut()
+                        .map(|m| m.take_output())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        inner.output = cstring(&text);
+        inner.output.as_ptr()
+    })
+}
+
+/// Interpreter steps the last frame took (when a step cap is set).
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_last_steps(h: *mut PsanimMovie) -> f64 {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(0.0, |m| guard(0.0, || m.lock().last_steps as f64))
+}
+
+/// 1 if the handle's movie was stopped by a panic in the engine (every
+/// render returns that error until the next load), else 0.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_poisoned(h: *mut PsanimMovie) -> i32 {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(0, |m| guard(0, || i32::from(m.lock().poisoned.is_some())))
+}
+
+/// The catalog's entry names, one per line. A static string.
+#[unsafe(no_mangle)]
+pub extern "C" fn psanim_catalog_names() -> *const c_char {
+    static NAMES: OnceLock<CString> = OnceLock::new();
+    guard(c"".as_ptr(), || {
+        NAMES
+            .get_or_init(|| {
+                cstring(
+                    &psanim::CATALOG
+                        .iter()
+                        .map(|e| e.0)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            })
+            .as_ptr()
+    })
+}
+
+/// The source of the catalog entry `name`, a static string; null when
+/// there is no such entry.
+///
+/// # Safety
+/// `name` must be null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_catalog_source(name: *const c_char) -> *const c_char {
+    static SOURCES: OnceLock<Vec<(&'static str, CString)>> = OnceLock::new();
+    guard(std::ptr::null(), || {
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }) else {
+            return std::ptr::null();
+        };
+        SOURCES
+            .get_or_init(|| {
+                psanim::CATALOG
+                    .iter()
+                    .map(|e| (e.0, cstring(e.1)))
+                    .collect()
+            })
+            .iter()
+            .find(|e| e.0 == name)
+            .map_or(std::ptr::null(), |e| e.1.as_ptr())
+    })
+}
+
+#[cfg(test)]
+mod tests;

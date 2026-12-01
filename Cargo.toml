@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/psanim", "crates/psanim-cli", "crates/psanim-wasm"]
+members = ["crates/psanim", "crates/psanim-cli", "crates/psanim-wasm", "crates/psanim-ffi"]
 
 [workspace.package]
 version = "0.1.0"

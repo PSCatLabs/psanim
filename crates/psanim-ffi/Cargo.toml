@@ -1,0 +1,19 @@
+[package]
+name = "psanim-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "psanim as a native static library with a C ABI: several movies per process, each on a thread of its own, for desktop hosts"
+
+[lib]
+# `staticlib` for a C, Swift or other native host (`include/psanim.h`);
+# `rlib` for this crate's own Rust tests.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+psanim = { path = "../psanim" }
+
+[dev-dependencies]
+# The tests make an operator panic (see psanim's `test-panic` feature): a
+# test build only, never `cargo build`.
+psanim = { path = "../psanim", features = ["test-panic"] }
