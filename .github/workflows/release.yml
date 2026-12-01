@@ -1,0 +1,400 @@
+# The release pipeline. The procedure, the owner's one-time setup and what
+# to do when a stage fails are in docs/RELEASING.md; the policy is SDLC.md,
+# "Releases".
+#
+# Trigger: push the tag vX.Y.Z (or vX.Y.Z-rc.N) on the release PR's merge
+# commit on release-X.Y (scripts/release.sh opens that PR). Stages,
+# reversible first:
+#
+#   verify    the tag equals v + Cargo.toml's version and is on release-X.Y;
+#             the quality gate (SDLC.md, quality_gate) with the pinned
+#             toolchain
+#   binaries  the CLI: aarch64-apple-darwin, x86_64-unknown-linux-gnu
+#   wasm      the browser engine (scripts/build_wasm.sh) and the web player,
+#             smoke-tested in Node, as one zip
+#   assemble  SHA256SUMS over every asset
+#   draft     a draft GitHub Release (a pre-release for -rc.N)  (real only)
+#   publish   environment `release`, which waits for the owner's approval:
+#             checks the draft's assets against SHA256SUMS, then makes the
+#             release public                                (real only)
+#
+# Real or dry run: only a pushed v* tag reaches `draft` and `publish`, and
+# only while the repository variable RELEASE_ENABLED is 'true'. A manual
+# "Run workflow" (on the branch picked under "Use workflow from") and a pull
+# request that touches the pipeline are dry runs: everything up to
+# `assemble`, with the tag checks reported but not enforced.
+#
+# Nothing here writes a cache, and nothing may: a cache saved by one ref's run
+# can be restored by others, and release artifacts must come from this run's
+# own build. Every job declares its permissions; the default is none. Actions
+# are pinned to commit SHAs, with the tag in a comment (resolve a new one with
+# `gh api repos/OWNER/REPO/commits/TAG --jq .sha`, never from memory).
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/release.sh"
+      - "scripts/build_wasm.sh"
+      - "cliff.toml"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The same toolchain as ci.yml and SDLC.md's rust_toolchain; move them together.
+  RELEASE_TOOLCHAIN: "1.96.1"
+  # The one required reviewer of the `release` environment: the owner
+  # (`gh api users/jeromebanks --jq .id`; docs/RELEASING.md, one-time setup).
+  RELEASE_APPROVER_ID: "1081450"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # to read the `release` environment's protection
+    outputs:
+      real: ${{ steps.what.outputs.real }}
+      tag: ${{ steps.what.outputs.tag }}
+      version: ${{ steps.what.outputs.version }}
+      prerelease: ${{ steps.what.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Real release or dry run?
+        id: what
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          VERSION=$(awk '/^\[workspace\.package\]/{p=1; next} /^\[/{p=0} p && /^version *=/{gsub(/.*= *"|".*/, ""); print; exit}' Cargo.toml)
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::Cargo.toml's version '$VERSION' is not X.Y.Z or X.Y.Z-rc.N"
+            exit 1
+          fi
+          SERIES=$(echo "$VERSION" | cut -d. -f1-2)
+          PRERELEASE=false
+          [[ "$VERSION" == *-rc.* ]] && PRERELEASE=true
+          if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+            REAL=true
+            TAG="$REF_NAME"
+          else
+            REAL=false
+            TAG="v$VERSION"
+          fi
+          # A real run fails on these; a dry run only warns.
+          level=warning
+          [ "$REAL" = true ] && level=error
+          problems=0
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::$level::the tag $TAG does not match Cargo.toml's version $VERSION"
+            problems=1
+          fi
+          # Release tags live on release-X.Y (SDLC.md, "Branches").
+          if git rev-parse -q --verify "refs/remotes/origin/release-$SERIES" >/dev/null &&
+             git merge-base --is-ancestor HEAD "origin/release-$SERIES"; then
+            echo "HEAD is on release-$SERIES"
+          else
+            echo "::$level::$(git rev-parse --short HEAD) is not on origin/release-$SERIES"
+            problems=1
+          fi
+          if [ "$REAL" = true ] && [ "$problems" = 1 ]; then
+            exit 1
+          elif [ "$problems" = 1 ]; then
+            echo "::notice::Dry run: the tag checks above would refuse a real release from this commit"
+          fi
+          {
+            echo "real=$REAL"
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+          {
+            if [ "$REAL" = true ]; then echo "**Real release** $TAG (pre-release: $PRERELEASE)"
+            else echo "**Dry run** for $TAG: nothing is drafted or published"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      # A job naming an environment that does not exist creates it, with no
+      # protection: `publish` would then run without the owner's approval.
+      # The environment's required reviewers must be exactly the owner: no
+      # other user or team (SDLC.md, "Who merges"). Fail closed on a real
+      # release; report on a dry run.
+      - name: The release environment needs the owner's approval, and only the owner's
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REAL: ${{ steps.what.outputs.real }}
+        run: |
+          if reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | "\(.type):\(.reviewer.id)"] | sort | join(",")'); then
+            echo "release environment: required reviewers [$reviewers]"
+          else
+            reviewers="(not found or not readable)"
+            echo "release environment: $reviewers"
+          fi
+          if [ "$reviewers" != "User:$RELEASE_APPROVER_ID" ]; then
+            if [ "$REAL" = true ]; then
+              echo "::error::the release environment's required reviewers must be exactly the owner (User:$RELEASE_APPROVER_ID), found $reviewers; see the one-time setup in docs/RELEASING.md"
+              exit 1
+            fi
+            echo "::warning::Dry run: the release environment's required reviewers are not exactly the owner yet ($reviewers); docs/RELEASING.md, one-time setup"
+          fi
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Rust ${{ env.RELEASE_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RELEASE_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          rustup default "$RELEASE_TOOLCHAIN"
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --release
+
+  binaries:
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          # glibc, built on ubuntu-latest: it runs on distributions with that
+          # glibc or newer. A static musl build was not tried.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RELEASE_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RELEASE_TOOLCHAIN" --profile minimal --target "$TARGET"
+          rustup default "$RELEASE_TOOLCHAIN"
+      - name: Build
+        run: cargo build --locked --release -p psanim-cli --target "$TARGET"
+      - name: The binary runs and says its version
+        run: |
+          got=$("target/$TARGET/release/psanim" --version)
+          echo "$got"
+          [ "$got" = "psanim $VERSION" ] || { echo "::error::expected 'psanim $VERSION'"; exit 1; }
+          "target/$TARGET/release/psanim" check examples/hello.ps
+      - name: Archive
+        run: |
+          name="psanim-$VERSION-$TARGET"
+          mkdir -p "dist/$name"
+          cp "target/$TARGET/release/psanim" README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          # The fonts and assets PSCat compiles into the engine carry their own
+          # licences (OFL and others); ship PSCat's notices beside ours.
+          pscat=$(dirname "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "pscat") | .manifest_path')")
+          mkdir -p "dist/$name/third-party/pscat"
+          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+            cp "$pscat/$f" "dist/$name/third-party/pscat/$(echo "$f" | tr / -)"
+          done
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          tar -tzf "dist/$name.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wasm:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RELEASE_TOOLCHAIN }}, with the wasm target
+        run: |
+          rustup toolchain install "$RELEASE_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RELEASE_TOOLCHAIN"
+      - name: Build the browser engine
+        run: scripts/build_wasm.sh
+      - name: Smoke test in Node
+        run: node scripts/wasm_smoke.mjs
+      - name: Zip the engine and the player
+        run: |
+          name="psanim-web-$VERSION"
+          mkdir -p "dist/$name"
+          cp web/psanim.wasm web/*.js web/widgets.html README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cp docs/wasm.md docs/widgets.md "dist/$name/"
+          # The fonts and assets PSCat compiles into the engine carry their own
+          # licences (OFL and others); ship PSCat's notices beside ours.
+          pscat=$(dirname "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "pscat") | .manifest_path')")
+          mkdir -p "dist/$name/third-party/pscat"
+          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+            cp "$pscat/$f" "dist/$name/third-party/pscat/$(echo "$f" | tr / -)"
+          done
+          (cd dist && zip -qr "$name.zip" "$name" && unzip -l "$name.zip")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: dist/*.zip
+          if-no-files-found: error
+
+  assemble:
+    needs: [verify, binaries, wasm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          pattern: "{cli-*,web}"
+          merge-multiple: true
+      - name: SHA256SUMS
+        run: |
+          cd assets
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          {
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: assets/
+          if-no-files-found: error
+
+  draft:
+    needs: [verify, assemble]
+    if: needs.verify.outputs.real == 'true' && vars.RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: assets
+      - name: Release notes
+        run: |
+          if [ "$PRERELEASE" = true ]; then
+            base=${VERSION%-rc.*}
+            {
+              echo "Release candidate for psanim $base, for testing. Not the latest release."
+              echo
+              echo "Report problems as issues, naming \`$TAG\` and the archive you ran."
+            } > notes.md
+          else
+            # This version's CHANGELOG.md section, without its heading.
+            awk -v v="$VERSION" '
+              index($0, "## [" v "]") == 1 {on=1; next}
+              on && /^## \[/ {exit}
+              on {print}' CHANGELOG.md > notes.md
+            [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; }
+          fi
+          {
+            echo
+            echo "The CLI archives are for macOS (Apple silicon) and Linux (x86_64, glibc)."
+            echo "\`psanim-web-$VERSION.zip\` holds the browser engine and the player (docs/wasm.md)."
+            echo "Check a download against \`SHA256SUMS\`."
+          } >> notes.md
+          cat notes.md
+      - name: Draft the release
+        run: |
+          # A draft from an earlier attempt of this run is refreshed; a
+          # published release for the tag is never touched (RELEASING.md).
+          state=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null || echo none)
+          case "$state" in
+            none)
+              flags=(--draft --verify-tag --title "psanim $VERSION" --notes-file notes.md)
+              [ "$PRERELEASE" = true ] && flags+=(--prerelease --latest=false)
+              gh release create "$TAG" "${flags[@]}" assets/*
+              ;;
+            true)
+              gh release edit "$TAG" --notes-file notes.md
+              gh release upload "$TAG" --clobber assets/*
+              ;;
+            *)
+              echo "::error::$TAG already has a published release; release the next version instead"
+              exit 1
+              ;;
+          esac
+
+  publish:
+    needs: [verify, draft]
+    if: needs.verify.outputs.real == 'true' && vars.RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Waits for the owner's approval (SDLC.md, "Who merges"; RELEASING.md,
+    # one-time setup). Only the owner approves; a relayed approval does not count.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+    steps:
+      # The draft can be edited while the approval waits, SHA256SUMS
+      # included, so it is checked against this run's own artifact: the same
+      # files, byte for byte, nothing added or missing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: built
+      - name: The draft holds exactly what this run built
+        run: |
+          mkdir draft
+          gh release download "$TAG" --pattern '*' --dir draft
+          built=$(cd built && find . -type f | sort)
+          drafted=$(cd draft && find . -type f | sort)
+          if [ "$built" != "$drafted" ]; then
+            echo "::error::the draft's assets are not the ones this run built"
+            diff <(echo "$built") <(echo "$drafted") || true
+            exit 1
+          fi
+          while IFS= read -r f; do
+            cmp -s "built/$f" "draft/$f" || { echo "::error::$f on the draft differs from this run's build"; exit 1; }
+          done <<< "$built"
+          (cd built && sha256sum --check --strict SHA256SUMS)
+      - name: Publish
+        run: |
+          if [ "$PRERELEASE" = true ]; then
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$TAG" --draft=false --latest
+          fi
+          gh release view "$TAG" --json url,isPrerelease,isDraft --jq '"\(.url) prerelease=\(.isPrerelease) draft=\(.isDraft)"' >> "$GITHUB_STEP_SUMMARY"

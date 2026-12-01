@@ -83,6 +83,11 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
 
 - `main` is clean, no pull request is open, and the site is deployed
   from it: https://pscatlabs.github.io/psanim/ (45 films in the gallery).
+  From the release process on (`SDLC.md`, "Releases"), the site deploys
+  from final release tags and manual runs, not from every merge; nothing
+  has been released yet, so it stays as last deployed from `main` until
+  the first release or a manual Pages run. The first version number
+  (0.1.0 or 0.2.0) is the owner's to choose (`docs/RELEASING.md`).
 - 526 tests pass, 0 fail, 1 ignored (a slow one:
   `cargo test --release -p psanim --test paintplan -- --ignored`).
 - PSCat is pinned at `ef600ee` on its `main`. PSCat's `feature/0.8.0`
@@ -123,12 +128,17 @@ it held up:
    in this run found something real (a doc claim true of one input only,
    an option that silently truncated tall glyphs, stale descriptions).
    Reproduce a finding before fixing it.
+   When several pull requests are ready at once, batch them: one local
+   integration branch off `origin/main`, the gate on it, one combined
+   Codex review (up to 5 pull requests or 2000 changed lines, grouped
+   by area), the round recorded on each pull request (`SDLC.md`, "Codex
+   review").
 5. Squash-merge (the branch is deleted on merge), cancel the merged
    branch's own Pages run, remove the worktree, and check the
-   push-to-`main` CI run goes green.
-6. Watch the deploy, then check the live site: count the films, request
-   each video, and fetch a changed film's poster to see the change is
-   what is being served.
+   push-to-`main` CI run goes green. A merge no longer deploys.
+6. After a release (`docs/RELEASING.md`), or a manual Pages run, check
+   the live site: count the films, request each video, and fetch a
+   changed film's poster to see the change is what is being served.
 
 A precisely specified fix, or a film written from a template, does not
 need the most capable model (`docs/vocabulary-evaluation.md` has the
@@ -175,8 +185,12 @@ predate the change, then file them (that is where #141 came from).
 
 ### The deploy and its cache
 
-`.github/workflows/pages.yml` renders the gallery and deploys on every
-push to `main`. Each film is cached under a key made from its files,
+`.github/workflows/pages.yml` renders the gallery on every pull request
+(no deploy), nightly on `main` (no deploy; this run keeps the film cache
+current, because only runs on `main` save a cache other refs can read),
+and on a release tag; it deploys on a final release tag and on a manual
+run. The comment at the top of the workflow has the trade-off. Each film
+is cached under a key made from its files,
 the render script and options, `ffmpeg -version` and an engine id (the
 git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
 `Cargo.toml`, `src`, `lib` and `catalog`).
@@ -185,11 +199,12 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   rendered and the rest skipped. Measured: 3 of 45 rendered, six minutes.
 - A change to the engine, the libraries, the catalog or the PSCat pin:
   every film is rendered again, about an hour.
-- On `main` a running deploy always finishes and at most one more
-  waits behind it (a newer merge replaces the one waiting), so two
-  engine merges close together are two hours. Merge them together when
-  you can, and tell the owner the site will lag.
+- A release changes the version in `Cargo.toml`, which is in the engine
+  id, so a release tag renders every film again before it deploys.
 - A run for a merged pull request's branch is wasted: cancel it.
+- Merging engine changes together still saves rendering: each one
+  re-renders the gallery in the next nightly run and in its pull
+  request's own Pages run.
 
 ### Moving the PSCat pin
 

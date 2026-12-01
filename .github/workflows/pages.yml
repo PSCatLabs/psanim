@@ -1,12 +1,39 @@
-# Build the site (docs, reference, playground) and render every gallery
-# film, then publish it on GitHub Pages. On a pull request it builds and
-# renders without publishing, so a film that stops rendering is caught.
+# Builds the site (docs and rendered films) and deploys it to GitHub Pages.
+#
+# When it deploys (SDLC.md, "Releases"; PSCat's policy, PSCatLabs/pscat#1547
+# item 7): on a final release tag vX.Y.Z, and on a manual "Run workflow".
+# Not on every push to main. main runs ahead of the release, so the public
+# site now shows the released psanim, and a merge to main no longer costs
+# up to an hour of rendering before anyone sees it. The price: a change
+# merged to main (a new film, a docs fix) is not public until the next
+# release, or until someone runs this workflow by hand. A final tag that
+# is not the newest final release (a patch to an older series) builds but
+# does not deploy, so the site never rolls back. Pick the latest
+# release tag under "Use workflow from" to redeploy the release; picking
+# main publishes main as it stands (before the first release that is the
+# only way to deploy). A release candidate's tag builds the site, which
+# checks that every film still renders on the release branch, but does not
+# deploy it.
+#
+# A pull request builds without deploying, so a film that stops rendering
+# is caught before it merges.
+#
+# The film cache. A cache saved by a run is restorable only by runs on the
+# same ref, plus every ref can restore main's. So only runs on main save it:
+# a nightly scheduled run (it renders what main changed that day and
+# deploys nothing) and a manual run on main. Pull requests and tag runs
+# restore from it. A release changes Cargo.toml's version, which is part of
+# the engine id, so a release tag's run renders every film again (about an
+# hour, before the deploy); so does the first nightly run after a merge
+# that changed the engine.
 name: Pages
 
 on:
   push:
-    branches: [main]
+    tags: ["v*.*.*"]
   pull_request:
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -17,9 +44,9 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its run. On main a run in
-# progress is left to finish (a deploy takes about 50 minutes, and a string
-# of merges would otherwise cancel every one); at most one more waits.
+# A newer push to a pull request replaces its run. Other runs (a tag, the
+# nightly run, a manual run) are left to finish; at most one more waits per
+# ref.
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,8 +55,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      newest: ${{ steps.newest.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
+      - name: Is this tag the newest final release?
+        id: newest
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          newest=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' |
+                   { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
+          echo "newest final release: $newest; this tag: $TAG"
+          echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Rust, with the wasm target
@@ -75,6 +114,7 @@ jobs:
           for d in site/gallery/*/; do
             [ -d "gallery/$(basename "$d")" ] || rm -rf "$d"
           done
+      # Only main's caches reach other refs (see the top of this file).
       - name: Keep rendered films for later runs
         if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
@@ -92,9 +132,18 @@ jobs:
           path: site
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # A manual run, or the newest final release tag (not -rc.N, not a patch
+    # to an older series). The github-pages environment must admit the v*
+    # tags (docs/RELEASING.md, one-time setup).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.newest == 'true')
     needs: build
     runs-on: ubuntu-latest
+    # One deploy at a time, whichever ref started it.
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
@@ -102,5 +151,26 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Checked again here, just before deploying: the build's answer can be
+      # stale. Push v0.2.0 then v0.3.0, and if v0.3.0's build finishes first
+      # and deploys, v0.2.0's would otherwise deploy after it and roll the
+      # site back. Any tag that is not the newest final release now stops.
+      - name: Still the newest final release?
+        id: recheck
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" != push ]; then echo "deploy=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          newest=$(git ls-remote --tags --refs "https://github.com/$GITHUB_REPOSITORY" 'v*' | sed 's|.*refs/tags/||' |
+                   { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
+          echo "newest final release: $newest; this tag: $TAG"
+          if [ "$newest" = "$TAG" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TAG is no longer the newest final release ($newest); not deploying"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
       - id: deployment
+        if: steps.recheck.outputs.deploy == 'true'
         uses: actions/deploy-pages@v4
