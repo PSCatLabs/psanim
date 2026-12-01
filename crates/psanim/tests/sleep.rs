@@ -278,8 +278,10 @@ fn every_catalog_entry_is_drawn_whenever_it_would_change() {
     let mut slept = Vec::new();
     for (name, _) in psanim::CATALOG {
         let src = psanim::catalog::source(name).unwrap();
-        let mut opts = Options::default();
-        opts.scale = psanim::Scale::Factor(0.25);
+        let opts = Options {
+            scale: psanim::Scale::Factor(0.25),
+            ..Options::default()
+        };
         let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
         let d = m.meta().duration;
         let mut asleep = 0;

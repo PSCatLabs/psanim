@@ -498,7 +498,13 @@ fn unchanged_says_when_a_frame_would_repeat() {
     assert_eq!(unchanged(0.5), 1);
     assert_eq!(unchanged(0.6), 0);
     // A failed frame, a poisoned movie, an unloaded one: no.
-    assert_eq!(h.load("<< /Size [8 8] >> animation /scene { nosuchword } def", opts(1.0)), 0);
+    assert_eq!(
+        h.load(
+            "<< /Size [8 8] >> animation /scene { nosuchword } def",
+            opts(1.0)
+        ),
+        0
+    );
     assert_eq!(h.render(0.0), 1);
     assert_eq!(unchanged(0.0), 0);
     assert_eq!(h.load(BAR, opts(1.0)), 0);
