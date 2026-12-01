@@ -174,12 +174,16 @@ final class Surface {
         inflight = true
         let gen = generation
         let template = kind == .menubar && surfaceConfig.template
+        // Only a rendered picture can be kept: after an error the glyph is
+        // shown, and the engine's last good frame may still stand (a busy
+        // worker, an image that could not be made), so render.
+        let showingFrame = lastPixels != nil
         queue.async { [weak self] in
             for (k, v) in signals { movie.setSignal(k, v) }
             // The engine knows this frame would be the picture already
             // shown (it read no clock, or the same time, and none of the
             // signals it read changed): sleep through it.
-            if movie.unchanged(at: at) {
+            if showingFrame && movie.unchanged(at: at) {
                 DispatchQueue.main.async {
                     guard let self, gen == self.generation else { return }
                     self.inflight = false

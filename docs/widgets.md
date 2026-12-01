@@ -298,10 +298,12 @@ covered (each sample's reads are asked at that sample's time). A test
 (`crates/psanim/tests/sleep.rs`) renders anyway every time the engine
 says a frame is unchanged and checks the pixels are equal, on small
 movies that read each kind of input, on the build light, and on every
-catalog entry.
+catalog entry on its own clock and driven by a `/Signal` held still on
+some steps (clock-analog, clock-digital, clock-morph, gauge, pipeline
+and testdots then sleep; the rest read the clock and never do).
 
 Measured (20 s each, 2a1c532 against this change). On the demo page
-(`web/widgets.html`, headless Chromium through Playwright) the pipeline
+(`web/widgets.html`, Chromium driven by Playwright) the pipeline
 widget, resting on its `build` signal, rendered 600 frames before and 0
 after (529 frames the engine said would repeat); during a passing run
 (8 s) it rendered 284 before and 179 after, and 5 s after the run ended

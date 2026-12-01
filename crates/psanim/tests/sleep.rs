@@ -271,35 +271,59 @@ fn the_build_light_sleeps_unless_it_is_red() {
     }
 }
 
-/// Every catalog entry, with the signals a host feeds: whenever the engine
-/// says a frame is unchanged, it is.
+/// Every catalog entry, as a host runs it: on its own clock, and driven by
+/// a signal (`/Signal`, which the clocks, the pipeline and the gauges take)
+/// held still on some steps and moved on others. Whenever the engine says a
+/// frame is unchanged, it is; and the signal-driven entries do sleep.
 #[test]
 fn every_catalog_entry_is_drawn_whenever_it_would_change() {
     let mut slept = Vec::new();
     for (name, _) in psanim::CATALOG {
-        let src = psanim::catalog::source(name).unwrap();
-        let opts = Options {
-            scale: psanim::Scale::Factor(0.25),
-            ..Options::default()
-        };
-        let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let d = m.meta().duration;
-        let mut asleep = 0;
-        for k in 0..6 {
-            let t0 = d * f64::from(k) / 7.0;
-            let t1 = t0 + 1.0 / m.meta().fps;
-            let same = check(&mut m, t0, t1, |m| {
-                m.set_signal("clock", 3600.0 + t1);
-                m.set_signal("build", if k % 3 == 0 { 100.0 } else { 0.0 });
-                if k == 3 {
-                    m.push_event("click", t1);
-                }
-            });
-            asleep += usize::from(same);
-        }
-        if asleep > 0 {
-            slept.push(format!("{name} {asleep}/6"));
+        for driven in [false, true] {
+            let src = psanim::catalog::source(name).unwrap();
+            let mut opts = Options {
+                scale: psanim::Scale::Factor(0.25),
+                ..Options::default()
+            };
+            if driven {
+                opts.params
+                    .insert("Signal".into(), Param::Text("sig".into()));
+            }
+            let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let d = m.meta().duration;
+            let fps = m.meta().fps;
+            let mut asleep = 0;
+            let mut value = 1.0;
+            for k in 0..8 {
+                let t0 = d * f64::from(k) / 9.0;
+                let t1 = t0 + 1.0 / fps;
+                let same = check(&mut m, t0, t1, |m| {
+                    // Moved on every third step, held on the others.
+                    if k % 3 == 2 {
+                        value += 1.0;
+                    }
+                    m.set_signal("sig", value);
+                    m.set_signal("clock", 3600.0 + value);
+                    m.set_signal("build", value);
+                    if k == 4 {
+                        m.push_event("click", t1);
+                    }
+                });
+                asleep += usize::from(same);
+            }
+            if asleep > 0 {
+                slept.push(format!(
+                    "{name}{} {asleep}/8",
+                    if driven { " (Signal)" } else { "" }
+                ));
+            }
         }
     }
     eprintln!("asleep: {}", slept.join(", "));
+    for want in ["pipeline (Signal)", "clock-digital (Signal)"] {
+        assert!(
+            slept.iter().any(|s| s.starts_with(want)),
+            "{want} should sleep on a held signal: {slept:?}"
+        );
+    }
 }

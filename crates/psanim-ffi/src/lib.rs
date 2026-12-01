@@ -431,8 +431,9 @@ impl Inner {
             slot.movie.as_ref().is_some_and(|m| m.unchanged_at(time))
         }) {
             Ok(same) => i32::from(same),
-            // Unknown is a render (a worker that does not answer here will
-            // not answer that either, and says why).
+            // Unknown is a render. Busy: nothing was sent, and the render
+            // will say so. A worker that did not answer was retired, as any
+            // call would retire it: the render then says no movie is loaded.
             Err(_) => 0,
         }
     }
