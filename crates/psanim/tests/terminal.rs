@@ -202,6 +202,102 @@ fn the_terminal_can_be_set_in_the_phosphor_face() {
     assert_ne!(late.premultiplied, courier.premultiplied);
 }
 
+/// A prompt with characters of more than one byte: ï is two, 👍🏽 eight.
+const WIDE_PROMPT: &str = "naïve 👍🏽 > ";
+
+/// Where the terminal draws `WIDE_PROMPT` in `font`, cell by cell, against
+/// the cursor `screenat` puts after it (#145). On a 400 x 300 screen with no
+/// bezel the text area is 372 wide; 6 rows of 30 columns make the width
+/// decide the cell, 372 / 30 = 12.4, with the grid's left edge at 14.
+fn check_cells(font: &str) {
+    const CW: f64 = 12.4;
+    const GX: f64 = 14.0;
+    let src = format!(
+        "<< /Size [400 300] /Duration 30 /FPS 10 /Background [0 0 0] >> animation
+         /x /terminal << /Params << /Session [ [/out (ok)] ] /Prompt ({WIDE_PROMPT}) /Font /{font}
+            /Rows 6 /Cols 30 /Typos 0 /Bezel false /Curve 0 /Glow 0 /Grain 0 /Scanlines 0
+            /Persistence 0 /Hold 20 >> >> instance
+         /scene {{ /x << /Box [0 0 400 300] >> place }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{font}: {e}"));
+    let lit = |p: &[u8]| p[0].max(p[1]).max(p[2]) > 90;
+    // The cursor blinks once the session is over: frames a tenth of a
+    // second apart over two blinks hold it both on and off.
+    let frames: Vec<Vec<u8>> = (0..24)
+        .map(|k| {
+            let f = m
+                .render_at(10.0 + 0.1 * f64::from(k))
+                .unwrap_or_else(|e| panic!("{font}: {e}"));
+            assert_eq!((f.width, f.height), (400, 300));
+            f.premultiplied.to_vec()
+        })
+        .collect();
+    let count = |f: &Vec<u8>| f.chunks_exact(4).filter(|p| lit(p)).count();
+    let on = frames.iter().max_by_key(|f| count(f)).unwrap();
+    let off = frames.iter().min_by_key(|f| count(f)).unwrap();
+    // The cursor: a block lit when it is on and not when it is off, so the
+    // columns where many pixels differ (the text shivers by a hair, which
+    // changes a few).
+    let newly = |x: usize, y: usize| {
+        let i = (y * 400 + x) * 4;
+        lit(&on[i..i + 4]) && !lit(&off[i..i + 4])
+    };
+    let tall: Vec<usize> = (0..400)
+        .map(|x| (0..300).filter(|&y| newly(x, y)).count())
+        .collect();
+    let x0 = (0..396)
+        .find(|&x| tall[x..x + 4].iter().all(|&n| n >= 15))
+        .unwrap_or_else(|| panic!("{font}: no cursor found"));
+    let ys: Vec<usize> = (0..300).filter(|&y| newly(x0 + 3, y)).collect();
+    let (y0, y1) = (ys[0], ys[ys.len() - 1]);
+    // The cursor sits at the prompt's length in characters, as screenat counts.
+    let col = eval_at("", &format!("({WIDE_PROMPT}) charcount =="), 0.0);
+    let col: f64 = col.parse().unwrap();
+    assert_eq!(col, 10.0);
+    let want = GX + col * CW;
+    assert!(
+        (x0 as f64 - want).abs() <= 1.5,
+        "{font}: the cursor is at x {x0}, not at column {col} (x {want})"
+    );
+    // The text in the cursor's row, with the cursor off: x by x, lit or not.
+    let row: Vec<bool> = (0..400)
+        .map(|x| (y0..=y1).any(|y| lit(&off[(y * 400 + x) * 4..][..4])))
+        .collect();
+    let last = row.iter().rposition(|&l| l).expect("the prompt is drawn");
+    assert!(
+        (last as f64) < x0 as f64,
+        "{font}: text drawn at x {last}, past the cursor at {x0}: wider than screenat counts"
+    );
+    // Every character that is not a space lights its own cell, ï and 👍🏽 included.
+    let chars = ["n", "a", "ï", "v", "e", " ", "👍🏽", " ", ">", " "];
+    for (i, c) in chars.iter().enumerate() {
+        let (a, b) = (GX + i as f64 * CW, GX + (i + 1) as f64 * CW);
+        let lit_in = (a.ceil() as usize + 1..b.floor() as usize - 1)
+            .filter(|&x| row[x])
+            .count();
+        if *c == " " {
+            assert_eq!(lit_in, 0, "{font}: cell {i} should be empty");
+        } else {
+            assert!(lit_in > 0, "{font}: cell {i} ({c}) is blank");
+        }
+    }
+    assert!(
+        m.text_warnings().is_empty(),
+        "{font}: {:?}",
+        m.text_warnings()
+    );
+}
+
+#[test]
+fn the_terminal_draws_one_cell_per_character_as_screenat_counts() {
+    check_cells("Courier-Bold");
+}
+
+#[test]
+fn the_terminal_draws_non_ascii_in_a_pixel_face_from_an_outline_face() {
+    check_cells(face("phosphor"));
+}
+
 #[test]
 fn a_misspelt_font_is_an_error_not_a_substitute() {
     let src = "<< /Size [400 300] /Duration 2 >> animation

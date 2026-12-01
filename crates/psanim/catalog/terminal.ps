@@ -22,7 +22,7 @@
 /Phosphor /green param /phos exch def           % /green /amber /white, or [r g b]
 /Rows 18 param /rows exch def                   % lines on the screen
 /Cols 50 param /cols exch def                   % characters across
-/Font /Courier-Bold param dup type /stringtype eq { cvn } if /fontname exch def  % a monospace face; /Phosphor (or /Phosphor-Scan) is PSCat's 8x16 terminal face, loaded on demand
+/Font /Courier-Bold param dup type /stringtype eq { cvn } if /fontname exch def  % a monospace face; /Phosphor (or /Phosphor-Scan) is PSCat's 8x16 terminal face, loaded on demand (it has printable ASCII; other characters are drawn in Courier-Bold)
 /Prompt (hacker@vax:~$ ) param /prompt exch def % the prompt printed before each typed command
 /Speed 1 param /speed exch def                  % typing speed, 1 is brisk
 /Typos 0.03 param /typos exch def               % chance of a slip per letter, noticed, backspaced and fixed
@@ -55,7 +55,12 @@
 /areaw sw pad 2 mul sub def  /areah sh pad 2 mul sub def
 /pkpixel use
 fontname pixelface dup 1 scalefont setfont (M) stringwidth pop /adv exch def
-/Bitmaps known { 1.0 0.25 } { 1.2 0.3 } ifelse /bl exch def /lead exch def   % a pixel face's cell is its em: no leading
+/Bitmaps known /pixface exch def                % the face, left by the dup above
+pixface { 1.0 0.25 } { 1.2 0.3 } ifelse /bl exch def /lead exch def   % a pixel face's cell is its em: no leading
+% Text past ASCII is drawn one character to a cell, as `screenat` counts it,
+% in a copy of the face that reads UTF-8; a pixel face has printable ASCII
+% only, so its other characters come from Courier-Bold.
+/ufont pixface { /Courier-Bold findfont } { fontname pixelface } ifelse unicodefont def
 /fs areaw cols adv mul div areah rows lead mul div 2 copy gt { exch } if pop def
 /cw fs adv mul def  /ch fs lead mul def
 /gx sx sw cw cols mul sub 2 div add def                    % the grid's left edge, centred
@@ -75,7 +80,7 @@ fontname pixelface dup 1 scalefont setfont (M) stringwidth pop /adv exch def
 % (str) r rowdraw    one row, where the glass's bow puts it: rows near the top and
 %                    bottom are squeezed in a little, and each shivers by a hair
 /rowdraw {
-  8 dict begin
+  16 dict begin
   /rr exch def /rs exch def
   /ru gtop rr 0.5 add ch mul sub cy sub sh 2 div div def           % +1 at the top .. -1 at the bottom
   /ry cy sh 2 div ru ru dup dup mul mul curve 0.5 mul mul sub mul add def
@@ -83,9 +88,29 @@ fontname pixelface dup 1 scalefont setfont (M) stringwidth pop /adv exch def
     cx ry fs bl mul sub translate
     1 curve ru ru mul mul sub 1 scale
     gx cx sub [ rr now 24 mul floor ] hash01 0.5 sub 0.5 mul add 0 moveto
-    rs show
+    rs dup length 1 index charcount eq { show } { cellshow } ifelse
   grestore
   end
+} def
+% (str) cellshow    a row with characters of more than one byte: one character
+%                   to a cell from the current point, as `screenat` counts
+%                   them. A byte is shown in the face; a longer character in
+%                   ufont, centred in its cell, or shrunk to it when wider.
+/cellshow {
+  /cs-s exch def  /cs-o cs-s true .charoffsets def
+  currentpoint /cs-y exch def /cs-x exch def
+  0 1 cs-o length 2 sub { /cs-i exch def
+    cs-s cs-o cs-i .charat /cs-c exch def
+    cs-x cs-i cw mul add cs-y
+    cs-c length 1 eq { moveto cs-c show } {
+      gsave
+        translate  ufont fs scalefont setfont
+        cs-c stringwidth pop /cs-w exch def
+        cs-w cw gt { cw cs-w div dup scale 0 } { cw cs-w sub 2 div } ifelse 0 moveto
+        cs-c show
+      grestore
+    } ifelse
+  } for
 } def
 % col row cursor    the block, in row's place
 /cursorat {

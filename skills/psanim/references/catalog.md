@@ -519,7 +519,7 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 | /Bezel | `true` | the monitor's frame (false: only the screen) |
 | /Cols | `50` | characters across |
 | /Curve | `0.035` | how much the glass bows |
-| /Font | `/Courier-Bold` | a monospace face; /Phosphor (or /Phosphor-Scan) is PSCat's 8x16 terminal face, loaded on demand |
+| /Font | `/Courier-Bold` | a monospace face; /Phosphor (or /Phosphor-Scan) is PSCat's 8x16 terminal face, loaded on demand (it has printable ASCII; other characters are drawn in Courier-Bold) |
 | /Glow | `1` | phosphor bloom, 0 for none |
 | /Grain | `0.1` | 0 to 1: film grain and flicker |
 | /Hold | `1.5` | seconds to rest on the last screen |
