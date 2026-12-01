@@ -36,14 +36,22 @@ use `target/release`. After a new `cargo build`, `swift build` alone may
 not relink the library (SwiftPM does not track it); `build.sh` touches a
 source when the library is newer than the binary.
 
-**Not from inside `hosts/macos/`.** With the Swift 6.4 command-line
-tools, a cold `swift test` started from `hosts/macos/menubar/` fails to
-compile the tests with `plugin for module 'TestingMacros' not found`.
-The compiler's working directory comes out as `hosts/macos`, and a
-directory named `macos` there is what breaks it. The same command run
-from the repository root with `--package-path` passes, cold and warm.
-That is also why the package is in `menubar/` and not in `hosts/macos/`
-itself. CI's Swift 6.3.3 does not have the problem.
+**The first `swift test`.** With the Swift 6.4 command-line tools, the
+first `swift test` of this package at a path where it was never built
+fails to compile the tests with `plugin for module 'TestingMacros' not
+found`. Later runs at the same path pass, even after deleting `.build`.
+Reproduced in fresh copies at new paths. In one of them, naming the
+toolchain's plugin directory made the first run pass:
+
+```sh
+swift test --package-path hosts/macos/menubar \
+  -Xswiftc -plugin-path -Xswiftc "$(dirname "$(xcrun --find swift)")/../lib/swift/host/plugins/testing"
+```
+
+`build.sh test` passes that flag when the directory exists. CI's Swift
+6.3.3 (Xcode) did not show the error. Before this was understood the
+package was moved into `menubar/`, which did not help, but it stays
+there.
 
 ## Run
 
