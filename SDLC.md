@@ -10,6 +10,7 @@ merge_policy:
   bot_merge_authors: []
 required_status_checks:
   - test                      # .github/workflows/ci.yml, job `test`
+rust_toolchain: 1.96.1        # pinned in ci.yml; moved in its own PR
 branch_protection:
   required_approving_review_count: 0
   require_up_to_date: false
@@ -50,6 +51,8 @@ deploy and judging films.
 5. **Quality gate clean before opening the pull request**: `cargo fmt
    --all -- --check && cargo clippy --all-targets -- -D warnings && cargo
    test --release`, the same checks CI runs (`.github/workflows/ci.yml`).
+   CI pins the Rust toolchain (`rust_toolchain`); run the gate with the
+   same version, since a newer clippy adds lints.
    The session that merges runs the gate itself on the branch, whatever
    an agent reported. There is no light gate: every `postscript` fence in
    `docs/` and `skills/` runs as a movie under `cargo test`, so a docs
