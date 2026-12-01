@@ -33,11 +33,22 @@ The session is one array of items, made into a plan with `sessionplan`:
 /tf session /failed planmark def        % and when the last line was out
 ```
 
-The scoreboard is timed from those marks (`/Seconds tf tt sub`,
-`/Times [ tb tt tf ... ]`), so changing a typing speed or adding a line
-to the output moves the dots and the pipeline with it. The terminal is
-given the plan (`/Plan session`) rather than the script, so the movie and
-the screen agree on every time.
+The pipeline is timed from those marks (`/Times [ tb tt tf ... ]`), so
+changing a typing speed or adding a line to the output moves it with
+them. The terminal is given the plan (`/Plan session`) rather than the
+script, so the movie and the screen agree on every time.
+
+The bar and the dots go further: they read the plan itself. A plan is
+data, and its `/Events` say when each line is printed (and its `/Texts`
+what it says), so on every frame the film counts the test lines already
+on the screen and reads the percentage off the last frame of the
+progress line. The dots and the bar are then stills (`/Mode /value`), one
+instance for each value the screen reaches, and the one that matches is
+placed. Timed on their own clocks they drifted from the screen: at 9.4 s
+the screen said 15% and the bar 21% (#141). At 100% the bar is swapped
+for a timed instance placed so that it reaches 100% at that moment, so it
+still turns green and shines. The dots no longer pop in or ring red as
+they land: a still has no clock of its own.
 
 ## The face
 
@@ -58,7 +69,12 @@ sister film, and read fainter on a contact sheet.
   the seed.
 - Phosphor persistence by asking for the screen at `t - lag`: `screenat`
   is a pure function of time, so the ghost of a scrolled line is a second
-  call, not stored state. A pure movie throughout.
+  call, not stored state. A pure movie throughout. While the screen
+  scrolls, though, that ghost is the whole old screen one row off, and
+  the words double. So there are two terminal instances, the same but for
+  `/Persistence` (0.45 and 0), and the film places the second whenever
+  the top two rows differ from those of 0.2 s before (the entry's longest
+  lag): a scroll or a clear.
 - `during` to swap the first pipeline and test grid (failed) for a second
   pair (green) when the tests are run again, and to change the progress
   bar's caption from BUILD to DEPLOY.
