@@ -86,6 +86,9 @@ private func fails(_ widget: String) -> Bool { (try? parse(widget)) == nil }
     let c = try HostConfig.load(examples.appendingPathComponent("widgets.json"))
     #expect(c.widgets.contains { $0.windowPlace != nil })
     _ = try HostConfig.load(examples.appendingPathComponent("selftest.json"))
+    let desk = try HostConfig.load(examples.appendingPathComponent("desktop.json"))
+    #expect(desk.widgets.map(\.windowPlace) == [.floating, .desktop])
+    #expect(desk.widgets.allSatisfy { !$0.place.contains(.menubar) })
 }
 
 // MARK: remembered places

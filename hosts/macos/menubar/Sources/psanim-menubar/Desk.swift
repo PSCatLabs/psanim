@@ -99,6 +99,10 @@ final class Desk: NSObject, NSWindowDelegate {
     /// remembered. A move alone keeps the config's size in charge.
     private var sizeChosen: Bool
     private(set) var locked: Bool
+    /// Placed by default (never moved, no `position`): placed again once
+    /// the movie's shape gives the window its width. Else the widget's
+    /// place among the desktop widgets is not needed.
+    private var defaultIndex: Int?
     private(set) var hidden = false
     /// The size of the picture shown, in pixels (nil before the first).
     private var shownPixels: CGSize?
@@ -139,8 +143,8 @@ final class Desk: NSObject, NSWindowDelegate {
         } else if let p = config.desktop.position {
             frame = DesktopGeometry.frame(position: p, size: box, main: main)
         } else {
-            let screen = NSScreen.main?.visibleFrame ?? main
-            frame = DesktopGeometry.defaultFrame(index: index, size: box, screen: screen, above: CGFloat(index) * 140)
+            frame = Self.defaultFrame(index: index, size: box)
+            defaultIndex = index
         }
         frame = DesktopGeometry.keepOnScreen(frame, screens: screens)
         window = DesktopPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -200,6 +204,11 @@ final class Desk: NSObject, NSWindowDelegate {
             // The configured height at the movie's shape, or the given box,
             // within the size limits.
             setBox(clamped(boxGiven ? box : config.desktopBox(aspect: Double(a))), save: false)
+            // The real width is known now: the default place again (it is
+            // measured from the screen's right edge), or kept on a screen.
+            let f = defaultIndex.map { Self.defaultFrame(index: $0, size: box) }
+                ?? DesktopGeometry.keepOnScreen(window.frame, screens: NSScreen.screens.map(\.visibleFrame))
+            window.setFrame(CGRect(origin: DesktopGeometry.snap(f.origin, scale: scale), size: f.size), display: true)
             applySize()
         }
     }
@@ -237,6 +246,14 @@ final class Desk: NSObject, NSWindowDelegate {
     }
 
     // MARK: size and place
+
+    /// The `index`th desktop widget's first place on the main screen,
+    /// down the right-hand side, 140 points apart.
+    private static func defaultFrame(index: Int, size: CGSize) -> CGRect {
+        let screen = NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        return DesktopGeometry.defaultFrame(index: index, size: size, screen: screen, above: CGFloat(index) * 140)
+    }
 
     private var screenSize: CGSize {
         (window.screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: 1440, height: 900)

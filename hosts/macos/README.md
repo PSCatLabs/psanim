@@ -247,8 +247,19 @@ borderless, transparent around the movie's pixels (a movie whose
 alone), with no shadow unless `shadow` asks, and non-activating: clicking
 it does not take the keyboard from the app you are in. A `desktop` window
 sits just above the desktop's icons and below every ordinary window; a
-`floating` one above ordinary windows. The example config puts its clock
-in the menu bar and on the desktop.
+`floating` one above ordinary windows. `examples/widgets.json` puts its
+clock in the menu bar and on the desktop; `examples/desktop.json` has no
+menu-bar item, only a floating clock and the system monitor on the
+desktop, so it can run beside a menu-bar host:
+
+```sh
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/desktop.json --stats
+```
+
+The catalog clocks draw their unlit segments opaque, in the colour of
+their theme's panel: with `Panel 0` the dark themes (`midnight`, `amber`,
+`phosphor`) suit a dark desktop and `paper` a light one; on the other
+kind the unlit segments show as dark (or pale) ghosts.
 
 - **Moving.** Command-drag the widget. A plain click is the movie's.
 - **Resizing.** Drag an edge or a corner (a band of up to 6 points
@@ -263,7 +274,10 @@ in the menu bar and on the desktop.
   the screen's visible area and the library's 4096 pixels a side.
 - **Remembered.** Position (the top-left corner), size and the lock are
   kept per widget name in `~/Library/Application Support/psanim/desktop-widgets.json`
-  (or `--positions FILE`), written after each move, resize or lock. Two
+  (or `--positions FILE`), written after each move, resize or lock. The
+  size is kept only once you have resized the widget: until then the
+  config's `height` or `size` decides it, and with `resize` `fixed` it
+  always does. Two
   configs with a widget of the same name share its place. At launch, and
   when displays are added, removed or rearranged, a window is kept on a
   screen: if its remembered place is on no screen it is moved onto the
@@ -467,7 +481,19 @@ Xcode; Swift Testing ships with them), one external display at scale
   (no Screen Recording permission for the agent), so nothing was looked
   at on the screen itself, and dragging, resizing, the menu, the panel
   from a desktop window, Spaces and a second display were not exercised
-  by the agent.
+  by the agent. Two more runs of 8 s, the desktop monitor first in the
+  config, so the display link was its window's: with a hand-written
+  positions file (the clock at 400,1000, 300 by 100 points, locked; the
+  monitor at 9000,5000, on no screen) the clock came back at that place
+  and size and locked, the monitor was moved onto the display's top-right
+  corner, and the file was not rewritten; with no positions file, the
+  monitor under other windows (occluded, its first frame only), its
+  window's display link still ticked 30 a second, with no fallback timer,
+  and the floating clock drew; no file was written. The four clock
+  themes with `Panel 0` were rendered over light and dark backgrounds
+  (`--render-once`, composites). `examples/desktop.json` for 5 s with no positions
+  file: the floating clock (180 by 60) and the monitor (360 by 226) at
+  the top right, their right edges 20 points in from the display's.
 
 ## Not verified, and limits
 
