@@ -41,7 +41,7 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
    ```sh
    for s in queued in_progress; do
-     gh run list --workflow pages.yml --branch "$BRANCH" --event pull_request \
+     gh run list --workflow pages.yml --branch "${BRANCH:?}" --event pull_request \
        --status "$s" --json databaseId --jq '.[].databaseId'
    done | while read -r id; do gh run cancel "$id"; done
    ```
