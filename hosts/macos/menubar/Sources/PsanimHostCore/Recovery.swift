@@ -45,3 +45,30 @@ public func recovery(kind: String, loaded: Bool, poisoned: Bool, failuresInARow:
     }
     return kind == "busy" ? .retryFrame(after: min(wait, 5)) : .retryFrame(after: wait)
 }
+
+/// A surface's failures in a row: what `recovery` is asked with. A
+/// success (a frame drawn) clears both counts; a `busy` failure (what
+/// stuck threads cause) leaves the timeout count as it is; any other
+/// failure clears it.
+public struct FailureStreak: Equatable {
+    public private(set) var failures = 0
+    public private(set) var timeouts = 0
+
+    public init() {}
+
+    public mutating func succeeded() {
+        failures = 0
+        timeouts = 0
+    }
+
+    public mutating func failed(kind: String, loaded: Bool, poisoned: Bool, stuckThreads: Int = 0) -> Recovery {
+        failures += 1
+        switch kind {
+        case "timeout": timeouts += 1
+        case "busy": break
+        default: timeouts = 0
+        }
+        return recovery(kind: kind, loaded: loaded, poisoned: poisoned, failuresInARow: failures,
+                        timeoutsInARow: timeouts, stuckThreads: stuckThreads)
+    }
+}

@@ -268,3 +268,45 @@ extension Result {
         return false
     }
 }
+
+@Test func aFastProducerStillTimesOut() {
+    // `yes` refills the pipe faster than one read drains it; the deadline
+    // must still be checked and the group killed. Bounded by `head`, so a
+    // regression ends on its own (after a few seconds) instead of spinning.
+    let marker = "psanim-\(Int.random(in: 100000...999999))"
+    let started = Date()
+    let r = FeedFetcher.runCommand("yes \(marker) | head -c 4000000000", cwd: nil, timeout: 0.5)
+    let took = Date().timeIntervalSince(started)
+    #expect(r.isFailure)
+    #expect(took < 2)
+    usleep(200_000)
+    #expect(processes(matching: "yes \(marker)") == "")
+}
+
+@Test func timeoutsCountOnlyInARow() {
+    // A widget that times out now and then, with frames drawn between,
+    // never gives up.
+    var s = FailureStreak()
+    for _ in 0..<10 {
+        #expect(s.failed(kind: "timeout", loaded: true, poisoned: false) != .giveUp)
+        s.succeeded()
+    }
+    // Three in a row do.
+    #expect(s.failed(kind: "timeout", loaded: true, poisoned: false) != .giveUp)
+    #expect(s.failed(kind: "timeout", loaded: false, poisoned: false) != .giveUp)
+    #expect(s.failed(kind: "timeout", loaded: false, poisoned: false) == .giveUp)
+}
+
+@Test func busyDoesNotResetTheTimeoutCount() {
+    var s = FailureStreak()
+    _ = s.failed(kind: "timeout", loaded: true, poisoned: false)
+    _ = s.failed(kind: "timeout", loaded: false, poisoned: false)
+    _ = s.failed(kind: "busy", loaded: true, poisoned: false)
+    #expect(s.timeouts == 2)
+    #expect(s.failed(kind: "timeout", loaded: false, poisoned: false) == .giveUp)
+    // Another kind of failure does reset it.
+    var t = FailureStreak()
+    _ = t.failed(kind: "timeout", loaded: true, poisoned: false)
+    _ = t.failed(kind: "limitexceeded", loaded: true, poisoned: false)
+    #expect(t.timeouts == 0)
+}

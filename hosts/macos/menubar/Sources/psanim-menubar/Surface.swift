@@ -49,8 +49,7 @@ final class Surface {
     private var loading = false
     private var inflight = false
     private var generation = 0
-    private var failures = 0
-    private var timeouts = 0
+    private var streak = FailureStreak()
     private var retry: (at: CFTimeInterval, what: Recovery)?
     private var lastPixels: Data?
     private(set) var lastError: MovieError?
@@ -132,11 +131,8 @@ final class Surface {
     }
 
     private func fail(_ e: MovieError, loaded: Bool, poisoned: Bool) {
-        failures += 1
-        timeouts = e.kind == "timeout" ? timeouts + 1 : 0
         lastPixels = nil
-        let what = recovery(kind: e.kind, loaded: loaded, poisoned: poisoned, failuresInARow: failures,
-                            timeoutsInARow: timeouts, stuckThreads: Movie.stuckThreads)
+        let what = streak.failed(kind: e.kind, loaded: loaded, poisoned: poisoned, stuckThreads: Movie.stuckThreads)
         var note = ""
         switch what {
         case .reload(let a), .retryFrame(let a):
@@ -144,7 +140,7 @@ final class Surface {
         case .giveUp:
             retry = nil
             gaveUp = true
-            note = " (gave up after \(timeouts) timeouts in a row; restart the app to try again)"
+            note = " (gave up after \(streak.timeouts) timeouts in a row; restart the app to try again)"
         }
         lastError = MovieError(kind: e.kind, message: e.message + note)
         FileHandle.standardError.write(Data(
@@ -197,7 +193,7 @@ final class Surface {
                 self.inflight = false
                 switch result {
                 case .success(let (frame, img)):
-                    self.failures = 0
+                    self.streak.succeeded()
                     self.lastError = nil
                     self.framesDrawn += 1
                     // The same picture again: leave the image alone, so

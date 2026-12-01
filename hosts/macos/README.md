@@ -20,24 +20,30 @@ hosts/macos/build.sh          # cargo build --release -p psanim-ffi, then swift 
 hosts/macos/build.sh test     # also swift test, and the --render-once self-test below
 ```
 
-The binary is `hosts/macos/menubar/.build/release/psanim-menubar`. A
-plain `swift build` in `hosts/macos/menubar/` works too, once
-`target/release/libpsanim_ffi.a` exists: `Package.swift` links it by
-its full path, with `-liconv -lm` (what `rustc --print
-native-static-libs` lists; `scripts/ffi_smoke.sh`). As with the smoke
-test, build after `cargo test`, not alongside it: both use
-`target/release`.
+The binary is `hosts/macos/menubar/.build/release/psanim-menubar`. To
+run SwiftPM by hand, once `target/release/libpsanim_ffi.a` exists, do it
+from the repository root:
 
-The package lives in `menubar/`, not in `hosts/macos/` itself: with the
-Swift 6.4 command-line tools, a one-test probe package in a directory
-named `macos` built, but its tests failed to compile (`plugin for module
-'TestingMacros' not found`), from a clean build. The same package in a
-directory with another name passed. The same error also came once from
-an incremental `swift test` in `menubar/` and went away after deleting
-`.build`. `build.sh test` retries once from clean when it sees it. After
-a new `cargo build`, a plain `swift build` may not relink the library
-(SwiftPM does not track it); `build.sh` touches a source when the
-library is newer than the binary.
+```sh
+swift build -c release --package-path hosts/macos/menubar
+swift test --package-path hosts/macos/menubar
+```
+
+`Package.swift` links the library by its full path, with `-liconv -lm`
+(what `rustc --print native-static-libs` lists; `scripts/ffi_smoke.sh`).
+As with the smoke test, build after `cargo test`, not alongside it: both
+use `target/release`. After a new `cargo build`, `swift build` alone may
+not relink the library (SwiftPM does not track it); `build.sh` touches a
+source when the library is newer than the binary.
+
+**Not from inside `hosts/macos/`.** With the Swift 6.4 command-line
+tools, a cold `swift test` started from `hosts/macos/menubar/` fails to
+compile the tests with `plugin for module 'TestingMacros' not found`.
+The compiler's working directory comes out as `hosts/macos`, and a
+directory named `macos` there is what breaks it. The same command run
+from the repository root with `--package-path` passes, cold and warm.
+That is also why the package is in `menubar/` and not in `hosts/macos/`
+itself. CI's Swift 6.3.3 does not have the problem.
 
 ## Run
 
@@ -167,7 +173,9 @@ number.
   (`NSView.displayLink`, macOS 14) drives every widget. If it has not
   ticked for 2 s while nothing is paused (that item hidden by the notch
   or a menu-bar manager, say), a 30 Hz timer stands in until it ticks
-  again. On each tick,
+  again. While it does, the widgets keep rendering at their own rates
+  even if the item cannot be seen: occlusion is the only visibility the
+  host reads. On each tick,
   `FramePacer` decides whether to draw, by the rules of `web/widget.js`:
   - the frame number on the movie's clock, at `min(fps, /FPS)`;
   - a change from a feed counts as an input, but the clock signal does
@@ -191,13 +199,17 @@ number.
   works) or `busy`, a frame is tried again. The wait grows 2, 4, 8 ... up
   to 60 s. Each `timeout` leaves a worker thread running in the library,
   which allows 64 across the process. So after three `timeout`s in a row
-  a surface stops trying and keeps its error (restart the app to try
+  (a frame drawn resets the count; a `busy` failure leaves it) a surface
+  stops trying and keeps its error (restart the app to try
   again). A reload waits the full 60 s while 16 or more such threads are
   still running.
 - **Feeds.** A command runs in a process group of its own, through
   `posix_spawn`, with no descriptor of the app's but its pipes. The
   polling thread reads both pipes itself (no extra thread), keeps at most
-  16 KB of each, and kills the group at the timeout.
+  16 KB of each, and kills the group at the timeout. A command that
+  leaves a child in the background holding its output open (`cmd &`)
+  is therefore reported as a timeout even when the shell itself has
+  exited: the poll waits for the output to close.
 - **Pixels.** The movie is loaded at the surface's height in pixels (the
   height in points times the screen's scale) with premultiplied output.
   The RGBA bytes become a `CGImage` (`premultipliedLast`, big-endian)
@@ -210,17 +222,19 @@ Xcode; Swift Testing ships with them), one external display at scale
 1.0. The screen was locked during every app run below. CI runs
 `hosts/macos/build.sh test` on macos-latest (the `ffi-macos` job).
 
-- `swift build -c release` and `swift test`: 25 tests of config parsing
+- `swift build -c release` and `swift test`: 28 tests of config parsing
   and validation, feed values (numbers, maps, defaults, quotes,
   booleans), JSON key paths and HTTP bodies, command feeds (output, a
   working directory, non-zero exit with stderr, output capped at 16 KB, a
   `sleep 10` killed at 0.5 s, a `sleep | cat | cat` pipeline past its
   timeout with no process of it left afterwards, eight timed-out
   pipelines in a row with none left and a command still working after
-  them), non-http URLs refused, the pacer's rules (time modes, the fps
+  them, a fast producer (`yes`) still stopped at its timeout), non-http
+  URLs refused, the pacer's rules (time modes, the fps
   cap, skips until an input changes, a busy tick that keeps the change,
   a held movie at its end, a new loop round, stateful ticks), and the
-  recovery policy (including giving up after three timeouts).
+  recovery policy (giving up after three timeouts in a row, a frame
+  drawn in between resetting the count, `busy` leaving it).
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote

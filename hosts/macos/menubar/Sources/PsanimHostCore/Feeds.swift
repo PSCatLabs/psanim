@@ -163,8 +163,13 @@ public enum FeedFetcher {
             var fds = open.filter(\.value).map { pollfd(fd: $0.key, events: Int16(POLLIN), revents: 0) }
             _ = poll(&fds, nfds_t(fds.count), wait)   // with no descriptors, a sleep
             for p in fds where p.revents != 0 {
-                while true {
+                // At most one pipe buffer (64 KB) per pass, so a producer
+                // that refills the pipe as fast as it is read cannot keep
+                // this loop from reaching the deadline check above.
+                var drained = 0
+                while drained < 64 * 1024 {
                     let n = read(p.fd, &buf, buf.count)
+                    if n > 0 { drained += n }
                     if n > 0 {
                         if p.fd == outFds[0] {
                             if out.count < outputCap { out.append(contentsOf: buf[0..<min(n, outputCap - out.count)]) }
