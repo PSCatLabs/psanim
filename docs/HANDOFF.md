@@ -86,24 +86,28 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
   From the release process on (`SDLC.md`, "Releases"), the site deploys
   from final release tags and manual runs, not from every merge; nothing
   has been released yet, so it stays as last deployed from `main` until
-  the first release or a manual Pages run. The first version number
-  (0.1.0 or 0.2.0) is the owner's to choose (`docs/RELEASING.md`).
-- 526 tests pass, 0 fail, 1 ignored (a slow one:
+  the first release or a manual Pages run. The first release is 0.2.0
+  (owner, 2026-12-01), cut when milestone 0.2 is done
+  (`docs/RELEASING.md`).
+- 528 tests pass, 0 fail, 1 ignored (a slow one:
   `cargo test --release -p psanim --test paintplan -- --ignored`).
 - PSCat is pinned at `ef600ee` on its `main`. PSCat's `feature/0.8.0`
   no longer exists; do not name it.
-- Milestone 0.2 has two open items: #58 (widgets on the desktop and in
-  pages), which the owner put on hold, and its epic #43.
-- 53 issues are open. Small ones from the last round: #141 (the terminal films' log and
-  dashboard disagree in places; old lines ghost during scrolls), #145
-  (non-ASCII text typed into a terminal drifts, and in a pixel face it
-  draws blanks while `check` stays silent), #136 (minor template
-  defects). The rest of the backlog is in the tracker, milestone
-  Backlog.
+- Milestone 0.2: #58 (widgets on the desktop and in pages) and its epic
+  #43. The owner lifted the hold on 2026-12-01. The remaining work is
+  #159 (panic guard), #160 (a native static library), #161 (a macOS
+  menu-bar host) and #162 (what belongs in PSCat, psanim or a separate
+  `pswidget` repository; it decides where #160 and #161 live).
+- 59 issues are open. #136, #141 and #145 were fixed on 2026-12-01
+  (PRs #155, #153, #152). Their follow-ups: #156, #157, #158 and
+  PSCatLabs/pscat#1556. Also open: #150 (move CI to current stable Rust)
+  and #151 (a full gallery render takes about 55 minutes). The rest is in
+  the tracker, milestone Backlog.
 - With the owner, not blocking: upload `docs/img/social-preview.png` in
-  the repository's settings; whether to guard the engine against an
-  interpreter panic (psanim has no `catch_unwind`; PSCatLabs/pscat#1522
-  was one such crash, not reproduced through psanim). PSCat still calls
+  the repository's settings; the one-time release setup in
+  `docs/RELEASING.md` (the `release` environment, the Pages tag rule,
+  `RELEASE_ENABLED`). The owner decided to guard against an interpreter
+  panic (#159). PSCat still calls
   the `/PSCatUnicode` key and the pixel faces' names provisional. The
   code looks each up in one place (`.unicodekey` in the prelude, used by
   `unicodefont`; the `.pxfaces` table in `lib/pkpixel.ps`), though films,
