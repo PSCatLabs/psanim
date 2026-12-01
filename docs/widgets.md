@@ -563,9 +563,19 @@ the config format and what was run. In short:
 - **Inputs**: a JSON file (`~/.config/psanim/widgets.json` or a path)
   names each widget (a catalog entry or a program file, params, sizes)
   and each signal's feed. A feed is the system clock, a shell command
-  polled every N seconds, or an HTTP endpoint with a key path into its
-  JSON. Text is turned into numbers by a `map`, since signals are
-  numbers. Pointer and keys are not passed yet.
+  polled every N seconds, an HTTP endpoint with a key path into its
+  JSON, or the machine itself (`system`, issue #175): CPU (all cores,
+  and each core), memory used and pressure, network bytes a second in
+  and out, and the battery, read through Mach host statistics, sysctl
+  and IOKit every second, not by running a command. Text is turned into
+  numbers by a `map`, since signals are numbers. A feed can be recorded:
+  each reading is given to the movie with its time
+  (`psanim_record_signal`), so `signalago` and `signalbetween` read the
+  past, and a panel opened later is given the last 300 readings. The
+  host also sets `sampletime`, the time of the newest reading: a window
+  counted back from it reads no clock, so a sparkline is redrawn when a
+  reading comes and sleeps in between. Pointer and keys are not passed
+  yet.
 - **Errors**: a failed load or frame shows a red glyph with the error in
   the tooltip and the panel. After `timeout` or `panic` the movie is
   reloaded, after `limitexceeded`, `interrupt` or `busy` a frame is
@@ -592,6 +602,12 @@ failures, and the clock drew about two frames a second. No one has looked
 at it in a real menu bar yet: its legibility, flicker and the popover
 are unverified. In CI, the `ffi-macos` job builds the host, runs its
 tests and the self-test.
+
+The **system monitor** (`hosts/macos/widgets/monitor.ps`) is the first
+widget on the `system` feed: in the menu bar a CPU sparkline and the
+share as a number (a template image); in the panel, cards for the CPU
+and each core, memory, the network and the battery, drawn with the
+pkchart words the catalog's `stat` and `gauge` are made of.
 
 The **build light** is a program file (`hosts/macos/widgets/build-light.ps`),
 not the catalog's `status` entry by name: `status` takes its signal names

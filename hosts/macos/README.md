@@ -1,11 +1,12 @@
 # psanim in the macOS menu bar
 
 `psanim-menubar` is a menu-bar-only app (no Dock icon, no window) that
-runs psanim widgets: a digital clock, a build-status light, any catalog
-entry or program file. Each widget gets a menu-bar item; clicking it opens
-a small panel with a larger view of the same widget. Signals come from
-the system clock, from shell commands polled every N seconds, and from
-HTTP JSON endpoints, as a config file says. It is Swift and AppKit in
+runs psanim widgets: a digital clock, a build-status light, a system
+monitor, any catalog entry or program file. Each widget gets a menu-bar
+item; clicking it opens a small panel with a larger view of the same
+widget. Signals come from the system clock, from shell commands polled
+every N seconds, from HTTP JSON endpoints, and from the machine's own
+CPU, memory, network and battery counters, as a config file says. It is Swift and AppKit in
 code, built with Swift Package Manager alone (no Xcode project), over the
 native static library `crates/psanim-ffi` (issue #161; the library is
 #160).
@@ -74,7 +75,8 @@ The panel has a Quit button. Other flags:
 ## The config file
 
 `~/.config/psanim/widgets.json`, or the path given. `examples/widgets.json`
-holds the two first widgets:
+holds the clock, the build light and the system monitor (below); the
+first two:
 
 ```json
 {
@@ -131,14 +133,45 @@ A feed:
 
 | Key | Meaning |
 |---|---|
-| `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. |
+| `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. `system`: the machine's `metric`, below. |
 | `command`, `cwd` | The command line and its working directory. |
 | `url`, `path` | The endpoint (http or https only), and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). Bodies over 1 MB are refused. |
-| `every` | Seconds between polls (default 60; 1 to 86400). A poll still running when the next is due is not overlapped. |
+| `every` | Seconds between polls (default 60, a `system` feed 1; 1 to 86400, a `system` feed from 0.25). A poll still running when the next is due is not overlapped. |
 | `timeout` | Seconds a poll may take in all (default `every`, between 1 and 30; at most 600 if given). Past it a command's whole process group is killed (TERM, then KILL half a second later), so the other processes of a pipeline go too, and an HTTP request is cancelled. |
 | `map` | Text to number. Signals are numbers, so text output must be mapped. A number is read as a number unless the map names it. The text is trimmed and one pair of quotes is removed; it is looked up exactly, then ignoring case; `true` and `false` are 1 and 0. |
 | `default` | The value for text the map does not name. Without it, such text is an error. |
 | `initial` | The value before the first poll answers. |
+| `metric`, `interface` | A `system` feed: what it reads (below), and for `net_in` and `net_out` one interface (`en0`) instead of all but loopback. |
+| `record` | Keep every reading with its time, so the movie can read the past (`signalago`, `signalseries`, `signalbetween`), instead of holding the latest value. Default true for a `system` feed, false otherwise. The host keeps the last 300 readings of each recorded signal and gives them to a movie it loads later (the panel, a reload). |
+
+A `system` feed's `metric`, read through the host's APIs (Mach host
+statistics, sysctl, IOKit power sources), never a command:
+
+| `metric` | The signal |
+|---|---|
+| `cpu` | Busy share of all cores, 0 to 100, over the last interval (`host_processor_info`). |
+| `cores` | Fans out: the signal is the number of cores, and `NAME0`, `NAME1` ... each core's busy share. A config does not need to know the core count. |
+| `memory` | Memory used, percent of RAM: app memory, wired and compressed, as Activity Monitor's "Memory Used" counts it (`host_statistics64`, `hw.memsize`). |
+| `memory_used`, `memory_total` | The same and the RAM, in bytes. |
+| `pressure` | Memory pressure, 0 normal, 1 warning, 2 critical (`kern.memorystatus_vm_pressure_level`). |
+| `net_in`, `net_out` | Bytes a second received and sent, over the last interval, summed over the interfaces other than loopback (64-bit counters from `sysctl` `NET_RT_IFLIST2`). An interface that appears, or whose counter goes back, adds nothing that interval. A VPN's tunnel is counted as well as the interface under it. |
+| `battery`, `charging` | The internal battery's charge, percent, and 1 while it charges (`IOPSCopyPowerSourcesInfo`). On a Mac without a battery the signals are left unset (the program's `hassignal` says false), and this is said once on stderr, not as an error each second. |
+
+The signals of one widget's `system` feeds with the same `every` are read
+together, once an interval, from one timer. `cpu`, `cores` and the network
+rates need two readings, so they are first set one interval after the
+start (and after a wake, since the reading before a sleep is dropped).
+
+A recorded signal is given to the movie with `psanim_record_signal` at
+the time it came, and the host sets one more signal, `sampletime`, to the
+movie time of the newest reading. A program that reads its window of the
+past with `signalbetween` from `sampletime` back, rather than from `now`,
+reads no clock, so the engine can tell that a frame would repeat until a
+reading comes (see "Wasted frames" below). Recording needs `"time":
+"run"`: on a loop the movie's clock goes back, and a reading earlier than
+a track's newest starts the track again. The engine keeps up to 100,000
+readings a signal; the host gives a movie its 300-reading window again
+after ten times that many, which starts each track afresh at that size.
 
 The clock signal `clock` is always set, as the web element sets it; a
 `clock` feed under another name sets that name too.
@@ -166,6 +199,29 @@ reasons. `status` takes its signal names as an array, and a host cannot
 pass an array parameter (with the text value `Signals=build` the entry
 fails: `signalago` gets a string). And it always shows the value as a
 number.
+
+## The system monitor
+
+`widgets/monitor.ps` reads the `system` signals the example config names
+(`cpu`, `core`, `memory`, `memory_used`, `memory_total`, `pressure`,
+`net_in`, `net_out`, `battery`, `charging`) and `sampletime`. With
+`/Compact 1` (the menu bar, a template image) it draws a sparkline of the
+last 30 seconds of CPU and the CPU share as a number, 56 by 20 points. In
+the panel (360 by 226) it draws four cards with pkchart's `panel`,
+`sparkline` and `dial`, the words the catalog's `stat` and `gauge` entries
+are made of: the CPU share, large and coloured by the catalog's
+thresholds (70 and 90), a sparkline of the last minute and a bar per core;
+memory as a dial, with used and total in GB and the pressure as the card's
+lamp (memory that is nearly full is normal on macOS, so the dial is not
+coloured by thresholds); the network's rates in and out with a sparkline
+each; and, when there is a battery, its charge with a bolt while it
+charges. Without one, the network card takes the whole width. A value not
+come yet (the first second) is a dash. The catalog entries themselves are
+not placed as components: their sparklines read a window counted back from
+the clock (`signaltime`), so every frame would be drawn.
+
+`/Window` (60) and `/BarWindow` (30) are the sparklines' seconds, and
+`/Step` (1) the seconds between readings, the feeds' `every`.
 
 ## How it works
 
@@ -242,7 +298,19 @@ Xcode; Swift Testing ships with them), one external display at scale
   cap, skips until an input changes, a busy tick that keeps the change,
   a held movie at its end, a new loop round, stateful ticks), and the
   recovery policy (giving up after three timeouts in a row, a frame
-  drawn in between resetting the count, `busy` leaving it).
+  drawn in between resetting the count, `busy` leaving it). Issue #175
+  added 19, for 47 in all: the `system` feed's config (defaults, every
+  metric, mistakes refused); CPU busy share from tick counts (nice
+  counted busy, several cores summed, counters wrapping past 2^32, no
+  ticks or a changed core list giving nothing); the `cores` fan-out;
+  memory used (app, wired, compressed; purgeable above internal not
+  negative); the pressure levels; network rates (summed, one interface,
+  a counter that goes back or an interface that appears adding nothing);
+  the battery from power-source descriptions (percent and mAh, a UPS
+  ignored, none present); a group sampling this Mac twice (values in
+  range, the core count and RAM as `ProcessInfo` gives them, a reset
+  starting over); and the log of recorded readings and the cursor that
+  gives each movie what it has not had, reseeding on schedule.
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote
@@ -256,6 +324,33 @@ Xcode; Swift Testing ships with them), one external display at scale
   catalog's default slant, whose diagonal strokes blur; both read.
 - `--render-once` with `examples/widgets.json`: the `gh` command answered
   `queued`, mapped to 80 (amber).
+- The system monitor (#175). `--render-once --at 40` and `--at 60`
+  sampled this Mac (no battery) every second and rendered from the
+  readings. Its CPU share agreed with `top -l 7 -s 1` run at the same time
+  (47.6 against 47 to 50 percent busy), and at moments when other work had
+  all ten cores busy it read 100 on each. Memory used (12.5 GB of 16)
+  was below `top`'s "PhysMem used", which counts file cache too, as
+  Activity Monitor's "Memory Used" does not. Looked at: the menu bar at
+  2x and 1x on the light and dark composites (the share reads as dark
+  text on the light bar and light on the dark, 1x softer but legible; the
+  sparkline's fill shows on both); the panel with and without a battery
+  (the battery from command feeds giving 76 and charging, and 18); and,
+  with `psanim frame` and signals from a CSV, the first second (a dash
+  for every value), 100 percent and 3 percent. `psanim check` passed with
+  those signals and without any.
+- **Cost, with true sleep** (issue #78): `examples/widgets.json`'s
+  monitor alone, `--timer --stats`, one-second readings, the panel
+  closed, measured from 5 s to 65 s after launch with `ps -o time`
+  (user plus system CPU of that process): 0.77 s of CPU in 60 s (about
+  1.3 percent of one core), 75 MB resident. The menu-bar surface was
+  asked for 185 frames (2 a second, the config's `fps`), the engine said
+  123 of them would repeat (`slept`), and 62 were drawn, about one per
+  reading. The clock alone, run alongside in the same way, used 1.25 s
+  (127 frames drawn, none slept: it reads the clock). Both numbers
+  include the 30 Hz diagnostic timer (`--timer`), which the screen lock
+  made necessary; the display link was not measured. The load average
+  was about 30 during both runs (other work on the machine); CPU time,
+  not wall time, is what was compared.
 - An HTTP feed against a local `python3 -m http.server`: `runs.0.conclusion`
   = `failure` became 100, and a 404 kept the `initial` value with the
   error printed.
@@ -284,6 +379,14 @@ Xcode; Swift Testing ships with them), one external display at scale
   after its first frame (its window reporting itself visible) is
   unverified too. A person should run it once, unlocked, with `--stats
   --open-panel clock`.
+- **The system monitor** was not seen in a real menu bar or popover
+  either (the same lock). Its battery card was drawn from command feeds
+  only: this Mac has no battery, so `IOPSCopyPowerSourcesInfo` on a
+  laptop (charge, charging) was not run, only the parsing of
+  descriptions in the tests. The panel's cost while open was not
+  measured (the lock keeps its window occluded). The per-interface
+  network counters were checked only as a sum against nothing exact:
+  `netstat -ib` shows en0 idle here and traffic on another interface.
 - Lock, unlock, sleep and wake transitions were not exercised (only
   "started while locked"). Neither was a screen with another scale, a
   second display (one display link, on the first item's screen), or an
