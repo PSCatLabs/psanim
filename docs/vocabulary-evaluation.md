@@ -642,6 +642,52 @@ Sub-scores (fidelity, layout, legibility, pacing, motion, overall):
 - **Noise again.** The shipped process film scored 7 and 8 here, after
   8 and 8 in round 3: the same one-point spread as before.
 
+**After round 4: the named defects fixed** (2026-11-30, issue #136; not
+yet reviewed blind). What was measured on the frames, with the binary of
+main `e5fa03e`:
+
+- Poem, the blank frame: every handoff showed one frame with nothing legible
+  on the card (frames 333, 496 and 674 of the brief's film; one per
+  handoff in six of the seven films). A note's start, a sum of whole
+  frames in seconds, could come out a hair after its frame
+  (`333.00000000000006`), so that frame fell between the outgoing note
+  and the incoming one; where it did not, the incoming note was a
+  frame into its fade-in, too faint to count. Each note is now drawn
+  from half a frame before its start, and is two frames into its fade-in
+  at the frame where the last has gone (about 60% opaque there).
+- Poem, the double change at the close: each note's rule under its
+  words now comes and goes with the note, like its lit words, so nothing
+  is left on the poem to remove when the reading arrives; the reading's
+  arrival is the only change. Review 2's "underlines accumulate under
+  inactive lines" goes with it.
+- Poem, the long-held short note: a note stays for 0.24 s a word of its
+  explanation and 0.12 s a word of its marked words (already on screen,
+  in the poem), and 0.75 s more (was 0.24 s for every word and 1 s more).
+  The brief's notes go from 5.43, 5.43 and 5.93 s to 4.97, 4.70 and
+  5.20 s; its film from 30.15 s to 28.06 s. The finished picture's hold
+  is unchanged.
+- Process, the smaller text and the blank band: one cause. The rows
+  kept room for the key step's reason and the path back's sentence at
+  the largest size (4.4 vmin) and for two lines each, where each was
+  set in one line at the size the lines got: in the brief's film 165 of
+  the body's 477 units were kept for text that filled 68. The rows now
+  keep exactly the room those lines fill, at the size they are set, and
+  that size is the largest the rows it leaves can hold. The brief's
+  lines go from 3.61 to 4.15 vmin (parcel 3.07 to 3.30; the other films
+  were already as large as their widest line allows, and are unchanged).
+- Process, the arrowheads and the stops on the line: halfway from the
+  line's colour to the text's, in every theme; still quieter than the
+  token and the path back.
+- Process, the dim entrance at 27.13 s: the path back's beat started
+  between frames, so its sentence's first frame was a sliver into its
+  rise (about 10% opaque). Every step and beat now starts on a frame,
+  so every entrance's first frame is a whole frame in (about 37%, as the
+  steps' lines show).
+- Not fixed: where the path back leaves from a step mid-column (the
+  template's own content), the room under that step is still empty
+  until the path back plays. Opening it as the path back plays would move
+  the rows below; that is left for its own review.
+
 ## What the evaluation supports
 
 - The vocabulary removes the mechanical part of the work: code size

@@ -122,20 +122,24 @@ pr-hasloop {
 % step's line rises in and is read, and the walk moves on after half a
 % second's rest; at the key step its reason follows the line. The finished
 % picture holds, still, for 2.5 s once the summary has been read.
+% Every step and beat starts on a frame (of 30 a second, the template's
+% rate, with the film placed at 0), so each entrance's first frame shows
+% it a whole frame in, never a sliver of it, too faint to read.
 /pr-rate 0.24 def                                                % seconds a word
 /pr-read { pr-words pr-rate mul } def                            % (text) -> seconds
 /pr-in 0.4 def                                                   % an entrance's length
 /pr-move 0.6 def                                                 % the token, one step on
-/pr-gap 0.12 def                                                 % between steps arriving
+/pr-gap 0.1 def                                                  % between steps arriving: three frames
 /pr-rest 0.5 def                                                 % after a line has been read
 /pr-hold 2.5 def                                                 % the finished picture, still
-/pr-whyat pr-move pr-in add steps key get 1 get pr-read add def  % into the key step: its reason arrives
+/pr-onframe { 30 mul 0.001 sub ceiling 30 div } def              % seconds -> the next whole frame
+/pr-whyat pr-move pr-in add steps key get 1 get pr-read add pr-onframe def   % into the key step: its reason arrives
 /pr-stepdurs [ 0 1 pr-n 1 sub { /pr-j exch def                   % seconds at each step
   pr-move pr-in add steps pr-j get 1 get pr-read add pr-rest add
-  pr-j key eq { pr-in add why pr-read add } if } for ] def
-/pr-builddur pr-n pr-gap mul pr-in add 0.6 add def
+  pr-j key eq { pr-in add why pr-read add } if pr-onframe } for ] def
+/pr-builddur pr-n pr-gap mul pr-in add 0.6 add pr-onframe def
 /pr-walkdur 0 pr-stepdurs { add } forall def
-/pr-loopdur pr-hasloop { 0.8 pr-in add pathback 3 get pr-read add pr-rest add } { 0 } ifelse def
+/pr-loopdur pr-hasloop { 0.8 pr-in add pathback 3 get pr-read add pr-rest add pr-onframe } { 0 } ifelse def
 /pr-closedur pr-in summary pr-read add pr-hold add def
 /pr-total 0.8 pr-builddur add pr-walkdur add pr-loopdur add pr-closedur add def
 pr-total 90 gt { [ (the film would run ) pr-total cvi ( s; this template stops at 90 s: shorten the lines) ] pr-cats pr-fail } if
@@ -221,36 +225,47 @@ pr-backn 2 gt pr-backlines { stringwidth pop pr-textw gt or } forall
 /pr-bodytop pr-head 1 get 3 vmin sub def
 /pr-bodybot pr-page 1 get pr-footlead add pr-sumgap add def      % room under it for the summary
 /pr-bodyh pr-bodytop pr-bodybot sub def
-/pr-layout { % the rows, with room under the path back's step for pr-backn lines
-  /pr-backh pr-backn pr-whymax pr-whylead mul mul def
+/pr-layout { % size -> the rows, with the reason and the path back set at that
+  % size under their steps and exactly their room reserved
+  /pr-size exch def
+  /pr-whylines why pr-size pr-wrap def
+  /pr-backlines pr-size pr-backwrap def
+  /pr-whyh pr-whylines length pr-size pr-whylead mul mul def
+  /pr-backh pr-backlines length pr-size pr-whylead mul mul def
   /pr-pitch pr-bodyh pr-whyh sub pr-backh sub pr-n div 15 vmin min def
   /pr-nodeh pr-pitch 0.78 mul 10 vmin min def
   /pr-labelsize pr-nodeh 0.5 mul pr-labelmax min 3 vmin max def   % never under 3 vmin
-  % now the nodes can narrow to the labels' size, and the lines' column widen;
-  % the reason, wrapped again, takes no more lines than before; the rows are
-  % centred again on what it now needs
+  % now the nodes can narrow to the labels' size, and the lines' column widen
   /pr-nodew pr-namew 2.4 add pr-labelsize mul 20 vmin max def
   /pr-textx pr-nodex pr-nodew add 4 vmin add def
   /pr-textw pr-page 0 get pr-page 2 get add pr-textx sub def
-  /pr-whylines why pr-whymax pr-wrap def
-  /pr-whyh pr-whylines length pr-whymax pr-whylead mul mul def
   % the steps and the summary under them, one group centred in the body
   /pr-stack pr-pitch pr-n mul pr-whyh add pr-backh add def
   /pr-top pr-bodytop pr-bodyh pr-stack sub 2 div sub def
-  % the lines beside the steps: one size for all, as large as the longest allows
-  /pr-textsize pr-pitch 0.5 mul 4.4 vmin min def
+  % the largest size the steps' lines could take in these rows: half the
+  % pitch, at most 4.4 vmin, and no line wider than its column
+  /pr-fit pr-pitch 0.5 mul 4.4 vmin min def
   /body 100 face
-  steps { 1 get stringwidth pop 100 div 0.01 max pr-textw exch div pr-textsize min /pr-textsize exch def } forall
+  steps { 1 get stringwidth pop 100 div 0.01 max pr-textw exch div pr-fit min /pr-fit exch def } forall
 } def
-pr-layout
-% the path back may take fewer lines at the size the lines get: then the
-% rows take back the room, unless that makes it need more again
-pr-hasloop {
-  pr-textsize pr-backwrap length dup pr-backn lt {
-    pr-backn exch /pr-backn exch def pr-layout
-    pr-textsize pr-backwrap length pr-backn gt { /pr-backn exch def pr-layout } { pop } ifelse
-  } { pop } ifelse
-} if
+% the lines beside the steps, the reason and the path back: one size for
+% all, the largest (from 4.4 vmin down) that the rows it leaves can hold, so
+% the room kept for the reason and the path back is the room they fill
+/pr-textsize 4.4 vmin def
+/pr-holds { % size -> true if the rows laid out for that size hold it
+  dup pr-layout dup pr-layout                                     % twice, so the columns settle
+  dup pr-fit 0.001 add le
+  why 2 index pr-wrap length pr-whylines length le and
+  exch pr-backwrap length pr-backlines length le and } def
+{ pr-textsize pr-holds pr-textsize 3 vmin le or { exit } if
+  /pr-textsize pr-textsize 0.05 vmin sub def
+} loop
+% within that last step, as large as the lines allow
+pr-fit pr-textsize gt pr-textsize 4.4 vmin lt and
+  { pr-fit 4.4 vmin min dup pr-holds { /pr-textsize exch def } { pop pr-textsize pr-holds pop } ifelse } if
+pr-fit pr-textsize lt { /pr-textsize pr-fit def } if              % past 3 vmin: refused below
+/pr-whylines why pr-textsize pr-wrap def                          % in the column as it is now
+/pr-backlines pr-textsize pr-backwrap def
 /pr-rowtop { % i -> top of row i (i = n: the bottom of the steps)
   dup pr-pitch mul pr-top exch sub
   1 index key gt { pr-whyh sub } if exch pr-from gt { pr-backh sub } if } def
@@ -264,7 +279,6 @@ pr-textsize 3 vmin lt {
     pr-long pr-textsize mul 3 vmin div cvi 1 max ( characters in this theme’s face \(the longest has ) pr-long (\)) ] pr-cats pr-fail
 } if
 /pr-whysize pr-textsize def                                       % the same size as the steps' lines
-/pr-backlines pr-textsize pr-backwrap def                         % at that size too
 /pr-whyy { % k -> baseline of the reason's line k, under the key step's line
   pr-whysize pr-whylead mul mul key pr-midy pr-textsize 0.35 mul sub exch sub
   pr-whysize pr-whylead mul sub } def
@@ -275,6 +289,10 @@ pr-textsize 3 vmin lt {
 
 % ---- things at rest ----------------------------------------------------------
 /pr-station { pr-midy pr-spinex exch } def                       % i -> x y of its stop on the line
+% the arrowheads and the stops: halfway from the line's colour to the
+% text's, so they read against the ground in every theme, and stay
+% quieter than the token and the path back
+/pr-mark /line /fg 0.5 mixink def
 /pr-spine { newpath 0 pr-station moveto pr-n 1 sub pr-station lineto } def
 /pr-headsize pr-pitch 0.22 mul 2 vmin min def
 /pr-heady { dup pr-midy exch 1 add pr-midy add 2 div } def       % i -> halfway from step i to step i+1
@@ -329,9 +347,9 @@ pr-textsize 3 vmin lt {
   % the steps arrive down the column as the line draws on
   /build {
     /line ink 0.4 vmin setlinewidth pr-spine 0 0 pr-builddur 0.6 sub /cubic-inout tween trimpath stroke
-    0 pr-builddur 0.6 sub /cubic-inout tween pr-heads              % its arrowheads, as it reaches them
+    pr-mark ink 0 pr-builddur 0.6 sub /cubic-inout tween pr-heads  % its arrowheads, as it reaches them
     [ 0 1 pr-n 1 sub { } for ] pr-gap { /pr-c exch def pop
-      [/pop pr-in] { /line ink pr-c pr-station 0.7 vmin disc pr-c 0 false pr-stepnode } entering
+      [/pop pr-in] { pr-mark ink pr-c pr-station 0.7 vmin disc pr-c 0 false pr-stepnode } entering
     } cascade
   } frombeat
   % the walk: the token goes from step to step; each lights up and says what
