@@ -83,8 +83,8 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
 
 - `main` is clean, no pull request is open, and the site is deployed
   from it: https://pscatlabs.github.io/psanim/ (45 films in the gallery).
-  From the release process on (`SDLC.md`, "Releases"), the site deploys
-  from final release tags and manual runs, not from every merge; nothing
+  From the release process on (`SDLC.md`, "Release lifecycle"), the site
+  deploys from final release tags and manual runs, not from every merge; nothing
   has been released yet, so it stays as last deployed from `main` until
   the first release or a manual Pages run. The first release is 0.2.0
   (owner, 2026-12-01), cut when milestone 0.2 is done
@@ -116,30 +116,29 @@ one that takes over. Everything here was true of `main` at `2c175f5`.
 ### How a piece of work goes
 
 `SDLC.md` is the policy (gate, review, who merges, branch protection);
-this is the practice. The owner asked for this shape on 2026-11-27 and
-it held up:
+this is the practice. An issue ships with **`/work-issue <N>`**
+(`.claude/skills/work-issue/`): it claims the issue, makes the branch
+and its sibling worktree (`../psanim-issue-<N>`), plans, implements, runs
+the gate, opens the pull request, has it reviewed and merges it, all as
+`SDLC.md`'s frontmatter says. `/sdlcify` (`.claude/skills/sdlcify/`)
+keeps `SDLC.md` and the GitHub settings in step. Both skills are PSCat's,
+copied unchanged: a change to them is an issue in PSCat, not an edit here.
+What an orchestrating session adds, as the owner asked on 2026-11-27:
 
 1. File an issue (milestone Backlog) that says what done looks like.
-2. One subagent per issue, in its own sibling worktree
-   (`../psanim-issue-N-name`), on its own branch, told not to merge.
-   Give it the frozen reference binary for "before" frames
-   (`out/bin/`, see `CLAUDE.md`) and tell it what to report.
-3. Run the gate yourself on its branch, whatever it reported: the
-   `quality_gate` in `SDLC.md` (`cargo fmt --all -- --check`, clippy,
-   `cargo test --release`), as CI runs it. Gate the commit on the result.
-4. A Codex review of the diff, read-only, with specific questions and
-   the instruction to return findings, not a job id. Nearly every review
-   in this run found something real (a doc claim true of one input only,
-   an option that silently truncated tall glyphs, stale descriptions).
-   Reproduce a finding before fixing it.
-   When several pull requests are ready at once, batch them: one local
-   integration branch off `origin/main`, the gate on it, one combined
-   Codex review (up to 5 pull requests or 2000 changed lines, grouped
-   by area), the round recorded on each pull request (`SDLC.md`, "Codex
-   review").
-5. Squash-merge (the branch is deleted on merge), cancel the merged
-   branch's own Pages run, remove the worktree, and check the
-   push-to-`main` CI run goes green. A merge no longer deploys.
+2. One subagent per issue, running `/work-issue <N>`, told not to merge
+   when you mean to batch it. Give it the frozen reference binary for
+   "before" frames (`out/bin/`, see `CLAUDE.md`) and tell it what to
+   report.
+3. Run the gate yourself on its branch, whatever it reported (`SDLC.md`,
+   "Who merges"). Nearly every Codex review in the run of 2026-11-30
+   found something real (a doc claim true of one input only, an option
+   that silently truncated tall glyphs, stale descriptions); several
+   pull requests ready at once go through the wave batch (`SDLC.md`,
+   Lifecycle step 8).
+4. A visible change gets the blind before-and-after review ("Judging a
+   film", below) before it merges; the skill does not run it by itself.
+5. After the merge, cancel the merged branch's own Pages run.
 6. After a release (`docs/RELEASING.md`), or a manual Pages run, check
    the live site: count the films, request each video, and fetch a
    changed film's poster to see the change is what is being served.

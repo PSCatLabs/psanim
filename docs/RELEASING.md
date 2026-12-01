@@ -1,6 +1,6 @@
 # Releasing psanim
 
-The policy is `SDLC.md` ("Branches", "Releases", "Who merges"); this is the
+The policy is `SDLC.md` ("Release lifecycle", "Who merges"); this is the
 procedure. A release is a GitHub Release with:
 
 | Asset | What it is |
@@ -111,7 +111,7 @@ by hand in the release pull request with a short summary.
 
 Before each `-rc.N` of an `X.Y.0`, Codex reviews the release branch's diff
 against the previous release (the previous final tag, or the whole tree
-for the first release), grouped by area (`SDLC.md`, "Codex review").
+for the first release), grouped by area (`SDLC.md`, Lifecycle step 8).
 Blocking findings are fixed on `main` and cherry-picked.
 
 ### 3. A candidate

@@ -10,17 +10,14 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   PSCat is an issue there (label `psanim`), not an edit from here. Do
   not push to PSCat, merge there, or touch a PSCat checkout without
   being asked.
-- **SDLC: issue → branch → PR → gate → Codex review → merge → cleanup**,
-  never straight onto `main`. `main` is the development branch; every
-  PR targets it, except cherry-picks and release PRs, which go against
-  a `release-X.Y` branch. `SDLC.md` is the policy, including who may merge:
-  agent sessions may merge psanim PRs after the gate and a Codex review,
-  without asking (owner, 2026-11-30). Never PSCat.
-- **Releases** are cut on `release-X.Y` branches (`docs/RELEASING.md`).
-  Agents may run `scripts/release.sh`, merge the release PR and push the
-  tag; only the owner approves the `release` environment (which
-  publishes) and sends any announcement. The site deploys from release
-  tags, not from every merge.
+- **An issue ships with `/work-issue <N>`** (`.claude/skills/work-issue/`),
+  never straight onto `main`; "Development process" below says where the
+  policy is. The skill reads only `SDLC.md`'s frontmatter, so also follow
+  its psanim blocks by hand: the blind before-and-after review of a
+  visible change (`docs/HANDOFF.md`, "Judging a film") and cancelling the
+  merged branch's Pages run. Merging covers psanim only, never PSCat.
+  `/sdlcify` (`.claude/skills/sdlcify/`) regenerates `SDLC.md` from its
+  frontmatter.
 - **Build and test**: `cargo build --release`, `cargo test --release`,
   `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`. CI
   (`.github/workflows/ci.yml`, job `test`) runs the same, with
@@ -48,3 +45,12 @@ Read `docs/HANDOFF.md` first: state, decisions, what is next.
   `scripts/build_wasm.sh`, `scripts/build_site.py`.
 - Do not claim a format, platform or number that was not run. The
   benchmarks and platform notes say what was measured and where.
+
+<!-- sdlcify:managed:start -->
+## Development process
+
+This repo's lifecycle (issue → branch from `main` → PR →
+review → merge → cleanup), who may merge, and the release process are in
+`SDLC.md` (the authoritative source). Day-to-day issue work uses
+the `work-issue` skill.
+<!-- sdlcify:managed:end -->
