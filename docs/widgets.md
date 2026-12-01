@@ -76,7 +76,7 @@ and the C smoke test (`scripts/ffi_smoke.sh`: every exported function
 linked, the catalog's digital clock with params at 44 px high, a frame
 at t=1 checked for size and drawn pixels, error paths, two handles at
 once), on macOS (Apple M4) locally; CI runs the smoke test on Linux and
-on macOS (macos-14). The
+on macOS (macos-latest). The
 smoke frame matches the one `psanim frame` draws. Measured on that
 laptop, under load (load average 8 to 13 on 10 cores), five interleaved
 runs of 300 frames each: the digital clock at 132x44 (menu bar height at

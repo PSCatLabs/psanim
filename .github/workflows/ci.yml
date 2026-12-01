@@ -45,9 +45,10 @@ jobs:
         run: scripts/ffi_smoke.sh
 
   # The same C smoke test on macOS, where the desktop widget host (#161)
-  # links the library. Not a required check.
+  # links the library. Not a required check. macos-latest, as release.yml
+  # uses: the macos-14 image is no longer offered ("not supported").
   ffi-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
