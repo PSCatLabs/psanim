@@ -1021,6 +1021,8 @@ impl Movie {
             Err(mut e) => {
                 // The movie's own record of what was printed is plain Rust
                 // state, not the interpreter's, so it is still sound to read.
+                // It holds what earlier runs printed: the panicking run's
+                // output was still in the interpreter, and stays there.
                 e.printed = Printed {
                     text: self.output.clone(),
                     truncated: self.output_truncated,
@@ -1582,10 +1584,13 @@ thread_local! {
 /// has `panic = "abort"`, where a panic still ends the process.
 ///
 /// `AssertUnwindSafe` is sound here because nothing `f` may have left
-/// half-updated is used again: in [`Movie::load`] everything `f` built is
-/// dropped as it unwinds, and in [`Movie::guarded`] the movie is poisoned,
-/// so no later call reaches its interpreter or its context. (Dropping them
-/// is all that happens to them.)
+/// half-updated is relied on again. In [`Movie::load`] everything `f` built
+/// is dropped as it unwinds. In [`Movie::guarded`] the movie is poisoned:
+/// no later call runs its interpreter or reads its canvas. What a poisoned
+/// movie still touches is plain data with no invariant spanning it: the
+/// setters write the signal table in the context (a `RefCell` whose borrow
+/// the unwinding released), and [`Movie::text_warnings`] reads the
+/// interpreter's font-warning text. Neither drives the interpreter.
 fn catch_panic<T>(start: Phase, f: impl FnOnce() -> T) -> Result<T, Error> {
     RUNNING.with(|r| r.set(start));
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|payload| {
@@ -1599,7 +1604,7 @@ fn catch_panic<T>(start: Phase, f: impl FnOnce() -> T) -> Result<T, Error> {
             "panic",
             format!("the engine panicked: {message}"),
         )
-        .hint("this is a bug in psanim or PSCat, not in the movie: please report it with the movie. This movie can no longer be used; load it again to go on")
+        .hint("this is a bug in psanim or PSCat, not in the movie: please report it with the movie. Load the movie again to go on (a movie that panicked renders nothing more)")
     })
 }
 
@@ -2080,7 +2085,12 @@ mod tests {
         assert_eq!(e.kind, "panic");
         assert_eq!(e.phase, Phase::Setup);
         assert!(e.message.contains("test panic in `now`"), "{e}");
-        assert!(e.hint.as_deref().unwrap_or("").contains("load it again"));
+        assert!(
+            e.hint
+                .as_deref()
+                .unwrap_or("")
+                .contains("Load the movie again")
+        );
         Movie::load(&src, &Options::default())
             .unwrap()
             .render_frame(3)
