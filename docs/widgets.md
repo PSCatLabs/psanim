@@ -44,8 +44,9 @@ how far the idea could go.
   `interrupt`), and the movie goes on; if it is stuck in native work,
   0.5 s past the budget at most the call gives up on that thread (the
   movie is dropped, kind `timeout`) and the next load starts another.
-  Abandoned threads are counted (`psanim_stuck_threads`); while 8 are
-  still running, loads are refused (kind `stuck`). No panic crosses the
+  Abandoned threads are bounded: at most 64 workers across the process
+  are running a call with a budget or abandoned and still running, and a
+  call past that fails with kind `busy`. No panic crosses the
   boundary: an engine panic is kind `panic`, the movie is poisoned, and
   the next load runs on a fresh thread, so PSCat's per-thread name table
   (PSCatLabs/pscat#1560) is never reused after a panic. Programs read the

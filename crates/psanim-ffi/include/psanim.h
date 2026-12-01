@@ -24,9 +24,12 @@
  * engine is stuck in native work and answers neither, the error is of
  * kind `timeout` and the movie is dropped (load it again). The longest a
  * call can block is about the budget plus 0.5 s. An abandoned thread
- * keeps running until its work ends; while PSANIM_MAX_STUCK_THREADS of
- * them are still running, every load fails with kind `stuck`
- * (psanim_stuck_threads counts them).
+ * keeps running until its work ends (psanim_stuck_threads counts them).
+ * Bound: across the process, at most PSANIM_MAX_BUSY_THREADS worker
+ * threads are running a call with a budget or abandoned and still
+ * running; a call that would pass it is not run and fails with kind
+ * `busy` (try again later). Calls with no budget (timeout_ms below 0)
+ * are not counted and are never abandoned.
  *
  * Panics. None crosses this boundary. An engine panic is an error of kind
  * `panic`; the movie is poisoned (`psanim_poisoned`), every render returns
@@ -34,7 +37,9 @@
  *
  * Sandbox. A program reads only the interpreter's built-in libraries (no
  * file on disk), writes nothing, and has no network and no wall clock:
- * the time comes from the host, as a render time or a signal.
+ * the time comes from the host, as a render time or a signal. `realtime`
+ * and `usertime` read the movie's time in milliseconds (1500 at t=1.5),
+ * natively and in the browser alike.
  *
  * Strings go in as NUL-terminated UTF-8. Return codes: 0 success, 1 an
  * error (see psanim_error), -1 a null handle.
@@ -52,8 +57,9 @@
 extern "C" {
 #endif
 
-/* Abandoned worker threads still running at which a load is refused. */
-#define PSANIM_MAX_STUCK_THREADS 8
+/* Worker threads, across the process, running a call with a budget or
+ * abandoned and still running, past which a call fails with kind `busy`. */
+#define PSANIM_MAX_BUSY_THREADS 64
 
 /* A movie handle: opaque. */
 typedef struct psanim_movie psanim_movie;

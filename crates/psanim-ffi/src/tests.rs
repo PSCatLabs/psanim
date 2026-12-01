@@ -367,11 +367,69 @@ fn a_stuck_worker_is_abandoned_and_the_handle_goes_on() {
 }
 
 #[test]
-fn loads_are_refused_at_the_stuck_thread_limit() {
-    assert!(refuse_load(0).is_none());
-    assert!(refuse_load(MAX_STUCK_THREADS - 1).is_none());
-    let msg = refuse_load(MAX_STUCK_THREADS).unwrap();
-    assert!(msg.contains("limit is 8"), "{msg}");
+fn a_success_clears_the_last_error() {
+    let h = H::new();
+    assert_eq!(h.render(0.0), 1);
+    assert!(!h.error().is_empty());
+    // SAFETY: a live handle and strings.
+    unsafe {
+        assert_eq!(psanim_param(h.0, c("A").as_ptr(), c("1").as_ptr()), 0);
+        assert_eq!(h.error(), "");
+        assert_eq!(s(psanim_error_text(h.0)), "");
+        assert_eq!(h.render(0.0), 1);
+        assert_eq!(psanim_unload(h.0), 0);
+        assert_eq!(h.error(), "");
+        assert_eq!(h.load(BAR, opts(1.0)), 0);
+        assert_eq!(h.render(9.0), 0);
+        assert_eq!(psanim_set_signal(h.0, std::ptr::null(), 1.0), 1);
+        assert!(!h.error().is_empty());
+        assert_eq!(psanim_set_signal(h.0, c("mousex").as_ptr(), 1.0), 0);
+        assert_eq!(h.error(), "");
+        assert_eq!(s(psanim_error_text(h.0)), "");
+    }
+}
+
+#[test]
+fn last_steps_counts_failed_frames_and_resets() {
+    let h = H::new();
+    let src = "<< /Size [4 4] /Duration 2 >> animation
+               /scene { 0 1 now 1 gt { 1000000 } { 10 } ifelse { pop } for 0 0 4 4 rectfill } def";
+    let o = PsanimOptions {
+        max_steps: 5000.0,
+        ..opts(1.0)
+    };
+    assert_eq!(h.load(src, o), 0, "{}", h.error());
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    // SAFETY: a live handle.
+    let ok = unsafe { psanim_last_steps(h.0) };
+    assert!(ok > 0.0);
+    assert_eq!(h.render(1.5), 1);
+    assert!(h.error().contains("limitexceeded"), "{}", h.error());
+    // SAFETY: a live handle.
+    let failed = unsafe { psanim_last_steps(h.0) };
+    assert!(failed > ok, "{failed} after {ok}");
+    assert_eq!(h.load(src, o), 0);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_last_steps(h.0) }, 0.0);
+    assert_eq!(h.render(0.5), 0);
+    // SAFETY: a live handle.
+    unsafe {
+        assert!(psanim_last_steps(h.0) > 0.0);
+        assert_eq!(psanim_unload(h.0), 0);
+        assert_eq!(psanim_last_steps(h.0), 0.0);
+    }
+}
+
+#[test]
+fn realtime_and_usertime_read_movie_time() {
+    let h = H::new();
+    let src = "<< /Size [1 1] >> animation /scene { realtime == usertime == } def";
+    assert_eq!(h.load(src, opts(1.0)), 0, "{}", h.error());
+    assert_eq!(h.render(1.5), 0);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(h.render(1.5), 0);
+    // SAFETY: a live handle.
+    assert_eq!(s(unsafe { psanim_output(h.0) }), "1500\n1500\n1500\n1500\n");
 }
 
 #[test]

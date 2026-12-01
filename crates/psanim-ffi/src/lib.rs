@@ -59,13 +59,40 @@ const GRACE: Duration = Duration::from_millis(250);
 /// waits for a worker that should be idle.
 const QUICK: Duration = Duration::from_secs(2);
 
-/// How many abandoned worker threads (calls that ran past their budget in
-/// work nothing could stop) may still be running before a load is refused:
-/// each holds a thread and its movie until it ends on its own.
-pub const MAX_STUCK_THREADS: usize = 8;
+/// The most worker threads, across the process, that are either running a
+/// call with a deadline or abandoned past one and still running. A call
+/// with a deadline reserves one before it is sent to its worker; an
+/// abandoned worker keeps its reservation until its thread ends. At the
+/// limit a call is refused (kind `busy`) instead of sent, so abandoned
+/// threads can never pile up past it.
+pub const MAX_BUSY_THREADS: usize = 64;
+
+/// Reservations held: calls with a deadline in flight, plus abandoned
+/// workers still running.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
 
 /// Abandoned worker threads still running.
 static STUCK: AtomicUsize = AtomicUsize::new(0);
+
+/// One of [`MAX_BUSY_THREADS`], released when dropped unless an abandoned
+/// worker takes it over.
+struct Reservation;
+
+impl Reservation {
+    fn take() -> Option<Reservation> {
+        BUSY.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            (n < MAX_BUSY_THREADS).then_some(n + 1)
+        })
+        .ok()
+        .map(|_| Reservation)
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// A worker's life, for the count of abandoned ones still running.
 const RUNNING: u8 = 0;
@@ -117,7 +144,9 @@ impl Worker {
             .spawn(move || {
                 work(rx);
                 if ends.swap(ENDED, Ordering::SeqCst) == ABANDONED {
+                    // The reservation the abandoned call handed over.
                     STUCK.fetch_sub(1, Ordering::SeqCst);
+                    BUSY.fetch_sub(1, Ordering::SeqCst);
                 }
             })
             .ok()?;
@@ -128,16 +157,18 @@ impl Worker {
         })
     }
 
-    /// Give up on a worker that has not answered: it counts as stuck
-    /// until its thread ends.
-    fn abandon(self) {
+    /// Give up on a worker that has not answered: it counts as stuck,
+    /// and keeps the call's reservation, until its thread ends.
+    fn abandon(self, reservation: Reservation) {
         STUCK.fetch_add(1, Ordering::SeqCst);
         if self
             .state
             .compare_exchange(RUNNING, ABANDONED, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
+            .is_ok()
         {
-            // It ended meanwhile.
+            std::mem::forget(reservation);
+        } else {
+            // It ended meanwhile: the reservation is released on drop.
             STUCK.fetch_sub(1, Ordering::SeqCst);
         }
     }
@@ -173,6 +204,8 @@ fn drop_quietly(movie: Movie) {
 enum Fail {
     /// Past the deadline; the worker was abandoned.
     Timeout(Duration),
+    /// Refused: [`MAX_BUSY_THREADS`] are busy or abandoned.
+    Busy,
     /// The worker panicked outside the engine's own guard.
     Panic,
     /// No thread could be started.
@@ -192,6 +225,10 @@ impl Fail {
             Fail::Panic => {
                 let msg = "the engine panicked; the movie was dropped, load it again";
                 (err_json("panic", msg), msg.into())
+            }
+            Fail::Busy => {
+                let msg = busy_message();
+                (err_json("busy", &msg), msg)
             }
             Fail::Spawn => {
                 let msg = "could not start a worker thread";
@@ -311,6 +348,11 @@ impl Inner {
             self.worker = Some(Worker::spawn().ok_or(Fail::Spawn)?);
             self.loaded = false;
         }
+        // A call that can be abandoned holds a reservation while it runs.
+        let reservation = match deadline {
+            Some(_) => Some(Reservation::take().ok_or(Fail::Busy)?),
+            None => None,
+        };
         let Some(worker) = self.worker.as_ref() else {
             return Err(Fail::Spawn);
         };
@@ -350,8 +392,8 @@ impl Inner {
                 Err(Fail::Panic)
             }
             Err(RecvTimeoutError::Timeout) => {
-                if let Some(w) = self.worker.take() {
-                    w.abandon();
+                if let (Some(w), Some(r)) = (self.worker.take(), reservation) {
+                    w.abandon(r);
                 }
                 self.retire();
                 Err(Fail::Timeout(deadline))
@@ -380,15 +422,11 @@ impl Inner {
     }
 
     fn load(&mut self, source: String, opts: PsanimOptions) -> i32 {
-        if let Some(msg) = refuse_load(STUCK.load(Ordering::SeqCst)) {
-            self.params.clear();
-            self.set_error(&err_json("stuck", &msg), &msg);
-            return 1;
-        }
         let timeout = timeout_of(opts.timeout_ms);
         self.timeout = timeout;
         self.premultiplied = opts.premultiplied != 0;
         self.poisoned = None;
+        self.last_steps = 0;
         self.pixels = Vec::new();
         self.size = (0, 0);
         self.meta = CString::default();
@@ -454,6 +492,8 @@ impl Inner {
                 1
             }
             Err(fail) => {
+                // Not loaded: refused (busy), abandoned or panicked.
+                self.loaded = false;
                 let (json, text) = fail.json();
                 self.set_error(&json, &text);
                 1
@@ -475,7 +515,7 @@ impl Inner {
         let result = self.call(self.timeout, move |slot, _| {
             let Some(movie) = slot.movie.as_mut() else {
                 let msg = "no movie is loaded";
-                return Err((err_json("nomovie", msg), msg.to_string(), false));
+                return (Err((err_json("nomovie", msg), msg.to_string(), false)), 0);
             };
             let result = match movie.render_at(time) {
                 Ok(frame) => {
@@ -495,13 +535,16 @@ impl Inner {
                 // Never touched again, not even dropped.
                 std::mem::forget(m);
             }
-            result.map(|(size, px)| (size, px, steps))
+            (result, steps)
         });
-        match result {
-            Ok(Ok((size, pixels, steps))) => {
+        // The steps of the frame just tried, whether or not it drew.
+        if let Ok((_, steps)) = &result {
+            self.last_steps = *steps;
+        }
+        match result.map(|(r, _)| r) {
+            Ok(Ok((size, pixels))) => {
                 self.size = size;
                 self.pixels = pixels;
-                self.last_steps = steps;
                 self.clear_error();
                 0
             }
@@ -525,15 +568,13 @@ impl Inner {
     }
 }
 
-/// Why a load is refused with `stuck` abandoned threads still running.
-fn refuse_load(stuck: usize) -> Option<String> {
-    (stuck >= MAX_STUCK_THREADS).then(|| {
-        format!(
-            "{stuck} abandoned worker threads are still running (the limit is \
-             {MAX_STUCK_THREADS}): a movie keeps running past its budget in work \
-             that cannot be stopped; no new load until some end"
-        )
-    })
+/// Why a call was refused at [`MAX_BUSY_THREADS`].
+fn busy_message() -> String {
+    format!(
+        "{MAX_BUSY_THREADS} worker threads are busy or abandoned past their budget \
+         ({} abandoned and still running); this call was not run, try it again later",
+        STUCK.load(Ordering::SeqCst)
+    )
 }
 
 /// The budget for `timeout_ms`: 0 (or not a number) for the default,
@@ -565,7 +606,14 @@ fn guard<R>(fallback: R, f: impl FnOnce() -> R) -> R {
 /// Run the body of an exported function that returns a status on a
 /// handle: a panic becomes status 1 with an error of kind `panic`.
 fn status(m: &PsanimMovie, f: impl FnOnce(&mut Inner) -> i32) -> i32 {
-    match catch_unwind(AssertUnwindSafe(|| f(&mut m.lock()))) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        let mut inner = m.lock();
+        let r = f(&mut inner);
+        if r == 0 {
+            inner.clear_error();
+        }
+        r
+    })) {
         Ok(r) => r,
         Err(_) => {
             let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -754,6 +802,7 @@ pub unsafe extern "C" fn psanim_unload(h: *mut PsanimMovie) -> i32 {
         inner.pixels = Vec::new();
         inner.size = (0, 0);
         inner.poisoned = None;
+        inner.last_steps = 0;
         inner.meta = CString::default();
         if !inner.loaded {
             return 0;
@@ -1040,8 +1089,8 @@ pub unsafe extern "C" fn psanim_poisoned(h: *mut PsanimMovie) -> i32 {
 }
 
 /// Abandoned worker threads still running: calls that ran past their
-/// budget in work nothing could stop. At [`MAX_STUCK_THREADS`] a load is
-/// refused (kind `stuck`) until some end.
+/// budget in work nothing could stop. They count towards
+/// [`MAX_BUSY_THREADS`] until they end.
 #[unsafe(no_mangle)]
 pub extern "C" fn psanim_stuck_threads() -> usize {
     STUCK.load(Ordering::SeqCst)
@@ -1090,6 +1139,32 @@ pub unsafe extern "C" fn psanim_catalog_source(name: *const c_char) -> *const c_
             .find(|e| e.0 == name)
             .map_or(std::ptr::null(), |e| e.1.as_ptr())
     })
+}
+
+/// For this crate's tests in a process of their own (`tests/busy.rs`).
+#[doc(hidden)]
+pub mod testing {
+    use super::*;
+
+    /// Run on the worker of `h` a job that sleeps for `sleep`, under
+    /// `deadline`: `"ok"`, `"timeout"` (abandoned), `"busy"` (refused) or
+    /// `"other"`.
+    ///
+    /// # Safety
+    /// `h` must be a live handle.
+    pub unsafe fn stall(h: *mut PsanimMovie, deadline: Duration, sleep: Duration) -> &'static str {
+        // SAFETY: the caller's contract.
+        let m = unsafe { handle(h) }.expect("a live handle");
+        match m
+            .lock()
+            .call(Some(deadline), move |_, _| std::thread::sleep(sleep))
+        {
+            Ok(()) => "ok",
+            Err(Fail::Timeout(_)) => "timeout",
+            Err(Fail::Busy) => "busy",
+            Err(_) => "other",
+        }
+    }
 }
 
 #[cfg(test)]
