@@ -887,8 +887,12 @@ mod tests {
             let a = [255u8, 180, 90][n % 3];
             for y in sy..(sy + side).min(h) {
                 for x in sx..(sx + side).min(w) {
-                    img[(y * w + x) * 4..(y * w + x) * 4 + 4]
-                        .copy_from_slice(&[a, a / 2, a / 3, a]);
+                    img[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&[
+                        a,
+                        a / 2,
+                        a / 3,
+                        a,
+                    ]);
                 }
             }
         }
@@ -943,7 +947,11 @@ mod tests {
     #[test]
     fn bounded_glow_equals_the_whole_canvas_glow() {
         let (w, h) = (96, 64);
-        for at in [vec![(40, 30, 6)], vec![(0, 10, 5), (88, 58, 8)], vec![(2, 2, 90)]] {
+        for at in [
+            vec![(40, 30, 6)],
+            vec![(0, 10, 5), (88, 58, 8)],
+            vec![(2, 2, 90)],
+        ] {
             for (sigma, strength) in [(2.5, 1.0), (4.0, 1.6), (0.0, 0.7), (40.0, 2.0)] {
                 let img = blocks(w, h, &at);
                 let mut whole = img.clone();
@@ -958,7 +966,12 @@ mod tests {
                 assert!(outside.iter().all(|b| *b == 0));
                 // A box larger than the drawing gives the same bytes.
                 let mut loose = img.clone();
-                let big = [ink[0].saturating_sub(5), ink[1], (ink[2] + 9).min(w), ink[3]];
+                let big = [
+                    ink[0].saturating_sub(5),
+                    ink[1],
+                    (ink[2] + 9).min(w),
+                    ink[3],
+                ];
                 glow_within(&mut loose, w, h, sigma, strength, &mut Vec::new(), big);
                 assert_eq!(loose, whole, "loose box, {at:?} sigma {sigma}");
             }
@@ -1001,7 +1014,13 @@ mod tests {
         let (w, h) = (40, 30);
         let img = blocks(w, h, &[(5, 4, 12), (20, 18, 9)]);
         let alpha: Vec<u8> = (0..w * h)
-            .map(|k| if (k % w) < 25 { (k * 13 % 256) as u8 } else { 0 })
+            .map(|k| {
+                if (k % w) < 25 {
+                    (k * 13 % 256) as u8
+                } else {
+                    0
+                }
+            })
             .collect();
         let support = [3, 2, 25, 26];
         let mut whole = img.clone();
