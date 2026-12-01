@@ -422,21 +422,26 @@ fn matrix_scale(m: &[f64; 6]) -> f64 {
 
 /// Take the canvas out of the interpreter, run `f` on its pixels, put it
 /// back.
-/// Clear every pixel outside `r` (x0, y0, x1, y1): what a blur or glow
-/// spread past a component's box.
-fn clear_outside(px: &mut [u8], w: usize, h: usize, r: [usize; 4]) {
-    if r == [0, 0, w, h] {
-        return;
+/// Clear every pixel of `area` outside `r` (both x0, y0, x1, y1), on a
+/// layer that is transparent outside `area`: what a blur or glow spread
+/// past a component's box. Returns the part of `area` left: the layer is
+/// transparent outside it.
+fn clear_outside(px: &mut [u8], w: usize, area: [usize; 4], r: [usize; 4]) -> [usize; 4] {
+    let keep = raster::intersect(area, r);
+    if keep == area {
+        return area;
     }
-    for y in 0..h {
+    let [x0, y0, x1, y1] = area;
+    for y in y0..y1 {
         let row = &mut px[y * w * 4..(y + 1) * w * 4];
-        if y < r[1] || y >= r[3] {
-            row.fill(0);
+        if y < keep[1] || y >= keep[3] || keep[2] <= keep[0] {
+            row[x0 * 4..x1 * 4].fill(0);
         } else {
-            row[..r[0].min(w) * 4].fill(0);
-            row[r[2].min(w) * 4..].fill(0);
+            row[x0 * 4..keep[0] * 4].fill(0);
+            row[keep[2] * 4..x1 * 4].fill(0);
         }
     }
+    keep
 }
 
 /// Put back the pixels outside `r` from `orig`: a blur or glow applied in
@@ -474,11 +479,9 @@ pub(crate) fn with_canvas_pixels(
         "`<< /Alpha 0.5 >> begingroup ... endgroup 4 blurlayer`",
     )?;
     let (w, h) = i.canvas_size();
-    let spare = ctx.borrow_mut().spare.take();
-    let spare = match spare {
-        Some(p) if (p.width(), p.height()) == (w, h) => p,
-        _ => Page::transparent(w, h).ok_or(PsError::Limitcheck)?,
-    };
+    // A spare stands in as the canvas while `f` runs; nothing paints on
+    // it, so it goes back with what it held.
+    let (spare, dirty) = take_spare(ctx, w, h)?;
     let mut canvas = i.swap_canvas(spare).map_err(|_| PsError::Rangecheck)?;
     let mut scratch = std::mem::take(&mut ctx.borrow_mut().scratch);
     f(
@@ -488,10 +491,37 @@ pub(crate) fn with_canvas_pixels(
         &mut scratch,
     );
     let spare = i.swap_canvas(canvas).map_err(|_| PsError::Rangecheck)?;
-    let mut c = ctx.borrow_mut();
-    c.scratch = scratch;
-    c.spare = Some(spare);
+    ctx.borrow_mut().scratch = scratch;
+    put_spare(ctx, spare, dirty);
     Ok(())
+}
+
+/// The most spare pages kept: enough for the layers a frame usually has
+/// open at once (a `glowing` inside a `faded` holds two, and its clip
+/// mask a third), so a frame allocates none.
+const MAX_SPARES: usize = 3;
+
+/// A canvas-sized page `w` by `h` from the spares, with the rectangle
+/// outside which it is transparent, or a new transparent one.
+fn take_spare(ctx: &Shared, w: u32, h: u32) -> Result<(Page, [usize; 4]), PsError> {
+    let mut c = ctx.borrow_mut();
+    while let Some((p, dirty)) = c.spares.pop() {
+        if (p.width(), p.height()) == (w, h) {
+            return Ok((p, dirty));
+        }
+    }
+    drop(c);
+    let p = Page::transparent(w, h).ok_or(PsError::Limitcheck)?;
+    Ok((p, [0, 0, 0, 0]))
+}
+
+/// Keep `page` as a spare; `dirty` holds every pixel of it that is not
+/// transparent black.
+pub(crate) fn put_spare(ctx: &Shared, page: Page, dirty: [usize; 4]) {
+    let mut c = ctx.borrow_mut();
+    if c.spares.len() < MAX_SPARES {
+        c.spares.push((page, dirty));
+    }
 }
 
 /// Open a layer for `who` (a phrase naming the word, for an error) and
@@ -506,14 +536,9 @@ pub(crate) fn begin_layer(i: &mut Interp, ctx: &Shared, who: &str, example: &str
         );
     }
     let (w, h) = i.canvas_size();
-    let spare = ctx.borrow_mut().spare.take();
-    let layer = match spare {
-        Some(mut p) if (p.width(), p.height()) == (w, h) => {
-            p.premultiplied_rgba8_mut().fill(0);
-            p
-        }
-        _ => Page::transparent(w, h).ok_or(PsError::Limitcheck)?,
-    };
+    // A spare is transparent but for its dirty rectangle: clear only that.
+    let (mut layer, dirty) = take_spare(ctx, w, h)?;
+    raster::clear_area(layer.premultiplied_rgba8_mut(), w as usize, dirty);
     let below = i.swap_canvas(layer).map_err(|_| PsError::Rangecheck)?;
     ctx.borrow_mut().layers.push(below);
     Ok(())
@@ -621,15 +646,28 @@ fn mask_end(i: &mut Interp, ctx: &Shared) -> OpResult {
     let page = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
     let (w, h) = (page.width() as usize, page.height() as usize);
     let px = page.premultiplied_rgba8();
+    // Only the painted box is read: outside it the mask is transparent.
+    let ink = raster::ink_area(px, w, h);
     let mut c = ctx.borrow_mut();
-    let clip = if px.chunks_exact(4).all(|p| p[3] == 255) {
+    let full = ink == Some([0, 0, w, h]) && px.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+    let clip = if full {
         None
     } else {
         let mut alpha = c.mask_pool.pop().unwrap_or_default();
         alpha.clear();
-        alpha.extend(px.chunks_exact(4).map(|p| p[3]));
+        alpha.resize(w * h, 0);
+        let [x0, y0, x1, y1] = ink.unwrap_or([0, 0, 0, 0]);
+        for y in y0..y1 {
+            let src = &px[(y * w + x0) * 4..(y * w + x1) * 4];
+            for (a, p) in alpha[y * w + x0..y * w + x1]
+                .iter_mut()
+                .zip(src.as_chunks::<4>().0)
+            {
+                *a = p[3];
+            }
+        }
         let mut s = [w, h, 0, 0];
-        for y in 0..h {
+        for y in y0..y1 {
             let row = &alpha[y * w..(y + 1) * w];
             if let (Some(a), Some(b)) = (
                 row.iter().position(|v| *v != 0),
@@ -644,17 +682,19 @@ fn mask_end(i: &mut Interp, ctx: &Shared) -> OpResult {
         Some(ClipMask { alpha, support: s })
     };
     c.clip_taken = Some(clip);
-    c.spare = Some(page);
+    drop(c);
+    put_spare(ctx, page, ink.unwrap_or([0, 0, 0, 0]));
     Ok(())
 }
 
 /// Confine an effect's spread to the clip it began under: zero what lies
 /// outside the clip (a layer, whose own drawing was clipped already), or
 /// with `orig`, put back what was there (the canvas, or a layer drawn on
-/// before the clip was set).
-fn apply_clip(px: &mut [u8], w: usize, h: usize, clip: &ClipMask, orig: Option<&[u8]>) {
+/// before the clip was set). Without `orig` only `within` is visited: the
+/// layer is transparent outside it.
+fn apply_clip(px: &mut [u8], w: usize, clip: &ClipMask, orig: Option<&[u8]>, within: [usize; 4]) {
     match orig {
-        None => raster::mask_multiply(px, w, h, &clip.alpha, clip.support),
+        None => raster::mask_multiply(px, w, &clip.alpha, clip.support, within),
         Some(o) => raster::mask_mix(px, o, &clip.alpha),
     }
 }
@@ -670,7 +710,17 @@ fn blend_named(ctx: &Shared, name: &str) -> Result<Blend, PsError> {
     }
 }
 
-fn end_layer(i: &mut Interp, ctx: &Shared, opacity: f64, blend: Blend, who: &str) -> OpResult {
+/// Close the innermost layer and composite it onto the page below. `area`
+/// is a rectangle outside which the layer is known to be transparent; none
+/// has it found.
+fn end_layer(
+    i: &mut Interp,
+    ctx: &Shared,
+    opacity: f64,
+    blend: Blend,
+    who: &str,
+    area: Option<[usize; 4]>,
+) -> OpResult {
     if ctx.borrow().layers.is_empty() {
         return fail(
             ctx,
@@ -682,15 +732,24 @@ fn end_layer(i: &mut Interp, ctx: &Shared, opacity: f64, blend: Blend, who: &str
     let Some(mut below) = ctx.borrow_mut().layers.pop() else {
         return fail(ctx, PsError::Rangecheck, "a layer is missing");
     };
-    raster::composite(
+    let (w, h) = i.canvas_size();
+    let (w, h) = (w as usize, h as usize);
+    let area = area.unwrap_or_else(|| {
+        raster::ink_area(i.canvas_premultiplied_rgba8(), w, h).unwrap_or([0, 0, 0, 0])
+    });
+    // Transparent pixels change nothing in any blend: only the layer's
+    // painted area is composited.
+    raster::composite_area(
         below.premultiplied_rgba8_mut(),
         i.canvas_premultiplied_rgba8(),
+        w,
+        area,
         opacity,
         blend,
     );
     let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
     // The finished layer is the right size to be the next spare.
-    ctx.borrow_mut().spare = Some(layer);
+    put_spare(ctx, layer, area);
     Ok(())
 }
 
@@ -714,7 +773,7 @@ fn spread_layer(i: &mut Interp, ctx: &Shared, radius: f64, strength: Option<f64>
             keep_outside(px, o, w, h, rect);
         }
         if let (Some(c), Some(o)) = (&clip, &orig) {
-            apply_clip(px, w, h, c, Some(o));
+            apply_clip(px, w, c, Some(o), [0, 0, w, h]);
         }
     })?;
     if let Some(c) = clip {
@@ -1586,32 +1645,37 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let (cw, ch) = i.canvas_size();
         let rect = ctx.borrow().effect_rect(cw as usize, ch as usize);
         let spread = end.blur > 0.0 || end.glow.1 > 0.0;
-        if end.blur > 0.0 {
+        // Every step below works on `area`, a rectangle outside which the
+        // layer is transparent: first the box of what was painted on it,
+        // then that grown by the spread, cut to the component's box and the
+        // clip. The page itself stays canvas-sized.
+        let mut area = None;
+        if spread {
             with_canvas_pixels(i, ctx, |p, w, h, scratch| {
-                raster::blur(p, w, h, end.blur * px, scratch);
-                clear_outside(p, w, h, rect);
-            })?;
-        }
-        if end.glow.1 > 0.0 {
-            with_canvas_pixels(i, ctx, |p, w, h, scratch| {
-                raster::glow(
-                    p,
-                    w,
-                    h,
-                    end.glow.0 * px,
-                    end.glow.1.clamp(0.0, 2.0),
-                    scratch,
-                );
-                clear_outside(p, w, h, rect);
+                let Some(mut a) = raster::ink_area(p, w, h) else {
+                    area = Some([0, 0, 0, 0]);
+                    return;
+                };
+                if end.blur > 0.0 {
+                    a = raster::blur_within(p, w, h, end.blur * px, scratch, a);
+                    a = clear_outside(p, w, a, rect);
+                }
+                if end.glow.1 > 0.0 && a[2] > a[0] {
+                    let (sigma, k) = (end.glow.0 * px, end.glow.1.clamp(0.0, 2.0));
+                    a = raster::glow_within(p, w, h, sigma, k, scratch, a);
+                    a = clear_outside(p, w, a, rect);
+                }
+                if let Some(clip) = &end.clip {
+                    apply_clip(p, w, clip, None, a);
+                    a = raster::intersect(a, clip.support);
+                }
+                area = Some(a);
             })?;
         }
         if let Some(clip) = end.clip {
-            if spread {
-                with_canvas_pixels(i, ctx, |p, w, h, _| apply_clip(p, w, h, &clip, None))?;
-            }
             ctx.borrow_mut().recycle_mask(clip);
         }
-        end_layer(i, ctx, end.opacity, end.blend, who)
+        end_layer(i, ctx, end.opacity, end.blend, who, area)
     });
     reg(interp, ctx, "endlayer", |i, ctx| {
         let opacity = i.pop_f64()?;
@@ -1621,13 +1685,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             opacity,
             Blend::Normal,
             "`beginlayer` ... `endlayer`",
+            None,
         )
     });
     reg(interp, ctx, "endlayerblend", |i, ctx| {
         let name = i.pop_name()?;
         let opacity = i.pop_f64()?;
         let blend = blend_named(ctx, &name)?;
-        end_layer(i, ctx, opacity, blend, "`beginlayer` ... `endlayerblend`")
+        end_layer(
+            i,
+            ctx,
+            opacity,
+            blend,
+            "`beginlayer` ... `endlayerblend`",
+            None,
+        )
     });
     // `.groupfaded` (the prelude) runs a `faded` or `blended` body as a
     // transparency group. `.groupopened` notes the group it opened and the
@@ -1810,7 +1882,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 }
             }
             if let (Some(c), Some(o)) = (&clip, &orig) {
-                apply_clip(px, w, h, c, Some(o));
+                apply_clip(px, w, c, Some(o), [0, 0, w, h]);
             }
         })?;
         if let Some(c) = clip {
@@ -1857,7 +1929,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 }
             }
             if let (Some(c), Some(o)) = (&clip, &orig) {
-                apply_clip(px, w, h, c, Some(o));
+                apply_clip(px, w, c, Some(o), [0, 0, w, h]);
             }
         })?;
         if let Some(c) = clip {
