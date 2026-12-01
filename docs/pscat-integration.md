@@ -22,13 +22,16 @@ no host API changed.
 
 `dbc1f1d` (#170) brought:
 
-- **Visible, in drykit (chalk):** PSCatLabs/pscat#1420, a growing stroke's
-  `/Tilt` lanes cut where the stroke is cut (fewer seams; the tip of a
-  growing `/Tilt` stroke is one straight cut), and PSCatLabs/pscat#1419,
-  a growing `/From 0 /To t` stroke keeps the whole stroke's chunks, so
-  its edge no longer shifts at a chunk boundary. The gallery's chalk
-  films change in their growth frames; the rest is byte-identical (the
-  pull request for #170 lists them).
+- **Drykit's part mode (chalk grown with `/From /To`):** PSCatLabs/pscat#1420,
+  a growing stroke's `/Tilt` lanes cut where the stroke is cut, and
+  PSCatLabs/pscat#1419, a growing stroke keeps the whole stroke's chunks,
+  so its edge no longer shifts at a chunk boundary. A test movie that
+  grows a `/Tilt` stroke differs at the tip by a few pixels a frame. No
+  gallery film changes: 16-frame sheets of all 45, and every frame of
+  Chalk Lecture, Chalk Proof, Birthday, Evening Harbour and Salt Roads,
+  are byte-identical with the old pin. (Chalk Proof reveals whole strokes
+  through a trimmed clip rather than growing them; Salt Roads' `/Tilt` is
+  the crawl's, not chalk's.)
 - **Panics contained at the `Interp` boundary** (PSCatLabs/pscat#1560): a
   panic inside a run returns `PsError::Panicked` and poisons that
   interpreter (`Interp::poisoned`), and other interpreters on the thread
