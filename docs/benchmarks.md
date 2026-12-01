@@ -211,14 +211,16 @@ The output is byte for byte what it was: every gallery film's 16-frame
 sheet, at the default size and at full size, and the catalog sheet, are
 identical before and after.
 
-Measured on 2026-12-01 on the same M4, on a heavily loaded machine (load
-average between 4 and 103 during the runs, most of the time above 40).
+Measured on 2026-12-01 on the same M4, on a machine other jobs were
+loading: the 1-minute load average, read after each run, ranged from 4
+to 103 (median 8, above 40 for 18 of the 120 runs).
 `psanim bench <movie> -j 1 --count 48`, main's binary (`2a1c532`), the
 branch's, and a second copy of main's as a control, interleaved, five
 rounds. The first figures are the median ms a frame `bench` reports
 (wall clock, so loaded), best of five and the middle run. The CPU
-column is the user and system time of the whole run (load, 48 frames
-twice), best of five. Main against its own copy shows the noise
+column is the user and system time of the whole run (loading the
+movie, the 48 frames one by one, then the same 48 again on one worker),
+best of five. Main against its own copy shows the noise
 floor: within 5% at best of five. The fire, fireworks and terminal probes place the catalog entry
 in a 1280x720 movie: fire in a 400 by 400 box, fireworks over the
 whole frame, the terminal in an 800 by 500 box. The last four are
@@ -238,17 +240,17 @@ one-line probes with an 80 by 40 rectangle.
 Reading it:
 
 - **A small layer is now cheap.** A small `blurred` or `glowing` went
-  from 2 to 4 ms a frame to under 1 ms; the most of it left is
-  `.clipmask` painting the clip on a layer of its own (a full-canvas
-  rectangle when nothing is clipped) and one read of the layer to find
-  what was painted.
+  from 2 to 4 ms a frame to under 1 ms. What is left was not measured
+  piece by piece; it likely includes `.clipmask` painting the clip on a
+  layer of its own (a full-canvas rectangle when nothing is clipped) and
+  one read of the layer to find what was painted.
 - **Placed components gain a few ms a frame**: the fire about 20%, the
   terminal about 20% at best of five.
 - **A large layer gains little.** The fireworks glow over the whole frame
   and News Sign's radius-60 blurs reach most of its width, so their
   layers were already as big as the canvas; they move by about 10%, at
-  the edge of the noise. What is left of their cost is the blur itself
-  and the drawing.
+  the edge of the noise. Their remaining cost was not broken down; the
+  blur of a large area and the drawing itself are the likely bulk.
 
 ## PSCat's libraries, per frame
 
