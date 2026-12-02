@@ -557,6 +557,13 @@ keyframes aload pop translate
 1 0.5 0.3 setrgbcolor 0 0 24 0 360 arc fill
 ```
 
+The easing named after a key shapes the arrival only; the next key's
+easing shapes the departure. Where a motion should go on through a key,
+make them agree there: `/quad-in` into `/sine-inout` arrives at speed
+and leaves from rest, so the motion stops dead (`/quad-in` then
+`/quad-out` carries the speed through). `smoothkeys` passes through
+every key without stopping.
+
 ## Procedures that take time as a parameter
 
 Write motion once against `now`, then reuse it under different scopes:
