@@ -1,0 +1,34 @@
+{
+  "widgets": [
+    {
+      "name": "floating-clock",
+      "entry": "clock-digital",
+      "time": "run",
+      "fps": 2,
+      "params": { "Signal": "clock", "Seconds": 1, "Theme": "amber", "Panel": 0 },
+      "place": "floating",
+      "desktop": { "height": 60 },
+      "signals": { "clock": { "feed": "clock" } }
+    },
+    {
+      "name": "desktop-monitor",
+      "source": "../widgets/monitor.ps",
+      "time": "run",
+      "fps": 2,
+      "place": "desktop",
+      "desktop": { "height": 226 },
+      "signals": {
+        "cpu": { "feed": "system", "metric": "cpu" },
+        "core": { "feed": "system", "metric": "cores" },
+        "memory": { "feed": "system", "metric": "memory" },
+        "memory_used": { "feed": "system", "metric": "memory_used" },
+        "memory_total": { "feed": "system", "metric": "memory_total" },
+        "pressure": { "feed": "system", "metric": "pressure" },
+        "net_in": { "feed": "system", "metric": "net_in" },
+        "net_out": { "feed": "system", "metric": "net_out" },
+        "battery": { "feed": "system", "metric": "battery" },
+        "charging": { "feed": "system", "metric": "charging" }
+      }
+    }
+  ]
+}

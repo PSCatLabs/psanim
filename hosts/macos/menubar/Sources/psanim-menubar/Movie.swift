@@ -17,6 +17,11 @@ struct MovieMeta {
     var pixelWidth: Int
     var pixelHeight: Int
     var title: String
+    /// The canvas in the program's units (`/Size`): the pointer is given in these.
+    var unitWidth: Double = 0
+    var unitHeight: Double = 0
+    /// Width over height, from the canvas.
+    var aspect: Double? { unitWidth > 0 && unitHeight > 0 ? unitWidth / unitHeight : nil }
 }
 
 /// A rendered frame: premultiplied RGBA, rows top to bottom.
@@ -80,8 +85,11 @@ final class Movie {
     }
 
     /// Load a catalog entry or a program's text with params, `height`
-    /// pixels high, with a wall-clock budget per call.
-    func load(entry: String?, source: String?, params: [String: String], height: Int, timeoutMs: Double) throws -> MovieMeta {
+    /// pixels high (or `width` pixels wide, when given), with a wall-clock
+    /// budget per call.
+    func load(entry: String?, source: String?, params: [String: String], height: Int, width: Int? = nil,
+              timeoutMs: Double) throws -> MovieMeta
+    {
         guard let h = handle else { throw MovieError(kind: "closed", message: "the movie is closed") }
         for (k, v) in params.sorted(by: { $0.key < $1.key }) {
             if psanim_param(h, try Self.checked(k, "a parameter name"), try Self.checked(v, "parameter \(k)")) != 0 {
@@ -89,7 +97,11 @@ final class Movie {
             }
         }
         var o = psanim_options()
-        o.height = UInt32(min(4096, max(1, height)))
+        if let width {
+            o.width = UInt32(min(4096, max(1, width)))
+        } else {
+            o.height = UInt32(min(4096, max(1, height)))
+        }
         o.timeout_ms = timeoutMs
         o.premultiplied = 1
         let status: Int32
@@ -116,7 +128,7 @@ final class Movie {
                 duration: num("duration"), fps: num("fps"),
                 loop: (m["loop"] as? Bool) ?? false, pure: (m["mode"] as? String ?? "pure") == "pure"),
             pixelWidth: Int(num("pixel_width")), pixelHeight: Int(num("pixel_height")),
-            title: m["title"] as? String ?? "")
+            title: m["title"] as? String ?? "", unitWidth: num("width"), unitHeight: num("height"))
     }
 
     func setSignal(_ name: String, _ value: Double) {
@@ -132,12 +144,31 @@ final class Movie {
         _ = psanim_record_signal(h, name, t, value)
     }
 
+    /// An event on the track `name` at movie time `t` (`/name sinceevent`).
+    func event(_ name: String, at t: Double) {
+        guard let h = handle, !name.contains("\0") else { return }
+        _ = psanim_event(h, name, t)
+    }
+
+    /// Forget the track's events (a loop's clock went round).
+    func clearEvents(_ name: String) {
+        guard let h = handle, !name.contains("\0") else { return }
+        _ = psanim_clear_events(h, name)
+    }
+
     /// Whether rendering `t` now, with the signals as set, would draw the
     /// last render's picture again (the engine knows which time words,
     /// signals and events that frame read). False when it cannot tell.
     func unchanged(at t: Double) -> Bool {
         guard let h = handle else { return false }
         return psanim_unchanged(h, t) == 1
+    }
+
+    /// What the last frame drawn read (`psanim_frame_reads`): JSON, empty
+    /// when the last render drew nothing.
+    func frameReads() -> String {
+        guard let h = handle, let p = psanim_frame_reads(h) else { return "" }
+        return String(cString: p)
     }
 
     func render(at t: Double) throws -> Frame {

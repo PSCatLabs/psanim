@@ -1,6 +1,6 @@
 // psanim-menubar: psanim widgets in the macOS menu bar.
 //
-//   psanim-menubar [CONFIG] [--stats] [--timer]
+//   psanim-menubar [CONFIG] [--stats] [--timer] [--open-panel NAME] [--positions FILE]
 //   psanim-menubar [CONFIG] --render-once DIR [--at SECONDS]
 //
 // CONFIG defaults to ~/.config/psanim/widgets.json; without it the clock
@@ -9,7 +9,7 @@ import AppKit
 import PsanimHostCore
 
 let usage = """
-    usage: psanim-menubar [CONFIG] [--stats] [--timer] [--open-panel NAME]
+    usage: psanim-menubar [CONFIG] [--stats] [--timer] [--open-panel NAME] [--positions FILE]
            psanim-menubar [CONFIG] --render-once DIR [--at SECONDS]
 
     CONFIG     the widgets file (default ~/.config/psanim/widgets.json)
@@ -19,6 +19,9 @@ let usage = """
                ignore lock and sleep
     --open-panel NAME
                diagnostics: open that widget's panel at launch, as a click would
+    --positions FILE
+               where desktop widgets' positions and sizes are kept (default
+               ~/Library/Application Support/psanim/desktop-widgets.json)
     --render-once DIR
                no UI: poll each feed once (a system feed every `every` seconds
                until --at, in real time), render each widget's menu-bar and
@@ -34,6 +37,7 @@ var at = 1.0
 var stats = false
 var timerPacing = false
 var openPanel: String?
+var positionsPath: String?
 while !args.isEmpty {
     let a = args.removeFirst()
     switch a {
@@ -49,6 +53,9 @@ while !args.isEmpty {
     case "--open-panel":
         guard !args.isEmpty else { log(usage); exit(2) }
         openPanel = args.removeFirst()
+    case "--positions":
+        guard !args.isEmpty else { log(usage); exit(2) }
+        positionsPath = args.removeFirst()
     case "-h", "--help":
         print(usage)
         exit(0)
@@ -79,6 +86,8 @@ if let dir = renderOnce {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)   // menu bar only: no Dock icon, no main menu
-let delegate = AppDelegate(config: config, stats: stats, timerPacing: timerPacing, openPanel: openPanel)
+let positionsURL = positionsPath.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? PositionStore.defaultURL
+let delegate = AppDelegate(
+    config: config, stats: stats, timerPacing: timerPacing, openPanel: openPanel, positionsURL: positionsURL)
 app.delegate = delegate
 app.run()
