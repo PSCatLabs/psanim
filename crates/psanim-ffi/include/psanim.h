@@ -148,6 +148,15 @@ const char *psanim_output(psanim_movie *h);
  * a render that ran no frame (a refused one, a poisoned or missing movie). */
 double psanim_last_steps(psanim_movie *h);
 
+/* What the last frame drawn read of its inputs, as JSON:
+ * {"time":bool,"signals":[names],"events":[names],"complete":bool}; time
+ * is a read of the clock, complete false when the frame read more than
+ * the engine keeps track of. Empty when the last render drew nothing (none
+ * yet, a failed one, after a load or unload). Valid until the next render,
+ * load, unload or close. A host can tell from it whether a movie uses an
+ * input at all (a desktop widget that reads no pointer). */
+const char *psanim_frame_reads(psanim_movie *h);
+
 /* 1 if a panic in the engine stopped the movie, else 0. */
 int32_t psanim_poisoned(psanim_movie *h);
 

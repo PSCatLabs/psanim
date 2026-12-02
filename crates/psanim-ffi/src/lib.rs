@@ -264,6 +264,21 @@ fn err_json(kind: &str, message: &str) -> String {
     )
 }
 
+/// [`psanim::FrameReads`] as the JSON [`psanim_frame_reads`] returns.
+fn reads_json(r: &psanim::FrameReads) -> String {
+    let list = |names: &[String]| {
+        let items: Vec<String> = names.iter().map(|n| json_str(n)).collect();
+        format!("[{}]", items.join(","))
+    };
+    format!(
+        "{{\"time\":{},\"signals\":{},\"events\":{},\"complete\":{}}}",
+        r.time,
+        list(&r.signals),
+        list(&r.events),
+        r.complete
+    )
+}
+
 fn json_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -301,6 +316,9 @@ struct Inner {
     pixels: Vec<u8>,
     size: (u32, u32),
     last_steps: u64,
+    /// What the last frame drawn read, as JSON ([`reads_json`]); empty
+    /// when the last render drew nothing.
+    reads: CString,
     meta: CString,
     error: CString,
     error_text: CString,
@@ -332,6 +350,7 @@ impl Inner {
             pixels: Vec::new(),
             size: (0, 0),
             last_steps: 0,
+            reads: CString::default(),
             meta: CString::default(),
             error: CString::default(),
             error_text: CString::default(),
@@ -464,6 +483,7 @@ impl Inner {
         self.premultiplied = opts.premultiplied != 0;
         self.poisoned = None;
         self.last_steps = 0;
+        self.reads = CString::default();
         self.pixels = Vec::new();
         self.size = (0, 0);
         self.meta = CString::default();
@@ -545,6 +565,7 @@ impl Inner {
         // Steps belong to the frame tried now, even if no answer comes (a
         // refused render, a poisoned movie, no movie).
         self.last_steps = 0;
+        self.reads = CString::default();
         if let Some((json, text)) = self.poisoned.clone() {
             self.set_error(&json, &text);
             return 1;
@@ -558,7 +579,11 @@ impl Inner {
         let result = self.call(self.timeout, move |slot, _| {
             let Some(movie) = slot.movie.as_mut() else {
                 let msg = "no movie is loaded";
-                return (Err((err_json("nomovie", msg), msg.to_string(), false)), 0);
+                return (
+                    Err((err_json("nomovie", msg), msg.to_string(), false)),
+                    0,
+                    String::new(),
+                );
             };
             let result = match movie.render_at(time) {
                 Ok(frame) => {
@@ -572,19 +597,28 @@ impl Inner {
                 Err(e) => Err((e.to_json().to_string(), e.to_string(), e.kind == "panic")),
             };
             let steps = movie.last_frame_steps();
+            let reads = if result.is_ok() {
+                movie
+                    .last_frame_reads()
+                    .map(|r| reads_json(&r))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             if movie.poisoned().is_some()
                 && let Some(m) = slot.movie.take()
             {
                 // Never touched again, not even dropped.
                 std::mem::forget(m);
             }
-            (result, steps)
+            (result, steps, reads)
         });
         // The steps of the frame just tried, whether or not it drew.
-        if let Ok((_, steps)) = &result {
+        if let Ok((_, steps, reads)) = &result {
             self.last_steps = *steps;
+            self.reads = cstring(reads);
         }
-        match result.map(|(r, _)| r) {
+        match result.map(|(r, _, _)| r) {
             Ok(Ok((size, pixels))) => {
                 self.size = size;
                 self.pixels = pixels;
@@ -846,6 +880,7 @@ pub unsafe extern "C" fn psanim_unload(h: *mut PsanimMovie) -> i32 {
         inner.size = (0, 0);
         inner.poisoned = None;
         inner.last_steps = 0;
+        inner.reads = CString::default();
         inner.meta = CString::default();
         if !inner.loaded {
             return 0;
@@ -1147,6 +1182,22 @@ pub unsafe extern "C" fn psanim_output(h: *mut PsanimMovie) -> *const c_char {
 pub unsafe extern "C" fn psanim_last_steps(h: *mut PsanimMovie) -> f64 {
     // SAFETY: the caller's contract.
     unsafe { handle(h) }.map_or(0.0, |m| guard(0.0, || m.lock().last_steps as f64))
+}
+
+/// What the last frame drawn read of its inputs, as JSON:
+/// `{"time":bool,"signals":[names],"events":[names],"complete":bool}`
+/// (`Movie::last_frame_reads`). Empty when the last render drew nothing
+/// (none yet, a failed or refused one, after a load or unload). Valid
+/// until the next render, load, unload or close.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_frame_reads(h: *mut PsanimMovie) -> *const c_char {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(c"".as_ptr(), |m| {
+        guard(c"".as_ptr(), || m.lock().reads.as_ptr())
+    })
 }
 
 /// 1 if the handle's movie was stopped by a panic in the engine (every

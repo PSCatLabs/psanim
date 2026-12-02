@@ -73,6 +73,10 @@ final class Surface {
     var onImage: ((CGImage, Frame?, MovieError?) -> Void)?
     /// A load succeeded (on the main thread).
     var onLoad: ((MovieMeta) -> Void)?
+    /// While set, what each frame drawn read of its inputs is passed to
+    /// `onReads` (nil when it could not be read).
+    var watchReads = false
+    var onReads: ((FrameReadSummary?) -> Void)?
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
@@ -234,6 +238,7 @@ final class Surface {
         // shown, and the engine's last good frame may still stand (a busy
         // worker, an image that could not be made), so render.
         let showingFrame = lastPixels != nil
+        let wantReads = watchReads
         queue.async { [weak self] in
             for (k, t, v) in readings { movie.recordSignal(k, at: t, v) }
             for (k, v) in signals { movie.setSignal(k, v) }
@@ -250,8 +255,10 @@ final class Surface {
             }
             var result: Result<(Frame, CGImage), MovieError>
             var poisoned = false
+            var reads: FrameReadSummary?
             do {
                 var f = try movie.render(at: at)
+                if wantReads { reads = FrameReadSummary(json: movie.frameReads()) }
                 if template { f.pixels = Images.templatePixels(f) }
                 if let img = Images.image(f) {
                     result = .success((f, img))
@@ -272,6 +279,7 @@ final class Surface {
                     self.streak.succeeded()
                     self.lastError = nil
                     self.framesDrawn += 1
+                    if wantReads { self.onReads?(reads) }
                     // The same picture again: leave the image alone, so
                     // nothing is redrawn and nothing can flicker.
                     if frame.pixels == self.lastPixels {

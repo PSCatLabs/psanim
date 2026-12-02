@@ -28,7 +28,7 @@ static void *const exported[] = {
     (void *)psanim_copy_pixels,  (void *)psanim_meta,          (void *)psanim_error,
     (void *)psanim_error_text,   (void *)psanim_output,        (void *)psanim_last_steps,
     (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
-    (void *)psanim_stuck_threads, (void *)psanim_unchanged,
+    (void *)psanim_stuck_threads, (void *)psanim_unchanged,      (void *)psanim_frame_reads,
 };
 
 #define CHECK(cond, ...)                                                   \
@@ -150,6 +150,11 @@ int main(int argc, char **argv) {
     CHECK(psanim_unchanged(h, 1.0) == 1, "unchanged at the same time");
     CHECK(psanim_unchanged(h, 2.0) == 0, "changed a second later");
     CHECK(psanim_unchanged(NULL, 1.0) == -1, "unchanged on a null handle");
+    /* What that frame read: the clock, and no pointer. */
+    const char *reads = psanim_frame_reads(h);
+    CHECK(strstr(reads, "\"time\":true") != NULL, "reads: %s", reads);
+    CHECK(strstr(reads, "mousex") == NULL && strstr(reads, "click") == NULL, "reads: %s", reads);
+    CHECK(psanim_frame_reads(NULL)[0] == '\0', "reads on a null handle");
 
     /* A second handle at once, on its own thread. */
     psanim_movie *g = psanim_new();

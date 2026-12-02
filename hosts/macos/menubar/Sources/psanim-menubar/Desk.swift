@@ -1,10 +1,11 @@
 // A widget on the desktop or floating (issue #203): a borderless,
 // non-activating panel showing the movie's frames, transparent around
 // them. A click goes to the movie as an event and the pointer as signals;
-// a Command-drag moves the window and a drag on an edge or corner (or a
-// Command-drag on the bottom-right) resizes it. The movie is opened again
-// at the new pixel size once a resize pauses. Position, size and the lock
-// are remembered per widget name.
+// a Command-drag moves the window (a plain drag too, when the movie reads
+// no pointer) and a drag on an edge or corner (or a Command-drag on the
+// bottom-right) resizes it. The movie is opened again at the new pixel
+// size once a resize pauses. Position, size, the lock, hiding and "Keep in
+// Front" are remembered per widget name.
 import AppKit
 import PsanimHostCore
 import QuartzCore
@@ -72,6 +73,13 @@ final class DesktopPanel: NSPanel {
 final class DesktopView: NSView {
     weak var desk: Desk?
     let imageLayer = CALayer()
+    /// The grab places, shown while Command is held over the widget: a
+    /// faint outline (light over dark) and a bottom-right handle.
+    private let outline = CAShapeLayer()
+    private let outlineDark = CAShapeLayer()
+    private let handle = CAShapeLayer()
+    private let handleDark = CAShapeLayer()
+    private var grips: (shown: Bool, handle: Bool) = (false, false)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -80,6 +88,41 @@ final class DesktopView: NSView {
         imageLayer.contentsGravity = .resize
         imageLayer.minificationFilter = .trilinear
         layer?.addSublayer(imageLayer)
+        for (l, light) in [(outlineDark, false), (outline, true), (handleDark, false), (handle, true)] {
+            l.fillColor = nil
+            l.strokeColor = light ? CGColor(gray: 1, alpha: 0.6) : CGColor(gray: 0, alpha: 0.35)
+            l.lineWidth = 1
+            l.isHidden = true
+            l.actions = ["hidden": NSNull(), "path": NSNull(), "position": NSNull(), "bounds": NSNull()]
+            layer?.addSublayer(l)
+        }
+    }
+
+    /// Show or hide the grab places (`handle`: the resize corner too).
+    func showGrips(_ shown: Bool, handle withHandle: Bool) {
+        guard grips != (shown, withHandle) || shown else { return }
+        grips = (shown, withHandle)
+        let b = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        outline.path = CGPath(rect: b.insetBy(dx: 0.5, dy: 0.5), transform: nil)
+        outlineDark.path = CGPath(rect: b.insetBy(dx: 1.5, dy: 1.5), transform: nil)
+        // Three short diagonals in the bottom-right corner (y up).
+        let c = DesktopGeometry.commandCorner(b.size)
+        let grip = CGMutablePath()
+        for k in [0.35, 0.6, 0.85] {
+            let d = c * k
+            grip.move(to: CGPoint(x: b.maxX - d, y: b.minY + 2))
+            grip.addLine(to: CGPoint(x: b.maxX - 2, y: b.minY + d))
+        }
+        handle.path = grip
+        handleDark.path = grip.copy(using: [CGAffineTransform(translationX: -1, y: 0)])
+        handle.lineWidth = 1.5
+        outline.isHidden = !shown
+        outlineDark.isHidden = !shown
+        handle.isHidden = !(shown && withHandle)
+        handleDark.isHidden = !(shown && withHandle)
+        CATransaction.commit()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -92,7 +135,7 @@ final class DesktopView: NSView {
         super.updateTrackingAreas()
         if let area { removeTrackingArea(area) }
         let a = NSTrackingArea(
-            rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
+            rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .inVisibleRect],
             owner: self, userInfo: nil)
         addTrackingArea(a)
         area = a
@@ -107,6 +150,7 @@ final class DesktopView: NSView {
     override func mouseDragged(with e: NSEvent) { desk?.mouseDragged(e) }
     override func mouseUp(with e: NSEvent) { desk?.mouseUp(e) }
     override func mouseMoved(with e: NSEvent) { desk?.mouseMoved(e) }
+    override func cursorUpdate(with e: NSEvent) { desk?.updateCursor(e) }
     override func mouseEntered(with e: NSEvent) { desk?.mouseEntered(e) }
     override func mouseExited(with e: NSEvent) { desk?.mouseExited(e) }
     override func rightMouseDown(with e: NSEvent) { desk?.showMenu(e) }
@@ -133,7 +177,17 @@ final class Desk: NSObject, NSWindowDelegate {
     var locked: Bool { placement.locked }
     private let index: Int
     private let column: DefaultColumn
-    private(set) var hidden = false
+    /// Hidden from its menu (remembered until shown again).
+    var hidden: Bool { placement.hidden }
+    /// Above other windows ("Keep in Front", else the config's `place`).
+    var floats: Bool { placement.floats(configured: config.windowPlace ?? .desktop) }
+    /// Whether the movie reads the pointer, from what its frames read: a
+    /// plain drag moves a widget whose movie does not.
+    private var pointerUse = PointerUse()
+    /// The pointer is over the window, and Command is held.
+    private var inside = false
+    private var commandHeld = false
+    private var modifierTimer: Timer?
     /// The size of the picture shown, in pixels (nil before the first).
     private var shownPixels: CGSize?
     private var pointer = (x: 0.0, y: 0.0, down: 0.0, hover: 0.0)
@@ -144,7 +198,11 @@ final class Desk: NSObject, NSWindowDelegate {
 
     /// Open the widget's panel beside this view.
     var onOpenPanel: ((NSView) -> Void)?
-    var onHide: (() -> Void)?
+    /// Hidden or shown again.
+    var onVisibility: (() -> Void)?
+    /// Whether some widget is hidden, and show them all (for the menu).
+    var anyHidden: (() -> Bool)?
+    var onShowHidden: (() -> Void)?
     var onImage: ((MovieError?) -> Void)?
 
     var scale: CGFloat { window.backingScaleFactor }
@@ -180,23 +238,35 @@ final class Desk: NSObject, NSWindowDelegate {
         window.becomesKeyOnlyIfNeeded = true
         window.ignoresMouseEvents = config.desktop.clickThrough
         window.title = config.name
-        if config.windowPlace == .floating {
-            window.level = .floating
-            window.isFloatingPanel = true
-        } else {
-            // Above the desktop's icons, below every ordinary window.
-            window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-        }
+        applyLevel()
         var behavior: NSWindow.CollectionBehavior = [.stationary, .ignoresCycle, .fullScreenAuxiliary]
         if config.desktop.spaces == .all { behavior.insert(.canJoinAllSpaces) }
         window.collectionBehavior = behavior
         window.delegate = self
         window.setFrameOrigin(DesktopGeometry.snap(frame.origin, scale: scale))
-        window.orderFrontRegardless()
+        if !placement.hidden { window.orderFrontRegardless() }
         column.join(index: index) { [weak self] in self?.restack() }
         surface.onLoad = { [weak self] meta in self?.loaded(meta) }
         surface.onImage = { [weak self] img, _, err in self?.show(img, err) }
+        surface.watchReads = true
+        surface.onReads = { [weak self] r in
+            guard let self else { return }
+            pointerUse.note(r)
+            if !pointerUse.watching { surface.watchReads = false }
+        }
         surface.load()
+    }
+
+    /// The window level: floating above other windows, or just above the
+    /// desktop's icons, below every ordinary window.
+    private func applyLevel() {
+        if floats {
+            window.level = .floating
+            window.isFloatingPanel = true
+        } else {
+            window.isFloatingPanel = false
+            window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        }
     }
 
     // MARK: frames
@@ -333,14 +403,54 @@ final class Desk: NSObject, NSWindowDelegate {
 
     private func point(_ e: NSEvent) -> CGPoint { view.convert(e.locationInWindow, from: nil) }
 
+    private var resizable: Bool { !locked && config.desktop.resize != .fixed }
+
     private func edges(at p: CGPoint, command: Bool) -> ResizeEdges {
-        guard !locked, config.desktop.resize != .fixed else { return [] }
+        guard resizable else { return [] }
         let b = view.bounds.size
         // A Command-drag from the bottom-right corner resizes; so does a
         // drag on any edge, within a band that leaves small widgets usable.
-        let corner = min(20, min(b.width, b.height) / 3)
+        let corner = DesktopGeometry.commandCorner(b)
         if command && p.x >= b.width - corner && p.y <= corner { return [.right, .bottom] }
-        return ResizeEdges.at(p, size: b, band: min(6, min(b.width, b.height) / 8))
+        return ResizeEdges.at(p, size: b, band: DesktopGeometry.edgeBand(b))
+    }
+
+    /// The cursor for a press here: a resize arrow on an edge or corner.
+    private func cursor(for edges: ResizeEdges) -> NSCursor {
+        if edges.isEmpty { return .arrow }
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition
+            switch (edges.contains(.top), edges.contains(.bottom), edges.contains(.left), edges.contains(.right)) {
+            case (true, _, true, _): position = .topLeft
+            case (true, _, _, true): position = .topRight
+            case (_, true, true, _): position = .bottomLeft
+            case (_, true, _, true): position = .bottomRight
+            case (true, _, _, _): position = .top
+            case (_, true, _, _): position = .bottom
+            case (_, _, true, _): position = .left
+            default: position = .right
+            }
+            return .frameResize(position: position, directions: .all)
+        }
+        if edges == [.left] || edges == [.right] { return .resizeLeftRight }
+        if edges == [.top] || edges == [.bottom] { return .resizeUpDown }
+        return .crosshair
+    }
+
+    /// The cursor for where the pointer is (a drag in progress keeps its own).
+    func updateCursor(_ e: NSEvent? = nil) {
+        guard drag == nil else { return }
+        let p = e.map(point) ?? view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        cursor(for: edges(at: p, command: commandHeld)).set()
+    }
+
+    /// Command held over the widget: show where it can be grabbed.
+    private func modifiersChanged(_ flags: NSEvent.ModifierFlags) {
+        let held = flags.contains(.command)
+        guard held != commandHeld else { return }
+        commandHeld = held
+        view.showGrips(inside && held && !locked, handle: resizable)
+        if inside { updateCursor() }
     }
 
     private func setPointer(_ e: NSEvent) {
@@ -352,18 +462,29 @@ final class Desk: NSObject, NSWindowDelegate {
         }
     }
 
+    /// A press that is neither a move nor a resize: the movie's (or none).
+    private var pressToMovie = false
+
     func mouseDown(_ e: NSEvent) {
         if e.modifierFlags.contains(.control) { showMenu(e); return }
         let command = e.modifierFlags.contains(.command)
-        let edges = edges(at: point(e), command: command)
-        if !edges.isEmpty {
+        pressToMovie = false
+        switch PressAction.of(edges: edges(at: point(e), command: command), command: command, locked: locked,
+                              plainMoves: pointerUse.plainDragMoves)
+        {
+        case .resize(let edges):
             drag = (.resize(edges), NSEvent.mouseLocation, window.frame)
             return
-        }
-        if command {
-            if !locked { drag = (.move, NSEvent.mouseLocation, window.frame) }
+        case .move:
+            drag = (.move, NSEvent.mouseLocation, window.frame)
+            NSCursor.closedHand.set()
             return
+        case .none:
+            return
+        case .movie:
+            break
         }
+        pressToMovie = true
         pointer.down = 1
         setPointer(e)
         surface.event("click", elapsed: CACurrentMediaTime() - widgetStart)
@@ -374,7 +495,10 @@ final class Desk: NSObject, NSWindowDelegate {
     var widgetStart: CFTimeInterval = CACurrentMediaTime()
 
     func mouseDragged(_ e: NSEvent) {
-        guard let d = drag else { setPointer(e); return }
+        guard let d = drag else {
+            if pressToMovie { setPointer(e) }
+            return
+        }
         let m = NSEvent.mouseLocation
         let delta = CGSize(width: m.x - d.mouse.x, height: m.y - d.mouse.y)
         switch d.kind {
@@ -408,8 +532,11 @@ final class Desk: NSObject, NSWindowDelegate {
                 }
                 remember()
             }
+            updateCursor(e)
             return
         }
+        guard pressToMovie else { return }
+        pressToMovie = false
         pointer.down = 0
         setPointer(e)
         surface.markDirty()
@@ -417,29 +544,40 @@ final class Desk: NSObject, NSWindowDelegate {
 
     func mouseMoved(_ e: NSEvent) {
         setPointer(e)
-        let edges = edges(at: point(e), command: e.modifierFlags.contains(.command))
-        if edges.isEmpty {
-            NSCursor.arrow.set()
-        } else if edges == [.left] || edges == [.right] {
-            NSCursor.resizeLeftRight.set()
-        } else if edges == [.top] || edges == [.bottom] {
-            NSCursor.resizeUpDown.set()
-        } else {
-            NSCursor.crosshair.set()
-        }
+        modifiersChanged(e.modifierFlags)
+        updateCursor(e)
     }
 
     func mouseEntered(_ e: NSEvent) {
+        inside = true
         pointer.hover = 1
         setPointer(e)
         surface.markDirty()
+        // The app is seldom active, so it gets no flagsChanged: Command is
+        // read while the pointer is over the window.
+        commandHeld = false
+        modifiersChanged(e.modifierFlags)
+        modifierTimer?.invalidate()
+        modifierTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.modifiersChanged(NSEvent.modifierFlags)
+        }
+        updateCursor(e)
     }
 
     func mouseExited(_ e: NSEvent) {
+        stopWatchingModifiers()
         pointer.hover = 0
         pointer.down = 0
         surface.markDirty()
-        NSCursor.arrow.set()
+        if drag == nil { NSCursor.arrow.set() }
+    }
+
+    private func stopWatchingModifiers() {
+        inside = false
+        modifierTimer?.invalidate()
+        modifierTimer = nil
+        view.showGrips(false, handle: false)
+        commandHeld = false
     }
 
     // MARK: menu
@@ -454,7 +592,10 @@ final class Desk: NSObject, NSWindowDelegate {
         }
         add("Open Panel", #selector(openPanel))
         add(locked ? "Unlock Position" : "Lock Position", #selector(toggleLock))
-        add("Hide Until Relaunch", #selector(hide))
+        add("Keep in Front", #selector(toggleFront))
+        menu.items.last?.state = floats ? .on : .off
+        add("Hide", #selector(hide))
+        if anyHidden?() == true { add("Show Hidden Widgets", #selector(showHidden)) }
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit psanim", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         quit.target = NSApp
@@ -469,22 +610,54 @@ final class Desk: NSObject, NSWindowDelegate {
         remember()
     }
 
+    /// Floating above other windows, or on the desktop below them.
+    @objc private func toggleFront() {
+        placement.front = !floats
+        applyLevel()
+        remember()
+    }
+
+    @objc private func showHidden() { onShowHidden?() }
+
     @objc private func hide() {
-        hidden = true
+        placement.hidden = true
+        remember()
+        mouseLeft()
         window.orderOut(nil)
-        onHide?()
+        onVisibility?()
+    }
+
+    /// Shown again ("Show Hidden Widgets").
+    func unhide() {
+        guard placement.hidden else { return }
+        placement.hidden = false
+        remember()
+        showPlacement()
+        window.orderFrontRegardless()
+        surface.markDirty()
+        onVisibility?()
+    }
+
+    /// The pointer is no longer over the window (it was hidden).
+    private func mouseLeft() {
+        stopWatchingModifiers()
+        pointer.hover = 0
+        pointer.down = 0
+        pressToMovie = false
+        drag = nil
     }
 
     func stats() -> String {
         let vis = hidden ? "hidden" : (window.occlusionState.contains(.visible) ? "visible" : "occluded")
         let f = window.frame
-        return "\(config.windowPlace?.rawValue ?? "desktop")[\(vis) \(Int(f.width))x\(Int(f.height))pt at \(Int(f.minX)),\(Int(f.maxY))\(locked ? " locked" : "")]"
+        return "\(floats ? "floating" : "desktop")[\(vis) \(Int(f.width))x\(Int(f.height))pt at \(Int(f.minX)),\(Int(f.maxY))\(locked ? " locked" : "")]"
     }
 
     var lastError: MovieError? { surface.lastError }
 
     func close() {
         reloadTimer?.invalidate()
+        modifierTimer?.invalidate()
         surface.close()
         window.orderOut(nil)
     }

@@ -164,6 +164,13 @@ final class Movie {
         return psanim_unchanged(h, t) == 1
     }
 
+    /// What the last frame drawn read (`psanim_frame_reads`): JSON, empty
+    /// when the last render drew nothing.
+    func frameReads() -> String {
+        guard let h = handle, let p = psanim_frame_reads(h) else { return "" }
+        return String(cString: p)
+    }
+
     func render(at t: Double) throws -> Frame {
         guard let h = handle else { throw MovieError(kind: "closed", message: "the movie is closed") }
         if psanim_render(h, t) != 0 { throw lastError() }

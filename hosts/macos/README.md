@@ -261,10 +261,20 @@ their theme's panel: with `Panel 0` the dark themes (`midnight`, `amber`,
 `phosphor`) suit a dark desktop and `paper` a light one; on the other
 kind the unlit segments show as dark (or pale) ghosts.
 
-- **Moving.** Command-drag the widget. A plain click is the movie's.
-- **Resizing.** Drag an edge or a corner (a band of up to 6 points
-  inside the window's edge; corners take twice that), or Command-drag from
-  the bottom-right corner. While you drag, the last frame is shown scaled;
+- **Moving.** Command-drag the widget. A plain drag moves it too when
+  its movie does not use the pointer: the host asks the library what each
+  frame read (`psanim_frame_reads`), and once a frame has read `mousex`,
+  `mousey`, `mousedown`, `hover` or the `click` event (or more than the
+  engine keeps track of), a plain click and drag are the movie's for as
+  long as the widget runs, and only a Command-drag moves it. Until a
+  first frame is drawn the movie is assumed to use the pointer. A locked
+  widget never moves.
+- **Resizing.** Drag an edge or a corner (a band of up to 11 points
+  inside the window's edge, at most a sixth of its short side; corners
+  take twice that), or Command-drag from the bottom-right corner. Over an
+  edge or a corner the pointer becomes a resize arrow. While Command is
+  held over a widget that is not locked, a faint outline shows its edges
+  and, when it can be resized, a handle marks the bottom-right corner. While you drag, the last frame is shown scaled;
   0.3 s after the pointer stops, and when the button is released, the
   movie is opened again at the new size in pixels (the library takes a
   width or a height and the movie's shape gives the other), so it is
@@ -274,11 +284,14 @@ kind the unlit segments show as dark (or pale) ghosts.
   the screen's visible area and the library's 4096 pixels a side. The
   edge band takes the press, so a click within it resizes (by nothing)
   rather than reaching the movie; on a small widget the band is
-  narrower (an eighth of its short side). `resize` `fixed` or a lock
+  narrower (a sixth of its short side). `resize` `fixed` or a lock
   gives the whole window to the movie.
-- **Remembered.** Position (the top-left corner), size and the lock are
-  kept per widget name in `~/Library/Application Support/psanim/desktop-widgets.json`
-  (or `--positions FILE`), written after each move, resize or lock. The
+- **Remembered.** Position (the top-left corner), size, the lock,
+  whether it is hidden (`"hidden": true`) and "Keep in Front"
+  (`"front": true` or `false`, written only once chosen) are kept per
+  widget name in `~/Library/Application Support/psanim/desktop-widgets.json`
+  (or `--positions FILE`), written after each move, resize, lock, hide,
+  show or switch. The
   size is kept only once you have resized the widget: until then the
   config's `height` or `size` decides it, and with `resize` `fixed` it
   always does. Two configs with a widget of the same name share its
@@ -303,14 +316,30 @@ kind the unlit segments show as dark (or pale) ghosts.
   pointer input.
 - **Menu.** Right-click or Control-click: Open Panel (the popover with
   the panel view, beside the window), Lock Position or Unlock Position
-  (locked, it cannot be moved or resized; remembered), Hide Until
-  Relaunch, Quit psanim. Hiding the last thing the app shows (no
-  menu-bar item, no other window) quits it, since nothing would be left
-  to bring a widget back.
+  (locked, it cannot be moved or resized; remembered), Keep in Front,
+  Hide, Show Hidden Widgets (when another widget is hidden), Quit psanim.
+- **Keep in Front** (a check mark) switches the window between floating
+  above other windows and sitting on the desktop below them, at once.
+  The choice is remembered per widget and overrides the window part of
+  the config's `place` (`desktop` or `floating`); a `menubar` part is
+  unchanged. Until it is chosen, `place` decides.
+- **Hide and show.** Hide takes the window away and is remembered: the
+  widget stays hidden across relaunches until shown again. Show Hidden
+  Widgets brings back every hidden widget; it is in the menu of any
+  widget's menu-bar item (right-click or Control-click the item; greyed
+  out when nothing is hidden), in its panel (a button, shown when
+  something is hidden), and in the right-click menu of any desktop widget
+  still shown. When nothing is left to show (no widget in the menu bar
+  and every desktop widget hidden, after a Hide or at launch), the app
+  puts a menu-bar item of its own (an eye with a slash) whose menu has
+  Show Hidden Widgets and Quit psanim, and removes it once a widget is
+  shown again, so the app never runs with no way back. Editing the
+  positions file (`"hidden": true` to `false`, or removing the entry)
+  also shows it at the next launch.
 - **Pacing and sleep** are the menu-bar item's: the same display link
   (the first menu-bar item's, or with none in the menu bar, the first
   desktop window that can be seen; the link moves to another when that
-  one is hidden or covered), the same skipping and sleeping, and paused on
+  one is hidden or covered, and stops while every window is hidden), the same skipping and sleeping, and paused on
   sleep, display sleep, lock and a session switch. A window that other
   windows cover entirely (`occlusionState`) is not drawn. A window moved
   to a display of another scale is opened again at that scale's pixels.

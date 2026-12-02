@@ -116,7 +116,9 @@ public struct DesktopConfig: Decodable, Equatable {
 
 /// One widget's window as the user left it: the top-left corner and the
 /// size in points (Cocoa's global coordinates: y up, from the main
-/// display's bottom-left), and whether it is locked.
+/// display's bottom-left), whether it is locked, whether it is hidden, and
+/// whether it is kept in front of other windows (nil: as the config's
+/// `place` says).
 public struct SavedPlace: Codable, Equatable {
     public var x: Double
     /// The window's top edge.
@@ -124,16 +126,25 @@ public struct SavedPlace: Codable, Equatable {
     public var width: Double?
     public var height: Double?
     public var locked: Bool
+    /// Hidden from its menu ("Hide") until shown again.
+    public var hidden: Bool
+    /// "Keep in Front": true floating, false on the desktop; nil until the
+    /// user chooses, when the config's `place` decides.
+    public var front: Bool?
 
-    public init(x: Double, top: Double, width: Double? = nil, height: Double? = nil, locked: Bool = false) {
+    public init(x: Double, top: Double, width: Double? = nil, height: Double? = nil, locked: Bool = false,
+                hidden: Bool = false, front: Bool? = nil)
+    {
         self.x = x
         self.top = top
         self.width = width
         self.height = height
         self.locked = locked
+        self.hidden = hidden
+        self.front = front
     }
 
-    enum CodingKeys: String, CodingKey { case x, top, width, height, locked }
+    enum CodingKeys: String, CodingKey { case x, top, width, height, locked, hidden, front }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -142,6 +153,21 @@ public struct SavedPlace: Codable, Equatable {
         width = try c.decodeIfPresent(Double.self, forKey: .width)
         height = try c.decodeIfPresent(Double.self, forKey: .height)
         locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+        hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        front = try c.decodeIfPresent(Bool.self, forKey: .front)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(x, forKey: .x)
+        try c.encode(top, forKey: .top)
+        try c.encodeIfPresent(width, forKey: .width)
+        try c.encodeIfPresent(height, forKey: .height)
+        try c.encode(locked, forKey: .locked)
+        // Written only when set, so a file stays as it was for a widget
+        // never hidden or switched.
+        if hidden { try c.encode(true, forKey: .hidden) }
+        try c.encodeIfPresent(front, forKey: .front)
     }
 
     /// The window frame this describes (bottom-left origin).
@@ -273,6 +299,10 @@ public struct DeskPlacement: Equatable {
     /// The user resized it (now or before): the size is saved.
     public private(set) var sizeChosen: Bool
     public var locked: Bool
+    /// Hidden by the user ("Hide"), remembered until shown again.
+    public var hidden: Bool
+    /// The user's "Keep in Front" choice; nil: the config's `place`.
+    public var front: Bool?
     /// Placed by default, not by the user, a remembered place or the
     /// config's `position`: placed again as sizes become known.
     public private(set) var isDefault: Bool
@@ -290,6 +320,8 @@ public struct DeskPlacement: Equatable {
             sizeChosen = true
         }
         locked = saved?.locked ?? false
+        hidden = saved?.hidden ?? false
+        front = saved?.front
         isDefault = false
         if let s = saved {
             home = CGRect(x: s.x, y: s.top - size.height, width: size.width, height: size.height)
@@ -330,7 +362,13 @@ public struct DeskPlacement: Equatable {
     public var saved: SavedPlace {
         SavedPlace(x: Double(home.minX), top: Double(home.maxY),
                    width: sizeChosen ? Double(home.width) : nil, height: sizeChosen ? Double(home.height) : nil,
-                   locked: locked)
+                   locked: locked, hidden: hidden, front: front)
+    }
+
+    /// Whether the window floats above other windows: the user's choice,
+    /// else the config's `place` (`configured`, a desktop or floating place).
+    public func floats(configured: Place) -> Bool {
+        front ?? (configured == .floating)
     }
 
     /// Where it is shown on these screens (visible frames): `home`, moved
@@ -351,6 +389,19 @@ public enum DesktopGeometry {
     /// A widget's first place: this far in from the screen's top-right
     /// corner, each further widget below the last.
     public static let margin: CGFloat = 20
+
+    /// The band along each edge where a press resizes: about 11 points,
+    /// less on a small widget so its middle stays usable (at most a sixth
+    /// of the shorter side). Corners take twice it (`ResizeEdges.at`).
+    public static func edgeBand(_ size: CGSize) -> CGFloat {
+        max(0, min(11, min(size.width, size.height) / 6))
+    }
+
+    /// The bottom-right square where a Command-drag resizes, and where the
+    /// handle is drawn while Command is held.
+    public static func commandCorner(_ size: CGSize) -> CGFloat {
+        max(0, min(20, min(size.width, size.height) / 3))
+    }
 
     /// The largest rectangle of the movie's shape (`aspect` = width /
     /// height) inside `box`, centred.
@@ -552,5 +603,90 @@ public struct ResizeEdges: OptionSet, Equatable, Sendable {
         if e.contains(.left) && e.contains(.right) { e.remove(.left) }
         if e.contains(.top) && e.contains(.bottom) { e.remove(.top) }
         return e
+    }
+}
+
+// MARK: what a press does
+
+/// What the last frame a movie drew read of its inputs, from the
+/// library's `psanim_frame_reads` JSON.
+public struct FrameReadSummary: Equatable {
+    public var time: Bool
+    public var signals: [String]
+    public var events: [String]
+    /// False when the frame read more than the engine keeps track of.
+    public var complete: Bool
+
+    public init(time: Bool = false, signals: [String] = [], events: [String] = [], complete: Bool = true) {
+        self.time = time
+        self.signals = signals
+        self.events = events
+        self.complete = complete
+    }
+
+    /// nil for empty text (the last render drew nothing) or text that is
+    /// not the expected JSON.
+    public init?(json: String) {
+        guard !json.isEmpty, let data = json.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let time = o["time"] as? Bool, let signals = o["signals"] as? [String],
+              let events = o["events"] as? [String], let complete = o["complete"] as? Bool
+        else { return nil }
+        self.init(time: time, signals: signals, events: events, complete: complete)
+    }
+}
+
+/// Whether a desktop widget's movie uses the pointer: once any frame drawn
+/// has read a pointer signal or the click events (or read more than the
+/// engine could list), it does, for as long as the widget runs. Until a
+/// frame has been seen it is assumed to.
+public struct PointerUse: Equatable {
+    /// The signals a desktop window sets from the pointer.
+    public static let signals: Set<String> = ["mousex", "mousey", "mousedown", "hover"]
+    /// The event track a press adds to.
+    public static let events: Set<String> = ["click"]
+
+    /// A frame has been seen.
+    public private(set) var known = false
+    /// Some frame read the pointer.
+    public private(set) var used = false
+
+    public init() {}
+
+    /// A frame's reads (nil: none known, which changes nothing).
+    public mutating func note(_ r: FrameReadSummary?) {
+        guard let r else { return }
+        known = true
+        if !r.complete || r.signals.contains(where: Self.signals.contains) || r.events.contains(where: Self.events.contains) {
+            used = true
+        }
+    }
+
+    /// Whether more frames need looking at: not once the pointer is used.
+    public var watching: Bool { !used }
+
+    /// A plain drag moves the window: the movie is known not to use the pointer.
+    public var plainDragMoves: Bool { known && !used }
+}
+
+/// What a press on a desktop widget starts.
+public enum PressAction: Equatable {
+    /// Resize by these edges.
+    case resize(ResizeEdges)
+    /// Move the window.
+    case move
+    /// Give it to the movie (a click, the pointer down).
+    case movie
+    /// Nothing (a Command-press on a locked widget).
+    case none
+
+    /// `edges`: what the press grabs (empty when locked or not
+    /// resizable); `command`: Command is held; `plainMoves`: a plain drag
+    /// moves this widget (its movie does not use the pointer).
+    public static func of(edges: ResizeEdges, command: Bool, locked: Bool, plainMoves: Bool) -> PressAction {
+        if !edges.isEmpty && !locked { return .resize(edges) }
+        if command { return locked ? .none : .move }
+        if plainMoves && !locked { return .move }
+        return .movie
     }
 }

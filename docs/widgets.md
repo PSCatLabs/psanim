@@ -592,19 +592,31 @@ the config format and what was run. In short:
   `floating` (above other windows), or either with `menubar`. The window
   is a borderless, non-activating `NSPanel`, one per widget, transparent
   around the movie's pixels and without a shadow unless `shadow` asks, on
-  every Space unless `spaces` is `current`. Command-drag moves it; an edge
-  or corner drag (or a Command-drag from the bottom-right) resizes it,
+  every Space unless `spaces` is `current`. Command-drag moves it, and a
+  plain drag too when the movie reads no pointer input (the host asks
+  `psanim_frame_reads` what each frame read: once one reads `mousex`,
+  `mousey`, `mousedown`, `hover` or `click`, a plain drag is the movie's
+  for good); an edge or corner drag (a band of up to 11 points, with
+  resize cursors; Command shows a faint outline and a corner handle) or a
+  Command-drag from the bottom-right resizes it,
   keeping the movie's shape unless `resize` is `free` (or `fixed`: no
   resizing). While a resize is under way the last frame is shown scaled;
   when it pauses the movie is opened again at the new pixel size, so it
-  is drawn 1:1. The position, size and a lock are remembered per widget
-  name in `~/Library/Application Support/psanim/desktop-widgets.json`,
+  is drawn 1:1. The position, size, a lock, whether it is hidden and
+  whether it is kept in front are remembered per widget name in
+  `~/Library/Application Support/psanim/desktop-widgets.json`,
   and a window is kept on a screen when displays change. A click reaches
   the movie as the `click` event and the pointer as `mousex`, `mousey`,
   `mousedown` and `hover`, as `<psanim-widget>` gives them; a loop's new
   round clears the events. `click_through` makes the window ignore the
-  mouse. Right-click gives Open Panel, Lock or Unlock Position, Hide
-  Until Relaunch and Quit. Pacing, sleep and pausing are the menu-bar
+  mouse. Right-click gives Open Panel, Lock or Unlock Position, Keep in
+  Front (floating above other windows or on the desktop below them, at
+  once, overriding the window part of `place`), Hide, Show Hidden
+  Widgets and Quit. A hidden widget stays hidden across relaunches until
+  Show Hidden Widgets (in a menu-bar item's right-click menu and panel,
+  and in a shown widget's menu) brings it back; with no widget in the
+  menu bar and every window hidden, the app shows a menu-bar item of its
+  own for that, so it never runs with no way back. Pacing, sleep and pausing are the menu-bar
   item's, and a window that is covered is not drawn.
 
 What was run: `swift build`, `swift test` (feed parsing, config, the

@@ -424,3 +424,97 @@ private func defaultAt(_ s: CGSize) -> CGRect { DesktopGeometry.defaultFrame(ind
     // Below the first (whose bottom is 875 - 20 - 60 = 795), a margin apart.
     #expect(second.maxY == 795 - DesktopGeometry.margin)
 }
+
+// MARK: hide, keep in front, edges, plain drag (the owner's review of #206)
+
+@Test func hiddenAndFrontAreRemembered() throws {
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    var s = PositionStore.load(url).store
+    try s.set("clock", SavedPlace(x: 1, top: 2, hidden: true, front: true))
+    try s.set("meter", SavedPlace(x: 3, top: 4, front: false))
+    try s.set("plain", SavedPlace(x: 5, top: 6))
+    let back = PositionStore.load(url).store
+    #expect(back["clock"] == SavedPlace(x: 1, top: 2, hidden: true, front: true))
+    #expect(back["meter"]?.front == false)
+    #expect(back["meter"]?.hidden == false)
+    #expect(back["plain"]?.front == nil)
+    // Unset fields are not written; an older file reads as shown, as configured.
+    let text = try String(contentsOf: url, encoding: .utf8)
+    #expect(text.components(separatedBy: "\"hidden\"").count == 2)
+    #expect(text.components(separatedBy: "\"front\"").count == 3)
+    let old = #"{"version": 1, "widgets": {"a": {"x": 1, "top": 2, "locked": true}}}"#
+    try Data(old.utf8).write(to: url)
+    #expect(PositionStore.load(url).store["a"] == SavedPlace(x: 1, top: 2, locked: true, hidden: false, front: nil))
+}
+
+@Test func placementCarriesHiddenAndFront() {
+    let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    var p = DeskPlacement(saved: SavedPlace(x: 10, top: 500, hidden: true, front: false), box: CGSize(width: 60, height: 60),
+                          resize: .aspect, position: nil, primary: primary, defaultFrame: { CGRect(origin: .zero, size: $0) })
+    #expect(p.hidden)
+    #expect(!p.floats(configured: .floating), "the user's choice wins")
+    p.hidden = false
+    p.front = true
+    #expect(p.floats(configured: .desktop))
+    #expect(p.saved == SavedPlace(x: 10, top: 500, hidden: false, front: true))
+    let fresh = DeskPlacement(saved: nil, box: CGSize(width: 60, height: 60), resize: .aspect, position: nil,
+                              primary: primary, defaultFrame: { CGRect(origin: .zero, size: $0) })
+    #expect(!fresh.hidden)
+    #expect(fresh.floats(configured: .floating))
+    #expect(!fresh.floats(configured: .desktop))
+}
+
+@Test func theEdgeBandIsWideButLeavesTheMiddle() {
+    #expect(DesktopGeometry.edgeBand(CGSize(width: 300, height: 100)) == 11)
+    #expect(DesktopGeometry.edgeBand(CGSize(width: 300, height: 30)) == 5)   // a sixth of 30
+    #expect(DesktopGeometry.edgeBand(.zero) == 0)
+    let size = CGSize(width: 300, height: 100)
+    let band = DesktopGeometry.edgeBand(size)
+    #expect(ResizeEdges.at(CGPoint(x: 9, y: 50), size: size, band: band) == [.left])
+    #expect(ResizeEdges.at(CGPoint(x: 12, y: 50), size: size, band: band) == [])
+    #expect(ResizeEdges.at(CGPoint(x: 280, y: 5), size: size, band: band) == [.right, .bottom])
+    #expect(DesktopGeometry.commandCorner(size) == 20)
+    #expect(DesktopGeometry.commandCorner(CGSize(width: 30, height: 30)) == 10)
+}
+
+@Test func frameReadsParse() {
+    let r = FrameReadSummary(json: #"{"time":true,"signals":["build","hover"],"events":["click"],"complete":true}"#)
+    #expect(r == FrameReadSummary(time: true, signals: ["build", "hover"], events: ["click"], complete: true))
+    #expect(FrameReadSummary(json: "") == nil)
+    #expect(FrameReadSummary(json: "{}") == nil)
+}
+
+@Test func aPlainDragMovesOnlyAMovieThatIgnoresThePointer() {
+    var u = PointerUse()
+    #expect(!u.plainDragMoves, "unknown until a frame is seen")
+    u.note(nil)
+    #expect(!u.plainDragMoves)
+    u.note(FrameReadSummary(time: true, signals: ["cpu"], events: []))
+    #expect(u.plainDragMoves)
+    #expect(u.watching)
+    // One frame that reads the pointer is enough, for good.
+    u.note(FrameReadSummary(signals: ["cpu", "mousex"]))
+    #expect(!u.plainDragMoves)
+    #expect(!u.watching)
+    u.note(FrameReadSummary(signals: ["cpu"]))
+    #expect(!u.plainDragMoves)
+    for reads in [FrameReadSummary(signals: ["hover"]), FrameReadSummary(signals: ["mousedown"]),
+                  FrameReadSummary(events: ["click"]), FrameReadSummary(complete: false)] {
+        var v = PointerUse()
+        v.note(reads)
+        #expect(!v.plainDragMoves, "\(reads)")
+    }
+}
+
+@Test func whatAPressDoes() {
+    let edge: ResizeEdges = [.right]
+    #expect(PressAction.of(edges: edge, command: false, locked: false, plainMoves: false) == .resize(edge))
+    #expect(PressAction.of(edges: [], command: true, locked: false, plainMoves: false) == .move)
+    #expect(PressAction.of(edges: [], command: false, locked: false, plainMoves: false) == .movie)
+    #expect(PressAction.of(edges: [], command: false, locked: false, plainMoves: true) == .move)
+    // Locked widgets never move or resize.
+    #expect(PressAction.of(edges: edge, command: false, locked: true, plainMoves: true) == .movie)
+    #expect(PressAction.of(edges: [], command: true, locked: true, plainMoves: true) == .none)
+    #expect(PressAction.of(edges: [], command: false, locked: true, plainMoves: true) == .movie)
+}

@@ -16,6 +16,14 @@ final class Widget: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
     private let panelImage = NSImageView()
     private let panelStatus = NSTextField(wrappingLabelWithString: "")
+    private let showHiddenButton = NSButton(title: "Show Hidden Widgets", target: nil, action: nil)
+    /// Whether some desktop widget is hidden, and show them all (set by the app).
+    var anyHidden: (() -> Bool)? {
+        didSet { desk?.anyHidden = anyHidden }
+    }
+    var onShowHidden: (() -> Void)? {
+        didSet { desk?.onShowHidden = onShowHidden }
+    }
     private let t0 = CACurrentMediaTime()
     private var signals: [String: Double] = [:]
     private var feedErrors: [String: String] = [:]
@@ -68,6 +76,8 @@ final class Widget: NSObject, NSPopoverDelegate {
             button.imagePosition = .imageOnly
             button.target = self
             button.action = #selector(toggle(_:))
+            // A right-click (or Control-click) opens the item's menu.
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.toolTip = config.name
         }
         bar?.onImage = { [weak self] img, _, err in self?.showBar(img, err) }
@@ -225,7 +235,15 @@ final class Widget: NSObject, NSPopoverDelegate {
         let quit = NSButton(title: "Quit psanim", target: NSApp, action: #selector(NSApplication.terminate(_:)))
         quit.bezelStyle = .rounded
         quit.controlSize = .small
-        let stack = NSStackView(views: [panelImage, panelStatus, quit])
+        showHiddenButton.target = self
+        showHiddenButton.action = #selector(showHidden)
+        showHiddenButton.bezelStyle = .rounded
+        showHiddenButton.controlSize = .small
+        showHiddenButton.isHidden = true
+        let buttons = NSStackView(views: [showHiddenButton, quit])
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+        let stack = NSStackView(views: [panelImage, panelStatus, buttons])
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 8
@@ -238,6 +256,12 @@ final class Widget: NSObject, NSPopoverDelegate {
     }
 
     @objc private func toggle(_ sender: Any?) {
+        if let e = NSApp.currentEvent,
+           e.type == .rightMouseUp || e.modifierFlags.contains(.control)
+        {
+            showItemMenu()
+            return
+        }
         if popover.isShown {
             popover.performClose(sender)
             return
@@ -245,10 +269,40 @@ final class Widget: NSObject, NSPopoverDelegate {
         openPanel()
     }
 
+    /// The menu-bar item's menu: the panel, the hidden widgets, quit.
+    private func showItemMenu() {
+        guard let item else { return }
+        if popover.isShown { popover.performClose(nil) }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let open = NSMenuItem(title: "Open Panel", action: #selector(openPanelFromMenu), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+        let show = NSMenuItem(title: "Show Hidden Widgets", action: #selector(showHidden), keyEquivalent: "")
+        show.target = self
+        show.isEnabled = anyHidden?() ?? false
+        menu.addItem(show)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit psanim", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        quit.target = NSApp
+        menu.addItem(quit)
+        // Shown as the item's own menu, then taken off so a click opens the panel again.
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    @objc private func openPanelFromMenu() { openPanel() }
+
+    @objc private func showHidden() {
+        onShowHidden?()
+        showHiddenButton.isHidden = !(anyHidden?() ?? false)
+    }
+
     /// The panel, beside `view` (the desktop window, from its menu), else
     /// under the menu-bar item, else beside the desktop window.
     func openPanel(from view: NSView? = nil) {
-        guard let anchor = view ?? item?.button ?? desk?.view, !popover.isShown else { return }
+        guard let anchor = view ?? item?.button ?? desk.flatMap({ $0.hidden ? nil : $0.view }), !popover.isShown else { return }
         if panel == nil {
             let p = Surface(kind: .panel, widget: config, host: host,
                             heightPx: Int((panelHeightPoints * scale).rounded()))
@@ -258,6 +312,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         } else {
             panel?.markDirty()
         }
+        showHiddenButton.isHidden = !(anyHidden?() ?? false)
         updateStatus()
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
