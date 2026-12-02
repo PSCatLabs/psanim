@@ -295,7 +295,14 @@ stage {
 ```
 
 `smoothkeys` instead of `keyframes` passes through each framing without
-stopping: a tour. `boxA boxB boxunion` frames two things together.
+stopping: a tour. With `keyframes`, mind the easings on either side of a
+key the camera moves through: the speed into a key comes from the
+incoming easing and the speed out from the outgoing one, and nothing
+warns when they disagree. Arriving with an `-in` easing (or none) and
+leaving with an `-in` or `-inout` one, `/quad-in` into `/sine-inout`
+say, stops the move dead at the key and starts it again. Pair `-in`
+with `-out` to carry the speed through, use `-inout` on both sides for
+a deliberate pause, or use `smoothkeys`. `boxA boxB boxunion` frames two things together.
 `visiblebox` is what the frame shows, for skipping off-screen work.
 `box amount spotlight` washes everything drawn so far, except the box,
 toward the ground colour. It acts on what is already drawn: draw
