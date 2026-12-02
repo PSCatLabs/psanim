@@ -148,22 +148,27 @@ fn frame_with(name: &str, params: &[(&str, &str)], t: f64) -> Vec<u8> {
     at(&mut m, t)
 }
 
+/// An entry, its parameters, and the moment to look at.
+type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], f64);
+
 #[test]
 fn unlit_elements_take_their_own_opacity_over_whatever_is_behind() {
     // Each entry with no panel or ground under it, so every pixel is the
     // entry's own: lit elements, unlit ones, and transparency.
-    let cases: &[(&str, &[(&str, &str)])] = &[
-        ("clock-digital", &[("Panel", "0"), ("Blink", "0")]),
-        ("clock-ledsign", &[("Panel", "0"), ("Scroll", "0")]),
-        ("automaton", &[("Look", "led"), ("Ground", "none")]),
+    // The blinking clock at 0.75 s is in its dim half: unlit colons too.
+    let cases: &[Case] = &[
+        ("clock-digital", &[("Panel", "0"), ("Blink", "0")], 1.0),
+        ("clock-digital", &[("Panel", "0"), ("Blink", "1")], 0.75),
+        ("clock-ledsign", &[("Panel", "0"), ("Scroll", "0")], 1.0),
+        ("automaton", &[("Look", "led"), ("Ground", "none")], 1.0),
     ];
-    for (name, base) in cases {
+    for (name, base, t) in cases {
         let with = |unlit: Option<&str>| {
             let mut p = base.to_vec();
             if let Some(u) = unlit {
                 p.push(("Unlit", u));
             }
-            frame_with(name, &p, 1.0)
+            frame_with(name, &p, *t)
         };
         let (dflt, none, faint) = (with(None), with(Some("0")), with(Some("0.12")));
         let px = |v: &[u8]| v.as_chunks::<4>().0.to_vec();
