@@ -66,7 +66,7 @@ The panel has a Quit button. Other flags:
 
 | Flag | What it does |
 |---|---|
-| `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). Exits 1 if a widget failed without `"expect_error": true`. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
+| `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). Exits 1 if a widget failed without `"expect_error": true`, or if an image could not be written. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
 | `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
 | `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped. |
 | `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. |

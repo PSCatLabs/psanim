@@ -70,10 +70,13 @@ public func httpFeedValue(_ body: Data, path: String?, map: [String: Double], ot
 }
 
 /// Local seconds since midnight, with the fraction: the `clock` signal
-/// the web element sets.
+/// the web element sets. Wall-clock time from the calendar's components,
+/// not time elapsed since midnight, so it is right on a day with a
+/// daylight-saving change (noon is 43,200 either way).
 public func secondsSinceMidnight(_ date: Date = Date(), calendar: Calendar = .current) -> Double {
-    let start = calendar.startOfDay(for: date)
-    return date.timeIntervalSince(start)
+    let c = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: date)
+    let whole = (c.hour ?? 0) * 3600 + (c.minute ?? 0) * 60 + (c.second ?? 0)
+    return Double(whole) + Double(c.nanosecond ?? 0) / 1e9
 }
 
 /// Fetching a feed once. Blocking: call it off the main thread.
