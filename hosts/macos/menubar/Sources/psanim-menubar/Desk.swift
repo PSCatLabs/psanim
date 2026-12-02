@@ -144,6 +144,8 @@ final class DesktopView: NSView {
     override func layout() {
         super.layout()
         desk?.layoutImage()
+        // The grab places follow a resize while Command is held.
+        if grips.shown { showGrips(true, handle: grips.handle) }
     }
 
     override func mouseDown(with e: NSEvent) { desk?.mouseDown(e) }

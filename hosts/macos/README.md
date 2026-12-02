@@ -540,6 +540,18 @@ Xcode; Swift Testing ships with them), one external display at scale
   (`--render-once`, composites). `examples/desktop.json` for 5 s with no positions
   file: the floating clock (180 by 60) and the monitor (360 by 226) at
   the top right, their right edges 20 points in from the display's.
+- **The owner's review of #206** (Hide remembered and Show Hidden
+  Widgets, resize cursors and Command grips, Keep in Front, plain drag):
+  `swift test`, 6 more tests, 84 in all (hidden and front through the
+  positions file, an older file read as shown and as configured, the
+  placement's front over `place`, the edge band and Command corner, the
+  frame-reads JSON, the plain-drag decision and what a press does, locked
+  included); `psanim_frame_reads` in the FFI unit tests and the C smoke
+  test (the catalog clock reads the clock and no pointer; the desktop
+  example's monitor reads none either, so both move with a plain drag);
+  `hosts/macos/build.sh test`. The app itself was not run by the agent:
+  the cursors, the grips, the menus, the fallback menu-bar item and
+  dragging were not seen on screen.
 
 ## Not verified, and limits
 
