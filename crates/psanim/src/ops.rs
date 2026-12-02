@@ -2112,7 +2112,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // (path) .comppath (path)  a relative path read from the movie's own
-    //                          directory, when the host said what it is.
+    //                          directory, when the host said what it is,
+    //                          with `.` and `dir/..` folded out (`fold_dots`).
     reg(interp, ctx, ".comppath", |i, ctx| {
         let path = match i.pop_value()? {
             Value::String(s) => String::from_utf8_lossy(&s).into_owned(),
@@ -2130,6 +2131,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             Some(dir) if p.is_relative() => dir.join(p),
             _ => p.to_path_buf(),
         };
+        let full = fold_dots(&full);
         i.push_string(full.to_string_lossy().as_bytes());
         Ok(())
     });
@@ -2222,6 +2224,31 @@ pub(crate) struct ReelClip<'a> {
     /// The transition that leads into this clip and how long it lasts; it
     /// overlaps the end of the previous clip.
     pub lead: Option<(String, f64)>,
+}
+
+/// A path with `.` and `name/..` folded out, by its text alone (the file
+/// system is not asked): `gallery/trailer/../neon/neon.ps` is
+/// `gallery/neon/neon.ps`. PSCat refuses any path with `..` in it, so this
+/// is what lets a film name a sibling directory's file when the read roots
+/// include both. It never widens what can be read: the folded path is the
+/// one read, the read roots still decide, and a `..` with nothing before
+/// it to fold (`../x`, `a/../../x`) is kept, so PSCat still refuses it.
+fn fold_dots(p: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out: Vec<Component> = Vec::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.last(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            _ => out.push(c),
+        }
+    }
+    if out.is_empty() {
+        return std::path::PathBuf::from(".");
+    }
+    out.iter().collect()
 }
 
 /// Plan a reel against the interpreter's current definitions: a name is a
@@ -2387,3 +2414,21 @@ pub const TRANSITIONS: &[&str] = &[
     "push-right",
     "zoom",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::fold_dots;
+    use std::path::Path;
+
+    #[test]
+    fn fold_dots_folds_only_what_has_a_parent_to_fold() {
+        let f = |s: &str| fold_dots(Path::new(s)).to_string_lossy().into_owned();
+        assert_eq!(f("gallery/trailer/../neon/neon.ps"), "gallery/neon/neon.ps");
+        assert_eq!(f("./a/./b.ps"), "a/b.ps");
+        assert_eq!(f("/r/a/../b.ps"), "/r/b.ps");
+        // Nothing to fold: the `..` stays, and PSCat refuses the read.
+        assert_eq!(f("../x.ps"), "../x.ps");
+        assert_eq!(f("a/../../x.ps"), "../x.ps");
+        assert_eq!(f("a/.."), ".");
+    }
+}

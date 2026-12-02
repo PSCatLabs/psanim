@@ -158,6 +158,36 @@ fn a_movie_file_is_a_component_read_beside_the_movie() {
 }
 
 #[test]
+fn a_file_component_may_name_a_sibling_directory_inside_the_read_roots() {
+    // gallery/trailer/trailer.ps instances gallery/neon/neon.ps as
+    // `(../neon/neon.ps) component`, with the read root at gallery/.
+    let dir = std::env::temp_dir().join(format!("psanim-sib-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("host")).unwrap();
+    std::fs::create_dir_all(dir.join("film")).unwrap();
+    std::fs::write(
+        dir.join("film/film.ps"),
+        "<< /Size [20 20] /Duration 1 >> animation /scene { (film) == } def",
+    )
+    .unwrap();
+    let src = format!("{HEAD}/f (../film/film.ps) component /scene {{ /f << >> place }} def");
+    let opts = |root: &str| Options {
+        base_dir: Some(dir.join("host")),
+        read_roots: Some(vec![dir.join(root)]),
+        ..Options::default()
+    };
+    let mut m = Movie::load(&src, &opts("")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(printed(&mut m, 0.5), "(film)");
+    // With only its own directory readable, the sibling stays out of reach.
+    let e = Movie::load(&src, &opts("host")).err().expect("read outside the root");
+    assert!(format!("{e}").contains("invalidfileaccess"), "{e}");
+    // Folded or not, a path that climbs out of the read roots is refused.
+    let src = format!("{HEAD}/f (../../film/film.ps) component /scene {{ }} def");
+    let e = Movie::load(&src, &opts("")).err().expect("read above the root");
+    assert!(format!("{e}").contains("invalidfileaccess"), "{e}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn mistakes_are_explained() {
     let mut m = load("/scene { /nope << >> place } def");
     let e = m.render_at(0.0).unwrap_err().to_string();
