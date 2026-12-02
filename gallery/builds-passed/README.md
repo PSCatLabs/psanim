@@ -1,8 +1,9 @@
 # The Builds Passed
 
-A 16.9 second film (1280x720, 30 fps) in one continuous story: someone types
+An 18.2 second film (1280x720, 30 fps) in one continuous story: someone types
 `cargo test` at an old green terminal (in PSCat's Phosphor face), a grid of test dots fills in beside it
-while the pipeline lights up a stage at a time, the screen clears, the tube
+while the pipeline lights up a stage at a time, the tests pass and `./deploy`
+ships them (the pipeline's last stage), the screen clears, the tube
 shuts to a line, and the dashboard drops to the bottom of a night sky where
 "Huzzah! The builds passed" bursts in with fireworks and confetti.
 
@@ -37,11 +38,14 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
 - **Time comes from one place.** The terminal's session is a plan the host
   makes (`sessionplan`) and gives to the terminal as `/Plan`, so the host can
   ask it for marks (`session /built planmark`). The pipeline's stage
-  boundaries are marks (`/Times [ ty tb tt ... ]`). The dots read the plan
+  boundaries are marks (`/Times [ ty tb td tdd ]`), so no stage lights before
+  the screen shows its work: the deploy stage runs from the moment
+  `./deploy` is typed (#156). The dots read the plan
   itself: its `/Events` say when each line is printed, so on every frame
   the host counts the `test ` lines on the screen since the run began and
   places the matching still of the dots (`/Mode /value`, one instance for
-  each count). On their own clock they ran behind the screen (#141). Slow
+  each count, and one at `/Value -1`, not started, with no dot lit as
+  running before the run begins). On their own clock they ran behind the screen (#141). Slow
   the typing or add a line and everything after it moves.
 - **Persistence, but not while scrolling.** The terminal is made twice,
   with `/Persistence` 0.6 and 0, and the host places the second whenever
