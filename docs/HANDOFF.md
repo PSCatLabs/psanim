@@ -74,6 +74,71 @@ Working and tested on macOS (Apple silicon):
   `innermost_group_serial`, `gsave_depth`), and refuses what cannot work inside one.
   `docs/pscat-integration.md` has the rules.
 
+## Handoff, 2026-12-02 (session "psanim-orch")
+
+Read this first; it supersedes the older state lines below where they differ.
+
+### State
+- `main` is at `1ba17f5`. PSCat is pinned at `dbc1f1d` (`main`). CI runs on
+  Rust **1.100.1** (`SDLC.md` `toolchain`); run the gate with
+  `RUSTUP_TOOLCHAIN=1.100.1` (this machine's default is still 1.96.1).
+- Process: PSCat's shared `sdlcify` and `work-issue` skills, copied from
+  PSCat `1a87b40c` (#188). Ship an issue with `/work-issue <N>`.
+  `docs/merge-checklist.md` holds the two merge-time rules.
+- Milestones are releases: **0.2.0** (done, 27/27), **0.3.0** (26 open),
+  **0.4.0** (25 open), Backlog. Themes are labels: `widgets`,
+  `performance`, `platforms`, `audio`.
+- Nothing is released yet: no tag, no GitHub Release, no crate, no npm.
+
+### Today's plan: release 0.2.0
+The owner chose to release on 2026-12-02: 0.3.0 if done (it isn't), else
+`main` as **0.2.0**.
+1. **Owner:** `docs/RELEASING.md` one-time setup steps 1–3 (the `release`
+   environment with the owner as only reviewer; `v*` tags allowed on
+   `github-pages`; `RELEASE_ENABLED=true`). Not done as of 10:18 PST. The
+   `release-*` ruleset (step 4) is already applied (ruleset 28523006).
+2. **Codex batch review of every `codex-deferred` PR** once Codex's usage
+   limit resets (about 13:09 PST): #166, #168, #169, #172, #173, #174,
+   #182, #183, #185, #188, and #206 when merged. Claude reviewers stood
+   in for Codex (owner, 2026-12-01). Real findings become fix PRs.
+3. Cut `release-0.2`; Codex's full pass over the release branch (whole
+   tree for the first release); `scripts/release.sh 0.2.0-rc.1`; merge the
+   release PR; push the tag; the owner approves the `release` environment.
+   Then the final `v0.2.0`; the docs site deploys from that tag.
+
+### In flight
+- **PR #206 (#203): floating and resizable desktop widgets** in the macOS
+  host. Reviewed (Claude), all findings fixed at `f1f236c`, CI green,
+  **not merged: waiting for the owner's look on a real screen.** The
+  owner's running binary is in `../psanim-issue-203` at the older
+  `7a3b439`; the fixed build is in `../psanim-203-review`. The check:
+  `hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/desktop.json --stats`
+  (look, Cmd-drag to move, drag edges to resize, right-click menu, hide,
+  relaunch keeps place). Merge it as `codex-deferred` once the owner is
+  happy, then remove both worktrees.
+- **#58 (widgets)** stays open only for the owner's look at the menu-bar
+  host; the owner has run it and seen the items in the menu bar.
+
+### Next (0.3.0), suggested order
+#204 (widgets user guide, HTML; after #206), #207 (clocks' unlit segments
+transparent), #187 (PSCat pin to a5b1fbad or later: about 1.31x on chalk,
+hit regions, the Type 3 UTF-8 warning), #171 (stroke raster cache, up to
+10x on chalk films), #181 and #186 (sleep and monitor follow-ups), #177
+(agent visualizer), #205 (npm package), #1 and #4 (crates.io once PSCat
+0.8.0 is published), #190 then #176 and #198 (audio contract, live audio).
+
+### Audio
+Epic **#189**, scoped by a Fable-model agent: 13 sub-issues #190–#202.
+Nine owner decisions (D1–D9) are open in #189, each with a
+recommendation; D1 (bands as a bank of scalar signals) gates #190.
+
+### Other sessions
+The PSCat session ("postscript-interpreter-…"; find it with ListAgents)
+announces merges and answers questions. Its open items for psanim are in
+PSCat's 0.8.0 milestone (label `psanim`). The owner may open a one-off
+session in this folder to work on another project; it should not touch
+the #206 worktrees.
+
 ## Running the work: for the session that orchestrates
 
 Written 2026-11-30 by the session that ran issues #97 to #147, for the
