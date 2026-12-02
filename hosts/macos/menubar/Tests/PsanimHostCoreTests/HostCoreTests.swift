@@ -130,6 +130,22 @@ private func processes(matching marker: String) -> String {
     #expect(secondsSinceMidnight(d, calendar: cal) == 12 * 3600 + 34 * 60 + 56)
 }
 
+@Test func secondsSinceMidnightIsWallClockOnDaylightSavingDays() {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+    // 2026-03-08 springs forward (02:00 -> 03:00), 2026-11-01 falls back
+    // (02:00 -> 01:00): each day is 23 or 25 hours long, noon is still noon.
+    for day in [(3, 8), (11, 1)] {
+        let noon = cal.date(from: DateComponents(year: 2026, month: day.0, day: day.1, hour: 12))!
+        #expect(secondsSinceMidnight(noon, calendar: cal) == 12 * 3600)
+    }
+    let afterJump = cal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 3, minute: 30))!
+    #expect(secondsSinceMidnight(afterJump, calendar: cal) == 3 * 3600 + 30 * 60)
+    let fraction = cal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 23, minute: 59, second: 59))!
+        .addingTimeInterval(0.5)
+    #expect(abs(secondsSinceMidnight(fraction, calendar: cal) - 86_399.5) < 1e-3)
+}
+
 // MARK: config
 
 @Test func configParses() throws {

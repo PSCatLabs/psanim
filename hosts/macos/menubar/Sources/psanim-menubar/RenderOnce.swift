@@ -17,10 +17,18 @@ enum RenderOnce {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         print("psanim-menubar --render-once: library \(Movie.version), \(config.widgets.count) widget(s), t=\(formatNumber(elapsed)) s")
         var mismatches = 0
+        var unwritten = 0
         for w in config.widgets {
             var signals: [String: Double] = [:]
             var log = SignalLog()
-            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock && feed.feed != .system {
+            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock {
+                if feed.feed == .system {
+                    // Seeded as the app's Widget.init does; sampleSystem polls it.
+                    if let v = feed.initial {
+                        if feed.record { log.append(name, t: 0, value: v) } else { signals[name] = v }
+                    }
+                    continue
+                }
                 if let v = feed.initial { signals[name] = v }
                 switch FeedFetcher.fetch(feed) {
                 case .success(let v):
@@ -92,7 +100,10 @@ enum RenderOnce {
                             }
                         }
                     } catch {
-                        print("  \(base): \(error)")
+                        // Not a widget error: a run whose images were not
+                        // written fails, whatever `expect_error` says.
+                        unwritten += 1
+                        print("  \(base): could not write: \(error)")
                     }
                     if let e = error {
                         failed = true
@@ -107,8 +118,10 @@ enum RenderOnce {
                 print("  \(w.name): \(w.expectError ? "expected an error, got none" : "unexpected error")")
             }
         }
-        print(mismatches == 0 ? "ok" : "\(mismatches) widget(s) not as expected")
-        return mismatches == 0 ? 0 : 1
+        if mismatches > 0 { print("\(mismatches) widget(s) not as expected") }
+        if unwritten > 0 { print("\(unwritten) image(s) not written to \(out.path)") }
+        if mismatches == 0 && unwritten == 0 { print("ok") }
+        return mismatches == 0 && unwritten == 0 ? 0 : 1
     }
 
     /// Sample the widget's `system` feeds every `every` seconds from 0 to
