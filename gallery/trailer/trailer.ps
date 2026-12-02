@@ -1,0 +1,207 @@
+%!PS
+% The psanim trailer: a wall of live gallery films, a push into one of them,
+% then a cut of seven more and a title card. Every clip is the real film,
+% placed as a component and drawn frame by frame, not pasted video.
+%
+%   psanim render gallery/trailer/trailer.ps --read-root gallery -o trailer.mp4
+%   --param shape=square    the 1080x1080 cut, for feeds that crop to a square
+%
+% ReadRoot: ..
+% Poster: 1.6
+
+% ---- what can be edited ----------------------------------------------------
+% The shape, read before the declaration because it sets the canvas.
+/shape /shape (wide) param def
+/square shape (square) eq def
+square not shape (wide) ne and { (--param shape must be wide or square) raise } if
+
+% The cut: a beat for the wall, one per film, the title. Lengths in seconds;
+% a transition overlaps the beats on either side of it.
+/tx 0.4 def
+[ /wall 3.0
+  /neon 2.3       [tx /push-left]
+  /orrery 2.5     [tx /zoom]
+  /turing 2.6     [tx /wipe-left]
+  /departures 2.6 [tx /iris]
+  /midnight 2.6   [tx /push-left]
+  /banner 2.7     [tx /dissolve]
+  /huzzah 2.9     [0.5 /dip]
+  /title 4.6
+] storyboard
+
+<< /Size square { [1080 1080] } { [1280 720] } ifelse
+   /Duration storylength /FPS 30
+   /Background [0.035 0.04 0.06]
+   % Changes in a frame that belong to the films themselves: the end of the
+   % push into the neon sign, the Turing machine's steps at four times speed,
+   % the clock's digits melting at midnight, the fireworks' flashes. Move these
+   % with the storyboard if it is retimed (`psanim check --all` names them).
+   /Cuts square
+     { [ 2.97 5.05 8.35 9.12 13.67 13.7 13.73 13.77 13.8 13.83 13.87 13.9 16.38 16.88 17.27 17.65 18.18 ] }
+     { [ 2.95 5.17 7.2 13.67 13.7 13.73 13.77 13.8 13.83 13.87 13.9 17.27 17.65 ] } ifelse
+   /Title (psanim: the trailer)
+   /Description (A launch trailer made of the gallery itself: a wall of live films, a push into the neon sign, then a planetary orrery, a Turing machine, a departures board, a clock at midnight, a banner printer and a fireworks finale, each the real film placed as a component, ending on the logo and the address.)
+>> animation
+/pktype use
+
+% ---- the films ---------------------------------------------------------------
+% Each is the gallery's own file, read through the read root above this one.
+% Instance names start with f- so they meet no name a film defines itself.
+/f-neon (../neon/neon.ps) component
+/f-orrery (../orrery/orrery.ps) component
+/f-turing (../turing/turing.ps) component
+/f-departures (../departures/departures.ps) component
+/f-midnight (../morph-clock/morph-clock.ps) component
+/f-banner (../banner/banner.ps) component
+/f-huzzah (../huzzah/huzzah.ps) component
+/f-tesseract (../tesseract/tesseract.ps) component
+/f-halftone (../halftone/halftone.ps) component
+/f-logo-file (../logo/logo.ps) component
+/f-logo /f-logo-file << /Params << /ground (transparent) >> >> instance
+
+% Where each clip starts in its film (seconds of the film), and how fast it runs.
+% The neon sign is already lit on the wall, so its clip carries on from there.
+/neon-in 1.6 def                 % its film time at the start of the wall
+/clips <<
+  /neon       [ neon-in 3.0 add 1 ]   % the second line strikes
+  /orrery     [ 2.0 1.6 ]
+  /turing     [ 31 4 ]                % the busy beaver's long stretch, at four times
+  /departures [ 13.4 1.2 ]            % the board turns over
+  /midnight   [ 61.4 1 ]              % 23:59:59 melts into 00:00:00
+  /banner     [ 34.6 1.4 ]            % the sheets close up into HELLO
+  /huzzah     [ 4.9 1 ]               % the release lands and the sky fills
+>> def
+
+% ---- places ------------------------------------------------------------------
+/W width def /H height def
+/vm W H lt { W } { H } ifelse 100 div def    % one vmin
+/full [0 0 W H] def
+% The wall: three rows of three tiles the canvas's shape (16:9 or square),
+% the middle one centred, so pushing into it ends on the whole canvas.
+/gap 1.6 vm mul def
+/tw W gap 4 mul sub 3 div def
+/th tw H mul W div def
+/vgap H th 3 mul sub 4 div def
+/tile { % col row -> box   (row 0 at the top)
+  2 dict begin /r exch def /c exch def
+  [ gap c tw gap add mul add   H vgap r 1 add th vgap add mul add sub   tw th ]
+  end } def
+% A film in a box zoomed by k about the fraction (fx, fy) of it.
+/zoombox { % box k fx fy -> box
+  4 dict begin /fy exch def /fx exch def /k exch def aload pop /h exch def /w exch def /y exch def /x exch def
+  [ x w fx mul k 1 sub mul sub  y h fy mul k 1 sub mul sub  w k mul  h k mul ]
+  end } def
+
+% ---- things at rest ----------------------------------------------------------
+% A film placed in a box, running from `start` in its own time at `speed`.
+/film { % /name box start speed -> -
+  4 dict begin /sp exch def /st exch def /b exch def /n exch def
+  n << /Box b /At st sp div neg /Speed sp /Before /hold /After /hold >> place
+  end } def
+/clipfilm { % /name box -> -   the film for the beat of that name, at its offset
+  2 dict begin /b exch def /n exch def
+  (f-) n 16 string cvs strcat cvn  b  clips n get aload pop  film
+  end } def
+
+% The file a clip comes from, in a small pill at the bottom left.
+/chip { % (name.ps) -> -
+  gsave 4 dict begin /fn exch def
+  /mono 3.2 vm mul face
+  /pad 1.4 vm mul def /m 3 vm mul def
+  0 0 0 setrgbcolor 0.62 setalpha
+  m m fn stringwidth pop pad 2 mul add 5.6 vm mul rectfill
+  1 setalpha 0.92 0.93 0.95 setrgbcolor
+  m pad add m 1.9 vm mul add moveto fn show
+  end grestore } def
+
+/clipbeat { % /name (file.ps) box -> -   paint the ground, the film, its file
+  3 dict begin /b exch def /fn exch def /n exch def
+  ground n b clipfilm fn chip
+  end } def
+
+% ---- the wall ----------------------------------------------------------------
+/wallfilms [
+  [ /f-orrery 0 0 4 1 ] [ /f-departures 1 0 6 1 ] [ /f-tesseract 2 0 3 1 ]
+  [ /f-turing 0 1 33 3 ] [ /f-neon 1 1 neon-in 1 ] [ /f-banner 2 1 21 1 ]
+  [ /f-halftone 0 2 5 1 ] [ /f-huzzah 1 2 8 1 ] [ /f-midnight 2 2 60 1 ]
+] def
+/wallorder [ 4 0 8 2 6 1 7 3 5 ] def        % the middle first
+/wall {
+  ground
+  % Push into the middle tile: it ends filling the canvas, as the neon clip.
+  span 0.75 sub span /cubic-in tween /pushu exch def
+  gsave
+  W 2 div H 2 div translate
+  pushu 1 W tw div between dup scale
+  W 2 div neg H 2 div neg translate
+  0 1 8 { /i exch def
+    wallfilms wallorder i get get aload pop /sp exch def /st exch def /r exch def /c exch def /n exch def
+    % Every tile is there from the first frame, sliding into place: the top
+    % row from the right, the bottom row from the left, the middle row's
+    % sides from their own edges.
+    /tdir [ [1 1 1] [-1 0 1] [-1 -1 -1] ] r get c get def
+    0 1.0 /cubic-out tween /tslide exch def
+    /b [ c r tile aload pop ] def
+    b 0 b 0 get 1 tslide sub W 0.3 mul mul tdir mul add put
+    0.08 0.09 0.12 setrgbcolor b aload pop rectfill
+    gsave b aload pop rectclip n b st sp film grestore
+  } for
+  grestore
+  % The line that says what they are, on a band over the bottom row.
+  0.35 span 0.75 sub /rise /fade {
+    gsave
+    0 0 0 setrgbcolor 0.7 setalpha 0 0 W 15 vm mul rectfill 1 setalpha
+    /fg ink /body 5 vm mul face
+    (Every film here is one PostScript program) [ 0 0 W 15 vm mul ] /c showin
+    grestore
+  } onstage
+} def
+
+% ---- the title card ----------------------------------------------------------
+% The logo film, what psanim is, the address; under them a strip of the films
+% the trailer showed, still running, drifting left.
+/stripfilms [ [/f-orrery 4 1] [/f-neon 6 1] [/f-turing 36 3] [/f-departures 15 1]
+              [/f-midnight 50 1] [/f-banner 37 1] [/f-huzzah 7 1] [/f-tesseract 5 1] [/f-halftone 6 1] ] def
+/sh square { 15 } { 17 } ifelse vm mul def          % the strip's height
+/sw sh 16 mul 9 div def                             % one film's width in it
+/sgap 1.2 vm mul def
+/titlecard {
+  ground
+  % The strip: one row of films at the bottom, moving the whole time.
+  gsave
+  0 now 3 vm mul mul sub W 0.1 mul sub
+  stripfilms { aload pop /sp exch def /st exch def /n exch def
+    dup /sx exch def /b [ sx sgap 2 mul sw sh ] def
+    0.08 0.09 0.12 setrgbcolor b aload pop rectfill
+    gsave b aload pop rectclip n b st sp film grestore
+    sw sgap add add
+  } forall pop
+  grestore
+  /logow square { 78 } { 70 } ifelse vm mul def
+  /logobox [ W logow sub 2 div  H 0.5 mul sh 0.5 mul add  2 vm mul add  logow  logow 400 mul 1140 div ] def
+  /line1 [ 0 logobox 1 get 9 vm mul sub W 8 vm mul ] def
+  /line2 [ 0 line1 1 get 7.5 vm mul sub W 6 vm mul ] def
+  0 [/zoom 0.6] { /f-logo << /Box logobox /Before /hold >> place } enters
+  0.45 {
+    /fg ink /body 7 vm mul face
+    (animation in PostScript) line1 /c placetext (animation in PostScript) /words 0.12 /rise kinetic
+  } delayed
+  1.0 /rise {
+    /accent ink /mono 5 vm mul face
+    (pscatlabs.github.io/psanim) line2 /c showin
+  } enters
+} def
+
+% ---- the film ----------------------------------------------------------------
+/scene {
+  /wall { wall } inbeat
+  /neon { /neon (neon.ps) full clipbeat } inbeat
+  /orrery { /orrery (orrery.ps) full clipbeat } inbeat
+  % The machine's tape and head, closer than the film shows them.
+  /turing { /turing (turing.ps) full 1.45 0.5 0.62 zoombox clipbeat } inbeat
+  /departures { /departures (departures.ps) full clipbeat } inbeat
+  /midnight { /midnight (morph-clock.ps) full clipbeat } inbeat
+  /banner { /banner (banner.ps) full clipbeat } inbeat
+  /huzzah { /huzzah (huzzah.ps) full clipbeat } inbeat
+  /title { titlecard } inbeat
+} def

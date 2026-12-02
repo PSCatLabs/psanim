@@ -72,9 +72,22 @@ fn exercise(what: &str, source: &str, dir: Option<&Path>) -> Result<(), String> 
             signals.extend(psanim::Signals::from_csv(&text).map_err(|e| format!("{what}: {e}"))?);
         }
     }
+    // A piece that places other pieces names the directory above them,
+    // relative to itself, as `% ReadRoot: ..`; the gallery scripts pass it too.
+    let mut roots: Vec<std::path::PathBuf> = dir.map(|d| vec![d.to_path_buf()]).unwrap_or_default();
+    for line in source.lines() {
+        if let Some(r) = line
+            .strip_prefix('%')
+            .map(str::trim_start)
+            .and_then(|l| l.strip_prefix("ReadRoot:"))
+        {
+            let root = dir.unwrap_or(Path::new(".")).join(r.trim());
+            roots.push(root.canonicalize().unwrap_or(root));
+        }
+    }
     let options = Options {
         scale: Scale::Width(160),
-        read_roots: Some(dir.map(|d| vec![d.to_path_buf()]).unwrap_or_default()),
+        read_roots: Some(roots),
         signals,
         // A program that reads files (a component, a playlist) finds them beside itself.
         base_dir: dir.map(Path::to_path_buf),

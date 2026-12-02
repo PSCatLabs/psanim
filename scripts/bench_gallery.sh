@@ -11,8 +11,9 @@ for d in gallery/*/; do
   name=$(basename "$d")
   sig=()
   for f in $(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "gallery/$name/$name.ps"); do sig+=(--signals "gallery/$name/$f"); done
+  for r in $(sed -n 's/^% *ReadRoot: *\([^ ]*\).*/\1/p' "gallery/$name/$name.ps"); do sig+=(--read-root "gallery/$name/$r"); done
   $P bench "gallery/$name/$name.ps" ${sig[@]+"${sig[@]}"} --json --count "${COUNT:-48}" > /tmp/psanim-bench.json
-  $P info "gallery/$name/$name.ps" --json > /tmp/psanim-info.json
+  $P info "gallery/$name/$name.ps" ${sig[@]+"${sig[@]}"} --json > /tmp/psanim-info.json
   python3 - "$name" <<'PY'
 import json, sys
 b = json.load(open('/tmp/psanim-bench.json')); i = json.load(open('/tmp/psanim-info.json'))['movie']

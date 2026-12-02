@@ -16,6 +16,7 @@ Sources of truth, none duplicated here:
 """
 import html
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -414,11 +415,17 @@ def signals_of(src):
     """The recordings a piece names with "% Signals: FILE.csv" lines (beside it)."""
     return re.findall(r"^% *Signals: *(\S+)", src.read_text(), re.M)
 
+def read_roots_of(src):
+    """The directories a piece that places other pieces may read, relative to it: "% ReadRoot: .." lines."""
+    return re.findall(r"^% *ReadRoot: *(\S+)", src.read_text(), re.M)
+
 def piece_info(src):
     """The piece's declaration, from the engine: every piece, rendered or not."""
     cmd = [str(PSANIM), "info", str(src), "--json"]
     for f in signals_of(src):
         cmd += ["--signals", str(src.parent / f)]
+    for r in read_roots_of(src):
+        cmd += ["--read-root", str((src.parent / r).resolve())]
     return json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)["movie"]
 
 def gallery_pieces():
@@ -453,10 +460,12 @@ def refresh_still(p):
 
 def render_cmd(p):
     """The command that renders a piece, with the recording it names in a
-    "% Signals: FILE.csv" line, if any."""
+    "% Signals: FILE.csv" line and the directory a "% ReadRoot: DIR" line names, if any."""
     n = p["name"]
     sigs = signals_of(p["src"])
-    return f"psanim render gallery/{n}/{n}.ps" + "".join(f" --signals gallery/{n}/{f}" for f in sigs) + f" -o {n}.mp4"
+    roots = [os.path.normpath(f"gallery/{n}/{r}") for r in read_roots_of(p["src"])]
+    return (f"psanim render gallery/{n}/{n}.ps" + "".join(f" --signals gallery/{n}/{f}" for f in sigs)
+            + "".join(f" --read-root {r}" for r in roots) + f" -o {n}.mp4")
 
 def build_gallery():
     pieces = gallery_pieces()
