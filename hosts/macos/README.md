@@ -141,9 +141,9 @@ The `desktop` block (used when `place` has `desktop` or `floating`):
 | `params` | Parameters over the widget's and the panel's: the desktop view starts as the panel's view. A catalog clock wants `"Panel": 0` here, to draw its digits on nothing rather than on its rounded panel. |
 | `shadow` | `true` gives the window a shadow. Default `false`: nothing around the movie's own pixels. |
 | `spaces` | `"all"` (the default): on every Space. `"current"`: on the Space it opened on. |
-| `click_through` | `true`: the window ignores the mouse, and clicks go to whatever is below. It cannot then be moved, resized or given its menu: place it first (or give `position`), then set this. |
+| `click_through` | `true`: the window ignores the mouse, and clicks go to whatever is below. It cannot then be moved, resized or given its menu: place it first (or give `position`), then set this. Only with `"menubar"` in `place` too (the config is refused otherwise): the menu-bar item's panel is then the way to quit. |
 | `resize` | `"aspect"` (the default): resizing keeps the movie's shape. `"free"`: any box, the movie fitted inside it and transparent around. `"fixed"`: not resizable. |
-| `position` | `[x, y]`: the top-left corner's first place, in points from the top-left of the main display. Without it a widget starts at the top right of the main display, each further one lower. Once the widget is moved or resized, the remembered place wins. |
+| `position` | `[x, y]`: the top-left corner's first place, in points from the top-left of the main display. Without it a widget starts at the top right of the primary display (the one with the menu bar in System Settings' arrangement), each further one below the last, by its real height and a 20-point gap. Once the widget is moved or resized, the remembered place wins. |
 
 A feed:
 
@@ -271,18 +271,27 @@ kind the unlit segments show as dark (or pale) ghosts.
   drawn 1:1 and stays crisp. With `resize` `aspect` the window keeps the
   movie's shape and, once the new frame comes, takes its exact size in
   pixels. A window is at least 16 points on its short side and at most
-  the screen's visible area and the library's 4096 pixels a side.
+  the screen's visible area and the library's 4096 pixels a side. The
+  edge band takes the press, so a click within it resizes (by nothing)
+  rather than reaching the movie; on a small widget the band is
+  narrower (an eighth of its short side). `resize` `fixed` or a lock
+  gives the whole window to the movie.
 - **Remembered.** Position (the top-left corner), size and the lock are
   kept per widget name in `~/Library/Application Support/psanim/desktop-widgets.json`
   (or `--positions FILE`), written after each move, resize or lock. The
   size is kept only once you have resized the widget: until then the
   config's `height` or `size` decides it, and with `resize` `fixed` it
-  always does. Two
-  configs with a widget of the same name share its place. At launch, and
-  when displays are added, removed or rearranged, a window is kept on a
-  screen: if its remembered place is on no screen it is moved onto the
-  nearest one, without saving that, so it returns to where you left it
-  when its display comes back.
+  always does. Two configs with a widget of the same name share its
+  place. A write reads the file again and replaces only that widget's
+  entry, so two hosts running at once keep each other's widgets. An
+  entry that cannot be read is skipped (the others kept); a file that
+  cannot be read whole is copied to `desktop-widgets.json.bak` before the
+  next write. What is saved is always where you put the widget: at
+  launch, and when displays are added, removed or rearranged, a window
+  whose place is on no screen is shown on the nearest one (moved, and
+  shrunk, keeping its shape, only if the screen is too small), but that
+  forced place is never saved, not even by a lock or a move of another
+  widget, so it returns to where you left it when its display comes back.
 - **Pointer.** Before each frame the window sets `mousex` and `mousey`
   (the pointer in the movie's units, y up, clamped to the picture),
   `mousedown` (1 while the button is down) and `hover` (1 while the
@@ -300,7 +309,8 @@ kind the unlit segments show as dark (or pale) ghosts.
   to bring a widget back.
 - **Pacing and sleep** are the menu-bar item's: the same display link
   (the first menu-bar item's, or with none in the menu bar, the first
-  desktop window's), the same skipping and sleeping, and paused on
+  desktop window that can be seen; the link moves to another when that
+  one is hidden or covered), the same skipping and sleeping, and paused on
   sleep, display sleep, lock and a session switch. A window that other
   windows cover entirely (`occlusionState`) is not drawn. A window moved
   to a display of another scale is opened again at that scale's pixels.
@@ -457,8 +467,8 @@ Xcode; Swift Testing ships with them), one external display at scale
     the likely cause, not a checked one.
 
 - **Desktop widgets** (#203), on the same Mac, with the screen unlocked
-  this time, on one 3440 by 1440 display at scale 1.0. `swift test`: 22
-  more tests, 69 in all: `place` and the `desktop` block (defaults, each
+  this time, on one 3440 by 1440 display at scale 1.0. `swift test`: 31
+  more tests, 78 in all: `place` and the `desktop` block (defaults, each
   key, mistakes refused, the example configs), the positions file (a
   round trip, directories made, a missing, corrupt or newer file), and
   the geometry (fitting, the pixel size to load at by width or height
@@ -467,7 +477,12 @@ Xcode; Swift Testing ships with them), one external display at scale
   a screen when a display goes, first places, where the picture is drawn
   (1:1 when it fits, scaled while a resize waits), a box of the movie's
   shape loading by its height, snapping to pixels, the pointer in movie
-  units, loop rounds). `--render-once` of `selftest.json`
+  units, loop rounds; after the PR's review: two hosts writing the file
+  in turn, a bad entry skipped and a broken file backed up, the intended
+  place saved rather than a clamped one, shrinking keeping the shape, a
+  move before the first load kept, where placements come from, stacking
+  by real heights, and `click_through` refused without a menu-bar
+  item). `--render-once` of `selftest.json`
   from this build and from `main`'s: the build lights, the runaway
   widget and the menu-bar clock byte-identical; the panel clock (it shows
   seconds) and the monitor (live readings) differ, as they do between two

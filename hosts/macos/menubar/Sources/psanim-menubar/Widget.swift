@@ -31,7 +31,7 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var recorded: Set<String> = []
 
     /// `deskIndex`: this widget's place among the desktop widgets.
-    init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions) {
+    init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn) {
         self.config = config
         self.host = host
         if config.place.contains(.menubar) {
@@ -77,7 +77,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             if px == bar.heightPx { bar.load() } else { bar.setHeight(px) }   // setHeight loads
         }
         if config.windowPlace != nil {
-            let d = Desk(config: config, host: host, index: deskIndex, positions: positions)
+            let d = Desk(config: config, host: host, index: deskIndex, positions: positions, column: column)
             d.widgetStart = t0
             d.onOpenPanel = { [weak self] view in self?.openPanel(from: view) }
             d.onImage = { [weak self] _ in self?.updateStatus() }

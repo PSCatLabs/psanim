@@ -42,7 +42,7 @@ private func fails(_ widget: String) -> Bool { (try? parse(widget)) == nil }
 
 @Test func theDesktopBlock() throws {
     let w = try parse(#"""
-        {"name": "a", "entry": "x", "place": "floating",
+        {"name": "a", "entry": "x", "place": ["menubar", "floating"],
          "params": {"A": 1, "B": 1},
          "panel": {"height": 90, "params": {"B": 2, "C": 2}},
          "desktop": {"size": [200, 80], "params": {"C": 3}, "shadow": true, "spaces": "current",
@@ -291,4 +291,136 @@ private func scratchURL() -> URL {
     #expect(loop.round(13) == 3)
     let run = FramePacer(timing: MovieTiming(duration: 4, fps: 30, loop: true, pure: true), mode: .run, fps: nil)
     #expect(run.round(13) == 0)
+}
+
+// MARK: review fixes (PR #206)
+
+@Test func clickThroughNeedsAMenuBarItem() throws {
+    // Nothing could move it, open its menu or quit the app.
+    #expect(fails(#"{"name": "a", "entry": "x", "place": "desktop", "desktop": {"click_through": true}}"#))
+    #expect(fails(#"{"name": "a", "entry": "x", "place": ["floating"], "desktop": {"click_through": true}}"#))
+    let ok = try parse(#"{"name": "a", "entry": "x", "place": ["menubar", "desktop"], "desktop": {"click_through": true}}"#)
+    #expect(ok.desktop.clickThrough)
+    // Without a window place the block is unused.
+    _ = try parse(#"{"name": "a", "entry": "x", "desktop": {"click_through": true}}"#)
+}
+
+@Test func twoHostsKeepEachOthersWidgets() throws {
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    // Both read the file before either writes.
+    var a = PositionStore.load(url).store
+    var b = PositionStore.load(url).store
+    try a.set("clock", SavedPlace(x: 1, top: 2))
+    try b.set("monitor", SavedPlace(x: 3, top: 4))
+    try a.set("clock", SavedPlace(x: 5, top: 6, locked: true))   // a has not seen b's monitor
+    let back = PositionStore.load(url).store
+    #expect(back["clock"] == SavedPlace(x: 5, top: 6, locked: true))
+    #expect(back["monitor"] == SavedPlace(x: 3, top: 4))
+    #expect(!FileManager.default.fileExists(atPath: a.backupURL.path))
+}
+
+@Test func aBadEntryIsSkippedAndTheFileKept() throws {
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let text = #"{"version": 1, "widgets": {"good": {"x": 1, "top": 2}, "bad": {"x": "left"}}}"#
+    try Data(text.utf8).write(to: url)
+    var (s, problem) = PositionStore.load(url)
+    #expect(s["good"] == SavedPlace(x: 1, top: 2))
+    #expect(s["bad"] == nil)
+    #expect(problem?.contains("bad") == true)
+    // The next write keeps the good entry and the original file as .bak.
+    #expect(try s.set("new", SavedPlace(x: 7, top: 8)) != nil)
+    #expect(try String(contentsOf: s.backupURL, encoding: .utf8) == text)
+    let back = PositionStore.load(url)
+    #expect(back.problem == nil)
+    #expect(back.store.places.keys.sorted() == ["good", "new"])
+}
+
+@Test func anUnreadableFileIsBackedUpBeforeItIsOverwritten() throws {
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("{not json".utf8).write(to: url)
+    var s = PositionStore.load(url).store
+    try s.set("clock", SavedPlace(x: 1, top: 2))
+    #expect(try String(contentsOf: s.backupURL, encoding: .utf8) == "{not json")
+    #expect(PositionStore.load(url).store.places == ["clock": SavedPlace(x: 1, top: 2)])
+}
+
+private let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+private let mainVisible = CGRect(x: 0, y: 0, width: 1440, height: 875)
+private let external = CGRect(x: -1920, y: 0, width: 1920, height: 1055)
+private func defaultAt(_ s: CGSize) -> CGRect { DesktopGeometry.defaultFrame(index: 0, size: s, screen: mainVisible) }
+
+@Test func theIntendedPlaceIsSavedNotTheClampedOne() {
+    // Left on the external display, which is now unplugged.
+    var p = DeskPlacement(saved: SavedPlace(x: -1000, top: 600, width: 300, height: 100), box: CGSize(width: 180, height: 60),
+                          resize: .aspect, position: nil, primary: primary, defaultFrame: defaultAt)
+    #expect(p.home == CGRect(x: -1000, y: 500, width: 300, height: 100))
+    #expect(p.onScreen([mainVisible], aspect: 3) == CGRect(x: 0, y: 500, width: 300, height: 100))
+    // Locking it meanwhile saves the external place, not the shown one...
+    p.locked = true
+    #expect(p.saved == SavedPlace(x: -1000, top: 600, width: 300, height: 100, locked: true))
+    // ...and it is shown there again when the display returns.
+    #expect(p.onScreen([mainVisible, external], aspect: 3) == p.home)
+}
+
+@Test func aSmallScreenShrinksTheShownSizeOnlyKeepingTheShape() {
+    let p = DeskPlacement(saved: SavedPlace(x: 0, top: 1000, width: 3000, height: 1000), box: .zero,
+                          resize: .aspect, position: nil, primary: primary, defaultFrame: defaultAt)
+    let f = p.onScreen([mainVisible], aspect: 3)
+    #expect(f.size == CGSize(width: 1440, height: 480))
+    #expect(f.minX == 0 && f.maxY <= mainVisible.maxY)
+    // The intended size is untouched, and saved.
+    #expect(p.saved.width == 3000 && p.saved.height == 1000)
+    // `free`: each side alone.
+    #expect(DesktopGeometry.keepOnScreen(CGRect(x: 0, y: 0, width: 3000, height: 100), screens: [mainVisible]).size
+        == CGSize(width: 1440, height: 100))
+}
+
+@Test func aMoveBeforeTheFirstLoadIsKept() {
+    var p = DeskPlacement(saved: nil, box: CGSize(width: 60, height: 60), resize: .aspect, position: nil,
+                          primary: primary, defaultFrame: defaultAt)
+    #expect(p.isDefault)
+    p.moved(to: CGRect(x: 100, y: 100, width: 60, height: 60))
+    #expect(!p.isDefault)
+    // The movie loads and its default place is worked out: ignored.
+    p.setSize(CGSize(width: 180, height: 60))
+    p.placeByDefault(defaultAt(CGSize(width: 180, height: 60)))
+    #expect(p.home == CGRect(x: 100, y: 100, width: 180, height: 60))
+    // A move saves the place but not the size (the config's stays in charge).
+    #expect(p.saved == SavedPlace(x: 100, top: 160))
+    p.resized(to: CGRect(x: 100, y: 100, width: 240, height: 80))
+    #expect(p.saved == SavedPlace(x: 100, top: 180, width: 240, height: 80))
+}
+
+@Test func placementSources() {
+    let box = CGSize(width: 180, height: 60)
+    // `fixed` ignores a remembered size, keeps the place and the lock.
+    let f = DeskPlacement(saved: SavedPlace(x: 5, top: 500, width: 999, height: 333, locked: true), box: box,
+                          resize: .fixed, position: nil, primary: primary, defaultFrame: defaultAt)
+    #expect(f.home == CGRect(x: 5, y: 440, width: 180, height: 60))
+    #expect(f.locked && !f.sizeChosen && !f.isDefault)
+    // `position`, measured from the primary display's top-left.
+    let p = DeskPlacement(saved: nil, box: box, resize: .aspect, position: CGPoint(x: 40, y: 60),
+                          primary: primary, defaultFrame: defaultAt)
+    #expect(p.home == CGRect(x: 40, y: 780, width: 180, height: 60))
+    #expect(!p.isDefault)
+    let d = DeskPlacement(saved: nil, box: box, resize: .aspect, position: nil, primary: primary, defaultFrame: defaultAt)
+    #expect(d.isDefault && d.home == defaultAt(box))
+}
+
+@Test func defaultPlacesStackByRealHeights() {
+    #expect(DesktopGeometry.stackOffset(index: 0, heights: [0: 60, 1: 226]) == 0)
+    #expect(DesktopGeometry.stackOffset(index: 1, heights: [0: 60, 1: 226]) == 80)
+    #expect(DesktopGeometry.stackOffset(index: 2, heights: [0: 60, 1: 226]) == 326)
+    // One before it not loaded yet (or placed elsewhere) takes no room.
+    #expect(DesktopGeometry.stackOffset(index: 2, heights: [1: 226]) == 246)
+    let screen = mainVisible
+    let second = DesktopGeometry.defaultFrame(index: 1, size: CGSize(width: 360, height: 226), screen: screen,
+                                              above: DesktopGeometry.stackOffset(index: 1, heights: [0: 60]))
+    // Below the first (whose bottom is 875 - 20 - 60 = 795), a margin apart.
+    #expect(second.maxY == 795 - DesktopGeometry.margin)
 }

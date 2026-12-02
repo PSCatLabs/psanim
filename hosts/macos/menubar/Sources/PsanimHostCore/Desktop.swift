@@ -151,9 +151,12 @@ public struct SavedPlace: Codable, Equatable {
     }
 }
 
-/// The positions file: one entry per widget name. A missing or unreadable
-/// file is an empty store (the widgets take their default places), and the
-/// file is written whole, atomically, after a move, a resize or a lock.
+/// The positions file: one entry per widget name. A missing file is an
+/// empty store; an unreadable one too, and an unreadable entry is skipped,
+/// the rest kept. A change is written by reading the file again and
+/// replacing only that widget's entry (`set`), so two hosts running at once
+/// keep each other's widgets; a file that could not be read whole is first
+/// copied to `<file>.bak`.
 public struct PositionStore: Equatable {
     public let url: URL
     public private(set) var places: [String: SavedPlace]
@@ -163,9 +166,26 @@ public struct PositionStore: Equatable {
         self.places = places
     }
 
-    struct File: Codable {
+    struct File: Encodable {
         var version: Int
         var widgets: [String: SavedPlace]
+    }
+
+    /// The file as read: entries that do not decode are nil.
+    struct LenientFile: Decodable {
+        var widgets: [String: Lenient]
+    }
+
+    struct Lenient: Decodable {
+        var place: SavedPlace?
+        init(from decoder: Decoder) throws { place = try? SavedPlace(from: decoder) }
+    }
+
+    /// What reading the file gave: its entries, and whether any part of an
+    /// existing file could not be read (`problem`), which a write would lose.
+    struct Reading {
+        var places: [String: SavedPlace] = [:]
+        var problem: String?
     }
 
     /// ~/Library/Application Support/psanim/desktop-widgets.json
@@ -175,15 +195,31 @@ public struct PositionStore: Equatable {
         return base.appendingPathComponent("psanim/desktop-widgets.json")
     }
 
-    /// The store at `url`; `problem` says why an existing file was not read.
-    public static func load(_ url: URL) -> (store: PositionStore, problem: String?) {
-        guard let data = try? Data(contentsOf: url) else { return (PositionStore(url: url), nil) }
+    /// Where an unreadable file is kept before it is overwritten.
+    public var backupURL: URL { url.appendingPathExtension("bak") }
+
+    static func read(_ url: URL) -> Reading {
+        guard let data = try? Data(contentsOf: url) else { return Reading() }
         do {
-            let f = try JSONDecoder().decode(File.self, from: data)
-            return (PositionStore(url: url, places: f.widgets), nil)
+            let f = try JSONDecoder().decode(LenientFile.self, from: data)
+            var r = Reading()
+            var bad: [String] = []
+            for (name, e) in f.widgets {
+                if let p = e.place { r.places[name] = p } else { bad.append(name) }
+            }
+            if !bad.isEmpty {
+                r.problem = "\(url.path): skipped the unreadable entries for \(bad.sorted().joined(separator: ", "))"
+            }
+            return r
         } catch {
-            return (PositionStore(url: url), "cannot read \(url.path) (\(error)); starting from the default places")
+            return Reading(places: [:], problem: "cannot read \(url.path) (\(error)); starting from the default places")
         }
+    }
+
+    /// The store at `url`; `problem` says what of an existing file was not read.
+    public static func load(_ url: URL) -> (store: PositionStore, problem: String?) {
+        let r = read(url)
+        return (PositionStore(url: url, places: r.places), r.problem)
     }
 
     public subscript(name: String) -> SavedPlace? {
@@ -191,11 +227,117 @@ public struct PositionStore: Equatable {
         set { places[name] = newValue }
     }
 
+    /// Write every entry, replacing the file.
     public func save() throws {
+        try write(places)
+    }
+
+    /// Set one widget's entry (nil removes it) and write it: the file is read
+    /// again and only this entry replaced, so another host's changes to other
+    /// widgets stay. A file that could not be read whole is copied to
+    /// `backupURL` first. Returns the problem reading it, if any.
+    @discardableResult
+    public mutating func set(_ name: String, _ place: SavedPlace?) throws -> String? {
+        let r = Self.read(url)
+        var merged = r.places
+        if r.problem != nil {
+            // Keep what could not be read, and what this host had for the
+            // entries that were lost with it.
+            try? FileManager.default.removeItem(at: backupURL)
+            try FileManager.default.copyItem(at: url, to: backupURL)
+            for (k, v) in places where merged[k] == nil { merged[k] = v }
+        }
+        merged[name] = place
+        try write(merged)
+        places = merged
+        return r.problem
+    }
+
+    private func write(_ entries: [String: SavedPlace]) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try enc.encode(File(version: 1, widgets: places)).write(to: url, options: .atomic)
+        try enc.encode(File(version: 1, widgets: entries)).write(to: url, options: .atomic)
+    }
+}
+
+// MARK: where a widget is meant to be
+
+/// A desktop widget's place as the user (or the config, or the default)
+/// means it: never the place a display change forced, which is only shown
+/// (`onScreen`), never saved. So a widget whose display is unplugged goes
+/// back there when it returns, even if it was locked or resized meanwhile.
+public struct DeskPlacement: Equatable {
+    /// The intended frame (Cocoa global points, y up).
+    public private(set) var home: CGRect
+    /// The user resized it (now or before): the size is saved.
+    public private(set) var sizeChosen: Bool
+    public var locked: Bool
+    /// Placed by default, not by the user, a remembered place or the
+    /// config's `position`: placed again as sizes become known.
+    public private(set) var isDefault: Bool
+
+    /// From what was remembered, else the config's `position`, else the
+    /// default place. `box` is the config's size; `primary` the primary
+    /// display's frame (where `position` is measured from).
+    public init(saved: SavedPlace?, box: CGSize, resize: ResizeMode, position: CGPoint?, primary: CGRect,
+                defaultFrame: (CGSize) -> CGRect)
+    {
+        var size = box
+        sizeChosen = false
+        if resize != .fixed, let w = saved?.width, let h = saved?.height, w > 0, h > 0 {
+            size = CGSize(width: w, height: h)
+            sizeChosen = true
+        }
+        locked = saved?.locked ?? false
+        isDefault = false
+        if let s = saved {
+            home = CGRect(x: s.x, y: s.top - size.height, width: size.width, height: size.height)
+        } else if let p = position {
+            home = DesktopGeometry.frame(position: p, size: size, main: primary)
+        } else {
+            home = defaultFrame(size)
+            isDefault = true
+        }
+    }
+
+    /// The user dragged it here.
+    public mutating func moved(to f: CGRect) {
+        home = f
+        isDefault = false
+    }
+
+    /// The user resized it to this.
+    public mutating func resized(to f: CGRect) {
+        home = f
+        sizeChosen = true
+        isDefault = false
+    }
+
+    /// A new size not chosen by the user (the movie's shape, its exact
+    /// pixels): the top-left corner kept.
+    public mutating func setSize(_ s: CGSize) {
+        home = CGRect(x: home.minX, y: home.maxY - s.height, width: s.width, height: s.height)
+    }
+
+    /// A default-placed widget's new default place (ignored once the user
+    /// has moved it).
+    public mutating func placeByDefault(_ f: CGRect) {
+        if isDefault { home = f }
+    }
+
+    /// What is written to the positions file.
+    public var saved: SavedPlace {
+        SavedPlace(x: Double(home.minX), top: Double(home.maxY),
+                   width: sizeChosen ? Double(home.width) : nil, height: sizeChosen ? Double(home.height) : nil,
+                   locked: locked)
+    }
+
+    /// Where it is shown on these screens (visible frames): `home`, moved
+    /// onto a screen if it is on none, shrunk only if larger than that
+    /// screen, keeping `aspect` if given.
+    public func onScreen(_ screens: [CGRect], aspect: CGFloat?) -> CGRect {
+        DesktopGeometry.keepOnScreen(home, screens: screens, aspect: aspect)
     }
 }
 
@@ -302,7 +444,7 @@ public enum DesktopGeometry {
     /// Keep `frame` on a screen: on the screen it overlaps most (the first,
     /// when it overlaps none), moved fully inside its visible area, and
     /// shrunk only if it is larger than that area.
-    public static func keepOnScreen(_ frame: CGRect, screens: [CGRect]) -> CGRect {
+    public static func keepOnScreen(_ frame: CGRect, screens: [CGRect], aspect: CGFloat? = nil) -> CGRect {
         guard let first = screens.first else { return frame }
         var best = first, bestArea: CGFloat = -1
         for s in screens {
@@ -312,11 +454,26 @@ public enum DesktopGeometry {
         }
         if bestArea <= 0 { best = first }
         var f = frame
-        f.size.width = min(f.width, best.width)
-        f.size.height = min(f.height, best.height)
+        if f.width > best.width || f.height > best.height {
+            if let a = aspect, a > 0 {
+                // Shrunk as a whole, keeping the movie's shape.
+                let k = min(best.width / f.width, best.height / f.height)
+                f.size = CGSize(width: f.width * k, height: f.height * k)
+            } else {
+                f.size.width = min(f.width, best.width)
+                f.size.height = min(f.height, best.height)
+            }
+        }
         f.origin.x = min(max(f.minX, best.minX), best.maxX - f.width)
         f.origin.y = min(max(f.minY, best.minY), best.maxY - f.height)
         return f
+    }
+
+    /// How far below the top margin the `index`th default-placed widget
+    /// goes: the heights of those before it that are known, each with a
+    /// `margin` gap.
+    public static func stackOffset(index: Int, heights: [Int: CGFloat]) -> CGFloat {
+        heights.filter { $0.key < index }.values.reduce(0) { $0 + $1 + margin }
     }
 
     /// The `index`th widget's first place on `screen` (a visible frame):

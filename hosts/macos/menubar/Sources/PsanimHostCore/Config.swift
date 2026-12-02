@@ -201,6 +201,11 @@ public struct WidgetConfig: Decodable, Equatable {
             throw DecodingError.dataCorruptedError(
                 forKey: .place, in: c, debugDescription: "widget \(name): `place` names each place once, and at least one")
         }
+        if desktop.clickThrough && windowPlace != nil && !place.contains(.menubar) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .desktop, in: c,
+                debugDescription: "widget \(name): `click_through` ignores the mouse, so without a menu-bar item nothing could move it, open its menu or quit: add \"menubar\" to `place`")
+        }
         if place.contains(.desktop) && place.contains(.floating) {
             throw DecodingError.dataCorruptedError(
                 forKey: .place, in: c, debugDescription: "widget \(name): `place` is desktop or floating, not both")

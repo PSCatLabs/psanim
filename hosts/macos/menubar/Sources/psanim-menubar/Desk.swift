@@ -21,10 +21,41 @@ final class Positions {
 
     subscript(name: String) -> SavedPlace? { store[name] }
 
+    /// Write one widget's entry, merged into the file as it is now (another
+    /// host may have written other widgets since).
     func set(_ name: String, _ place: SavedPlace) {
         guard store[name] != place else { return }
-        store[name] = place
-        do { try store.save() } catch { log("psanim-menubar: cannot save \(store.url.path): \(error)") }
+        do {
+            if let problem = try store.set(name, place) {
+                log("psanim-menubar: \(problem); the old file is kept as \(store.backupURL.path)")
+            }
+        } catch {
+            log("psanim-menubar: cannot save \(store.url.path): \(error)")
+        }
+    }
+}
+
+/// The default places: down the right-hand side of the primary display,
+/// each widget below the ones before it by their real heights, which are
+/// known only once each movie has loaded; a widget is placed again when
+/// one before it reports its height, until the user moves it.
+final class DefaultColumn {
+    private var heights: [Int: CGFloat] = [:]
+    private var members: [Int: () -> Void] = [:]
+
+    func frame(index: Int, size: CGSize) -> CGRect {
+        let screen = NSScreen.screens.first?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        return DesktopGeometry.defaultFrame(
+            index: index, size: size, screen: screen, above: DesktopGeometry.stackOffset(index: index, heights: heights))
+    }
+
+    /// `restack` is called when a widget before this one reports its height.
+    func join(index: Int, restack: @escaping () -> Void) { members[index] = restack }
+
+    func report(index: Int, height: CGFloat) {
+        guard heights[index] != height else { return }
+        heights[index] = height
+        for (i, restack) in members where i > index { restack() }
     }
 }
 
@@ -90,19 +121,18 @@ final class Desk: NSObject, NSWindowDelegate {
     /// Width over height of the movie's canvas, once loaded.
     private(set) var aspect: CGFloat?
     private var units = CGSize(width: 1, height: 1)
-    /// The window's size in points, as configured or as the user left it.
+    /// Where the widget is meant to be (and what is saved); the window
+    /// shows it kept on a screen.
+    private var placement: DeskPlacement
+    /// The window's size in points as shown (the intended size, unless a
+    /// screen too small for it shrank it).
     private var box: CGSize
-    /// Whether the box came from the config's `size` or a remembered size
+    /// Whether the size came from the config's `size` or a remembered size
     /// (else it follows the movie's shape at the configured height).
     private var boxGiven: Bool
-    /// The user resized the widget (now or before): its size is
-    /// remembered. A move alone keeps the config's size in charge.
-    private var sizeChosen: Bool
-    private(set) var locked: Bool
-    /// Placed by default (never moved, no `position`): placed again once
-    /// the movie's shape gives the window its width. Else the widget's
-    /// place among the desktop widgets is not needed.
-    private var defaultIndex: Int?
+    var locked: Bool { placement.locked }
+    private let index: Int
+    private let column: DefaultColumn
     private(set) var hidden = false
     /// The size of the picture shown, in pixels (nil before the first).
     private var shownPixels: CGSize?
@@ -121,32 +151,19 @@ final class Desk: NSObject, NSWindowDelegate {
 
     /// `index`: the widget's place among the desktop widgets, for the
     /// first position of one never moved.
-    init(config: WidgetConfig, host: HostConfig, index: Int, positions: Positions) {
+    init(config: WidgetConfig, host: HostConfig, index: Int, positions: Positions, column: DefaultColumn) {
         self.config = config
         self.positions = positions
-        let saved = positions[config.name]
-        locked = saved?.locked ?? false
-        if config.desktop.resize != .fixed, let w = saved?.width, let h = saved?.height, w > 0, h > 0 {
-            box = CGSize(width: w, height: h)
-            boxGiven = true
-            sizeChosen = true
-        } else {
-            sizeChosen = false
-            box = config.desktopBox(aspect: nil)
-            boxGiven = config.desktop.size != nil
-        }
-        let screens = NSScreen.screens.map(\.visibleFrame)
-        let main = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        var frame: CGRect
-        if let s = saved {
-            frame = CGRect(x: s.x, y: s.top - box.height, width: box.width, height: box.height)
-        } else if let p = config.desktop.position {
-            frame = DesktopGeometry.frame(position: p, size: box, main: main)
-        } else {
-            frame = Self.defaultFrame(index: index, size: box)
-            defaultIndex = index
-        }
-        frame = DesktopGeometry.keepOnScreen(frame, screens: screens)
+        self.index = index
+        self.column = column
+        let primary = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        placement = DeskPlacement(
+            saved: positions[config.name], box: config.desktopBox(aspect: nil), resize: config.desktop.resize,
+            position: config.desktop.position, primary: primary,
+            defaultFrame: { column.frame(index: index, size: $0) })
+        boxGiven = placement.sizeChosen || config.desktop.size != nil
+        let frame = placement.onScreen(NSScreen.screens.map(\.visibleFrame), aspect: nil)
+        box = frame.size
         window = DesktopPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         view = DesktopView(frame: CGRect(origin: .zero, size: frame.size))
         let scale = window.backingScaleFactor
@@ -176,6 +193,7 @@ final class Desk: NSObject, NSWindowDelegate {
         window.delegate = self
         window.setFrameOrigin(DesktopGeometry.snap(frame.origin, scale: scale))
         window.orderFrontRegardless()
+        column.join(index: index) { [weak self] in self?.restack() }
         surface.onLoad = { [weak self] meta in self?.loaded(meta) }
         surface.onImage = { [weak self] img, _, err in self?.show(img, err) }
         surface.load()
@@ -203,13 +221,16 @@ final class Desk: NSObject, NSWindowDelegate {
         if first, let a = aspect {
             // The configured height at the movie's shape, or the given box,
             // within the size limits.
-            setBox(clamped(boxGiven ? box : config.desktopBox(aspect: Double(a))), save: false)
-            // The real width is known now: the default place again (it is
-            // measured from the screen's right edge), or kept on a screen.
-            let f = defaultIndex.map { Self.defaultFrame(index: $0, size: box) }
-                ?? DesktopGeometry.keepOnScreen(window.frame, screens: NSScreen.screens.map(\.visibleFrame))
-            window.setFrame(CGRect(origin: DesktopGeometry.snap(f.origin, scale: scale), size: f.size), display: true)
-            applySize()
+            let size = clamped(boxGiven ? placement.home.size : config.desktopBox(aspect: Double(a)))
+            placement.setSize(size)
+            // The real width and height are known now: the default place
+            // again (measured from the screen's right edge, below the ones
+            // before), unless the user has moved it meanwhile.
+            if placement.isDefault {
+                placement.placeByDefault(column.frame(index: index, size: size))
+                column.report(index: index, height: size.height)
+            }
+            showPlacement()
         }
     }
 
@@ -226,11 +247,18 @@ final class Desk: NSObject, NSWindowDelegate {
         // pixels were rounded), so it is drawn 1:1 with nothing around it.
         if err == nil, drag == nil, config.desktop.resize != .free {
             let pts = CGSize(width: CGFloat(img.width) / scale, height: CGFloat(img.height) / scale)
-            if abs(pts.width - box.width) < 2, abs(pts.height - box.height) < 2, pts != box {
-                setBox(pts, save: false)
+            // Only when it is shown at its intended size (not shrunk onto a
+            // small screen), so the intended size follows the pixels.
+            if abs(pts.width - box.width) < 2, abs(pts.height - box.height) < 2, pts != box, box == placement.home.size {
+                placement.setSize(pts)
+                box = pts
+                let f = window.frame
+                window.setFrame(CGRect(x: f.minX, y: f.maxY - pts.height, width: pts.width, height: pts.height), display: true)
             }
         }
         layoutImage()
+        // The shadow follows the picture's alpha: drawn again for the new one.
+        if window.hasShadow { window.invalidateShadow() }
         onImage?(err)
     }
 
@@ -247,12 +275,23 @@ final class Desk: NSObject, NSWindowDelegate {
 
     // MARK: size and place
 
-    /// The `index`th desktop widget's first place on the main screen,
-    /// down the right-hand side, 140 points apart.
-    private static func defaultFrame(index: Int, size: CGSize) -> CGRect {
-        let screen = NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame
-            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        return DesktopGeometry.defaultFrame(index: index, size: size, screen: screen, above: CGFloat(index) * 140)
+    /// A widget before this one in the default column reported its height.
+    private func restack() {
+        guard placement.isDefault, drag == nil, aspect != nil else { return }
+        placement.placeByDefault(column.frame(index: index, size: placement.home.size))
+        showPlacement()
+    }
+
+    /// Show the intended place, kept on a screen (moved first; shrunk,
+    /// keeping the shape, only if the screen is too small), and render at
+    /// the size shown. Nothing is saved.
+    private func showPlacement() {
+        let keep = config.desktop.resize == .free ? nil : aspect
+        let f = placement.onScreen(NSScreen.screens.map(\.visibleFrame), aspect: keep)
+        box = f.size
+        window.setFrame(CGRect(origin: DesktopGeometry.snap(f.origin, scale: scale), size: f.size), display: true)
+        layoutImage()
+        applySize()
     }
 
     private var screenSize: CGSize {
@@ -264,15 +303,6 @@ final class Desk: NSObject, NSWindowDelegate {
                               screen: screenSize, scale: scale)
     }
 
-    /// A new window size, the top-left corner kept.
-    private func setBox(_ s: CGSize, save: Bool) {
-        box = s
-        let f = window.frame
-        let nf = CGRect(x: f.minX, y: f.maxY - s.height, width: s.width, height: s.height)
-        window.setFrame(nf, display: true)
-        if save { remember() }
-    }
-
     /// Open the movie at the pixel size that fills the window.
     private func applySize() {
         reloadTimer?.invalidate()
@@ -281,26 +311,17 @@ final class Desk: NSObject, NSWindowDelegate {
         surface.setSize(width: r.width, height: r.height)
     }
 
+    /// Save the intended place (never one a display change forced).
     private func remember() {
-        let f = window.frame
-        positions.set(config.name, SavedPlace(
-            x: Double(f.minX), top: Double(f.maxY),
-            width: sizeChosen ? Double(box.width) : nil, height: sizeChosen ? Double(box.height) : nil, locked: locked))
+        positions.set(config.name, placement.saved)
     }
 
-    /// The displays changed: back to the remembered place if it is on a
-    /// screen again, else onto the nearest screen. Not saved, so the place
-    /// the user chose comes back with its display.
+    /// The displays changed: back to the intended place if it is on a
+    /// screen again, else onto the nearest screen, at its intended size if
+    /// that fits. Not saved, so the place the user chose comes back with
+    /// its display.
     func screensChanged() {
-        let screens = NSScreen.screens.map(\.visibleFrame)
-        var target = window.frame
-        if let s = positions[config.name] {
-            target = CGRect(x: s.x, y: s.top - box.height, width: box.width, height: box.height)
-        }
-        let f = DesktopGeometry.keepOnScreen(target, screens: screens)
-        if f.size != box { box = f.size }
-        window.setFrame(CGRect(origin: DesktopGeometry.snap(f.origin, scale: scale), size: f.size), display: true)
-        applySize()
+        showPlacement()
     }
 
     func windowDidChangeBackingProperties(_ notification: Notification) {
@@ -378,11 +399,15 @@ final class Desk: NSObject, NSWindowDelegate {
     func mouseUp(_ e: NSEvent) {
         if let d = drag {
             drag = nil
-            if case .resize = d.kind, window.frame.size != d.frame.size {
-                sizeChosen = true
-                applySize()
+            if window.frame != d.frame {
+                if case .resize = d.kind, window.frame.size != d.frame.size {
+                    placement.resized(to: window.frame)
+                    applySize()
+                } else {
+                    placement.moved(to: window.frame)
+                }
+                remember()
             }
-            if window.frame != d.frame { remember() }
             return
         }
         pointer.down = 0
@@ -440,7 +465,7 @@ final class Desk: NSObject, NSWindowDelegate {
     @objc private func openPanel() { onOpenPanel?(view) }
 
     @objc private func toggleLock() {
-        locked.toggle()
+        placement.locked.toggle()
         remember()
     }
 
