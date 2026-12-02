@@ -1,6 +1,9 @@
 # psanim: notes for an agent picking this up
 
-Read `docs/HANDOFF.md` first: state, decisions, what is next.
+Read `docs/DEVELOPMENT.md` first: what is in the tree, how work goes,
+the decisions. The current state is not in git: open milestones, issues
+and pull requests, and your memory (`docs/DEVELOPMENT.md`, "Where the
+current state lives"). Never commit a status or handoff note.
 
 - **What this is**: an animation engine for PostScript programs, built on
   the PSCat interpreter as a Rust library. `README.md` has the map.

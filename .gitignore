@@ -10,3 +10,6 @@
 *.swp
 *.swo
 *~
+
+# A local session handoff; state stays out of git (docs/DEVELOPMENT.md)
+HANDOFF.local.md

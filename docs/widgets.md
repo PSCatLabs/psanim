@@ -366,7 +366,7 @@ need it: a NeWS-style widget, a PostScript program with inputs that is
 redrawn when they change. It stays in psanim if it involves time, scenes
 or the catalog. It goes to the host if it touches the OS or the page:
 clocks, pointer, visibility, feeds, threads, processes. PSCat's
-`pscat::host` knows nothing about animation (`docs/HANDOFF.md`, decision
+`pscat::host` knows nothing about animation (`docs/DEVELOPMENT.md`, decision
 7). Widgets need nothing new from PSCat to exist.
 
 What PSCat has today was read at commit `92dbb728` of its `main`. The
@@ -475,7 +475,7 @@ psanim depends on PSCat.
   would build psanim's wasm (today the Pages and release workflows do,
   the release one with the Node smoke test; the `test` job does not run
   the widget page). `README.md`, `docs/wasm.md`,
-  `docs/HANDOFF.md`, `skills/psanim/references/modes.md` and
+  `docs/DEVELOPMENT.md`, `skills/psanim/references/modes.md` and
   `scripts/build_site.py` refer to the widget files and would need links.
 - **Cost**: another pin to move, cross-repo changes for most features,
   and a third set of docs and CI. The gain is a smaller psanim and a
