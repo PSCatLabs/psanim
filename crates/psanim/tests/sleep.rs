@@ -197,6 +197,54 @@ fn a_stateful_movie_sleeps_only_within_one_tick() {
     assert!(!check(&mut m, 1.04, 1.2, |_| {}), "a later tick");
 }
 
+/// #211: the ticks a frame seeks to run at their own times and their result
+/// is kept, so what they read is not the frame's. Kept, a step's read hid
+/// the scene's read of the same signal (and the host slept through a frame
+/// whose pixels changed), and was asked again at the frame's time.
+#[test]
+fn a_step_read_does_not_hide_the_scene_read_of_the_same_signal() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /step { /cpu signal pop } def
+         /scene { /cpu signal 0 0 setrgbcolor 0 0 8 8 rectfill } def",
+    );
+    m.record_signal("cpu", 0.0, 0.0);
+    m.record_signal("cpu", 0.1, 1.0);
+    assert!(!check(&mut m, 0.1, 0.1, |m| m.set_signal("cpu", 0.0)));
+    assert_eq!(reads(&m).signals, ["cpu"]);
+}
+
+#[test]
+fn a_persistent_painting_read_does_not_hide_the_overlay_read() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 20 /Persist true >> animation
+         /scene { /cpu signal pop } def
+         /overlay { /cpu signal 0 0 setrgbcolor 0 0 8 8 rectfill } def",
+    );
+    m.record_signal("cpu", 0.0, 0.0);
+    m.record_signal("cpu", 0.05, 1.0);
+    assert!(!check(&mut m, 0.05, 0.05, |m| m.set_signal("cpu", 0.0)));
+}
+
+#[test]
+fn what_a_step_reads_does_not_wake_a_frame_at_the_same_tick() {
+    // The step reads a moving track and the clock; the scene only draws
+    // what the step left. Within one tick nothing is run again.
+    for step in ["/x /cpu signal def", "/x now def", "/x stepnow pop 0.5 def"] {
+        let mut m = load(&format!(
+            "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+             /x 0 def /step {{ {step} }} def
+             /scene {{ x 0 0 setrgbcolor 0 0 16 8 rectfill }} def"
+        ));
+        m.record_signal("cpu", 0.0, 0.0);
+        m.record_signal("cpu", 4.0, 1.0);
+        assert!(check(&mut m, 1.0, 1.04, |_| {}), "{step}: the same tick");
+        let r = reads(&m);
+        assert!(!r.time && r.signals.is_empty(), "{step}: {r:?}");
+        assert!(!check(&mut m, 1.04, 1.2, |_| {}), "{step}: a later tick");
+    }
+}
+
 #[test]
 fn motion_blur_reads_each_sample_on_its_own_clock() {
     let mut m = load(
