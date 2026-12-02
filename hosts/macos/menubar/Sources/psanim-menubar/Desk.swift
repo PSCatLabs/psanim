@@ -293,7 +293,13 @@ final class Desk: NSObject, NSWindowDelegate {
         if first, let a = aspect {
             // The configured height at the movie's shape, or the given box,
             // within the size limits.
-            let size = clamped(boxGiven ? placement.home.size : config.desktopBox(aspect: Double(a)))
+            // A remembered or configured size is the intended one: only its
+            // shape and the minimum apply here, never this screen's size, so a
+            // launch on a smaller display does not shrink it for good
+            // (`showPlacement` fits the shown frame to the screen).
+            let size = boxGiven
+                ? clamped(placement.home.size, screen: CGSize(width: 100_000, height: 100_000))
+                : clamped(config.desktopBox(aspect: Double(a)))
             placement.setSize(size)
             // The real width and height are known now: the default place
             // again (measured from the screen's right edge, below the ones
@@ -370,9 +376,9 @@ final class Desk: NSObject, NSWindowDelegate {
         (window.screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
     }
 
-    private func clamped(_ s: CGSize) -> CGSize {
+    private func clamped(_ s: CGSize, screen: CGSize? = nil) -> CGSize {
         DesktopGeometry.clamp(s, aspect: aspect, mode: config.desktop.resize == .free ? .free : .aspect,
-                              screen: screenSize, scale: scale)
+                              screen: screen ?? screenSize, scale: scale)
     }
 
     /// Open the movie at the pixel size that fills the window.
