@@ -770,6 +770,11 @@ end
   dup /seed 4 index put
   dup /src 5 index put
   4 1 roll pop pop pop
+  % Its name (the operand under it, for every caller) and the stack depth
+  % its setup must leave, so a setup that leaves or takes an operand is
+  % reported here, not as a missing component later.
+  dup /who 3 index put
+  dup /sp count 3 sub put
   dup /view false put
   dup /ns 64 dict put
   dup /ns get
@@ -802,6 +807,7 @@ end
   .compcur /view get { .viewpop } if
   .comppop
   .compst /n 2 copy get 1 sub put
+  .compst /a get .compst /n get get dup /who get exch /sp get .compstack not { .compfail } if
   .compst /a get .compst /n get get
   dup /ns get /step known { (a component cannot define step: simulations run only as the movie itself) .comperror } if
   dup /scene get dup type /nametype eq {

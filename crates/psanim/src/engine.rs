@@ -522,7 +522,7 @@ fn push_output(out: &mut String, truncated: &mut bool, bytes: &[u8]) {
     *truncated = true;
 }
 
-fn short_repr(v: &Value) -> String {
+pub(crate) fn short_repr(v: &Value) -> String {
     let s = match v {
         Value::Null => "null".to_string(),
         Value::Bool(b) => b.to_string(),

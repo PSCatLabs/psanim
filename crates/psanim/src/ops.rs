@@ -2068,6 +2068,44 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let why = i.pop_string()?;
         fail(ctx, PsError::Rangecheck, String::from_utf8_lossy(&why))
     });
+    // who sp .compstack bool   whether a component's setup left the stack
+    //                          as it found it, sp operands deep. If not,
+    //                          `.compfail` (no operands, so the error's
+    //                          stack shows only what the setup left) fails
+    //                          naming the component.
+    reg(interp, ctx, ".compstack", |i, ctx| {
+        let sp = i.pop_int()?;
+        let who = crate::engine::short_repr(&i.pop_value()?);
+        let n = i.operand_count() as i64;
+        let s = |k: i64| if k == 1 { "" } else { "s" };
+        ctx.borrow_mut().comp_stack = match n.cmp(&sp) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some((
+                format!(
+                    "the setup of component {who} left {} operand{} on the stack",
+                    n - sp,
+                    s(n - sp)
+                ),
+                "A component's setup must leave the stack as it found it. Something pushed a value nothing used: look for the values shown above.",
+            )),
+            std::cmp::Ordering::Less => Some((
+                format!(
+                    "the setup of component {who} took {} operand{} it did not push",
+                    sp - n,
+                    s(sp - n)
+                ),
+                "A component's setup must leave the stack as it found it. An operator found too few operands and took the caller's: count what each line pushes and takes.",
+            )),
+        };
+        let ok = ctx.borrow().comp_stack.is_none();
+        i.push_bool(ok);
+        Ok(())
+    });
+    reg(interp, ctx, ".compfail", |_, ctx| {
+        let (message, hint) = ctx.borrow_mut().comp_stack.take().unwrap_or_default();
+        ctx.borrow_mut().failure = Some(("stackleft", message));
+        fail(ctx, PsError::Rangecheck, hint)
+    });
     reg(interp, ctx, ".compdepth", |i, ctx| {
         let n = ctx.borrow().comps.len();
         i.push_int(n as i64);
