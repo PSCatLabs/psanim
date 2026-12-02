@@ -190,6 +190,10 @@ pub(crate) struct Ctx {
     /// operator calls: a program may catch the error, clean up and `stop`
     /// again, and the error that escapes is still that `raise`.
     pub raised: Option<String>,
+    /// A component setup's unbalanced stack, as `.compstack` found it
+    /// (message, hint): `.compfail`, which takes no operands, raises it,
+    /// so the error's stack shows what the setup left and nothing else.
+    pub comp_stack: Option<(String, &'static str)>,
     /// The command the error that left `hint` / `failure` names (the
     /// operator, or the missing name of an `undefined`): they describe an
     /// error only if it is the one that escapes (a `stopped` may have
@@ -306,6 +310,7 @@ impl Ctx {
             hint: None,
             failure: None,
             raised: None,
+            comp_stack: None,
             hint_op: None,
         }
     }

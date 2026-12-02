@@ -169,6 +169,23 @@ fn mistakes_are_explained() {
 }
 
 #[test]
+fn a_setup_that_leaves_or_takes_an_operand_is_reported_where_it_happens() {
+    let e = load_err("/p << /Setup { 1 (two) } /Scene { } >> component");
+    assert!(e.contains("setup of component /p left 2 operands"), "{e}");
+    assert!(e.contains("(two)"), "{e}");
+    assert!(!e.contains("no component named"), "{e}");
+    let e = load_err("/p << /Setup { pop } /Scene { } >> component");
+    assert!(e.contains("setup of component /p took 1 operand"), "{e}");
+    // Operands under the component's name are the caller's, not the setup's.
+    let mut m = load(
+        "7 /p << /Setup { /x 1 def } /Scene { } >> component pop
+         7 /q /p << >> instance pop
+         /scene { /p << >> place /q << >> place } def",
+    );
+    m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
 fn blur_inside_a_component_scales_with_its_box() {
     // A 10-unit square blurred by 2 units, drawn at 1:1 and at 4x: the
     // soft edge is four times as wide at 4x.
