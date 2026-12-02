@@ -5,15 +5,16 @@
 % Which fail is data:  /Fails [3 17]   (or a seeded /FailRate 0.1)
 % How they arrive:     /Mode /time, a few seconds for all of them, each at its own uneven pace;
 %                      /Mode /value /Value .5, the first half in, still;  or /Signal (done), a
-%                      host signal 0 to 1, frame by frame.
+%                      host signal 0 to 1, frame by frame. Below 0 the run has not started:
+%                      no dot is lit as the one being run.
 
 /Count 24 param /count exch def                 % how many tests
 /Cols 12 param /cols exch def                   % dots per row
 /Fails [7 18] param /fails exch def             % which tests fail, by position from 0
 /FailRate 0 param /failrate exch def            % or: the chance that each of the others fails, by seed
 /Mode /time param /mode exch def                % /time (they arrive over /Seconds) or /value (shows /Value, a still)
-/Value 0.5 param /value exch def                % 0 to 1, how many are in, in /value mode
-/Signal () param /signame exch def              % the name of a movie signal (0 to 1) to show instead
+/Value 0.5 param /value exch def                % 0 to 1, how many are in, in /value mode (below 0: not started)
+/Signal () param /signame exch def              % the name of a movie signal (0 to 1; below 0, not started) to show instead
 /Seconds 3 param /secs exch def                 % how long the run takes in /time mode
 /Label true param /label exch def               % the tally under the dots
 /Pass [0.3 0.85 0.5] param /okc exch def        % a passing test
@@ -23,10 +24,11 @@
 /lead 0.3 def  /rest 1.2 def
 /rows count cols 1 sub add cols idiv def
 /cell 40 def
+/pad 22 def                                                       % room round the grid, so no glow or ring is cut off
 /timed signame length 0 eq mode /time eq and def                  % on its own clock: a signal or a value is not
 /dur timed { lead secs add rest add } { 1 } ifelse def
 
-<< /Size [ cols cell mul rows cell mul label { 52 } { 0 } ifelse add ] /Duration dur /Loop timed not /Background /transparent
+<< /Size [ cols cell mul pad 2 mul add rows cell mul pad add label { 52 } { pad } ifelse add ] /Duration dur /Loop timed not /Background /transparent
    /Title (Test dots)
    /Description (A grid of test results arriving: dots fill in green or red, each at its own pace, with a failure ringing out and a tally underneath.)
 >> animation
@@ -45,10 +47,10 @@
 0 1 count 1 sub { /i exch def /acc acc ws i get add def rt i lead acc tot div secs mul add put } for
 
 % ---- the picture -----------------------------------------------------------------------
-/lh label { 52 } { 0 } ifelse def
+/lh label { 52 } { pad } ifelse def                    % the tally's strip, or the margin under the grid
 /spot { % i : the dot's centre
   /ii exch def
-  ii cols mod 0.5 add cell mul
+  ii cols mod 0.5 add cell mul pad add
   rows ii cols idiv sub 0.5 sub cell mul lh add
 } def
 /dot { % x y r : a filled circle
@@ -57,7 +59,8 @@
 
 /scene {
   /ga 1 def
-  /v signame length 0 gt { signame cvn signal } { value } ifelse 0 1 clamp def
+  /v0 signame length 0 gt { signame cvn signal } { value } ifelse def
+  /v v0 0 1 clamp def
   % how many are in
   /nres 0 def
   mode /time eq signame length 0 eq and {
@@ -71,7 +74,8 @@
       /u age 0.35 div 0 1 clamp /back-out ease def
       isfail i get { /failed failed 1 add def failc } { /passed passed 1 add def okc } ifelse aload pop setrgbcolor
       /rad cell 0.1 mul u cell 0.23 mul mul add def
-      [ [2.4 0.05] [1.7 0.08] [1.3 0.14] ] { aload pop ga mul setalpha rad mul x y 3 -1 roll dot } forall
+      0 1 13 { 14 exch sub 14 div dup mul 1.35 mul 1.05 add /gf exch def   % a glow, thinning out to nothing at 2.4 radii
+        0.021 ga mul setalpha x y rad gf mul dot } for
       ga setalpha x y rad dot
       isfail i get age 0.6 lt and {                      % a failure rings out
         age 0.6 div /quad-out ease /ring exch def
@@ -79,7 +83,7 @@
         newpath x y cell 0.3 mul ring cell 0.7 mul mul add 0 360 arc stroke
       } if
     } {
-      i nres eq {                                          % the one being run
+      i nres eq timed v0 0 ge or and {                     % the one being run (none before the run starts)
         0.55 ga mul setalpha 0.36 0.78 0.98 setrgbcolor
         x y cell 0.16 mul now 6 mul 360 mul sin 0.04 mul cell mul add dot
       } {

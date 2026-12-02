@@ -191,6 +191,7 @@ ok  cli::help) def
 /named { % (prefix) n -> /prefixn
   3 string cvs strcat cvn
 } def
+(dots1-) -1 named /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value -1 >> >> instance  % not started
 0 1 24 { /k exch def
   (dots1-) k named /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value k 24 div >> >> instance
   (dots2-) k named /testdots << /Params << /Count 24 /Cols 8 /Fails [] /Mode /value /Value k 24 div >> >> instance
@@ -212,6 +213,15 @@ ok  cli::help) def
   } {
     br-l (-) strcat exch named << /Box br-b >> place
   } ifelse
+} def
+% the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
+% that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
+/glowroom { % [x y w h] cw ch -> [x y w h]
+  /gr-ch exch def /gr-cw exch def aload pop /gr-h exch def /gr-w exch def /gr-y exch def /gr-x exch def
+  /gr-s gr-w gr-cw div gr-h gr-ch div min def
+  [ gr-x gr-w gr-cw gr-s mul sub 2 div add 22 gr-s mul sub
+    gr-y gr-h gr-ch gr-s mul sub 2 div add
+    gr-cw 44 add gr-s mul  gr-ch 22 add gr-s mul ]
 } def
 /scrolled { % -> bool : the screen's top rows moved in the last 0.2 s (a scroll or a clear)
   now 0.2 ge {
@@ -265,8 +275,9 @@ ok  cli::help) def
   now td lt { (build) } { (deploy) } ifelse [colx 480 colw 65] bar
 
   (TESTS) 448 caption
-  now tt2 lt { (dots1-) tt [(ok  ) (FAIL)] 24 linesafter } { (dots2-) tt2 [(ok  ) (FAIL)] 24 linesafter } ifelse named
-    << /Box [colx 215 colw 226] /At now tt lt { now } { 0 } ifelse >> place   % still until the tests start
+  now tt lt { (dots1-) -1 } {                                     % dark until the tests start
+    now tt2 lt { (dots1-) tt [(ok  ) (FAIL)] 24 linesafter } { (dots2-) tt2 [(ok  ) (FAIL)] 24 linesafter } ifelse
+  } ifelse named << /Box [colx 215 colw 226] 320 172 glowroom >> place
 
   (RELEASE) 188 caption
   /runner << /At tb /Box [colx 137 add 30 150 150] /After /hold >> place

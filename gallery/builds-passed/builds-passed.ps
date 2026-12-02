@@ -60,6 +60,15 @@
   } for
   la-n la-cap min
 } def
+% the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
+% that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
+/glowroom { % [x y w h] cw ch -> [x y w h]
+  /gr-ch exch def /gr-cw exch def aload pop /gr-h exch def /gr-w exch def /gr-y exch def /gr-x exch def
+  /gr-s gr-w gr-cw div gr-h gr-ch div min def
+  [ gr-x gr-w gr-cw gr-s mul sub 2 div add 22 gr-s mul sub
+    gr-y gr-h gr-ch gr-s mul sub 2 div add
+    gr-cw 44 add gr-s mul  gr-ch 22 add gr-s mul ]
+} def
 /scrolled { % -> bool : the screen's top rows moved in the last 0.2 s (a scroll or a clear)
   now 0.2 ge {
     session now 15 42 screenat pop pop /sa exch def
@@ -92,8 +101,8 @@
 /ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
 /ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse
          /Times [ ty tb tt ok { tc 0.3 sub } { tt 1 add } ifelse ] >> >> instance
-% the dots show what the screen shows: a still for each count of test lines
-0 1 24 { /k exch def
+% the dots show what the screen shows: a still for each count of test lines, and one before the run
+-1 1 24 { /k exch def
   (dots-) k 3 string cvs strcat cvn
     /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value k 24 div >> >> instance
 } for
@@ -101,7 +110,7 @@
 % ---- the picture ------------------------------------------------------------------------------
 /term [30 60 800 600] def
 /pbox [860 520 390 78] def   /pend [520 22 460 92] def            % the pipeline, and where it settles
-/dbox [880 150 350 190] def  /dend [300 22 200 112] def            % the test dots, likewise
+/dbox [880 150 350 190] 320 172 glowroom def  /dend [300 22 200 112] 320 172 glowroom def   % the test dots, likewise
 
 % /name box opts at: place a component in its box, kicked a little bigger on every burst
 /at { /o exch def /b exch def
@@ -130,7 +139,7 @@
     } faded } if
 
   /ci   u pbox pend between << /After /hold >> at
-  (dots-) tr [(test )] 24 linesafter 3 string cvs strcat cvn u dbox dend between
-    << /At now tr lt { now } { 0 } ifelse >> at                                % still until the tests start
+  (dots-) now tr lt { -1 } { tr [(test )] 24 linesafter } ifelse 3 string cvs strcat cvn u dbox dend between
+    << >> at                                                                   % dark until the tests start
   ok { /paper << /At fstart >> place } if
 } def
