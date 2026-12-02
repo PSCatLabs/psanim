@@ -20,6 +20,7 @@
 /Scroll 14 param /scroll exch def           % dot columns per second the text moves left (0 holds it still)
 /Gap 12 param /gap exch def                 % blank dot columns between one showing of the time and the next
 /Panel 1 param /panel exch def              % 1 paints the sign's dark housing, 0 leaves the dots on whatever is there
+/Unlit null param dup null ne { 0 max 1 min } if /unlit exch def  % the unlit dots: null paints them in the theme's dim colour, opaque; a number 0 to 1 draws them in the lit colour at that opacity over whatever is behind (0 hides them; about 0.1 for a sign with /Panel 0 on any wallpaper)
 /Font 7 param dup type /stringtype eq { cvn } if /fontsel exch def  % 7: psanim's 7-row pixel font; /Diode7: PSCat's LED face (its digits and colon)
 
 << /midnight << /bg [0.05 0.07 0.12] /ink [0.42 0.86 1.0]  /dim [0.12 0.17 0.25] /hot [1.0 0.45 0.40] >>
@@ -77,7 +78,9 @@
   /x0 width nc p mul sub 2 div def
   /y0 p 1.5 mul def
   /off scroll 0 gt { globaltime scroll mul floor cvi period mod } { 0 } ifelse def
-  /dim role newpath p 0.34 mul false dots fill
+  unlit null eq { /dim role newpath p 0.34 mul false dots fill } {
+    unlit 0 gt { /ink role unlit setalpha newpath p 0.34 mul false dots fill } if
+  } ifelse
   /ink role
   0.05 setalpha newpath p 0.80 mul true dots fill
   0.12 setalpha newpath p 0.55 mul true dots fill
