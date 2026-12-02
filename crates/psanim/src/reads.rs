@@ -22,6 +22,11 @@
 //! number of ticks). Anything unknown counts as a change: a log past its
 //! size, a failed frame, a frame not drawn yet.
 //!
+//! What a stateful or persistent movie's ticks read (its `step`, and a
+//! persistent movie's painting) is not kept: the ticks ran at their own
+//! times and their result stays, so a frame at the same number of ticks
+//! runs none of them again. Only the drawing of the frame itself counts.
+//!
 //! [`Ctx`]: crate::ctx::Ctx
 
 use std::cell::{Cell, RefCell};
@@ -174,10 +179,11 @@ impl Reads {
         let offset = self.offset.get();
         let fingerprint = answer.fingerprint();
         // The same read twice in a row (a scene reading one signal in two
-        // places) is kept once.
-        let repeat = entries
-            .last()
-            .is_some_and(|e| e.probe == probe && e.offset.to_bits() == offset.to_bits());
+        // places) is kept once; only when it answered the same, so that no
+        // read hides another that saw something different.
+        let repeat = entries.last().is_some_and(|e| {
+            e.probe == probe && e.offset.to_bits() == offset.to_bits() && e.answer == fingerprint
+        });
         if !repeat {
             if entries.len() >= MAX_PROBES {
                 self.overflow.set(true);

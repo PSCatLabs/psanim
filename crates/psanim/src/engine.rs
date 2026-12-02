@@ -1127,6 +1127,8 @@ impl Movie {
 
     /// What the last frame drawn read of the clock, the signals and the
     /// events; `None` when the last render failed or there has been none.
+    /// The reads of a stateful or persistent movie's ticks are not listed:
+    /// only the drawing decides whether a frame at the same tick changes.
     pub fn last_frame_reads(&self) -> Option<FrameReads> {
         self.last_drawn.as_ref().map(reads::Drawn::summary)
     }
@@ -1222,6 +1224,7 @@ impl Movie {
             Mode::Stateful => {
                 let ticks = last_step_at(time, self.meta.tick_rate).max(0) as u64;
                 self.seek(ticks)?;
+                self.forget_tick_reads();
                 // The drawing runs between a save and a restore of its own,
                 // so it cannot change the simulation's state.
                 self.exec(phase, "save")?;
@@ -1241,6 +1244,7 @@ impl Movie {
                 // Frame j of the declared rate is painted by tick j.
                 let ticks = last_step_at(time, self.meta.tick_rate).max(0) as u64 + 1;
                 self.seek(ticks)?;
+                self.forget_tick_reads();
                 if let Some(overlay) = self.overlay.clone() {
                     // Draw the overlay on a copy; the painting is set aside.
                     let (w, h) = self.interp.canvas_size();
@@ -1277,6 +1281,16 @@ impl Movie {
             }
         }
         Ok(from_accum)
+    }
+
+    /// Drop what the ticks a frame just sought to read (#211). They ran at
+    /// their own times, not the frame's, and their result is kept: a later
+    /// frame at the same tick runs none of them again (and `unchanged_at`
+    /// says no to any other tick), so only the drawing's reads decide
+    /// whether it would change. Kept, a step's read was asked again at the
+    /// frame's time, and could hide the drawing's read of the same input.
+    fn forget_tick_reads(&self) {
+        self.ctx.borrow().reads.reset();
     }
 
     fn begin(&mut self, running: Running, frame: i64, t: f64, dt: f64) {

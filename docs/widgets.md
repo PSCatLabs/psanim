@@ -292,7 +292,10 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   with time; a recorded track (`record_signal`) read between its readings
   moves with time.
 - **State.** A stateful or persistent movie also has to be at the same
-  tick (its state is what its steps made of it).
+  tick (its state is what its steps made of it). What the ticks read
+  (the `step`, a persistent movie's painting) is not kept: they ran at
+  their own times and a frame at the same tick runs none of them again,
+  so only the frame's own drawing is asked (#211).
 
 Anything unknown is a change: no frame drawn yet, a failed frame, a
 poisoned movie, a frame that read more than 4096 inputs. Motion blur is
