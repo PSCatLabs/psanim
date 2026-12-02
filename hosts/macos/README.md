@@ -122,7 +122,7 @@ A widget:
 | `name` | Unique; used in messages and the panel. |
 | `entry` or `source` | A catalog entry (`psanim catalog` lists them), or a program file. A relative path is relative to the config file's directory, and `~` is expanded. Exactly one of the two. |
 | `params` | `/Name default param` values: text, numbers or booleans, read as `--param` reads them. Arrays cannot be passed (the library has no way to write one). |
-| `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. A widget driven by the `clock` signal that is not a loop needs `run`: with `hold` a movie stops drawing at its end (the catalog clocks declare 24 hours), and a held movie draws only when a feed changes. A widget with a recorded signal always runs (see the recording paragraph below). |
+| `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. A widget driven by the `clock` signal that is not a loop needs `run`: with `hold` a movie stops drawing at its end (the catalog clocks declare 24 hours), and a held movie draws only when a feed changes. A widget with a recorded signal always runs (see the recording paragraph below; a `system` feed records unless it says `"record": false`). |
 | `fps` | The most frames a second to draw, never above the movie's `/FPS`. |
 | `timeout_ms` | The wall-clock budget for a load and for each frame (default 1000). |
 | `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, and `template`. With `template: true` the frame becomes a template image: brightness becomes opacity, squared against the brightest pixel so the clock's faint unlit segments stay faint, and macOS tints it black or white to suit the bar. |
@@ -173,7 +173,8 @@ a track's newest starts the track again; held, the clock stops at the
 movie's end, so every later reading would have one time. So a widget
 with a recorded signal runs: without `time` it gets `run`, and a `loop`
 or `hold` it asks for becomes `run`, with a note on stderr when the
-config is read. The engine keeps up to 100,000
+config is read. A `system` feed records by default: to loop or hold a
+widget that reads one, give each such feed `"record": false`. The engine keeps up to 100,000
 readings a signal; the host gives a movie its 300-reading window again
 after ten times that many, which starts each track afresh at that size.
 
@@ -402,6 +403,11 @@ Xcode; Swift Testing ships with them), one external display at scale
   in the menu-bar surface, not in an open popover. The per-interface
   network counters were checked only as a sum against nothing exact:
   `netstat -ib` shows en0 idle here and traffic on another interface.
+- Issue #186's acceptance check was not run: a monitor left running
+  for an hour, and its network numbers against Activity Monitor with a
+  VPN on. The virtual interfaces left out of the sum were chosen from
+  this Mac's `ifconfig -l` and what each kind carries, and tested on
+  made-up counters only.
 - Lock, unlock, sleep and wake transitions were not exercised (only
   "started while locked"). Neither was a screen with another scale, a
   second display (one display link, on the first item's screen), or an

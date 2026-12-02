@@ -1,5 +1,5 @@
 // A widget with a recorded signal runs: its clock only goes forward.
-// hosts/macos/README.md, "Recording", says why.
+// hosts/macos/README.md says why, after the `system` metrics table.
 import Foundation
 
 /// The time mode for a widget given the one its config asks for. A
@@ -7,9 +7,10 @@ import Foundation
 /// the movie's time stops at its end, so every later reading would share
 /// one time, and in `loop` each wrap would go back and start every track
 /// afresh. So such a widget runs. Asking for `loop` or `hold` anyway
-/// gives a note to print; leaving `time` out just runs.
+/// gives a note to print; leaving `time` out just runs. `"record": false`
+/// on every feed (a `system` feed records by default) is the way out.
 public func timeMode(asked: TimeMode?, recorded: Bool, widget: String) -> (mode: TimeMode?, note: String?) {
     guard recorded, asked != .run else { return (asked, nil) }
     guard let asked else { return (.run, nil) }
-    return (.run, "widget \(widget): \"time\": \"\(asked.rawValue)\" becomes \"run\", since it records a signal")
+    return (.run, "widget \(widget): \"time\": \"\(asked.rawValue)\" becomes \"run\", since it records a signal (\"record\": false on a feed keeps it from recording)")
 }
