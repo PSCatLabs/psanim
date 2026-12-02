@@ -81,7 +81,7 @@ when it arrives and by what motion.
   canvases for paintings; motion blur; parameters, signals and events
   from outside; budgets and file confinement for programs you did not
   write.
-- **A core vocabulary of about 110 words** added to PostScript: a clock (`now`),
+- **A core vocabulary of about 160 words** added to PostScript: a clock (`now`),
   time scopes that re-base it for a procedure (`during`, `delayed`,
   `looped`, `staggered`), eased values (`tween`, `between`,
   `keyframes`), arc-length path operations (`trimpath`, `pathpoint`,
@@ -107,7 +107,7 @@ when it arrives and by what motion.
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and
   animated diffs, charts that move between datasets, brush marks. About
-  105 more words in seven libraries, written in PostScript.
+  150 more words in nine libraries, written in PostScript.
   [Design](docs/vocabulary-design.md), [evaluation](docs/vocabulary-evaluation.md).
 - **A gallery** (`gallery/`): forty-five films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
 - **An agent skill** (`skills/psanim/`) and a documentation site built

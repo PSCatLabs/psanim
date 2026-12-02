@@ -5,7 +5,7 @@
       "entry": "clock-digital",
       "time": "run",
       "fps": 2,
-      "params": { "Signal": "clock", "Seconds": 1, "Theme": "amber", "Panel": 0 },
+      "params": { "Signal": "clock", "Seconds": 1, "Theme": "amber", "Panel": 0, "Unlit": 0.1 },
       "place": "floating",
       "desktop": { "height": 60 },
       "signals": { "clock": { "feed": "clock" } }
