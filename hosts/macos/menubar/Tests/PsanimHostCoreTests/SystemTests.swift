@@ -117,10 +117,32 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
 @Test func networkCountersThatResetOrAppearAddNothing() {
     let a = ["en0": NetCounters(bytesIn: 9000, bytesOut: 9000)]
     let b = ["en0": NetCounters(bytesIn: 100, bytesOut: 9100),         // in reset, out +100
-             "utun4": NetCounters(bytesIn: 1 << 40, bytesOut: 1 << 40)] // new: its whole count is not a rate
+             "en5": NetCounters(bytesIn: 1 << 40, bytesOut: 1 << 40)]   // new: its whole count is not a rate
     let r = netRates(a, b, dt: 1)!
     #expect(r.bytesIn == 0)
     #expect(r.bytesOut == 100)
+}
+
+@Test func virtualInterfacesAreLeftOutOfTheSum() {
+    for n in ["utun0", "utun12", "ipsec0", "ppp0", "gif0", "stf0", "bridge0", "bridge100", "vmenet0", "awdl0", "llw0"] {
+        #expect(!countedByDefault(n), "\(n)")
+    }
+    for n in ["en0", "en12", "utun", "bridge", "utunx0", "anpi0", "ap1", "lo0x", "pppoe0"] {
+        #expect(countedByDefault(n), "\(n)")
+    }
+    // A VPN's tunnel and a bridge carry what en0 and en2 carry again.
+    let a = ["en0": NetCounters(bytesIn: 0, bytesOut: 0), "utun4": NetCounters(bytesIn: 0, bytesOut: 0),
+             "en2": NetCounters(bytesIn: 0, bytesOut: 0), "bridge0": NetCounters(bytesIn: 0, bytesOut: 0)]
+    let b = ["en0": NetCounters(bytesIn: 1000, bytesOut: 100), "utun4": NetCounters(bytesIn: 900, bytesOut: 90),
+             "en2": NetCounters(bytesIn: 50, bytesOut: 5), "bridge0": NetCounters(bytesIn: 50, bytesOut: 5)]
+    let all = netRates(a, b, dt: 1)!
+    #expect(all.bytesIn == 1050 && all.bytesOut == 105)
+    // Named, a virtual interface is read.
+    #expect(netRates(a, b, dt: 1, interface: "utun4")!.bytesIn == 900)
+    var pa = SystemSample(time: 0), pb = SystemSample(time: 1)
+    pa.network = a
+    pb.network = b
+    #expect(systemValue("v", metric: .netOut, interface: "utun4", prev: pa, cur: pb) == .values([("v", 90)]))
 }
 
 @Test func networkMetrics() {
@@ -175,11 +197,23 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
         ($0.rawValue, try feed(#"{"feed": "system", "metric": "\#($0.rawValue)"}"#))
     }
     var group = SystemGroup(signals: feeds)
-    let first = Dictionary(uniqueKeysWithValues: group.poll(now: 100))
+    let first = Dictionary(uniqueKeysWithValues: group.poll())
     #expect(first["cpu"] == .pending)
     #expect(first["net_in"] == .pending)
-    Thread.sleep(forTimeInterval: 0.2)
-    let second = Dictionary(uniqueKeysWithValues: group.poll(now: 100.2))
+    // The rates need every core's ticks and the counters to move between two
+    // samples; on a loaded machine 0.2 s may not be enough, so the wait
+    // doubles (each sample is against the one before) until a deadline.
+    func ready(_ r: [String: SystemValue]) -> Bool {
+        ["cpu", "cores", "net_in", "net_out"].allSatisfy { if case .values = r[$0] { true } else { false } }
+    }
+    let deadline = ProcessInfo.processInfo.systemUptime + 10
+    var wait = 0.2
+    var second: [String: SystemValue] = [:]
+    repeat {
+        Thread.sleep(forTimeInterval: wait)
+        second = Dictionary(uniqueKeysWithValues: group.poll())
+        wait *= 2
+    } while !ready(second) && ProcessInfo.processInfo.systemUptime + wait < deadline
     guard case .values(let cpu) = second["cpu"] else { Issue.record("cpu: \(String(describing: second["cpu"]))"); return }
     #expect((0...100).contains(cpu[0].1))
     guard case .values(let cores) = second["cores"] else { Issue.record("cores"); return }
@@ -201,7 +235,31 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     }
     // After a reset the next sample is a first one again.
     group.reset()
-    #expect(Dictionary(uniqueKeysWithValues: group.poll(now: 101))["cpu"] == .pending)
+    #expect(Dictionary(uniqueKeysWithValues: group.poll())["cpu"] == .pending)
+}
+
+// MARK: a widget that records runs
+
+@Test func aRecordingWidgetRuns() throws {
+    func widget(_ time: String?, _ signal: String) throws -> WidgetConfig {
+        let t = time.map { #""time": "\#($0)", "# } ?? ""
+        return try JSONDecoder().decode(WidgetConfig.self, from: Data(
+            #"{"name": "w", "entry": "monitor", \#(t)"signals": {"s": \#(signal)}}"#.utf8))
+    }
+    let sys = #"{"feed": "system", "metric": "cpu"}"#
+    let cmd = #"{"feed": "command", "command": "echo 1"}"#
+    let cmdRecorded = #"{"feed": "command", "command": "echo 1", "record": true}"#
+    #expect(try widget(nil, sys).time == .run)
+    #expect(try widget("hold", sys).time == .run)
+    #expect(try widget("loop", cmdRecorded).time == .run)
+    #expect(try widget("run", sys).time == .run)
+    // Nothing recorded: the mode asked for, or none.
+    #expect(try widget("loop", cmd).time == .loop)
+    #expect(try widget(nil, cmd).time == nil)
+    // Asking for another mode gives a note; leaving it out does not.
+    #expect(timeMode(asked: .hold, recorded: true, widget: "w").note?.contains("\"hold\" becomes \"run\"") == true)
+    #expect(timeMode(asked: nil, recorded: true, widget: "w").note == nil)
+    #expect(timeMode(asked: .loop, recorded: false, widget: "w") == (.loop, nil))
 }
 
 @Test func sampleReadsOnlyWhatIsAsked() {

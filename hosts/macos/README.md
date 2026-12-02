@@ -123,7 +123,7 @@ A widget:
 | `name` | Unique; used in messages and the panel. |
 | `entry` or `source` | A catalog entry (`psanim catalog` lists them), or a program file. A relative path is relative to the config file's directory, and `~` is expanded. Exactly one of the two. |
 | `params` | `/Name default param` values: text, numbers or booleans, read as `--param` reads them. Arrays cannot be passed (the library has no way to write one). |
-| `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. A widget driven by the `clock` signal that is not a loop needs `run`: with `hold` a movie stops drawing at its end (the catalog clocks declare 24 hours), and a held movie draws only when a feed changes. |
+| `time` | `loop`, `hold` or `run`, as on `<psanim-widget>` (`docs/widgets.md`, "Time"). Default: `loop` if the movie declares `/Loop true`, else `hold`. A widget driven by the `clock` signal that is not a loop needs `run`: with `hold` a movie stops drawing at its end (the catalog clocks declare 24 hours), and a held movie draws only when a feed changes. A widget with a recorded signal always runs (see the recording paragraph below; a `system` feed records unless it says `"record": false`). |
 | `fps` | The most frames a second to draw, never above the movie's `/FPS`. |
 | `timeout_ms` | The wall-clock budget for a load and for each frame (default 1000). |
 | `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, and `template`. With `template: true` the frame becomes a template image: brightness becomes opacity, squared against the brightest pixel so the clock's faint unlit segments stay faint, and macOS tints it black or white to suit the bar. |
@@ -157,7 +157,7 @@ A feed:
 | `map` | Text to number. Signals are numbers, so text output must be mapped. A number is read as a number unless the map names it. The text is trimmed and one pair of quotes is removed; it is looked up exactly, then ignoring case; `true` and `false` are 1 and 0. |
 | `default` | The value for text the map does not name. Without it, such text is an error. |
 | `initial` | The value before the first poll answers. |
-| `metric`, `interface` | A `system` feed: what it reads (below), and for `net_in` and `net_out` one interface (`en0`) instead of all but loopback. |
+| `metric`, `interface` | A `system` feed: what it reads (below), and for `net_in` and `net_out` one interface (`en0`, or a virtual one such as `utun4`) instead of the sum below. |
 | `record` | Keep every reading with its time, so the movie can read the past (`signalago`, `signalseries`, `signalbetween`), instead of holding the latest value. Default true for a `system` feed, false otherwise. The host keeps the last 300 readings of each recorded signal and gives them to a movie it loads later (the panel, a reload). |
 
 A `system` feed's `metric`, read through the host's APIs (Mach host
@@ -170,7 +170,7 @@ statistics, sysctl, IOKit power sources), never a command:
 | `memory` | Memory used, percent of RAM: app memory, wired and compressed, as Activity Monitor's "Memory Used" counts it (`host_statistics64`, `hw.memsize`). |
 | `memory_used`, `memory_total` | The same and the RAM, in bytes. |
 | `pressure` | Memory pressure, 0 normal, 1 warning, 2 critical (`kern.memorystatus_vm_pressure_level`). |
-| `net_in`, `net_out` | Bytes a second received and sent, over the last interval, summed over the interfaces other than loopback (64-bit counters from `sysctl` `NET_RT_IFLIST2`). An interface that appears, or whose counter goes back, adds nothing that interval. A VPN's tunnel is counted as well as the interface under it. |
+| `net_in`, `net_out` | Bytes a second received and sent, over the last interval, summed over the interfaces other than loopback and the virtual ones (64-bit counters from `sysctl` `NET_RT_IFLIST2`). An interface that appears, or whose counter goes back, adds nothing that interval. The virtual interfaces left out carry traffic that a physical one carries too, or AirDrop's: `utun`, `ipsec` and `ppp` (VPN tunnels), `gif` and `stf` (IPv6 tunnels), `bridge` (the Thunderbolt bridge, a VM's bridge), `vmenet`, `awdl` and `llw`, each followed by its number. `interface` reads any one of them. |
 | `battery`, `charging` | The internal battery's charge, percent, and 1 while it charges (`IOPSCopyPowerSourcesInfo`). On a Mac without a battery the signals are left unset (the program's `hassignal` says false), and this is said once on stderr, not as an error each second. |
 
 The signals of one widget's `system` feeds with the same `every` are read
@@ -185,7 +185,12 @@ past with `signalbetween` from `sampletime` back, rather than from `now`,
 reads no clock, so the engine can tell that a frame would repeat until a
 reading comes (see "Wasted frames" below). Recording needs `"time":
 "run"`: on a loop the movie's clock goes back, and a reading earlier than
-a track's newest starts the track again. The engine keeps up to 100,000
+a track's newest starts the track again; held, the clock stops at the
+movie's end, so every later reading would have one time. So a widget
+with a recorded signal runs: without `time` it gets `run`, and a `loop`
+or `hold` it asks for becomes `run`, with a note on stderr when the
+config is read. A `system` feed records by default: to loop or hold a
+widget that reads one, give each such feed `"record": false`. The engine keeps up to 100,000
 readings a signal; the host gives a movie its 300-reading window again
 after ten times that many, which starts each track afresh at that size.
 
@@ -435,7 +440,13 @@ Xcode; Swift Testing ships with them), one external display at scale
   ignored, none present); a group sampling this Mac twice (values in
   range, the core count and RAM as `ProcessInfo` gives them, a reset
   starting over); and the log of recorded readings and the cursor that
-  gives each movie what it has not had, reseeding on schedule.
+  gives each movie what it has not had, reseeding on schedule. Issue
+  #186 added 2, for 50 (with the host fixes since #175): the virtual
+  interfaces left out of the network sum (a VPN tunnel and a bridge
+  over the interfaces they ride on, and read when named), and a widget
+  with a recorded signal running whatever `time` it names. The group sampling this Mac now waits
+  twice as long each time, up to 10 s, until the CPU and network rates
+  have a value, instead of once for 0.2 s.
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote
@@ -575,6 +586,11 @@ Xcode; Swift Testing ships with them), one external display at scale
   in the menu-bar surface, not in an open popover. The per-interface
   network counters were checked only as a sum against nothing exact:
   `netstat -ib` shows en0 idle here and traffic on another interface.
+- Issue #186's acceptance check was not run: a monitor left running
+  for an hour, and its network numbers against Activity Monitor with a
+  VPN on. The virtual interfaces left out of the sum were chosen from
+  this Mac's `ifconfig -l` and what each kind carries, and tested on
+  made-up counters only.
 - Lock, unlock, sleep and wake transitions were not exercised (only
   "started while locked"). Neither was a screen with another scale, a
   second display (one display link, on the first item's screen), or an

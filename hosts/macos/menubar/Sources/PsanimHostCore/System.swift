@@ -118,15 +118,34 @@ public struct NetCounters: Equatable, Sendable {
     }
 }
 
+/// The kinds of interface left out of the sum when no `interface` is
+/// named: their traffic also crosses a physical interface, or is a local
+/// link that is not the Mac's network traffic. A VPN tunnel (`utun`,
+/// `ipsec`, `ppp`) carries what its Wi-Fi or Ethernet interface carries
+/// again; a bridge (`bridge0`, the Thunderbolt bridge; `bridge100`, a
+/// VM's) sums its member interfaces; `vmenet` is a VM's side of one;
+/// `gif` and `stf` are IPv6 tunnels; `awdl` and `llw` are AirDrop's
+/// peer-to-peer Wi-Fi.
+public let virtualInterfacePrefixes = ["utun", "ipsec", "ppp", "gif", "stf", "bridge", "vmenet", "awdl", "llw"]
+
+/// Whether interface `name` counts in the sum over all interfaces: not one
+/// of `virtualInterfacePrefixes` followed by its unit number.
+public func countedByDefault(_ name: String) -> Bool {
+    !virtualInterfacePrefixes.contains { p in
+        name.hasPrefix(p) && name.count > p.count && name.dropFirst(p.count).allSatisfy { $0.isASCII && $0.isNumber }
+    }
+}
+
 /// Bytes a second in and out between two readings, over the interfaces
-/// present in both. An interface whose counter went down (reset, or a new
-/// interface of the same name) adds nothing; one that came or went adds
-/// nothing either. nil when `dt` is not positive.
+/// present in both: the one named, or every one `countedByDefault`. An
+/// interface whose counter went down (reset, or a new interface of the
+/// same name) adds nothing; one that came or went adds nothing either.
+/// nil when `dt` is not positive.
 public func netRates(_ prev: [String: NetCounters], _ cur: [String: NetCounters], dt: Double,
                      interface: String? = nil) -> (bytesIn: Double, bytesOut: Double)? {
     guard dt > 0 else { return nil }
     var din: UInt64 = 0, dout: UInt64 = 0
-    for (name, b) in cur where interface == nil || name == interface {
+    for (name, b) in cur where interface.map({ name == $0 }) ?? countedByDefault(name) {
         guard let a = prev[name] else { continue }
         if b.bytesIn >= a.bytesIn { din += b.bytesIn - a.bytesIn }
         if b.bytesOut >= a.bytesOut { dout += b.bytesOut - a.bytesOut }
