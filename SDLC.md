@@ -351,7 +351,7 @@ the merge is verified, so closed issues carry neither.
 <!-- sdlc:repo-local:start sections -->
 ## psanim practice
 
-`docs/HANDOFF.md` ("Running the work") has the practice around this
+`docs/DEVELOPMENT.md` ("Running the work") has the practice around this
 policy: reference binaries, the judging of films, the deploy and its
 cache. An issue ships with `/work-issue <N>` (the skill in
 `.claude/skills/work-issue/`), which reads this file's frontmatter and,

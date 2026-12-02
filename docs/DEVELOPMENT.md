@@ -1,13 +1,28 @@
-# Handoff: where psanim stands
+# Developing psanim: practice and decisions
 
-Written 2026-11-23 at the end of the first build; updated 2026-11-24 at
-the end of the second, which added the expressive libraries, and
-2026-11-25 at the end of the third (milestone 0.2: components, the
-catalog, and the pieces built from them); 2026-11-30 at the end of a
-long orchestration session (the section "Running the work" below, and the
-state of `main` at `2c175f5`). For the next person or agent.
+What is in the tree, how work on it goes, and the decisions to know
+before changing things. Durable only: the current state of the work is
+not written here (see "Where the current state lives").
 
-## State
+## Where the current state lives
+
+Not in git. A dated status note goes stale within hours, and a stale
+one that agents are told to read first misleads them.
+
+- **What is planned and open**: the milestones (one per release: 0.2.0,
+  0.3.0, ...; Backlog) and their issues; themes are labels. `gh issue
+  list`, `gh pr list` and the `codex-deferred` label say what is in
+  flight. `docs/roadmap.md` ranks the larger directions.
+- **What a session was doing**: the agent's memory, which the next
+  session on the same machine loads, and comments on the issues and pull
+  requests involved, which every session and machine can read. Anything
+  another session must act on goes in an issue comment.
+- **A local scratch handoff**, if wanted: `HANDOFF.local.md` at the
+  repository root, which `.gitignore` excludes. Only that checkout sees
+  it: not worktrees, other machines or cloud sessions.
+- Released versions: `gh release list`; the pin: `Cargo.lock`.
+
+## What is in the tree
 
 Working and tested on macOS (Apple silicon):
 
@@ -23,11 +38,11 @@ Working and tested on macOS (Apple silicon):
   halves in `src/vocab.rs` (operators), `src/motion.rs` (the motion
   table and poses), `src/code.rs` (tokenizer, diff), plus
   `raster::composite_placed`. About 140 new words; one reference table
-  for all of it. `tests/libraries.rs` (31 tests) checks what the words
+  for all of it. `tests/libraries.rs` checks what the words
   promise and that they compose. Read `docs/vocabulary-design.md` before
   changing them and `docs/vocabulary-evaluation.md` for what agents did
   with them.
-- `gallery/`: forty-five pieces. `skills/psanim/`: the agent skill, now
+- `gallery/`: the films on the site. `skills/psanim/`: the agent skill, now
   with a chapter per kind of film (`stage`, `type`, `explain`, `ink`,
   `storytelling`). `docs/` + `scripts/build_site.py`: Markdown docs and
   the HTML site, which renders every library example as a looping film.
@@ -35,7 +50,7 @@ Working and tested on macOS (Apple silicon):
   `instance`, `place` make any movie a part of another, each instance
   with its own names, clock, seed, parameters and box (blur, glow,
   grain and vignette stay inside it; operators and library words mean
-  what it was written against). `crates/psanim/catalog/*.ps` holds 26
+  what it was written against). `crates/psanim/catalog/*.ps` holds
   ready-made entries compiled in (`psanim catalog`): spinner, progress,
   testdots, pipeline, terminal, fire, fireworks, confetti, clocks,
   credits, crawl, chat, twiddle, splitflap, odometer, ledmatrix,
@@ -46,8 +61,8 @@ Working and tested on macOS (Apple silicon):
   (`docs/widgets.md`). Each piece of this was built on its own branch and
   merged in `integration-0.2`; the merge commits say what met what.
 - PSCat: a git dependency on `main` (PSCat retired `feature/0.8.0` into
-  it at `ef600ee`, PSCatLabs/pscat#1546), pinned at `dbc1f1d` by
-  `Cargo.lock` (#170). The host API (PSCatLabs/pscat#1410) is merged there.
+  it at `ef600ee`, PSCatLabs/pscat#1546; do not name that branch),
+  pinned by `Cargo.lock`. The host API (PSCatLabs/pscat#1410) is merged there.
   PSCatLabs/pscat#1488 lists 0.8.0's additions (line numbers in errors,
   the UTF-8 check, Unicode text, pixel fonts). psanim uses the pixel fonts
   (#101): pkpixel's `pixelface` loads them, `pixelfont` reads their
@@ -76,46 +91,8 @@ Working and tested on macOS (Apple silicon):
 
 ## Running the work: for the session that orchestrates
 
-Written 2026-11-30 by the session that ran issues #97 to #147, for the
-one that takes over. Everything here was true of `main` at `2c175f5`.
-
-### Where things stand
-
-- `main` is clean, no pull request is open, and the site is deployed
-  from it: https://pscatlabs.github.io/psanim/ (45 films in the gallery).
-  From the release process on (`SDLC.md`, "Release lifecycle"), the site
-  deploys from final release tags and manual runs, not from every merge; nothing
-  has been released yet, so it stays as last deployed from `main` until
-  the first release or a manual Pages run. The first release is 0.2.0
-  (owner, 2026-12-01), cut when milestone 0.2 is done (its remaining
-  items: #43 and #150; `docs/RELEASING.md`). #58 moved to the
-  Widgets milestone (owner, 2026-12-01), which continues independently.
-- 570 tests pass, 0 fail, 1 ignored (a slow one:
-  `cargo test --release -p psanim --test paintplan -- --ignored`).
-- PSCat is pinned at `dbc1f1d` on its `main` (#170: drykit growth and
-  `/Tilt` parts, panic containment, the host clock; no gallery film
-  changed; `docs/pscat-integration.md`). PSCat's `feature/0.8.0` no longer
-  exists; do not name it.
-- Milestone 0.2: its remaining item is #43 (the gallery epic);
-  #76 (bounded layers, PR #174), #170 (the PSCat pin move) and #150 (CI
-  toolchain, now 1.100.1) are done. #58
-  (widgets on the desktop and in pages) moved to the Widgets milestone
-  (owner, 2026-12-01), which continues independently; its #159 to #162
-  are done, #78, #75 and #167 are open.
-- 59 issues are open. #136, #141 and #145 were fixed on 2026-12-01
-  (PRs #155, #153, #152). Their follow-ups: #156, #157, #158 and
-  PSCatLabs/pscat#1556. Also open: #150 (move CI to current stable Rust)
-  and #151 (a full gallery render takes about 55 minutes). The rest is in
-  the tracker, milestone Backlog.
-- With the owner, not blocking: upload `docs/img/social-preview.png` in
-  the repository's settings; the one-time release setup in
-  `docs/RELEASING.md` (the `release` environment, the Pages tag rule,
-  `RELEASE_ENABLED`). The owner decided to guard against an interpreter
-  panic (#159). PSCat still calls
-  the `/PSCatUnicode` key and the pixel faces' names provisional. The
-  code looks each up in one place (`.unicodekey` in the prelude, used by
-  `unicodefont`; the `.pxfaces` table in `lib/pkpixel.ps`), though films,
-  tests and docs also spell the names, so a rename is a grep as well.
+The slow test is not in the default run:
+`cargo test --release -p psanim --test paintplan -- --ignored`.
 
 ### How a piece of work goes
 
@@ -387,6 +364,11 @@ built; `docs/roadmap.md` ranks it.
 
 ## Known rough edges
 
+- PSCat still calls the `/PSCatUnicode` key and the pixel faces' names
+  provisional. The code looks each up in one place (`.unicodekey` in the
+  prelude, used by `unicodefont`; the `.pxfaces` table in
+  `lib/pkpixel.ps`), though films, tests and docs also spell the names,
+  so a rename is a grep as well.
 - Motions rasterize what moves (soft at large scale-ups) and cost a
   layer each, about 1 to 1.5 ms at 720p.
 - Cuts between storyboard beats leave single blank frames unless
@@ -426,8 +408,5 @@ built; `docs/roadmap.md` ranks it.
 
 ## Next steps
 
-`docs/roadmap.md`, in two lists. For the vocabulary: equations that
-transform, soft reveal edges (the stroke scheduler is `paintplan`). For
-the engine: depend on a released PSCat (the host API is merged in its
-`main`, not yet released); a Worker-based
-browser player; an MCP server over the CLI's JSON.
+The milestones and `docs/roadmap.md` (see "Where the current state
+lives").

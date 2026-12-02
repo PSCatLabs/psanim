@@ -11,9 +11,9 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 1. **Decide whether the change is visible**: a film, the gallery,
    anything that renders differently. Byte-identical renders from the old
    and the new binary are evidence that nothing moved (as for a pin move:
-   `docs/HANDOFF.md`, "Moving the PSCat pin").
+   `docs/DEVELOPMENT.md`, "Moving the PSCat pin").
 2. **A visible change gets the blind before-and-after review** in
-   `docs/HANDOFF.md`, "Judging a film". Render "before" with the frozen
+   `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,
    "Fresh-agent runs"), never a binary that changes under you, and
    "after" with the branch's. Put each film's two versions in folders
@@ -50,4 +50,4 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    report. A merge does not deploy the site: the site deploys on a final
    release tag and on a manual run (`SDLC.md`, "Release lifecycle"), and
    the nightly run on `main` renders what the merge changed
-   (`docs/HANDOFF.md`, "The deploy and its cache").
+   (`docs/DEVELOPMENT.md`, "The deploy and its cache").
