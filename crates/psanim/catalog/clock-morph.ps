@@ -21,6 +21,7 @@
 /Seconds 1 param /showsec exch def          % 1 shows HH:MM:SS, 0 shows HH:MM
 /Melt 0.6 param /melt exch def              % seconds (at most 1) a digit takes to melt into the next, finishing on the stroke of the second
 /Blink 0 param /blink exch def              % 1 dims the colons for the second half of each second
+/Unlit 0.3 param 0 max 1 min /unlit exch def  % with /Blink 1, the colons' opacity in their dim half second (0 hides them); the digits have no unlit segments, so without /Blink this does nothing
 /Panel 1 param /panel exch def              % 1 paints a rounded panel behind the digits, 0 leaves them on whatever is there
 
 << /midnight << /bg [0.05 0.07 0.12] /ink [0.42 0.86 1.0]  /dim [0.16 0.24 0.34] /hot [1.0 0.45 0.40] >>
@@ -105,7 +106,7 @@ D 9 { matrix currentmatrix 50 100 translate 180 rotate -50 -100 translate D 6 ge
 /colon { % x : two dots in the gap at x, blinking if asked to
   /co-x exch def
   /hot role
-  /co-a blink 1 eq { frac 0.5 lt { 1 } { 0.3 } ifelse } { 1 } ifelse def
+  /co-a blink 1 eq { frac 0.5 lt { 1 } { unlit } ifelse } { 1 } ifelse def
   [ 65 135 ] { /co-y exch def
     gsave 1 setlinejoin
       co-a 0.05 mul setalpha co-x co-y 32 0 360 arc fill

@@ -50,6 +50,13 @@ public struct FramePacer {
 
     public mutating func markDirty() { dirty = true }
 
+    /// Which round of a loop `elapsed` falls in (0 when not looping).
+    /// Events from an earlier round are in this one's future, so a host
+    /// clears them when the round changes (`web/widget.js`, `#rollover`).
+    public func round(_ elapsed: Double) -> Int {
+        mode == .loop && timing.duration > 0 ? Int((elapsed / timing.duration).rounded(.down)) : 0
+    }
+
     /// The time to render at `elapsed`, or nil when the frame number on the
     /// movie's clock has not changed and no input has. `busy` (a frame
     /// still being drawn) skips without using up the change.
@@ -58,9 +65,9 @@ public struct FramePacer {
         let t = movieTime(elapsed)
         // A new round of a loop is a new picture even when the frame
         // number is the same (a one-frame loop).
-        let round = mode == .loop && timing.duration > 0 ? Int((elapsed / timing.duration).rounded(.down)) : 0
-        if let last = lastRound, last != round { dirty = true }
-        lastRound = round
+        let r = round(elapsed)
+        if let last = lastRound, last != r { dirty = true }
+        lastRound = r
         let index = Int((t * fps + 1e-9).rounded(.down))
         if index == lastFrame && !dirty {
             frameSkips += 1

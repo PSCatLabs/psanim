@@ -136,3 +136,83 @@ fn the_led_sign_clock_can_be_set_in_the_diode7_face() {
     assert_ne!(at(&mut own, 0.0), at(&mut face, 0.0));
     assert_eq!(at(&mut face, 0.0), at(&mut face, 0.0));
 }
+
+/// One frame of a catalog entry with these parameters, premultiplied RGBA.
+fn frame_with(name: &str, params: &[(&str, &str)], t: f64) -> Vec<u8> {
+    let src = psanim::catalog::source(name).unwrap();
+    let mut opts = Options::default();
+    for (k, v) in params {
+        opts.params.insert((*k).into(), Param::parse(v));
+    }
+    let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("/{name}: {e}"));
+    at(&mut m, t)
+}
+
+/// An entry, its parameters, and the moment to look at.
+type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], f64);
+
+#[test]
+fn unlit_elements_take_their_own_opacity_over_whatever_is_behind() {
+    // Each entry with no panel or ground under it, so every pixel is the
+    // entry's own: lit elements, unlit ones, and transparency.
+    // The blinking clock at 0.75 s is in its dim half: unlit colons too.
+    let cases: &[Case] = &[
+        ("clock-digital", &[("Panel", "0"), ("Blink", "0")], 1.0),
+        ("clock-digital", &[("Panel", "0"), ("Blink", "1")], 0.75),
+        ("clock-ledsign", &[("Panel", "0"), ("Scroll", "0")], 1.0),
+        ("automaton", &[("Look", "led"), ("Ground", "none")], 1.0),
+    ];
+    for (name, base, t) in cases {
+        let with = |unlit: Option<&str>| {
+            let mut p = base.to_vec();
+            if let Some(u) = unlit {
+                p.push(("Unlit", u));
+            }
+            frame_with(name, &p, *t)
+        };
+        let (dflt, none, faint) = (with(None), with(Some("0")), with(Some("0.12")));
+        let px = |v: &[u8]| v.as_chunks::<4>().0.to_vec();
+        let (dflt, none, faint) = (px(&dflt), px(&none), px(&faint));
+        // The pixels an unlit element makes opaque by default and that are
+        // (nearly) clear without it; the automaton's glow tints them all a
+        // little.
+        let unlit: Vec<usize> = (0..dflt.len())
+            .filter(|&i| dflt[i][3] == 255 && none[i][3] < 128)
+            .collect();
+        assert!(!unlit.is_empty(), "/{name}: Unlit 0 hides nothing");
+        // At 0.12 they are faint: at most 12 per cent more covered than
+        // without them, and drawn.
+        let more = |i: usize| i32::from(faint[i][3]) - i32::from(none[i][3]);
+        assert!(
+            unlit.iter().all(|&i| more(i) <= 32),
+            "/{name}: Unlit 0.12 is not faint"
+        );
+        assert!(
+            unlit.iter().any(|&i| more(i) >= 25),
+            "/{name}: Unlit 0.12 draws nothing"
+        );
+        // The lit elements do not change with the unlit ones' opacity.
+        let lit: Vec<usize> = (0..none.len()).filter(|&i| none[i][3] == 255).collect();
+        assert!(!lit.is_empty(), "/{name}: nothing lit");
+        assert!(
+            lit.iter().all(|&i| faint[i] == none[i]),
+            "/{name}: the unlit opacity leaks into the lit elements"
+        );
+    }
+}
+
+#[test]
+fn the_morphing_clock_dims_its_blinking_colons_to_the_unlit_opacity() {
+    let base = [("Blink", "1"), ("Panel", "0")];
+    // In the dim half of a second, the default is 0.3; 0 hides the colons.
+    let dflt = frame_with("clock-morph", &base, 0.75);
+    let same = frame_with("clock-morph", &[base[0], base[1], ("Unlit", "0.3")], 0.75);
+    let none = frame_with("clock-morph", &[base[0], base[1], ("Unlit", "0")], 0.75);
+    assert_eq!(dflt, same);
+    assert_ne!(dflt, none);
+    // In the lit half the colons are whole whatever /Unlit says.
+    assert_eq!(
+        frame_with("clock-morph", &base, 0.25),
+        frame_with("clock-morph", &[base[0], base[1], ("Unlit", "0")], 0.25)
+    );
+}

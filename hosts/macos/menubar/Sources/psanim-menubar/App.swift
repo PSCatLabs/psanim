@@ -1,6 +1,6 @@
-// The app: menu-bar only (no Dock icon), one status item per widget, one
-// display link pacing them all, and everything paused while the screen is
-// locked or asleep.
+// The app: no Dock icon; per widget a status item in the menu bar, a
+// window on the desktop or floating, or both; one display link pacing
+// them all, and everything paused while the screen is locked or asleep.
 import AppKit
 import PsanimHostCore
 import QuartzCore
@@ -13,7 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let timerPacing: Bool
     /// Diagnostics: the widget whose panel opens at launch.
     let openPanel: String?
+    /// Where desktop widgets' positions and sizes are remembered.
+    let positionsURL: URL
     private var widgets: [Widget] = []
+    /// A menu-bar item of the app's own, shown only while every desktop
+    /// widget is hidden and no widget has a menu-bar item: the way back.
+    private var fallbackItem: NSStatusItem?
     private var link: CADisplayLink?
     private var timer: Timer?
     /// When the display link last ticked, and the timer that stands in for
@@ -21,12 +26,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// manager, or on no screen) and nothing is paused.
     private var lastLinkTick = CACurrentMediaTime()
     private var fallback: Timer?
+    /// The view the display link belongs to, and when the fallback was last
+    /// logged (at most once a minute, with a count of the rest).
+    private weak var linkView: NSView?
+    private var lastFallbackLog: CFTimeInterval = -.infinity
+    private var fallbacksUnlogged = 0
     /// Why everything is paused (sleep, screen sleep, lock, session switch).
     private var pausedBy = Set<String>()
     private var ticks = 0
 
-    init(config: HostConfig, stats: Bool, timerPacing: Bool, openPanel: String?) {
+    init(config: HostConfig, stats: Bool, timerPacing: Bool, openPanel: String?, positionsURL: URL) {
         self.config = config
+        self.positionsURL = positionsURL
         self.openPanel = openPanel
         self.stats = stats
         self.timerPacing = timerPacing
@@ -34,21 +45,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("psanim-menubar: library \(Movie.version); \(config.widgets.count) widget(s)")
-        widgets = config.widgets.map { Widget(config: $0, host: config) }
+        let positions = Positions(url: positionsURL)
+        let column = DefaultColumn()
+        var deskIndex = 0
+        widgets = config.widgets.map { w in
+            let widget = Widget(config: w, host: config, deskIndex: deskIndex, positions: positions, column: column)
+            if w.windowPlace != nil { deskIndex += 1 }
+            return widget
+        }
+        if deskIndex > 0 { log("psanim-menubar: \(deskIndex) desktop widget(s); places kept in \(positionsURL.path)") }
+        for w in widgets {
+            w.desk?.onVisibility = { [weak self] in self?.visibilityChanged() }
+            w.anyHidden = { [weak self] in self?.anyHidden ?? false }
+            w.onShowHidden = { [weak self] in self?.showHidden() }
+        }
+        updateFallbackItem()
         widgets.forEach { $0.startFeeds() }
-        // The display link of the first item's view: it follows the screen
-        // the menu bar is on (macOS 14's NSView.displayLink).
+        // The display link of the first menu-bar item's view (it follows
+        // the screen the menu bar is on; macOS 14's NSView.displayLink), or
+        // of the first desktop window's when no widget is in the menu bar.
         if timerPacing {
             let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.step() }
             RunLoop.main.add(t, forMode: .common)
             timer = t
             log("psanim-menubar: pacing with a timer (diagnostics), not the display link")
-        } else if let view = widgets.first?.item.button {
-            let l = view.displayLink(target: self, selector: #selector(tick(_:)))
-            l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: 30)
-            l.add(to: .main, forMode: .common)
-            link = l
+        } else if widgets.contains(where: { $0.item != nil || $0.desk != nil }) {
+            // With every desktop widget hidden there is no view for the
+            // link yet: it is made when one is shown.
+            rehomeLink()
             observePause()
+            // A desktop window that owns the link is hidden or covered: give
+            // the link to one that can be seen.
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.rehomeLink() }
             // Started while the screen is locked: no notification will say so.
             if screenIsLocked() { pause("lock") }
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.watchLink() }
@@ -76,9 +106,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if fallback != nil {
             fallback?.invalidate()
             fallback = nil
-            log("psanim-menubar: the display link ticks again; fallback timer stopped")
+            logFallback("the display link ticks again; fallback timer stopped")
         }
         step()
+    }
+
+    /// The view for the display link: the first menu-bar item's (it follows
+    /// the screen the menu bar is on), else the first desktop window that
+    /// can be seen, else the first one not hidden.
+    private func linkHome() -> NSView? {
+        if let b = widgets.lazy.compactMap({ $0.item?.button }).first { return b }
+        let desks = widgets.compactMap(\.desk).filter { !$0.hidden }
+        return (desks.first { $0.window.occlusionState.contains(.visible) } ?? desks.first)?.view
+    }
+
+    /// Put the display link on `linkHome()` if it is not there already.
+    private func rehomeLink() {
+        guard !timerPacing else { return }
+        guard let view = linkHome() else {
+            // Nothing can be seen (every desktop widget hidden): no link,
+            // and no fallback timer, until one is shown.
+            link?.invalidate()
+            link = nil
+            linkView = nil
+            fallback?.invalidate()
+            fallback = nil
+            return
+        }
+        guard view !== linkView else { return }
+        let paused = link?.isPaused ?? !pausedBy.isEmpty
+        link?.invalidate()
+        let l = view.displayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: 30)
+        l.isPaused = paused
+        l.add(to: .main, forMode: .common)
+        link = l
+        linkView = view
+        lastLinkTick = CACurrentMediaTime()
+    }
+
+    /// The fallback's comings and goings, at most once a minute.
+    private func logFallback(_ s: String) {
+        let now = CACurrentMediaTime()
+        guard now - lastFallbackLog >= 60 else {
+            fallbacksUnlogged += 1
+            return
+        }
+        let more = fallbacksUnlogged > 0 ? " (\(fallbacksUnlogged) more such changes in the last minute not logged)" : ""
+        log("psanim-menubar: \(s)\(more)")
+        lastFallbackLog = now
+        fallbacksUnlogged = 0
     }
 
     /// Once a second: if the display link has not ticked for 2 s while
@@ -86,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func watchLink() {
         guard link != nil, pausedBy.isEmpty, fallback == nil,
               CACurrentMediaTime() - lastLinkTick > 2 else { return }
-        log("psanim-menubar: the display link has not ticked for 2 s; pacing with a timer until it does")
+        logFallback("the display link has not ticked for 2 s; pacing with a timer until it does")
         let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.step() }
         RunLoop.main.add(t, forMode: .common)
         fallback = t
@@ -97,6 +174,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let now = CACurrentMediaTime()
         for w in widgets { w.tick(now: now) }
     }
+
+    private var anyHidden: Bool { widgets.contains { $0.desk?.hidden == true } }
+
+    private func showHidden() {
+        widgets.forEach { $0.desk?.unhide() }
+    }
+
+    /// A desktop widget was hidden or shown: the display link moves to one
+    /// that can be seen, and the app's own item comes or goes.
+    private func visibilityChanged() {
+        rehomeLink()
+        updateFallbackItem()
+    }
+
+    /// With nothing left to show (no widget in the menu bar, every desktop
+    /// widget hidden, which is remembered across launches), a menu-bar item
+    /// of the app's own offers "Show Hidden Widgets" and Quit, so the app
+    /// is never running with no way back.
+    private func updateFallbackItem() {
+        let shown = widgets.contains { $0.item != nil || ($0.desk.map { !$0.hidden } ?? false) }
+        if shown {
+            if let f = fallbackItem { NSStatusBar.system.removeStatusItem(f) }
+            fallbackItem = nil
+            return
+        }
+        guard fallbackItem == nil else { return }
+        log("psanim-menubar: every widget is hidden; the menu-bar item \"psanim\" shows them again")
+        let f = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let b = f.button {
+            b.image = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: "psanim: hidden widgets")
+            if b.image == nil { b.title = "psanim" }
+            b.toolTip = "psanim: every widget is hidden"
+        }
+        let menu = NSMenu()
+        let show = NSMenuItem(title: "Show Hidden Widgets", action: #selector(showHiddenFromMenu), keyEquivalent: "")
+        show.target = self
+        menu.addItem(show)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit psanim", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        quit.target = NSApp
+        menu.addItem(quit)
+        f.menu = menu
+        fallbackItem = f
+    }
+
+    @objc private func showHiddenFromMenu() { showHidden() }
 
     @objc private func screensChanged() {
         widgets.forEach { $0.screenChanged() }

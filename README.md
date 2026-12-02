@@ -101,7 +101,8 @@ when it arrives and by what motion.
   ([from C or Swift](docs/rust.md#from-c-swift-or-another-native-host)).
 - **A macOS menu-bar host** (`hosts/macos/`): widgets in the menu bar,
   in Swift over that library, fed by the clock, shell commands and HTTP
-  JSON endpoints from a config file ([README](hosts/macos/README.md)).
+  JSON endpoints from a config file ([README](hosts/macos/README.md)),
+  and, as a preview, on the desktop or floating above other windows.
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and

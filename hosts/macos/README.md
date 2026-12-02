@@ -1,10 +1,10 @@
-# psanim in the macOS menu bar
+# psanim in the macOS menu bar and on the desktop
 
-`psanim-menubar` is a menu-bar-only app (no Dock icon, no window) that
-runs psanim widgets: a digital clock, a build-status light, a system
-monitor, any catalog entry or program file. Each widget gets a menu-bar
-item; clicking it opens a small panel with a larger view of the same
-widget. Signals come from the system clock, from shell commands polled
+`psanim-menubar` is an app with no Dock icon that runs psanim widgets: a
+digital clock, a build-status light, a system monitor, any catalog entry
+or program file. A widget gets a menu-bar item, whose click opens a small
+panel with a larger view of the same widget, or a window of its own on
+the desktop or floating above other windows (issue #203), or both. Signals come from the system clock, from shell commands polled
 every N seconds, from HTTP JSON endpoints, and from the machine's own
 CPU, memory, network and battery counters, as a config file says. It is Swift and AppKit in
 code, built with Swift Package Manager alone (no Xcode project), over the
@@ -71,6 +71,7 @@ The panel has a Quit button. Other flags:
 | `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped. |
 | `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. |
 | `--open-panel NAME` | Diagnostics. Opens that widget's panel at launch, as a click would. |
+| `--positions FILE` | Where desktop widgets' positions, sizes and locks are kept (default `~/Library/Application Support/psanim/desktop-widgets.json`). For trying a config without moving the widgets you use. |
 
 ## The config file
 
@@ -127,7 +128,22 @@ A widget:
 | `timeout_ms` | The wall-clock budget for a load and for each frame (default 1000). |
 | `menubar` | `height` in points (default: the menu bar's thickness less 4, at most 20), `params` added over the widget's, and `template`. With `template: true` the frame becomes a template image: brightness becomes opacity, squared against the brightest pixel so the clock's faint unlit segments stay faint, and macOS tints it black or white to suit the bar. |
 | `panel` | `height` in points (default 120) and `params`, for the larger view. |
+| `place` | Where the widget is shown: `"menubar"` (the default), `"desktop"` (a window on the desktop, below other windows) or `"floating"` (above other windows), or a list: `["menubar", "desktop"]`. Desktop and floating exclude each other. |
+| `desktop` | The desktop or floating window, below. |
 | `signals` | Signal name to feed, below. |
+
+The `desktop` block (used when `place` has `desktop` or `floating`):
+
+| Key | Meaning |
+|---|---|
+| `height` | Height in points. Default: the panel's `height` (or 120). The width follows the movie's shape. |
+| `size` | `[width, height]` in points instead: a box the movie is fitted into, its shape kept. Give `size` or `height`, not both. |
+| `params` | Parameters over the widget's and the panel's: the desktop view starts as the panel's view. A catalog clock wants `"Panel": 0` here, to draw its digits on nothing rather than on its rounded panel. |
+| `shadow` | `true` gives the window a shadow. Default `false`: nothing around the movie's own pixels. |
+| `spaces` | `"all"` (the default): on every Space. `"current"`: on the Space it opened on. |
+| `click_through` | `true`: the window ignores the mouse, and clicks go to whatever is below. It cannot then be moved, resized or given its menu: place it first (or give `position`), then set this. Only with `"menubar"` in `place` too (the config is refused otherwise): the menu-bar item's panel is then the way to quit. |
+| `resize` | `"aspect"` (the default): resizing keeps the movie's shape. `"free"`: any box, the movie fitted inside it and transparent around. `"fixed"`: not resizable. |
+| `position` | `[x, y]`: the top-left corner's first place, in points from the top-left of the main display. Without it a widget starts at the top right of the primary display (the one with the menu bar in System Settings' arrangement), each further one below the last, by its real height and a 20-point gap. Once the widget is moved or resized, the remembered place wins. |
 
 A feed:
 
@@ -227,6 +243,115 @@ the clock (`signaltime`), so every frame would be drawn.
 
 `/Window` (60) and `/BarWindow` (30) are the sparklines' seconds, and
 `/Step` (1) the seconds between readings, the feeds' `every`.
+
+## On the desktop
+
+**Preview** (0.2.0): desktop and floating widgets work and are tested,
+but their controls (dragging, resizing, the right-click menu) and the
+positions file may still change.
+
+A widget with `place` `desktop` or `floating` gets a window of its own:
+borderless, transparent around the movie's pixels (a movie whose
+`/Background` is `/transparent` and that paints no box shows its marks
+alone), with no shadow unless `shadow` asks, and non-activating: clicking
+it does not take the keyboard from the app you are in. A `desktop` window
+sits just above the desktop's icons and below every ordinary window; a
+`floating` one above ordinary windows. `examples/widgets.json` puts its
+clock in the menu bar and on the desktop; `examples/desktop.json` has no
+menu-bar item, only a floating clock and the system monitor on the
+desktop, so it can run beside a menu-bar host:
+
+```sh
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/desktop.json --stats
+```
+
+The catalog clocks draw their unlit segments opaque, in the colour of
+their theme's panel: with `Panel 0` the dark themes (`midnight`, `amber`,
+`phosphor`) suit a dark desktop and `paper` a light one; on the other
+kind the unlit segments show as dark (or pale) ghosts.
+
+- **Moving.** Command-drag the widget. A plain drag moves it too when
+  its movie does not use the pointer: the host asks the library what each
+  frame read (`psanim_frame_reads`), and once a frame has read `mousex`,
+  `mousey`, `mousedown`, `hover` or the `click` event (or more than the
+  engine keeps track of), a plain click and drag are the movie's for as
+  long as the widget runs, and only a Command-drag moves it. Until a
+  first frame is drawn the movie is assumed to use the pointer. A locked
+  widget never moves.
+- **Resizing.** Drag an edge or a corner (a band of up to 11 points
+  inside the window's edge, at most a sixth of its short side; corners
+  take twice that), or Command-drag from the bottom-right corner. Over an
+  edge or a corner the pointer becomes a resize arrow. While Command is
+  held over a widget that is not locked, a faint outline shows its edges
+  and, when it can be resized, a handle marks the bottom-right corner. While you drag, the last frame is shown scaled;
+  0.3 s after the pointer stops, and when the button is released, the
+  movie is opened again at the new size in pixels (the library takes a
+  width or a height and the movie's shape gives the other), so it is
+  drawn 1:1 and stays crisp. With `resize` `aspect` the window keeps the
+  movie's shape and, once the new frame comes, takes its exact size in
+  pixels. A window is at least 16 points on its short side and at most
+  the screen's visible area and the library's 4096 pixels a side. The
+  edge band takes the press, so a click within it resizes (by nothing)
+  rather than reaching the movie; on a small widget the band is
+  narrower (a sixth of its short side). `resize` `fixed` or a lock
+  gives the whole window to the movie.
+- **Remembered.** Position (the top-left corner), size, the lock,
+  whether it is hidden (`"hidden": true`) and "Keep in Front"
+  (`"front": true` or `false`, written only once chosen) are kept per
+  widget name in `~/Library/Application Support/psanim/desktop-widgets.json`
+  (or `--positions FILE`), written after each move, resize, lock, hide,
+  show or switch. The
+  size is kept only once you have resized the widget: until then the
+  config's `height` or `size` decides it, and with `resize` `fixed` it
+  always does. Two configs with a widget of the same name share its
+  place. A write reads the file again and replaces only that widget's
+  entry, so two hosts running at once keep each other's widgets. An
+  entry that cannot be read is skipped (the others kept); a file that
+  cannot be read whole is copied to `desktop-widgets.json.bak` before the
+  next write. What is saved is always where you put the widget: at
+  launch, and when displays are added, removed or rearranged, a window
+  whose place is on no screen is shown on the nearest one (moved, and
+  shrunk, keeping its shape, only if the screen is too small), but that
+  forced place is never saved, not even by a lock or a move of another
+  widget, so it returns to where you left it when its display comes back.
+- **Pointer.** Before each frame the window sets `mousex` and `mousey`
+  (the pointer in the movie's units, y up, clamped to the picture),
+  `mousedown` (1 while the button is down) and `hover` (1 while the
+  pointer is over it), and a press adds a `click` event at that moment's
+  movie time (`/click sinceevent`), the signals and event
+  `<psanim-widget>` gives (`docs/widgets.md`). On a looping movie a new
+  round clears the events, as on the web. Keys are not passed: the window
+  never takes the keyboard. The menu-bar item and its panel take no
+  pointer input.
+- **Menu.** Right-click or Control-click: Open Panel (the popover with
+  the panel view, beside the window), Lock Position or Unlock Position
+  (locked, it cannot be moved or resized; remembered), Keep in Front,
+  Hide, Show Hidden Widgets (when another widget is hidden), Quit psanim.
+- **Keep in Front** (a check mark) switches the window between floating
+  above other windows and sitting on the desktop below them, at once.
+  The choice is remembered per widget and overrides the window part of
+  the config's `place` (`desktop` or `floating`); a `menubar` part is
+  unchanged. Until it is chosen, `place` decides.
+- **Hide and show.** Hide takes the window away and is remembered: the
+  widget stays hidden across relaunches until shown again. Show Hidden
+  Widgets brings back every hidden widget; it is in the menu of any
+  widget's menu-bar item (right-click or Control-click the item; greyed
+  out when nothing is hidden), in its panel (a button, shown when
+  something is hidden), and in the right-click menu of any desktop widget
+  still shown. When nothing is left to show (no widget in the menu bar
+  and every desktop widget hidden, after a Hide or at launch), the app
+  puts a menu-bar item of its own (an eye with a slash) whose menu has
+  Show Hidden Widgets and Quit psanim, and removes it once a widget is
+  shown again, so the app never runs with no way back. Editing the
+  positions file (`"hidden": true` to `false`, or removing the entry)
+  also shows it at the next launch.
+- **Pacing and sleep** are the menu-bar item's: the same display link
+  (the first menu-bar item's, or with none in the menu bar, the first
+  desktop window that can be seen; the link moves to another when that
+  one is hidden or covered, and stops while every window is hidden), the same skipping and sleeping, and paused on
+  sleep, display sleep, lock and a session switch. A window that other
+  windows cover entirely (`occlusionState`) is not drawn. A window moved
+  to a display of another scale is opened again at that scale's pixels.
 
 ## How it works
 
@@ -385,6 +510,64 @@ Xcode; Swift Testing ships with them), one external display at scale
     reported itself occluded and no more frames were drawn. The lock is
     the likely cause, not a checked one.
 
+- **Desktop widgets** (#203), on the same Mac, with the screen unlocked
+  this time, on one 3440 by 1440 display at scale 1.0. `swift test`: 31
+  more tests, 78 in all: `place` and the `desktop` block (defaults, each
+  key, mistakes refused, the example configs), the positions file (a
+  round trip, directories made, a missing, corrupt or newer file), and
+  the geometry (fitting, the pixel size to load at by width or height
+  within 4096, size limits, resizing from each edge and corner with and
+  without the shape kept, which edges a press grabs, keeping a window on
+  a screen when a display goes, first places, where the picture is drawn
+  (1:1 when it fits, scaled while a resize waits), a box of the movie's
+  shape loading by its height, snapping to pixels, the pointer in movie
+  units, loop rounds; after the PR's review: two hosts writing the file
+  in turn, a bad entry skipped and a broken file backed up, the intended
+  place saved rather than a clamped one, shrinking keeping the shape, a
+  move before the first load kept, where placements come from, stacking
+  by real heights, and `click_through` refused without a menu-bar
+  item). `--render-once` of `selftest.json`
+  from this build and from `main`'s: the build lights, the runaway
+  widget and the menu-bar clock byte-identical; the panel clock (it shows
+  seconds) and the monitor (live readings) differ, as they do between two
+  runs. The app with a scratch config (a floating clock, a desktop
+  monitor, no menu-bar item) and `--stats --positions` in a scratch
+  directory, for 15 s, killed by PID: the display link of the first
+  desktop window ticked, 30 a second; the floating clock (180 by 60
+  points, its shape from a 60-point height) reported itself visible and
+  drew 2 frames a second; the desktop monitor, under other windows,
+  reported itself occluded and drew only its first frame. 0.15 s of CPU,
+  66 MB resident. The clock's frame (`Panel 0`) is 58 percent fully
+  transparent pixels: the digits alone, no box. A screenshot was refused
+  (no Screen Recording permission for the agent), so nothing was looked
+  at on the screen itself, and dragging, resizing, the menu, the panel
+  from a desktop window, Spaces and a second display were not exercised
+  by the agent. Two more runs of 8 s, the desktop monitor first in the
+  config, so the display link was its window's: with a hand-written
+  positions file (the clock at 400,1000, 300 by 100 points, locked; the
+  monitor at 9000,5000, on no screen) the clock came back at that place
+  and size and locked, the monitor was moved onto the display's top-right
+  corner, and the file was not rewritten; with no positions file, the
+  monitor under other windows (occluded, its first frame only), its
+  window's display link still ticked 30 a second, with no fallback timer,
+  and the floating clock drew; no file was written. The four clock
+  themes with `Panel 0` were rendered over light and dark backgrounds
+  (`--render-once`, composites). `examples/desktop.json` for 5 s with no positions
+  file: the floating clock (180 by 60) and the monitor (360 by 226) at
+  the top right, their right edges 20 points in from the display's.
+- **The owner's review of #206** (Hide remembered and Show Hidden
+  Widgets, resize cursors and Command grips, Keep in Front, plain drag):
+  `swift test`, 6 more tests, 84 in all (hidden and front through the
+  positions file, an older file read as shown and as configured, the
+  placement's front over `place`, the edge band and Command corner, the
+  frame-reads JSON, the plain-drag decision and what a press does, locked
+  included); `psanim_frame_reads` in the FFI unit tests and the C smoke
+  test (the catalog clock reads the clock and no pointer; the desktop
+  example's monitor reads none either, so both move with a plain drag);
+  `hosts/macos/build.sh test`. The app itself was not run by the agent:
+  the cursors, the grips, the menus, the fallback menu-bar item and
+  dragging were not seen on screen.
+
 ## Not verified, and limits
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at
@@ -432,13 +615,17 @@ Xcode; Swift Testing ships with them), one external display at scale
   prints, per surface: `asked` (frames the pacer sent), `slept` (the
   engine said they would repeat), `drawn` (rendered), `same` (rendered,
   pixels unchanged) and `skipped`.
-- No pointer or key input reaches the widgets (`mousex`, `click` ...), and
-  no events.
+- Pointer input reaches desktop and floating windows only (`mousex`,
+  `mousey`, `mousedown`, `hover`, the `click` event), not the menu-bar
+  item or its panel. No keys reach any widget.
 - All widgets run in one process. A runaway or panicking movie is
   contained by the library (budgets, poisoning, a fresh thread), but a
   crash in native code would take the host down. Untrusted widgets
   belong in a separate process (an XPC service), not built.
 - The config is read once at launch; edit it and restart.
+- Desktop widgets (#203): see "What was run" for what was seen. A
+  window over two displays is drawn at the scale of the display that has
+  most of it.
 
 ## Owner steps (not done)
 

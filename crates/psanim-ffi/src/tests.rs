@@ -548,3 +548,47 @@ fn last_steps_belong_to_the_frame_just_tried() {
     assert_eq!(h.render(0.5), 1);
     assert_eq!(steps(), 0.0);
 }
+
+#[test]
+fn frame_reads_list_what_the_last_frame_read() {
+    let h = H::new();
+    // SAFETY: a live handle.
+    let reads = || s(unsafe { psanim_frame_reads(h.0) });
+    assert_eq!(reads(), "", "nothing loaded");
+    let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+               /scene { /hover signal pop /click eventcount pop
+                        /build signal 100 div 0 0 setrgbcolor 0 0 8 8 rectfill } def";
+    assert_eq!(h.load(src, opts(1.0)), 0, "{}", h.error());
+    assert_eq!(reads(), "", "nothing rendered yet");
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    assert_eq!(
+        reads(),
+        r#"{"time":false,"signals":["build","hover"],"events":["click"],"complete":true}"#
+    );
+    // A frame that reads the clock and a pointer signal.
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(reads(), "", "cleared by a load");
+    assert_eq!(h.render(0.5), 0);
+    assert_eq!(
+        reads(),
+        r#"{"time":true,"signals":["mousex"],"events":[],"complete":true}"#
+    );
+    // A failed frame drew nothing; nor does an unloaded movie.
+    assert_eq!(
+        h.load(
+            "<< /Size [8 8] >> animation /scene { nosuchword } def",
+            opts(1.0)
+        ),
+        0
+    );
+    assert_eq!(h.render(0.0), 1);
+    assert_eq!(reads(), "");
+    assert_eq!(h.load(BAR, opts(1.0)), 0);
+    assert_eq!(h.render(0.5), 0);
+    assert_ne!(reads(), "");
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_unload(h.0) }, 0);
+    assert_eq!(reads(), "", "unloaded");
+    // SAFETY: a null handle is allowed.
+    assert_eq!(s(unsafe { psanim_frame_reads(std::ptr::null_mut()) }), "");
+}

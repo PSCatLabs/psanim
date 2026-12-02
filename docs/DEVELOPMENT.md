@@ -239,7 +239,10 @@ Full reasoning in `docs/architecture.md`.
    around a user procedure.
 3. **`scene` and `step` run on an empty operand stack and must leave it
    empty.** This replaced "time is passed as an operand" after an agent's
-   stack underflow silently consumed the engine's value.
+   stack underflow silently consumed the engine's value. A component's
+   setup must leave the stack as it found it (`.compstack`), so an
+   operand left there is reported naming the component, not later as
+   "no component named".
 4. **Layer combinators take their operands before running the body**
    (`.fadebegin` and friends), so a body sees its caller's stack.
 5. **The declaration is found by a probe pass**: the program runs in a
