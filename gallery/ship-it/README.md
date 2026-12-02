@@ -48,7 +48,9 @@ placed. Timed on their own clocks they drifted from the screen: at 9.4 s
 the screen said 15% and the bar 21% (#141). At 100% the bar is swapped
 for a timed instance placed so that it reaches 100% at that moment, so it
 still turns green and shines. The dots no longer pop in or ring red as
-they land: a still has no clock of its own.
+they land: a still has no clock of its own. Before the tests start the
+dots are a still at `/Value -1`, not started, so no dot is lit as the
+next one to run while the screen is still building (#156).
 
 ## The face
 

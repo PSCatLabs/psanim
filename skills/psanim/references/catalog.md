@@ -538,7 +538,7 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 
 A grid of test results arriving: dots fill in green or red, each at its own pace, with a failure ringing out and a tally underneath.
 
-480x132, 4.5 s. `/x /testdots component`, then `/x << /Box [..] >> place`.
+524x154, 4.5 s. `/x /testdots component`, then `/x << /Box [..] >> place`.
 
 | Param | Default | Meaning |
 |---|---|---|
@@ -552,8 +552,8 @@ A grid of test results arriving: dots fill in green or red, each at its own pace
 | /Mode | `/time` | /time (they arrive over /Seconds) or /value (shows /Value, a still) |
 | /Pass | `[0.3 0.85 0.5]` | a passing test |
 | /Seconds | `3` | how long the run takes in /time mode |
-| /Signal | `()` | the name of a movie signal (0 to 1) to show instead |
-| /Value | `0.5` | 0 to 1, how many are in, in /value mode |
+| /Signal | `()` | the name of a movie signal (0 to 1; below 0, not started) to show instead |
+| /Value | `0.5` | 0 to 1, how many are in, in /value mode (below 0: not started) |
 
 ## `/timeseries`: Time series
 

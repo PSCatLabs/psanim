@@ -1,8 +1,8 @@
 %!PS
-% Poster: 11.6
+% Poster: 12.85
 % The Builds Passed
 % A terminal types `cargo test`, the test dots fill in, the pipeline lights up a
-% stage at a time, the screen clears and the celebration arrives. Every part is a
+% stage at a time, a deploy goes out, the screen clears and the celebration arrives. Every part is a
 % catalog component; this file only says when each one starts and where it stands.
 %   psanim render builds-passed.ps -o a.mp4                       the builds pass
 %   psanim render builds-passed.ps --param result=fail -o b.mp4   one test fails
@@ -38,11 +38,17 @@
   [/out ok { (\ntest result: ok. 24 passed; 0 failed) }
           { (\ntest result: FAILED. 23 passed; 1 failed\nerror: test failed, to rerun pass `--lib`) } ifelse]
   [/mark /result]
-  [/wait 1.5]
-  ok { [/mark /clear] [/clear] } if
+  ok {                                                        % a green run ships, and the pipeline's last stage is that
+    [/wait 0.35] [/mark /deploy]
+    [/type (./deploy) << /Think 0 /Speed 1.4 >>]
+    [/lines (  uploading vault-0.4.2.tar.gz\n  staging: 3 of 3 nodes healthy) 0.3]
+    [/mark /deployed]
+    [/wait 1] [/mark /clear] [/clear]
+  } { [/wait 1.5] } ifelse
 ] 5 << /Prompt ($ ) /Typos 0.02 >> sessionplan def
 /tb session /built planmark def   /tr session /run planmark def     /ta session /ran planmark def
 /tt session /result planmark def  /tc ok { session /clear planmark } { 1000 } ifelse def   /ty session /typed planmark def
+/td ok { session /deploy planmark } { 1000 } ifelse def   /tdd ok { session /deployed planmark } { 1000 } ifelse def
 
 % ---- one clock: the dots read the screen's own session ------------------------------------
 % The plan is data: its /Events are t kind arg triples, where kind 3 prints Texts[arg] as a line. The dots
@@ -59,6 +65,15 @@
     } if
   } for
   la-n la-cap min
+} def
+% the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
+% that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
+/glowroom { % [x y w h] cw ch -> [x y w h]
+  /gr-ch exch def /gr-cw exch def aload pop /gr-h exch def /gr-w exch def /gr-y exch def /gr-x exch def
+  /gr-s gr-w gr-cw div gr-h gr-ch div min def
+  [ gr-x gr-w gr-cw gr-s mul sub 2 div add 22 gr-s mul sub
+    gr-y gr-h gr-ch gr-s mul sub 2 div add
+    gr-cw 44 add gr-s mul  gr-ch 22 add gr-s mul ]
 } def
 /scrolled { % -> bool : the screen's top rows moved in the last 0.2 s (a scroll or a clear)
   now 0.2 ge {
@@ -82,7 +97,7 @@
 
 << /Size [1280 720] /Duration finish /FPS 30 /Seed 5 /Background [0.02 0.03 0.04]
    /Title (The Builds Passed)
-   /Description (A terminal in PSCat's Phosphor face types cargo test, test dots fill in, a pipeline lights up stage by stage, and the screen clears for fireworks and confetti. Each part is a catalog component placed by a short host; --param result=fail ends it quietly instead.)
+   /Description (A terminal in PSCat's Phosphor face types cargo test, test dots fill in, a pipeline lights up stage by stage as the build, the tests and a deploy run, and the screen clears for fireworks and confetti. Each part is a catalog component placed by a short host; --param result=fail ends it quietly instead.)
 >> animation
 /pktype use
 
@@ -91,9 +106,9 @@
 /tty  /terminal << /Seed 5 /Params ttyopts dup /Persistence 0.6 put >> instance
 /ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
 /ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse
-         /Times [ ty tb tt ok { tc 0.3 sub } { tt 1 add } ifelse ] >> >> instance
-% the dots show what the screen shows: a still for each count of test lines
-0 1 24 { /k exch def
+         /Times ok { [ ty tb td tdd ] } { [ ty tb tt tt 1 add ] } ifelse >> >> instance   % each stage as the screen does it
+% the dots show what the screen shows: a still for each count of test lines, and one before the run
+-1 1 24 { /k exch def
   (dots-) k 3 string cvs strcat cvn
     /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value k 24 div >> >> instance
 } for
@@ -101,7 +116,7 @@
 % ---- the picture ------------------------------------------------------------------------------
 /term [30 60 800 600] def
 /pbox [860 520 390 78] def   /pend [520 22 460 92] def            % the pipeline, and where it settles
-/dbox [880 150 350 190] def  /dend [300 22 200 112] def            % the test dots, likewise
+/dbox [880 150 350 190] 320 172 glowroom def  /dend [300 22 200 112] 320 172 glowroom def   % the test dots, likewise
 
 % /name box opts at: place a component in its box, kicked a little bigger on every burst
 /at { /o exch def /b exch def
@@ -130,7 +145,7 @@
     } faded } if
 
   /ci   u pbox pend between << /After /hold >> at
-  (dots-) tr [(test )] 24 linesafter 3 string cvs strcat cvn u dbox dend between
-    << /At now tr lt { now } { 0 } ifelse >> at                                % still until the tests start
+  (dots-) now tr lt { -1 } { tr [(test )] 24 linesafter } ifelse 3 string cvs strcat cvn u dbox dend between
+    << >> at                                                                   % dark until the tests start
   ok { /paper << /At fstart >> place } if
 } def
