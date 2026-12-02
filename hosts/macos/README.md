@@ -315,10 +315,10 @@ Xcode; Swift Testing ships with them), one external display at scale
   range, the core count and RAM as `ProcessInfo` gives them, a reset
   starting over); and the log of recorded readings and the cursor that
   gives each movie what it has not had, reseeding on schedule. Issue
-  #186 added 2, for 50 (with the macOS host fixes since): the virtual interfaces left out of the network
-  sum (a VPN tunnel and a bridge over the interfaces they ride on, and
-  read when named), and a widget with a recorded signal running
-  whatever `time` it asks for. The group sampling this Mac now waits
+  #186 added 2, for 50 (with the host fixes since #175): the virtual
+  interfaces left out of the network sum (a VPN tunnel and a bridge
+  over the interfaces they ride on, and read when named), and a widget
+  with a recorded signal running whatever `time` it names. The group sampling this Mac now waits
   twice as long each time, up to 10 s, until the CPU and network rates
   have a value, instead of once for 0.2 s.
 - `--render-once` with `examples/selftest.json`, then looking at the
