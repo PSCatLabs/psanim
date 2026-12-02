@@ -90,7 +90,7 @@ public struct FeedConfig: Decodable, Equatable {
     /// A `system` feed: what it reads.
     public var metric: SystemMetric?
     /// A `system` feed of `net_in` or `net_out`: one interface (`en0`); all
-    /// but loopback without it.
+    /// but loopback and the virtual ones (`countedByDefault`) without it.
     public var interface: String?
     /// Keep each reading with its time (the movie's `signalago`,
     /// `signalseries` and `signalbetween` read the past), instead of
@@ -196,6 +196,9 @@ public struct WidgetConfig: Decodable, Equatable {
         if timeoutMs <= 0 {
             throw DecodingError.dataCorruptedError(forKey: .timeoutMs, in: c, debugDescription: "`timeout_ms` is above 0")
         }
+        let forced = timeMode(asked: time, recorded: signals.values.contains(where: \.record), widget: name)
+        time = forced.mode
+        if let note = forced.note { FileHandle.standardError.write(Data((note + "\n").utf8)) }
     }
 
     /// The parameters for one surface: the widget's, then the surface's over them.
