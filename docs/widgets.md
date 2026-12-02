@@ -190,6 +190,17 @@ Node: `Second: "sweep"` on the analog clock gives a different picture from
 parameters (`/Color [1 0 0]`) cannot be passed yet; the host has no way
 to write an array value.
 
+A catalog clock with no panel behind it (`"Panel": 0`) floats on
+whatever the page or desktop is. By default its unlit segments (or dots)
+stay opaque in the theme's dim colour, which suits only a background
+like the theme's own panel: dark ghosts on a light wallpaper, pale ones
+under `paper` on a dark one. `"Unlit": 0.1` draws them in the lit colour
+at a tenth of its opacity instead, a faint hint over any background, and
+`0` hides them (`clock-digital`, `clock-ledsign`, and the `/led` look of
+`automaton` with `/Ground /none`; on `clock-morph`, which has no unlit
+segments, it is the opacity of the colons' dim half second with
+`"Blink": 1`).
+
 Nothing goes the other way yet: a widget cannot tell the page "the user
 clicked the deploy stage". That needs hit regions (below).
 

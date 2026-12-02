@@ -34,6 +34,7 @@ A cellular automaton that really runs: the Game of Life or another Life-like rul
 | /Rows | `0` | cells down, likewise |
 | /Rule | `/life` | /life /highlife /seeds /daynight /maze /replicator /brain, (B3/S23) text, or an elementary rule 0..255 (30, 110) |
 | /Trail | `null` | a cell that has just died [r g b]; it fades over /Fade generations |
+| /Unlit | `null` | /led only, the unlit cells: null paints them a shade lighter than the ground, opaque; a number 0 to 1 draws them in the /Alive colour at that opacity over whatever is behind (0 hides them; for /Ground /none on any wallpaper) |
 
 ## `/chat`: Chat
 
@@ -87,6 +88,7 @@ A seven-segment clock with the unlit segments faintly visible, a blinking colon,
 | /Slant | `0.1` | lean of the digits (0 upright) |
 | /Start | `(00:34:56)` | time of day at movie time 0: seconds since midnight, or (HH:MM:SS) text |
 | /Theme | `/midnight` | /midnight /amber /paper /phosphor |
+| /Unlit | `null` | the unlit segments and colon dots: null paints them in the theme's dim colour, opaque; a number 0 to 1 draws them in the lit colour at that opacity over whatever is behind (0 hides them; about 0.1 for a clock with /Panel 0 on any wallpaper) |
 
 ## `/clock-ledsign`: LED sign clock
 
@@ -104,6 +106,7 @@ The time on a scrolling LED sign: a 5 by 7 dot matrix with unlit dots faintly vi
 | /Signal | `null` | name of a host signal that carries seconds since midnight (a live page); Start is then ignored |
 | /Start | `(00:34:56)` | time of day at movie time 0: seconds since midnight, or (HH:MM:SS) text |
 | /Theme | `/amber` | /amber /midnight /paper /phosphor |
+| /Unlit | `null` | the unlit dots: null paints them in the theme's dim colour, opaque; a number 0 to 1 draws them in the lit colour at that opacity over whatever is behind (0 hides them; about 0.1 for a sign with /Panel 0 on any wallpaper) |
 
 ## `/clock-morph`: Morphing clock
 
@@ -120,6 +123,7 @@ A clock whose digits melt from one into the next, after the classic X Windows mo
 | /Signal | `null` | name of a host signal that carries seconds since midnight (a live page); Start is then ignored |
 | /Start | `(00:34:56)` | time of day at movie time 0: seconds since midnight, or (HH:MM:SS) text |
 | /Theme | `/midnight` | /midnight /amber /paper /phosphor |
+| /Unlit | `0.3` | with /Blink 1, the colons' opacity in their dim half second (0 hides them); the digits have no unlit segments, so without /Blink this does nothing |
 
 ## `/confetti`: Confetti
 
