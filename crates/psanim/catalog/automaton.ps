@@ -58,6 +58,7 @@
 /Fade 6 param /fade exch def                                        % generations a dead cell takes to fade (at most 126)
 /Mature 3 param /mature exch def                                    % generations a newborn takes to reach /Alive (at most 127)
 /MaxGeneration 0 param /maxgen0 exch def                             % elementary rules: the most rows a /Clock reaches, if sampling it may miss its peak (0: sampled)
+/Unlit null param dup null ne { 0 max 1 min } if /unlitop exch def  % /led only, the unlit cells: null paints them a shade lighter than the ground, opaque; a number 0 to 1 draws them in the /Alive colour at that opacity over whatever is behind (0 hides them; for /Ground /none on any wallpaper)
 
 % ---- colours ----------------------------------------------------------------------
 /palettes <<
@@ -141,14 +142,15 @@ elem {
   } for
 } def
 /unlit { % a faint disc at every cell
-  ground { 1.6 mul 0.05 add } forall setrgbcolor newpath
+  unlitop null eq { ground { 1.6 mul 0.05 add } forall setrgbcolor } { palette /Alive get aload pop setrgbcolor } ifelse
+  gsave unlitop null ne { unlitop setalpha } if newpath
   /rad pitch 1 gap sub mul 0.42 mul def
   0 1 nrows 1 sub { /dr exch def
     0 1 ncols 1 sub { /dc exch def
       dc 0.5 add pitch mul rad add H dr 0.5 add pitch mul sub moveto
       dc 0.5 add pitch mul H dr 0.5 add pitch mul sub rad 0 360 arc
     } for
-  } for fill
+  } for unlitop 0 eq { newpath } { fill } ifelse grestore newpath
 } def
 /drawcells { % cells rgb nr
   noground not { ground aload pop setrgbcolor 0 0 W H rectfill } if
