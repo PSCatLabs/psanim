@@ -587,7 +587,8 @@ the config format and what was run. In short:
   and a panic contained and the movie poisoned. Widgets from untrusted
   sources would still belong in a separate process (an XPC service).
   That is not built, and neither is a WidgetKit extension.
-- **On the desktop** (issue #203): a widget's `place` can be `desktop`
+- **On the desktop** (issue #203; a **preview** in 0.2.0: the controls and
+  the positions file may change): a widget's `place` can be `desktop`
   (a window just above the desktop's icons, below every other window),
   `floating` (above other windows), or either with `menubar`. The window
   is a borderless, non-activating `NSPanel`, one per widget, transparent

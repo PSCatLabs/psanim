@@ -241,6 +241,10 @@ the clock (`signaltime`), so every frame would be drawn.
 
 ## On the desktop
 
+**Preview** (0.2.0): desktop and floating widgets work and are tested,
+but their controls (dragging, resizing, the right-click menu) and the
+positions file may still change.
+
 A widget with `place` `desktop` or `floating` gets a window of its own:
 borderless, transparent around the movie's pixels (a movie whose
 `/Background` is `/transparent` and that paints no box shows its marks
