@@ -13,8 +13,9 @@ stateful movie) renders on one thread, and its contact sheet and poster replay
 it from the start, so on its own it leaves every other core idle. A pure film
 renders on every core. So films run in two lanes: up to GALLERY_PURE pure films
 (default 1), and beside them up to GALLERY_SINGLE single-threaded ones (default
-one less than the cores; every core once no pure film is left). The longest go
-first, by the previous run's times. A film's own thread count cannot be capped
+one less than the cores; every core once no pure film is left), and never more
+than GALLERY_JOBS films in all (default: no limit beyond the lanes; 1 renders
+one film after another). The longest go first, by the previous run's times. A film's own thread count cannot be capped
 from here without changing its cache key (the key hashes build_gallery.sh), and
 capping the process's cores would change ffmpeg's thread count and so the MP4's
 bytes; so lanes are the only lever, and the machine is somewhat oversubscribed
@@ -25,14 +26,21 @@ cached, frames, threads, the video render's seconds and fps from render.json,
 and the film's whole build: wall seconds and CPU seconds of info, check,
 poster, sheet and render together). A film that was up to date keeps the
 numbers of the run that rendered it. With GITHUB_STEP_SUMMARY set, the same
-table goes to the job's summary, and a film whose CPU seconds grew by more than
-GALLERY_REGRESSION (default 25) percent over its previous render is flagged
-there and as a warning. CPU seconds, not wall: wall time depends on what else
-ran beside the film.
+table goes to the job's summary.
+
+Slower films. A film's CPU seconds against its previous render is a ratio; the
+films rendered in one run share the runner and the contention, so a film is
+flagged (in the summary, and as a warning) when its ratio exceeds the median
+ratio of the run by more than GALLERY_REGRESSION (default 25) percent. A raw
+comparison would flag every film whenever the runner is slower: hosted runners
+differ by half again in speed from one run to the next (#151). With fewer than
+five films to compare, nothing is flagged.
 """
 import datetime
 import json
 import os
+import platform
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -78,15 +86,31 @@ def plan(names, previous, cores):
     return films
 
 
-def run(films, cores, pure_lanes, single_lanes):
+def cpu_model():
+    try:
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    try:
+        return subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True,
+                              text=True).stdout.strip() or platform.processor()
+    except OSError:
+        return platform.processor()
+
+
+def run(films, cores, pure_lanes, single_lanes, jobs):
     """Run the films, longest first within each lane. Returns name -> result."""
     queue = list(films)
     running = {}  # pid -> (film, start, log file)
     results = {}
     failed = False
+    began = time.monotonic()
     while queue or running:
         if not failed:
-            while True:
+            while len(running) < jobs:
                 pure_left = any(not f["single"] for f in queue) or any(
                     not f["single"] for f, _, _ in running.values())
                 n_pure = sum(1 for f, _, _ in running.values() if not f["single"])
@@ -126,6 +150,9 @@ def run(films, cores, pure_lanes, single_lanes):
             "result": "cached" if f"== {film['name']} (up to date)" in text else "rendered",
             "wall_seconds": round(wall, 1),
             "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 1),
+            "started_at": round(start - began, 1),
+            # Peak resident size of the largest process (kilobytes on Linux, bytes on macOS).
+            "max_rss": usage.ru_maxrss,
         }
     return results, failed
 
@@ -138,22 +165,25 @@ def main():
     cores = os.cpu_count() or 1
     pure_lanes = max(1, int(os.environ.get("GALLERY_PURE") or 1))
     single_lanes = max(1, int(os.environ.get("GALLERY_SINGLE") or max(1, cores - 1)))
+    jobs = max(1, int(os.environ.get("GALLERY_JOBS") or 1 << 30))
     limit = float(os.environ.get("GALLERY_REGRESSION") or 25)
     previous = (load(TIMINGS) or {}).get("films") or {}
 
     # Build once here, so the per-film calls find it built and do not queue on cargo's lock.
     subprocess.run(["cargo", "build", "--release", "-q", "-p", "psanim-cli"], cwd=ROOT, check=True)
     films = plan(names, previous, cores)
-    print(f"gallery: {len(films)} films on {cores} cores, up to {pure_lanes} pure and "
-          f"{single_lanes} single-threaded at once, longest first", flush=True)
+    model = cpu_model()
+    print(f"gallery: {len(films)} films on {cores} cores ({model}), up to {pure_lanes} pure and "
+          f"{single_lanes} single-threaded at once" + (f", {jobs} in all" if jobs < 1 << 30 else "")
+          + ", longest first", flush=True)
     began = time.monotonic()
-    results, failed = run(films, cores, pure_lanes, single_lanes)
+    results, failed = run(films, cores, pure_lanes, single_lanes, jobs)
     wall = time.monotonic() - began
     if failed:
         sys.exit(1)
 
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    entries, flagged = {}, []
+    entries = {}
     for name in names:
         r = results[name]
         render = load(os.path.join(OUT, name, "render.json")) or {}
@@ -161,22 +191,32 @@ def main():
         e = {"result": r["result"], "frames": render.get("frames"), "threads": render.get("threads"),
              "render_seconds": render.get("total_seconds"), "fps": render.get("frames_per_second")}
         if r["result"] == "rendered":
-            e.update(wall_seconds=r["wall_seconds"], cpu_seconds=r["cpu_seconds"], measured=now,
-                     previous_cpu_seconds=before.get("cpu_seconds"))
-            if before.get("cpu_seconds") and r["cpu_seconds"] > before["cpu_seconds"] * (1 + limit / 100):
-                flagged.append(name)
+            e.update(wall_seconds=r["wall_seconds"], cpu_seconds=r["cpu_seconds"], started_at=r["started_at"],
+                     max_rss=r["max_rss"], measured=now, previous_cpu_seconds=before.get("cpu_seconds"))
         else:
             # Up to date: the numbers of the run that last rendered it, if any did.
-            e.update({k: before.get(k) for k in ("wall_seconds", "cpu_seconds", "measured", "previous_cpu_seconds")})
+            e.update({k: before.get(k) for k in ("wall_seconds", "cpu_seconds", "started_at", "max_rss",
+                                                 "measured", "previous_cpu_seconds")})
         entries[name] = e
+    # Each rendered film's CPU seconds against its previous render, then against the run's median.
+    ratios = {n: e["cpu_seconds"] / e["previous_cpu_seconds"] for n, e in entries.items()
+              if e["result"] == "rendered" and e.get("previous_cpu_seconds")}
+    median = statistics.median(ratios.values()) if len(ratios) >= 5 else None
+    for n, e in entries.items():
+        if n in ratios:
+            e["ratio"] = round(ratios[n], 3)
+            e["relative"] = round(ratios[n] / median, 3) if median else None
+    flagged = [n for n in names if entries[n].get("relative") and entries[n]["relative"] > 1 + limit / 100]
     rendered = [n for n in names if entries[n]["result"] == "rendered"]
     cpu = sum(results[n]["cpu_seconds"] for n in names)
     summary = {
-        "generated": now, "cores": cores, "lanes": {"pure": pure_lanes, "single": single_lanes},
+        "generated": now, "cores": cores, "cpu": model,
+        "lanes": {"pure": pure_lanes, "single": single_lanes, "jobs": jobs if jobs < 1 << 30 else None},
         "rendered": len(rendered), "cached": len(names) - len(rendered),
         "wall_seconds": round(wall, 1), "cpu_seconds": round(cpu, 1),
         # How busy the cores were: 1.0 is every core busy for the whole run.
         "utilisation": round(cpu / (wall * cores), 2) if wall > 0 else None,
+        "median_ratio": round(median, 3) if median else None,
         "regression_percent": limit, "regressed": flagged, "films": entries,
     }
     os.makedirs(OUT, exist_ok=True)
@@ -187,8 +227,8 @@ def main():
           f"{wall:.0f} s wall, {cpu:.0f} s CPU ({summary['utilisation']} of {cores} cores)")
     for name in flagged:
         e = entries[name]
-        print(f"::warning::{name}: {e['cpu_seconds']:.0f} s CPU, was {e['previous_cpu_seconds']:.0f} s "
-              f"(more than {limit:g}% slower)")
+        print(f"::warning::{name}: {e['cpu_seconds']:.0f} s CPU, was {e['previous_cpu_seconds']:.0f} s; "
+              f"{100 * (e['relative'] - 1):.0f}% slower than the run's other films (median ratio {median:.2f})")
     step_summary(summary)
 
 
@@ -204,25 +244,32 @@ def step_summary(s):
         "## Gallery render times", "",
         f"{s['rendered']} rendered, {s['cached']} up to date in {s['wall_seconds']:.0f} s "
         f"({s['wall_seconds'] / 60:.1f} min) on {s['cores']} cores; {s['cpu_seconds']:.0f} s CPU, "
-        f"utilisation {s['utilisation']}. Lanes: {s['lanes']['pure']} pure, {s['lanes']['single']} single-threaded.", "",
+        f"utilisation {s['utilisation']}. CPU: {s['cpu']}. Lanes: {s['lanes']['pure']} pure, "
+        f"{s['lanes']['single']} single-threaded" + (f", {s['lanes']['jobs']} in all" if s["lanes"]["jobs"] else "") + ".", "",
     ]
+    if s["median_ratio"]:
+        lines += [f"CPU seconds against each film's previous render: median {s['median_ratio']:.2f} "
+                  "(the runner and the contention). The last column is each film against that median.", ""]
+    else:
+        lines += ["Too few films with a previous render to compare (five needed): nothing is flagged.", ""]
     if s["regressed"]:
-        lines += [f"**Slower by more than {s['regression_percent']:g}% (CPU seconds against the previous render):** "
+        lines += [f"**Slower by more than {s['regression_percent']:g}% than the run's other films:** "
                   + ", ".join(s["regressed"]), ""]
     lines += ["Film wall and CPU cover info, check, poster, sheet and video; cached films show the run that rendered them.", "",
-              "| film | result | frames | threads | video s | fps | film wall s | film CPU s | vs previous CPU |",
-              "|---|---|--:|--:|--:|--:|--:|--:|---|"]
+              "| film | result | frames | threads | video s | fps | started s | film wall s | film CPU s | vs median |",
+              "|---|---|--:|--:|--:|--:|--:|--:|--:|---|"]
     films = sorted(s["films"].items(), key=lambda kv: -(kv[1].get("wall_seconds") or 0))
     for name, e in films:
         change = ""
         if e["result"] == "rendered":
-            if e.get("previous_cpu_seconds"):
-                pct = 100 * (e["cpu_seconds"] / e["previous_cpu_seconds"] - 1)
-                change = f"{pct:+.0f}%" + (" **slower**" if name in s["regressed"] else "")
+            if e.get("relative"):
+                change = f"{100 * (e['relative'] - 1):+.0f}%" + (" **slower**" if name in s["regressed"] else "")
+            elif e.get("ratio"):
+                change = "not comparable"
             else:
                 change = "no baseline"
         lines.append(f"| {name} | {e['result']} | {num(e['frames'], '{}')} | {num(e['threads'], '{}')} | "
-                     f"{num(e['render_seconds'])} | {num(e['fps'])} | {num(e.get('wall_seconds'))} | "
+                     f"{num(e['render_seconds'])} | {num(e['fps'])} | {num(e.get('started_at'))} | {num(e.get('wall_seconds'))} | "
                      f"{num(e.get('cpu_seconds'))} | {change} |")
     with open(path, "a") as f:
         f.write("\n".join(lines) + "\n")
