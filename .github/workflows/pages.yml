@@ -156,11 +156,15 @@ jobs:
           path: site
 
   deploy:
-    # A manual run, or the newest final release tag (not -rc.N, not a patch
-    # to an older series). The github-pages environment must admit the v*
-    # tags (docs/RELEASING.md, one-time setup).
+    # A manual run on main or on a tag, or the newest final release tag
+    # (not -rc.N, not a patch to an older series). A manual run on any other
+    # branch builds only: it measures or checks a branch's render without
+    # publishing it (the github-pages environment would refuse it anyway).
+    # The environment must admit the v* tags (docs/RELEASING.md, one-time
+    # setup).
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.newest == 'true')
     needs: build
     runs-on: ubuntu-latest
