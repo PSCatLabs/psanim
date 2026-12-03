@@ -52,6 +52,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build_gallery.sh"
+      - "scripts/render_gallery.py"
       - "scripts/build_site.py"
       - "scripts/build_wasm.sh"
       - "scripts/site/**"
@@ -127,12 +128,16 @@ jobs:
           restore-keys: |
             gallery-${{ steps.engine.outputs.id }}-
             gallery-
+      # Several films at once (scripts/render_gallery.py: single-threaded films
+      # beside the pure ones, longest first), each made by build_gallery.sh
+      # exactly as before. It writes site/gallery/timings.json and the table
+      # of per-film times in this job's summary.
       - name: Render the gallery
         env:
           NOGIF: 1
           GALLERY_ENGINE_ID: ${{ steps.engine.outputs.id }}
           FORCE: ${{ inputs.force && '1' || '' }}
-        run: scripts/build_gallery.sh
+        run: python3 scripts/render_gallery.py
       - name: Drop films that are no longer in the gallery
         run: |
           for d in site/gallery/*/; do
@@ -156,11 +161,15 @@ jobs:
           path: site
 
   deploy:
-    # A manual run, or the newest final release tag (not -rc.N, not a patch
-    # to an older series). The github-pages environment must admit the v*
-    # tags (docs/RELEASING.md, one-time setup).
+    # A manual run on main or on a tag, or the newest final release tag
+    # (not -rc.N, not a patch to an older series). A manual run on any other
+    # branch builds only: it measures or checks a branch's render without
+    # publishing it (the github-pages environment would refuse it anyway).
+    # The environment must admit the v* tags (docs/RELEASING.md, one-time
+    # setup).
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) ||
       (github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.newest == 'true')
     needs: build
     runs-on: ubuntu-latest

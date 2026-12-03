@@ -453,6 +453,8 @@ def piece_info(src):
 
 def gallery_pieces():
     pieces = []
+    timings_file = SITE / "gallery" / "timings.json"
+    timings = json.loads(timings_file.read_text()).get("films", {}) if timings_file.exists() else {}
     for d in sorted((ROOT / "gallery").iterdir()):
         src = d / f"{d.name}.ps"
         if not src.exists():
@@ -462,7 +464,8 @@ def gallery_pieces():
         render = json.loads((out / "render.json").read_text()) if (out / "render.json").exists() else None
         readme = (d / "README.md").read_text() if (d / "README.md").exists() else ""
         pieces.append({"name": d.name, "src": src, "info": piece_info(src), "render": render, "readme": readme,
-                       "has_video": (out / f"{d.name}.mp4").exists(), "poster": out / "poster.png"})
+                       "has_video": (out / f"{d.name}.mp4").exists(), "poster": out / "poster.png",
+                       "timing": timings.get(d.name)})
     pieces.sort(key=lambda p: (GALLERY_ORDER.index(p["name"]), "") if p["name"] in GALLERY_ORDER
                 else (len(GALLERY_ORDER), p["name"]))
     return pieces
@@ -509,10 +512,15 @@ def build_gallery():
         facts = ""
         if info:
             r = p["render"] or {}
+            # From scripts/render_gallery.py: the film, poster and sheet together, as last rendered.
+            # CPU seconds, not wall: the published build renders several films at once, so a
+            # film's wall time depends on what ran beside it.
+            t = p["timing"] if p["timing"] and p["timing"].get("cpu_seconds") is not None else None
             facts = (f'<dl class="facts"><div><dt>Canvas</dt><dd>{info["width"]}×{info["height"]}</dd></div>'
                      f'<div><dt>Length</dt><dd>{duration_text(info["duration"])} · {info["frames"]} frames</dd></div>'
                      f'<div><dt>Mode</dt><dd>{info["mode"]}</dd></div>'
-                     + (f'<div><dt>Rendered</dt><dd>{r["total_seconds"]:.1f} s on {r["threads"]} thread{"s" if r["threads"] != 1 else ""}</dd></div>' if r else "")
+                     + (f'<div><dt>Rendered</dt><dd>{t["cpu_seconds"]:.0f} s of CPU for the film, still and sheet, on {r["threads"]} thread{"s" if r["threads"] != 1 else ""}</dd></div>' if r and t
+                        else f'<div><dt>Rendered</dt><dd>{r["total_seconds"]:.1f} s on {r["threads"]} thread{"s" if r["threads"] != 1 else ""}</dd></div>' if r else "")
                      + "</dl>")
         source = highlight_ps(p["src"].read_text())
         lines = p["src"].read_text().count("\n")

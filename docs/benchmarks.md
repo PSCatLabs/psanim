@@ -66,6 +66,54 @@ ffmpeg, time from first frame to finished file.
 A 40-second 720p film in 13 seconds; a 12-second 1080-square loop of
 3,300 marks a frame in under 10.
 
+## The Pages gallery render (#151)
+
+The "Render the gallery" step of `.github/workflows/pages.yml`, every
+film rendered (`gh workflow run pages.yml --ref <branch> -f force=true`),
+46 films, on GitHub's hosted `ubuntu-latest` runners (4 vCPUs), measured
+2026-12-03. A run's per-film table is in its job summary and in
+`site/gallery/timings.json` (`scripts/render_gallery.py`).
+
+Hosted runners are not one machine. The same commit drew an AMD EPYC
+7763, an AMD EPYC 9V74 and an Intel Xeon 6975P-C, and the same films
+took half as long again on one as on another. Compare only runs on the
+same CPU, which `timings.json` and the step's first line now name.
+
+One commit, four runs started together; the lanes are the
+most films of each kind at once:
+
+| Run | Lanes | CPU | Render step | Cores busy |
+|---|---|---|---|---|
+| [47208977810](https://github.com/PSCatLabs/psanim/actions/runs/47208977810) | one film at a time (`GALLERY_JOBS=1`) | EPYC 9V74 | 2698 s (45.0 min) | 0.57 |
+| [47209011936](https://github.com/PSCatLabs/psanim/actions/runs/47209011936) | 1 pure + 3 single-threaded (the default) | EPYC 9V74 | 1786 s (29.8 min) | 0.96 |
+| [47208988449](https://github.com/PSCatLabs/psanim/actions/runs/47208988449) | 1 pure + 1 single-threaded | EPYC 7763 | 2291 s (38.2 min) | 0.92 |
+| [47209000814](https://github.com/PSCatLabs/psanim/actions/runs/47209000814) | 1 pure + 2 single-threaded | Xeon 6975P-C | 1528 s (25.5 min) | 0.96 |
+
+On the same CPU, films side by side cut the render by a third (2698 s
+to 1786 s). One at a time, the six single-threaded films took 1383 s of
+the 2698 with three of the four cores idle; side by side they run beside
+the pure films. On the EPYC 7763 the default lanes took 2221 s and
+2244 s (runs 47197453452 and 47222694291) against 2291 s with one
+single-threaded lane: fewer lanes keep the cores busy too, and gain
+less. Main's `build_gallery.sh` alone (run 47197123423, the "before"
+run) took 2082 s on a CPU it did not record (not an EPYC 7763: its MP4s
+match the other CPUs', below), so it compares runners, not schedules.
+
+With the cores busy 96% of the run, more lanes cannot help. What is left
+is less work (a stateful film's contact sheet and poster replay it from
+the start: murmuration's whole build is 2.5 times its video render,
+chalk-proof's 3.9) or more runners.
+
+The films are the same. `scripts/build_gallery.sh` is unchanged, so
+every film's cache key is too. Every key, poster, contact sheet and
+source matched across the six runs of one main (all of the above but
+47222694291, which rendered a later main), for all 46 films. The MP4s
+follow the CPU, not the schedule: the EPYC 9V74 and Xeon runs (one at a
+time or side by side) and main's script alone made every MP4 byte for
+byte the same, and the two EPYC 7763 runs agree with each other but differ
+from those in 35 of 46 MP4s. The stills match; x264 writes different
+bytes on that CPU.
+
 ## The cost of the model
 
 Measured while choosing the design (a small scene, 1280x720, one thread):
