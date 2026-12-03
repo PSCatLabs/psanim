@@ -42,8 +42,8 @@ on a clean `release-X.Y` that is up to date with `origin`. It refuses:
   git-cliff` or `cargo install git-cliff`).
 
 It creates `release/vX.Y.Z`, sets the workspace version in `Cargo.toml`
-and the three workspace entries in `Cargo.lock` (and checks that nothing
-else in the lock moved), and for a final version prepends the release's
+and every workspace member's entry in `Cargo.lock` (and checks that
+nothing else in the lock moved and that the lock resolves with `--locked`), and for a final version prepends the release's
 section to `CHANGELOG.md` with git-cliff (`cliff.toml`). The section covers
 the commits since the previous final release left this history: for a
 patch, since the last tag on this branch; for `X.Y.0`, since the previous
@@ -184,7 +184,7 @@ fi
 rm section.md
 # After X.Y.0 only: the version line under [workspace.package], then the lock.
 sed -i.bak '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' Cargo.toml && rm Cargo.toml.bak
-cargo update --workspace     # rewrites only the three workspace entries in Cargo.lock
+cargo update --workspace     # rewrites only the workspace members' entries in Cargo.lock
 git add CHANGELOG.md Cargo.toml Cargo.lock
 git commit -m "release: $V, brought forward to main"
 ```

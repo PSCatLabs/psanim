@@ -13,8 +13,9 @@
 #      that is tagged, the tag vX.Y.Z does not exist, and (for a final X.Y.0)
 #      some vX.Y.0-rc.N tag does: every X.Y.0 gets at least one candidate;
 #   2. creates the branch release/vX.Y.Z;
-#   3. sets the workspace version in Cargo.toml and the three workspace
-#      entries in Cargo.lock, and checks nothing else in the lock moved;
+#   3. sets the workspace version in Cargo.toml and every workspace member's
+#      entry in Cargo.lock, checks nothing else in the lock moved, and checks
+#      the lock resolves under --locked, as the tag's build needs;
 #   4. for a final version, prepends its section to CHANGELOG.md with
 #      git-cliff (cliff.toml), over the commits since the previous final
 #      release's fork point (tags live on release branches, so main's history
@@ -118,6 +119,14 @@ if [[ "$PRERELEASE" == 0 && "$HAVE_CLIFF" == 0 && "$DRY" == 0 ]]; then
   die "git-cliff is not installed, and a release needs it for CHANGELOG.md (brew install git-cliff, or cargo install git-cliff)"
 fi
 
+# Every workspace member inherits the workspace version, so each has an entry
+# in Cargo.lock to move. Listed before the bump, while the lock is good.
+MEMBERS=$(cargo metadata --format-version 1 --no-deps --locked |
+  python3 -c 'import json,sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"]))') ||
+  die "cannot list the workspace members (cargo metadata)"
+NMEMBERS=$(echo "$MEMBERS" | wc -w | tr -d ' ')
+[[ "$NMEMBERS" -gt 0 ]] || die "cargo metadata listed no workspace members"
+
 git switch --quiet -c "$BRANCH"
 CHANGED="Cargo.toml Cargo.lock"
 
@@ -128,16 +137,20 @@ if [[ "$VERSION" != "$CURRENT" ]]; then
     /^\[/ {p=0}
     p && !done && /^version *=/ {print "version = \"" v "\""; done=1; next}
     {print}' Cargo.toml >Cargo.toml.new && mv Cargo.toml.new Cargo.toml
-  awk -v v="$VERSION" '
-    /^name = "(psanim|psanim-cli|psanim-wasm)"$/ {print; want=1; next}
+  awk -v v="$VERSION" -v members="$MEMBERS" '
+    BEGIN {n = split(members, m, " "); for (i = 1; i <= n; i++) member["name = \"" m[i] "\""] = 1}
+    $0 in member {print; want=1; next}
     want && /^version = / {print "version = \"" v "\""; want=0; next}
     {want=0; print}' Cargo.lock >Cargo.lock.new && mv Cargo.lock.new Cargo.lock
   [[ "$(cargo_version)" == "$VERSION" ]] || die "Cargo.toml did not take the new version"
-  # Exactly the workspace version line in Cargo.toml and the three workspace
-  # entries in Cargo.lock: nothing else (the pscat revision above all) moves.
+  # Exactly the workspace version line in Cargo.toml and one line per member
+  # in Cargo.lock: nothing else (the pscat revision above all) moves.
   [[ "$(git diff --numstat -- Cargo.toml)" == $'1\t1\tCargo.toml' ]] || die "Cargo.toml changed in more than its version line"
-  [[ "$(git diff --numstat -- Cargo.lock)" == $'3\t3\tCargo.lock' ]] || die "Cargo.lock changed in more than the three workspace entries"
-  cargo metadata --format-version 1 --locked --no-deps >/dev/null || die "Cargo.lock does not match Cargo.toml"
+  [[ "$(git diff --numstat -- Cargo.lock)" == "$NMEMBERS"$'\t'"$NMEMBERS"$'\tCargo.lock' ]] ||
+    die "Cargo.lock changed in other than the $NMEMBERS workspace entries ($MEMBERS)"
+  # A full resolve, as the tag's `cargo ... --locked` does: --no-deps would
+  # not notice a member left at the old version.
+  cargo metadata --format-version 1 --locked >/dev/null || die "Cargo.lock does not match Cargo.toml (cargo metadata --locked)"
 fi
 
 if [[ "$PRERELEASE" == 1 ]]; then
