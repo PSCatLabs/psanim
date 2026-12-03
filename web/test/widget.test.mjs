@@ -16,7 +16,9 @@ async function widget(duration, attrs = {}) {
   for (const [k, v] of Object.entries(attrs)) w.setAttribute(k, v);
   w.connectedCallback();
   w.source = "% a movie";
-  await settle();
+  // The first open compiles the module off the thread: wait for it.
+  const deadline = Date.now() + 10000;
+  while (!w.meta && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
   assert.ok(w.meta, "the movie opened");
   return { w, worker: env.workers.at(-1) };
 }

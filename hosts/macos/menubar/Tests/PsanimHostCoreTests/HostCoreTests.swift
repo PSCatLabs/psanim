@@ -254,7 +254,9 @@ private func processes(matching marker: String) -> String {
     #expect(p.next(elapsed: 5.5) == held)         // the next one, held time
     #expect(p.next(elapsed: 5.9) == nil)
     #expect(p.next(elapsed: 100) == held)
-    #expect(p.framesDrawn == 3)
+    p.markDirty()                                  // a feed changed, mid-frame
+    #expect(p.next(elapsed: 100.1) == held)
+    #expect(p.framesDrawn == 4)
     #expect(p.frameSkips == 2)
     // Before its end a held movie paces as it always did.
     var q = FramePacer(timing: MovieTiming(duration: 1, fps: 10, loop: false, pure: true), mode: .hold, fps: nil)

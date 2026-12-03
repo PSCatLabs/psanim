@@ -107,7 +107,9 @@ What was run for the first step: the wasm crate's native ABI test, `scripts/wasm
 Node 24, and the demo page in headless Chromium through Playwright (all
 seven widgets drew without errors; a widget scrolled off screen stopped
 drawing and resumed when it came back; a held movie stopped drawing after
-its last frame and drew again when a signal changed; clicks and key
+its last frame and drew again when a signal changed (since #230 a held
+movie is still asked at its fps for the clock signal, and the engine
+sleeps it: "Sleeping when nothing changes"); clicks and key
 presses reached the program as events). Not run: Firefox, Safari, a
 hidden tab (the code listens for `visibilitychange`, untested), a page
 left open for hours.
@@ -223,8 +225,9 @@ the page's clock (seconds since the widget opened) maps to movie time:
   `sinceevent` stays 0: a click ripple freezes instead of playing. Use
   `run` for a widget that reacts to events.
 - **`run`**: seconds since open, past the declared duration. For movies
-  that are written to be open-ended: the catalog clocks on a signal (their
-  24-hour duration would otherwise hold after a day) and the signal-driven
+  that are written to be open-ended: the catalog clocks on a signal (held,
+  they still follow the signal after their 24-hour duration, but any
+  motion on the movie's own clock stops there) and the signal-driven
   pipeline (which declares one second when it is driven, so `hold` would
   freeze its spinning ring). A pure movie can be asked for any time, but
   what it draws past its end is up to the program: checked in Node at twice

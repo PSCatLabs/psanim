@@ -96,6 +96,10 @@ globalThis.HTMLElement = class HTMLElement {
 };
 
 globalThis.customElements = { define() {} };
+// Node before 19 has no CustomEvent.
+globalThis.CustomEvent ??= class CustomEvent extends Event {
+  constructor(type, init) { super(type); this.detail = init?.detail; }
+};
 globalThis.IntersectionObserver = class {
   constructor(cb) { this.cb = cb; }
   observe() { this.cb([{ isIntersecting: true }]); }
