@@ -110,8 +110,8 @@ source matched across all the runs above, for all 46 films. The MP4s
 follow the CPU, not the schedule: the EPYC 9V74 and Xeon runs (one at a
 time or side by side) and main's script alone made every MP4 byte for
 byte the same, and the EPYC 7763 runs agree with each other but differ
-from those in 35 of 46 MP4s. The engine draws the same frames; x264
-writes different bytes on that CPU.
+from those in 35 of 46 MP4s. The stills match; x264 writes different
+bytes on that CPU.
 
 ## The cost of the model
 
