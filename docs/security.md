@@ -16,7 +16,10 @@ what the engine does about that, and what it does not.
   procedure, `//name` or a word to run is refused, and a value is
   capped at 1 MiB, 32 levels of nesting and 100 000 elements. What the
   program then does with a value (`load exec` on a name it was given)
-  is the program's business.
+  is the program's business. The catalog's entries and the pk libraries
+  never run one: a name a host gives them is looked up in their own
+  table (an unknown style draws the default style, another unknown name
+  is an error), so `/Style /quit` on `/fire` draws its default flame.
 - **Read the wall clock.** `realtime` and `usertime` return the movie
   time.
 
