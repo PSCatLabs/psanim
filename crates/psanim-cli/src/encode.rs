@@ -128,6 +128,14 @@ pub fn ffmpeg_available() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// The frames an encoder takes: opaque RGBA of this size, at this rate.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameShape {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+}
+
 /// Where frames go.
 pub enum Encoder {
     Ffmpeg {
@@ -142,15 +150,13 @@ pub enum Encoder {
 }
 
 impl Encoder {
-    /// Start an encoder for `width`x`height` opaque RGBA frames at `fps`.
+    /// Start an encoder for frames of `shape`.
     /// `quality` is the codec's constant-quality setting (CRF): lower is
     /// better and larger; `None` picks a visually lossless default.
     pub fn start(
         format: Format,
         out: &Path,
-        width: u32,
-        height: u32,
-        fps: f64,
+        shape: FrameShape,
         quality: Option<u32>,
         looping: bool,
         audio: Option<&Soundtrack>,
@@ -173,6 +179,7 @@ impl Encoder {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
+        let FrameShape { width, height, fps } = shape;
         let mut cmd = Command::new("ffmpeg");
         cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
             .args(["-f", "rawvideo", "-pix_fmt", "rgba"])

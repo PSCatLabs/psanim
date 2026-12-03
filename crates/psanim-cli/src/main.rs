@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use args::{Common, number_list};
-use encode::{Encoder, Format, Soundtrack};
+use encode::{Encoder, Format, FrameShape, Soundtrack};
 use psanim::render::{Rendered, effective_threads, render_frames, render_frames_from};
 use psanim::sheet::{self, Still};
 use psanim::{Error, Meta, Movie, Options, Scale, raster};
@@ -489,9 +489,11 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let mut encoder = Encoder::start(
         format,
         &out,
-        meta.pixel_width,
-        meta.pixel_height,
-        meta.fps,
+        FrameShape {
+            width: meta.pixel_width,
+            height: meta.pixel_height,
+            fps: meta.fps,
+        },
         crf,
         meta.looping,
         soundtrack.as_ref(),

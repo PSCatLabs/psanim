@@ -385,8 +385,8 @@ fn click_onsets(file: &std::path::Path) -> Vec<f64> {
     );
     let mut onsets = Vec::new();
     let mut last_loud: Option<usize> = None;
-    for (i, s) in out.stdout.chunks_exact(2).enumerate() {
-        let v = i16::from_le_bytes([s[0], s[1]]).unsigned_abs();
+    for (i, s) in out.stdout.as_chunks::<2>().0.iter().enumerate() {
+        let v = i16::from_le_bytes(*s).unsigned_abs();
         if v > 3000 {
             if last_loud.is_none_or(|l| i - l > 24_000) {
                 onsets.push(i as f64 / 48_000.0);
