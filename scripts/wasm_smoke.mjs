@@ -57,6 +57,20 @@ assert.equal(engine.render(2.5).data[0], 0, "events cleared");
 const spin = engine.open(engine.catalog("spinner"), { params: { Style: "dots" } });
 assert.equal(spin.loop, true);
 engine.render(spin.duration * 3.5); // a looping widget past its duration renders
+
+// Arrays and objects as params (#75): values, never run; a string is never a literal.
+const probe = "/A /A null param def /O /O null param def /S /S null param def << /Size [8 8] >> animation " +
+  "/scene { A 2 get type /stringtype eq A 0 get type /integertype eq and O /k get 1 get 7 eq and " +
+  "S type /stringtype eq and S ([1 2]) eq and O /t get type /stringtype eq and " +
+  "{ 1 } { 0 } ifelse 0 0 setrgbcolor 0 0 8 8 rectfill } def";
+engine.open(probe, { params: { A: [1, 2.5, "on"], O: { k: [6, 7], t: "x" }, S: "[1 2]" } });
+assert.equal(engine.render(0).data[0], 255, "arrays and objects arrive as values; strings stay text");
+let deep = [];
+for (let k = 0; k < 40; k++) deep = [deep];
+assert.throws(() => engine.open(probe, { params: { S: "kept?", A: deep } }),
+  (e) => e.name === "PsAnimError" && e.info.kind === "param");
+engine.open("/S /S (none) param def << /Size [8 8] >> animation /scene { S (none) eq { 1 } { 0 } ifelse 0 0 setrgbcolor 0 0 8 8 rectfill } def");
+assert.equal(engine.render(0).data[0], 255, "a failed param drops the ones given before it");
 engine.close();
 
 console.log(`wasm ok: ${(bytes.length / 1e6).toFixed(1)} MB, hello.ps at ${perFrame.toFixed(2)} ms/frame`);
