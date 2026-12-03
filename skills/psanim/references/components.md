@@ -258,4 +258,7 @@ pattern:
   with `param` before `animation` (the instance's /Seed is already in force
   there). `/terminal` and `/pipeline` size and time themselves that way.
 - A file component is read from the movie's own directory and must be
-  inside the read roots (`--read-root`).
+  inside the read roots (`--read-root`). A sibling's file can be named as
+  `(../neon/neon.ps) component` when a read root holds both (`dir/..` is
+  folded out of the path; a `..` above every root is still refused):
+  `gallery/trailer/trailer.ps` places other gallery films that way.

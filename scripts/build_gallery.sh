@@ -7,7 +7,8 @@
 #   NOGIF=1 scripts/build_gallery.sh           # no GIFs (what the published site uses)
 #   FORCE=1 scripts/build_gallery.sh           # render even what is up to date
 # A piece is skipped when its outputs are there and were made from the same sources by the
-# same tools: site/gallery/<name>/.key holds a hash of every file in gallery/<name>/, this
+# same tools: site/gallery/<name>/.key holds a hash of every file in gallery/<name>/ (or under
+# its "% ReadRoot:" directory, for a piece that places other pieces), this
 # script, the options above, the encoder (`ffmpeg -version`) and the engine (the binary's
 # hash, or GALLERY_ENGINE_ID when that is set: the published site's build sets it from the
 # engine's sources, which is stable across machines where a binary's bytes need not be).
@@ -55,8 +56,15 @@ for name in "${names[@]}"; do
   [ -f "$src" ] || { echo "no $src" >&2; exit 1; }
   out=site/gallery/$name
   mkdir -p "$out"
+  # A piece that places other pieces as components names the directory above them,
+  # relative to itself: "% ReadRoot: ..". Its key then covers every file under that root.
+  sig=() keydir=gallery/$name
+  for r in $(sed -n 's/^% *ReadRoot: *\([^ ]*\).*/\1/p' "$src"); do
+    keydir=$(cd "gallery/$name/$r" && pwd -P)
+    sig+=(--read-root "$keydir")
+  done
   # Every file of the piece (source, data, recordings), by name and content.
-  key=$(film_key "$engine" "${PREVIEW:-}" "${NOGIF:-}" "$self" "gallery/$name")
+  key=$(film_key "$engine" "${PREVIEW:-}" "${NOGIF:-}" "$self" "$keydir")
   want=("$out/$name.mp4" "$out/poster.png" "$out/sheet.png" "$out/info.json" "$out/check.json" "$out/render.json" "$out/$name.ps")
   [ -n "${NOGIF:-}" ] || want+=("$out/$name.gif")
   fresh=1
@@ -72,9 +80,8 @@ for name in "${names[@]}"; do
   rm -f "$out/.key"
   echo "== $name"
   # A piece that reads host data names its recording: "% Signals: FILE.csv" (beside it).
-  sig=()
   for f in $(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$src"); do sig+=(--signals "gallery/$name/$f"); done
-  $P info "$src" --json > "$out/info.json"
+  $P info "$src" ${sig[@]+"${sig[@]}"} --json > "$out/info.json"
   $P check "$src" ${sig[@]+"${sig[@]}"} --json > "$out/check.json"
   # The poster: the frame named by a "% Poster: SECONDS" comment, else 60% through.
   at=$(sed -n 's/^% *Poster: *\([0-9.]*\).*/\1/p' "$src" | head -1)
