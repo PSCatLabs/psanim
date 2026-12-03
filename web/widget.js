@@ -17,7 +17,8 @@
 //   time     how the page's clock maps to movie time:
 //              loop  wrap at the duration (the default for a movie that
 //                    declares /Loop true)
-//              hold  run to the end and stay there (the default otherwise)
+//              hold  run to the end and stay there (the default otherwise);
+//                    the clock signal and the inputs still reach it
 //              run   seconds since open, past the declared duration (for a
 //                    movie written to be open-ended)
 //   fps      the most frames a second to draw (default: the movie's /FPS)
@@ -45,8 +46,8 @@
 //   keydown    a key press while it had focus
 //   and any event the page adds with widget.event(name)
 //
-// It draws only when there is something new to draw: when the movie's
-// frame number changes (at `fps`) or an input changed, and one frame at a
+// It draws only when there is something new to draw: when the frame
+// number changes (at `fps`) or an input changed, and one frame at a
 // time. Even then the engine is asked first, and a frame it knows would
 // repeat the picture (it read no clock and none of the inputs it read
 // changed) is not rendered: a status light on a steady signal sleeps. It stops drawing while it is off screen or the tab is hidden. It
@@ -567,9 +568,12 @@ export class PsAnimWidget extends HTMLElement {
     const elapsed = this.#elapsed();
     const t = this.#movieTime(elapsed);
     this.#rollover(elapsed, t);
-    // The frame number on the movie's clock: it stops changing when a held
-    // movie reaches its end, and then only an input wakes it.
-    const index = Math.floor(t * fps + 1e-9);
+    // The frame number at `fps`. On the movie's clock for a loop (whose
+    // rounds wrap it); on the widget's own clock otherwise, so a held movie
+    // past its end is still asked at its fps: its time stops there but the
+    // clock signal does not (#230). One that reads no clock, and no input
+    // that changed, sleeps in the engine.
+    const index = Math.floor((this.#timeMode() === "loop" ? t : elapsed) * fps + 1e-9);
     if (index === this.lastFrame && !this.dirty) {
       this.frameSkips++;
       return;

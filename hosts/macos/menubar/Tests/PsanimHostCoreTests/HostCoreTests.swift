@@ -242,11 +242,25 @@ private func processes(matching marker: String) -> String {
     #expect(p.next(elapsed: 0.01) != nil)        // still dirty after the busy tick
 }
 
-@Test func aHeldMovieStopsDrawingAtItsEnd() {
-    var p = FramePacer(timing: MovieTiming(duration: 1, fps: 10, loop: false, pure: true), mode: .hold, fps: nil)
-    #expect(p.next(elapsed: 5) != nil)
-    #expect(p.next(elapsed: 6) == nil)
-    #expect(p.next(elapsed: 100) == nil)
+@Test func aHeldMovieKeepsAskingAtItsFpsForTheClock() {
+    // Issue #230: a held movie's time stops at its end, but the clock
+    // signal does not, so a clock past its duration must still be asked
+    // for frames (at the held time); the engine sleeps it if it reads no
+    // clock. At most one frame per frame of the fps.
+    var p = FramePacer(timing: MovieTiming(duration: 1, fps: 10, loop: false, pure: true), mode: .hold, fps: 2)
+    let held = p.movieTime(5)
+    #expect(p.next(elapsed: 5) == held)
+    #expect(p.next(elapsed: 5.2) == nil)          // same frame at 2 fps
+    #expect(p.next(elapsed: 5.5) == held)         // the next one, held time
+    #expect(p.next(elapsed: 5.9) == nil)
+    #expect(p.next(elapsed: 100) == held)
+    #expect(p.framesDrawn == 3)
+    #expect(p.frameSkips == 2)
+    // Before its end a held movie paces as it always did.
+    var q = FramePacer(timing: MovieTiming(duration: 1, fps: 10, loop: false, pure: true), mode: .hold, fps: nil)
+    #expect(q.next(elapsed: 0.25) == 0.25)
+    #expect(q.next(elapsed: 0.27) == nil)
+    #expect(q.next(elapsed: 0.31) == 0.31)
 }
 
 @Test func aNewLoopRoundDrawsEvenOnTheSameFrame() {
