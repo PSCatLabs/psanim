@@ -1352,8 +1352,9 @@ fn motion_kind(kind: psanim::motion::Kind) -> &'static str {
 
 /// `psanim api [NAME] --json`: the entries the text output would show, in
 /// the shape of the full vocabulary (`name`, `stack`, `summary`,
-/// `category`, `library`), always as an array. Names resolve in the text
-/// output's order: library, a name the program defines, motion, word.
+/// `category`, `library`), always as an array; `--libs` lists the
+/// libraries as `name` and `summary`. Names resolve in the text output's
+/// order: library, a name the program defines, motion, word.
 fn api_json(named: Option<&str>, libs: bool) -> Result<serde_json::Value, Fail> {
     let all = psanim::api::to_json();
     let entries = all.as_array().expect("the vocabulary is an array");
