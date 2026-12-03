@@ -178,11 +178,15 @@ fn a_file_component_may_name_a_sibling_directory_inside_the_read_roots() {
     let mut m = Movie::load(&src, &opts("")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(printed(&mut m, 0.5), "(film)");
     // With only its own directory readable, the sibling stays out of reach.
-    let e = Movie::load(&src, &opts("host")).err().expect("read outside the root");
+    let e = Movie::load(&src, &opts("host"))
+        .err()
+        .expect("read outside the root");
     assert!(format!("{e}").contains("invalidfileaccess"), "{e}");
     // Folded or not, a path that climbs out of the read roots is refused.
     let src = format!("{HEAD}/f (../../film/film.ps) component /scene {{ }} def");
-    let e = Movie::load(&src, &opts("")).err().expect("read above the root");
+    let e = Movie::load(&src, &opts(""))
+        .err()
+        .expect("read above the root");
     assert!(format!("{e}").contains("invalidfileaccess"), "{e}");
     std::fs::remove_dir_all(&dir).ok();
 }
