@@ -1031,7 +1031,7 @@ fn fireworks_with_no_bursts_shows_its_message_from_the_start() {
         /scene { /fw << >> place } def";
     let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     let f = m.render_at(2.0).unwrap_or_else(|e| panic!("{e}"));
-    assert!(has_ink(&f.premultiplied), "the message is up");
+    assert!(has_ink(f.premultiplied), "the message is up");
     // And with no message either, it is an empty picture, not an error.
     let src = src.replace("/Sky false", "/Sky false /Message () /Detail ()");
     let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
