@@ -20,6 +20,7 @@
   button { font: inherit; color: var(--ink); background: #232836; border: 1px solid #2f3546; border-radius: 5px;
            padding: 5px 12px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
+  select { font: inherit; color: var(--ink); background: #232836; border: 1px solid #2f3546; border-radius: 5px; padding: 4px 8px; }
   .stats { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--dim); margin-top: 8px; white-space: pre; }
   code { font: 13px ui-monospace, Menlo, monospace; color: var(--accent); }
 </style>
@@ -50,6 +51,18 @@
       <h2>Pointer: hover and click it</h2>
       <psanim-widget id="pointer"></psanim-widget>
       <div class="stats" data-for="pointer"></div>
+    </section>
+
+    <section>
+      <h2>Eyes: <code>entry="eyes"</code>, following the pointer anywhere on the page</h2>
+      <psanim-widget id="eyes" entry="eyes" params='{"Style": "normal"}'></psanim-widget>
+      <div class="row">
+        <select id="eyes-style" aria-label="Style">
+          <option>normal</option><option>sexy</option><option>creepy</option><option>scary</option>
+          <option>cartoon</option><option>robot</option><option>sleepy</option><option>googly</option>
+        </select>
+      </div>
+      <div class="stats" data-for="eyes"></div>
     </section>
 
     <section>
@@ -100,6 +113,10 @@
   import "./widget.js";
 
   document.getElementById("pointer").source = document.getElementById("pointer-source").textContent;
+
+  // The eyes' style is a parameter: changing it reopens the movie.
+  document.getElementById("eyes-style").onchange = (e) =>
+    document.getElementById("eyes").setAttribute("params", JSON.stringify({ Style: e.target.value }));
 
   // A build run: the page owns the state and tells the widget where it is.
   const build = document.getElementById("build");

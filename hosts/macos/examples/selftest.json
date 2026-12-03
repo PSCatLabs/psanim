@@ -38,6 +38,13 @@
       "signals": { "build": { "feed": "command", "command": "echo in_progress", "map": { "success": 0, "failure": 100 }, "default": 80 } }
     },
     {
+      "name": "eyes",
+      "entry": "eyes",
+      "time": "loop",
+      "params": { "Style": "creepy" },
+      "panel": { "height": 120, "params": { "Style": "sexy" } }
+    },
+    {
       "name": "monitor",
       "source": "../widgets/monitor.ps",
       "time": "run",

@@ -77,6 +77,13 @@ final class Surface {
     /// `onReads` (nil when it could not be read).
     var watchReads = false
     var onReads: ((FrameReadSummary?) -> Void)?
+    /// The pointer and where the picture is shown, both in screen
+    /// coordinates, for `pointerx` and `pointery` (the pointer anywhere,
+    /// #215); nil when it cannot be told. Read for each frame drawn, so the
+    /// pointer is picked up at the widget's frame rate and never wakes a
+    /// frame of its own: the engine draws it only if the movie reads it.
+    var pointerOnScreen: (() -> (point: CGPoint, picture: CGRect)?)?
+    private var pointerRec = PointerRecorder()
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
@@ -173,6 +180,7 @@ final class Surface {
                     self.pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
                     self.lastPixels = nil
                     self.cursor = RecordCursor()   // a new handle: give it the whole window
+                    self.pointerRec = PointerRecorder()
                     self.eventNames = []
                     self.eventRound = nil
                     self.onLoad?(meta)
@@ -228,7 +236,13 @@ final class Surface {
         // widget's clock through the time mode: `run` keeps them in order),
         // and `sampletime`, the newest one's, for a window that moves only
         // when a reading comes (`signalbetween`), so the frame can sleep.
-        let readings = cursor.take(from: log).map { ($0.name, p.movieTime($0.t), $0.value) }
+        var readings = cursor.take(from: log).map { ($0.name, p.movieTime($0.t), $0.value) }
+        if let meta, let s = pointerOnScreen?(),
+           let q = DesktopGeometry.pointerAnywhere(s.point, picture: s.picture,
+                                                   units: CGSize(width: meta.unitWidth, height: meta.unitHeight))
+        {
+            readings += pointerRec.readings(at: at, q)
+        }
         var signals = signals
         if let latest = log.latestTime { signals.append(("sampletime", p.movieTime(latest))) }
         inflight = true

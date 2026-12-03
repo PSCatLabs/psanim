@@ -518,3 +518,42 @@ private func defaultAt(_ s: CGSize) -> CGRect { DesktopGeometry.defaultFrame(ind
     #expect(PressAction.of(edges: [], command: true, locked: true, plainMoves: true) == .none)
     #expect(PressAction.of(edges: [], command: false, locked: true, plainMoves: true) == .movie)
 }
+
+// MARK: the pointer anywhere (#215)
+
+@Test func thePointerAnywhereIsInTheMovieUnitsFromThePicturesCorner() {
+    // A 240x120 movie shown at 120x60 points, its picture's corner at (1000, 500) on screen.
+    let picture = CGRect(x: 1000, y: 500, width: 120, height: 60)
+    let units = CGSize(width: 240, height: 120)
+    func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint? {
+        DesktopGeometry.pointerAnywhere(CGPoint(x: x, y: y), picture: picture, units: units)
+    }
+    #expect(at(1000, 500) == .zero)
+    #expect(at(1060, 530) == CGPoint(x: 120, y: 60))          // the middle
+    #expect(at(1120, 560) == CGPoint(x: 240, y: 120))         // the far corner
+    // Outside, not clamped: left and below are negative, right and above past the size.
+    #expect(at(900, 470) == CGPoint(x: -200, y: -60))
+    #expect(at(1300, 800) == CGPoint(x: 600, y: 600))
+    // On another screen to the left (negative screen coordinates).
+    #expect(at(-500, 530) == CGPoint(x: -3000, y: 60))
+    #expect(DesktopGeometry.pointerAnywhere(.zero, picture: .zero, units: units) == nil)
+    #expect(DesktopGeometry.pointerAnywhere(.zero, picture: picture, units: .zero) == nil)
+}
+
+@Test func aMenuBarPictureIsCentredInItsButton() {
+    let r = DesktopGeometry.centred(CGSize(width: 40, height: 20), in: CGRect(x: 100, y: 870, width: 52, height: 24))
+    #expect(r == CGRect(x: 106, y: 872, width: 40, height: 20))
+}
+
+@Test func thePointerIsRecordedWhenItMovesWithTheOldPlaceBeforeIt() {
+    var r = PointerRecorder()
+    func names(_ x: [(String, Double, Double)]) -> [String] { x.map { "\($0.0) \($0.1) \($0.2)" } }
+    #expect(names(r.readings(at: 1, CGPoint(x: 10, y: 20))) == ["pointerx 1.0 10.0", "pointery 1.0 20.0"])
+    #expect(r.readings(at: 1.5, CGPoint(x: 10, y: 20)).isEmpty)          // still: nothing new
+    #expect(names(r.readings(at: 2, CGPoint(x: 30, y: 20))) ==
+        ["pointerx 1.5 10.0", "pointery 1.5 20.0", "pointerx 2.0 30.0", "pointery 2.0 20.0"])
+    // Moving again on the next frame: no extra reading for the place it just left.
+    #expect(names(r.readings(at: 2.1, CGPoint(x: 31, y: 20))) == ["pointerx 2.1 31.0", "pointery 2.1 20.0"])
+    // A loop's new round goes back in time: start the track again, even when still.
+    #expect(names(r.readings(at: 0.1, CGPoint(x: 31, y: 20))) == ["pointerx 0.1 31.0", "pointery 0.1 20.0"])
+}

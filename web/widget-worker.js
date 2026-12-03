@@ -4,7 +4,7 @@
 //   { type: "init", module, canvas }   a compiled psanim.wasm and the widget's
 //                                      OffscreenCanvas (transferred)
 //   { type: "open", id, text | entry, params, scale, want }
-//   { type: "frame", id, at, signals: [[name, value], ...] }
+//   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...] }
 //   { type: "event", name, t }  { type: "clear", name }
 // and gets back, for each message with an id,
 //   { id, begun: true }   when it starts on it (the page times it from here)
@@ -40,7 +40,7 @@ async function handle(d) {
     case "open":
       return openMovie(engine, canvas, d);
     case "frame":
-      return drawFrame(engine, ctx, d.at, d.signals);
+      return drawFrame(engine, ctx, d.at, d.signals, d.readings);
     case "event":
       engine.event(d.name, d.t);
       return undefined;

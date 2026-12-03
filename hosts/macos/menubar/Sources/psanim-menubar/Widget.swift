@@ -81,6 +81,12 @@ final class Widget: NSObject, NSPopoverDelegate {
             button.toolTip = config.name
         }
         bar?.onImage = { [weak self] img, _, err in self?.showBar(img, err) }
+        // The pointer anywhere, from where each picture is on screen (#215).
+        bar?.pointerOnScreen = { [weak self] in
+            guard let button = self?.item?.button, let w = button.window, let size = button.image?.size else { return nil }
+            let box = w.convertToScreen(button.convert(button.bounds, to: nil))
+            return (NSEvent.mouseLocation, DesktopGeometry.centred(size, in: box))
+        }
         buildPanel()
         if let bar {
             let px = barHeightPx()
@@ -307,6 +313,11 @@ final class Widget: NSObject, NSPopoverDelegate {
             let p = Surface(kind: .panel, widget: config, host: host,
                             heightPx: Int((panelHeightPoints * scale).rounded()))
             p.onImage = { [weak self] img, _, err in self?.showPanel(img, err) }
+            p.pointerOnScreen = { [weak self] in
+                guard let v = self?.panelImage, let w = v.window, let size = v.image?.size else { return nil }
+                let box = w.convertToScreen(v.convert(v.bounds, to: nil))
+                return (NSEvent.mouseLocation, DesktopGeometry.centred(size, in: box))
+            }
             panel = p
             p.load()
         } else {
