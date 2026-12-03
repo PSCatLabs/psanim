@@ -1077,13 +1077,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, "difflines", |i, ctx| {
         let new = split_text(&i.pop_string()?);
         let old = split_text(&i.pop_string()?);
+        // The comparison's work, against the step and time budgets, before
+        // it is done.
+        let cells = (old.lines().count() as u64).saturating_mul(new.lines().count() as u64);
+        i.check_limits(cells.min(code::MAX_DIFF_CELLS) / 64 + 1)?;
         let rows = match code::diff_lines(&old, &new) {
             Ok(rows) => rows,
             Err(e) => return fail(ctx, PsError::Limitcheck, e.to_string()),
         };
-        // The comparison's work, against the step and time budgets.
-        let cells = (old.lines().count() as u64).saturating_mul(new.lines().count() as u64);
-        i.check_limits(cells / 64 + 1)?;
         let rows = rows
             .into_iter()
             .map(|r| {
