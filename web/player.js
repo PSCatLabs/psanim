@@ -97,12 +97,16 @@ export class PsAnimPlayer extends HTMLElement {
 
   async attributeChangedCallback(name, _old, value) {
     if (name === "src" && value) {
+      // A later src or source supersedes this fetch: only the newest
+      // request may load its movie, whatever order the responses come in.
+      const request = (this._request = (this._request ?? 0) + 1);
       try {
         const r = await fetch(value);
         if (!r.ok) throw new Error(`cannot fetch ${value}: ${r.status}`);
-        this.source = await r.text();
+        const text = await r.text();
+        if (request === this._request) this.source = text;  // (the setter moves _request on)
       } catch (e) {
-        this.#fail(e);
+        if (request === this._request) this.#fail(e);
       }
     }
   }
@@ -113,6 +117,7 @@ export class PsAnimPlayer extends HTMLElement {
   }
 
   set source(text) {
+    this._request = (this._request ?? 0) + 1; // supersedes any src fetch still in flight
     this._source = text;
     this.#open();
   }

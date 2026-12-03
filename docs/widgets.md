@@ -107,7 +107,9 @@ What was run for the first step: the wasm crate's native ABI test, `scripts/wasm
 Node 24, and the demo page in headless Chromium through Playwright (all
 seven widgets drew without errors; a widget scrolled off screen stopped
 drawing and resumed when it came back; a held movie stopped drawing after
-its last frame and drew again when a signal changed; clicks and key
+its last frame and drew again when a signal changed (since #230 a held
+movie is still asked at its fps for the clock signal, and the engine
+sleeps it: "Sleeping when nothing changes"); clicks and key
 presses reached the program as events). Not run: Firefox, Safari, a
 hidden tab (the code listens for `visibilitychange`, untested), a page
 left open for hours.
@@ -215,13 +217,17 @@ the page's clock (seconds since the widget opened) maps to movie time:
   since the last wrap, not since the page opened. A widget that must count
   clicks for ever should take the count as a signal the page keeps.
 - **`hold`** (the default otherwise): run to the end and stay on the last
-  frame. A held widget stops drawing until an input changes. Its movie
-  time is frozen there, so an event lands at that same time and
+  frame. Its movie time is frozen there, but the widget is still asked
+  for a frame at its `fps` with the new `clock` signal, so a clock on the
+  signal keeps the time past the movie's duration (#230); a held movie
+  that reads neither the clock nor an input that changed sleeps in the
+  engine (rule 3 below). An event lands at that same frozen time and
   `sinceevent` stays 0: a click ripple freezes instead of playing. Use
   `run` for a widget that reacts to events.
 - **`run`**: seconds since open, past the declared duration. For movies
-  that are written to be open-ended: the catalog clocks on a signal (their
-  24-hour duration would otherwise hold after a day) and the signal-driven
+  that are written to be open-ended: the catalog clocks on a signal (held,
+  they still follow the signal after their 24-hour duration, but any
+  motion on the movie's own clock stops there) and the signal-driven
   pipeline (which declares one second when it is driven, so `hold` would
   freeze its spinning ring). A pure movie can be asked for any time, but
   what it draws past its end is up to the program: checked in Node at twice
@@ -260,16 +266,18 @@ Each animation frame the widget decides whether to draw:
    loop altogether (`IntersectionObserver`, `visibilitychange`), and
    restarts when it becomes visible. Measured: zero frames drawn while
    scrolled out of view.
-2. **Same frame, same inputs**: it computes the frame number on the
-   movie's clock at `min(fps attribute, movie /FPS)`. If that has not
-   changed and no input changed (a signal set from the page, the pointer,
-   an event), it skips the frame. For example, on a 120 Hz display a 30 fps
-   movie would draw one animation frame in four (the headless Chromium run
-   drew about one in two); a held movie at its end draws
-   nothing until an input changes. The `clock` signal does not count as a
-   change (it changes every frame); a clock widget is woken by its own
-   frame rate, so `fps="10"` on a digital clock is a cheap way to make it
-   sleep 90% of the time.
+2. **Same frame, same inputs**: it computes the frame number at
+   `min(fps attribute, movie /FPS)`, on the movie's clock for a `loop` and
+   on the widget's own clock otherwise. If that has not changed and no
+   input changed (a signal set from the page, the pointer, an event), it
+   skips the frame. For example, on a 120 Hz display a 30 fps movie would
+   draw one animation frame in four (the headless Chromium run drew about
+   one in two). The `clock` signal does not count as a change (it changes
+   every frame); a clock widget is woken by its own frame rate, so
+   `fps="10"` on a digital clock is a cheap way to make it sleep 90% of
+   the time. A held movie at its end is still woken at that rate, at its
+   frozen time, for the clock signal (#230); rule 3 then puts one that
+   does not read the clock back to sleep.
 3. **The engine knows the picture would repeat** (issue #78): before
    rendering, the widget sets the frame's signals and asks the engine
    (`engine.unchanged(t)`, `Movie::unchanged_at`). If the last frame read

@@ -57,8 +57,8 @@ public struct FramePacer {
         mode == .loop && timing.duration > 0 ? Int((elapsed / timing.duration).rounded(.down)) : 0
     }
 
-    /// The time to render at `elapsed`, or nil when the frame number on the
-    /// movie's clock has not changed and no input has. `busy` (a frame
+    /// The time to render at `elapsed`, or nil when the frame number at
+    /// `fps` has not changed and no input has. `busy` (a frame
     /// still being drawn) skips without using up the change.
     public mutating func next(elapsed: Double, busy: Bool = false) -> Double? {
         if busy { return nil }
@@ -68,7 +68,12 @@ public struct FramePacer {
         let r = round(elapsed)
         if let last = lastRound, last != r { dirty = true }
         lastRound = r
-        let index = Int((t * fps + 1e-9).rounded(.down))
+        // The frame number at `fps`: on the movie's clock for a loop (whose
+        // rounds wrap it), on the widget's own otherwise, so a held movie
+        // past its end is still asked at its fps: its time stops there but
+        // the clock signal does not (#230). One that reads no clock, and no
+        // input that changed, sleeps in the engine (`Movie.unchanged`).
+        let index = Int(((mode == .loop ? t : elapsed) * fps + 1e-9).rounded(.down))
         if index == lastFrame && !dirty {
             frameSkips += 1
             return nil

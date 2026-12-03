@@ -186,6 +186,26 @@ fn a_component_reads_its_own_clock() {
     assert!(reads(&m).time);
 }
 
+/// #230: a held widget past its end is asked at its fps, at the same movie
+/// time, with a new `clock` signal each time. One that does not read the
+/// clock sleeps through it; a clock on the signal draws.
+#[test]
+fn a_held_frame_sleeps_through_the_clock_signal_unless_it_reads_it() {
+    let held = 2.0 - 1e-6;
+    let mut still = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { /level signal 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    still.set_signal("clock", 100.0);
+    assert!(check(&mut still, held, held, |m| m.set_signal("clock", 100.5)));
+    let mut clock = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { /clock signal 200 div 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    clock.set_signal("clock", 100.0);
+    assert!(!check(&mut clock, held, held, |m| m.set_signal("clock", 130.0)));
+}
+
 #[test]
 fn a_stateful_movie_sleeps_only_within_one_tick() {
     let mut m = load(
