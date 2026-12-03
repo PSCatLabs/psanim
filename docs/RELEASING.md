@@ -6,7 +6,7 @@ procedure. A release is a GitHub Release with:
 | Asset | What it is |
 |---|---|
 | `psanim-X.Y.Z-aarch64-apple-darwin.tar.gz` | the CLI for macOS on Apple silicon, built on `macos-latest` |
-| `psanim-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | the CLI for Linux on x86_64, built on `ubuntu-latest` against its glibc |
+| `psanim-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | the CLI for Linux on x86_64, needing glibc 2.28 or newer: built on `ubuntu-latest` with `cargo zigbuild` against glibc 2.28, checked to need no newer symbol, and run in Debian 10 (glibc 2.28) and Debian 12 |
 | `psanim-web-X.Y.Z.zip` | the browser engine `psanim.wasm` and the player (`player.js`, `psanim.js`, the widget files), with `docs/wasm.md` and `docs/widgets.md` |
 | `SHA256SUMS` | the SHA-256 of each of the above |
 
@@ -62,7 +62,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 | Job | What it does | Permissions |
 |---|---|---|
 | `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1). | `contents: read`, `actions: read` |
-| `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. | read |
+| `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
 | `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. | read |
 | `assemble` | `SHA256SUMS` over the assets. | read |
 | `draft` | A **draft** GitHub Release with the assets; a pre-release for `-rc.N`. The notes are the version's `CHANGELOG.md` section (a short testing note for a candidate). | `contents: write` |
