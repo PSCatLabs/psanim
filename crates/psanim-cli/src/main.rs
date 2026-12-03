@@ -59,7 +59,8 @@ SIZE AND TIMING
   --shutter F         fraction of the frame the shutter is open (default 0.5)
 
 INPUTS
-  --param NAME=VALUE  a value for the program's `param` (repeatable)
+  --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
+                      text, or a literal [1 2 3], /name, << /K v >>, (text)
   --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable)
 
 OUTPUT

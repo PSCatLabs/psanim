@@ -68,16 +68,25 @@ export class PsAnim {
   /**
    * Load a program. Returns its metadata (the same object as
    * `psanim info --json`'s `movie`). Throws PsAnimError.
-   * `params` gives the program's `/Name default param` values, read as
-   * the command line reads `--param Name=value` (a number if it parses as
-   * one, else text): `{ Signal: "clock", Theme: "amber" }`.
+   * `params` gives the program's `/Name default param` values: a string or
+   * number is a number if it parses as one, else text; an array is an
+   * array and an object a dictionary (with name keys), whose strings are
+   * text: `{ Signal: "clock", Theme: "amber", Grid: [65, 5] }`. Nothing in
+   * a value is run. A value that cannot be read throws PsAnimError.
    * @param {string} source
-   * @param {{scale?: number, maxSteps?: number, params?: Record<string, string|number>}} [options]
+   * @param {{scale?: number, maxSteps?: number, params?: Record<string, string|number|boolean|Array<any>|object>}} [options]
    */
   open(source, { scale = 1, maxSteps = 50_000_000, params = {} } = {}) {
     for (const [name, value] of Object.entries(params)) {
-      this.#withString(name, (np, nn) =>
-        this.#withString(String(value), (vp, vn) => this.x.pa_param(np, nn, vp, vn)));
+      const json = value !== null && typeof value === "object";
+      const text = json ? JSON.stringify(value) : String(value);
+      const status = this.#withString(name, (np, nn) =>
+        this.#withString(text, (vp, vn) =>
+          json ? this.x.pa_param_json(np, nn, vp, vn) : this.x.pa_param(np, nn, vp, vn)));
+      if (json && status !== 0) {
+        this.meta = null;
+        throw this.#error();
+      }
     }
     const status = this.#withString(source, (p, n) => this.x.pa_load(p, n, scale, maxSteps));
     if (status !== 0) {

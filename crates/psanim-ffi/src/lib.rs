@@ -776,9 +776,9 @@ pub unsafe extern "C" fn psanim_close(h: *mut PsanimMovie) {
     });
 }
 
-/// Give the next load a value for the program's `/name default param`,
-/// read as the command line reads `--param name=value`: a number if it
-/// parses as one, else text. The values apply to one load.
+/// Give the next load a value for the program's `/name default param`:
+/// a number if it parses as one, else text (never a PostScript literal,
+/// as `--param` reads `[1 2]`). The values apply to one load.
 ///
 /// # Safety
 /// `h` must be a live handle; `name` and `value` NUL-terminated strings.

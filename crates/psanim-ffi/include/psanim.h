@@ -88,7 +88,8 @@ psanim_movie *psanim_new(void);
 void psanim_close(psanim_movie *h);
 
 /* A value for the program's `/name default param` at the next load only:
- * a number if it parses as one, else text (as --param name=value). */
+ * a number if it parses as one, else text (never a literal like --param's
+ * [1 2 3]). */
 int32_t psanim_param(psanim_movie *h, const char *name, const char *value);
 
 /* Load a program, replacing the handle's movie. opts may be NULL. A load

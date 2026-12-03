@@ -10,6 +10,13 @@ what the engine does about that, and what it does not.
   `invalidfileaccess`. There is no option to turn this on.
 - **Use the network or start processes.** The interpreter has no
   operators for either.
+- **Run a parameter.** A host's `--param` literal (`[1 2 3]`, `/sym`,
+  `<< ... >>`), a page's JSON `params`, and every text value are read
+  as data by a scanner of psanim's own, never by the interpreter: a
+  procedure, `//name` or a word to run is refused, and a value is
+  capped at 1 MiB, 32 levels of nesting and 100 000 elements. What the
+  program then does with a value (`load exec` on a name it was given)
+  is the program's business.
 - **Read the wall clock.** `realtime` and `usertime` return the movie
   time.
 

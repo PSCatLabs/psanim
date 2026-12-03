@@ -37,11 +37,21 @@ ctx.putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
 engine.setSignal("mousex", 320);             // read in the program with /mousex signal
 engine.event("click", 1.25);                 // an event at movie time 1.25: /click sinceevent
 
-// A catalog entry by name, with parameters at open (as --param gives them):
+// A catalog entry by name, with parameters at open:
 engine.open(engine.catalog("clock-digital"), { params: { Signal: "clock", Theme: "amber" } });
+engine.open(engine.catalog("ledmatrix"), { params: { Grid: [65, 5], Colour: [1, 0.5, 0] } });
 engine.catalogNames();                       // ["clock-analog", "clock-digital", ...]
 engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, keeping the earlier ones
 ```
+
+A parameter that is a string or a number is a number if it parses as
+one, else text (`"[SALE]"` stays text: a string is never read as
+PostScript). An array or an object is sent as JSON (`pa_param_json`) and
+arrives as an array or a dictionary with name keys; strings inside are
+text, never names, integers stay integers, and nothing in it is run. It
+may be up to 1 MiB, nest 32 deep and hold 100 000 values; a value past
+that, or one that is not JSON, makes `open` throw a `PsAnimError` of
+kind `param`, and the parameters given before it are dropped.
 
 `setSignal` replaces a signal with a constant; `recordSignal` adds a
 reading and keeps the earlier ones, so a live dashboard can draw the

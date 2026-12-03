@@ -27,7 +27,7 @@
 
 /Rule /life param dup type /stringtype eq { dup length 0 gt { dup 0 get 48 ge 1 index 0 get 57 le and { cvi } if } if } if /rule exch def  % /life /highlife /seeds /daynight /maze /replicator /brain, (B3/S23) text, or an elementary rule 0..255 (30, 110)
 /Grid [96 60] param aload pop cvi /nr0 exch def cvi /nc0 exch def   % cells across and down
-/Cols 0 param cvi /ovc exch def                                     % cells across, instead of /Grid's (for --param, which cannot give an array)
+/Cols 0 param cvi /ovc exch def                                     % cells across, instead of /Grid's (a number each, simpler to give from a host than /Grid)
 /Rows 0 param cvi /ovr exch def                                     % cells down, likewise
 /Pitch 8 param /pitch exch def                                      % canvas units from one cell to the next
 /Length 20 param /len exch def                                      % seconds the entry lasts

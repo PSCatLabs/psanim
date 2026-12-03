@@ -12,8 +12,9 @@
 //   src      URL of a .ps program; or
 //   entry    the name of a catalog entry (`psanim catalog` lists them)
 //   params   JSON object of the program's `param` values, given at open:
-//            '{"Theme": "amber", "Signal": "clock"}'. Values are read as the
-//            command line reads --param (a number if it parses, else text).
+//            '{"Theme": "amber", "Signal": "clock"}'. A string or number is
+//            a number if it parses, else text; an array or object is an
+//            array or dictionary (docs/wasm.md). Nothing in a value is run.
 //   time     how the page's clock maps to movie time:
 //              loop  wrap at the duration (the default for a movie that
 //                    declares /Loop true)

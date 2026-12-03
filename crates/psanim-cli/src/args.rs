@@ -116,7 +116,8 @@ impl Common {
                     let (k, v) = v
                         .split_once('=')
                         .ok_or_else(|| format!("--param wants name=value, got '{v}'"))?;
-                    c.params.insert(k.to_string(), Param::parse(v));
+                    let p = Param::from_command_line(v).map_err(|e| format!("--param {k}: {e}"))?;
+                    c.params.insert(k.to_string(), p);
                 }
                 f if known.contains(&f) => {
                     let v = if SWITCHES.contains(&f) {

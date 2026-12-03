@@ -5,8 +5,8 @@
 % In a movie:  /yay /confetti component   then   /yay << /Box [x y w h] >> place
 % The blast times are an event track: pass your own /Bursts and react to
 % the same array with `sincelast`.
-% A value given as text (`--param Palette=dusk`, `--param Bursts='[1 2]'`) as a name or an array.
-/astext { dup type /stringtype eq { dup length 0 gt { dup 0 get 91 eq { cvx exec } { cvn } ifelse } { cvn } ifelse } if } bind def
+% A name given as text (`--param Palette=dusk`) is read as a name; an array comes as one (`--param Bursts='[1 2]'`).
+/astext { dup type /stringtype eq { cvn } if } bind def
 /Style /cannons param astext /style exch def                     % /cannons (from both bottom corners), /burst (from behind the message), /rain (a steady fall)
 /Bursts null param astext /bursts exch def                       % blast times on its own clock (the event track); null: the style's
 bursts null eq {
