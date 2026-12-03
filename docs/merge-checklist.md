@@ -30,11 +30,47 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    `merge_policy.visible_change_review` unset and this item is how a
    visible change is reviewed.
 
+4. **What CI gates the merge (#226).** The `test` job (required) and
+   `ffi-macos` must pass; `ffi-macos` shows as skipped on a pull request
+   that cannot change the FFI, the macOS host or the engine, and skipped
+   passes. **The Pages `build` check is not a merge gate**, except for a
+   pull request that changes a film or the catalog (`gallery/`,
+   `crates/psanim/catalog/`): that one waits for the Pages build, unless
+   the blind review (item 2) rendered every changed film with the
+   branch's binary, which stands in for it. Everywhere else, treat a
+   queued or running Pages build as passing for the work-issue skill's
+   step 8.12 query, so do not wait on it with `gh pr checks --watch`
+   (that watches every check). A Pages build that has already **failed**
+   still blocks: it found a film or the site that no longer builds.
+   Watch the CI run for the pull request's head instead (a run listed
+   right after a push can be the previous head's, so match the SHA):
+
+   ```sh
+   HEAD_SHA=$(gh pr view "${PR:?}" --json headRefOid --jq .headRefOid)
+   RUN=$(gh run list --workflow ci.yml --branch "${BRANCH:?}" --event pull_request \
+     --json databaseId,headSha --jq "[.[] | select(.headSha == \"$HEAD_SHA\")][0].databaseId")
+   gh run watch "${RUN:?no CI run for the head yet; list again in a minute}" --exit-status
+   ```
+
+   then use this in place of the step 8.12 merge-ready query (the same
+   query, with a Pages check that has not completed left out):
+
+   ```sh
+   gh pr view "${PR:?}" --json mergeable,mergeStateStatus,statusCheckRollup --jq '(.mergeable == "MERGEABLE" and .mergeStateStatus != "DIRTY") and ([.statusCheckRollup[] | select((.workflowName == "Pages" and .status != "COMPLETED") | not) | {n: (.name // .context // ""), c: (.conclusion // .state)}] as $r | ($r | length > 0) and all($r[]; .c == "SUCCESS" or .c == "SKIPPED" or (.n == "CodeQL" and .c == "NEUTRAL" and ([$r[] | select(.n | startswith("Analyze ("))] | (length > 0 and all(.c == "SUCCESS"))))))'
+   ```
+
+   `mergeStateStatus` reads `UNSTABLE` while the Pages build runs; that
+   is expected and does not block. An `ffi-macos` cancelled after a long
+   queue with no step run is the macOS runner, not the change: rerun it
+   once (`gh run rerun <run id> --failed`).
+
 ## After merge
 
 1. **Cancel the merged branch's own Pages run.** `pages.yml` renders the
-   gallery for every pull request, up to an hour after an engine change,
-   and once the pull request has merged that run is wasted. Cancel only a
+   gallery for a pull request that can change a film (its `paths`
+   filter), up to an hour after an engine change, and since the merge
+   does not wait for it (before-merge item 4), once the pull request has
+   merged that run is wasted. Cancel only a
    run for the merged branch that is still queued or running, never one
    for `main` (the nightly run keeps the film cache current) or for a tag
    (a release):
@@ -46,8 +82,9 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    done | while read -r id; do gh run cancel "$id"; done
    ```
 
-   Nothing listed means the run had already finished; say so in the
-   report. A merge does not deploy the site: the site deploys on a final
+   Nothing listed means the run had already finished, or the pull
+   request started none (it touched no path in the filter); say which in
+   the report. A merge does not deploy the site: the site deploys on a final
    release tag and on a manual run (`SDLC.md`, "Release lifecycle"), and
    the nightly run on `main` renders what the merge changed
    (`docs/DEVELOPMENT.md`, "The deploy and its cache").

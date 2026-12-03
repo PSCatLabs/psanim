@@ -654,7 +654,9 @@ display link it ran for 15 s through the runaway widget's repeated
 failures, and the clock drew about two frames a second. No one has looked
 at it in a real menu bar yet: its legibility, flicker and the popover
 are unverified. In CI, the `ffi-macos` job builds the host, runs its
-tests and the self-test.
+tests and the self-test, on every push to `main` or a release branch
+and every manual run, and on a pull request that can change the FFI,
+the host or the engine.
 
 The **system monitor** (`hosts/macos/widgets/monitor.ps`) is the first
 widget on the `system` feed: in the menu bar a CPU sparkline and the
