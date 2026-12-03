@@ -92,11 +92,12 @@ shape /round eq S /Spring get not and { /irisr ry S /IrisR get mul def } if
 % ---- the schedule: blinks, glances and twitches, seeded, inside one round ---
 % [t0 dur who] who: 0 both, 1 the left eye, 2 the right eye.
 /dur0 60 def
-% A blink of /Blink seconds: down in 35% of it, shut for 15% (two frames at
-% the least, so a fast blink is seen shut), up in the rest.
-/bdown S /Blink get 0.35 mul def
+% A blink of /Blink seconds: down in 35% of it, shut for 15%, up in the rest;
+% down and shut take two frames at the least, and up three, so a fast blink
+% is seen closing, shut and opening.
+/bdown S /Blink get 0.35 mul 2 30 div max def
 /bhold S /Blink get 0.15 mul 2 30 div max def
-/bup S /Blink get 0.5 mul def
+/bup S /Blink get 0.5 mul 3 30 div max def
 /blen bdown bhold add bup add def
 /blinks [
   S /Blink get 0 gt {
@@ -494,7 +495,9 @@ shape /round eq S /Spring get not and { /irisr ry S /IrisR get mul def } if
     sty /googly eq ecx cw0 0.5 mul gt and { /dx tx2 ecx sub def /dy ty2 ecy sub def } if
     /dd dx dup mul dy dup mul add sqrt 0.001 max def
     /reach dd dd rx 1.2 mul add div def
-    /mx rx irisr sub rx 0.08 mul max def /my ry irisr sub ry 0.08 mul max def
+    % the travel keeps the whole iris, or a pupil grown past it, inside
+    /pr irisr ry S /PupilR get mul dilate mul max def
+    /mx rx pr sub rx 0.08 mul max def /my ry pr sub ry 0.08 mul max def
     sty /scary eq { /mx rx 0.3 mul def /my ry 0.15 mul def } if
     ahead { 0 0 } {
     sty /googly eq {
