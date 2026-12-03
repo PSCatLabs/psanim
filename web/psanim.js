@@ -77,9 +77,24 @@ export class PsAnim {
    * @param {{scale?: number, maxSteps?: number, params?: Record<string, string|number|boolean|Array<any>|object>}} [options]
    */
   open(source, { scale = 1, maxSteps = 50_000_000, params = {} } = {}) {
-    for (const [name, value] of Object.entries(params)) {
+    // Serialize every value before queuing any, so a value that cannot be
+    // (a cycle, a BigInt) leaves nothing behind for the next open.
+    const values = Object.entries(params).map(([name, value]) => {
       const json = value !== null && typeof value === "object";
-      const text = json ? JSON.stringify(value) : String(value);
+      let text;
+      try {
+        text = json ? JSON.stringify(value) : String(value);
+      } catch (e) {
+        text = undefined;
+      }
+      if (typeof text !== "string") {
+        this.meta = null;
+        const message = `parameter ${name}: the value cannot be sent as JSON`;
+        throw new PsAnimError({ phase: "load", kind: "param", message }, message);
+      }
+      return [name, json, text];
+    });
+    for (const [name, json, text] of values) {
       const status = this.#withString(name, (np, nn) =>
         this.#withString(text, (vp, vn) =>
           json ? this.x.pa_param_json(np, nn, vp, vn) : this.x.pa_param(np, nn, vp, vn)));

@@ -72,6 +72,12 @@ let deep = [];
 for (let k = 0; k < 40; k++) deep = [deep];
 assert.throws(() => engine.open(probe, { params: { S: "kept?", A: deep } }),
   (e) => e.name === "PsAnimError" && e.info.kind === "param");
+const cycle = [1];
+cycle.push(cycle);
+assert.throws(() => engine.open(probe, { params: { S: "kept?", A: cycle } }),
+  (e) => e.name === "PsAnimError" && e.info.kind === "param");
+assert.throws(() => engine.open(probe, { params: { S: "kept?", A: [10n] } }),
+  (e) => e.name === "PsAnimError" && e.info.kind === "param");
 engine.open("/S /S (none) param def << /Size [8 8] >> animation /scene { S (none) eq { 1 } { 0 } ifelse 0 0 setrgbcolor 0 0 8 8 rectfill } def");
 assert.equal(engine.render(0).data[0], 255, "a failed param drops the ones given before it");
 engine.close();
