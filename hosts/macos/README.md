@@ -265,10 +265,15 @@ desktop, so it can run beside a menu-bar host:
 hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/desktop.json --stats
 ```
 
-The catalog clocks draw their unlit segments opaque, in the colour of
-their theme's panel: with `Panel 0` the dark themes (`midnight`, `amber`,
-`phosphor`) suit a dark desktop and `paper` a light one; on the other
-kind the unlit segments show as dark (or pale) ghosts.
+By default the catalog clocks draw their unlit segments opaque, in the
+colour of their theme's panel, which suits only a background like that
+panel: with `Panel 0` a dark theme's unlit segments show as dark ghosts
+on a light desktop, `paper`'s as pale ones on a dark desktop. `Unlit`
+gives them an opacity of their own, in the lit colour: the floating
+clock in `examples/desktop.json` sets `"Unlit": 0.1`, a faint hint of
+the digits on a dark wallpaper and a fainter one on a light one, never a
+block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
+([widgets](../../docs/widgets.md)).
 
 - **Moving.** Command-drag the widget. A plain drag moves it too when
   its movie does not use the pointer: the host asks the library what each
