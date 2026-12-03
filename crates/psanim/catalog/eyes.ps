@@ -294,12 +294,29 @@ shape /round eq S /Spring get not and { /irisr ry S /IrisR get mul def } if
   rx 0.2 mul ry 1.5 mul rx -0.8 mul ry 1.3 mul rx -1.4 mul ry 1.0 mul curveto closepath fill
 } def
 
+% Keep the whole iris (radius pr) inside the eye: an almond or slanted eye
+% narrows towards its corners, where the travel ellipse alone would let the
+% iris cross the outline. Pulls px py back towards the centre till it fits.
+/fitsat {    % s -> bool   the iris, at s times the offset, inside the eye
+  /fs exch def true
+  0 30 330 { /fa exch def
+    px fs mul fa cos pr mul add py fs mul fa sin pr mul add eyepath infill newpath and } for
+} def
+/fitpupil {
+  1 fitsat not {
+    /lo 0 def /hi 1 def
+    8 { /mid lo hi add 2 div def mid fitsat { /lo mid def } { /hi mid def } ifelse } repeat
+    /px px lo mul def /py py lo mul def
+  } if
+} def
+
 /draweye {   % centre side close px py -> -   side 1 the left eye, -1 the right
   /py exch def /px exch def /cl exch def /sd exch def /cen exch def
   gsave cen aload pop translate
   /flip sd 1 eq def
   flip { -1 1 scale /px px neg def } if
   sty /creepy eq { sd 1 eq { 1.12 } { 0.86 } ifelse dup scale } if
+  sty /scary ne sty /robot ne and { fitpupil } if
   % around the eye
   sty /sleepy eq {
     0.55 0.4 0.45 setrgbcolor ry 0.07 mul setlinewidth 1 setlinecap
@@ -325,7 +342,7 @@ shape /round eq S /Spring get not and { /irisr ry S /IrisR get mul def } if
       0 0 0 setrgbcolor ry neg ry 0.16 mul ry { /sy exch def rx neg sy rx 2 mul ry 0.05 mul rectfill } for
     } if
     % the lids: the upper comes down to meet the lower
-    /up cl rest max 1 min def
+    /up cl rest max sd 1 eq { upL max } if 1 min def
     /yu ry 1.12 mul ry 1.36 mul up mul sub def
     /yl ry -1.3 mul ry 1.2 mul cl mul add def
     /bu ry 0.42 mul 1 up sub mul def
@@ -475,7 +492,10 @@ shape /round eq S /Spring get not and { /irisr ry S /IrisR get mul def } if
   /dilate 1 def /narrowing 1 def
   S /Hover get /wide eq { /dilate 1 inside 0.6 mul sub def /rest 0 def } if
   S /Hover get /narrow eq { /rest rest 0.4 inside mul add def /narrowing 1 inside 0.5 mul sub def } if
-  S /Hover get /sultry eq { /rest rest inside 0.2 mul add def /clL clL inside 0.75 mul max def } if
+  % sultry: the left upper lid sinks half-way (the lower lid stays, so the
+  % pupil looking down is not cut from below)
+  /upL 0 def
+  S /Hover get /sultry eq { /rest rest inside 0.2 mul add def /upL inside 0.6 mul def } if
   S /Hover get /wake eq { /rest rest 1 inside 0.85 mul sub mul def /dilate 1 inside 0.3 mul add def } if
   S /Hover get /cross eq { /dilate 1 inside 0.35 mul add def } if
   sty /robot eq inside 0.5 gt and { /irisc [1 0.25 0.15] def } if
