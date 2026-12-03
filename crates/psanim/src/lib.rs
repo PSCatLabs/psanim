@@ -56,8 +56,8 @@ mod error;
 mod groups;
 pub mod motion;
 mod ops;
-mod param;
 mod paint;
+mod param;
 mod particles;
 pub mod pathmath;
 pub mod plane;
@@ -73,8 +73,8 @@ mod vocab;
 
 pub use catalog::CATALOG;
 pub use engine::{
-    Budget, Frame, Meta, Mode, MotionBlur, Movie, Options, PREAMBLE_WARN_SECONDS, PRELUDE,
-    Printed, Scale, StringSnapshot,
+    Budget, Frame, Meta, Mode, MotionBlur, Movie, Options, PREAMBLE_WARN_SECONDS, PRELUDE, Printed,
+    Scale, StringSnapshot,
 };
 pub use error::{Error, Phase, TraceLine};
 pub use ops::TRANSITIONS;

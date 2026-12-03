@@ -260,7 +260,10 @@ fn param_literals_are_values_and_bad_ones_usage_errors() {
         assert_eq!(code, 2, "{bad}: {r}");
         assert_eq!(r["error"]["kind"], "usage", "{bad}: {r}");
         assert!(
-            r["error"]["message"].as_str().unwrap().starts_with("--param V: "),
+            r["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("--param V: "),
             "{bad}: {r}"
         );
     }

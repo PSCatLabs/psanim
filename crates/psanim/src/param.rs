@@ -72,8 +72,8 @@ impl Param {
     /// string: `(/tmp/a.png)`, `([SALE] today)`.
     pub fn from_command_line(text: &str) -> Result<Param, ParamError> {
         let b = text.as_bytes();
-        let literal = matches!(b.first(), Some(b'[' | b'/' | b'('))
-            || (b.len() >= 2 && &b[..2] == b"<<");
+        let literal =
+            matches!(b.first(), Some(b'[' | b'/' | b'(')) || (b.len() >= 2 && &b[..2] == b"<<");
         if literal {
             Param::literal(text)
         } else {
@@ -102,8 +102,7 @@ impl Param {
         if s.pos < s.src.len() {
             return err(format!(
                 "one value is expected; more follows at byte {}{}",
-                s.pos,
-                " (write text that starts with [, /, ( or << as a string: (/tmp/a.png))"
+                s.pos, " (write text that starts with [, /, ( or << as a string: (/tmp/a.png))"
             ));
         }
         Ok(v)
@@ -351,10 +350,7 @@ impl Scanner<'_> {
             b'<' => err(format!(
                 "a hex or base-85 string (byte {at}) is not accepted; write the text as (text)"
             )),
-            b']' | b'>' | b')' => err(format!(
-                "'{}' at byte {at} closes nothing",
-                c as char
-            )),
+            b']' | b'>' | b')' => err(format!("'{}' at byte {at} closes nothing", c as char)),
             _ => {
                 let w = self.word();
                 let w = std::str::from_utf8(w).unwrap_or("?").to_string();
@@ -364,9 +360,7 @@ impl Scanner<'_> {
                     "null" => Ok(Param::Null),
                     _ => number(&w).ok_or_else(|| {
                         let shown: String = w.chars().take(40).collect();
-                        ParamError(format!(
-                            "'{shown}' (byte {at}) is not a value: {TEXT_HINT}"
-                        ))
+                        ParamError(format!("'{shown}' (byte {at}) is not a value: {TEXT_HINT}"))
                     }),
                 }
             }
@@ -567,23 +561,32 @@ mod tests {
         );
         assert_eq!(lit("[]"), Param::Array(vec![]));
         assert_eq!(lit("<<>>"), Param::Dict(vec![]));
-        assert_eq!(lit("[1 % a comment ]\n 2]"), Param::Array(vec![Param::Int(1), Param::Int(2)]));
-        assert_eq!(lit("[.5 5. +2 1E2]"), Param::Array(vec![
-            Param::Number(0.5),
-            Param::Number(5.0),
-            Param::Int(2),
-            Param::Number(100.0),
-        ]));
+        assert_eq!(
+            lit("[1 % a comment ]\n 2]"),
+            Param::Array(vec![Param::Int(1), Param::Int(2)])
+        );
+        assert_eq!(
+            lit("[.5 5. +2 1E2]"),
+            Param::Array(vec![
+                Param::Number(0.5),
+                Param::Number(5.0),
+                Param::Int(2),
+                Param::Number(100.0),
+            ])
+        );
         assert_eq!(
             lit("[99999999999999999999]"),
             Param::Array(vec![Param::Number(1e20)])
         );
-        assert_eq!(lit("[1/a(b)[]]"), Param::Array(vec![
-            Param::Int(1),
-            Param::Name("a".into()),
-            Param::Text("b".into()),
-            Param::Array(vec![]),
-        ]));
+        assert_eq!(
+            lit("[1/a(b)[]]"),
+            Param::Array(vec![
+                Param::Int(1),
+                Param::Name("a".into()),
+                Param::Text("b".into()),
+                Param::Array(vec![]),
+            ])
+        );
     }
 
     #[test]
@@ -653,7 +656,10 @@ mod tests {
         let big = format!("({})", "x".repeat(MAX_BYTES));
         assert!(bad(&big).contains("at most"));
         let parens = format!("{}{}", "(".repeat(50_000), ")".repeat(50_000));
-        assert_eq!(lit(&parens), Param::Text(format!("{}{}", "(".repeat(49_999), ")".repeat(49_999))));
+        assert_eq!(
+            lit(&parens),
+            Param::Text(format!("{}{}", "(".repeat(49_999), ")".repeat(49_999)))
+        );
         assert!(bad(&"(".repeat(50_000)).contains("no closing )"));
     }
 
@@ -662,11 +668,16 @@ mod tests {
     fn canon(v: &Value) -> String {
         match v {
             Value::Array(items) => {
-                format!("[{}]", items.iter().map(canon).collect::<Vec<_>>().join(" "))
+                format!(
+                    "[{}]",
+                    items.iter().map(canon).collect::<Vec<_>>().join(" ")
+                )
             }
             Value::Dict(entries) => {
-                let mut e: Vec<String> =
-                    entries.iter().map(|(k, v)| format!("/{k} {}", canon(v))).collect();
+                let mut e: Vec<String> = entries
+                    .iter()
+                    .map(|(k, v)| format!("/{k} {}", canon(v)))
+                    .collect();
                 e.sort();
                 format!("<<{}>>", e.join(" "))
             }
@@ -722,7 +733,10 @@ mod tests {
                 )]),
             ])
         );
-        assert_eq!(Param::from_json(r#"{"a": 1, "a": 2}"#).unwrap(), Param::Dict(vec![("a".into(), Param::Int(2))]));
+        assert_eq!(
+            Param::from_json(r#"{"a": 1, "a": 2}"#).unwrap(),
+            Param::Dict(vec![("a".into(), Param::Int(2))])
+        );
         for s in ["[1, 2", "{", "", "[1,]", "{1: 2}", "NaN", "[1e999]"] {
             assert!(Param::from_json(s).is_err(), "{s}");
         }
