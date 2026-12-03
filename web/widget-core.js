@@ -42,6 +42,12 @@ export function pointerReadings(rec, at, x, y) {
   const out = [];
   const last = rec.last;
   if (!last || at < last.t || (rec.prevAt !== undefined && at < rec.prevAt)) {
+    // A new round whose time is past the last reading would only add to the
+    // old round's track: a reading earlier than every one restarts it.
+    if (last && at >= last.t) {
+      const before = last.t - 1;
+      out.push(["pointerx", before, x], ["pointery", before, y]);
+    }
     out.push(["pointerx", at, x], ["pointery", at, y]);
   } else if (x !== last.x || y !== last.y) {
     if (rec.prevAt > last.t && rec.prevAt < at) {

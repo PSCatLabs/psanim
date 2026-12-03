@@ -561,5 +561,7 @@ private func defaultAt(_ s: CGSize) -> CGRect { DesktopGeometry.defaultFrame(ind
     _ = q.readings(at: 0, CGPoint(x: 5, y: 5))
     _ = q.readings(at: 0.02, CGPoint(x: 6, y: 5))
     #expect(q.readings(at: 59.99, CGPoint(x: 6, y: 5)).isEmpty)
-    #expect(names(q.readings(at: 0.03, CGPoint(x: 6, y: 5))) == ["pointerx 0.03 6.0", "pointery 0.03 5.0"])
+    // A reading before every recorded one restarts the track, then where it is.
+    #expect(names(q.readings(at: 0.03, CGPoint(x: 6, y: 5))) ==
+        ["pointerx -0.98 6.0", "pointery -0.98 5.0", "pointerx 0.03 6.0", "pointery 0.03 5.0"])
 }

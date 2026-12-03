@@ -73,7 +73,16 @@ const rec2 = {};
 pointerReadings(rec2, 0, 5, 5);
 pointerReadings(rec2, 0.02, 6, 5);
 assert.deepEqual(pointerReadings(rec2, 59.99, 6, 5), [], "still");
-assert.deepEqual(pointerReadings(rec2, 0.03, 6, 5), [["pointerx", 0.03, 6], ["pointery", 0.03, 5]], "a new round after a long rest");
+assert.deepEqual(pointerReadings(rec2, 0.03, 6, 5), [
+  ["pointerx", -0.98, 6], ["pointery", -0.98, 5], ["pointerx", 0.03, 6], ["pointery", 0.03, 5],
+], "a new round after a long rest: a reading before every one restarts the track");
+// ...and the engine's track does restart: a lagged read gives where it rests, not last round's place.
+engine.open("<< /Size [8 8] /Duration 60 /Loop true >> animation /scene { /pointerx 0.1 signalago 10 div 0 0 setrgbcolor 0 0 8 8 rectfill } def");
+const rec3 = {};
+for (const [t, px] of [[0, 5], [0.02, 6], [59.99, 6], [0.03, 6]]) {
+  for (const [n, at, v] of pointerReadings(rec3, t, px, 5)) engine.recordSignal(n, at, v);
+}
+assert.equal(engine.render(0.03).data[0], 153, "the old round's movement is gone");
 // The eyes follow it and sleep while it rests between blinks.
 engine.open(engine.catalog("eyes"), { scale: 0.25, params: { Style: "scary" } });
 const eyes = {};

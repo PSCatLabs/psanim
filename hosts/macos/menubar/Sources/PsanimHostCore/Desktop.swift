@@ -743,6 +743,12 @@ public struct PointerRecorder: Equatable {
                 out += [("pointerx", at, x), ("pointery", at, y)]
             }
         } else {
+            // A new round whose time is past the last reading would only add
+            // to the old round's track: a reading earlier than every one
+            // restarts it.
+            if let l = last, at >= l.t {
+                out += [("pointerx", l.t - 1, x), ("pointery", l.t - 1, y)]
+            }
             out += [("pointerx", at, x), ("pointery", at, y)]
         }
         if !out.isEmpty { last = (at, x, y) }
