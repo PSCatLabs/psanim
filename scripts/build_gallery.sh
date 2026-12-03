@@ -91,7 +91,10 @@ for name in "${names[@]}"; do
   mkdir -p docs/img/gallery
   ffmpeg -v error -y -i "$out/poster.png" -vf scale=480:-2 -q:v 4 "docs/img/gallery/$name.jpg"
   $P sheet "$src" ${sig[@]+"${sig[@]}"} -o "$out/sheet.png" --count 12 --cols 4 --thumb 400 -q
-  $P render "$src" ${sig[@]+"${sig[@]}"} -o "$out/$name.mp4" $scale --json > "$out/render.json"
+  # A piece with a soundtrack names it: "% Audio: FILE" (beside it). Only the MP4 carries it.
+  aud=()
+  for f in $(sed -n 's/^% *Audio: *\([^ ]*\).*/\1/p' "$src"); do aud+=(--audio "gallery/$name/$f"); done
+  $P render "$src" ${sig[@]+"${sig[@]}"} ${aud[@]+"${aud[@]}"} -o "$out/$name.mp4" $scale --json > "$out/render.json"
   # An animated GIF too: 480 wide at 20 fps keeps it a few megabytes. NOGIF=1 leaves it out
   # (the published site does: the GIFs are about half its size).
   if [ -z "${NOGIF:-}" ]; then

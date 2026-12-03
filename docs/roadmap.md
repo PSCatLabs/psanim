@@ -15,14 +15,17 @@ What psanim does not do today, stated plainly, and what would come next.
 - Layers are raster. `faded`, `blurred` and `glowing` work on pixels at
   output resolution, which is right for video and means there is no
   vector (SVG or PDF) export of a frame that uses them.
-- Video is 4:2:0 through ffmpeg. No alpha video, no audio track, no
+- Video is 4:2:0 through ffmpeg. No alpha video, no
   ProRes or image-sequence formats other than PNG.
 - The canvas is at most 8000 pixels a side (PSCat's limit).
 
 **Model**
 
-- No audio. Signals can carry an audio analysis made elsewhere (levels,
-  beats as an event track), but psanim neither reads nor writes sound.
+- Sound goes out but does not come in. `render --audio` muxes a
+  soundtrack into MP4 and WebM (`docs/cli.md`, "A soundtrack"); the
+  browser player does not play it yet (#197). Signals can carry an audio
+  analysis made elsewhere (levels, beats as an event track), but psanim
+  does not analyse sound itself yet (#192).
 - Stateful and persistent movies render on one thread, in order, and
   seeking back replays from a checkpoint.
 - `trimpath` and friends flatten curves to polylines (about 1.5 pixels
@@ -235,8 +238,8 @@ Roughly in order of value:
    agent without a shell can author movies. The CLI's `--json` output is
    already the shape those tools would return.
 4. **Audio**: read a WAV into level and onset signals natively (the
-   `tempo` words then follow a real track); mux an audio file into the
-   render.
+   `tempo` words then follow a real track). Muxing an audio file into the
+   render is done (`render --audio`).
 5. **Linear-light compositing** and 16-bit intermediates for layers.
 6. **Incremental rendering**: cache frames by a hash of program,
    options and time so an edit that changes one clip re-renders only its

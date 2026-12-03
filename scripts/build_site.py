@@ -433,6 +433,11 @@ def signals_of(src):
     """The recordings a piece names with "% Signals: FILE.csv" lines (beside it)."""
     return re.findall(r"^% *Signals: *(\S+)", src.read_text(), re.M)
 
+def audio_of(src):
+    """The soundtrack a piece names with an "% Audio: FILE" line (beside it), or None."""
+    found = re.findall(r"^% *Audio: *(\S+)", src.read_text(), re.M)
+    return found[0] if found else None
+
 def read_roots_of(src):
     """The directories a piece that places other pieces may read, relative to it: "% ReadRoot: .." lines."""
     return re.findall(r"^% *ReadRoot: *(\S+)", src.read_text(), re.M)
@@ -482,8 +487,10 @@ def render_cmd(p):
     n = p["name"]
     sigs = signals_of(p["src"])
     roots = [os.path.normpath(f"gallery/{n}/{r}") for r in read_roots_of(p["src"])]
+    audio = audio_of(p["src"])
     return (f"psanim render gallery/{n}/{n}.ps" + "".join(f" --signals gallery/{n}/{f}" for f in sigs)
-            + "".join(f" --read-root {r}" for r in roots) + f" -o {n}.mp4")
+            + "".join(f" --read-root {r}" for r in roots)
+            + (f" --audio gallery/{n}/{audio}" if audio else "") + f" -o {n}.mp4")
 
 def build_gallery():
     pieces = gallery_pieces()
@@ -495,7 +502,9 @@ def build_gallery():
         # The README without its title line; its first heading is the page's.
         readme = re.sub(r"^# .*\n", "", p["readme"], count=1)
         readme_html, _ = markdown(readme) if readme else ("", [])
-        media = (f'<video controls loop muted playsinline preload="none" poster="gallery/{n}/poster.png" '
+        # A film with a soundtrack starts unmuted: its controls play it with sound.
+        muted = "" if audio_of(p["src"]) else " muted"
+        media = (f'<video controls loop{muted} playsinline preload="none" poster="gallery/{n}/poster.png" '
                  f'src="gallery/{n}/{n}.mp4"></video>') if p["has_video"] else '<div class="missing">not rendered yet: scripts/build_gallery.sh</div>'
         facts = ""
         if info:
