@@ -135,7 +135,7 @@
     /bs-n bs-v length def
     /bs-u bs-o /Grow 1 .opt 0 1 clamp def
     plotbox aload pop /bs-h exch def /bs-w exch def /bs-y exch def /bs-x exch def
-    /bs-slot bs-w bs-n div def
+    /bs-slot bs-w bs-n 1 max div def
     /bs-bw bs-slot 1 bs-o /Gap 0.3 .opt sub mul def
     0 /.plot .mine /y0 get max 0 exch plotpoint /bs-base exch def pop
     /bs-size bs-o /Size 2.2 vmin .opt def
@@ -173,7 +173,7 @@
     /bs-n bs-v length def
     /bs-u bs-o /Grow 1 .opt 0 1 clamp def
     plotbox aload pop /bs-h exch def /bs-w exch def /bs-y exch def /bs-x exch def
-    /bs-slot bs-h bs-o /Rows bs-n .opt div def
+    /bs-slot bs-h bs-o /Rows bs-n 1 max .opt div def
     /bs-bh bs-slot 1 bs-o /Gap 0.3 .opt sub mul def
     /bs-size bs-o /Size bs-bh 0.5 mul 3 vmin min .opt def
     /bs-ranks bs-o /Ranks [ 0 1 bs-n 1 sub { } for ] .opt def
@@ -678,7 +678,7 @@
       sk-o /Dot true .opt {
         sk-x sk-w sk-u mul add dup
         sk-a sub sk-z sk-a sub 1e-9 max div sk-v length 1 sub mul sk-v exch valueat
-        sk-lo sub sk-hi sk-lo sub div 0 1 clamp sk-h mul sk-y add
+        sk-lo sub sk-hi sk-lo sub dup 0 eq { pop 1 } if div 0 1 clamp sk-h mul sk-y add   % as seriespoints places a flat range
         sk-o /Width theme /stroke get 0.7 mul .opt 1.5 mul disc
       } if
     } if
@@ -739,10 +739,16 @@
   24 dict begin
     /hm-o exch def /hm-b exch def /hm-m exch def
     /hm-nr hm-m length def
-    hm-nr 0 gt {
-      /hm-nc 0 hm-m { length max } forall def
+    /hm-nc 0 hm-m { length max } forall def
+    hm-nc 0 gt {
       hm-o /Range known { hm-o /Range get aload pop } {
-        hm-m 0 get 0 get dup hm-m { .minmax 3 -1 roll max 3 1 roll min exch } forall
+        % over the rows that have cells: an empty row draws nothing
+        /hm-lo null def /hm-hi null def
+        hm-m { dup length 0 gt {
+          .minmax hm-hi null ne { hm-hi max } if /hm-hi exch def
+          hm-lo null ne { hm-lo min } if /hm-lo exch def
+        } { pop } ifelse } forall
+        hm-lo hm-hi
       } ifelse
       /hm-hi exch def /hm-lo exch def
       /hm-roles hm-o /Roles [ /surface /accent ] .opt def

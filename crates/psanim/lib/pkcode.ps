@@ -27,7 +27,7 @@
   /cb-size
     cb-o /Size known { cb-o /Size get } {
       cb-w cb-pad 2 mul sub cb-cols cb-gutc add 0.6 mul div
-      cb-h cb-pad 2 mul sub cb-t length cb-title length 0 gt { 1.6 add } if cb-lead mul div
+      cb-h cb-pad 2 mul sub cb-t length 1 max cb-title length 0 gt { 1.6 add } if cb-lead mul div
       min 3.6 vmin min
     } ifelse def
   /cb-L cb-size cb-lead mul def
@@ -114,7 +114,12 @@
               /fg ink cb-base setalpha currentpoint cb-size 0.2 mul sub cb-cw cb-size rectfill
             } if
           } if
-        } if
+        } {
+          % out of view (scrolled off): its characters are still typed
+          cb-left 0 gt {
+            /cb-left cb-left 0 cb-t cb-i get { dup type /stringtype eq { .fontcharcount add } { pop } ifelse } forall sub def
+          } if
+        } ifelse
       } for
     grestore
     cb-base setalpha

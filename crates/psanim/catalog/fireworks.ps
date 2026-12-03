@@ -190,7 +190,7 @@ def
     % worked out on this clock: inside `enters` the clock starts at the entrance
     /pul bursts sincelast -7 mul -30 max fw-e 0.07 mul 1 add def
     /lc fw-lastcol def
-    bursts 0 get 0.1 sub [/pop 0.7] {
+    bursts length 0 gt { bursts 0 get 0.1 sub } { 0 } ifelse [/pop 0.7] {    % no bursts: the message comes at the start
       gsave
         % a pulse on every burst
         W 2 div H 0.42 mul translate

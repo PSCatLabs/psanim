@@ -2206,3 +2206,45 @@ fn a_frame_error_names_the_line_in_the_movies_source() {
         }
     }
 }
+
+#[test]
+fn a_clip_shorter_than_its_transitions_in_and_out_is_refused() {
+    // B lasts 1 s with a 1 s transition each side: the one out would start
+    // before the one in had finished, and C would cut in. Refused, both
+    // when it plays and when it is measured.
+    let film = "[ [3 /a] [1 /dissolve] [1 /b] [1 /dissolve] [3 /c] ]";
+    let mut m = Movie::load(
+        &format!(
+            "<< /Size [40 20] /Duration 6 /FPS 10 >> animation
+             /a {{ }} def /b {{ }} def /c {{ }} def
+             /scene {{ {film} reel }} def"
+        ),
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let e = m.render_at(3.5).map(|_| ()).expect_err("overlap");
+    assert!(
+        e.to_string()
+            .contains("shorter than the transitions into and out of it together"),
+        "{e}"
+    );
+    let e = Movie::load(
+        &format!("/film {film} def << /Size [40 20] /Duration film reelduration >> animation"),
+        &Options::default(),
+    )
+    .map(|_| ())
+    .expect_err("measured");
+    assert!(
+        e.to_string().contains("shorter than the transitions"),
+        "{e}"
+    );
+    // Exactly long enough, written in decimals, still plays.
+    let mut m = Movie::load(
+        "<< /Size [40 20] /Duration 3 /FPS 10 >> animation
+         /a { } def /b { } def /c { } def
+         /scene { [ [1 /a] [0.1 /dissolve] [0.3 /b] [0.2 /dissolve] [1 /c] ] reel } def",
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    m.render_at(1.0).unwrap_or_else(|e| panic!("{e}"));
+}

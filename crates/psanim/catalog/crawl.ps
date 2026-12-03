@@ -43,12 +43,15 @@ paras type /stringtype eq { /paras [ paras ] def } if
 % up to a height of distance * cot(tilt): pick the distance that puts it at
 % /Horizon. A point a fraction f of the way up to it is at depth
 % distance * f / (1 - f).
-/dist height horizon mul tilt sin mul tilt cos div def
+% At /Tilt 0 the plane faces you: nothing recedes, and the text scrolls
+% straight up and out of the top of the frame.
+/flat tilt sin abs 1e-6 lt def
+/dist flat { height } { height horizon mul tilt sin mul tilt cos div } ifelse def
 /fdepth { dup 1 exch sub div dist mul } bind def           % f -> depth
 /plane << /Tilt tilt /Distance dist
           /Fade [ fade 0 get fdepth  fade 1 get fdepth ] >> def
 % how far along the plane a line can be and still be seen at all
-/vgone fade 1 get fdepth tilt sin div def
+/vgone flat { height tsize ttsize max add } { fade 1 get fdepth tilt sin div } ifelse def
 
 % --- layout, once --------------------------------------------------------
 % lines: [ [baseline size [ x (word) x (word) ... ] colour] ... ], baselines
