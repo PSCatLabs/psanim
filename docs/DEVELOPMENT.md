@@ -212,9 +212,11 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   `site/gallery/timings.json` (published with the site) and a per-film
   table in the job's summary, and flags a film that slowed more than 25%
   beyond the run's other films (CPU seconds against its previous render,
-  over the median of that ratio: hosted runners differ in speed by half
-  again). Each gallery page shows the film's times. `docs/benchmarks.md`
-  has the measured runs, and why to compare only runs on the same CPU.
+  over the median of that ratio for films of its kind: hosted runners
+  differ in speed by half again), or the whole run when the median grew
+  on the same CPU. Each gallery page shows the film's CPU seconds.
+  `docs/benchmarks.md` has the measured runs, and why to compare only
+  runs on the same CPU.
 - A manual run on a branch builds without deploying: use it to measure a
   change to the render (`gh workflow run pages.yml --ref <branch> -f
   force=true`).

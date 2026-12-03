@@ -79,7 +79,7 @@ Hosted runners are not one machine. The same commit drew an AMD EPYC
 took half as long again on one as on another. Compare only runs on the
 same CPU, which `timings.json` and the step's first line now name.
 
-One commit (dae1c0b), four runs started together; the lanes are the
+One commit, four runs started together; the lanes are the
 most films of each kind at once:
 
 | Run | Lanes | CPU | Render step | Cores busy |

@@ -513,12 +513,14 @@ def build_gallery():
         if info:
             r = p["render"] or {}
             # From scripts/render_gallery.py: the film, poster and sheet together, as last rendered.
+            # CPU seconds, not wall: the published build renders several films at once, so a
+            # film's wall time depends on what ran beside it.
             t = p["timing"] if p["timing"] and p["timing"].get("cpu_seconds") is not None else None
             facts = (f'<dl class="facts"><div><dt>Canvas</dt><dd>{info["width"]}×{info["height"]}</dd></div>'
                      f'<div><dt>Length</dt><dd>{duration_text(info["duration"])} · {info["frames"]} frames</dd></div>'
                      f'<div><dt>Mode</dt><dd>{info["mode"]}</dd></div>'
-                     + (f'<div><dt>Rendered</dt><dd>{r["total_seconds"]:.1f} s on {r["threads"]} thread{"s" if r["threads"] != 1 else ""}</dd></div>' if r else "")
-                     + (f'<div><dt>Whole build</dt><dd>{t["cpu_seconds"]:.0f} s CPU · {t["wall_seconds"]:.0f} s wall</dd></div>' if t else "")
+                     + (f'<div><dt>Rendered</dt><dd>{t["cpu_seconds"]:.0f} s of CPU for the film, still and sheet, on {r["threads"]} thread{"s" if r["threads"] != 1 else ""}</dd></div>' if r and t
+                        else f'<div><dt>Rendered</dt><dd>{r["total_seconds"]:.1f} s on {r["threads"]} thread{"s" if r["threads"] != 1 else ""}</dd></div>' if r else "")
                      + "</dl>")
         source = highlight_ps(p["src"].read_text())
         lines = p["src"].read_text().count("\n")
