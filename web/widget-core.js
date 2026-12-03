@@ -59,7 +59,7 @@ export function pointerReadings(rec, at, x, y) {
  * `signals` ([[name, value], ...]), render the moment `at` and draw it
  * on `ctx`. Returns { ms, steps, slept }. When the engine knows the frame
  * would be the picture already on the canvas (it read no clock, or the
- * same time, and the signals and events it read are as they were), it is
+ * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
  */
 export function drawFrame(engine, ctx, at, signals, readings = []) {

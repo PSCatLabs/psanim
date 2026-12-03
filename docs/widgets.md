@@ -225,6 +225,10 @@ react to the pointer over them and to a click, in eight styles.
 <psanim-widget entry="eyes" params='{"Style": "creepy"}'></psanim-widget>
 ```
 
+It declares `/Loop true`, so the widget's `time` is `loop` unless set:
+keep it so. Under `run` its 60 s schedule ends after the first round: no
+more blinks or glances, and no promise to sleep on.
+
 | Parameter | Default | |
 |---|---|---|
 | `Style` | `normal` | `normal`, `sexy`, `creepy`, `scary`, `cartoon`, `robot`, `sleepy`, `googly`: the shape, colours, blink rhythm, how far the pupils trail the pointer and what the hover does. Unknown names are `normal`. |

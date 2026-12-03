@@ -109,8 +109,8 @@ int32_t psanim_render(psanim_movie *h, double time);
 
 /* 1 when rendering `time` now, with the inputs as they are, would draw
  * exactly the picture psanim_pixels holds from the last render (the frame
- * read no clock, or this is the same time, and no signal or event it read
- * changed), so a host can keep that picture and skip the render. 0 when it
+ * read no clock, or this is the same time, or a time within its
+ * `steadyfor` promise, and no signal or event it read changed), so a host can keep that picture and skip the render. 0 when it
  * would not, or the library cannot tell (nothing rendered, the last render
  * failed, a poisoned movie, a busy worker); -1 for a NULL handle. Runs no
  * PostScript and leaves the error strings alone. Set the frame's signals

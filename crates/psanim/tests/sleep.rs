@@ -467,8 +467,8 @@ fn every_catalog_entry_is_drawn_whenever_it_would_change() {
 /// #215: the catalog's eyes as a live host runs them, with the pointer
 /// recorded as `pointerx` / `pointery` (the hosts record a reading only
 /// when it moves, with the old value again just before). With the pointer
-/// still they sleep between blinks; a move wakes them, and so does each
-/// blink. Whenever the engine says a frame is unchanged, it is.
+/// still, outside the widget or resting on it, they sleep between blinks; a
+/// move wakes them, and so do a click, each blink and each glance. Whenever the engine says a frame is unchanged, it is.
 #[test]
 fn the_eyes_sleep_between_blinks_while_the_pointer_rests() {
     for style in [
@@ -487,27 +487,37 @@ fn the_eyes_sleep_between_blinks_while_the_pointer_rests() {
         m.record_signal("pointery", 0.0, -50.0);
         let (mut asleep, mut total) = (0, 0);
         let dt = 1.0 / 15.0;
-        for k in 0..300 {
+        // The pointer moves twice (out to the left and up, then onto the
+        // widget, where it rests: the hover), and a click lands.
+        let moves = [(100, -300.0, 200.0), (180, 120.0, 60.0)];
+        let mut at = (400.0, -50.0);
+        for k in 0..400 {
             let t0 = f64::from(k) * dt;
             let t1 = t0 + dt;
-            // The pointer moves once, at frame 100.
-            let moves = k == 100;
+            let step = moves.iter().find(|m| m.0 == k).copied();
             let same = check(&mut m, t0, t1, |m| {
-                if moves {
-                    m.record_signal("pointerx", t0, 400.0);
-                    m.record_signal("pointery", t0, -50.0);
-                    m.record_signal("pointerx", t1, -300.0);
-                    m.record_signal("pointery", t1, 200.0);
+                if let Some((_, x, y)) = step {
+                    m.record_signal("pointerx", t0, at.0);
+                    m.record_signal("pointery", t0, at.1);
+                    m.record_signal("pointerx", t1, x);
+                    m.record_signal("pointery", t1, y);
+                    at = (x, y);
+                }
+                if k == 300 {
+                    m.push_event("click", t1);
                 }
             });
-            if moves {
-                assert!(!same, "{style}: the pointer moved");
+            if step.is_some() || k == 300 {
+                assert!(
+                    !same,
+                    "{style}: the pointer moved or a click landed at frame {k}"
+                );
             }
             asleep += usize::from(same);
             total += 1;
         }
         eprintln!("eyes {style}: asleep {asleep} of {total}");
-        // Measured 0.57 to 0.77 of the frames (the sleepy eyes blink slowly and nod off).
+        // Measured 0.43 to 0.70 of the frames (the sleepy eyes blink slowly and nod off).
         assert!(
             asleep * 5 > total * 2,
             "{style} should sleep much of the time: {asleep} of {total}"

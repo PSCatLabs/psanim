@@ -17,8 +17,9 @@
 //!   answers the same at any time, `/click eventcount` until a click lands,
 //!   `/cpu 1 signalago` on a recorded track not once time moves.
 //!
-//! A frame that read no clock and whose probes all answer as before draws
-//! the same picture (for a stateful or persistent movie, also at the same
+//! A frame that read no clock (or promised with `steadyfor` that its
+//! picture holds for a while, and is asked within it) and whose probes all
+//! answer as before draws the same picture (for a stateful or persistent movie, also at the same
 //! number of ticks). Anything unknown counts as a change: a log past its
 //! size, a failed frame, a frame not drawn yet.
 //!
