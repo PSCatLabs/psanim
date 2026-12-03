@@ -9,7 +9,8 @@
 #   verify    the tag equals v + Cargo.toml's version and is on release-X.Y;
 #             the quality gate's cargo steps (SDLC.md, quality_gate) with
 #             the pinned toolchain; its FFI smoke test runs in ci.yml
-#   binaries  the CLI: aarch64-apple-darwin, x86_64-unknown-linux-gnu
+#   binaries  the CLI: aarch64-apple-darwin, x86_64-unknown-linux-gnu (glibc
+#             2.28 or newer, run in Debian 10 and 12)
 #   wasm      the browser engine (scripts/build_wasm.sh) and the web player,
 #             smoke-tested in Node, as one zip
 #   assemble  SHA256SUMS over every asset
@@ -175,10 +176,15 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             os: macos-latest
-          # glibc, built on ubuntu-latest: it runs on distributions with that
-          # glibc or newer. A static musl build was not tried.
+          # Linked against glibc 2.28 by cargo-zigbuild (zig as the linker;
+          # psanim and PSCat have no C dependencies), not against the runner's
+          # glibc: it needs glibc 2.28 or newer. The steps below fail if a
+          # symbol needs a newer glibc, and run the binary in Debian 10
+          # (glibc 2.28) and Debian 12 (2.36). A static musl build was not
+          # tried.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+            glibc: "2.28"
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.verify.outputs.version }}
@@ -190,14 +196,71 @@ jobs:
         run: |
           rustup toolchain install "$RELEASE_TOOLCHAIN" --profile minimal --target "$TARGET"
           rustup default "$RELEASE_TOOLCHAIN"
+      # zig from PyPI's `ziglang` wheel, in a venv (the runner's Python is
+      # externally managed); cargo-zigbuild runs it as `python3 -m ziglang`.
+      # Both pinned; move them together, after a local build.
+      - name: zig and cargo-zigbuild
+        if: matrix.glibc
+        env:
+          ZIG_VERSION: "0.15.2"
+          CARGO_ZIGBUILD_VERSION: "0.24.1"
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet "ziglang==$ZIG_VERSION"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
       - name: Build
+        if: ${{ !matrix.glibc }}
         run: cargo build --locked --release -p psanim-cli --target "$TARGET"
+      - name: Build against glibc ${{ matrix.glibc }}
+        if: matrix.glibc
+        # The output still lands in target/$TARGET/release.
+        run: cargo zigbuild --locked --release -p psanim-cli --target "$TARGET.${{ matrix.glibc }}"
       - name: The binary runs and says its version
         run: |
           got=$("target/$TARGET/release/psanim" --version)
           echo "$got"
           [ "$got" = "psanim $VERSION" ] || { echo "::error::expected 'psanim $VERSION'"; exit 1; }
           "target/$TARGET/release/psanim" check examples/hello.ps
+      - name: No symbol needs a glibc newer than ${{ matrix.glibc }}
+        if: matrix.glibc
+        env:
+          FLOOR: ${{ matrix.glibc }}
+        run: |
+          # Fails closed: no GLIBC_ versions at all (a static binary, objdump
+          # failing) is an error too.
+          max=$(objdump -T "target/$TARGET/release/psanim" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+          [ -n "$max" ] || { echo "::error::found no GLIBC symbol versions in the binary"; exit 1; }
+          echo "highest GLIBC symbol version: $max (floor $FLOOR)"
+          echo "Linux CLI: highest GLIBC symbol version $max (floor $FLOOR)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(printf '%s\n%s\n' "$max" "$FLOOR" | sort -V | tail -1)" != "$FLOOR" ]; then
+            echo "::error::the binary needs GLIBC_$max, above the floor $FLOOR"
+            exit 1
+          fi
+      # Run where the floor is: Debian 10 has glibc 2.28 (its archive is gone,
+      # so only what needs no packages), and Debian 12, oldstable, with
+      # ffmpeg for a GIF. Images pinned by digest (`docker buildx imagetools
+      # inspect debian:TAG`); the GIF is checked for its header.
+      - name: The binary runs in old Debian images
+        if: matrix.glibc
+        run: |
+          mkdir -p smoke
+          cp "target/$TARGET/release/psanim" examples/hello.ps smoke/
+          buster=debian:buster-slim@sha256:bb3dc79fddbca7e8903248ab916bb775c96ec61014b3d02b4f06043b604726dc
+          bookworm=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+          docker run --rm -v "$PWD/smoke:/w" "$buster" sh -euc '
+            ldd --version | head -1
+            /w/psanim --version
+            /w/psanim check -q /w/hello.ps'
+          docker run --rm -v "$PWD/smoke:/w" "$bookworm" sh -euc '
+            ldd --version | head -1
+            /w/psanim --version
+            /w/psanim check -q /w/hello.ps
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+            /w/psanim render -q /w/hello.ps --scale 0.25 --fps 10 -o /w/hello.gif
+            [ "$(head -c 6 /w/hello.gif)" = GIF89a ] || { echo "not a GIF"; exit 1; }
+            ls -l /w/hello.gif'
       - name: Archive
         run: |
           name="psanim-$VERSION-$TARGET"
@@ -326,7 +389,7 @@ jobs:
           fi
           {
             echo
-            echo "The CLI archives are for macOS (Apple silicon) and Linux (x86_64, glibc)."
+            echo "The CLI archives are for macOS (Apple silicon) and Linux (x86_64, glibc 2.28 or newer)."
             echo "\`psanim-web-$VERSION.zip\` holds the browser engine and the player (docs/wasm.md)."
             echo "Check a download against \`SHA256SUMS\`."
           } >> notes.md
