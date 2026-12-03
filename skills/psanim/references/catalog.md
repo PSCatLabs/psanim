@@ -15,7 +15,7 @@ A cellular automaton that really runs: the Game of Life or another Life-like rul
 | /Alive | `null` | a live cell [r g b] |
 | /Born | `null` | a cell just born [r g b]; it takes /Mature generations to become /Alive |
 | /Clock | `null` | a procedure { t -- generation } instead of /Rate |
-| /Cols | `0` | cells across, instead of /Grid's (for --param, which cannot give an array) |
+| /Cols | `0` | cells across, instead of /Grid's (a number each, simpler to give from a host than /Grid) |
 | /Density | `0.3` | for /random: the share of cells alive at the start |
 | /Edge | `/wrap` | /wrap (a torus; the default for /random), /open (gliders fly off; the default for a pattern) or /dead (dead cells beyond the edge) |
 | /Fade | `6` | generations a dead cell takes to fade (at most 126) |
@@ -361,7 +361,7 @@ A grid of round LEDs with a pixel font: a scrolling marquee, a ticker, a news si
 | /Clock | `[9 41]` | the time /time shows when the sign starts: hour minute |
 | /ClockRate | `4` | seconds for the /time clock to advance a minute |
 | /Colour | `/amber` | /red /amber /green /white /blue, or [r g b] |
-| /Cols | `0` | LEDs across, instead of /Grid's (for --param, which cannot give an array) |
+| /Cols | `0` | LEDs across, instead of /Grid's (a number each, simpler to give from a host than /Grid) |
 | /Effect | `/marquee` | /scroll /marquee /static /drop /wipe /sparkle /flash /fade |
 | /Font | `0` | rows of the pixel font, 5 or 7 (0: by the grid), or a PSCat pixel face: /Diode7 or /Diode5 |
 | /Gap | `16` | blank LEDs between one marquee round and the next |

@@ -1,8 +1,8 @@
 # Fresh
 
-A 34 second kinetic typography short for a vertical feed (1080x1920, 30 fps,
-no audio). The copy is a small argument about stateless animation, with a
-turn at the end:
+A 34 second kinetic typography short for a vertical feed (1080x1920, 30 fps),
+with a soundtrack on the same beat. The copy is a small argument about
+stateless animation, with a turn at the end:
 
 > A frame is a function of time. Nothing is remembered. No yesterday. No
 > momentum. No drift. Every moment is ~~stored~~ computed, fresh. Thirty
@@ -45,12 +45,30 @@ whose lengths are whole bars or half bars.
   7 vmin margin; `/tall` switches two shots between a stacked and a
   side-by-side arrangement. Size is a parameter.
 
+## Sound
+
+`fresh.ogg` is a 120 bpm beat made for the film by `beat.py` (Python's
+standard library, no samples, the same WAV every run): a kick on every beat,
+which the metronome squares in the footer show; a clap on beats 2 and 4; a
+hat on the off-beats; a bass note per bar under the bar-line flash; and a
+crash on each cut between shots, which all fall on bar or half-bar lines.
+The film names it with `% Audio: fresh.ogg`, so the gallery's MP4 carries it.
+To make it again:
+
+```sh
+python3 gallery/fresh/beat.py /tmp/fresh.wav
+ffmpeg -i /tmp/fresh.wav -c:a libopus -b:a 64k -map_metadata -1 gallery/fresh/fresh.ogg
+```
+
+The track (`fresh.ogg`) and `beat.py` are dedicated to the public domain
+under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
 ## Commands
 
 ```sh
 psanim check  fresh.ps --all
 psanim sheet  fresh.ps --count 24 --cols 8 -o sheet.png
-psanim render fresh.ps -o fresh.mp4                              # 1080x1920
+psanim render fresh.ps --audio fresh.ogg -o fresh.mp4           # 1080x1920, with sound
 psanim render fresh.ps --param w=1080 --param h=1080 -o square.mp4
 psanim render fresh.ps --param w=1280 --param h=720  -o wide.mp4
 ```

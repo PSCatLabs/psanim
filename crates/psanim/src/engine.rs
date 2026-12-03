@@ -20,6 +20,7 @@ use pscat::{Interp, Limits, Page, PsError};
 
 use crate::ctx::{Canvas, Ctx, Running, last_step_at, mix64};
 use crate::error::{Error, Phase, closest};
+use crate::param::Param;
 use crate::raster::Accumulator;
 use crate::reads::{self, FrameReads};
 use crate::signals::Signals;
@@ -48,21 +49,6 @@ pub struct MotionBlur {
     /// The fraction of the frame interval the shutter is open, 0..=1.
     /// 0.5 is the film-camera "180 degree shutter".
     pub shutter: f64,
-}
-
-/// A value for a program's `param`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Param {
-    Number(f64),
-    Text(String),
-}
-
-impl Param {
-    /// Read a command-line value: a number if it parses as one, else text.
-    pub fn parse(text: &str) -> Param {
-        text.parse::<f64>()
-            .map_or_else(|_| Param::Text(text.to_string()), Param::Number)
-    }
 }
 
 /// Caps on the work a program may do, separately for setup and per frame.
@@ -1635,13 +1621,7 @@ fn configure(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, options: &Options) -> 
 fn host_params(params: &BTreeMap<String, Param>) -> BTreeMap<String, Value> {
     params
         .iter()
-        .map(|(k, v)| {
-            let v = match v {
-                Param::Number(n) => Value::Real(*n),
-                Param::Text(s) => Value::String(s.clone().into_bytes()),
-            };
-            (k.clone(), v)
-        })
+        .map(|(k, v)| (k.clone(), v.to_value()))
         .collect()
 }
 

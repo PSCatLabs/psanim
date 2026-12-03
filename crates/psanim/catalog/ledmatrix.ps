@@ -32,7 +32,7 @@
 % strip or a small sign.
 
 /Grid [48 7] param aload pop cvi /nr0 exch def cvi /nc0 exch def   % LEDs across and down
-/Cols 0 param cvi /ovc exch def                                     % LEDs across, instead of /Grid's (for --param, which cannot give an array)
+/Cols 0 param cvi /ovc exch def                                     % LEDs across, instead of /Grid's (a number each, simpler to give from a host than /Grid)
 /Rows 0 param cvi /ovr exch def                                     % LEDs down, likewise
 /Pitch 12 param /pitch exch def                                     % canvas units from one LED to the next
 /Colour /amber param dup type /stringtype eq { cvn } if /colour exch def  % /red /amber /green /white /blue, or [r g b]

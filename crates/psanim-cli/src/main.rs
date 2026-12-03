@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use args::{Common, number_list};
-use encode::{Encoder, Format};
+use encode::{Encoder, Format, FrameShape, Soundtrack};
 use psanim::render::{Rendered, effective_threads, render_frames, render_frames_from};
 use psanim::sheet::{self, Still};
 use psanim::{Error, Meta, Movie, Options, Scale, raster};
@@ -59,8 +59,12 @@ SIZE AND TIMING
   --shutter F         fraction of the frame the shutter is open (default 0.5)
 
 INPUTS
-  --param NAME=VALUE  a value for the program's `param` (repeatable)
+  --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
+                      text, or a literal [1 2 3], /name, << /K v >>, (text)
   --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable)
+  --audio FILE        a soundtrack to mux into an .mp4 (AAC) or .webm (Opus)  (render)
+  --audio-offset S    the movie time at which the soundtrack's first sample plays
+                      (default 0; negative skips into the file)            (render)
 
 OUTPUT
   -o, --output PATH   where to write
@@ -428,7 +432,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
 }
 
 fn cmd_render(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &["from", "to", "crf"])?;
+    let c = parse(rest, &["from", "to", "crf", "audio", "audio-offset"])?;
     let (path, source) = c.source().map_err(usage)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
     let out = c
@@ -436,6 +440,38 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         .clone()
         .unwrap_or_else(|| format!("{}.mp4", name_of(&path)).into());
     let format = Format::from_path(&out).map_err(usage)?;
+    let audio_offset: f64 = c.extra_num("audio-offset").map_err(usage)?.unwrap_or(0.0);
+    if !audio_offset.is_finite() {
+        return Err(usage(format!(
+            "--audio-offset: '{audio_offset}' is not a number of seconds"
+        )));
+    }
+    if c.has("audio-offset") && !c.has("audio") {
+        return Err(usage("--audio-offset needs --audio FILE"));
+    }
+    let audio_file = c.extra.get("audio").map(std::path::PathBuf::from);
+    let with_sound = matches!(format, Format::Mp4 | Format::WebM);
+    if let Some(f) = &audio_file {
+        if !f.is_file() {
+            return Err(usage(format!("--audio: no such file {}", f.display())));
+        }
+        if !with_sound {
+            // GIFs and PNG sequences have no sound; the frames are still worth having.
+            eprintln!(
+                "warning: --audio is ignored: a {} has no sound (use .mp4 or .webm)",
+                format.name()
+            );
+        }
+    }
+    // The file's length, known before rendering: a file ffmpeg cannot read
+    // fails now, not after the last frame.
+    let source_seconds = match &audio_file {
+        Some(f) if with_sound => Some(Soundtrack::probe(f).map_err(|e| match e {
+            Ok(bad_file) => usage(bad_file),
+            Err(no_tool) => Fail::Output(no_tool),
+        })?),
+        _ => None,
+    };
     let mut movie = Movie::load(&source, &opts)?;
     let meta = movie.meta().clone();
     let mut printed = movie.take_printed();
@@ -443,14 +479,28 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let frames: Vec<u64> = (first..end).collect();
     let threads = effective_threads(&meta, c.threads, frames.len());
     let crf: Option<u32> = c.extra_num("crf").map_err(usage)?;
+    // The soundtrack covers the same span as the frames: it starts at the
+    // first frame's time and lasts as long as the frames do.
+    let soundtrack = audio_file
+        .zip(source_seconds)
+        .map(|(path, source_seconds)| Soundtrack {
+            path,
+            offset: audio_offset,
+            start: first as f64 / meta.fps,
+            seconds: frames.len() as f64 / meta.fps,
+            source_seconds,
+        });
     let mut encoder = Encoder::start(
         format,
         &out,
-        meta.pixel_width,
-        meta.pixel_height,
-        meta.fps,
+        FrameShape {
+            width: meta.pixel_width,
+            height: meta.pixel_height,
+            fps: meta.fps,
+        },
         crf,
         meta.looping,
+        soundtrack.as_ref(),
     )
     .map_err(Fail::Output)?;
     let matte = matte(&meta);
@@ -503,10 +553,15 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     } else {
         std::fs::metadata(&out).map_or(0, |m| m.len())
     };
+    let audio_json = soundtrack.as_ref().map(|a| {
+        json!({"file": a.path, "codec": if format == Format::Mp4 { "aac" } else { "opus" },
+               "offset": a.offset, "start": a.start, "seconds": a.seconds,
+               "source_seconds": a.source_seconds, "cut": a.is_cut()})
+    });
     if c.json {
         println!(
             "{}",
-            json!({"ok": true, "output": out, "format": format.name(), "frames": total,
+            json!({"ok": true, "output": out, "format": format.name(), "frames": total, "audio": audio_json,
                    "width": meta.pixel_width, "height": meta.pixel_height, "fps": meta.fps,
                    "seconds_of_video": total as f64 / meta.fps, "threads": threads,
                    "render_seconds": render_secs, "total_seconds": total_secs,
@@ -515,9 +570,18 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         );
     } else if !c.quiet {
         eprintln!(
-            "wrote {} ({}, {total} frames, {}x{}, {:.1} s on {threads} thread{}, {:.1} fps{})",
+            "wrote {} ({}{}, {total} frames, {}x{}, {:.1} s on {threads} thread{}, {:.1} fps{})",
             out.display(),
             format.name(),
+            if soundtrack.is_some() {
+                if format == Format::Mp4 {
+                    " + AAC audio"
+                } else {
+                    " + Opus audio"
+                }
+            } else {
+                ""
+            },
             meta.pixel_width,
             meta.pixel_height,
             total_secs,

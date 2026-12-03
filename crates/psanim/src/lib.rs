@@ -57,6 +57,7 @@ mod groups;
 pub mod motion;
 mod ops;
 mod paint;
+mod param;
 mod particles;
 pub mod pathmath;
 pub mod plane;
@@ -72,11 +73,12 @@ mod vocab;
 
 pub use catalog::CATALOG;
 pub use engine::{
-    Budget, Frame, Meta, Mode, MotionBlur, Movie, Options, PREAMBLE_WARN_SECONDS, PRELUDE, Param,
-    Printed, Scale, StringSnapshot,
+    Budget, Frame, Meta, Mode, MotionBlur, Movie, Options, PREAMBLE_WARN_SECONDS, PRELUDE, Printed,
+    Scale, StringSnapshot,
 };
 pub use error::{Error, Phase, TraceLine};
 pub use ops::TRANSITIONS;
+pub use param::{Param, ParamError};
 pub use reads::FrameReads;
 pub use signals::Signals;
 pub use vocab::{LIBRARIES, pixel_faces};

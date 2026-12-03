@@ -47,10 +47,22 @@ are previews; `frame`, `render` and `bench` default to scale 1.
 
 ## Inputs
 
-`--param NAME=VALUE` (repeatable) for the program's `param`;
+`--param NAME=VALUE` (repeatable) for the program's `param`. VALUE is a
+number if it parses as one (a real: `--param Speed=3`), else text
+(`--param Theme=amber`), unless it starts with `[`, `/`, `(` or `<<`:
+then it is one PostScript literal, `--param 'Grid=[65 5]'`,
+`--param Palette=/dusk`, `--param 'Opts=<< /Grid [8 4] /On true >>'`,
+read without running anything. A literal holds numbers (an integer stays
+one), `/names`, `(strings)`, arrays, dictionaries with name keys, `true`,
+`false` and `null`; a procedure, `//name`, a bare word to run, a hex
+string, or more than one value is an error, and so is a string that is
+not UTF-8. Text that starts with one of those characters is written as a
+string: `--param 'Path=(/tmp/a.png)'`. A literal may be up to 1 MiB, nest
+32 deep and hold 100 000 values.
 `--signals FILE.csv` (repeatable) for `signal`, `sinceevent`,
 `eventcount`. The CSV's first column is time; other columns are signals;
-a header ending in `!` is an event track.
+a header ending in `!` is an event track. `--audio FILE` and
+`--audio-offset S` give `render` a soundtrack ("A soundtrack", below).
 
 ## Output
 
@@ -58,6 +70,44 @@ a header ending in `!` is an event track.
 quality (lower is better; default 16 for MP4, 28 for WebM). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
+
+### A soundtrack
+
+`render --audio FILE` muxes a sound file into the video: AAC in an MP4,
+Opus in a WebM. The input is any file ffmpeg can decode; WAV and Ogg
+Opus are the ones run. `ffprobe`, which comes with ffmpeg, reads its
+length before the render starts, so a file that holds no audio fails at
+once (exit 2; a missing ffprobe is exit 3, like a missing ffmpeg).
+
+```sh
+psanim render gallery/fresh/fresh.ps --audio gallery/fresh/fresh.ogg -o fresh.mp4
+psanim render film.ps --audio song.wav --audio-offset 1.5 -o film.webm   # the song starts 1.5 s in
+psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s of film, 10 s of song
+```
+
+- `--audio-offset S` is the movie time at which the file's first sample
+  plays (default 0). A positive offset delays the sound, with silence
+  before it; a negative one skips the first `-S` seconds of the file.
+- The sound covers the same span as the frames: with `--from`/`--to` it
+  starts at the first frame's time (`first / fps`) and lasts as long as
+  the frames do, so a part rendered alone is in sync on its own.
+- A file longer than the render is cut at its end with a 50 ms fade; a
+  shorter one is padded with silence. The video and audio streams are
+  the same length to within a frame.
+- A GIF or a PNG sequence has no sound: `--audio` prints a warning and
+  the frames are written anyway.
+- With `--json` the result has `"audio"`: the file, `"codec"` (`aac` or
+  `opus`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
+  time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
+  past the end and was faded). It is `null` without a soundtrack.
+
+Sync was measured on a movie that flashes white on every whole second,
+muxed with a WAV that clicks on every whole second (the test
+`render_audio_muxes_a_soundtrack_in_sync_with_the_frames`): the decoded
+clicks land on the flash frames, within a frame, in MP4 and WebM, for a
+whole render and for `--from 0.4 --to 2.5`. A gallery piece names its
+soundtrack with a `% Audio: FILE` comment, which `scripts/build_gallery.sh`
+passes to the MP4 render; Fresh is the first.
 
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
 WebM (VP9, yuv420p), GIF, PNG sequence. PNG frames keep transparency;

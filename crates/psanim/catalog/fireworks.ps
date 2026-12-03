@@ -5,8 +5,8 @@
 % The burst times are an event track: pass your own /Bursts and react to
 % the same array with `sincelast` (inside `a { ... } delayed` for an
 % instance placed at /At a).
-% A value given as text (`--param Palette=dusk`, `--param Bursts='[1 2]'`) as a name or an array.
-/astext { dup type /stringtype eq { dup length 0 gt { dup 0 get 91 eq { cvx exec } { cvn } ifelse } { cvn } ifelse } if } bind def
+% A name given as text (`--param Palette=dusk`) is read as a name; an array comes as one (`--param Bursts='[1 2]'`).
+/astext { dup type /stringtype eq { cvn } if } bind def
 /Style /show param astext /style exch def                        % /show (six shells), /single (one, for a small success), /finale (a crescendo)
 /Bursts null param astext /bursts exch def                       % burst times on its own clock (the event track); null: the style's
 bursts null eq {

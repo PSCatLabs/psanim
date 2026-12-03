@@ -31,6 +31,7 @@ psanim sheet  movie.ps -o sheet.png    # 2. 12 frames on one labelled image: LOO
 psanim frame  movie.ps --at 3.2 -o f.png     # 3. one frame at full size, to judge detail
 psanim check  movie.ps --all           # 4. every frame, small: before any long render
 psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a directory of PNGs)
+                                       #    --audio track.wav muxes a soundtrack (docs/cli.md)
 ```
 
 - `check` is cheap (milliseconds per frame) and catches most mistakes

@@ -782,7 +782,7 @@ The dictionary of transitions. To define your own, put a procedure there: `trans
 
 `/name default  param  value`
 
-A value the host supplied for name (`--param name=value`), or default. Call it in setup.
+A value the host supplied for name (`--param name=value`), or default. Call it in setup. The host gives a number or text, or (`--param name=[1 2 3]`, `/sym`, `<< /K v >>`, a page's JSON array or object) an array, a name or a dictionary; never a procedure.
 
 ### `raise`
 

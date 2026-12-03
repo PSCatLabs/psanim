@@ -1259,6 +1259,50 @@ fn params_signals_and_events_reach_the_program() {
     assert_eq!(px(&m.render_frame(5).unwrap(), 0, 0), [0, 0, 0, 255]);
 }
 
+/// Arrays, names and dictionaries from the host (#75) arrive as PostScript
+/// values, read without running anything.
+#[test]
+fn literal_params_arrive_as_values() {
+    let src = format!(
+        "{HEAD}/scene {{ [/A /B /C /D /E /F] {{ null param dup type =only ( ) print == }} forall }} def"
+    );
+    let mut opts = Options::default();
+    for (k, v) in [
+        ("A", "[1 2.5 (x) /y]"),
+        ("B", "/sym"),
+        ("C", "<< /Grid [65 5] /On true >>"),
+        ("D", "(/tmp/a.png)"),
+        ("E", "3"),
+        ("F", "hello"),
+    ] {
+        opts.params
+            .insert(k.into(), Param::from_command_line(v).unwrap());
+    }
+    let mut m = Movie::load(&src, &opts).unwrap();
+    m.take_output();
+    m.render_frame(0).unwrap();
+    let out = m.take_output();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "arraytype [1 2.5 (x) /y]");
+    assert_eq!(lines[1], "nametype /sym");
+    assert!(lines[2].starts_with("dicttype "), "{out}");
+    assert_eq!(lines[3], "stringtype (/tmp/a.png)");
+    assert_eq!(lines[4], "realtype 3.0");
+    assert_eq!(lines[5], "stringtype (hello)");
+    // The dictionary's values, and a JSON object as the browser gives it.
+    let src = format!(
+        "{HEAD}/scene {{ /C null param dup /Grid get == /On get == /J null param dup /a get == /b get == }} def"
+    );
+    opts.params.insert(
+        "J".into(),
+        Param::from_json(r#"{"a": [1, "dusk"], "b": null}"#).unwrap(),
+    );
+    let mut m = Movie::load(&src, &opts).unwrap();
+    m.take_output();
+    m.render_frame(0).unwrap();
+    assert_eq!(m.take_output(), "[65 5]\ntrue\n[1 (dusk)]\nnull\n");
+}
+
 #[test]
 fn a_signal_has_a_past_that_a_movie_can_read() {
     // 10 FPS; level rises 0 -> 10 over the first second, then holds.

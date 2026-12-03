@@ -181,7 +181,12 @@ time scopes and layers) and cannot change the painting.
 
 `/name default param` reads a host value: `psanim render m.ps --param
 title=Hello --param count=12`. Call it in setup. `psanim info` lists the
-parameters a program asks for.
+parameters a program asks for. A plain value is a number (a real: `cvi`
+it for a count) or text; a value starting with `[`, `/`, `(` or `<<` is a
+PostScript literal, read without running anything: `--param
+'Grid=[65 5]'`, `--param Palette=/dusk`, `--param 'Path=(/tmp/a.png)'`
+for text that starts with one of them. A page's JSON array or object
+arrives as an array or dictionary. A host never gives a procedure.
 
 ```postscript partial
 /title /title (Untitled) param def
