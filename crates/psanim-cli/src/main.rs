@@ -16,6 +16,32 @@ use psanim::sheet::{self, Still};
 use psanim::{Error, Meta, Movie, Options, Scale, raster};
 use serde_json::json;
 
+/// Write to stdout. A reader that has gone away (`psanim help | head`)
+/// ends the run quietly with 141, as a shell reports a SIGPIPE death, so
+/// a pipeline under `pipefail` does not read a cut-off run as success.
+/// SIGPIPE itself stays ignored: `render` writes frames into ffmpeg's
+/// stdin, and an encoder that dies there is an error to report.
+fn emit(args: std::fmt::Arguments) {
+    if let Err(e) = std::io::stdout().lock().write_fmt(args) {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(141);
+        }
+        eprintln!("psanim: cannot write to stdout: {e}");
+        std::process::exit(3);
+    }
+}
+
+/// `out!` through [`emit`].
+macro_rules! out {
+    ($($arg:tt)*) => { emit(format_args!($($arg)*)) };
+}
+
+/// `outln!` through [`emit`].
+macro_rules! outln {
+    () => { emit(format_args!("\n")) };
+    ($($arg:tt)*) => { emit(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
 // Counts heap bytes so `--max-memory-mb` and `--untrusted` can cap them.
 #[global_allocator]
 static ALLOC: pscat::TrackingAllocator = pscat::TrackingAllocator;
@@ -87,6 +113,7 @@ A program never writes files, whatever the options.
 
 EXIT STATUS
   0 success   1 the program has an error   2 bad usage   3 output failed
+  141 stdout was closed early (as `psanim help | head`)
 ";
 
 /// A failure with its exit status and, for program errors, the full error.
@@ -114,17 +141,17 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let json_errors = argv.iter().any(|a| a == "--json");
     let Some(command) = argv.first() else {
-        print!("{HELP}");
+        out!("{HELP}");
         return ExitCode::from(2);
     };
     let rest = &argv[1..];
     let result = match command.as_str() {
         "help" | "--help" | "-h" => {
-            print!("{HELP}");
+            out!("{HELP}");
             Ok(())
         }
         "--version" | "version" => {
-            println!("psanim {}", env!("CARGO_PKG_VERSION"));
+            outln!("psanim {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         "info" => cmd_info(rest),
@@ -144,7 +171,7 @@ fn main() -> ExitCode {
         Err(fail) => {
             let (code, body) = failure(&fail);
             if json_errors {
-                println!("{body}");
+                outln!("{body}");
             } else {
                 match &fail {
                     Fail::Usage(m) => eprintln!("psanim: {m}"),
@@ -255,26 +282,30 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
     let movie = Movie::load(&source, &c.options(Scale::Factor(1.0)).map_err(usage)?)?;
     let m = movie.meta();
     if c.json {
-        println!(
+        outln!(
             "{}",
             json!({"ok": true, "file": path, "movie": m.to_json()})
         );
         return Ok(());
     }
-    println!("{}", m.title.as_deref().unwrap_or(&name_of(&path)));
+    outln!("{}", m.title.as_deref().unwrap_or(&name_of(&path)));
     if let Some(d) = &m.description {
-        println!("  {d}");
+        outln!("  {d}");
     }
-    println!("  canvas      {} x {} units", m.width, m.height);
-    println!(
+    outln!("  canvas      {} x {} units", m.width, m.height);
+    outln!(
         "  output      {} x {} px (scale {})",
-        m.pixel_width, m.pixel_height, m.scale
+        m.pixel_width,
+        m.pixel_height,
+        m.scale
     );
-    println!(
+    outln!(
         "  duration    {} s at {} fps = {} frames",
-        m.duration, m.fps, m.frames
+        m.duration,
+        m.fps,
+        m.frames
     );
-    println!(
+    outln!(
         "  mode        {}{}",
         m.mode.name(),
         match m.mode {
@@ -282,23 +313,24 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
             _ => format!(" ({} ticks/s, frames in order)", m.tick_rate),
         }
     );
-    println!("  seed        {}", m.seed);
-    println!(
+    outln!("  seed        {}", m.seed);
+    outln!(
         "  background  {}",
         m.background.map_or("transparent".to_string(), |c| format!(
             "{} {} {}",
             c[0], c[1], c[2]
         ))
     );
-    println!("  loop        {}", m.looping);
+    outln!("  loop        {}", m.looping);
     if let Some(mb) = m.motion_blur {
-        println!(
+        outln!(
             "  motion blur {} samples, shutter {}",
-            mb.samples, mb.shutter
+            mb.samples,
+            mb.shutter
         );
     }
     for (k, v) in &m.params {
-        println!("  param       {k} (default {v})");
+        outln!("  param       {k} (default {v})");
     }
     Ok(())
 }
@@ -346,7 +378,7 @@ fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
         }
     }
     if c.json {
-        println!(
+        outln!(
             "{}",
             json!({"ok": true, "output": out, "frame": index, "time": time, "width": w, "height": h,
                    "render_seconds": elapsed, "stats": stats_json(&stats), "printed": printed.text,
@@ -413,7 +445,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     write_file(&out, &png)?;
     let elapsed = started.elapsed().as_secs_f64();
     if c.json {
-        println!(
+        outln!(
             "{}",
             json!({"ok": true, "output": out, "frames": frames, "width": page.width(), "height": page.height(),
                    "seconds": elapsed, "printed": printed.text, "output_truncated": printed.truncated})
@@ -559,7 +591,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                "source_seconds": a.source_seconds, "cut": a.is_cut()})
     });
     if c.json {
-        println!(
+        outln!(
             "{}",
             json!({"ok": true, "output": out, "format": format.name(), "frames": total, "audio": audio_json,
                    "width": meta.pixel_width, "height": meta.pixel_height, "fps": meta.fps,
@@ -976,7 +1008,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     warnings.extend(movie.text_warnings());
     let printed = movie.take_printed();
     if c.json {
-        println!(
+        outln!(
             "{}",
             json!({
                 "ok": true, "file": path, "movie": meta.to_json(), "load_ms": load_ms,
@@ -993,7 +1025,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         );
         return Ok(());
     }
-    println!(
+    outln!(
         "{}: {}x{} units, {}s at {} fps = {} frames, {}",
         meta.title.as_deref().unwrap_or(&name_of(&path)),
         meta.width,
@@ -1003,28 +1035,34 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         meta.frames,
         meta.mode.name()
     );
-    println!(
+    outln!(
         "  loaded in {load_ms:.1} ms; {} frames sampled at {}x{}",
         samples.len(),
         meta.pixel_width,
         meta.pixel_height
     );
-    println!(
+    outln!(
         "  frame    time    ms   luma  cover  motion   (motion: difference from the next frame)"
     );
     for s in &samples {
-        println!(
+        outln!(
             "  {:5} {:6.2}s {:5.1}  {:5.3}  {:5.3}  {:6.4}",
-            s.index, s.time, s.millis, s.stats.luma, s.stats.coverage, s.motion
+            s.index,
+            s.time,
+            s.millis,
+            s.stats.luma,
+            s.stats.coverage,
+            s.motion
         );
     }
     if let Some(s) = slowest {
-        println!(
+        outln!(
             "  mean {mean_ms:.1} ms/frame; slowest frame {} at {:.1} ms (at preview size)",
-            s.index, s.millis
+            s.index,
+            s.millis
         );
     }
-    println!(
+    outln!(
         "  scanned {covered} of {possible} frame pairs for pops, tile by tile{}",
         if c.has("all") {
             String::new()
@@ -1037,31 +1075,31 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         }
     );
     if let Some((join, typical)) = seam {
-        println!("  loop join: step {join:.4} against {typical:.4} beside it");
+        outln!("  loop join: step {join:.4} against {typical:.4} beside it");
     }
     for n in &notes {
-        println!("  note: {n}");
+        outln!("  note: {n}");
     }
     if !printed.text.is_empty() {
-        println!("  printed by the program:");
+        outln!("  printed by the program:");
         let lines: Vec<&str> = printed.text.lines().collect();
         // The line saying the output was cut is the last one: keep it.
         let shown = lines.len() - usize::from(printed.truncated);
         for line in lines.iter().take(shown.min(40)) {
-            println!("    {line}");
+            outln!("    {line}");
         }
         if shown > 40 {
-            println!("    ... ({} more lines)", shown - 40);
+            outln!("    ... ({} more lines)", shown - 40);
         }
         if printed.truncated {
-            println!("    {}", lines[lines.len() - 1]);
+            outln!("    {}", lines[lines.len() - 1]);
         }
     }
     if warnings.is_empty() {
-        println!("  ok: no problems found");
+        outln!("  ok: no problems found");
     }
     for w in &warnings {
-        println!("  warning: {w}");
+        outln!("  warning: {w}");
     }
     Ok(())
 }
@@ -1111,9 +1149,9 @@ fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
         "speedup": (picks.len() as f64 / parallel_s) / (1000.0 * times.len() as f64 / serial_total),
     });
     if c.json {
-        println!("{result}");
+        outln!("{result}");
     } else {
-        println!(
+        outln!(
             "{} at {}x{} ({}), {} frames timed",
             name_of(&path),
             meta.pixel_width,
@@ -1121,8 +1159,8 @@ fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
             meta.mode.name(),
             picks.len()
         );
-        println!("  load           {load_ms:8.1} ms");
-        println!(
+        outln!("  load           {load_ms:8.1} ms");
+        outln!(
             "  frame median   {:8.2} ms   mean {:.2}   p95 {:.2}   max {:.2}",
             pct(0.5),
             serial_total / times.len() as f64,
@@ -1130,7 +1168,7 @@ fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
             pct(1.0)
         );
         if threads > 1 {
-            println!(
+            outln!(
                 "  {threads} thread{}      {:8.1} frames/s  ({:.1}x, load included)",
                 if threads == 1 { " " } else { "s" },
                 result["parallel_fps"].as_f64().unwrap_or(0.0),
@@ -1161,9 +1199,9 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             ))
         })?;
         if c.json {
-            println!("{}", json!({"ok": true, "name": name, "source": src}));
+            outln!("{}", json!({"ok": true, "name": name, "source": src}));
         } else {
-            print!("{src}");
+            out!("{src}");
         }
         return Ok(());
     }
@@ -1230,17 +1268,17 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
                        "params": m.params})
             })
             .collect();
-        println!("{}", json!(list));
+        outln!("{}", json!(list));
         return Ok(());
     }
     if c.has("markdown") {
         for (name, src, m) in &entries {
             let notes = psanim::catalog::param_notes(src);
-            println!("## `/{name}`: {}\n", m.title.as_deref().unwrap_or(name));
+            outln!("## `/{name}`: {}\n", m.title.as_deref().unwrap_or(name));
             if let Some(d) = &m.description {
-                println!("{d}\n");
+                outln!("{d}\n");
             }
-            println!(
+            outln!(
                 "{}x{}, {:.1} s{}. `/x /{name} component`, then `/x << /Box [..] >> place`.\n",
                 m.width,
                 m.height,
@@ -1248,19 +1286,19 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
                 if m.looping { ", loops" } else { "" }
             );
             if !m.params.is_empty() {
-                println!("| Param | Default | Meaning |\n|---|---|---|");
+                outln!("| Param | Default | Meaning |\n|---|---|---|");
                 for (k, v) in &m.params {
                     let note = notes.get(k).map_or("", String::as_str);
-                    println!("| /{k} | `{v}` | {note} |");
+                    outln!("| /{k} | `{v}` | {note} |");
                 }
-                println!();
+                outln!();
             }
         }
         return Ok(());
     }
-    println!("Catalog (place with  /x /name component  then  /x << /Box [x y w h] >> place):\n");
+    outln!("Catalog (place with  /x /name component  then  /x << /Box [x y w h] >> place):\n");
     for (name, _, m) in &entries {
-        println!(
+        outln!(
             "  /{name:<12} {}x{} {}s{}  {}",
             m.width,
             m.height,
@@ -1270,28 +1308,28 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
         );
         let p = params(m);
         if !p.is_empty() {
-            println!("  {:<13} params: {}", "", p.join("  "));
+            outln!("  {:<13} params: {}", "", p.join("  "));
         }
     }
-    println!("\n`psanim catalog NAME` prints an entry's source.");
+    outln!("\n`psanim catalog NAME` prints an entry's source.");
     Ok(())
 }
 
 fn cmd_api(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["markdown", "libs"])?;
     if c.json {
-        println!("{}", psanim::api::to_json());
+        outln!("{}", psanim::api::to_json());
         return Ok(());
     }
     let libraries = || {
         for (name, _, what) in psanim::LIBRARIES {
-            println!("  /{name} use    {what}");
+            outln!("  /{name} use    {what}");
         }
     };
     if c.has("libs") {
-        println!("Libraries (load in setup, after `animation`):");
+        outln!("Libraries (load in setup, after `animation`):");
         libraries();
-        println!("\n`psanim api pkmotion` lists one library's words.");
+        outln!("\n`psanim api pkmotion` lists one library's words.");
         return Ok(());
     }
     let named = c
@@ -1303,16 +1341,16 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
         .filter(|w| psanim::api::library_of(w).is_some())
     {
         if c.has("markdown") {
-            print!("{}", psanim::api::library_markdown(lib).unwrap_or_default());
+            out!("{}", psanim::api::library_markdown(lib).unwrap_or_default());
             return Ok(());
         }
         let (_, title) = psanim::api::CATEGORIES
             .iter()
             .find(|c| c.0 == lib)
             .expect("a library has a category");
-        println!("{title}\n  load with: /{lib} use\n");
+        outln!("{title}\n  load with: /{lib} use\n");
         for e in psanim::api::API.iter().filter(|e| e.category == lib) {
-            println!("  {}", e.stack);
+            outln!("  {}", e.stack);
         }
         if lib == "pkmotion" {
             let of = |kind| {
@@ -1323,14 +1361,14 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
                     .collect::<Vec<_>>()
                     .join(" ")
             };
-            println!("\nEntrances: {}", of(psanim::motion::Kind::Entrance));
-            println!("Emphases: {}", of(psanim::motion::Kind::Emphasis));
+            outln!("\nEntrances: {}", of(psanim::motion::Kind::Entrance));
+            outln!("Emphases: {}", of(psanim::motion::Kind::Emphasis));
         }
-        println!("\n`psanim api NAME` explains one word.");
+        outln!("\n`psanim api NAME` explains one word.");
         return Ok(());
     }
     if c.has("markdown") {
-        print!("{}", psanim::api::to_markdown());
+        out!("{}", psanim::api::to_markdown());
         return Ok(());
     }
     if let Some(word) = &named {
@@ -1338,19 +1376,19 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
         // The two names a program defines for the engine to call.
         match word {
             "scene" => {
-                println!(
+                outln!(
                     "-  scene  -     (you define it; the engine calls it)\n\n  Draws one frame. Called once per frame on an empty operand stack, which it must leave empty, with a clean graphics state (no font, no path) and the interpreter's memory as setup left it. Read the time with `now`. Rename it with /Scene in the animation dictionary.\n"
                 );
                 return Ok(());
             }
             "step" => {
-                println!(
+                outln!(
                     "-  step  -      (optional; you define it; the engine calls it)\n\n  Advances a simulation by one tick. Defining it makes the movie stateful: it is called at /StepRate ticks per second (default: the FPS), in order, on an empty operand stack, and what it changes persists. Inside it `dt` is the tick length, `now` the tick's start, `frame` the tick index. Frame 0 is drawn before any tick. See the skill's modes.md.\n"
                 );
                 return Ok(());
             }
             "overlay" => {
-                println!(
+                outln!(
                     "-  overlay  -   (optional, persistent movies; you define it)\n\n  Drawn over each frame of a /Persist true movie as shown, then discarded: a brush, a caption, a vignette. It cannot change the painting.\n"
                 );
                 return Ok(());
@@ -1363,7 +1401,7 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
             } else {
                 "an entrance"
             };
-            println!(
+            outln!(
                 "/{}  is a motion ({kind}), not a word: {}.\n\n  Use it where a motion goes: {}.\n  Default {} s, easing /{}. In the pkmotion library (`/pkmotion use`); `psanim api pkmotion` lists them all.\n",
                 m.name,
                 m.what,
@@ -1395,9 +1433,9 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
                 }
             )));
         };
-        println!("{}\n\n  {}\n", e.stack, e.summary);
+        outln!("{}\n\n  {}\n", e.stack, e.summary);
         if let Some(lib) = psanim::api::library_of(e.category) {
-            println!("  In the {lib} library: load it with `/{lib} use`.\n");
+            outln!("  In the {lib} library: load it with `/{lib} use`.\n");
         }
         return Ok(());
     }
@@ -1405,17 +1443,17 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
         if psanim::api::library_of(key).is_some() {
             continue;
         }
-        println!("{title}");
+        outln!("{title}");
         for e in psanim::api::API.iter().filter(|e| e.category == *key) {
-            println!("  {}", e.stack);
+            outln!("  {}", e.stack);
         }
-        println!();
+        outln!();
     }
-    println!("Easings: {}", psanim::ease::NAMES.join(" "));
-    println!("Transitions: {}", psanim::TRANSITIONS.join(" "));
-    println!("\nLibraries (`psanim api pkmotion` lists one's words):");
+    outln!("Easings: {}", psanim::ease::NAMES.join(" "));
+    outln!("Transitions: {}", psanim::TRANSITIONS.join(" "));
+    outln!("\nLibraries (`psanim api pkmotion` lists one's words):");
     libraries();
-    println!(
+    outln!(
         "\n`psanim api NAME` explains one word; `psanim api --markdown` prints the full reference."
     );
     Ok(())

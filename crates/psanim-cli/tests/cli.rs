@@ -619,3 +619,56 @@ fn render_audio_warns_for_png_frames_and_rejects_bad_flags() {
     assert!(r["audio"].is_null(), "{r}");
     assert!(stderr.contains("--audio is ignored"), "{stderr}");
 }
+
+/// Every command that prints to stdout stops quietly when its reader has
+/// gone away (#243): no panic, nothing on stderr, status 141. The read end
+/// is closed before the run starts, so every write meets EPIPE.
+#[cfg(unix)]
+#[test]
+fn a_closed_stdout_ends_the_run_quietly() {
+    let ps = movie("closed_stdout", &format!("{HEAD}{SCENE}"));
+    let ps = ps.to_str().unwrap();
+    let runs: [&[&str]; 10] = [
+        &["--help"],
+        &["--version"],
+        &["api"],
+        &["api", "--json"],
+        &["api", "pkmotion"],
+        &["catalog"],
+        &["info", ps],
+        &["info", ps, "--json"],
+        &["check", ps, "--count", "2"],
+        &["check", ps, "--count", "2", "--json"],
+    ];
+    for args in runs {
+        let (read, write) = std::io::pipe().unwrap();
+        drop(read);
+        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .args(args)
+            .stdout(write)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr, "", "psanim {args:?}");
+        assert_eq!(out.status.code(), Some(141), "psanim {args:?}");
+    }
+}
+
+/// `psanim --help | head -1` prints the first line and nothing on stderr.
+#[cfg(unix)]
+#[test]
+fn help_piped_into_head_is_quiet() {
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "'{}' --help | head -1",
+            env!("CARGO_BIN_EXE_psanim")
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "psanim: programmable animation in PostScript\n"
+    );
+}
