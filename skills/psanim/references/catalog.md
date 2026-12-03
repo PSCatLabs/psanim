@@ -246,6 +246,21 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Top | `3` | blank lines fed before the first printed one |
 | /Window | `[720 640]` | the picture's size: width height |
 
+## `/eyes`: Eyes
+
+A pair of eyes whose pupils follow the pointer anywhere on the screen and which blink now and then, in a switchable style: normal, sexy, creepy, scary, cartoon, robot, sleepy, googly.
+
+240x120, 60.0 s, loops. `/x /eyes component`, then `/x << /Box [..] >> place`.
+
+| Param | Default | Meaning |
+|---|---|---|
+| /Height | `120` | its height in units |
+| /Iris | `null` | the iris colour by name (/blue /green /brown /hazel /grey /amber /red /violet /cyan), null for the style's |
+| /Lag | `null` | seconds the pupils trail the pointer, null for the style's |
+| /Seed | `0` | changes when the blinks and glances fall |
+| /Style | `/normal` | /normal /sexy /creepy /scary /cartoon /robot /sleepy /googly |
+| /Width | `240` | its width in units |
+
 ## `/fire`: Fire
 
 A flame that loops: stylized, as flat tongues in two or three colours, or realistic, a hot body with glow, flicker, rising embers and faint smoke. Height, width, intensity and wind take it from a candle to a campfire to a torch.

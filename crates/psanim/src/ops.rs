@@ -2197,6 +2197,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::Since(name));
         push_answer(i, v)
     });
+    // d steadyfor -> -   the picture holds for d more seconds (sleep).
+    reg(interp, ctx, "steadyfor", |i, ctx| {
+        let d = i.pop_f64()?;
+        ctx.borrow().promise_steady(d);
+        Ok(())
+    });
     reg(interp, ctx, "eventcount", |i, ctx| {
         let name = i.pop_name()?;
         let v = ctx.borrow().ask(Probe::Count(name));

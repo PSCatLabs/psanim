@@ -138,6 +138,10 @@ struct Entry {
     /// blur): the movie's clock read `time + offset` when it was asked.
     offset: f64,
     answer: u64,
+    /// For `sinceevent`: how many events had landed by then, so that
+    /// inside a promised steady window (`steadyfor`) the read counts as the
+    /// same while no new event lands, though its seconds have moved on.
+    count: Option<usize>,
 }
 
 /// The reads of the moment being drawn. Interior mutability, so the
@@ -149,6 +153,10 @@ pub(crate) struct Reads {
     overflow: Cell<bool>,
     /// The blur sample being drawn: its offset from the frame's time.
     offset: Cell<f64>,
+    /// The shortest `steadyfor` promise the frame made: seconds after the
+    /// frame's time during which its picture stays the same, given the
+    /// same inputs.
+    steady: Cell<Option<f64>>,
 }
 
 impl Reads {
@@ -158,6 +166,16 @@ impl Reads {
         self.entries.borrow_mut().clear();
         self.overflow.set(false);
         self.offset.set(0.0);
+        self.steady.set(None);
+    }
+
+    /// The program promised that its picture holds for `d` more seconds
+    /// (`steadyfor`); the shortest promise counts. Not a positive finite
+    /// number: no promise, and none can be kept.
+    pub fn promise_steady(&self, d: f64) {
+        let d = if d.is_finite() && d > 0.0 { d } else { 0.0 };
+        self.steady
+            .set(Some(self.steady.get().map_or(d, |s| s.min(d))));
     }
 
     /// The next reads belong to the blur sample at `offset` seconds after
@@ -175,6 +193,10 @@ impl Reads {
     /// the answer to the word.
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
         let answer = probe.ask(signals, g);
+        let count = match &probe {
+            Probe::Since(name) => Some(signals.last_event(name, g).1),
+            _ => None,
+        };
         let mut entries = self.entries.borrow_mut();
         let offset = self.offset.get();
         let fingerprint = answer.fingerprint();
@@ -192,6 +214,7 @@ impl Reads {
                     probe,
                     offset,
                     answer: fingerprint,
+                    count,
                 });
             }
         }
@@ -202,6 +225,7 @@ impl Reads {
     pub fn take(&self) -> Log {
         Log {
             time: self.time.get(),
+            steady: self.steady.get(),
             entries: std::mem::take(&mut *self.entries.borrow_mut()),
             complete: !self.overflow.get(),
         }
@@ -212,6 +236,8 @@ impl Reads {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Log {
     time: bool,
+    /// The frame's `steadyfor` promise, if it made one.
+    steady: Option<f64>,
     entries: Vec<Entry>,
     complete: bool,
 }
@@ -245,13 +271,24 @@ impl Drawn {
         if ticks_at(meta, time) != self.ticks {
             return false;
         }
-        if self.log.time && time.to_bits() != self.time.to_bits() {
+        // A promise covers later times only, up to its end: a loop's new
+        // round (an earlier time) draws again.
+        let steady = self
+            .log
+            .steady
+            .is_some_and(|d| time >= self.time && time < self.time + d);
+        if self.log.time && time.to_bits() != self.time.to_bits() && !steady {
             return false;
         }
-        self.log
-            .entries
-            .iter()
-            .all(|e| e.probe.ask(signals, time + e.offset).fingerprint() == e.answer)
+        self.log.entries.iter().all(|e| {
+            let g = time + e.offset;
+            match (&e.probe, e.count) {
+                // Within the promise the seconds since an event do not
+                // matter; a new event does.
+                (Probe::Since(name), Some(n)) if steady => signals.last_event(name, g).1 == n,
+                _ => e.probe.ask(signals, g).fingerprint() == e.answer,
+            }
+        })
     }
 
     pub fn summary(&self) -> FrameReads {

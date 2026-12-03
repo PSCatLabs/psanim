@@ -24,6 +24,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("crawl", include_str!("../catalog/crawl.ps")),
     ("credits", include_str!("../catalog/credits.ps")),
     ("dotmatrix", include_str!("../catalog/dotmatrix.ps")),
+    ("eyes", include_str!("../catalog/eyes.ps")),
     ("fire", include_str!("../catalog/fire.ps")),
     ("fireworks", include_str!("../catalog/fireworks.ps")),
     ("gauge", include_str!("../catalog/gauge.ps")),
