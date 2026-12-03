@@ -1062,7 +1062,9 @@ fn hosted_frame(entry: &str, params: &[(&str, psanim::Param)], t: f64) -> Result
 #[test]
 fn a_style_param_names_a_known_style_and_never_runs_another_word() {
     use psanim::Param;
-    let cases: [(&str, &[(&str, Param)], f64, &[&str]); 3] = [
+    // entry, its other params, the time drawn, the words given as /Style
+    type Case<'a> = (&'a str, &'a [(&'a str, Param)], f64, &'a [&'a str]);
+    let cases: [Case; 3] = [
         (
             "fire",
             &[],
