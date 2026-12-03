@@ -128,6 +128,16 @@ impl Signals {
         (n.checked_sub(1).map(|i| t - times[i]), n)
     }
 
+    /// The time of the most recent event at or before `t`, and how many
+    /// events have happened by then: which event `sinceevent` measures from.
+    pub(crate) fn last_event_at(&self, name: &str, t: f64) -> (Option<f64>, usize) {
+        let Some(times) = self.events.get(name) else {
+            return (None, 0);
+        };
+        let n = times.partition_point(|e| *e <= t);
+        (n.checked_sub(1).map(|i| times[i]), n)
+    }
+
     /// Add an event at time `t` to the track `name`: what a live host does
     /// when the viewer clicks or presses a key. Times may arrive in any
     /// order. Every event is kept, so `eventcount` and `sinceevent` answer

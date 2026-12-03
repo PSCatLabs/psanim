@@ -556,4 +556,10 @@ private func defaultAt(_ s: CGSize) -> CGRect { DesktopGeometry.defaultFrame(ind
     #expect(names(r.readings(at: 2.1, CGPoint(x: 31, y: 20))) == ["pointerx 2.1 31.0", "pointery 2.1 20.0"])
     // A loop's new round goes back in time: start the track again, even when still.
     #expect(names(r.readings(at: 0.1, CGPoint(x: 31, y: 20))) == ["pointerx 0.1 31.0", "pointery 0.1 20.0"])
+    // A new round after a long rest: earlier than the last frame, though later than the last reading.
+    var q = PointerRecorder()
+    _ = q.readings(at: 0, CGPoint(x: 5, y: 5))
+    _ = q.readings(at: 0.02, CGPoint(x: 6, y: 5))
+    #expect(q.readings(at: 59.99, CGPoint(x: 6, y: 5)).isEmpty)
+    #expect(names(q.readings(at: 0.03, CGPoint(x: 6, y: 5))) == ["pointerx 0.03 6.0", "pointery 0.03 5.0"])
 }

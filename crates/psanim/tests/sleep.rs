@@ -232,6 +232,35 @@ fn a_steady_promise_still_wakes_for_inputs() {
     assert!(check(&mut m, 4.1, 4.2, |_| {}));
 }
 
+/// Codex on #250: with motion blur, every sample must promise, or the frame
+/// keeps none: one sample still moving draws again.
+#[test]
+fn a_blurred_frame_keeps_a_promise_only_when_every_sample_made_one() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 /MotionBlur 2 /Shutter 1 >> animation
+         /scene { now 1.05 lt { now 10 mul 0 4 4 rectfill } { 5 steadyfor 10 0 4 4 rectfill } ifelse } def",
+    );
+    assert!(!check(&mut m, 1.0, 1.1, |_| {}), "one sample still moves");
+    assert!(check(&mut m, 1.1, 1.5, |_| {}), "both samples promise");
+}
+
+/// Codex on #250: a host that replaces an event track keeps the count but
+/// changes the last event: the promise does not cover it.
+#[test]
+fn a_steady_promise_wakes_when_the_last_event_is_replaced() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene { /s /click sinceevent def
+           s 0.5 lt { s 16 mul 0 8 8 rectfill } { 5 steadyfor } ifelse } def",
+    );
+    m.push_event("click", 0.1);
+    assert!(check(&mut m, 1.0, 1.5, |_| {}));
+    assert!(!check(&mut m, 1.5, 1.6, |m| {
+        m.clear_events("click");
+        m.push_event("click", 1.55);
+    }));
+}
+
 #[test]
 fn a_component_reads_its_own_clock() {
     // A still component: placing it is checked against the pixels, whatever

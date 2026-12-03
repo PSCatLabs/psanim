@@ -139,10 +139,11 @@ struct Entry {
     /// blur): the movie's clock read `time + offset` when it was asked.
     offset: f64,
     answer: u64,
-    /// For `sinceevent`: how many events had landed by then, so that
-    /// inside a promised steady window (`steadyfor`) the read counts as the
-    /// same while no new event lands, though its seconds have moved on.
-    count: Option<usize>,
+    /// For `sinceevent`: the last event's time (its bits) and how many
+    /// events had landed by then, so that inside a promised steady window
+    /// (`steadyfor`) the read counts as the same while that is still the
+    /// last event, though its seconds have moved on.
+    count: Option<(Option<u64>, usize)>,
 }
 
 /// The reads of the moment being drawn. Interior mutability, so the
@@ -154,10 +155,16 @@ pub(crate) struct Reads {
     overflow: Cell<bool>,
     /// The blur sample being drawn: its offset from the frame's time.
     offset: Cell<f64>,
-    /// The shortest `steadyfor` promise the frame made: seconds after the
-    /// frame's time during which its picture stays the same, given the
-    /// same inputs.
+    /// The shortest `steadyfor` promise the blur sample being drawn made.
+    sample_steady: Cell<Option<f64>>,
+    /// The frame's promise so far: the shortest of its finished samples'
+    /// (seconds after the frame's time during which its picture stays the
+    /// same, given the same inputs), none once a sample made none.
     steady: Cell<Option<f64>>,
+    /// How many blur samples have finished.
+    samples: Cell<u32>,
+    /// A blur sample has begun (`set_offset`).
+    sampling: Cell<bool>,
 }
 
 impl Reads {
@@ -167,7 +174,23 @@ impl Reads {
         self.entries.borrow_mut().clear();
         self.overflow.set(false);
         self.offset.set(0.0);
+        self.sample_steady.set(None);
         self.steady.set(None);
+        self.samples.set(0);
+        self.sampling.set(false);
+    }
+
+    /// The sample being drawn is done: the frame keeps a promise only when
+    /// every sample made one.
+    fn end_sample(&self) {
+        let mine = self.sample_steady.take();
+        let n = self.samples.get();
+        self.steady.set(match (n, mine, self.steady.get()) {
+            (0, m, _) => m,
+            (_, Some(m), Some(s)) => Some(m.min(s)),
+            _ => None,
+        });
+        self.samples.set(n + 1);
     }
 
     /// The program promised that its picture holds for `d` more seconds
@@ -175,13 +198,16 @@ impl Reads {
     /// number: no promise, and none can be kept.
     pub fn promise_steady(&self, d: f64) {
         let d = if d.is_finite() && d > 0.0 { d } else { 0.0 };
-        self.steady
-            .set(Some(self.steady.get().map_or(d, |s| s.min(d))));
+        self.sample_steady
+            .set(Some(self.sample_steady.get().map_or(d, |s| s.min(d))));
     }
 
     /// The next reads belong to the blur sample at `offset` seconds after
     /// the frame's time.
     pub fn set_offset(&self, offset: f64) {
+        if self.sampling.replace(true) {
+            self.end_sample();
+        }
         self.offset.set(offset);
     }
 
@@ -195,7 +221,10 @@ impl Reads {
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
         let answer = probe.ask(signals, g);
         let count = match &probe {
-            Probe::Since(name) => Some(signals.last_event(name, g).1),
+            Probe::Since(name) => {
+                let (at, n) = signals.last_event_at(name, g);
+                Some((at.map(f64::to_bits), n))
+            }
             _ => None,
         };
         let mut entries = self.entries.borrow_mut();
@@ -224,6 +253,7 @@ impl Reads {
 
     /// What was read, for the movie to keep once the frame is drawn.
     pub fn take(&self) -> Log {
+        self.end_sample();
         Log {
             time: self.time.get(),
             steady: self.steady.get(),
@@ -286,7 +316,10 @@ impl Drawn {
             match (&e.probe, e.count) {
                 // Within the promise the seconds since an event do not
                 // matter; a new event does.
-                (Probe::Since(name), Some(n)) if steady => signals.last_event(name, g).1 == n,
+                (Probe::Since(name), Some((at, n))) if steady => {
+                    let (now_at, now_n) = signals.last_event_at(name, g);
+                    now_n == n && now_at.map(f64::to_bits) == at
+                }
                 _ => e.probe.ask(signals, g).fingerprint() == e.answer,
             }
         })

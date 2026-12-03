@@ -735,7 +735,7 @@ public struct PointerRecorder: Equatable {
     public mutating func readings(at: Double, _ p: CGPoint) -> [(String, Double, Double)] {
         let x = Double(p.x), y = Double(p.y)
         var out: [(String, Double, Double)] = []
-        if let l = last, at >= l.t {
+        if let l = last, at >= l.t, at >= (prevAt ?? at) {
             if x != l.x || y != l.y {
                 if let pa = prevAt, pa > l.t, pa < at {
                     out += [("pointerx", pa, l.x), ("pointery", pa, l.y)]

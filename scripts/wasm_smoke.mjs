@@ -68,6 +68,12 @@ assert.deepEqual(pointerReadings(rec, 2, 30, 20), [
   ["pointerx", 1.5, 10], ["pointery", 1.5, 20], ["pointerx", 2, 30], ["pointery", 2, 20],
 ], "moved: where it rested until the last frame, then where it is");
 assert.deepEqual(pointerReadings(rec, 0.1, 30, 20), [["pointerx", 0.1, 30], ["pointery", 0.1, 20]], "a new round");
+// A new round whose frame comes after the last reading but before the last frame.
+const rec2 = {};
+pointerReadings(rec2, 0, 5, 5);
+pointerReadings(rec2, 0.02, 6, 5);
+assert.deepEqual(pointerReadings(rec2, 59.99, 6, 5), [], "still");
+assert.deepEqual(pointerReadings(rec2, 0.03, 6, 5), [["pointerx", 0.03, 6], ["pointery", 0.03, 5]], "a new round after a long rest");
 // The eyes follow it and sleep while it rests between blinks.
 engine.open(engine.catalog("eyes"), { scale: 0.25, params: { Style: "scary" } });
 const eyes = {};

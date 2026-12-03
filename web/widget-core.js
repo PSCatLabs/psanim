@@ -34,14 +34,14 @@ export function openMovie(engine, canvas, o) {
  * recorded when the pointer has moved, with the old place again at the
  * last frame's time, so the movie reads it still until then and moving
  * since (`signalago` does not glide across a long rest). The first frame,
- * and a time earlier than the last reading (a loop's new round, which
- * restarts the track), record where it is now. `rec` is the widget's
+ * and a time earlier than the last reading or the last frame (a loop's new
+ * round, which restarts the track), record where it is now. `rec` is the widget's
  * state for this, {} for a movie just opened.
  */
 export function pointerReadings(rec, at, x, y) {
   const out = [];
   const last = rec.last;
-  if (!last || at < last.t) {
+  if (!last || at < last.t || (rec.prevAt !== undefined && at < rec.prevAt)) {
     out.push(["pointerx", at, x], ["pointery", at, y]);
   } else if (x !== last.x || y !== last.y) {
     if (rec.prevAt > last.t && rec.prevAt < at) {
