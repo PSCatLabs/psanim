@@ -8,6 +8,7 @@
 //! the rest (procedures, `//name`, a name to run). Its size, nesting and
 //! element count are bounded, and it does not recurse past [`MAX_DEPTH`].
 
+use std::collections::HashMap;
 use std::fmt;
 
 use pscat::host::Value;
@@ -159,12 +160,24 @@ fn too_deep<T>() -> Result<T, ParamError> {
     ))
 }
 
-/// Put `key` in `entries`, a repeated key replacing the earlier value (as
-/// `>>` and `put` do).
-fn put(entries: &mut Vec<(String, Param)>, key: String, value: Param) {
-    match entries.iter_mut().find(|(k, _)| *k == key) {
-        Some(slot) => slot.1 = value,
-        None => entries.push((key, value)),
+/// A dictionary's entries in the order given, with an index so that a
+/// repeated key replaces the earlier value (as `>>` and `put` do) in
+/// constant time: a dictionary of many keys is not quadratic.
+#[derive(Default)]
+struct Entries {
+    list: Vec<(String, Param)>,
+    index: HashMap<String, usize>,
+}
+
+impl Entries {
+    fn put(&mut self, key: String, value: Param) {
+        match self.index.get(&key) {
+            Some(&i) => self.list[i].1 = value,
+            None => {
+                self.index.insert(key.clone(), self.list.len());
+                self.list.push((key, value));
+            }
+        }
     }
 }
 
@@ -203,8 +216,8 @@ fn from_json_value(
                 if k.len() > 127 {
                     return err("a key is longer than 127 bytes, too long for a name");
                 }
-                let x = from_json_value(x, depth + 1, count)?;
-                put(&mut entries, k.clone(), x);
+                // A JSON object's keys are already distinct.
+                entries.push((k.clone(), from_json_value(x, depth + 1, count)?));
             }
             Param::Dict(entries)
         }
@@ -297,7 +310,7 @@ impl Scanner<'_> {
                     return too_deep();
                 }
                 self.pos += 2;
-                let mut entries = Vec::new();
+                let mut entries = Entries::default();
                 loop {
                     self.skip_space();
                     let kat = self.pos;
@@ -307,7 +320,7 @@ impl Scanner<'_> {
                         }
                         Some(b'>') if self.src.get(self.pos + 1) == Some(&b'>') => {
                             self.pos += 2;
-                            return Ok(Param::Dict(entries));
+                            return Ok(Param::Dict(entries.list));
                         }
                         Some(_) => {
                             let Param::Name(key) = self.value(depth + 1)? else {
@@ -322,7 +335,7 @@ impl Scanner<'_> {
                                 return err(format!("the key /{key} has no value (byte {kat})"));
                             }
                             let v = self.value(depth + 1)?;
-                            put(&mut entries, key, v);
+                            entries.put(key, v);
                         }
                     }
                 }
@@ -655,6 +668,25 @@ mod tests {
         assert!(bad(&many).contains("more than"));
         let big = format!("({})", "x".repeat(MAX_BYTES));
         assert!(bad(&big).contains("at most"));
+        // Many distinct keys, inside every bound: not quadratic.
+        let started = std::time::Instant::now();
+        let keys: String = (0..45_000).map(|i| format!("/k{i} 0 ")).collect();
+        let Param::Dict(d) = lit(&format!("<<{keys}>>")) else {
+            panic!("a dictionary")
+        };
+        assert_eq!(d.len(), 45_000);
+        let keys: String = (0..45_000).map(|i| format!("\"k{i}\":0,")).collect();
+        let Param::Dict(d) =
+            Param::from_json(&format!("{{{}}}", keys.trim_end_matches(','))).unwrap()
+        else {
+            panic!("a dictionary")
+        };
+        assert_eq!(d.len(), 45_000);
+        assert!(
+            started.elapsed().as_secs_f64() < 5.0,
+            "{:?}",
+            started.elapsed()
+        );
         let parens = format!("{}{}", "(".repeat(50_000), ")".repeat(50_000));
         assert_eq!(
             lit(&parens),
@@ -693,6 +725,8 @@ mod tests {
         let mut interp = pscat::Interp::new();
         for s in [
             "[1 2.5 -3 +4 .5 5. 1e2 1E-2 -0.0 99999999999999999999]",
+            "[2147483647 2147483648 -2147483648 -2147483649]",
+            "[9223372036854775807 -9223372036854775808 9223372036854775808]",
             "/sym",
             "/",
             "/café",

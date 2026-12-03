@@ -804,6 +804,44 @@ pub unsafe extern "C" fn psanim_param(
     })
 }
 
+/// Give the next load a value for the program's `/name default param` as
+/// JSON: an array is an array, an object a dictionary with name keys, a
+/// string text (never a name), an integer an integer. Nothing in it is
+/// run. Returns 0, or 1 with the error (kind `param`) in [`psanim_error`];
+/// a failure also drops the values given so far for that load.
+///
+/// # Safety
+/// `h` must be a live handle; `name` and `json` NUL-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_param_json(
+    h: *mut PsanimMovie,
+    name: *const c_char,
+    json: *const c_char,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    status(m, |inner| {
+        // SAFETY: the caller's contract.
+        match unsafe { (arg(name), arg(json)) } {
+            (Some(n), Some(v)) => match Param::from_json(v) {
+                Ok(p) => {
+                    inner.params.insert(n.to_string(), p);
+                    0
+                }
+                Err(e) => {
+                    inner.params.clear();
+                    let msg = format!("parameter {n}: {e}");
+                    inner.set_error(&err_json("param", &msg), &msg);
+                    1
+                }
+            },
+            _ => bad_argument(inner, "a parameter's name or value"),
+        }
+    })
+}
+
 /// Load a program, replacing the handle's movie. `opts` may be null for
 /// the defaults. Returns 0, or 1 with the error in [`psanim_error`].
 ///

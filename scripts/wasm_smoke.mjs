@@ -65,6 +65,9 @@ const probe = "/A /A null param def /O /O null param def /S /S null param def <<
   "{ 1 } { 0 } ifelse 0 0 setrgbcolor 0 0 8 8 rectfill } def";
 engine.open(probe, { params: { A: [1, 2.5, "on"], O: { k: [6, 7], t: "x" }, S: "[1 2]" } });
 assert.equal(engine.render(0).data[0], 255, "arrays and objects arrive as values; strings stay text");
+const led = engine.open(engine.catalog("ledmatrix"), { scale: 0.25, params: { Grid: [65, 5], Colour: [1, 0.5, 0] } });
+engine.render(1);
+assert.ok(led.width > 0, "the ledmatrix example in docs/wasm.md opens and renders");
 let deep = [];
 for (let k = 0; k < 40; k++) deep = [deep];
 assert.throws(() => engine.open(probe, { params: { S: "kept?", A: deep } }),
