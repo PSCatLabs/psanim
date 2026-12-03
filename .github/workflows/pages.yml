@@ -15,8 +15,16 @@
 # checks that every film still renders on the release branch, but does not
 # deploy it.
 #
-# A pull request builds without deploying, so a film that stops rendering
-# is caught before it merges.
+# A pull request that can change a film builds without deploying, so a film
+# that stops rendering is caught before it merges (#226). The `paths` below
+# are what the film cache key covers (the engine id further down, and each
+# film's own files), the scripts that render or build the site, the browser
+# engine (only this workflow compiles it) and this file. A pull request that
+# touches none of them (docs, skills, tests, examples, the macOS host, other
+# workflows) starts no run. Its docs pages are still built: by the nightly
+# run on main, and by the tag run before any release deploys. The Pages
+# build is not a merge gate except for a film or the catalog
+# (docs/merge-checklist.md).
 #
 # The film cache. A cache saved by a run is restorable only by runs on the
 # same ref, plus every ref can restore main's. So only runs on main save it:
@@ -32,6 +40,22 @@ on:
   push:
     tags: ["v*.*.*"]
   pull_request:
+    paths:
+      - "gallery/**"
+      - "crates/psanim/src/**"
+      - "crates/psanim/lib/**"
+      - "crates/psanim/catalog/**"
+      - "crates/psanim/Cargo.toml"
+      - "crates/psanim-cli/src/**"
+      - "crates/psanim-cli/Cargo.toml"
+      - "crates/psanim-wasm/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/build_gallery.sh"
+      - "scripts/build_site.py"
+      - "scripts/build_wasm.sh"
+      - "scripts/site/**"
+      - ".github/workflows/pages.yml"
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:

@@ -1,7 +1,13 @@
 # The quality gate (SDLC.md, `quality_gate`): format, lint, the whole
 # test suite and the FFI smoke test, on every pull request and every push
 # to main or a release-* branch. Branch protection requires the `test` job
-# before a pull request can merge.
+# before a pull request can merge; it always runs.
+#
+# `ffi-macos` (the macOS runner, slow to queue) runs on every push to main
+# or a release-* branch and every manual run, but on a pull request only
+# when the pull request can change what it tests (#226): the `changes` job
+# decides, and a pull request that cannot shows `ffi-macos` as skipped,
+# which passes the merge query.
 name: CI
 
 on:
@@ -44,12 +50,51 @@ jobs:
       - name: FFI smoke (C)
         run: scripts/ffi_smoke.sh
 
+  # Whether a pull request can change what `ffi-macos` tests: the FFI crate,
+  # the macOS host, the engine it wraps (sources, the libraries and catalog
+  # compiled in, which the host's widgets use; its manifest), the workspace
+  # manifests, the smoke script and this file. Every other event says yes.
+  # The pull request's checkout is its merge commit with main, so the
+  # first parent is the base and the diff is exactly what would merge.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ffi: ${{ steps.diff.outputs.ffi }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+      - name: Which paths changed
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "ffi=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # A diff that cannot be made runs the job: never skip by accident.
+          if ! files=$(git diff --name-only --no-renames HEAD^1 HEAD); then
+            echo "::warning::could not diff the pull request; running ffi-macos"
+            echo "ffi=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          printf '%s\n' "$files"
+          re='^(crates/psanim-ffi/|hosts/macos/|crates/psanim/(src|lib|catalog)/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
+          if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
+          echo "ffi-macos needed: $ffi"
+          echo "ffi=$ffi" >> "$GITHUB_OUTPUT"
+
   # The same C smoke test on macOS, and the menu-bar widget host (#161,
   # hosts/macos/) that links the library: built with SwiftPM, its Swift
   # tests, and a headless render of every self-test widget. Not a
   # required check. macos-latest, as release.yml
   # uses: the macos-14 image is no longer offered ("not supported").
   ffi-macos:
+    needs: changes
+    # A job-level condition, not a workflow `paths` filter, so the job
+    # reports as skipped rather than missing and `test` is untouched.
+    if: needs.changes.outputs.ffi == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

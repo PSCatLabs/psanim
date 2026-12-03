@@ -277,6 +277,14 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   `main`, and merge engine changes together when you can: each one
   re-renders the whole gallery (in the nightly Pages run and at the next
   release).
+- **What CI gates a merge (#226).** `test` (required, runs on every pull
+  request) and `ffi-macos` (runs on a pull request only when it can change
+  the FFI, the macOS host or the engine; skipped passes). The Pages
+  `build` is not a merge gate, except for a pull request that changes a
+  film or the catalog, and runs on a pull request only when a film can
+  change (`pages.yml`'s `paths`). A queued or running Pages build counts
+  as passing for the merge-ready query; a failed one blocks.
+  `docs/merge-checklist.md` (before-merge item 4) has the commands.
 <!-- sdlc:repo-local:end merge-detail -->
 
 ## Release lifecycle
