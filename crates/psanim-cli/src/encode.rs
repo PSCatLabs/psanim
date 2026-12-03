@@ -46,6 +46,79 @@ impl Format {
     }
 }
 
+/// A soundtrack to mux beside the frames: the file, where its first sample
+/// plays in movie time, and the span of the movie this render covers.
+#[derive(Clone, Debug)]
+pub struct Soundtrack {
+    pub path: PathBuf,
+    /// The movie time, in seconds, at which the file's first sample plays.
+    /// Negative skips into the file.
+    pub offset: f64,
+    /// The movie time of the render's first frame (`first / fps`).
+    pub start: f64,
+    /// The length of the render (`frames / fps`).
+    pub seconds: f64,
+    /// The file's own length, from `ffprobe`.
+    pub source_seconds: f64,
+}
+
+/// How long a cut soundtrack takes to fade out.
+const FADE: f64 = 0.05;
+
+impl Soundtrack {
+    /// The file's length in seconds, from `ffprobe`. An error when ffprobe
+    /// is missing or the file holds no audio it can read.
+    pub fn probe(path: &Path) -> Result<f64, String> {
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "a:0"])
+            .args(["-show_entries", "stream=codec_type:format=duration"])
+            .args(["-of", "default=noprint_wrappers=1"])
+            .arg(path)
+            .output()
+            .map_err(|e| format!("--audio needs ffprobe (installed with ffmpeg): {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() || !text.contains("codec_type=audio") {
+            return Err(format!(
+                "--audio: {} holds no audio ffmpeg can read{}",
+                path.display(),
+                match String::from_utf8_lossy(&out.stderr).trim() {
+                    "" => String::new(),
+                    e => format!(" ({e})"),
+                }
+            ));
+        }
+        text.lines()
+            .find_map(|l| l.strip_prefix("duration="))
+            .and_then(|d| d.trim().parse::<f64>().ok())
+            .filter(|d| d.is_finite() && *d >= 0.0)
+            .ok_or_else(|| format!("--audio: cannot tell how long {} is", path.display()))
+    }
+
+    /// Whether the file runs past the end of the render, so it is cut there
+    /// (with a short fade) rather than padded with silence.
+    pub fn is_cut(&self) -> bool {
+        self.offset + self.source_seconds > self.start + self.seconds + 1e-6
+    }
+
+    /// The audio filter chain for the file as input 1: skip into the file
+    /// or delay it so it lines up with the render's first frame, pad with
+    /// silence, and cut to exactly the render's length.
+    fn filter(&self) -> String {
+        let skip = (self.start - self.offset).max(0.0);
+        let delay_ms = ((self.offset - self.start).max(0.0) * 1000.0).max(0.0);
+        let mut f = format!("[1:a]atrim=start={skip:.6},asetpts=PTS-STARTPTS");
+        if delay_ms > 0.0 {
+            f += &format!(",adelay=delays={delay_ms:.3}:all=1");
+        }
+        f += &format!(",apad,atrim=end={:.6}", self.seconds);
+        if self.is_cut() {
+            let d = FADE.min(self.seconds / 2.0);
+            f += &format!(",afade=t=out:st={:.6}:d={d:.6}", self.seconds - d);
+        }
+        f + "[a]"
+    }
+}
+
 pub fn ffmpeg_available() -> bool {
     Command::new("ffmpeg")
         .arg("-version")
@@ -80,6 +153,7 @@ impl Encoder {
         fps: f64,
         quality: Option<u32>,
         looping: bool,
+        audio: Option<&Soundtrack>,
     ) -> Result<Encoder, String> {
         if format == Format::PngSequence {
             std::fs::create_dir_all(out)
@@ -104,7 +178,24 @@ impl Encoder {
             .args(["-f", "rawvideo", "-pix_fmt", "rgba"])
             .args(["-s", &format!("{width}x{height}")])
             .args(["-r", &format!("{fps}")])
-            .args(["-i", "-", "-an"]);
+            .args(["-i", "-"]);
+        // GIF carries no sound; the caller has said so already.
+        let audio = audio.filter(|_| matches!(format, Format::Mp4 | Format::WebM));
+        match audio {
+            Some(a) => {
+                cmd.arg("-i")
+                    .arg(&a.path)
+                    .args(["-filter_complex", &a.filter()])
+                    .args(["-map", "0:v", "-map", "[a]"]);
+                match format {
+                    Format::Mp4 => cmd.args(["-c:a", "aac", "-b:a", "192k"]),
+                    _ => cmd.args(["-c:a", "libopus", "-b:a", "128k"]),
+                };
+            }
+            None => {
+                cmd.arg("-an");
+            }
+        }
         // yuv420p needs even dimensions; pad by a pixel when they are odd.
         let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
         match format {

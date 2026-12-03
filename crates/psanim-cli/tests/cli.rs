@@ -291,3 +291,246 @@ fn catalog_entry_source_is_json_with_json() {
     assert_eq!(r["name"], "spinner");
     assert!(r["source"].as_str().unwrap().starts_with("%!PS"), "{r}");
 }
+
+/// Whether ffmpeg, ffprobe and the two audio encoders `--audio` uses are
+/// here. A test that needs them says so and passes without them.
+fn have_audio_tools() -> bool {
+    let ok = |tool: &str| {
+        Command::new(tool)
+            .arg("-version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !ok("ffmpeg") || !ok("ffprobe") {
+        return false;
+    }
+    let encoders = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    encoders.contains(" aac ") && encoders.contains("libopus")
+}
+
+/// A mono 48 kHz 16-bit WAV, `seconds` long, with a 10 ms 1 kHz click at
+/// the start of every second.
+fn click_wav(path: &std::path::Path, seconds: f64) {
+    let rate = 48_000u32;
+    let n = (seconds * rate as f64).round() as u32;
+    let mut b = Vec::with_capacity(44 + 2 * n as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + 2 * n).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    b.extend_from_slice(&1u16.to_le_bytes()); // mono
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(2 * rate).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(2 * n).to_le_bytes());
+    for i in 0..n {
+        let in_second = i % rate;
+        let v = if in_second < rate / 100 {
+            let t = in_second as f64 / rate as f64;
+            (20_000.0 * (2.0 * std::f64::consts::PI * 1000.0 * t).sin()) as i16
+        } else {
+            0
+        };
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+/// The length of the file's video or audio stream, from ffprobe (WebM has
+/// no stream duration, only a DURATION tag).
+fn stream_seconds(file: &std::path::Path, kind: &str) -> f64 {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", kind])
+        .args(["-show_entries", "stream=duration:stream_tags=DURATION"])
+        .args(["-of", "default=noprint_wrappers=1"])
+        .arg(file)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if let Some(d) = line.strip_prefix("duration=")
+            && let Ok(s) = d.parse::<f64>()
+        {
+            return s;
+        }
+        if let Some(d) = line.strip_prefix("TAG:DURATION=") {
+            let p: Vec<f64> = d.split(':').map(|x| x.parse().unwrap()).collect();
+            return p[0] * 3600.0 + p[1] * 60.0 + p[2];
+        }
+    }
+    panic!("no {kind} stream duration in {}: {text}", file.display());
+}
+
+/// The times, in seconds, at which the file's audio goes from silence to a click.
+fn click_onsets(file: &std::path::Path) -> Vec<f64> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(file)
+        .args([
+            "-map", "0:a", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut onsets = Vec::new();
+    let mut last_loud: Option<usize> = None;
+    for (i, s) in out.stdout.chunks_exact(2).enumerate() {
+        let v = i16::from_le_bytes([s[0], s[1]]).unsigned_abs();
+        if v > 3000 {
+            if last_loud.is_none_or(|l| i - l > 24_000) {
+                onsets.push(i as f64 / 48_000.0);
+            }
+            last_loud = Some(i);
+        }
+    }
+    onsets
+}
+
+#[test]
+fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let click = dir.join("click_5s.wav");
+    click_wav(&click, 5.3);
+    // A frame of white on every whole second, black otherwise.
+    let ps = movie(
+        "flash",
+        "<< /Size [64 48] /Duration 3 /FPS 30 >> animation\n\
+         /scene { globaltime 30 mul round cvi 30 mod 0 eq { 1 } { 0 } ifelse setgray 0 0 64 48 rectfill } def",
+    );
+    let frame = 1.0 / 30.0;
+    let render = |out: &str, extra: &[&str]| {
+        let out = dir.join(out);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            click.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(extra.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        (out, r)
+    };
+    // The whole movie: the 5.3 s track is cut to 3 s; clicks at 0, 1, 2.
+    // A range that starts off the second: the track starts at 0.4 s too, so
+    // the clicks of seconds 1 and 2 land 0.6 s and 1.6 s into the file.
+    for (name, extra, seconds, want) in [
+        ("flash.mp4", &[][..], 3.0, &[0.0, 1.0, 2.0][..]),
+        ("flash.webm", &[][..], 3.0, &[0.0, 1.0, 2.0][..]),
+        (
+            "flash_range.mp4",
+            &["--from", "0.4", "--to", "2.5"][..],
+            2.1,
+            &[0.6, 1.6][..],
+        ),
+        (
+            "flash_range.webm",
+            &["--from", "0.4", "--to", "2.5"][..],
+            2.1,
+            &[0.6, 1.6][..],
+        ),
+    ] {
+        let (out, r) = render(name, extra);
+        assert_eq!(r["audio"]["cut"], true, "{r}");
+        assert_eq!(
+            r["audio"]["codec"],
+            if name.ends_with("mp4") { "aac" } else { "opus" }
+        );
+        let (v, a) = (stream_seconds(&out, "v:0"), stream_seconds(&out, "a:0"));
+        assert!((v - seconds).abs() < frame, "{name}: video {v}");
+        assert!((a - v).abs() < frame, "{name}: audio {a} vs video {v}");
+        let got = click_onsets(&out);
+        assert_eq!(got.len(), want.len(), "{name}: clicks at {got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < frame, "{name}: click at {g}, want {w}");
+        }
+    }
+    // A short track is padded with silence to the movie's length; an
+    // offset delays it.
+    let short = dir.join("click_1s.wav");
+    click_wav(&short, 1.5);
+    let out = dir.join("flash_short.mp4");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "--audio".as_ref(),
+        short.as_os_str(),
+        "--audio-offset".as_ref(),
+        "1".as_ref(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["audio"]["cut"], false, "{r}");
+    assert!((stream_seconds(&out, "a:0") - 3.0).abs() < frame);
+    let got = click_onsets(&out);
+    assert!(
+        got.len() == 2 && (got[0] - 1.0).abs() < frame && (got[1] - 2.0).abs() < frame,
+        "{got:?}"
+    );
+}
+
+#[test]
+fn render_audio_warns_for_a_gif_and_rejects_a_bad_file() {
+    let ps = movie("audio_flags", &format!("{HEAD}{SCENE}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let missing = dir.join("no_such_track.wav");
+    let png_dir = dir.join("audio_flags_frames");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "--audio".as_ref(),
+        missing.as_os_str(),
+        "-o".as_ref(),
+        png_dir.as_os_str(),
+    ]);
+    assert_eq!(
+        (code, &r["error"]["kind"]),
+        (2, &serde_json::json!("usage")),
+        "{r}"
+    );
+    for bad in ["NaN", "inf"] {
+        let (code, r, _) = run_raw(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--audio".as_ref(),
+            ps.as_os_str(),
+            "--audio-offset".as_ref(),
+            bad.as_ref(),
+            "-o".as_ref(),
+            png_dir.as_os_str(),
+        ]);
+        assert_eq!(code, 2, "{bad}: {r}");
+    }
+    // A PNG sequence has no sound: a warning, and the frames anyway.
+    let track = dir.join("click_for_png.wav");
+    click_wav(&track, 1.0);
+    let (code, r, stderr) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "--audio".as_ref(),
+        track.as_os_str(),
+        "-o".as_ref(),
+        png_dir.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert!(r["audio"].is_null(), "{r}");
+    assert!(stderr.contains("--audio is ignored"), "{stderr}");
+}
