@@ -153,7 +153,9 @@ set the bounds one by one; `--read-root DIR` allows reads under DIR
 ## Exit status
 
 0 success; 1 the program has an error; 2 bad usage; 3 output failed
-(cannot write, ffmpeg missing or failed).
+(cannot write, ffmpeg missing or failed); 141 the reader of stdout went
+away early, as in `psanim api | head`: the run stops quietly, the status
+a shell gives a command killed by SIGPIPE.
 
 ## `check`, in detail
 
