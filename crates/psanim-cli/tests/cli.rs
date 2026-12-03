@@ -498,6 +498,35 @@ fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
     assert_eq!(code, 0, "{r}");
     assert!((stream_seconds(&late, "a:0") - 1.0).abs() < frame, "{r}");
     assert!(click_onsets(&late).is_empty());
+    // A container whose audio starts at 2 s on its own clock: times count
+    // from the first sample, so --from 1.4 skips 1.4 s of sound.
+    let shifted = dir.join("click_at_2.mka");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-itsoffset", "2", "-i"])
+        .arg(&click)
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&shifted)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let shifted_out = dir.join("flash_shifted.mp4");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "--audio".as_ref(),
+        shifted.as_os_str(),
+        "--from".as_ref(),
+        "1.4".as_ref(),
+        "-o".as_ref(),
+        shifted_out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert!(
+        (r["audio"]["source_seconds"].as_f64().unwrap() - 5.3).abs() < 0.01,
+        "{r}"
+    );
+    let got = click_onsets(&shifted_out);
+    assert!(got.len() == 1 && (got[0] - 0.6).abs() < frame, "{got:?}");
     let got = click_onsets(&out);
     assert!(
         got.len() == 2 && (got[0] - 1.0).abs() < frame && (got[1] - 2.0).abs() < frame,

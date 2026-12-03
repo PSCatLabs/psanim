@@ -72,7 +72,10 @@ impl Soundtrack {
     pub fn probe(path: &Path) -> Result<f64, Result<String, String>> {
         let out = Command::new("ffprobe")
             .args(["-v", "error", "-select_streams", "a:0"])
-            .args(["-show_entries", "stream=codec_type:format=duration"])
+            .args([
+                "-show_entries",
+                "stream=codec_type,start_time:format=duration",
+            ])
             .args(["-of", "default=noprint_wrappers=1"])
             .arg(path)
             .output()
@@ -92,10 +95,18 @@ impl Soundtrack {
                 }
             )));
         }
-        text.lines()
-            .find_map(|l| l.strip_prefix("duration="))
-            .and_then(|d| d.trim().parse::<f64>().ok())
-            .filter(|d| d.is_finite() && *d >= 0.0)
+        let field = |name: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(name))
+                .and_then(|d| d.trim().parse::<f64>().ok())
+                .filter(|d| d.is_finite())
+        };
+        // The container's length counts from its own zero; the sound starts
+        // at the audio stream's start time.
+        let start = field("start_time=").unwrap_or(0.0).max(0.0);
+        field("duration=")
+            .filter(|d| *d >= 0.0)
+            .map(|d| (d - start).max(0.0))
             .ok_or_else(|| {
                 Ok(format!(
                     "--audio: cannot tell how long {} is",
@@ -116,7 +127,9 @@ impl Soundtrack {
     fn filter(&self) -> String {
         let skip = (self.start - self.offset).max(0.0);
         let delay_ms = ((self.offset - self.start).max(0.0) * 1000.0).max(0.0);
-        let mut f = format!("[1:a]atrim=start={skip:.6},asetpts=PTS-STARTPTS");
+        // Time from the file's first sample, whatever timestamp its container
+        // starts the audio at; then skip into it.
+        let mut f = format!("[1:a]asetpts=PTS-STARTPTS,atrim=start={skip:.6},asetpts=PTS-STARTPTS");
         if delay_ms > 0.0 {
             f += &format!(",adelay=delays={delay_ms:.3}:all=1");
         }
