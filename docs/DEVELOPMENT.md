@@ -194,7 +194,8 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   change to docs only starts no pull-request run; the nightly run on
   `main` and the release tag's run build its pages.
 - A change to the engine, the libraries, the catalog or the PSCat pin:
-  every film is rendered again, about an hour.
+  every film is rendered again (`docs/benchmarks.md`, "The Pages
+  gallery render", has how long).
 - A release changes the version in `Cargo.toml`, which is in the engine
   id, so a release tag renders every film again before it deploys.
 - A merge does not wait for the pull request's Pages run, except for a
@@ -203,6 +204,18 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
 - Merging engine changes together still saves rendering: each one
   re-renders the gallery in the next nightly run and in its pull
   request's own Pages run.
+- The workflow renders through `scripts/render_gallery.py`, which runs
+  several films at once (single-threaded films beside the pure ones,
+  longest first by the previous run's times) and calls
+  `scripts/build_gallery.sh` once per film, so the cache keys and the
+  films are what that script alone makes. It writes
+  `site/gallery/timings.json` (published with the site) and a per-film
+  table in the job's summary, and flags a film whose CPU seconds grew by
+  more than 25% over its previous render. Each gallery page shows the
+  film's times. `docs/benchmarks.md` has the measured runs.
+- A manual run on a branch builds without deploying: use it to measure a
+  change to the render (`gh workflow run pages.yml --ref <branch> -f
+  force=true`).
 
 ### Moving the PSCat pin
 
