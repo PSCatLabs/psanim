@@ -66,32 +66,42 @@ pub struct Soundtrack {
 const FADE: f64 = 0.05;
 
 impl Soundtrack {
-    /// The file's length in seconds, from `ffprobe`. An error when ffprobe
-    /// is missing or the file holds no audio it can read.
-    pub fn probe(path: &Path) -> Result<f64, String> {
+    /// The file's length in seconds, from `ffprobe`. `Err(Ok(..))` when the
+    /// file holds no audio it can read (the caller's mistake);
+    /// `Err(Err(..))` when ffprobe itself cannot run (the machine's).
+    pub fn probe(path: &Path) -> Result<f64, Result<String, String>> {
         let out = Command::new("ffprobe")
             .args(["-v", "error", "-select_streams", "a:0"])
             .args(["-show_entries", "stream=codec_type:format=duration"])
             .args(["-of", "default=noprint_wrappers=1"])
             .arg(path)
             .output()
-            .map_err(|e| format!("--audio needs ffprobe (installed with ffmpeg): {e}"))?;
+            .map_err(|e| {
+                Err(format!(
+                    "--audio needs ffprobe (installed with ffmpeg): {e}"
+                ))
+            })?;
         let text = String::from_utf8_lossy(&out.stdout);
         if !out.status.success() || !text.contains("codec_type=audio") {
-            return Err(format!(
+            return Err(Ok(format!(
                 "--audio: {} holds no audio ffmpeg can read{}",
                 path.display(),
                 match String::from_utf8_lossy(&out.stderr).trim() {
                     "" => String::new(),
                     e => format!(" ({e})"),
                 }
-            ));
+            )));
         }
         text.lines()
             .find_map(|l| l.strip_prefix("duration="))
             .and_then(|d| d.trim().parse::<f64>().ok())
             .filter(|d| d.is_finite() && *d >= 0.0)
-            .ok_or_else(|| format!("--audio: cannot tell how long {} is", path.display()))
+            .ok_or_else(|| {
+                Ok(format!(
+                    "--audio: cannot tell how long {} is",
+                    path.display()
+                ))
+            })
     }
 
     /// Whether the file runs past the end of the render, so it is cut there

@@ -480,6 +480,24 @@ fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
     assert_eq!(code, 0, "{r}");
     assert_eq!(r["audio"]["cut"], false, "{r}");
     assert!((stream_seconds(&out, "a:0") - 3.0).abs() < frame);
+    // A range that starts after the track has ended: all silence, still
+    // as long as the video (and ffmpeg still finishes).
+    let late = dir.join("flash_late.webm");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "--audio".as_ref(),
+        short.as_os_str(),
+        "--from".as_ref(),
+        "2".as_ref(),
+        "--to".as_ref(),
+        "3".as_ref(),
+        "-o".as_ref(),
+        late.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert!((stream_seconds(&late, "a:0") - 1.0).abs() < frame, "{r}");
+    assert!(click_onsets(&late).is_empty());
     let got = click_onsets(&out);
     assert!(
         got.len() == 2 && (got[0] - 1.0).abs() < frame && (got[1] - 2.0).abs() < frame,
@@ -488,7 +506,7 @@ fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
 }
 
 #[test]
-fn render_audio_warns_for_a_gif_and_rejects_a_bad_file() {
+fn render_audio_warns_for_png_frames_and_rejects_bad_flags() {
     let ps = movie("audio_flags", &format!("{HEAD}{SCENE}"));
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let missing = dir.join("no_such_track.wav");

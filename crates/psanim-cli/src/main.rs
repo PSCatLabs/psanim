@@ -465,7 +465,10 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // The file's length, known before rendering: a file ffmpeg cannot read
     // fails now, not after the last frame.
     let source_seconds = match &audio_file {
-        Some(f) if with_sound => Some(Soundtrack::probe(f).map_err(usage)?),
+        Some(f) if with_sound => Some(Soundtrack::probe(f).map_err(|e| match e {
+            Ok(bad_file) => usage(bad_file),
+            Err(no_tool) => Fail::Output(no_tool),
+        })?),
         _ => None,
     };
     let mut movie = Movie::load(&source, &opts)?;

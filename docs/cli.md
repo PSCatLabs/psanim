@@ -63,9 +63,10 @@ threads (default one per core; stateful and persistent movies use one).
 ### A soundtrack
 
 `render --audio FILE` muxes a sound file into the video: AAC in an MP4,
-Opus in a WebM. Any file ffmpeg can read will do (WAV, Ogg, MP3, ...);
-`ffprobe`, which comes with ffmpeg, reads its length before the render
-starts, so a file that holds no audio fails at once (exit 2).
+Opus in a WebM. The input is any file ffmpeg can decode; WAV and Ogg
+Opus are the ones run. `ffprobe`, which comes with ffmpeg, reads its
+length before the render starts, so a file that holds no audio fails at
+once (exit 2; a missing ffprobe is exit 3, like a missing ffmpeg).
 
 ```sh
 psanim render gallery/fresh/fresh.ps --audio gallery/fresh/fresh.ogg -o fresh.mp4
