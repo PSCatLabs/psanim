@@ -1,6 +1,6 @@
 # The trailer
 
-A 23.8 second launch trailer (1280x720, 30 fps; 1080x1080 with
+A 25.9 second launch trailer (1280x720, 30 fps; 1080x1080 with
 `--param shape=square`) made of the gallery itself:
 
 1. **The wall** (0 to 3 s): nine gallery films playing at once in a three
@@ -9,15 +9,22 @@ A 23.8 second launch trailer (1280x720, 30 fps; 1080x1080 with
    settles back from a little closer. The hook leaves at 1.5 s, the wall
    lights up, and the camera pushes into the middle tile, the neon sign,
    until it fills the frame.
-2. **The cut** (3 to 18.9 s): seven films full frame, two and a half to
+2. **The cut** (3 to 21 s): six films full frame, two and a half to
    three seconds each, joined by psanim's own transitions (dissolve, zoom,
    wipe, iris, push): Neon (the second line strikes), Halftone (the sun
    comes up through the ink screens), A Turing machine at work (the busy
    beaver's long stretch, at four times speed and a little closer than the
    film frames it), Departures (the board turns over), Midnight (23:59:59
-   melts into 00:00:00), Banner (the sheets close up into HELLO) and
-   Huzzah (the release lands and the sky fills).
-3. **The title** (18.9 to 23.8 s): the logo, "animation in PostScript" and
+   melts into 00:00:00), then the source beat, then Huzzah (the release
+   lands and the sky fills).
+   - **The source beat** (13.5 to 18.1 s): a short film, `wash.ps`
+     beside this file, painting a lake at dusk in PSCat's paintkit
+     watercolours, next to its own program, with "This whole film: N
+     lines" under it. The line that loads paintkit stays lit, and so does
+     the wash being brushed on. In the wide cut the whole program is on
+     the left; in the square cut the film is on top and the program,
+     larger, scrolls through every line below it.
+3. **The title** (20.5 to 25.9 s): the logo, "animation in PostScript" and
    `pscatlabs.github.io/psanim`, over a strip of the same films still
    running and drifting left. The strip comes to rest, films and all, for
    the last second and a half, so the film ends on a still card.
@@ -33,6 +40,18 @@ Render them from the repository's root; the files land where `-o` says
 (the launch posts used `out/trailer/`, which git ignores).
 
 ## How it is made
+
+- **The source on screen is the file.** `(wash.ps) readtext` reads
+  `wash.ps` whole when the trailer loads, and pkcode's `codetokens` and
+  `codeblock` draw it, so the program shown and the line count under it
+  (the number of lines `codetokens` found, which is `wc -l wash.ps` for a
+  file that ends in a newline) cannot drift from the film. The lines it
+  lights are found in the text too (the one naming `paintkit.ps`, and the
+  six that end in `wash`); the trailer stops with an error if they are
+  not there.
+- **Short enough to read.** `wash.ps` is written to be shown: its lines
+  fit the panel at a legible size, and it is a whole movie on its own
+  (`psanim check gallery/trailer/wash.ps`).
 
 - **Every clip is the real film, drawn live.** Each film is read as a
   component from its own directory (`/f-neon (../neon/neon.ps)
