@@ -1,5 +1,9 @@
 //! `psanim`: preview, check and render PostScript animations.
 
+// Stdout goes through `out!`/`outln!`, which end the run quietly when the
+// reader has gone away (#243); a bare `print!` would panic there.
+#![deny(clippy::print_stdout)]
+
 mod args;
 mod encode;
 mod scan;
@@ -31,12 +35,12 @@ fn emit(args: std::fmt::Arguments) {
     }
 }
 
-/// `out!` through [`emit`].
+/// `print!` through [`emit`].
 macro_rules! out {
     ($($arg:tt)*) => { emit(format_args!($($arg)*)) };
 }
 
-/// `outln!` through [`emit`].
+/// `println!` through [`emit`].
 macro_rules! outln {
     () => { emit(format_args!("\n")) };
     ($($arg:tt)*) => { emit(format_args!("{}\n", format_args!($($arg)*))) };
