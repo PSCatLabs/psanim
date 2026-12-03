@@ -177,8 +177,14 @@ fn a_steady_promise_sleeps_through_the_clock_until_it_ends() {
     assert!(check(&mut m, 0.0, 1.0, |_| {}), "inside the promise");
     assert!(check(&mut m, 1.0, 1.7, |_| {}));
     assert!(!check(&mut m, 1.7, 1.85, |_| {}), "past it: the blink");
-    assert!(!check(&mut m, 1.85, 1.9, |_| {}), "no promise while it blinks");
-    assert!(!check(&mut m, 2.5, 2.0, |_| {}), "earlier: a loop's new round");
+    assert!(
+        !check(&mut m, 1.85, 1.9, |_| {}),
+        "no promise while it blinks"
+    );
+    assert!(
+        !check(&mut m, 2.5, 2.0, |_| {}),
+        "earlier: a loop's new round"
+    );
     // A promise inside a time scope is no promise, and cancels the frame's.
     for scoped in [
         "0 10 { 5 steadyfor } during",
