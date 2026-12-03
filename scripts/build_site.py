@@ -14,6 +14,7 @@ Sources of truth, none duplicated here:
   gallery/*/                                      pieces: source, README, rendered outputs
   scripts/site/*.svg.html                        diagrams
 """
+import hashlib
 import html
 import json
 import os
@@ -206,20 +207,37 @@ def with_films(text, stem):
             cur[1].append(line)
     dest = SITE / "cookbook"
     dest.mkdir(exist_ok=True)
+    engine = engine_id()
     for name, body in films:
         if not body.lstrip().startswith("%!PS"):
             use = " ".join(f"/{l} use" for l in LIBRARIES)
             body = ("<< /Size [640 360] /Duration 4 /FPS 30 /Background [0.05 0.06 0.09] >> animation\n"
                     f"{use}\n/scene {{\n{body}\n}} def\n")
-        ps, mp4 = dest / f"{name}.ps", dest / f"{name}.mp4"
-        if mp4.exists() and ps.exists() and ps.read_text() == body:
-            continue                      # unchanged since the last build
+        ps, mp4, stamp = dest / f"{name}.ps", dest / f"{name}.mp4", dest / f"{name}.engine"
+        if (mp4.exists() and ps.exists() and ps.read_text() == body
+                and stamp.exists() and stamp.read_text() == engine):
+            continue                      # same example, same engine, since the last build
+        stamp.unlink(missing_ok=True)
         ps.write_text(body)
         done = subprocess.run([str(PSANIM), "render", str(ps), "-o", str(mp4), "-q"], capture_output=True, text=True)
         if done.returncode != 0:
             print(f"  (cookbook: {name} failed: {done.stderr.strip()[:200]})")
             ps.unlink()
+        else:
+            stamp.write_text(engine)
     return "\n".join(out)
+
+_ENGINE = None
+
+def engine_id():
+    """What rendered the cookbook films, as build_gallery.sh keys its films:
+    GALLERY_ENGINE_ID when set, else the binary's hash. A film made by
+    another engine is rendered again. (CI does not cache site/cookbook, so
+    this matters for local rebuilds.)"""
+    global _ENGINE
+    if _ENGINE is None:
+        _ENGINE = os.environ.get("GALLERY_ENGINE_ID") or hashlib.sha256(PSANIM.read_bytes()).hexdigest()
+    return _ENGINE
 
 REPO_URL = "https://github.com/PSCatLabs/psanim"
 

@@ -97,7 +97,15 @@ impl Common {
                 "seed" => c.seed = Some(num(flag, &value(&mut it)?)?),
                 "threads" => c.threads = num(flag, &value(&mut it)?)?,
                 "max-steps" => c.max_steps = Some(num::<f64>(flag, &value(&mut it)?)? as u64),
-                "max-seconds" => c.max_seconds = Some(num(flag, &value(&mut it)?)?),
+                "max-seconds" => {
+                    let v = value(&mut it)?;
+                    let s: f64 = num(flag, &v)?;
+                    // Negative, NaN, infinite or too large is not a duration.
+                    std::time::Duration::try_from_secs_f64(s).map_err(|_| {
+                        format!("--{flag}: '{v}' is not a number of seconds (0 or more)")
+                    })?;
+                    c.max_seconds = Some(s);
+                }
                 "max-memory-mb" => c.max_memory_mb = Some(num(flag, &value(&mut it)?)?),
                 "motion-blur" => c.motion_blur = Some(num(flag, &value(&mut it)?)?),
                 "shutter" => c.shutter = Some(num(flag, &value(&mut it)?)?),

@@ -197,7 +197,33 @@ impl Encoder {
                     Err(format!("ffmpeg failed ({status}): {}", said.trim()))
                 }
             }
-            Encoder::Pngs { .. } => Ok(()),
+            Encoder::Pngs { dir, count } => remove_stale_frames(&dir, count),
         }
     }
+}
+
+/// Remove the `frame_NNNNN.png` files numbered `count` or later, left by an
+/// earlier, longer render into the same directory, so the sequence holds
+/// this render's frames and no others. Other files are left alone.
+fn remove_stale_frames(dir: &Path, count: u64) -> Result<(), String> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(index) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("frame_"))
+            .and_then(|n| n.strip_suffix(".png"))
+            .filter(|d| d.len() >= 5 && d.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|d| d.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if index >= count {
+            let path = entry.path();
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("cannot remove the stale frame {}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
 }

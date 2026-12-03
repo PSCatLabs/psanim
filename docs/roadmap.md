@@ -78,8 +78,9 @@ What psanim does not do today, stated plainly, and what would come next.
   draws blanks unreported. Still byte text: splitflap's 256-entry drum,
   and chat's big-emoji line, which knows only `:name:` emoji. In a UTF-8 font `'`
   draws straight; write `’` for the curly one.
-- `showin` and `node` labels do not wrap or shrink a long string by
-  themselves; `kinetic` has no tracking option.
+- `showin` does not wrap or shrink a long string by itself; a `node`
+  label shrinks to fit its box when the node has no `/Size`, but does not
+  wrap. `kinetic` has no tracking option.
 - pkchart has no stacked or grouped bars, no log scales, no unit charts,
   and ticks re-pick abruptly while a range animates.
 - pkdiagram has no automatic layout: boxes are placed by the author.
