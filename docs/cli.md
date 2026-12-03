@@ -13,7 +13,7 @@ psanim <command> <program.ps> [options]
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs. |
 | `bench` | Times loading and rendering, serial and on all cores. |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json`. |
-| `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source; `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
+| `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
 
 Every command takes `--json` for a machine-readable result on stdout.
 Errors are JSON too in that mode, with `"ok": false`.
@@ -62,7 +62,11 @@ threads (default one per core; stateful and persistent movies use one).
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
 WebM (VP9, yuv420p), GIF, PNG sequence. PNG frames keep transparency;
 video is flattened onto the background colour (black when the background
-is transparent).
+is transparent). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+... in the directory; a render into a directory that already holds a
+longer sequence removes the old `frame_NNNNN.png` files past its own last
+frame once it succeeds, so the directory holds one render's frames. Other
+files there are left alone.
 
 ### LED grids at true size
 

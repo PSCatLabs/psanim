@@ -183,3 +183,111 @@ fn check_does_not_warn_about_definitions_before_animation() {
     );
     assert_eq!(preamble_warning(&r), None);
 }
+
+/// Run `psanim <args...>` with `--json` and return the exit code, the last
+/// line of stdout parsed, and stderr (which must hold no panic).
+fn run_raw(args: &[&std::ffi::OsStr]) -> (i32, serde_json::Value, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    let value = serde_json::from_str(stdout.lines().last().unwrap_or(""))
+        .unwrap_or_else(|e| panic!("{e}: {stdout}\n{stderr}"));
+    (out.status.code().unwrap_or(-1), value, stderr)
+}
+
+/// Write `source` to `<name>.ps` in the test directory.
+fn movie(name: &str, source: &str) -> PathBuf {
+    let ps = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.ps"));
+    std::fs::write(&ps, source).unwrap();
+    ps
+}
+
+#[test]
+fn bad_numbers_are_usage_errors_not_panics() {
+    let ps = movie("bad_numbers", &format!("{HEAD}{SCENE}"));
+    let usage = |args: &[&str]| {
+        let mut all: Vec<&std::ffi::OsStr> = vec![args[0].as_ref(), ps.as_os_str()];
+        all.extend(args[1..].iter().map(|a| std::ffi::OsStr::new(*a)));
+        let (code, r, _) = run_raw(&all);
+        assert_eq!(code, 2, "{args:?}: {r}");
+        assert_eq!(r["ok"], false, "{args:?}: {r}");
+        assert_eq!(r["error"]["kind"], "usage", "{args:?}: {r}");
+    };
+    for v in ["-1", "NaN", "inf", "1e300"] {
+        usage(&["info", &format!("--max-seconds={v}")]);
+    }
+    usage(&["bench", "--count", "0"]);
+    // A sensible value still works.
+    let (code, r, _) = run_raw(&[
+        "info".as_ref(),
+        ps.as_os_str(),
+        "--max-seconds=0.5".as_ref(),
+    ]);
+    assert_eq!((code, &r["ok"]), (0, &serde_json::json!(true)), "{r}");
+}
+
+#[test]
+fn a_seam_of_a_one_frame_movie_shows_that_frame() {
+    let ps = movie(
+        "seam_one",
+        &format!("<< /Size [64 48] /Duration 1 /FPS 1 >> animation\n{SCENE}"),
+    );
+    let png = ps.with_extension("png");
+    let (code, r, _) = run_raw(&[
+        "sheet".as_ref(),
+        ps.as_os_str(),
+        "--seam".as_ref(),
+        "1".as_ref(),
+        "-o".as_ref(),
+        png.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+#[test]
+fn a_shorter_render_into_a_png_directory_leaves_no_stale_frames() {
+    let ps = movie("stale_frames", &format!("{HEAD}{SCENE}"));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stale_frames_out");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "kept").unwrap();
+    let frames = |dir: &PathBuf| {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("frame_"))
+            .collect();
+        names.sort();
+        names
+    };
+    for (duration, want) in [("2", 20), ("1", 10)] {
+        let (code, r, _) = run_raw(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "--duration".as_ref(),
+            duration.as_ref(),
+            "-o".as_ref(),
+            dir.as_os_str(),
+        ]);
+        assert_eq!(code, 0, "{r}");
+        let names = frames(&dir);
+        assert_eq!(names.len(), want, "{names:?}");
+        assert_eq!(names.last().unwrap(), &format!("frame_{:05}.png", want - 1));
+    }
+    assert!(dir.join("notes.txt").exists(), "other files are left alone");
+}
+
+#[test]
+fn catalog_entry_source_is_json_with_json() {
+    let (code, r, _) = run_raw(&["catalog".as_ref(), "spinner".as_ref()]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["ok"], true);
+    assert_eq!(r["name"], "spinner");
+    assert!(r["source"].as_str().unwrap().starts_with("%!PS"), "{r}");
+}

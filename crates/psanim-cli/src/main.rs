@@ -208,7 +208,8 @@ fn select_frames(c: &Common, meta: &Meta, default_count: usize) -> Result<Vec<u6
     }
     if let Some(n) = c.extra_num::<u64>("seam").map_err(usage)? {
         // The last n frames, then the first n: the join of a loop.
-        let n = n.clamp(1, meta.frames / 2);
+        // A one-frame movie's join is that frame, twice.
+        let n = n.min(meta.frames / 2).max(1).min(meta.frames);
         return Ok((meta.frames - n..meta.frames).chain(0..n).collect());
     }
     if let Some(list) = c.extra.get("at") {
@@ -1010,6 +1011,9 @@ fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
     let load_ms = started.elapsed().as_secs_f64() * 1e3;
     let meta = movie.meta().clone();
     let count: usize = c.extra_num("count").map_err(usage)?.unwrap_or(48);
+    if count == 0 {
+        return Err(usage("--count: bench needs at least 1 frame to time"));
+    }
     // A pure movie is timed at frames spread over its length. One whose
     // frames depend on the ones before is timed over its first frames in
     // order, since reaching a later frame costs every frame before it.
@@ -1092,7 +1096,11 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
                 "the catalog has no entry '{name}' (`psanim catalog` lists them)"
             ))
         })?;
-        print!("{src}");
+        if c.json {
+            println!("{}", json!({"ok": true, "name": name, "source": src}));
+        } else {
+            print!("{src}");
+        }
         return Ok(());
     }
     if c.has("sheet") {

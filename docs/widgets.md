@@ -240,7 +240,7 @@ first checkpoint.
 The movie declares its size in canvas units. The widget fits its
 element's CSS width (300 pixels unless the page sets one; the canvas
 never sizes the element, or a 2x screen would grow it on every resize): scale = element width x device pixel ratio (at most
-2) / movie width, so a 960-unit clock in a 476-pixel column renders at
+2) / movie width, clamped to [0.05, 2], so a 960-unit clock in a 476-pixel column renders at
 952 pixels on a 2x screen. A `scale` attribute fixes it instead. A
 `ResizeObserver` reopens the movie at the new scale when the width
 changes by more than 15% (debounced 200 ms); smaller changes just stretch
