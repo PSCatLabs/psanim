@@ -2997,3 +2997,123 @@ fn pixel_faces_stay_byte_fonts() {
     );
     assert_eq!(out, ["3", "1"]);
 }
+
+// --- edge cases from the pre-release review (#231) ---------------------------
+
+#[test]
+fn visiblebox_is_in_canvas_units_at_any_output_scale() {
+    let src = format!(
+        "{HEAD}/scene {{ visiblebox == gsave 50 20 translate 2 2 scale visiblebox == grestore }} def"
+    );
+    for scale in [0.5, 1.0, 2.0] {
+        let opts = Options {
+            scale: psanim::Scale::Factor(scale),
+            ..Options::default()
+        };
+        let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"));
+        m.take_output();
+        m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+        let got = nums(&m.take_output());
+        assert_eq!(
+            got,
+            [0.0, 0.0, 200.0, 120.0, -25.0, -10.0, 100.0, 60.0],
+            "scale {scale}"
+        );
+    }
+}
+
+#[test]
+fn a_scrolled_codeblock_types_the_lines_scrolled_off_first() {
+    // A third of the characters typed is the first line, which /Scroll 2
+    // has taken out of view: nothing of the third line may show.
+    let code = |reveal: &str| {
+        let mut m = load(&format!(
+            "/src (AAAAA\\nBBBBB\\nCCCCC) /plain codetokens def
+             /scene {{ src [0 0 100 50] << /Size 10 /Plate false /Reveal {reveal} /Scroll 2 >> codeblock }} def"
+        ));
+        ink_at(&mut m, 0.0)
+    };
+    assert_eq!(code("0.333333"), None);
+    assert!(
+        code("1").is_some_and(|b| b.4 > 20),
+        "all typed shows the third line"
+    );
+}
+
+#[test]
+fn kinetic_runs_a_programs_own_motion_with_no_library_dictionary_open() {
+    // The motion records the dictionary depth it ran at and defines a name;
+    // both must be the scene's own, for every unit and for paragraphs too.
+    let setup = "motions /mine { pop /depth countdictstack def /escaped 42 def << >> } put";
+    for call in [
+        "10 50 moveto (ab cd) /glyphs 0.1 /mine kinetic",
+        "10 50 moveto (ab cd) /words 0.1 /mine kinetic",
+        "10 50 moveto (ab cd) /whole 0 /mine kinetic",
+        "(ab cd ef gh) [10 10 60 100] << >> /lines 0.1 /mine kineticparagraph",
+        "(ab cd ef gh) [10 10 60 100] << >> /words 0.1 /mine kineticparagraph",
+        "(ab cd ef gh) [10 10 60 100] << >> /glyphs 0.1 /mine kineticparagraph",
+    ] {
+        let out = eval_at(
+            setup,
+            &format!(
+                "/Helvetica 14 selectfont /depth -1 def countdictstack {call} depth eq == escaped =="
+            ),
+            3.0,
+        );
+        assert_eq!(out, "true\n42", "{call}");
+    }
+}
+
+#[test]
+fn an_empty_codediff_draws_an_empty_panel() {
+    let mut m = load(
+        "/rows () () /plain diffrows def /scene { rows [0 0 100 100] << >> 0.5 codediff } def",
+    );
+    assert!(ink_at(&mut m, 0.0).is_some(), "the plate is drawn");
+}
+
+#[test]
+fn a_sparkline_with_a_flat_range_puts_its_dot_on_the_line() {
+    // seriespoints draws a range of [5 5] at the bottom of the box; the
+    // endpoint dot sits there too instead of failing.
+    let mut m =
+        load("/scene { [5 5 5] [10 10 80 40] << /Range [5 5] /Fill 0 /Width 2 >> sparkline } def");
+    let (_, y0, _, y1, _) = ink_at(&mut m, 0.0).expect("drawn");
+    // The box's bottom edge is y = 10, which is row 110 of 120.
+    assert!(y0 >= 105 && y1 <= 115, "rows {y0}..{y1}");
+}
+
+#[test]
+fn empty_charts_draw_nothing_rather_than_fail() {
+    for chart in [
+        "[] << >> bars",
+        "[] << >> hbars",
+        "[[] [1 2]] [0 0 100 100] << >> heatmap",
+        "[[]] [0 0 100 100] << >> heatmap",
+        "[[] []] [0 0 100 100] << >> heatmap",
+    ] {
+        let mut m = load(&format!("/scene {{ {chart} }} def"));
+        m.render_at(0.0).unwrap_or_else(|e| panic!("{chart}: {e}"));
+    }
+    // A heatmap's empty row leaves its place empty; the others are drawn.
+    let mut m = load("/scene { [[] [1 2]] [0 0 100 100] << /Gap 0 >> heatmap } def");
+    let (_, y0, _, _, _) = ink_at(&mut m, 0.0).expect("the second row");
+    assert!(y0 >= 69, "first painted row {y0}");
+}
+
+#[test]
+fn difflines_refuses_a_diff_too_large_to_compare() {
+    // 5000 lines against 5000: 25 million pairs, over the cap.
+    let make = "/big { 5000 2 mul string 0 1 4999 { 1 index exch 2 mul 2 copy 120 put 1 add 10 put } for } def";
+    let e = Movie::load(
+        &format!("{HEAD}{make} /rows big big difflines def /scene {{ }} def"),
+        &Options::default(),
+    )
+    .map(|_| ())
+    .expect_err("too large");
+    let text = e.to_string();
+    assert!(
+        text.contains("limitcheck") && text.contains("shorter excerpt"),
+        "{text}"
+    );
+}

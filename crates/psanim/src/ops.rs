@@ -2382,6 +2382,19 @@ pub(crate) fn reel_plan<'a>(
                 {
                     return Err("reel: a transition is longer than a clip beside it".into());
                 }
+                // The clip before plays its incoming transition and then
+                // this outgoing one: overlapping, the incoming one would be
+                // cut short and this clip would cut in. As for a storyboard's
+                // beats, a clip lasts at least both together.
+                if let Some(prev) = plan.last()
+                    && let Some((_, into)) = &prev.lead
+                    && crate::vocab::exceeds(into + overlap, prev.dur)
+                {
+                    return Err(format!(
+                        "reel: a {} s clip is shorter than the transitions into and out of it together ({into} s and {overlap} s): lengthen the clip or shorten a transition",
+                        prev.dur
+                    ));
+                }
                 let start = cursor - overlap;
                 plan.push(ReelClip {
                     start,

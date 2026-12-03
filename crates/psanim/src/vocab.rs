@@ -534,7 +534,7 @@ fn straighten(poly: &pathmath::Poly, u: f64, anchor: f64) -> Vec<(f64, f64)> {
 /// screen at once).
 /// `a > b` beyond rounding: durations written in decimals (0.1 + 0.2 and
 /// 0.3) are compared as the author meant them.
-fn exceeds(a: f64, b: f64) -> bool {
+pub(crate) fn exceeds(a: f64, b: f64) -> bool {
     a > b + 1e-9 * a.abs().max(b.abs()).max(1.0)
 }
 
@@ -1074,10 +1074,17 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // (old) (new) difflines -> [ [ /same|/del|/add (line) oldindex newindex ] ... ]
-    reg(interp, ctx, "difflines", |i, _| {
+    reg(interp, ctx, "difflines", |i, ctx| {
         let new = split_text(&i.pop_string()?);
         let old = split_text(&i.pop_string()?);
-        let rows = code::diff_lines(&old, &new)
+        let rows = match code::diff_lines(&old, &new) {
+            Ok(rows) => rows,
+            Err(e) => return fail(ctx, PsError::Limitcheck, e.to_string()),
+        };
+        // The comparison's work, against the step and time budgets.
+        let cells = (old.lines().count() as u64).saturating_mul(new.lines().count() as u64);
+        i.check_limits(cells / 64 + 1)?;
+        let rows = rows
             .into_iter()
             .map(|r| {
                 Value::Array(vec![

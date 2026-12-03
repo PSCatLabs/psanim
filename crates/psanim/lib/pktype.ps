@@ -365,22 +365,27 @@ end
 % (str) /unit gap spec kinetic -     show the string at the current point,
 %     each unit (/glyphs, /words or /whole) entering with the motion, gap
 %     seconds after the one before. Wrap it in `leaving` for the exit.
-/.kn-unit {              % (unit) i     (inside kinetic's dictionary)
-  kn-i0 add /kn-i exch def /kn-c exch def
-  kn-c ( ) ne {
-    kn-i kn-g { kn-s { kn-c show } entering } staggered
-  } if
-} bind def
-/kinetic {
-  8 dict begin
-    /kn-s exch def /kn-g exch def /kn-u exch def /kn-str exch def
-    /kn-i0 where { pop } { /kn-i0 0 def } ifelse
-    kn-u /glyphs eq { kn-str { .kn-unit } eachglyph } {
-    kn-u /words eq { kn-str { .kn-unit } eachword } {
-      kn-str 0 .kn-unit
-    } ifelse } ifelse
+% The motion may be the program's own: no dictionary of these words is open
+% while it runs, so what it defines lands where the program expects.
+/.kn-unit {              % (unit) i i0 gap [spec] -> stagger the unit's entrance
+  0 get
+  4 dict begin
+    /kn-s exch def /kn-g exch def add /kn-i exch def /kn-c exch def
+    kn-c ( ) ne {
+      kn-i kn-g [ [ /kn-s load ] 0 /get cvx [ kn-c /show cvx ] cvx /entering cvx ] cvx true
+    } { false } ifelse
   end
+  { staggered } if
 } bind def
+/.kinetic {              % (str) /unit gap spec i0 -    the first unit is number i0
+  6 dict begin
+    /kn-i0 exch def /kn-s exch def /kn-g exch def /kn-u exch def /kn-str exch def
+    kn-str [ kn-i0 kn-g [ /kn-s load ] /.kn-unit cvx ] cvx kn-u
+  end
+  dup /glyphs eq { pop eachglyph } {
+  /words eq { eachword } { 0 exch exec } ifelse } ifelse
+} bind def
+/kinetic { 0 .kinetic } bind def
 % - .kn-count: how many units the string had, so a paragraph's stagger runs on
 /.kn-units {             % str unit -> n
   dup /glyphs eq { pop .fontcharcount } { /words eq { splitwords length } { pop 1 } ifelse } ifelse
@@ -391,17 +396,15 @@ end
   12 dict begin
     /kp-s exch def /kp-g exch def /kp-u exch def
     /kp-lay 4 1 roll textlayout def
-    /kn-i0 0 def
-    kp-lay {
-      aload pop moveto /kp-str exch def
-      kp-u /lines eq {
-        kp-str /whole kp-g kp-s kinetic /kn-i0 kn-i0 1 add def
-      } {
-        kp-str kp-u kp-g kp-s kinetic
-        /kn-i0 kn-i0 kp-str kp-u .kn-units add def
-      } ifelse
-    } forall
+    /kp-i 0 def
+    % each line: [ x y (line) unit gap spec i0 ], played with no dictionary open
+    [ kp-lay {
+      aload pop /kp-y exch def /kp-x exch def /kp-str exch def
+      [ kp-x kp-y kp-str kp-u /lines eq { /whole } { kp-u } ifelse kp-g /kp-s load kp-i ]
+      /kp-i kp-i kp-u /lines eq { 1 } { kp-str kp-u .kn-units } ifelse add def
+    } forall ]
   end
+  { aload pop 7 -2 roll moveto .kinetic } forall
 } bind def
 
 % box u marker -       a highlighter bar over the first u of the box, in the

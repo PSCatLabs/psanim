@@ -453,9 +453,34 @@ pub struct DiffRow {
     pub new: i64,
 }
 
+/// The most cells (old lines times new lines) [`diff_lines`] compares: a
+/// bit each, so at most 2 MB, and a few hundredths of a second of work.
+pub const MAX_DIFF_CELLS: u64 = 1 << 24;
+
+/// Why [`diff_lines`] refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffTooLarge {
+    pub old_lines: usize,
+    pub new_lines: usize,
+}
+
+impl std::fmt::Display for DiffTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "difflines: {} old lines against {} new lines is more than {} million line pairs to compare: diff a shorter excerpt",
+            self.old_lines,
+            self.new_lines,
+            MAX_DIFF_CELLS / 1_000_000
+        )
+    }
+}
+
 /// The rows that turn `old` into `new`, by longest common subsequence of
-/// lines. Deletions come before the additions that replace them.
-pub fn diff_lines(old: &str, new: &str) -> Vec<DiffRow> {
+/// lines. Deletions come before the additions that replace them. Refused,
+/// before anything is allocated for it, when the texts have more than
+/// [`MAX_DIFF_CELLS`] pairs of lines.
+pub fn diff_lines(old: &str, new: &str) -> Result<Vec<DiffRow>, DiffTooLarge> {
     let split = |s: &str| -> Vec<String> {
         let s = s.strip_suffix('\n').unwrap_or(s);
         if s.is_empty() {
@@ -466,21 +491,48 @@ pub fn diff_lines(old: &str, new: &str) -> Vec<DiffRow> {
     };
     let (a, b) = (split(old), split(new));
     let (n, m) = (a.len(), b.len());
-    // lcs[i][j]: the LCS length of a[i..] and b[j..].
-    let mut lcs = vec![vec![0u32; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            lcs[i][j] = if a[i] == b[j] {
-                lcs[i + 1][j + 1] + 1
-            } else {
-                lcs[i + 1][j].max(lcs[i][j + 1])
-            };
+    if (n as u64).saturating_mul(m as u64) > MAX_DIFF_CELLS {
+        return Err(DiffTooLarge {
+            old_lines: n,
+            new_lines: m,
+        });
+    }
+    // Lines as small ids, so a comparison is one integer test.
+    let mut ids: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    let mut ia: Vec<u32> = Vec::with_capacity(n);
+    let mut ib: Vec<u32> = Vec::with_capacity(m);
+    for (lines, out) in [(&a, &mut ia), (&b, &mut ib)] {
+        for l in lines {
+            let next = ids.len() as u32;
+            out.push(*ids.entry(l.as_str()).or_insert(next));
         }
+    }
+    // The LCS lengths of a[i..] and b[j..], two rows at a time, and for
+    // every cell one bit for the walk below: whether dropping a[i] keeps
+    // as long a common subsequence as dropping b[j] (lcs[i+1][j] >=
+    // lcs[i][j+1]).
+    let mut down = vec![0u64; (n * m).div_ceil(64)];
+    let mut below = vec![0u32; m + 1];
+    let mut row = vec![0u32; m + 1];
+    for i in (0..n).rev() {
+        row[m] = 0;
+        for j in (0..m).rev() {
+            row[j] = if ia[i] == ib[j] {
+                below[j + 1] + 1
+            } else {
+                below[j].max(row[j + 1])
+            };
+            if below[j] >= row[j + 1] {
+                let k = i * m + j;
+                down[k / 64] |= 1 << (k % 64);
+            }
+        }
+        std::mem::swap(&mut below, &mut row);
     }
     let mut out = Vec::new();
     let (mut i, mut j) = (0, 0);
     while i < n || j < m {
-        if i < n && j < m && a[i] == b[j] {
+        if i < n && j < m && ia[i] == ib[j] {
             out.push(DiffRow {
                 kind: "same",
                 text: a[i].clone(),
@@ -489,7 +541,7 @@ pub fn diff_lines(old: &str, new: &str) -> Vec<DiffRow> {
             });
             i += 1;
             j += 1;
-        } else if i < n && (j == m || lcs[i + 1][j] >= lcs[i][j + 1]) {
+        } else if i < n && (j == m || (down[(i * m + j) / 64] >> ((i * m + j) % 64)) & 1 == 1) {
             out.push(DiffRow {
                 kind: "del",
                 text: a[i].clone(),
@@ -507,7 +559,7 @@ pub fn diff_lines(old: &str, new: &str) -> Vec<DiffRow> {
             j += 1;
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -562,7 +614,7 @@ mod tests {
 
     #[test]
     fn diff_finds_the_changed_lines() {
-        let rows = diff_lines("a\nb\nc\nd", "a\nB\nc\nd\ne");
+        let rows = diff_lines("a\nb\nc\nd", "a\nB\nc\nd\ne").unwrap();
         let got: Vec<(&str, &str)> = rows.iter().map(|r| (r.kind, r.text.as_str())).collect();
         assert_eq!(
             got,
@@ -577,7 +629,90 @@ mod tests {
         );
         assert_eq!((rows[2].old, rows[2].new), (-1, 1));
         assert_eq!((rows[3].old, rows[3].new), (2, 2));
-        assert!(diff_lines("", "").is_empty());
-        assert_eq!(diff_lines("x", "x").len(), 1);
+        assert!(diff_lines("", "").unwrap().is_empty());
+        assert_eq!(diff_lines("x", "x").unwrap().len(), 1);
+    }
+
+    /// The diff as it was first written, with the whole table of LCS
+    /// lengths: the bit-per-cell version must give the same rows.
+    fn diff_lines_full_table(old: &str, new: &str) -> Vec<(&'static str, String, i64, i64)> {
+        let split = |s: &str| -> Vec<String> {
+            let s = s.strip_suffix('\n').unwrap_or(s);
+            if s.is_empty() {
+                Vec::new()
+            } else {
+                s.split('\n').map(str::to_string).collect()
+            }
+        };
+        let (a, b) = (split(old), split(new));
+        let (n, m) = (a.len(), b.len());
+        let mut lcs = vec![vec![0u32; m + 1]; n + 1];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                lcs[i][j] = if a[i] == b[j] {
+                    lcs[i + 1][j + 1] + 1
+                } else {
+                    lcs[i + 1][j].max(lcs[i][j + 1])
+                };
+            }
+        }
+        let mut out = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < n || j < m {
+            if i < n && j < m && a[i] == b[j] {
+                out.push(("same", a[i].clone(), i as i64, j as i64));
+                i += 1;
+                j += 1;
+            } else if i < n && (j == m || lcs[i + 1][j] >= lcs[i][j + 1]) {
+                out.push(("del", a[i].clone(), i as i64, -1));
+                i += 1;
+            } else {
+                out.push(("add", b[j].clone(), -1, j as i64));
+                j += 1;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn diff_matches_the_full_table_where_lines_repeat() {
+        // Few distinct lines, so ties between deleting and adding are
+        // everywhere: that is where two walks could part.
+        let mut seed = 0x2545_f491_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..300 {
+            let mut text = |len: u64| -> String {
+                let n = next() % len;
+                (0..n)
+                    .map(|_| ["a", "b", "c", "", "  }"][(next() % 5) as usize])
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let (old, new) = (text(40), text(40));
+            let got: Vec<_> = diff_lines(&old, &new)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.kind, r.text, r.old, r.new))
+                .collect();
+            assert_eq!(got, diff_lines_full_table(&old, &new), "{old:?} -> {new:?}");
+        }
+    }
+
+    #[test]
+    fn a_diff_too_large_is_refused_before_it_is_built() {
+        let big = "x\n".repeat(50_000);
+        let start = std::time::Instant::now();
+        let err = diff_lines(&big, &big).unwrap_err();
+        assert_eq!((err.old_lines, err.new_lines), (50_000, 50_000));
+        assert!(err.to_string().contains("shorter excerpt"), "{err}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        // At the cap it still diffs.
+        let side = "x\n".repeat(4096);
+        assert_eq!(diff_lines(&side, &side).unwrap().len(), 4096);
     }
 }

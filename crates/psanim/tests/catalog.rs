@@ -1006,3 +1006,34 @@ fn automaton_history_covers_a_clock_that_runs_backward() {
     let fwd = movie("10 mul", 19.0);
     assert_eq!(back, fwd, "generation 190 either way");
 }
+
+#[test]
+fn a_crawl_facing_the_viewer_scrolls_straight_up_and_away() {
+    // /Tilt 0 is documented as facing the viewer: no vanishing point, the
+    // text rises and leaves by the top, and the entry still lasts 40 s.
+    let src = "<< /Size [320 180] /Duration 40 /FPS 10 /Background [0 0 0] >> animation
+        /c /crawl << /Params << /Tilt 0 /Stars 0 /Sky /none >> >> instance
+        /scene { /c << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let mut lit = |t: f64| {
+        let f = m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+        f.premultiplied.chunks(4).filter(|p| p[0] > 40).count()
+    };
+    assert_eq!(lit(0.0), 0, "starts below the frame");
+    assert!(lit(10.0) > 100, "in view on the way up");
+    assert_eq!(lit(39.9), 0, "gone by the end");
+}
+
+#[test]
+fn fireworks_with_no_bursts_shows_its_message_from_the_start() {
+    let src = "<< /Size [320 180] /Duration 4 /Background [0 0 0] >> animation
+        /fw /fireworks << /Params << /Bursts [] /Sky false >> >> instance
+        /scene { /fw << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let f = m.render_at(2.0).unwrap_or_else(|e| panic!("{e}"));
+    assert!(has_ink(&f.premultiplied), "the message is up");
+    // And with no message either, it is an empty picture, not an error.
+    let src = src.replace("/Sky false", "/Sky false /Message () /Detail ()");
+    let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    m.render_at(2.0).unwrap_or_else(|e| panic!("{e}"));
+}

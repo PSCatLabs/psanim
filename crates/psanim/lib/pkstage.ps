@@ -175,12 +175,15 @@
 } bind def
 % - visiblebox -> box     the part of the world the frame shows under the
 %                         current transformation: for skipping what is off screen
+%   (the frame's corners are canvas units, taken to device space by the
+%   default matrix, so the box is the same at any output scale)
 /visiblebox {
   8 dict begin
-    0 0 itransform /vb-y0 exch def /vb-x0 exch def
-    width height itransform /vb-y1 exch def /vb-x1 exch def
-    width 0 itransform /vb-y2 exch def /vb-x2 exch def
-    0 height itransform /vb-y3 exch def /vb-x3 exch def
+    /vb-m matrix defaultmatrix def
+    0 0 vb-m transform itransform /vb-y0 exch def /vb-x0 exch def
+    width height vb-m transform itransform /vb-y1 exch def /vb-x1 exch def
+    width 0 vb-m transform itransform /vb-y2 exch def /vb-x2 exch def
+    0 height vb-m transform itransform /vb-y3 exch def /vb-x3 exch def
     /vb-l vb-x0 vb-x1 min vb-x2 min vb-x3 min def
     /vb-b vb-y0 vb-y1 min vb-y2 min vb-y3 min def
     [ vb-l vb-b
