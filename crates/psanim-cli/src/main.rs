@@ -1319,10 +1319,107 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
     Ok(())
 }
 
+/// The names a program defines for the engine to call: name, stack
+/// effect, how it is defined, what it does.
+const DEFINED: [(&str, &str, &str, &str); 3] = [
+    (
+        "scene",
+        "-  scene  -",
+        "you define it; the engine calls it",
+        "Draws one frame. Called once per frame on an empty operand stack, which it must leave empty, with a clean graphics state (no font, no path) and the interpreter's memory as setup left it. Read the time with `now`. Rename it with /Scene in the animation dictionary.",
+    ),
+    (
+        "step",
+        "-  step  -",
+        "optional; you define it; the engine calls it",
+        "Advances a simulation by one tick. Defining it makes the movie stateful: it is called at /StepRate ticks per second (default: the FPS), in order, on an empty operand stack, and what it changes persists. Inside it `dt` is the tick length, `now` the tick's start, `frame` the tick index. Frame 0 is drawn before any tick. See the skill's modes.md.",
+    ),
+    (
+        "overlay",
+        "-  overlay  -",
+        "optional, persistent movies; you define it",
+        "Drawn over each frame of a /Persist true movie as shown, then discarded: a brush, a caption, a vignette. It cannot change the painting.",
+    ),
+];
+
+fn motion_kind(kind: psanim::motion::Kind) -> &'static str {
+    if kind == psanim::motion::Kind::Emphasis {
+        "emphasis"
+    } else {
+        "entrance"
+    }
+}
+
+/// `psanim api [NAME] --json`: the entries the text output would show, in
+/// the shape of the full vocabulary (`name`, `stack`, `summary`,
+/// `category`, `library`), always as an array; `--libs` lists the
+/// libraries as `name` and `summary`. Names resolve in the text output's
+/// order: library, a name the program defines, motion, word.
+fn api_json(named: Option<&str>, libs: bool) -> Result<serde_json::Value, Fail> {
+    let all = psanim::api::to_json();
+    let entries = all.as_array().expect("the vocabulary is an array");
+    let keep = |field: &str, value: &str| -> serde_json::Value {
+        entries
+            .iter()
+            .filter(|e| e[field] == value)
+            .cloned()
+            .collect()
+    };
+    if libs {
+        return Ok(psanim::LIBRARIES
+            .iter()
+            .map(|(name, _, what)| json!({"name": name, "summary": what}))
+            .collect());
+    }
+    let Some(word) = named else {
+        return Ok(all);
+    };
+    if psanim::api::library_of(word).is_some() {
+        return Ok(keep("category", word));
+    }
+    if let Some((name, stack, note, summary)) = DEFINED.iter().find(|d| d.0 == word) {
+        return Ok(
+            json!([{"name": name, "stack": stack, "summary": summary, "note": note,
+                          "category": "program", "library": null}]),
+        );
+    }
+    if let Some(m) = psanim::motion::find(word) {
+        return Ok(json!([{"name": m.name, "stack": null, "summary": m.what,
+                          "category": "motion", "library": "pkmotion", "kind": motion_kind(m.kind),
+                          "duration": m.dur, "easing": m.ease}]));
+    }
+    let found = keep("name", word);
+    if found.as_array().is_some_and(|f| !f.is_empty()) {
+        return Ok(found);
+    }
+    Err(no_such_word(word))
+}
+
+/// The usage error for a name that is in no table, with near names.
+fn no_such_word(word: &str) -> Fail {
+    let near: Vec<&str> = psanim::api::API
+        .iter()
+        .map(|e| e.name)
+        .filter(|n| n.contains(word))
+        .collect();
+    usage(format!(
+        "no word '{word}' in the vocabulary{}",
+        if near.is_empty() {
+            String::new()
+        } else {
+            format!(" (related: {})", near.join(" "))
+        }
+    ))
+}
+
 fn cmd_api(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["markdown", "libs"])?;
+    let named = c
+        .file
+        .as_ref()
+        .map(|w| w.to_string_lossy().trim_start_matches('/').to_string());
     if c.json {
-        outln!("{}", psanim::api::to_json());
+        outln!("{}", api_json(named.as_deref(), c.has("libs"))?);
         return Ok(());
     }
     let libraries = || {
@@ -1336,10 +1433,6 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
         outln!("\n`psanim api pkmotion` lists one library's words.");
         return Ok(());
     }
-    let named = c
-        .file
-        .as_ref()
-        .map(|w| w.to_string_lossy().trim_start_matches('/').to_string());
     if let Some(lib) = named
         .as_deref()
         .filter(|w| psanim::api::library_of(w).is_some())
@@ -1377,27 +1470,9 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
     }
     if let Some(word) = &named {
         let word = word.as_str();
-        // The two names a program defines for the engine to call.
-        match word {
-            "scene" => {
-                outln!(
-                    "-  scene  -     (you define it; the engine calls it)\n\n  Draws one frame. Called once per frame on an empty operand stack, which it must leave empty, with a clean graphics state (no font, no path) and the interpreter's memory as setup left it. Read the time with `now`. Rename it with /Scene in the animation dictionary.\n"
-                );
-                return Ok(());
-            }
-            "step" => {
-                outln!(
-                    "-  step  -      (optional; you define it; the engine calls it)\n\n  Advances a simulation by one tick. Defining it makes the movie stateful: it is called at /StepRate ticks per second (default: the FPS), in order, on an empty operand stack, and what it changes persists. Inside it `dt` is the tick length, `now` the tick's start, `frame` the tick index. Frame 0 is drawn before any tick. See the skill's modes.md.\n"
-                );
-                return Ok(());
-            }
-            "overlay" => {
-                outln!(
-                    "-  overlay  -   (optional, persistent movies; you define it)\n\n  Drawn over each frame of a /Persist true movie as shown, then discarded: a brush, a caption, a vignette. It cannot change the painting.\n"
-                );
-                return Ok(());
-            }
-            _ => {}
+        if let Some((_, stack, note, summary)) = DEFINED.iter().find(|d| d.0 == word) {
+            outln!("{:<16}({note})\n\n  {summary}\n", stack);
+            return Ok(());
         }
         if let Some(m) = psanim::motion::find(word) {
             let kind = if m.kind == psanim::motion::Kind::Emphasis {
@@ -1423,19 +1498,7 @@ fn cmd_api(rest: &[String]) -> Result<(), Fail> {
             return Ok(());
         }
         let Some(e) = psanim::api::lookup(word) else {
-            let near: Vec<&str> = psanim::api::API
-                .iter()
-                .map(|e| e.name)
-                .filter(|n| n.contains(word))
-                .collect();
-            return Err(usage(format!(
-                "no word '{word}' in the vocabulary{}",
-                if near.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (related: {})", near.join(" "))
-                }
-            )));
+            return Err(no_such_word(word));
         };
         outln!("{}\n\n  {}\n", e.stack, e.summary);
         if let Some(lib) = psanim::api::library_of(e.category) {

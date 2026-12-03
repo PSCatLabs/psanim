@@ -672,3 +672,59 @@ fn help_piped_into_head_is_quiet() {
         "psanim: programmable animation in PostScript\n"
     );
 }
+
+/// `psanim api NAME --json` prints what `psanim api NAME` explains, not the
+/// whole vocabulary (#239), in the full listing's shape: an array.
+#[test]
+fn api_json_filters_to_the_named_word() {
+    let api = |args: &[&str]| {
+        let args: Vec<&std::ffi::OsStr> = std::iter::once("api")
+            .chain(args.iter().copied())
+            .map(std::ffi::OsStr::new)
+            .collect();
+        run_raw(&args)
+    };
+    let (code, all, _) = api(&[]);
+    assert_eq!(code, 0);
+    let all = all.as_array().unwrap().clone();
+    assert!(all.len() > 100, "the whole vocabulary: {}", all.len());
+
+    for word in ["tween", "/tween"] {
+        let (code, one, _) = api(&[word]);
+        assert_eq!(code, 0, "{one}");
+        let want: Vec<_> = all.iter().filter(|e| e["name"] == "tween").collect();
+        assert_eq!(one.as_array().unwrap().iter().collect::<Vec<_>>(), want);
+    }
+
+    let (code, lib, _) = api(&["pkmotion"]);
+    assert_eq!(code, 0, "{lib}");
+    let want: Vec<_> = all.iter().filter(|e| e["category"] == "pkmotion").collect();
+    assert!(!want.is_empty());
+    assert_eq!(lib.as_array().unwrap().iter().collect::<Vec<_>>(), want);
+
+    let (code, scene, _) = api(&["scene"]);
+    assert_eq!(code, 0, "{scene}");
+    assert_eq!(scene[0]["name"], "scene", "{scene}");
+    assert_eq!(scene[0]["category"], "program", "{scene}");
+    assert_eq!(scene.as_array().unwrap().len(), 1);
+
+    let (code, motion, _) = api(&["fade"]);
+    assert_eq!(code, 0, "{motion}");
+    assert_eq!(motion[0]["category"], "motion", "{motion}");
+    assert_eq!(motion[0]["kind"], "entrance", "{motion}");
+    assert_eq!(motion.as_array().unwrap().len(), 1);
+
+    let (code, libs, _) = api(&["--libs"]);
+    assert_eq!(code, 0, "{libs}");
+    assert!(
+        libs.as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["name"] == "pkmotion"),
+        "{libs}"
+    );
+
+    let (code, err, _) = api(&["nosuchword"]);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(err["ok"], false, "{err}");
+}

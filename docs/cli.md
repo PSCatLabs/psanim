@@ -12,7 +12,7 @@ psanim <command> <program.ps> [options]
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs. |
 | `bench` | Times loading and rendering, serial and on all cores. |
-| `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json`. |
+| `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
 
 Every command takes `--json` for a machine-readable result on stdout.
