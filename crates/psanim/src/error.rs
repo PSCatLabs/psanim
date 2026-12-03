@@ -97,7 +97,10 @@ pub struct TraceLine {
 }
 
 impl Error {
-    pub(crate) fn new(phase: Phase, kind: &str, message: impl Into<String>) -> Error {
+    /// An error of `kind` in `phase` with `message` and nothing else, for a
+    /// host that reports its own failures (a parameter it could not read)
+    /// the way the engine reports a program's.
+    pub fn new(phase: Phase, kind: &str, message: impl Into<String>) -> Error {
         Error {
             phase,
             kind: kind.to_string(),

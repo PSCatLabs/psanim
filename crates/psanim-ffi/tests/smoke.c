@@ -21,7 +21,8 @@ static int failures = 0;
 /* Every function in the header, so a missing export fails the link. */
 static void *const exported[] = {
     (void *)psanim_version,      (void *)psanim_new,           (void *)psanim_close,
-    (void *)psanim_param,        (void *)psanim_load,          (void *)psanim_load_entry,
+    (void *)psanim_param,        (void *)psanim_param_json,    (void *)psanim_load,
+    (void *)psanim_load_entry,
     (void *)psanim_unload,       (void *)psanim_render,        (void *)psanim_set_signal,
     (void *)psanim_record_signal, (void *)psanim_event,        (void *)psanim_clear_events,
     (void *)psanim_width,        (void *)psanim_height,        (void *)psanim_pixels,

@@ -132,6 +132,7 @@ it, compiles a C test against the header and shows the link flags.
 ```c
 psanim_movie *h = psanim_new();
 psanim_param(h, "Theme", "amber");              /* for the next load only */
+psanim_param_json(h, "Grid", "[65, 5]");        /* an array or object, as JSON */
 psanim_options o = {0};
 o.height = 44;                                  /* or .scale, or .width */
 o.timeout_ms = 1000;                            /* 0 for 5000 */

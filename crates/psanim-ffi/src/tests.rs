@@ -129,6 +129,40 @@ fn loads_renders_and_takes_inputs() {
     assert_eq!(h.render(0.0), 0);
     assert_eq!(h.pixels()[0], 0);
 
+    // An array as JSON (#75); a bad one drops the values given before it.
+    let arr = "<< /Size [8 8] /Duration 1 >> animation
+               /Level 0 param /level exch def /G [0] param /g exch def
+               /scene { g 1 get 10 div level add 0 0 setrgbcolor 0 0 8 8 rectfill } def";
+    // SAFETY: a live handle and strings.
+    unsafe {
+        assert_eq!(psanim_param(h.0, c("Level").as_ptr(), c("0.5").as_ptr()), 0);
+        assert_eq!(
+            psanim_param_json(h.0, c("G").as_ptr(), c("[1, 2]").as_ptr()),
+            0
+        );
+    }
+    assert_eq!(h.load(arr, opts(1.0)), 0, "{}", h.error());
+    assert_eq!(h.render(0.0), 0);
+    assert_eq!(h.pixels()[0], 179); // 0.2 + 0.5
+    // SAFETY: a live handle and strings.
+    unsafe {
+        assert_eq!(psanim_param(h.0, c("Level").as_ptr(), c("0.5").as_ptr()), 0);
+        assert_eq!(
+            psanim_param_json(h.0, c("G").as_ptr(), c("[1, {").as_ptr()),
+            1
+        );
+    }
+    assert!(h.error().contains("\"kind\":\"param\""), "{}", h.error());
+    let solo = "<< /Size [8 8] /Duration 1 >> animation /Level 0 param /level exch def
+                /scene { level 0 0 setrgbcolor 0 0 8 8 rectfill } def";
+    assert_eq!(h.load(solo, opts(1.0)), 0);
+    assert_eq!(h.render(0.0), 0);
+    assert_eq!(
+        h.pixels()[0],
+        0,
+        "the Level given before the bad value was dropped"
+    );
+
     // A recorded signal keeps its past.
     let rec = "<< /Size [32 16] /Duration 2 /FPS 10 >> animation
                /scene { /cpu 0.5 signalago 0 0 setrgbcolor 0 0 32 16 rectfill } def";

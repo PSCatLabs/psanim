@@ -47,7 +47,18 @@ are previews; `frame`, `render` and `bench` default to scale 1.
 
 ## Inputs
 
-`--param NAME=VALUE` (repeatable) for the program's `param`;
+`--param NAME=VALUE` (repeatable) for the program's `param`. VALUE is a
+number if it parses as one (a real: `--param Speed=3`), else text
+(`--param Theme=amber`), unless it starts with `[`, `/`, `(` or `<<`:
+then it is one PostScript literal, `--param 'Grid=[65 5]'`,
+`--param Palette=/dusk`, `--param 'Opts=<< /Grid [8 4] /On true >>'`,
+read without running anything. A literal holds numbers (an integer stays
+one), `/names`, `(strings)`, arrays, dictionaries with name keys, `true`,
+`false` and `null`; a procedure, `//name`, a bare word to run, a hex
+string, or more than one value is an error, and so is a string that is
+not UTF-8. Text that starts with one of those characters is written as a
+string: `--param 'Path=(/tmp/a.png)'`. A literal may be up to 1 MiB, nest
+32 deep and hold 100 000 values.
 `--signals FILE.csv` (repeatable) for `signal`, `sinceevent`,
 `eventcount`. The CSV's first column is time; other columns are signals;
 a header ending in `!` is an event track.

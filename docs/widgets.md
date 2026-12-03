@@ -183,14 +183,16 @@ A widget that reacts to the pointer:
 | Pointer | before every frame | automatic: `mousex`, `mousey` (canvas units, y up), `mousedown`, `hover` | `/mousex signal` |
 | Pointer and keys | as they happen | automatic: events `click`, `keydown`; signal `key` (last key code) | `/click sinceevent` |
 
-Parameters are text or numbers, read exactly as the command line reads
-`--param` (a number if it parses as one, else a string). A catalog entry's
+A parameter given as a string or a number is a number if it parses as
+one, else a string (a string is never read as PostScript, so `"[SALE]"`
+stays text). A catalog entry's
 name-valued parameters (`/Theme /amber`) accept the string, because
 PostScript compares a string and a name by their characters (checked in
 Node: `Second: "sweep"` on the analog clock gives a different picture from
-`"tick"` at the same moment). Array
-parameters (`/Color [1 0 0]`) cannot be passed yet; the host has no way
-to write an array value.
+`"tick"` at the same moment). An array or object is passed as JSON and
+arrives as an array or a dictionary: `params='{"Colour": [1, 0, 0]}'`,
+or `psanim_param_json(h, "Grid", "[65, 5]")` from C (docs/wasm.md says
+what it holds and its bounds).
 
 A catalog clock with no panel behind it (`"Panel": 0`) floats on
 whatever the page or desktop is. By default its unlit segments (or dots)

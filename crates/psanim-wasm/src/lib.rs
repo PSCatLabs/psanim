@@ -78,9 +78,9 @@ pub unsafe extern "C" fn pa_free(ptr: *mut u8, len: usize) {
 }
 
 /// Give the next [`pa_load`] a value for the program's `/name default
-/// param`, read as the command line reads `--param name=value`: a number if
-/// it parses as one, else text. The values apply to one load and are then
-/// cleared.
+/// param`: a number if it parses as one, else text (never a literal: a
+/// page's `"[SALE]"` stays text). The values apply to one load and are
+/// then cleared.
 ///
 /// # Safety
 /// `name` and `value` must point to `nlen` and `vlen` readable bytes.
@@ -91,6 +91,43 @@ pub unsafe extern "C" fn pa_param(name: *const u8, nlen: usize, value: *const u8
     with(|s| {
         s.params.insert(name.to_string(), Param::parse(value));
     });
+}
+
+/// Give the next [`pa_load`] a value for the program's `/name default
+/// param` as JSON: an array is an array, an object a dictionary with name
+/// keys, a string text, an integer an integer. Nothing in it is run.
+/// Returns 0, or 1 with the error in [`pa_error_ptr`]; a failure also drops
+/// the values given so far, so a page that stops opening does not leave
+/// them for the next load.
+///
+/// # Safety
+/// `name` and `value` must point to `nlen` and `vlen` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_param_json(
+    name: *const u8,
+    nlen: usize,
+    value: *const u8,
+    vlen: usize,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let (name, value) = unsafe { (text(name, nlen), text(value, vlen)) };
+    with(|s| match Param::from_json(value) {
+        Ok(p) => {
+            s.params.insert(name.to_string(), p);
+            0
+        }
+        Err(e) => {
+            s.params.clear();
+            let e = psanim::Error::new(
+                psanim::Phase::Load,
+                "param",
+                format!("parameter {name}: {e}"),
+            );
+            s.error = e.to_json().to_string();
+            s.text = e.to_string();
+            1
+        }
+    })
 }
 
 /// Put the source of the catalog entry `name` where [`pa_out_ptr`] reads

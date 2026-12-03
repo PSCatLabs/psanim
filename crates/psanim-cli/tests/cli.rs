@@ -231,6 +231,44 @@ fn bad_numbers_are_usage_errors_not_panics() {
     assert_eq!((code, &r["ok"]), (0, &serde_json::json!(true)), "{r}");
 }
 
+/// `--param` reads a literal as a value, runs none of it, and calls a
+/// malformed one a usage error (#75).
+#[test]
+fn param_literals_are_values_and_bad_ones_usage_errors() {
+    let ps = movie(
+        "param_literals",
+        &format!(
+            "/V null param type /arraytype ne {{ (V is not an array) raise }} if
+             /S null param /sym ne {{ (S is not /sym) raise }} if
+             /T null param (/tmp/a.png) ne {{ (T is not text) raise }} if
+             {HEAD}{SCENE}"
+        ),
+    );
+    let info = |params: &[&str]| {
+        let mut all: Vec<&std::ffi::OsStr> = vec!["info".as_ref(), ps.as_os_str()];
+        for p in params {
+            all.push("--param".as_ref());
+            all.push(p.as_ref());
+        }
+        run_raw(&all)
+    };
+    let good = ["V=[1 2 (x) /y]", "S=/sym", "T=(/tmp/a.png)"];
+    let (code, r, _) = info(&good);
+    assert_eq!((code, &r["ok"]), (0, &serde_json::json!(true)), "{r}");
+    for bad in ["V=[1 {2}]", "V=[1 2", "V=[1] 2", "V=//x", "V=[ quit ]"] {
+        let (code, r, _) = info(&[bad, good[1], good[2]]);
+        assert_eq!(code, 2, "{bad}: {r}");
+        assert_eq!(r["error"]["kind"], "usage", "{bad}: {r}");
+        assert!(
+            r["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("--param V: "),
+            "{bad}: {r}"
+        );
+    }
+}
+
 #[test]
 fn a_seam_of_a_one_frame_movie_shows_that_frame() {
     let ps = movie(
