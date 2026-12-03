@@ -92,12 +92,12 @@ most films of each kind at once:
 On the same CPU, films side by side cut the render by a third (2698 s
 to 1786 s). One at a time, the six single-threaded films took 1383 s of
 the 2698 with three of the four cores idle; side by side they run beside
-the pure films. The other two rows are on other CPUs and say only that
-the cores stay busy with fewer lanes too. Earlier the same day, main's
-`build_gallery.sh` alone (run 47197123423) took 2082 s, and the default
-lanes 2221 s (run 47197453452) on a runner where a film rendered alone
-took 1.55 times as long as in that run: neither recorded its CPU, so the
-pair compares runners, not schedules.
+the pure films. On the EPYC 7763 the default lanes took 2221 s and
+2244 s (runs 47197453452 and 47222694291) against 2291 s with one
+single-threaded lane: fewer lanes keep the cores busy too, and gain
+less. Main's `build_gallery.sh` alone (run 47197123423, the "before"
+run) took 2082 s on a CPU it did not record (not an EPYC 7763: its MP4s
+match the other CPUs', below), so it compares runners, not schedules.
 
 With the cores busy 96% of the run, more lanes cannot help. What is left
 is less work (a stateful film's contact sheet and poster replay it from
@@ -105,13 +105,13 @@ the start: murmuration's whole build is 2.5 times its video render,
 chalk-proof's 3.9) or more runners.
 
 The films are the same. `scripts/build_gallery.sh` is unchanged, so
-every film's cache key is too. The two EPYC 9V74 runs, and main's
-script alone (47197123423), made every film byte for byte the same: the
-key, the MP4, the poster, the contact sheet and the source, for all 46.
-Run 47197453452 matched them in every key, poster and sheet but not in
-35 MP4s, on a runner that went 1.55 times slower: the engine drew the
-same stills and the encoder wrote different bytes (x264 does not promise
-the same bytes on different CPUs).
+every film's cache key is too. Every key, poster, contact sheet and
+source matched across all the runs above, for all 46 films. The MP4s
+follow the CPU, not the schedule: the EPYC 9V74 and Xeon runs (one at a
+time or side by side) and main's script alone made every MP4 byte for
+byte the same, and the EPYC 7763 runs agree with each other but differ
+from those in 35 of 46 MP4s. The engine draws the same frames; x264
+writes different bytes on that CPU.
 
 ## The cost of the model
 
