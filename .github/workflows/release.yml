@@ -237,9 +237,9 @@ jobs:
             echo "::error::the binary needs GLIBC_$max, above the floor $FLOOR"
             exit 1
           fi
-      # Run where the floor is: Debian 10 has glibc 2.28 (its archive is gone,
-      # so only what needs no packages), and Debian 12, oldstable, with
-      # ffmpeg for a GIF. Images pinned by digest (`docker buildx imagetools
+      # Run where the floor is: Debian 10 has glibc 2.28 (no packages are
+      # installed there, so no GIF), and Debian 12, oldstable, with ffmpeg
+      # for a GIF. Images pinned by digest (`docker buildx imagetools
       # inspect debian:TAG`); the GIF is checked for its header.
       - name: The binary runs in old Debian images
         if: matrix.glibc
