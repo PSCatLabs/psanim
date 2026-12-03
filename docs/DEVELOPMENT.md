@@ -210,9 +210,11 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   `scripts/build_gallery.sh` once per film, so the cache keys and the
   films are what that script alone makes. It writes
   `site/gallery/timings.json` (published with the site) and a per-film
-  table in the job's summary, and flags a film whose CPU seconds grew by
-  more than 25% over its previous render. Each gallery page shows the
-  film's times. `docs/benchmarks.md` has the measured runs.
+  table in the job's summary, and flags a film that slowed more than 25%
+  beyond the run's other films (CPU seconds against its previous render,
+  over the median of that ratio: hosted runners differ in speed by half
+  again). Each gallery page shows the film's times. `docs/benchmarks.md`
+  has the measured runs, and why to compare only runs on the same CPU.
 - A manual run on a branch builds without deploying: use it to measure a
   change to the render (`gh workflow run pages.yml --ref <branch> -f
   force=true`).
