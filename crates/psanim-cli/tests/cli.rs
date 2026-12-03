@@ -728,3 +728,66 @@ fn api_json_filters_to_the_named_word() {
     assert_eq!(code, 2, "{err}");
     assert_eq!(err["ok"], false, "{err}");
 }
+
+/// `bench --from/--to` times only frames in the range (#84). A movie that
+/// is not pure reaches the range first, timed apart, and skips the pass on
+/// all threads, which would replay everything before it.
+#[test]
+fn bench_times_only_the_range() {
+    let bench = |name: &str, source: String, args: &[&str]| {
+        let ps = movie(name, &source);
+        let mut all: Vec<&std::ffi::OsStr> = vec!["bench".as_ref(), ps.as_os_str()];
+        all.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
+        run_raw(&all)
+    };
+    // 1 s at 10 fps: frames 0 to 9; 0.3 s to 0.7 s is frames 3 to 6.
+    let pure = format!("{HEAD}{SCENE}");
+    let (code, r, _) = bench(
+        "bench_pure",
+        pure.clone(),
+        &["--from", "0.3", "--to", "0.7"],
+    );
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["mode"], "pure", "{r}");
+    assert_eq!(
+        (r["first_frame"].as_u64(), r["last_frame"].as_u64()),
+        (Some(3), Some(6)),
+        "{r}"
+    );
+    assert_eq!(r["frames_timed"], 4, "{r}");
+    assert!(r["catch_up_ms"].is_null(), "{r}");
+    assert!(r["parallel_fps"].is_number(), "{r}");
+
+    let stateful = format!("{HEAD}/step {{ }} def\n{SCENE}");
+    let (code, r, _) = bench(
+        "bench_stateful",
+        stateful.clone(),
+        &["--from", "0.5", "--count", "3"],
+    );
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["mode"], "stateful", "{r}");
+    assert_eq!(
+        (r["first_frame"].as_u64(), r["last_frame"].as_u64()),
+        (Some(5), Some(7)),
+        "{r}"
+    );
+    assert!(r["catch_up_ms"].is_number(), "{r}");
+    assert!(r["parallel_fps"].is_null() && r["speedup"].is_null(), "{r}");
+
+    // From frame 0 nothing changes: no catch-up, and the pass still runs.
+    let (code, r, _) = bench("bench_stateful_0", stateful, &["--count", "3"]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(
+        (r["first_frame"].as_u64(), r["last_frame"].as_u64()),
+        (Some(0), Some(2)),
+        "{r}"
+    );
+    assert!(
+        r["catch_up_ms"].is_null() && r["parallel_fps"].is_number(),
+        "{r}"
+    );
+
+    let (code, r, _) = bench("bench_empty", pure, &["--from", "5"]);
+    assert_eq!(code, 2, "{r}");
+    assert_eq!(r["ok"], false, "{r}");
+}

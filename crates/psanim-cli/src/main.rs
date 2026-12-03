@@ -75,7 +75,7 @@ SELECTING FRAMES
   --at T[,T...]       times in seconds          (frame, sheet)
   --frame K[,K...]    frame indices             (frame, sheet)
   --count N           N frames spread evenly    (sheet; default 12)
-  --from T --to T     a time range              (sheet, render, check)
+  --from T --to T     a time range       (sheet, render, check, bench)
   --seam N            the last N frames then the first N: a loop's join   (sheet)
   --sweep N           scan exactly N runs of frames for pops, on any machine (check)
 
@@ -1109,7 +1109,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
 }
 
 fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &["count"])?;
+    let c = parse(rest, &["count", "from", "to"])?;
     let (path, source) = c.source().map_err(usage)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
     let started = Instant::now();
@@ -1120,13 +1120,27 @@ fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
     if count == 0 {
         return Err(usage("--count: bench needs at least 1 frame to time"));
     }
-    // A pure movie is timed at frames spread over its length. One whose
-    // frames depend on the ones before is timed over its first frames in
-    // order, since reaching a later frame costs every frame before it.
-    let picks: Vec<u64> = if meta.mode == psanim::Mode::Pure {
-        sheet::spread(meta.frames, count)
+    let ranged = c.extra.contains_key("from") || c.extra.contains_key("to");
+    let (first, end) = range(&c, &meta)?;
+    let pure = meta.mode == psanim::Mode::Pure;
+    // A pure movie is timed at frames spread over the range. One whose
+    // frames depend on the ones before is timed over the range's first
+    // frames in order, since reaching a later frame costs every frame
+    // before it; reaching the range is done first and timed apart.
+    let picks: Vec<u64> = if pure {
+        sheet::spread(end - first, count)
+            .into_iter()
+            .map(|k| k + first)
+            .collect()
     } else {
-        (0..meta.frames.min(count as u64)).collect()
+        (first..end.min(first + count as u64)).collect()
+    };
+    let catch_up_ms = if !pure && first > 0 {
+        let t = Instant::now();
+        movie.render_frame(first - 1)?;
+        Some(t.elapsed().as_secs_f64() * 1e3)
+    } else {
+        None
     };
     let mut times = Vec::new();
     for &k in &picks {
@@ -1140,30 +1154,52 @@ fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
     sorted.sort_by(f64::total_cmp);
     let pct = |p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
     let threads = effective_threads(&meta, c.threads, picks.len());
-    let t = Instant::now();
-    render_frames(&source, &opts, &picks, threads, |_| Ok(()))?;
-    let parallel_s = t.elapsed().as_secs_f64();
+    let serial_fps = 1000.0 * times.len() as f64 / serial_total;
+    // The pass on all threads loads the movie again and renders the picks;
+    // a movie that is not pure would replay everything before the range
+    // too, on one thread, so past frame 0 it is not run.
+    let parallel_fps = if catch_up_ms.is_none() {
+        let t = Instant::now();
+        render_frames(&source, &opts, &picks, threads, |_| Ok(()))?;
+        Some(picks.len() as f64 / t.elapsed().as_secs_f64())
+    } else {
+        None
+    };
     let result = json!({
         "ok": true, "file": path, "width": meta.pixel_width, "height": meta.pixel_height,
         "mode": meta.mode.name(), "frames_timed": picks.len(), "load_ms": load_ms,
+        "first_frame": picks.first(), "last_frame": picks.last(),
+        "from": meta.time_of(first), "to": meta.time_of(end), "catch_up_ms": catch_up_ms,
         "frame_ms": {"mean": serial_total / times.len() as f64, "median": pct(0.5), "p95": pct(0.95), "max": pct(1.0)},
-        "serial_fps": 1000.0 * times.len() as f64 / serial_total,
+        "serial_fps": serial_fps,
         "threads": threads,
-        "parallel_fps": picks.len() as f64 / parallel_s,
-        "speedup": (picks.len() as f64 / parallel_s) / (1000.0 * times.len() as f64 / serial_total),
+        "parallel_fps": parallel_fps,
+        "speedup": parallel_fps.map(|p| p / serial_fps),
     });
     if c.json {
         outln!("{result}");
     } else {
         outln!(
-            "{} at {}x{} ({}), {} frames timed",
+            "{} at {}x{} ({}), {} frames timed{}",
             name_of(&path),
             meta.pixel_width,
             meta.pixel_height,
             meta.mode.name(),
-            picks.len()
+            picks.len(),
+            if let (true, Some(a), Some(b)) = (ranged, picks.first(), picks.last()) {
+                format!(
+                    " (frames {a} to {b}, {:.2}s to {:.2}s)",
+                    meta.time_of(*a),
+                    meta.time_of(*b)
+                )
+            } else {
+                String::new()
+            }
         );
         outln!("  load           {load_ms:8.1} ms");
+        if let Some(ms) = catch_up_ms {
+            outln!("  reach frame {first}  {ms:8.1} ms   (untimed below: every frame before it)");
+        }
         outln!(
             "  frame median   {:8.2} ms   mean {:.2}   p95 {:.2}   max {:.2}",
             pct(0.5),
@@ -1171,6 +1207,7 @@ fn cmd_bench(rest: &[String]) -> Result<(), Fail> {
             pct(0.95),
             pct(1.0)
         );
+        // More than one thread means a pure movie, which always has the pass.
         if threads > 1 {
             outln!(
                 "  {threads} thread{}      {:8.1} frames/s  ({:.1}x, load included)",
