@@ -339,8 +339,6 @@ shape /round eq S /Spring get not and { /irisr ry S /IrisR get mul def } if
     % a winged liner, and the lashes on the lid
     S /Liner get aload pop setrgbcolor
     rx 0.82 mul ry 0.32 mul moveto rx 1.5 mul ry 0.78 mul lineto rx 1.02 mul ry 0.02 mul lineto closepath fill
-    rx -1 mul 0 moveto rx -0.3 mul ry 1.25 mul up mul neg ry 1.15 mul add rx 0.6 mul ry 1.2 mul up mul neg ry 1.15 mul add rx 1.02 mul ry 0.2 mul curveto
-    ry 0.06 mul setlinewidth stroke
     yu up 0.9 gt { ry 0.05 mul } { bu } ifelse lashes
   } if
   sty /scary eq { brow } if
