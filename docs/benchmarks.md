@@ -106,10 +106,11 @@ chalk-proof's 3.9) or more runners.
 
 The films are the same. `scripts/build_gallery.sh` is unchanged, so
 every film's cache key is too. Every key, poster, contact sheet and
-source matched across all the runs above, for all 46 films. The MP4s
+source matched across the six runs of one main (all of the above but
+47222694291, which rendered a later main), for all 46 films. The MP4s
 follow the CPU, not the schedule: the EPYC 9V74 and Xeon runs (one at a
 time or side by side) and main's script alone made every MP4 byte for
-byte the same, and the EPYC 7763 runs agree with each other but differ
+byte the same, and the two EPYC 7763 runs agree with each other but differ
 from those in 35 of 46 MP4s. The stills match; x264 writes different
 bytes on that CPU.
 
