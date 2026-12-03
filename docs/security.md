@@ -18,8 +18,8 @@ what the engine does about that, and what it does not.
   program then does with a value (`load exec` on a name it was given)
   is the program's business. The catalog's entries and the pk libraries
   never run one: a name a host gives them is looked up in their own
-  table (an unknown style draws the default style, another unknown name
-  is an error), so `/Style /quit` on `/fire` draws its default flame.
+  table, and a name not there gives the default or an error, so
+  `/Style /quit` on `/fire` draws its default flame.
 - **Read the wall clock.** `realtime` and `usertime` return the movie
   time.
 
