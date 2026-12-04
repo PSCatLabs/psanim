@@ -39,7 +39,7 @@
     say(e.detail.text, e.detail.phase === "setup" ? "setup" : "");
   });
   const run = () => { out.textContent = ""; player.source = src.value; };
-  const load = (name) => { src.value = examples[name]; player.time = 0; run(); };
+  const load = (name) => { pick.value = name; src.value = examples[name]; player.time = 0; run(); };
   pick.addEventListener("change", () => load(pick.value));
   document.getElementById("run").addEventListener("click", run);
   let timer = 0;

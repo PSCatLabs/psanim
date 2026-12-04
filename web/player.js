@@ -332,7 +332,12 @@ export class PsAnimPlayer extends HTMLElement {
           this.#fail(e);
           this.#showTime();
         } else if (generation === this.generation) {
+          // Playing, the times asked for meanwhile were the clock's: the
+          // error pauses it, so they are not drawn (a scrub pauses first,
+          // and its time is drawn).
+          const playing = this.playing;
           this.#fail(e);
+          if (playing) this.#settle(false);
         }
         return false;
       })

@@ -184,3 +184,25 @@ test("removed from the page the Worker stops; put back, it opens again", async (
   await until(() => env.workers.length === workers + 1 && env.workers.at(-1).frames.length > 0, "opened and drew again");
   assert.equal(env.workers.at(-1).frames.at(-1).at, 1.25, "at the time it had");
 });
+
+test("a frame that fails while playing pauses, and the frames asked for meanwhile are not drawn", async () => {
+  const { p, worker } = await player();
+  const drawn = worker.frames.length;
+  worker.holds = (d) => d.type === "frame";
+  p.play();
+  for (let k = 1; k <= 5; k++) {
+    env.now = k * 50;
+    animationFrame();
+  }
+  await until(() => worker.held.length === 1, "one frame being drawn");
+  const original = worker.onmessage;
+  // Answer the frame being drawn with a program error.
+  const id = Math.max(...p.driver.calls.keys());
+  worker.held = [];
+  original({ data: { id, ok: false, info: { kind: "undefined", message: "boom" }, text: "boom", ps: true } });
+  await settle();
+  assert.equal(p.playing, false);
+  assert.equal(p.err.textContent, "boom");
+  assert.equal(worker.frames.length, drawn + 1, "no second frame after the error");
+  assert.equal(events(p, "psanim-error").filter((d) => d.message === "boom").length, 1);
+});
