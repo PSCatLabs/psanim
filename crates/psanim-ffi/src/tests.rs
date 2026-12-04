@@ -389,6 +389,50 @@ fn a_runaway_frame_stops_at_its_budget_and_keeps_the_last_frame() {
     assert_eq!(h.render(0.5), 0, "{}", h.error());
 }
 
+/// #276: a frame stopped at its time budget inside a `save`, a `gsave` and
+/// a pkmotion layer; the frames after it are a fresh handle's, not
+/// `invalidrestore`. Pure and stateful: a persistent movie paints every
+/// frame before the one asked for, so one that never finishes cannot be
+/// passed (the engine's own tests stop persistent frames by steps).
+#[test]
+fn frames_after_one_stopped_at_its_budget_are_a_fresh_handles() {
+    let draw = "save gsave 0.2 setgray 0 0 8 8 rectfill grestore \
+                0.5 [/rise 0.8] { frame 7 eq { { } loop } if 1 0 0 setrgbcolor 2 2 4 4 rectfill } enters \
+                restore";
+    for setup in ["", "/n 0 def /step { /n n 1 add def } def"] {
+        let src = format!(
+            "<< /Size [8 8] /Duration 2 /FPS 10 >> animation /pkmotion use {setup}
+             /scene {{ {draw} }} def"
+        );
+        let o = PsanimOptions {
+            timeout_ms: 300.0,
+            ..opts(1.0)
+        };
+        let fresh = H::new();
+        assert_eq!(fresh.load(&src, o), 0, "{}", fresh.error());
+        let want: Vec<Vec<u8>> = [0.8, 1.1, 0.3]
+            .iter()
+            .map(|&t| {
+                assert_eq!(fresh.render(t), 0, "{}", fresh.error());
+                fresh.pixels()
+            })
+            .collect();
+        let h = H::new();
+        assert_eq!(h.load(&src, o), 0, "{}", h.error());
+        assert_eq!(h.render(0.6), 0, "{}", h.error());
+        assert_eq!(h.render(0.7), 1);
+        let e = h.error();
+        assert!(e.contains("\"kind\":\"limitexceeded\""), "{setup}: {e}");
+        for (t, want) in [0.8, 1.1, 0.3].iter().zip(&want) {
+            assert_eq!(h.render(*t), 0, "{setup}, t={t}: {}", h.error());
+            assert!(
+                h.pixels() == *want,
+                "{setup}, t={t}: differs from a fresh handle"
+            );
+        }
+    }
+}
+
 #[test]
 fn many_short_ticks_past_the_budget_are_interrupted() {
     // Each tick is far under the per-tick time limit, but a frame far

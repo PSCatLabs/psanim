@@ -170,7 +170,9 @@ psanim_close(h);
   engine's own time limit stops a runaway program with kind
   `limitexceeded`; a frame whose work that limit does not see as one
   piece (a stateful movie's many short ticks) is stopped a moment later
-  by the interrupt, kind `interrupt`. Either way the movie goes on. Work
+  by the interrupt, kind `interrupt`. Either way the movie goes on, and
+  the frames after it are the ones a freshly loaded movie draws, wherever
+  the stop fell (#276). Work
   neither can stop (native drawing between the engine's checks): at most
   0.5 s past the budget the call gives up on the thread, returns kind
   `timeout` and drops the movie, and the next load starts a new thread.
