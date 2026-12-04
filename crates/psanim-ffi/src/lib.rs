@@ -1032,6 +1032,99 @@ pub unsafe extern "C" fn psanim_record_signal(
     })
 }
 
+/// The most members one bank call sets: what `signalbank` reads at most.
+const MAX_BANK: usize = 1024;
+
+/// Copy a bank's values, or say why they cannot be read.
+///
+/// # Safety
+/// `values` must be null or point to `n` readable doubles.
+unsafe fn bank_values(values: *const f64, n: usize) -> Result<Vec<f64>, String> {
+    if n > MAX_BANK {
+        return Err(format!("a bank has at most {MAX_BANK} values, not {n}"));
+    }
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    if values.is_null() {
+        return Err("the bank's values are null".into());
+    }
+    // SAFETY: the caller's contract: `n` readable doubles.
+    Ok(unsafe { std::slice::from_raw_parts(values, n) }.to_vec())
+}
+
+/// Set a bank of signals in one call: `values[k]` becomes the signal
+/// `prefix.k` (`psanim::Movie::set_signal_bank`), read by the program with
+/// `/prefix n signalbank`: the audio bands are the bank `audio.band`.
+/// `n` is at most 1024.
+///
+/// # Safety
+/// `h` must be a live handle; `prefix` a NUL-terminated string; `values`
+/// null with `n` 0, or `n` readable doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_set_signal_bank(
+    h: *mut PsanimMovie,
+    prefix: *const c_char,
+    values: *const f64,
+    n: usize,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    status(m, |inner| {
+        // SAFETY: the caller's contract.
+        let Some(prefix) = (unsafe { arg(prefix) }).map(str::to_string) else {
+            return bad_argument(inner, "the bank's prefix");
+        };
+        // SAFETY: the caller's contract.
+        let values = match unsafe { bank_values(values, n) } {
+            Ok(v) => v,
+            Err(msg) => {
+                inner.set_error(&err_json("argument", &msg), &msg);
+                return 1;
+            }
+        };
+        inner.quick(move |movie| movie.set_signal_bank(&prefix, &values))
+    })
+}
+
+/// Record a reading of a bank of signals taken at movie time `t`:
+/// `values[k]` is added to the signal `prefix.k`, keeping the earlier
+/// readings (`psanim::Movie::record_signal_bank`). `n` is at most 1024.
+///
+/// # Safety
+/// `h` must be a live handle; `prefix` a NUL-terminated string; `values`
+/// null with `n` 0, or `n` readable doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_record_signal_bank(
+    h: *mut PsanimMovie,
+    prefix: *const c_char,
+    t: f64,
+    values: *const f64,
+    n: usize,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    status(m, |inner| {
+        // SAFETY: the caller's contract.
+        let Some(prefix) = (unsafe { arg(prefix) }).map(str::to_string) else {
+            return bad_argument(inner, "the bank's prefix");
+        };
+        // SAFETY: the caller's contract.
+        let values = match unsafe { bank_values(values, n) } {
+            Ok(v) => v,
+            Err(msg) => {
+                inner.set_error(&err_json("argument", &msg), &msg);
+                return 1;
+            }
+        };
+        inner.quick(move |movie| movie.record_signal_bank(&prefix, t, &values))
+    })
+}
+
 /// Add an event at movie time `t` to the track `name`, for the program's
 /// `sinceevent` and `eventcount`: a click, a key.
 ///

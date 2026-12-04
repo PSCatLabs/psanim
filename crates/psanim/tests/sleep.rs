@@ -553,3 +553,45 @@ fn the_eyes_sleep_between_blinks_while_the_pointer_rests() {
         );
     }
 }
+
+/// An audio visualizer: 64 bars from one `signalbank` (#190). A frame
+/// sleeps when no band changed, set or recorded, and draws when one did.
+#[test]
+fn a_frame_reading_64_bands_sleeps_when_none_changed() {
+    let src = "<< /Size [64 16] /Duration 4 /FPS 10 >> animation
+               /scene { /audio.band 64 signalbank { 16 mul 0 0 1 4 -1 roll rectfill 1 0 translate } forall } def";
+    let bands = |v: f64| -> Vec<f64> { (0..64).map(|k| v * k as f64 / 63.0).collect() };
+
+    // Set: held values answer the same at any time.
+    let mut m = load(src);
+    m.set_signal_bank("audio.band", &bands(0.5));
+    assert!(check(&mut m, 0.5, 1.5, |m| m
+        .set_signal_bank("audio.band", &bands(0.5))));
+    let r = reads(&m);
+    assert!(!r.time, "the bars read no clock");
+    assert_eq!(
+        r.signals,
+        vec!["audio.band".to_string()],
+        "listed by prefix"
+    );
+    let mut changed = bands(0.5);
+    changed[40] += 0.25;
+    assert!(!check(&mut m, 1.5, 1.5, |m| m
+        .set_signal_bank("audio.band", &changed)));
+
+    // Record: a new reading equal to the last, read at its own time, is no
+    // change; one band moving is.
+    let mut m = load(src);
+    m.record_signal_bank("audio.band", 1.0, &bands(0.5));
+    assert!(check(&mut m, 1.0, 1.1, |m| m.record_signal_bank(
+        "audio.band",
+        1.1,
+        &bands(0.5)
+    )));
+    assert!(!check(&mut m, 1.1, 1.2, |m| m.record_signal_bank(
+        "audio.band",
+        1.2,
+        &changed
+    )));
+    assert!(check(&mut m, 1.2, 1.2, |_| {}));
+}

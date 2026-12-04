@@ -74,9 +74,9 @@ let frame = movie.render_at(clock.seconds())?;
 ```
 
 The program reads them with `/mousex signal` and `/click sinceevent`.
-A live event track keeps every event, so `eventcount` and `sinceevent`
-answer exactly at any time; `clear_events` forgets a track, for a host
-whose clock starts over. The same program renders
+A live event track keeps its newest 100,000 events and counts the older
+ones, so `eventcount` and `sinceevent` answer exactly from then on;
+`clear_events` forgets a track, for a host whose clock starts over. The same program renders
 offline with those signals loaded from a file.
 
 `set_signal` replaces the signal with a constant. A dashboard wants the
@@ -92,6 +92,12 @@ The program then reads `/cpu signal`, `/cpu 0.5 signalago` (half a
 second late, interpolated between readings) or `/cpu 60 120
 signalseries` (the last minute), exactly as it reads a recording passed
 with `--signals`. In the browser the same call is `engine.recordSignal(name, t, value)` (see wasm.md).
+
+A bank of signals goes in one call: `movie.set_signal_bank("audio.band",
+&bands)` or `movie.record_signal_bank("audio.band", t, &bands)` sets or
+records `audio.band.0`, `audio.band.1` and so on, which the program reads
+with `/audio.band 16 signalbank`. The audio names and scales a live feed
+gives are in [audio.md](audio.md).
 
 ## Errors
 

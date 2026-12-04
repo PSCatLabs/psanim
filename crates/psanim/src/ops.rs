@@ -240,6 +240,9 @@ fn pop_key(i: &mut Interp, ctx: &Shared, usage: &str) -> Result<f64, PsError> {
 }
 
 /// Give the program what a read of its inputs answered.
+/// The most signals one `signalbank` reads.
+const MAX_BANK: i64 = 1024;
+
 fn push_answer(i: &mut Interp, answer: Answer) -> OpResult {
     match answer {
         Answer::Real(v) => i.push_real(v),
@@ -2179,6 +2182,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             );
         }
         let v = ctx.borrow().ask(Probe::Between(name, t0, t1, n as usize));
+        push_answer(i, v)
+    });
+    // /prefix n signalbank -> [v ...]   prefix.0 to prefix.(n-1) now: a
+    // bank of signals a host sets in one call (the audio bands).
+    reg(interp, ctx, "signalbank", |i, ctx| {
+        let n = i.pop_int()?;
+        let prefix = i.pop_name()?;
+        if !(1..=MAX_BANK).contains(&n) {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "signalbank wants 1 to 1024 signals: /audio.band 16 signalbank",
+            );
+        }
+        let v = ctx.borrow().ask(Probe::Bank(prefix, n as usize));
         push_answer(i, v)
     });
     // The movie time signals are read at: the movie's own, inside a component too.

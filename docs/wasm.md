@@ -42,6 +42,7 @@ engine.open(engine.catalog("clock-digital"), { params: { Signal: "clock", Theme:
 engine.open(engine.catalog("ledmatrix"), { params: { Grid: [65, 5], Colour: [1, 0.5, 0] } });
 engine.catalogNames();                       // ["clock-analog", "clock-digital", ...]
 engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, keeping the earlier ones
+engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
 ```
 
 A parameter that is a string or a number is a number if it parses as
@@ -56,7 +57,9 @@ kind `param`, and the parameters given before it are dropped.
 `setSignal` replaces a signal with a constant; `recordSignal` adds a
 reading and keeps the earlier ones, so a live dashboard can draw the
 signal's recent past (`signalseries`) and read it a little late to glide
-between readings (`signalago`). `scripts/wasm_smoke.mjs` exercises it in
+between readings (`signalago`). `setSignalBank` and `recordSignalBank`
+do the same for a bank of signals in one call (the audio bands:
+[audio.md](audio.md)). `scripts/wasm_smoke.mjs` exercises them in
 Node; it has not yet been run in a browser page.
 
 For a movie that keeps running in a page, with live inputs and no

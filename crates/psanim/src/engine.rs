@@ -1087,6 +1087,22 @@ impl Movie {
         self.ctx.borrow_mut().signals.record(name, t, value);
     }
 
+    /// Set a bank of signals in one call: `values[k]` becomes the signal
+    /// `prefix.k`, read with `/prefix n signalbank` (the audio bands:
+    /// `audio.band`, [`crate::audio`]). It is [`Movie::set_signal`] for
+    /// each member.
+    pub fn set_signal_bank(&mut self, prefix: &str, values: &[f64]) {
+        self.ctx.borrow_mut().signals.set_bank(prefix, values);
+    }
+
+    /// Record a reading of a bank of signals taken at movie time `t`:
+    /// [`Movie::record_signal`] for each member `prefix.k`, except that the
+    /// bank keeps [`crate::Signals::bank_cap`] samples per member (a million in
+    /// all) instead of [`crate::Signals::MAX_RECORDED`] each.
+    pub fn record_signal_bank(&mut self, prefix: &str, t: f64, values: &[f64]) {
+        self.ctx.borrow_mut().signals.record_bank(prefix, t, values);
+    }
+
     /// Whether rendering the moment `time` now, with the signals and events
     /// as they are, would draw exactly the picture the last render drew. A
     /// live host asks before each frame and keeps the picture it has when

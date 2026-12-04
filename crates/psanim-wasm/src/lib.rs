@@ -338,6 +338,82 @@ pub unsafe extern "C" fn pa_record_signal(name: *const u8, len: usize, t: f64, v
     });
 }
 
+/// The most members one bank call sets: what `signalbank` reads at most.
+const MAX_BANK: usize = 1024;
+
+/// `n` doubles from `values`, which need not be aligned (the page writes
+/// them into a [`pa_alloc`] buffer as bytes); `None` past [`MAX_BANK`].
+///
+/// # Safety
+/// `values` must point to `n * 8` readable bytes.
+unsafe fn doubles(values: *const u8, n: usize) -> Option<Vec<f64>> {
+    if n > MAX_BANK {
+        return None;
+    }
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    // SAFETY: the caller's contract: `n * 8` readable bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(values, n * 8) };
+    Some(
+        bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| f64::from_le_bytes(*b))
+            .collect(),
+    )
+}
+
+/// Set a bank of signals in one call: value `k` becomes the signal
+/// `prefix.k`, read by the program with `/prefix n signalbank` (the audio
+/// bands are the bank `audio.band`). `values` holds `n` little-endian
+/// doubles, at any alignment; `n` is at most 1024 (more sets nothing).
+///
+/// # Safety
+/// `name` must point to `len` readable bytes and `values` to `n * 8`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_set_signal_bank(
+    name: *const u8,
+    len: usize,
+    values: *const u8,
+    n: usize,
+) {
+    // SAFETY: the caller's contract.
+    let (name, values) = unsafe { (text(name, len), doubles(values, n)) };
+    let Some(values) = values else { return };
+    with(|s| {
+        if let Some(m) = s.movie.as_mut() {
+            m.set_signal_bank(name, &values);
+        }
+    });
+}
+
+/// Record a reading of a bank of signals taken at movie time `t`, keeping
+/// the earlier ones (as [`pa_record_signal`] does for each member, up to a
+/// million samples for the bank). The values are as for
+/// [`pa_set_signal_bank`].
+///
+/// # Safety
+/// `name` must point to `len` readable bytes and `values` to `n * 8`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_record_signal_bank(
+    name: *const u8,
+    len: usize,
+    t: f64,
+    values: *const u8,
+    n: usize,
+) {
+    // SAFETY: the caller's contract.
+    let (name, values) = unsafe { (text(name, len), doubles(values, n)) };
+    let Some(values) = values else { return };
+    with(|s| {
+        if let Some(m) = s.movie.as_mut() {
+            m.record_signal_bank(name, t, &values);
+        }
+    });
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_pixels_ptr() -> *const u8 {
     with(|s| s.pixels.as_ptr())
@@ -462,6 +538,36 @@ mod tests {
         // SAFETY: the pixel buffer is width*height*4 bytes.
         let px = unsafe { std::slice::from_raw_parts(pa_pixels_ptr(), 32 * 16 * 4) };
         assert!((126..=129).contains(&px[0]), "{}", px[0]);
+
+        // A bank in one call, beside pa_set_signal: little-endian doubles at
+        // an odd address (a page's pa_alloc buffer need not be aligned).
+        let bank = "<< /Size [4 4] /Duration 2 >> animation
+                    /scene { /audio.band 3 signalbank aload pop setrgbcolor 0 0 4 4 rectfill } def";
+        // SAFETY: `bank` is a live string.
+        assert_eq!(unsafe { pa_load(bank.as_ptr(), bank.len(), 1.0, 1e6) }, 0);
+        let mut bytes = [0u8; 1 + 3 * 8];
+        for (k, v) in [1.0f64, 0.5, 0.0].iter().enumerate() {
+            bytes[1 + k * 8..9 + k * 8].copy_from_slice(&v.to_le_bytes());
+        }
+        let prefix = "audio.band";
+        // SAFETY: `prefix` is a live string; `bytes[1..]` holds 3 doubles.
+        unsafe { pa_set_signal_bank(prefix.as_ptr(), prefix.len(), bytes.as_ptr().add(1), 3) };
+        assert_eq!(pa_render(0.0), 0);
+        // SAFETY: the pixel buffer is width*height*4 bytes.
+        let px = unsafe { std::slice::from_raw_parts(pa_pixels_ptr(), 4 * 4 * 4) };
+        assert_eq!((px[0], px[2]), (255, 0));
+        assert!((127..=128).contains(&px[1]), "{}", px[1]);
+        // SAFETY: as above; each reading is 3 doubles.
+        unsafe {
+            let zero = [0u8; 24];
+            let one: Vec<u8> = (0..3).flat_map(|_| 1.0f64.to_le_bytes()).collect();
+            pa_record_signal_bank(prefix.as_ptr(), prefix.len(), 0.0, zero.as_ptr(), 3);
+            pa_record_signal_bank(prefix.as_ptr(), prefix.len(), 1.0, one.as_ptr(), 3);
+        }
+        assert_eq!(pa_render(0.5), 0);
+        // SAFETY: the pixel buffer is width*height*4 bytes.
+        let px = unsafe { std::slice::from_raw_parts(pa_pixels_ptr(), 4 * 4 * 4) };
+        assert!((127..=128).contains(&px[2]), "{}", px[2]);
 
         let bad = "<< /Size [32 16] >> animation /scene { nosuchword } def";
         // SAFETY: `bad` is a live string.

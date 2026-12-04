@@ -1,0 +1,237 @@
+# Audio signals
+
+Sound reaches a movie only as signals and event tracks: numbers the
+movie reads with `signal`, `signalbank` and `sinceevent`. This page is the
+contract between the producers of those numbers and every movie that
+reads them (#190, part of the audio epic #189). The producers are:
+
+- the command line's analyzer, from a file into a `--signals` CSV (#192);
+- the macOS host's microphone feed (#176);
+- the browser's microphone feed (#198).
+
+Because all three give the same names on the same scales, one movie runs
+unchanged on any of them, offline or live. The engine never decodes or
+analyses sound. The constants below are in `psanim::audio`
+(`crates/psanim/src/audio.rs`), so a producer written in Rust uses them
+instead of copying them.
+
+Putting a soundtrack in a rendered video is a separate thing:
+`render --audio` ([cli.md](cli.md), "A soundtrack").
+
+## The names
+
+| Name | Kind | Range | Who gives it |
+|---|---|---|---|
+| `audio.level` | signal | 0 to 1 | every producer |
+| `audio.band.0` … `audio.band.N-1` | a bank of signals, lowest band first | 0 to 1 each | every producer |
+| `audio.bands` | signal, constant | N | every producer |
+| `audio.onset` | event track (`audio.onset!` in a CSV) | | every producer |
+| `audio.beat` | event track (`audio.beat!` in a CSV) | | the analyzer only |
+
+A movie reads them so:
+
+```postscript partial
+/audio.level signal                  % 0 to 1
+/audio.band 16 signalbank            % [b0 ... b15], each 0 to 1
+/audio.onset sinceevent              % seconds since a sound started
+/audio.beat eventcount               % beats so far (from an analyzed file)
+/audio.level hassignal               % is anything feeding this movie?
+```
+
+Dotted names work everywhere a name goes: a CSV header, a PostScript
+name, the FFI's C strings and the JavaScript strings (all tested).
+
+## One scale
+
+Every level and band is on one scale. Take the amplitude `a` of a sine
+with the same power as the sound (√2 times its RMS, so 1 is a full-scale
+sine), in decibels, and map it linearly:
+
+    value = clamp(1 + 20·log10(a) / 60, 0, 1)
+
+| Sound | dB | Reads |
+|---|---|---|
+| a full-scale sine | 0 | 1 |
+| half of full scale | −6 | 0.9 |
+| the silence floor, and anything quieter | −60 | 0 |
+| digital silence | | exactly 0 |
+
+The floor is `audio::FLOOR_DB`, −60 dB. The scale is linear in decibels,
+not in amplitude, because loudness is heard that way: a bar that rises
+evenly as a sound grows louder reads well. A movie that wants a sharper
+response shapes the value itself (`dup mul`, or `ease`).
+
+`audio.level` is the whole sound's level, measured over the producer's
+analysis window.
+
+## Bands
+
+N bands, spaced evenly in log frequency from 40 Hz to 16 kHz: band `k`
+covers `40·400^(k/N)` to `40·400^((k+1)/N)` hertz
+(`audio::band_edges`). Each band reads the level of the sound inside it,
+on the same scale: a sine at half of full scale inside a band makes that
+band read 0.9.
+
+A producer gives N = 16 (`audio::DEFAULT_BANDS`) unless it is asked for
+another number, at most 64. It sets `audio.bands` to N, so a movie can
+check what it was given. `/audio.band n signalbank` reads the first `n`
+members: a movie that reads 16 from a 64-band producer gets the lowest
+quarter of the spectrum, not the whole of it. So a movie meant to run
+anywhere reads the default 16, and one that wants another number checks
+`audio.bands` first.
+
+The default edges, in hertz:
+
+| Band | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| from | 40 | 58 | 85 | 123 | 179 | 260 | 378 | 550 |
+| **Band** | **8** | **9** | **10** | **11** | **12** | **13** | **14** | **15** |
+| from | 800 | 1163 | 1692 | 2460 | 3578 | 5203 | 7566 | 11002 |
+
+The last band ends at 16 kHz. A steady tone moving up evenly in pitch
+crosses the bands at an even pace.
+
+**Resolution.** A producer's frequency bins must be narrower than its
+narrowest band. At 16 bands the narrowest is 18 Hz wide (40 to 58 Hz),
+so a producer needs a window of at least 4096 samples at 44.1 or 48 kHz;
+a 2048-sample window cannot meet the tolerances below in the lowest band
+(a test pins this). Past about 24 bands, the lowest bands are narrower
+than a 4096-sample window's bins, and neighbouring bands can read alike.
+That is why 64 is the most a producer may be asked for and 16 the
+default.
+
+How a producer windows the sound, and which FFT it uses, is its own
+choice: the contract fixes what a sound reads, and the fixture below
+checks it at the default 16 bands. The reference producer in the tests
+shares each FFT bin's power between the bands by how much of the bin's
+width falls in each. It passes with a Hann or a Blackman window of 4096
+samples, and with a Hann window of 8192. Giving each bin wholly to the
+band its centre falls in does not pass with 4096 samples: the lowest
+band gets one bin and the next three, and the sweep lingers in band 1
+(measured 0.63 s in band 0 and 1.38 s in band 1, against one second
+each). So a producer with a 4096-sample window shares its bins too. A live feed turns off any smoothing its platform
+adds (an `AnalyserNode`'s `smoothingTimeConstant` is set to 0). Smoothing
+over time belongs to the movie: `signalago` and `signalseries`.
+
+## Time
+
+- **Rows.** The analyzer writes 100 rows a second
+  (`audio::ROWS_PER_SECOND`), whatever the film's frame rate; `signal`
+  interpolates between them. A row's time is the centre of its window.
+- **Live.** A live producer records each reading as it arrives, with
+  `record_signal_bank` and `record_signal`, at the time the reading
+  describes. A movie reading `signal` at the current time gets the newest
+  reading, about half a window (some 40 ms) behind the sound, so a live
+  movie lags by that much.
+- **Onsets.** `audio.onset` has an event where a sound starts: a hit, a
+  note, a click. Its time is the start of the sound, not the centre of a
+  window. A producer reports at most one onset in any 50 ms
+  (`audio::MIN_ONSET_GAP`), so an onset track grows by at most 20 events a
+  second.
+- **Beats.** `audio.beat` has an event on each beat of the music's tempo,
+  whether or not anything sounds on it. Only the analyzer gives it,
+  because finding a tempo needs the whole file. A live movie that wants a
+  pulse reads `audio.onset`.
+- **Silence.** Below the floor, a level or band reads 0 and no onset is
+  reported. Digital silence reads exactly 0.
+
+## Live feeds
+
+A live host sets or records the numbers before each frame, through one
+call for the whole bank:
+
+| | Rust (`psanim::Movie`) | C (`psanim.h`) | Browser (`web/psanim.js`) |
+|---|---|---|---|
+| set | `set_signal_bank(prefix, &[f64])` | `psanim_set_signal_bank(h, prefix, values, n)` | `setSignalBank(prefix, values)` |
+| record | `record_signal_bank(prefix, t, &[f64])` | `psanim_record_signal_bank(h, prefix, t, values, n)` | `recordSignalBank(prefix, t, values)` |
+
+`values[k]` becomes the signal `prefix.k`; a bank has at most 1024
+members. The wasm exports underneath the browser calls are
+`pa_set_signal_bank` and `pa_record_signal_bank`, taking the values as
+little-endian doubles at any alignment.
+
+Two limits keep a feed that runs for hours from growing without end:
+
+- **Recorded bands.** A bank recorded with `record_signal_bank` keeps a
+  million samples in all, shared evenly by its members
+  (`Signals::MAX_RECORDED_BANK`): 64 bands keep 15,625 samples each, two
+  and a half minutes at 100 readings a second, in about 16 MB. Sixteen
+  bands keep 62,500 each, ten minutes. A signal recorded on its own
+  keeps 100,000 samples (`Signals::MAX_RECORDED`), which is what 64 such
+  signals cost: about 100 MB.
+- **Live onsets.** An event track keeps its newest 100,000 events
+  (`Signals::MAX_EVENTS`): at the most a producer gives, 20 a second,
+  that is about an hour and a half, in 800 KB. The older ones are counted
+  but not kept, so `eventcount` and `sinceevent` stay exact from the
+  latest dropped event on. The bound matters for a `run` widget, whose
+  clock never wraps: nothing else would ever clear its tracks. A `loop`
+  widget clears them at each wrap ([widgets.md](widgets.md), "Time").
+
+Both are cut back once they are a sixteenth over, so a long feed pays
+for the cut once in a while, not on every reading.
+
+A frame that reads the bands sleeps when none of them changed
+(`Movie::unchanged_at`, [widgets.md](widgets.md)): a `signalbank` read is
+one probe whose answer is the whole array, and `last_frame_reads` lists it
+by its prefix, `audio.band`.
+
+## The fixture
+
+Each producer is held to two sounds and a set of tolerances, in
+`crates/psanim/tests/audio_fixture/mod.rs`; `crates/psanim/tests/audio.rs`
+runs the reference producer against them:
+
+- **The sweep.** A sine at half of full scale gliding from 40 Hz to 16 kHz
+  in 16 seconds, evenly in log frequency, so it spends one second in each
+  default band.
+- **The click.** Sixteen clicks at 120 bpm from 0.25 s, each a 1 kHz
+  burst that decays by 60 dB in 30 ms, with silence between.
+
+| Check | Tolerance |
+|---|---|
+| silence | every value exactly 0, no onset |
+| a steady sine, `audio.level` | within 0.03 of the scale's value |
+| a steady sine at a band's centre | that band within 0.05 and the loudest; bands two or more away at least 0.2 lower |
+| the sweep | at each row the loudest band is the sweep's band or a neighbour, never goes back, and each band is the loudest for one second, within 25% |
+| the click | one onset per click, within 20 ms, and no other |
+
+To get the sounds as files (for a producer in Swift or JavaScript), and
+the reference producer's CSVs for them:
+
+    PSANIM_AUDIO_FIXTURE=out/audio cargo test --release -p psanim --test audio
+
+writes `sweep.wav`, `clicks.wav` (48 kHz, 16-bit mono), `sweep.csv` and
+`clicks.csv` there.
+
+## A visualizer
+
+Sixteen bars, the level under them, and a light that flashes on each
+onset. Fed the sweep's CSV, one bump crosses the bars from left to right
+at an even pace:
+
+    psanim sheet visualizer.ps --signals out/audio/sweep.csv -o sheet.png
+
+```postscript
+%!PS
+<< /Size [640 360] /Duration 16 /FPS 30 /Background [0.05 0.05 0.08] >> animation
+/scene {
+  /bands /audio.band 16 signalbank def
+  0 1 15 {
+    /k exch def
+    k 15 div 0.7 mul 0.7 0.95 sethsbcolor
+    40 k 36 mul add 48 28 bands k get 270 mul 2 max rectfill
+  } for
+  0.85 setgray 40 30 /audio.level signal 568 mul 6 rectfill
+  1 /audio.onset sinceevent 4 mul sub 0 max setgray
+  610 334 8 0 360 arc fill
+} def
+```
+
+## What was run
+
+The tests above: the contract's numbers, the fixture against the
+reference producer with four windows, the bank calls through Rust, the C
+library and the wasm ABI, `scripts/wasm_smoke.mjs` in Node, and the sleep
+test of a frame reading 64 bands. Not run yet: any real producer. The
+analyzer (#192), the macOS feed (#176) and the browser feed (#198) are
+each held to this fixture when they land.

@@ -175,6 +175,61 @@ fn loads_renders_and_takes_inputs() {
     assert_eq!(h.render(1.0), 0);
     assert!((126..=129).contains(&h.pixels()[0]));
 
+    // A bank of signals in one call, beside psanim_set_signal: three
+    // members, read back as red, green and blue.
+    let bank = "<< /Size [4 4] /Duration 2 >> animation
+                /scene { /audio.band 3 signalbank aload pop setrgbcolor 0 0 4 4 rectfill } def";
+    assert_eq!(h.load(bank, opts(1.0)), 0);
+    let vals = [1.0, 0.5, 0.0];
+    // SAFETY: a live handle and string; three doubles.
+    assert_eq!(
+        unsafe { psanim_set_signal_bank(h.0, c("audio.band").as_ptr(), vals.as_ptr(), 3) },
+        0
+    );
+    assert_eq!(h.render(0.0), 0, "{}", h.error());
+    assert_eq!(h.pixels()[0], 255);
+    assert!((127..=128).contains(&h.pixels()[1]), "{}", h.pixels()[1]);
+    assert_eq!(h.pixels()[2], 0);
+    // The record form keeps the past: 0 at t=0, 1 at t=1, so 0.5 at 0.5.
+    // SAFETY: a live handle and string; three doubles.
+    unsafe {
+        let p = c("audio.band");
+        assert_eq!(
+            psanim_record_signal_bank(h.0, p.as_ptr(), 0.0, [0.0; 3].as_ptr(), 3),
+            0
+        );
+        assert_eq!(
+            psanim_record_signal_bank(h.0, p.as_ptr(), 1.0, [1.0; 3].as_ptr(), 3),
+            0
+        );
+    }
+    assert_eq!(h.render(0.5), 0);
+    assert!((127..=128).contains(&h.pixels()[2]), "{}", h.pixels()[2]);
+    // Null values with members, and too many members, are refused.
+    // SAFETY: a live handle and string; the null pointer is not read.
+    unsafe {
+        let p = c("audio.band");
+        assert_eq!(
+            psanim_set_signal_bank(h.0, p.as_ptr(), std::ptr::null(), 3),
+            1
+        );
+        assert!(h.error().contains("argument"), "{}", h.error());
+        assert_eq!(
+            psanim_set_signal_bank(h.0, p.as_ptr(), std::ptr::null(), 0),
+            0
+        );
+        let many = vec![0.0; 1025];
+        assert_eq!(
+            psanim_record_signal_bank(h.0, p.as_ptr(), 0.0, many.as_ptr(), 1025),
+            1
+        );
+        assert!(h.error().contains("at most 1024"), "{}", h.error());
+        assert_eq!(
+            psanim_set_signal_bank(h.0, std::ptr::null(), vals.as_ptr(), 3),
+            1
+        );
+    }
+
     // Premultiplied on request: half-transparent red.
     let half = "<< /Size [4 4] /Duration 1 /Background /transparent >> animation
                 /scene { 0.5 { 1 0 0 setrgbcolor 0 0 4 4 rectfill } faded } def";

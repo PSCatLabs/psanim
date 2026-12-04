@@ -1,0 +1,106 @@
+//! The audio contract: the signal names, bands and ranges every producer
+//! of audio signals gives a movie (`docs/audio.md`).
+//!
+//! Sound reaches a movie only as signals and event tracks. Three
+//! producers write them: the command line's analyzer (from a file, to a
+//! `--signals` CSV), the macOS host's microphone feed and the browser's.
+//! They agree on what is here, so one movie runs unchanged on any of them.
+//! Nothing here decodes or analyses sound: the engine only reads the
+//! numbers.
+//!
+//! Every value is on one scale, [`scale`]: the amplitude of a sine with
+//! the same power, in decibels below full scale, mapped linearly so that
+//! [`FLOOR_DB`] and anything quieter is 0 and a full-scale sine is 1.
+
+/// The loudness of the whole signal: `/audio.level signal`, 0 to 1.
+pub const LEVEL: &str = "audio.level";
+
+/// The bank of band levels: `/audio.band 16 signalbank`, each 0 to 1;
+/// member `k` is the signal `audio.band.k`, lowest band first.
+pub const BAND: &str = "audio.band";
+
+/// How many bands the producer gives (a constant signal), so a movie can
+/// check that it reads the bank it expects.
+pub const BANDS: &str = "audio.bands";
+
+/// An event track: a sound starts (a hit, a note, a click). Every producer
+/// gives it; `/audio.onset sinceevent`.
+pub const ONSET: &str = "audio.onset";
+
+/// An event track: the beats of the music's tempo, onsets or not. Only the
+/// analyzer gives it (it needs the whole file); `/audio.beat sinceevent`.
+pub const BEAT: &str = "audio.beat";
+
+/// The quietest sound above silence, in decibels relative to a full-scale
+/// sine: anything at or below it reads 0.
+pub const FLOOR_DB: f64 = -60.0;
+
+/// The lower edge of the lowest band, in hertz.
+pub const BAND_LOW_HZ: f64 = 40.0;
+
+/// The upper edge of the highest band, in hertz.
+pub const BAND_HIGH_HZ: f64 = 16_000.0;
+
+/// How many bands a producer gives unless it is asked for another number.
+pub const DEFAULT_BANDS: usize = 16;
+
+/// The most bands a producer may be asked for.
+pub const MAX_BANDS: usize = 64;
+
+/// The analyzer's rows per second: one every 10 ms. Live producers record
+/// as often as their audio arrives; `signal` interpolates either way.
+pub const ROWS_PER_SECOND: f64 = 100.0;
+
+/// The fewest seconds between two onsets: a producer reports at most one
+/// onset in any 50 ms, so an onset track grows by at most 20 events a
+/// second.
+pub const MIN_ONSET_GAP: f64 = 0.05;
+
+/// A level from an amplitude: `amplitude` is that of a sine with the same
+/// power (√2 × RMS; 1 is full scale). 0 at [`FLOOR_DB`] and below, 1 at
+/// full scale, linear in decibels between, clamped to 0..1.
+///
+/// ```
+/// use psanim::audio::scale;
+/// assert_eq!(scale(1.0), 1.0);
+/// assert!((scale(0.5) - 0.9).abs() < 0.001); // -6 dB
+/// assert!(scale(0.001) < 1e-12); // -60 dB
+/// assert_eq!(scale(0.0), 0.0);
+/// ```
+pub fn scale(amplitude: f64) -> f64 {
+    if amplitude.is_nan() || amplitude <= 0.0 {
+        return 0.0;
+    }
+    (1.0 + 20.0 * amplitude.log10() / -FLOOR_DB).clamp(0.0, 1.0)
+}
+
+/// The `n + 1` edges of `n` bands in hertz, spaced evenly in log frequency
+/// from [`BAND_LOW_HZ`] to [`BAND_HIGH_HZ`]: band `k` is
+/// `edges[k] <= f < edges[k + 1]`.
+///
+/// ```
+/// let e = psanim::audio::band_edges(16);
+/// assert_eq!((e.len(), e[0], e[16]), (17, 40.0, 16_000.0));
+/// assert!((e[8] - 800.0).abs() < 1e-9); // the geometric middle
+/// ```
+pub fn band_edges(n: usize) -> Vec<f64> {
+    let n = n.max(1);
+    let ratio = BAND_HIGH_HZ / BAND_LOW_HZ;
+    (0..=n)
+        .map(|k| match k {
+            0 => BAND_LOW_HZ,
+            k if k == n => BAND_HIGH_HZ,
+            k => BAND_LOW_HZ * ratio.powf(k as f64 / n as f64),
+        })
+        .collect()
+}
+
+/// The band of `n` that frequency `hz` falls in, if any.
+pub fn band_of(hz: f64, n: usize) -> Option<usize> {
+    if !(BAND_LOW_HZ..BAND_HIGH_HZ).contains(&hz) {
+        return None;
+    }
+    let n = n.max(1);
+    let k = ((hz / BAND_LOW_HZ).ln() / (BAND_HIGH_HZ / BAND_LOW_HZ).ln() * n as f64) as usize;
+    Some(k.min(n - 1))
+}
