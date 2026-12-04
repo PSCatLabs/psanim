@@ -369,8 +369,8 @@ pub struct Movie {
     /// The host's stop flag, kept to put back after the engine's own
     /// save/restore plumbing ran without it ([`Movie::unbudgeted`]).
     interrupt: Option<Arc<AtomicBool>>,
-    /// A frame or a tick failed part way, so the interpreter's state past
-    /// the last checkpoint is not known to be any tick's: the next seek
+    /// A tick, a rollback or a drawing's guard failed part way, so the
+    /// interpreter's state is not known to be any tick's: the next seek
     /// rolls back to a checkpoint first (#276).
     stale: bool,
     /// Interpreter steps the last frame took, when a step limit is set.
@@ -1247,10 +1247,6 @@ impl Movie {
         }
         match drawn {
             Err(mut e) => {
-                // A tick or a drawing stopped part way may have left the
-                // simulation (or a persistent movie's painting) between two
-                // ticks: the next frame starts from a checkpoint (#276).
-                self.stale = true;
                 if e.kind == "stackleft"
                     && let Some(message) = self.culprit(index, time, &e)
                 {
@@ -1375,18 +1371,35 @@ impl Movie {
     }
 
     fn exec(&mut self, phase: Phase, program: &str) -> Result<(), Error> {
-        let r = run(&mut self.interp, &self.ctx, phase, program);
+        self.exec_keeping(phase, program, false).map_err(|(e, _)| e)
+    }
+
+    /// One of the engine's own save/restore programs, run on a stack that
+    /// holds at most the save it takes or gives: [`Movie::exec`], and when
+    /// a cap or the host's stop flag cuts the run short, the save still on
+    /// the stack (the error's description would pop it to report it).
+    fn plumb(&mut self, phase: Phase, program: &str) -> Result<(), (Error, Option<Value>)> {
+        self.exec_keeping(phase, program, true)
+    }
+
+    fn exec_keeping(
+        &mut self,
+        phase: Phase,
+        program: &str,
+        keep: bool,
+    ) -> Result<(), (Error, Option<Value>)> {
+        let r = run_keeping(&mut self.interp, &self.ctx, phase, program, keep);
         if let Some(message) = self.interp.poisoned() {
             // PSCat contained a panic (this run's or an earlier one's):
             // read nothing more from the interpreter, and keep the first.
             let first = self
                 .contained
                 .get_or_insert_with(|| match &r {
-                    Err(e) => e.clone(),
+                    Err((e, _)) => e.clone(),
                     Ok(()) => panic_error(phase, message),
                 })
                 .clone();
-            return Err(first);
+            return Err((first, None));
         }
         collect_byte_font_text(&self.interp, &mut self.byte_font_text, false);
         let printed = self.interp.captured_stdout();
@@ -1643,16 +1656,22 @@ impl Movie {
         self.interp.clear_operands();
         let save = self.checkpoints[k].save.clone();
         self.push_save(phase, &save)?;
-        if let Err(e) = self.exec(phase, "cleardictstack restore save") {
+        if let Err((e, left)) = self.plumb(phase, "cleardictstack restore save") {
             // A cap or the stop flag, read at the end of the run, can stop
-            // it after `restore` spent the checkpoint's save (#276). One
-            // save on the stack: the old one (nothing ran) or the new one
+            // it after `restore` spent the checkpoint's save (#276). A save
+            // left on the stack is the old one (nothing ran) or the new one
             // (all of it ran); either way restoring to it and saving again
-            // lands on the checkpoint. None: `restore` ran, `save` did not.
-            match (cut_short(&e), self.interp.operand_count()) {
-                (true, 1) => self.unbudgeted(phase, "cleardictstack restore save")?,
-                (true, 0) => self.unbudgeted(phase, "cleardictstack save")?,
-                _ => return Err(e),
+            // lands on the checkpoint. None left: `restore` ran, `save` did
+            // not.
+            if !cut_short(&e) {
+                return Err(e);
+            }
+            match left {
+                Some(save) => {
+                    self.push_save(phase, &save)?;
+                    self.unbudgeted(phase, "cleardictstack restore save")?;
+                }
+                None => self.unbudgeted(phase, "cleardictstack save")?,
             }
         }
         self.checkpoints[k].save = self.pop_save(phase)?;
@@ -1666,15 +1685,16 @@ impl Movie {
     /// engine's bookkeeping short (#276): the save is taken without them.
     fn take_save(&mut self, phase: Phase, program: &str) -> Result<Value, Error> {
         self.interp.clear_operands();
-        if let Err(e) = self.exec(phase, program) {
-            match (cut_short(&e), self.interp.operand_count()) {
-                // It ran to the end, and the cap was read after.
-                (true, 1) => {}
-                (true, 0) => self.unbudgeted(phase, program)?,
-                _ => return Err(e),
+        match self.plumb(phase, program) {
+            Ok(()) => self.pop_save(phase),
+            // It ran to the end, and the cap was read after.
+            Err((e, Some(save))) if cut_short(&e) => Ok(save),
+            Err((e, None)) if cut_short(&e) => {
+                self.unbudgeted(phase, program)?;
+                self.pop_save(phase)
             }
+            Err((e, _)) => Err(e),
         }
-        self.pop_save(phase)
     }
 
     /// Restore `guard`, the save [`Movie::take_save`] took before a frame's
@@ -1682,16 +1702,24 @@ impl Movie {
     /// host's stop flag is still up or the frame's time has run out.
     fn give_back(&mut self, phase: Phase, guard: &Value) -> Result<(), Error> {
         self.interp.clear_operands();
-        self.push_save(phase, guard)?;
-        if let Err(e) = self.exec(phase, "cleardictstack restore") {
-            match (cut_short(&e), self.interp.operand_count()) {
+        let given = self.push_save(phase, guard).and_then(|()| {
+            match self.plumb(phase, "cleardictstack restore") {
+                Ok(()) => Ok(()),
                 // Stopped before `restore` took the save.
-                (true, 1) => self.unbudgeted(phase, "cleardictstack restore")?,
-                (true, 0) => {}
-                _ => return Err(e),
+                Err((e, Some(save))) if cut_short(&e) => {
+                    self.push_save(phase, &save)?;
+                    self.unbudgeted(phase, "cleardictstack restore")
+                }
+                // It ran, and the cap was read after.
+                Err((e, None)) if cut_short(&e) => Ok(()),
+                Err((e, _)) => Err(e),
             }
+        });
+        if given.is_err() {
+            // What the drawing changed may still be in place.
+            self.stale = true;
         }
-        Ok(())
+        given
     }
 
     /// Run one of the engine's own save/restore programs with no caps and
@@ -1714,8 +1742,19 @@ impl Movie {
         ran
     }
 
-    /// Bring the simulation to exactly `target` ticks applied.
+    /// Bring the simulation to exactly `target` ticks applied. A tick
+    /// stopped part way (by its budget, say) leaves the simulation, or a
+    /// persistent movie's painting, between two ticks: then the next seek
+    /// starts from a checkpoint.
     fn seek(&mut self, target: u64) -> Result<(), Error> {
+        let sought = self.seek_unmarked(target);
+        if sought.is_err() {
+            self.stale = true;
+        }
+        sought
+    }
+
+    fn seek_unmarked(&mut self, target: u64) -> Result<(), Error> {
         if target < self.cursor || self.stale {
             let k = self
                 .checkpoints
@@ -1923,18 +1962,38 @@ fn run(
     phase: Phase,
     program: &str,
 ) -> Result<(), Error> {
+    run_keeping(interp, ctx, phase, program, false).map_err(|(e, _)| e)
+}
+
+/// [`run`]; with `keep`, a run stopped by a cap or the host's stop flag
+/// that left one operand hands it back, taken off the stack before the
+/// error is described.
+fn run_keeping(
+    interp: &mut Interp,
+    ctx: &Rc<RefCell<Ctx>>,
+    phase: Phase,
+    program: &str,
+    keep: bool,
+) -> Result<(), (Error, Option<Value>)> {
     RUNNING.with(|r| r.set(phase));
     let Err(err) = interp.run_str(program) else {
         return Ok(());
     };
-    match err {
+    let stopped = err.limit().is_some() || matches!(err, PsError::Interrupted);
+    let left = if keep && stopped && interp.operand_count() == 1 {
+        interp.pop_value().ok()
+    } else {
+        None
+    };
+    let e = match err {
         // PSCat contained a panic and poisoned the interpreter: ask it
         // nothing more (`describe` would read its error details).
-        PsError::Panicked(message) => Err(panic_error(phase, &message)),
+        PsError::Panicked(message) => panic_error(phase, &message),
         // `PsError` is `#[non_exhaustive]`: every other error, today's and
         // tomorrow's, is described from the interpreter's error details.
-        err => Err(describe(interp, ctx, phase, &err)),
-    }
+        err => describe(interp, ctx, phase, &err),
+    };
+    Err((e, left))
 }
 
 /// Load psanim's prelude under a name of its own, so that a line PSCat
@@ -2494,14 +2553,14 @@ mod tests {
             (
                 "pure",
                 format!(
-                    "<< /Size [32 24] /Duration 2 /FPS 10 >> animation /pkmotion use
+                    "<< /Size [32 24] /Duration 3 /FPS 10 >> animation /pkmotion use
                      /scene {{ {draw} }} def"
                 ),
             ),
             (
                 "stateful",
                 format!(
-                    "<< /Size [32 24] /Duration 2 /FPS 10 >> animation /pkmotion use
+                    "<< /Size [32 24] /Duration 3 /FPS 10 >> animation /pkmotion use
                      /n 0 def
                      /step {{ save 40 array pop restore /n n 1 add def }} def
                      /scene {{ {draw} n 0.04 mul setgray 0 0 4 4 rectfill }} def"
@@ -2510,7 +2569,7 @@ mod tests {
             (
                 "persistent",
                 format!(
-                    "<< /Size [32 24] /Duration 2 /FPS 10 /Persist true >> animation /pkmotion use
+                    "<< /Size [32 24] /Duration 3 /FPS 10 /Persist true >> animation /pkmotion use
                      /scene {{ save frame 8 mod 4 mul 20 4 4 rectfill
                        frame 2 mod 0 eq {{ {draw} }} if restore }} def"
                 ),
@@ -2534,47 +2593,80 @@ mod tests {
 
     /// Stop one frame with `limitexceeded` at every step it takes (the
     /// engine's own rollback, guards and checkpoints included): the frames
-    /// after it render as a fresh handle renders them.
+    /// after it render as a fresh handle renders them. Frame 4 to 9 stays
+    /// inside the first checkpoint's span; frame 18 to 23 takes the
+    /// checkpoint at tick 20, and frame 21 after it rolls back to it.
     #[test]
     fn a_frame_stopped_by_its_step_budget_leaves_later_frames_whole() {
         for (mode, src) in stop_sources() {
-            let mut fresh = Movie::load(&src, &Options::default()).unwrap();
-            let want: Vec<Vec<u8>> = [9, 10, 3].iter().map(|&k| pixels(&mut fresh, k)).collect();
-            // How many steps frame 9 takes, after frame 4, in all.
-            let mut m = Movie::load(&src, &Options::default()).unwrap();
-            pixels(&mut m, 4);
-            cap(&mut m, Limits::none().with_max_steps(u64::MAX));
-            pixels(&mut m, 9);
-            let total = m.last_frame_steps();
-            let mut caps: Vec<u64> = (1..=48).collect();
-            while *caps.last().unwrap() <= total {
-                let next = caps.last().unwrap() * 23 / 20;
-                caps.push(next);
-            }
-            let mut stopped = 0;
-            for n in caps {
+            for (from, stop) in [(4, 9), (18, 23)] {
+                let after = [stop, stop + 1, stop - 2, 3];
+                let mut fresh = Movie::load(&src, &Options::default()).unwrap();
+                let want: Vec<Vec<u8>> = after.iter().map(|&k| pixels(&mut fresh, k)).collect();
+                // How many steps the frame takes, after `from`, in all.
                 let mut m = Movie::load(&src, &Options::default()).unwrap();
-                pixels(&mut m, 4);
-                cap(&mut m, Limits::none().with_max_steps(n));
-                match m.render_frame(9) {
-                    Ok(_) => {}
-                    Err(e) => {
+                pixels(&mut m, from);
+                cap(&mut m, Limits::none().with_max_steps(u64::MAX));
+                pixels(&mut m, stop);
+                let total = m.last_frame_steps();
+                let mut caps: Vec<u64> = (1..=48).collect();
+                while *caps.last().unwrap() <= total {
+                    let next = caps.last().unwrap() * 23 / 20;
+                    caps.push(next);
+                }
+                let mut stopped = 0;
+                for n in caps {
+                    let mut m = Movie::load(&src, &Options::default()).unwrap();
+                    pixels(&mut m, from);
+                    cap(&mut m, Limits::none().with_max_steps(n));
+                    if let Err(e) = m.render_frame(stop) {
                         assert_eq!(e.kind, "limitexceeded", "{mode}, cap {n}: {e}");
                         stopped += 1;
                     }
+                    cap(&mut m, Limits::none());
+                    for (k, want) in after.iter().zip(&want) {
+                        assert!(
+                            pixels(&mut m, *k) == *want,
+                            "{mode}: frame {k} after frame {stop} stopped at {n} steps differs from a fresh handle's"
+                        );
+                    }
                 }
-                cap(&mut m, Limits::none());
-                for (k, want) in [9, 10, 3].iter().zip(&want) {
-                    assert!(
-                        pixels(&mut m, *k) == *want,
-                        "{mode}: frame {k} after frame 9 stopped at {n} steps differs from a fresh handle's"
-                    );
-                }
+                assert!(
+                    stopped > 40,
+                    "{mode}: only {stopped} caps stopped frame {stop}"
+                );
             }
-            assert!(
-                stopped > 40,
-                "{mode}: only {stopped} caps stopped the frame"
+        }
+    }
+
+    /// The stop flag already up when a frame starts: the rollback stops
+    /// before it runs, and the frames after are a fresh handle's (the
+    /// scene changes `n`, so a frame drawn without the rollback shows).
+    #[test]
+    fn a_frame_started_with_the_flag_up_leaves_later_frames_whole() {
+        use std::sync::atomic::Ordering;
+        for step in ["", "/step { } def"] {
+            let src = format!(
+                "<< /Size [32 24] /Duration 2 /FPS 10 >> animation
+                 /n 0 def {step}
+                 /scene {{ /n n 3 add def n 0.05 mul setgray 0 0 32 24 rectfill }} def"
             );
+            let mut fresh = Movie::load(&src, &Options::default()).unwrap();
+            let want = pixels(&mut fresh, 3);
+            let stop = Arc::new(AtomicBool::new(false));
+            let opts = Options {
+                interrupt: Some(stop.clone()),
+                ..Options::default()
+            };
+            let mut m = Movie::load(&src, &opts).unwrap();
+            pixels(&mut m, 1);
+            stop.store(true, Ordering::SeqCst);
+            let Err(e) = m.render_frame(2) else {
+                panic!("{step}: the frame ran with the flag up")
+            };
+            assert_eq!(e.kind, "interrupt", "{e}");
+            stop.store(false, Ordering::SeqCst);
+            assert!(pixels(&mut m, 3) == want, "{step}");
         }
     }
 
@@ -2630,7 +2722,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(40));
             raise.store(true, Ordering::SeqCst);
         });
-        let e = m.render_frame(5).err().expect("the loop was stopped");
+        let Err(e) = m.render_frame(5) else {
+            panic!("the loop was not stopped")
+        };
         t.join().unwrap();
         assert_eq!(e.kind, "interrupt", "{e}");
         stop.store(false, Ordering::SeqCst);
