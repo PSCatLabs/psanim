@@ -213,6 +213,28 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
         }
     }
     assert!(painted > 500, "{painted}");
+    // The second motion under the very same clip takes the coverage the
+    // first painted; the same clip set afresh for each gives the same.
+    let items = |fresh: bool| {
+        let (open, close) = if fresh {
+            (
+                "gsave initclip newpath 100 60 40 0 360 arc clip newpath",
+                "grestore",
+            )
+        } else {
+            ("", "")
+        };
+        format!(
+            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
+               {open} 0.3 /rise {{ 1 1 1 setrgbcolor 60 30 30 40 rectfill }} motion {close}
+               {open} 0.6 /drop {{ 1 0.5 0 setrgbcolor 100 30 40 40 rectfill }} motion {close}
+               grestore }} def"
+        )
+    };
+    assert_eq!(
+        pixels(&mut load(&items(false)), 0.0),
+        pixels(&mut load(&items(true)), 0.0)
+    );
     // Nested boxes, one rotated: confined to the outer box and the turned one.
     let mut m = load(
         "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",

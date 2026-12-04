@@ -871,10 +871,29 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_bool(false);
         Ok(())
     });
-    // .motionclipkeep: the coverage `.maskend` kept is the open motion's clip.
+    // .motionclipkeep: the coverage `.maskend` kept is the open motion's
+    // clip, and is kept for the next motion under the same clip.
     reg(interp, ctx, ".motionclipkeep", |_, ctx| {
         let clip = taken_motion_clip(ctx);
+        if let MotionClip::Mask(m) = &clip {
+            let old = ctx.borrow_mut().motion_mask.replace(m.clone());
+            if let Some(old) = old {
+                ctx.borrow_mut().release_mask(old);
+            }
+        }
         set_motion_clip(ctx, clip)
+    });
+    // .motionclipreuse -> bool   the open motion takes the coverage the
+    // last one painted (pkmotion has checked the clip is the very same,
+    // with `.sameclip`); false when there is none to take.
+    reg(interp, ctx, ".motionclipreuse", |i, ctx| {
+        let kept = ctx.borrow().motion_mask.clone();
+        let found = kept.is_some();
+        if let Some(m) = kept {
+            set_motion_clip(ctx, MotionClip::Mask(m))?;
+        }
+        i.push_bool(found);
+        Ok(())
     });
     reg(interp, ctx, ".motionend", |i, ctx| {
         let Some((pose, motion_clip)) = ctx.borrow_mut().poses.pop() else {
@@ -977,7 +996,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             );
         }
         if let MotionClip::Mask(m) = motion_clip {
-            ctx.borrow_mut().recycle_mask(m);
+            ctx.borrow_mut().release_mask(m);
         }
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
         put_spare(ctx, layer, dirty);
@@ -1387,7 +1406,7 @@ fn taken_motion_clip(ctx: &Shared) -> MotionClip {
             c.recycle_mask(m);
             MotionClip::Empty
         }
-        Some(m) => MotionClip::Mask(m),
+        Some(m) => MotionClip::Mask(std::rc::Rc::new(m)),
     }
 }
 
@@ -1397,12 +1416,12 @@ fn set_motion_clip(ctx: &Shared, clip: MotionClip) -> OpResult {
     let Some(top) = c.poses.last_mut() else {
         drop(c);
         if let MotionClip::Mask(m) = clip {
-            ctx.borrow_mut().recycle_mask(m);
+            ctx.borrow_mut().release_mask(m);
         }
         return fail(ctx, PsError::Rangecheck, "a motion's clip without a motion");
     };
     if let MotionClip::Mask(m) = std::mem::replace(&mut top.1, clip) {
-        c.recycle_mask(m);
+        c.release_mask(m);
     }
     Ok(())
 }

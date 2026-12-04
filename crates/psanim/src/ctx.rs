@@ -123,6 +123,9 @@ pub(crate) struct Ctx {
     /// The pose each open motion will place its layer under, and the clip
     /// in force where it began, which the placed layer stays inside.
     pub poses: Vec<(crate::motion::Pose, MotionClip)>,
+    /// The coverage the latest moving motion painted its clip through,
+    /// for the next one under the very same clip (a cascade's items).
+    pub motion_mask: Option<std::rc::Rc<ClipMask>>,
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
@@ -251,8 +254,8 @@ pub(crate) enum MotionClip {
     /// One with a fractional edge is a `Mask`, so that its soft edge is
     /// PSCat's own, as when the drawing is at rest.
     Rect([f64; 4]),
-    /// Any other clip, as coverage.
-    Mask(ClipMask),
+    /// Any other clip, as coverage, shared with `Ctx::motion_mask`.
+    Mask(std::rc::Rc<ClipMask>),
 }
 
 /// How a layer combinator finishes its layer.
@@ -311,6 +314,7 @@ impl Ctx {
             pending: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
+            motion_mask: None,
             views: Vec::new(),
             spares: Vec::new(),
             scratch: Vec::new(),
@@ -375,6 +379,13 @@ impl Ctx {
     }
 
     /// Keep a finished mask's buffer for the next one (a few at most).
+    /// Drop a shared mask, keeping its buffer once nothing else holds it.
+    pub fn release_mask(&mut self, m: std::rc::Rc<ClipMask>) {
+        if let Ok(m) = std::rc::Rc::try_unwrap(m) {
+            self.recycle_mask(m);
+        }
+    }
+
     pub fn recycle_mask(&mut self, m: ClipMask) {
         if self.mask_pool.len() <= MAX_LAYERS {
             self.mask_pool.push(m.alpha);
@@ -525,8 +536,11 @@ impl Ctx {
         }
         for (_, c) in std::mem::take(&mut self.poses) {
             if let MotionClip::Mask(m) = c {
-                self.recycle_mask(m);
+                self.release_mask(m);
             }
+        }
+        if let Some(m) = self.motion_mask.take() {
+            self.release_mask(m);
         }
         self.fades.clear();
         self.views.clear();

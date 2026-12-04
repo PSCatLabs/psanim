@@ -29,10 +29,18 @@
 % component's box) is read from the path; any other clip is painted
 % through, on a layer of its own. The body is then drawn unclipped, so the
 % clip's soft edge is applied once, where the layer lands, as at rest.
+% A painted clip is kept, with a gstate to know it by: the next motion
+% under the very same clip (`.sameclip`), a cascade's next item, takes it.
+/.mclip 1 dict def
 /.motionclip {
-  gsave matrix setmatrix clippath .motionclipbegin {
-    1 setgray 1 setalpha /Normal setblendmode rectfill .maskend .motionclipkeep
-  } if grestore
+  .mclip /gs known { .mclip /gs get .sameclip } { false } ifelse
+  { .motionclipreuse } { false } ifelse
+  not {
+    gsave matrix setmatrix clippath .motionclipbegin {
+      1 setgray 1 setalpha /Normal setblendmode rectfill .maskend .motionclipkeep
+      .mclip /gs gstate put
+    } if grestore
+  } if
 } bind def
 
 % proc u /name .domotion

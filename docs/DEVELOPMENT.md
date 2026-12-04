@@ -317,10 +317,24 @@ Full reasoning in `docs/architecture.md`.
     1280x720 on an Apple M4, median frame, one `blurred`: +0.3 ms
     unclipped, +0.6 ms inside a `within`. A read-only PSCat accessor for
     the current clip's coverage (`None` when nothing is clipped) would
-    save the fill and the scan. pkmotion's moving layers still ignore the
-    clip (a slide or /focus inside a `within` shows past its edge). The
-    same mask fixes them, but a 12-item cascade then measured +3.9 ms a
-    frame inside a `within` (+1.0 ms unclipped), so that is a follow-up.
+    save the fill and the scan. pkmotion's moving layers stay inside
+    the clip they began under too (#233): `.motionclip` reads the clip
+    path, and an upright box on whole pixels (`within`, `fitted`, a
+    component's box) becomes the composite's bounds at no cost; any other
+    clip, a box with a fractional edge among them, takes the same mask.
+    The body is then drawn unclipped (`clipsave initclip ... cliprestore`)
+    so the clip's soft edge is applied once, where the layer lands: the
+    last moving frame and the first at rest match at the edge. A motion's
+    own box (its pivot, `/mask`) is therefore the whole drawing, not the
+    part the clip shows. A painted clip is kept with a gstate, and the
+    next motion under the very same clip (`.sameclip`, a cascade's next
+    item) takes it rather than painting it again. Cost at 1280x720 on an
+    Apple M4, median frame of a 12-item `/rise` cascade, three runs each,
+    old binary then new: unclipped 2.2-2.3 ms then 1.8-1.9; inside an
+    upright `within` 2.2-2.6 then 1.9-2.3 (no cost); inside a `within`
+    at a fractional edge 2.3-2.8 then 3.7-3.9; under a circle clip
+    1.8-2.2 then 2.8-4.4. Painting the clip for every item, before it
+    was kept, measured 18-46 ms under the circle.
 
 14. **A persistent movie counts its own steps** (#107, #121, #122). Its
     scene steps at the declared FPS whatever `--fps` it is shown at;
