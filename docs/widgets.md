@@ -6,6 +6,11 @@ glass, a spinner beside a form. This note says what a widget is, how a
 host talks to it, and what exists today. It ends with a brainstorm about
 how far the idea could go.
 
+To install, run and configure widgets, read the user guide instead:
+[Widgets on your Mac](widgets-guide/mac.md), [Configuring
+widgets](widgets-guide/config.md), [Widgets in a web
+page](widgets-guide/web.md) and [Writing your own](widgets-guide/writing.md).
+
 ## What exists (first step, issue #58)
 
 - **`<psanim-widget>`** (`web/widget.js`): a custom element that opens a
