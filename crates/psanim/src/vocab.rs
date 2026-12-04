@@ -1023,6 +1023,20 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             } else {
                 (x0 - reach, y0 - reach, x1 + reach, y1 + reach)
             };
+            if let MotionClip::Mask(m) = &motion_clip {
+                // The body was drawn unclipped: what the clip hides stays
+                // hidden as it moves. Its soft edge is applied once, where
+                // the layer lands.
+                let area = [
+                    src.0.floor().max(0.0) as usize,
+                    src.1.floor().max(0.0) as usize,
+                    (src.2.ceil().max(0.0) as usize).min(w),
+                    (src.3.ceil().max(0.0) as usize).min(h),
+                ];
+                with_canvas_pixels(i, ctx, |p, w, _, _| {
+                    raster::clear_uncovered(p, w, &m.alpha, area);
+                })?;
+            }
             let mut clip = if pose.mask {
                 (x0, y0, x1, y1)
             } else {

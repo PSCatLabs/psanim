@@ -347,6 +347,19 @@ pub fn ink_area_under(buf: &[u8], w: usize, alpha: &[u8], area: [usize; 4]) -> O
     b
 }
 
+/// Clear the pixels inside `area` that `alpha` (one byte a pixel) does
+/// not cover at all.
+pub fn clear_uncovered(buf: &mut [u8], w: usize, alpha: &[u8], area: [usize; 4]) {
+    let [x0, y0, x1, y1] = area;
+    for y in y0..y1.max(y0) {
+        for x in x0..x1.max(x0) {
+            if alpha[y * w + x] == 0 {
+                buf[(y * w + x) * 4..(y * w + x) * 4 + 4].fill(0);
+            }
+        }
+    }
+}
+
 /// The overlap of two rectangles; empty ones come out as `[0, 0, 0, 0]`.
 pub fn intersect(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
     let r = [

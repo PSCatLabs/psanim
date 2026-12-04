@@ -306,6 +306,16 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
         ink_at(&mut m, 0.0).map(|b| (b.0, b.1, b.2, b.3))
     };
     assert_eq!(pop(""), pop("61 21 5 5 rectfill"));
+    // ... and a mark the clip hides inside the drawing's box stays hidden
+    // as the drawing moves.
+    let cross = |hidden: &str| {
+        let mut m = load(&format!(
+            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
+               0.5 /pop {{ 1 1 1 setrgbcolor 60 50 80 20 rectfill 90 20 20 80 rectfill {hidden} }} motion grestore }} def"
+        ));
+        pixels(&mut m, 0.0)
+    };
+    assert_eq!(cross(""), cross("1 0 0 setrgbcolor 62 22 8 8 rectfill"));
     // Nested boxes: confined to the outer box.
     let mut m = load(
         "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",

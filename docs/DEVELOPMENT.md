@@ -330,7 +330,8 @@ Full reasoning in `docs/architecture.md`.
     among them, takes the same mask and the placed layer is multiplied
     by it; the body is then drawn unclipped (`clipsave initclip ...
     cliprestore`), so the soft edge is applied once, where the layer
-    lands. Either way the last moving frame and the first at rest match
+    lands, and what the mask does not cover at all is cleared from the
+    layer before it moves, so what the clip hides stays hidden. Either way the last moving frame and the first at rest match
     at the edge. The motion's box (its pivot, travel, wipe and `/mask`)
     is what was painted inside the clip, as when the body was drawn
     under it. What a clip came to is kept with a gstate, and the next
