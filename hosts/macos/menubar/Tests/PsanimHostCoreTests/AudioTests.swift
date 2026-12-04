@@ -123,8 +123,10 @@ private func stream(_ samples: [Float], rate: Double) -> AudioOutput {
 
 @Test func aSteadySineReadsItsLevelInItsBand() {
     let edges = AudioContract.bandEdges(16)
-    for rate in [44_100.0, 48_000] {
-        for k in 0..<16 {
+    // The common rates, and a Bluetooth headset's (16, 24 kHz) and an
+    // interface's (96 kHz); bands above a rate's Nyquist frequency read 0.
+    for rate in [16_000.0, 24_000, 44_100, 48_000, 96_000] {
+        for k in 0..<16 where edges[k + 1] < rate / 2 * 0.95 {
             let hz = (edges[k] * edges[k + 1]).squareRoot()
             for amp in [1.0, amplitude, 0.01] {
                 var a = AudioAnalyzer(rate: rate)
@@ -140,6 +142,38 @@ private func stream(_ samples: [Float], rate: Double) -> AudioOutput {
             }
         }
     }
+}
+
+/// A 16-bit stereo WAV of `left` and `right`.
+private func stereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Data {
+    var d = Data()
+    func u32(_ v: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { d.append(contentsOf: $0) } }
+    func u16(_ v: Int) { withUnsafeBytes(of: UInt16(v).littleEndian) { d.append(contentsOf: $0) } }
+    let bytes = left.count * 4
+    d.append(contentsOf: Array("RIFF".utf8)); u32(36 + bytes)
+    d.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16); u16(1); u16(2); u32(rate); u32(rate * 4); u16(4); u16(16)
+    d.append(contentsOf: Array("data".utf8)); u32(bytes)
+    for (l, r) in zip(left, right) {
+        for x in [l, r] {
+            withUnsafeBytes(of: Int16((max(-1, min(1, x)) * 32767).rounded()).littleEndian) { d.append(contentsOf: $0) }
+        }
+    }
+    return d
+}
+
+/// A stereo file is mixed to mono: a sine on one channel, silence on the
+/// other, reads as the sine at half its amplitude.
+@Test func aStereoFileIsMixedToMono() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("psanim-audio-stereo-\(getpid()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let left = tone(rate: 44_100, hz: 1000, amp: 0.8, seconds: 0.5)
+    try stereoWAV(left, [Float](repeating: 0, count: left.count), rate: 44_100).write(to: url)
+    let (samples, rate) = try AudioFile.read(url)
+    #expect(rate == 44_100 && samples.count == left.count)
+    var a = AudioAnalyzer(rate: rate)
+    let r = a.push(samples).rows[25]
+    #expect(abs(r.level - AudioContract.scale(0.4)) <= levelTolerance, "\(r.level)")
+    #expect(loudest(r.bands) == AudioContract.bandOf(1000, 16))
 }
 
 @Test func howTheSamplesAreChunkedChangesNothing() {
@@ -296,6 +330,7 @@ private func feed(_ json: String) throws -> FeedConfig {
     #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "bands": 65}"#) }
     #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "record": false}"#) }
     #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "file": ""}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "initial": 0}"#) }
     #expect(throws: (any Error).self) { try feed(#"{"feed": "command", "command": "x", "file": "a.wav"}"#) }
     #expect(throws: (any Error).self) { try feed(#"{"feed": "system", "metric": "cpu", "bands": 8}"#) }
     #expect(throws: (any Error).self) {

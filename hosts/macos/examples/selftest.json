@@ -60,6 +60,13 @@
       "signals": { "audio": { "feed": "audio" } }
     },
     {
+      "name": "visualizer-no-file",
+      "source": "../widgets/visualizer.ps",
+      "menubar": { "params": { "Compact": 1 } },
+      "signals": { "audio": { "feed": "audio", "file": "no-such-sound.wav" } },
+      "expect_error": true
+    },
+    {
       "name": "monitor",
       "source": "../widgets/monitor.ps",
       "time": "run",

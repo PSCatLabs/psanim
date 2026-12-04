@@ -161,6 +161,9 @@ public struct FeedConfig: Decodable, Equatable {
                 throw DecodingError.dataCorruptedError(
                     forKey: .bands, in: c, debugDescription: "`bands` is 1 to \(AudioContract.maxBands)")
             }
+            if initial != nil {
+                throw DecodingError.dataCorruptedError(forKey: .initial, in: c, debugDescription: "an audio feed has no `initial`: before sound comes, `hassignal` is false")
+            }
             if file?.isEmpty == true {
                 throw DecodingError.dataCorruptedError(forKey: .file, in: c, debugDescription: "`file` is a path")
             }

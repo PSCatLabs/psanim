@@ -101,6 +101,8 @@ public struct AudioAnalyzer {
     private var frameIndex = 0
     private var recentLevels: [Double] = []
     private var lastOnset: Double?
+    // The DFT's scratch, kept between rows.
+    private var re: [Double], im: [Double], ore: [Double], oim: [Double]
 
     public init(rate: Double, bands: Int = AudioContract.defaultBands) {
         self.rate = rate
@@ -122,6 +124,10 @@ public struct AudioAnalyzer {
             }
         }
         dft = DFTSetup(size: n)
+        re = [Double](repeating: 0, count: n)
+        im = re
+        ore = re
+        oim = re
         buffer = [Double](repeating: 0, count: n / 2)
         bufferStart = -(n / 2)
         frame = max(1, Int(rate / AudioContract.rowsPerSecond))
@@ -180,10 +186,6 @@ public struct AudioAnalyzer {
 
     private mutating func rows(into out: inout AudioOutput) {
         let half = size / 2
-        var re = [Double](repeating: 0, count: size)
-        var im = [Double](repeating: 0, count: size)
-        var ore = [Double](repeating: 0, count: size)
-        var oim = [Double](repeating: 0, count: size)
         while true {
             let c = centre(ofRow: nextRow)
             let first = c - half
@@ -310,8 +312,12 @@ public struct AudioLog: Sendable {
 
     public init(keep: Int = 300) { self.keep = max(1, keep) }
 
+    /// Rows appended since the log began.
+    public private(set) var rowsTotal = 0
+
     public mutating func append(t: Double, level: Double, bands: [Double]) {
         lastSeq += 1
+        rowsTotal += 1
         rows.append(AudioReading(seq: lastSeq, t: t, level: level, bands: bands))
         bandCount = bands.count
         if rows.count >= 2 * keep {

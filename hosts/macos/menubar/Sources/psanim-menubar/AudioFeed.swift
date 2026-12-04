@@ -10,67 +10,73 @@
 import AVFoundation
 import Darwin
 import Foundation
+import os
 import PsanimHostCore
 import QuartzCore
 
 /// Samples from the audio thread to the analysis queue. The audio thread
 /// only appends under a short lock; the analysis queue takes everything.
-final class SampleQueue: @unchecked Sendable {
-    private var lock = os_unfair_lock()
-    private var pending: [Float] = []
-    /// The stream index of the next sample written.
-    private var written = 0
-    /// The host time (seconds) of the first buffer written since the last
-    /// drain, and its stream index.
-    private var stamp: (index: Int, time: Double)?
+final class SampleQueue: Sendable {
+    private struct State {
+        var pending: [Float] = []
+        /// The stream index of the next sample written.
+        var written = 0
+        /// The host time (seconds) of the first buffer written since the
+        /// last drain, and its stream index.
+        var stamp: (index: Int, time: Double)?
+    }
 
-    init() { pending.reserveCapacity(1 << 17) }
+    private let state: OSAllocatedUnfairLock<State>
+
+    init() {
+        var s = State()
+        s.pending.reserveCapacity(1 << 17)
+        state = OSAllocatedUnfairLock(initialState: s)
+    }
 
     /// On the audio thread: `frames` samples of each of the list's buffers
     /// (channels, averaged; an interleaved buffer's channels too).
     func write(_ list: UnsafeMutableAudioBufferListPointer, frames: Int, time: Double) {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        if stamp == nil { stamp = (written, time) }
-        let start = pending.count
-        pending.append(contentsOf: repeatElement(0, count: frames))
-        var channels = 0
-        for buf in list {
-            guard let data = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
-            let stride = max(1, Int(buf.mNumberChannels))
-            let n = min(frames, Int(buf.mDataByteSize) / (4 * stride))
-            for c in 0..<stride {
-                for i in 0..<n { pending[start + i] += data[i * stride + c] }
+        state.withLockUnchecked { s in
+            if s.stamp == nil { s.stamp = (s.written, time) }
+            let start = s.pending.count
+            s.pending.append(contentsOf: repeatElement(0, count: frames))
+            var channels = 0
+            for buf in list {
+                guard let data = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                let stride = max(1, Int(buf.mNumberChannels))
+                let n = min(frames, Int(buf.mDataByteSize) / (4 * stride))
+                for c in 0..<stride {
+                    for i in 0..<n { s.pending[start + i] += data[i * stride + c] }
+                }
+                channels += stride
             }
-            channels += stride
+            if channels > 1 {
+                let k = 1 / Float(channels)
+                for i in start..<(start + frames) { s.pending[i] *= k }
+            }
+            s.written += frames
         }
-        if channels > 1 {
-            let k = 1 / Float(channels)
-            for i in start..<(start + frames) { pending[i] *= k }
-        }
-        written += frames
     }
 
-    /// On the analysis queue: the samples since the last drain, the stream
-    /// index of the first, and the stamp of the first buffer among them.
-    func drain() -> (samples: [Float], start: Int, stamp: (index: Int, time: Double)?) {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        let out = pending
-        let start = written - pending.count
-        let s = stamp
-        pending.removeAll(keepingCapacity: true)
-        stamp = nil
-        return (out, start, s)
+    /// On the analysis queue: the samples since the last drain, and the
+    /// stamp of the first buffer among them.
+    func drain() -> (samples: [Float], stamp: (index: Int, time: Double)?) {
+        state.withLockUnchecked { s in
+            let out = (s.pending, s.stamp)
+            s.pending.removeAll(keepingCapacity: true)
+            s.stamp = nil
+            return out
+        }
     }
 
     /// A new stream: indices start at 0 again.
     func reset() {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        pending.removeAll(keepingCapacity: true)
-        written = 0
-        stamp = nil
+        state.withLockUnchecked { s in
+            s.pending.removeAll(keepingCapacity: true)
+            s.written = 0
+            s.stamp = nil
+        }
     }
 }
 
@@ -161,11 +167,14 @@ final class AudioFeed {
         guard !running else { return }
         if let url = fileURL {
             if player != nil { startEngine(); return }
+            guard !loading else { return }
+            loading = true
             let loop = config.loop
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let r = Result { try AudioFile.read(url) }
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    self.loading = false
                     switch r {
                     case .success(let (s, rate)):
                         self.fileRate = rate
@@ -196,17 +205,33 @@ final class AudioFeed {
     static let denied = "microphone access is off: System Settings > Privacy & Security > Microphone, for the app that started psanim-menubar"
 
     private var fileRate = 48_000.0
+    private var loading = false
+    private var retryPending = false
 
+    /// Start the engine; if it cannot start (no device, a device going
+    /// away), say why and try again every 3 s while the feed is wanted.
     private func startEngine() {
         guard wanted, !running else { return }
+        guard let why = startEngineOnce() else { return }
+        onStatus?(why)
+        guard !retryPending else { return }
+        retryPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self else { return }
+            self.retryPending = false
+            self.startEngine()
+        }
+    }
+
+    /// Nil once the engine runs, else why it does not.
+    private func startEngineOnce() -> String? {
         let engine = AVAudioEngine()
         let sink = samples
         let rate: Double
         if let player {
             rate = fileRate
             guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
-                onStatus?("no audio format at \(formatNumber(rate)) Hz")
-                return
+                return "no audio format at \(formatNumber(rate)) Hz"
             }
             let source = AVAudioSourceNode(format: format) { _, ts, frames, list -> OSStatus in
                 let abl = UnsafeMutableAudioBufferListPointer(list)
@@ -221,10 +246,7 @@ final class AudioFeed {
         } else {
             let input = engine.inputNode
             rate = input.outputFormat(forBus: 0).sampleRate
-            guard rate > 0 else {
-                onStatus?("no audio input device")
-                return
-            }
+            guard rate > 0 else { return "no audio input device" }
             let node = AVAudioSinkNode { ts, frames, list -> OSStatus in
                 sink.write(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list)),
                            frames: Int(frames), time: seconds(ts))
@@ -245,8 +267,7 @@ final class AudioFeed {
         do {
             try engine.start()
         } catch {
-            onStatus?("the audio engine did not start: \(error.localizedDescription)")
-            return
+            return "the audio engine did not start: \(error.localizedDescription)"
         }
         self.engine = engine
         running = true
@@ -265,19 +286,19 @@ final class AudioFeed {
         t.setEventHandler { [weak self] in self?.analyze() }
         timer = t
         t.resume()
+        return nil
     }
 
     /// On the queue: analyze what came, and hand it to the main thread.
     private func analyze() {
-        guard var a = analyzer, var c = clock else { return }
+        guard analyzer != nil, clock != nil else { return }
         let d = samples.drain()
         guard !d.samples.isEmpty else { return }
-        if let s = d.stamp { c.buffer(at: s.index, time: s.time) }
-        let out = a.push(d.samples)
-        let rows = out.rows.map { (t: c.rowTime(of: $0.centre), level: $0.level, bands: $0.bands) }
-        let onsets = out.onsets.map { c.time(of: $0) }
-        analyzer = a
-        clock = c
+        if let s = d.stamp { clock!.buffer(at: s.index, time: s.time) }
+        // In place: a copy of the analyzer would copy its buffer each time.
+        let out = analyzer!.push(d.samples)
+        let rows = out.rows.map { (t: clock!.rowTime(of: $0.centre), level: $0.level, bands: $0.bands) }
+        let onsets = out.onsets.map { clock!.time(of: $0) }
         if let last = rows.last?.t { lastRowTime = last }
         guard !rows.isEmpty || !onsets.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in self?.onReadings?(rows, onsets) }

@@ -40,6 +40,7 @@ final class Widget: NSObject, NSPopoverDelegate {
     /// The audio feed, if any, and its readings on the widget's clock.
     private var audioFeed: AudioFeed?
     private var audioLog = AudioLog()
+    private var statsRows = 0
 
     /// `deskIndex`: this widget's place among the desktop widgets.
     init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn) {
@@ -399,7 +400,16 @@ final class Widget: NSObject, NSPopoverDelegate {
         let panelState = popover.isShown ? (panelVisible ? "shown, visible" : "shown, occluded") : "closed"
         let barPart = item == nil ? "" : "bar[\(barVisible ? "visible" : "hidden")] \(s(bar)); "
         let deskPart = desk.map { "\($0.stats()) \(s($0.surface)); " } ?? ""
-        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))"
+        var audioPart = ""
+        if audioFeed != nil {
+            // Rows since the last stats line, and how far behind now the
+            // newest row's time is (the window's half plus the device's buffer).
+            let rows = audioLog.rowsTotal - statsRows
+            statsRows = audioLog.rowsTotal
+            let age = audioLog.rows.last.map { "\(Int(((CACurrentMediaTime() - t0 - $0.t) * 1000).rounded())) ms" } ?? "-"
+            audioPart = "; audio rows \(rows) newest \(age) ago"
+        }
+        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(audioPart)"
     }
 
     func close() {

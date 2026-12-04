@@ -42,10 +42,11 @@ enum RenderOnce {
                 if feed.record, let v = signals.removeValue(forKey: name) { log.append(name, t: 0, value: v) }
             }
             sampleSystem(w, until: elapsed, into: &log, held: &signals)
-            let audio = analyzeAudio(w, in: config, until: elapsed, held: &signals)
+            var audioFailed = false
+            let audio = analyzeAudio(w, in: config, until: elapsed, held: &signals, failed: &audioFailed)
             let clockNames = w.signals.filter { $0.value.feed == .clock }.map(\.key)
             let frameSig = frameSignals(signals, clockNames: clockNames)
-            var failed = false
+            var failed = audioFailed
             let surfaces: [(SurfaceKind, SurfaceConfig, [Double])] = [
                 (.menubar, w.menubar, [2, 1]),
                 (.panel, w.panel, [2]),
@@ -137,8 +138,10 @@ enum RenderOnce {
     /// The widget's audio feed from a file, analyzed from the file's start
     /// to `until` seconds as the app would have heard it by then (the rows
     /// whose windows are complete; a file that loops goes round). Nil for
-    /// no audio feed, a microphone or a file that cannot be read.
-    static func analyzeAudio(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double])
+    /// no audio feed, a microphone or a file that cannot be read (which
+    /// sets `failed`: the widget fails unless it expects an error).
+    static func analyzeAudio(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double],
+                             failed: inout Bool)
         -> (prefix: String, rows: [(t: Double, level: Double, bands: [Double])], onsets: [Double])?
     {
         guard let (name, feed) = config.audioFeed(w) else { return nil }
@@ -152,6 +155,7 @@ enum RenderOnce {
             file = try AudioFile.read(url, maxSeconds: until + 1)
         } catch {
             print("  \(w.name): audio \(name): cannot read \(url.path): \(error.localizedDescription)")
+            failed = true
             return nil
         }
         let player = FilePlayer(samples: file.samples, loop: feed.loop)
