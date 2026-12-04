@@ -3,6 +3,11 @@
 % this scene, which is itself placed inside the playlist: a component in a component.
 << /Size [1280 720] /Duration 10 /Title (Status) >> animation
 /pkmotion use  /pktype use
+% A row slides in from just right of its place, a short way: the playlist keeps each
+% scene inside the screen's safe area, a moving row too, so a row that started off
+% the page would be cut at that edge.
+motions /nudge-left {                 % u -> pose (no dictionary of its own)
+  dup 1.6 mul 0 1 clamp exch 1 exch sub 6 vmin mul << /dx 3 -1 roll /alpha 5 -1 roll >> } put
 << /bg [0.035 0.05 0.085] /surface [0.085 0.11 0.17] /line [0.17 0.21 0.3]
    /fg [0.95 0.95 0.92] /muted [0.62 0.68 0.78]
    /accent [1.0 0.72 0.27] /accent2 [0.35 0.82 0.86] /good [0.4 0.85 0.55] /bad [1.0 0.42 0.36] >> usetheme
@@ -30,7 +35,7 @@
     items i get aload pop /kind exch def /what exch def /name exch def
     rows i get /b exch def
     b 0.11 splitx /rest exch def /mk exch def
-    0.35 i 0.14 mul add /slide-left {
+    0.35 i 0.14 mul add [/nudge-left 0.6 /cubic-out] {
       /surface ink b 1.6 vmin roundpath fill
       kind /busy eq {
         /busy << /Box mk 1.8 vmin inset >> place
