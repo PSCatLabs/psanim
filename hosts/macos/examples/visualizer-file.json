@@ -1,0 +1,12 @@
+{
+  "widgets": [
+    {
+      "name": "visualizer",
+      "source": "../widgets/visualizer.ps",
+      "fps": 30,
+      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "panel": { "height": 180 },
+      "signals": { "audio": { "feed": "audio", "file": "../../../target/audio-fixture/sweep.wav", "play": false } }
+    }
+  ]
+}

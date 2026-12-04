@@ -674,7 +674,10 @@ the config format and what was run. In short:
   JSON, or the machine itself (`system`, issue #175): CPU (all cores,
   and each core), memory used and pressure, network bytes a second in
   and out, and the battery, read through Mach host statistics, sysctl
-  and IOKit every second, not by running a command. Text is turned into
+  and IOKit every second, not by running a command. Or sound (`audio`,
+  issue #176): the microphone or a sound file, analyzed into the audio
+  contract's signals (`audio.level`, `audio.band.0`..`15`, `audio.onset`;
+  [audio.md](audio.md)) and recorded 100 times a second. Text is turned into
   numbers by a `map`, since signals are numbers. A feed can be recorded:
   each reading is given to the movie with its time
   (`psanim_record_signal`), so `signalago` and `signalbetween` read the
@@ -752,6 +755,12 @@ widget on the `system` feed: in the menu bar a CPU sparkline and the
 share as a number (a template image); in the panel, cards for the CPU
 and each core, memory, the network and the battery, drawn with the
 pkchart words the catalog's `stat` and `gauge` are made of.
+
+The **audio visualizer** (`hosts/macos/widgets/visualizer.ps`) is the
+widget on the `audio` feed: sixteen bars in the menu bar, and in the panel
+coloured bars with falling caps, the level and an onset light. It reads
+only the audio contract's names, so it runs unchanged from a `--signals`
+CSV.
 
 The **build light** is a program file (`hosts/macos/widgets/build-light.ps`),
 not the catalog's `status` entry by name: `status` takes its signal names

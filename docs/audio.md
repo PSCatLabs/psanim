@@ -6,7 +6,7 @@ contract between the producers of those numbers and every movie that
 reads them (#190, part of the audio epic #189). The producers are:
 
 - the command line's analyzer, from a file into a `--signals` CSV (#192);
-- the macOS host's microphone feed (#176);
+- the macOS host's `audio` feed, from the microphone or a file (#176);
 - the browser's microphone feed (#198).
 
 Because all three give the same names on the same scales, one movie runs
@@ -232,6 +232,17 @@ at an even pace:
 The tests above: the contract's numbers, the fixture against the
 reference producer with four windows, the bank calls through Rust, the C
 library and the wasm ABI, `scripts/wasm_smoke.mjs` in Node, and the sleep
-test of a frame reading 64 bands. Not run yet: any real producer. The
-analyzer (#192), the macOS feed (#176) and the browser feed (#198) are
-each held to this fixture when they land.
+test of a frame reading 64 bands.
+
+**The macOS feed (#176)** is held to the fixture by its Swift tests
+(`hosts/macos/menubar/Tests/PsanimHostCoreTests/AudioTests.swift`, run by
+`hosts/macos/build.sh test`): `sweep.wav` and `clicks.wav` decoded with
+AVAudioFile as the host decodes a file, fed to its analyzer in uneven
+chunks, pass every row of the table above, and agree with the reference
+producer's CSVs to within 0.0001 (the CSVs' rounding), onsets on the same
+rows. It shares bins as the reference does, with a Hann window of 4096
+samples at 44.1 and 48 kHz (the smallest power of two whose bins are no
+wider than 11.7 Hz at other rates). Its live microphone path has not been
+run by anyone yet ([hosts/macos/README.md](../hosts/macos/README.md),
+"The audio feed"). Not run yet: the analyzer (#192) and the browser feed
+(#198), each held to this fixture when it lands.

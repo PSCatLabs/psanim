@@ -68,6 +68,9 @@ public enum FeedKind: String, Decodable {
     /// The machine's CPU, memory, network or battery (`metric`), read through
     /// host APIs every `every` seconds (default 1).
     case system
+    /// Sound, from the microphone or a file (`file`): the audio contract's
+    /// signals under the feed's name as prefix (docs/audio.md).
+    case audio
 }
 
 public struct FeedConfig: Decodable, Equatable {
@@ -97,9 +100,19 @@ public struct FeedConfig: Decodable, Equatable {
     /// `signalseries` and `signalbetween` read the past), instead of
     /// holding the latest. Default: true for a `system` feed, else false.
     public var record: Bool
+    /// An `audio` feed: a sound file to play and analyze instead of the
+    /// microphone (relative to the config file's directory).
+    public var file: String?
+    /// An `audio` feed: how many bands (default 16, at most 64).
+    public var bands: Int
+    /// An `audio` feed from a file: play it aloud (default true).
+    public var play: Bool
+    /// An `audio` feed from a file: start again at its end (default true).
+    public var loop: Bool
 
     enum CodingKeys: String, CodingKey {
         case feed, command, url, path, every, timeout, cwd, map, initial, metric, interface, record
+        case file, bands, play, loop
         case otherwise = "default"
     }
 
@@ -117,7 +130,11 @@ public struct FeedConfig: Decodable, Equatable {
         initial = try c.decodeIfPresent(Double.self, forKey: .initial)
         metric = try c.decodeIfPresent(SystemMetric.self, forKey: .metric)
         interface = try c.decodeIfPresent(String.self, forKey: .interface)
-        record = try c.decodeIfPresent(Bool.self, forKey: .record) ?? (feed == .system)
+        record = try c.decodeIfPresent(Bool.self, forKey: .record) ?? (feed == .system || feed == .audio)
+        file = try c.decodeIfPresent(String.self, forKey: .file)
+        bands = try c.decodeIfPresent(Int.self, forKey: .bands) ?? AudioContract.defaultBands
+        play = try c.decodeIfPresent(Bool.self, forKey: .play) ?? true
+        loop = try c.decodeIfPresent(Bool.self, forKey: .loop) ?? true
         switch feed {
         case .command where command == nil:
             throw DecodingError.dataCorruptedError(forKey: .command, in: c, debugDescription: "a command feed needs `command`")
@@ -134,6 +151,28 @@ public struct FeedConfig: Decodable, Equatable {
         }
         if interface != nil && !(metric == .netIn || metric == .netOut) {
             throw DecodingError.dataCorruptedError(forKey: .interface, in: c, debugDescription: "`interface` is for net_in and net_out")
+        }
+        if feed == .audio {
+            if !record {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .record, in: c, debugDescription: "an audio feed is always recorded (live producers record their readings)")
+            }
+            if !(1...AudioContract.maxBands).contains(bands) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .bands, in: c, debugDescription: "`bands` is 1 to \(AudioContract.maxBands)")
+            }
+            if initial != nil {
+                throw DecodingError.dataCorruptedError(forKey: .initial, in: c, debugDescription: "an audio feed has no `initial`: before sound comes, `hassignal` is false")
+            }
+            if file?.isEmpty == true {
+                throw DecodingError.dataCorruptedError(forKey: .file, in: c, debugDescription: "`file` is a path")
+            }
+        } else {
+            let given = [CodingKeys.file, .bands, .play, .loop].filter { c.contains($0) }
+            if let k = given.first {
+                throw DecodingError.dataCorruptedError(
+                    forKey: k, in: c, debugDescription: "`\(k.stringValue)` is for an audio feed")
+            }
         }
         if record && feed == .clock {
             throw DecodingError.dataCorruptedError(forKey: .record, in: c, debugDescription: "a clock feed is not recorded")
@@ -213,6 +252,10 @@ public struct WidgetConfig: Decodable, Equatable {
         if (entry == nil) == (source == nil) {
             throw DecodingError.dataCorruptedError(
                 forKey: .entry, in: c, debugDescription: "widget \(name): give exactly one of `entry` and `source`")
+        }
+        if signals.values.filter({ $0.feed == .audio }).count > 1 {
+            throw DecodingError.dataCorruptedError(
+                forKey: .signals, in: c, debugDescription: "widget \(name): one audio feed a widget")
         }
         if timeoutMs <= 0 {
             throw DecodingError.dataCorruptedError(forKey: .timeoutMs, in: c, debugDescription: "`timeout_ms` is above 0")
@@ -294,6 +337,19 @@ public struct HostConfig: Decodable, Equatable {
           "menubar": {"template": true, "params": {"Panel": 0, "Slant": 0}},
           "panel": {"height": 80}}]}
         """
+
+    /// The widget's audio feed, if it has one: its name (the prefix) and config.
+    public func audioFeed(_ widget: WidgetConfig) -> (name: String, feed: FeedConfig)? {
+        widget.signals.first { $0.value.feed == .audio }.map { ($0.key, $0.value) }
+    }
+
+    /// An audio feed's file, resolved against the config's directory.
+    public func audioFileURL(_ feed: FeedConfig) -> URL? {
+        guard let s = feed.file else { return nil }
+        let expanded = (s as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
+        return baseDirectory.appendingPathComponent(expanded).standardizedFileURL
+    }
 
     /// A widget's program file, resolved against the config's directory.
     public func sourceURL(_ widget: WidgetConfig) -> URL? {

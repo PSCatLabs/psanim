@@ -45,6 +45,28 @@
       "panel": { "height": 120, "params": { "Style": "sexy" } }
     },
     {
+      "name": "visualizer",
+      "source": "../widgets/visualizer.ps",
+      "fps": 30,
+      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "panel": { "height": 180 },
+      "signals": { "audio": { "feed": "audio", "file": "../../../target/audio-fixture/sweep.wav", "play": false } }
+    },
+    {
+      "name": "visualizer-mic",
+      "source": "../widgets/visualizer.ps",
+      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "panel": { "height": 180 },
+      "signals": { "audio": { "feed": "audio" } }
+    },
+    {
+      "name": "visualizer-no-file",
+      "source": "../widgets/visualizer.ps",
+      "menubar": { "params": { "Compact": 1 } },
+      "signals": { "audio": { "feed": "audio", "file": "no-such-sound.wav" } },
+      "expect_error": true
+    },
+    {
       "name": "monitor",
       "source": "../widgets/monitor.ps",
       "time": "run",

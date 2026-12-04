@@ -37,6 +37,10 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var log = SignalLog()
     /// The signals that are recorded rather than set (a `cores` feed adds one per core).
     private var recorded: Set<String> = []
+    /// The audio feed, if any, and its readings on the widget's clock.
+    private var audioFeed: AudioFeed?
+    private var audioLog = AudioLog()
+    private var statsRows = 0
 
     /// `deskIndex`: this widget's place among the desktop widgets.
     init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn) {
@@ -60,6 +64,14 @@ final class Widget: NSObject, NSPopoverDelegate {
             switch feed.feed {
             case .clock: continue
             case .system: system[feed.every, default: []].append((name, feed))
+            case .audio:
+                // The bank's size is a constant signal; the rest are recorded per row.
+                recorded.remove(name)
+                signals["\(name).bands"] = Double(feed.bands)
+                let a = AudioFeed(name: name, config: feed, fileURL: host.audioFileURL(feed), widget: config.name)
+                a.onReadings = { [weak self] rows, onsets in self?.audioReadings(rows, onsets) }
+                a.onStatus = { [weak self] why in self?.audioStatus(name, why) }
+                audioFeed = a
             case .command, .http:
                 let p = FeedPoller(signal: name, config: feed, widget: config.name)
                 p.onResult = { [weak self] n, r in self?.feedResult(n, r) }
@@ -129,15 +141,15 @@ final class Widget: NSObject, NSPopoverDelegate {
         let elapsed = now - t0
         let sig = frameSignals(signals, clockNames: clockNames)
         if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
-            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log)
+            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
         }
-        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log)
+        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
         // The panel's first frame is drawn before its window can be
         // visible: until then the popover has nothing to show, no size.
         if popover.isShown, let panel,
            panel.framesDrawn == 0 || panelImage.window?.occlusionState.contains(.visible) == true
         {
-            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log)
+            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
         }
     }
 
@@ -157,11 +169,27 @@ final class Widget: NSObject, NSPopoverDelegate {
     func startFeeds() {
         pollers.forEach { $0.start() }
         systemPollers.forEach { $0.start() }
+        audioFeed?.start()
     }
 
     func stopFeeds() {
         pollers.forEach { $0.stop() }
         systemPollers.forEach { $0.stop() }
+        audioFeed?.stop()
+    }
+
+    /// Audio rows and onsets, timed on CACurrentMediaTime's clock.
+    private func audioReadings(_ rows: [(t: Double, level: Double, bands: [Double])], _ onsets: [Double]) {
+        for r in rows { audioLog.append(t: r.t - t0, level: r.level, bands: r.bands) }
+        for t in onsets { audioLog.onset(t: t - t0) }
+        // Not marked as an input: readings come 100 times a second, so the
+        // frames come at the widget's `fps` and read the newest rows.
+    }
+
+    /// The audio feed stopped or could not start (why), or runs (nil).
+    private func audioStatus(_ name: String, _ why: String?) {
+        if let why { failed(name, why) } else { feedErrors[name] = nil }
+        updateStatus()
     }
 
     private func feedResult(_ name: String, _ r: Result<Double, FeedError>) {
@@ -372,7 +400,16 @@ final class Widget: NSObject, NSPopoverDelegate {
         let panelState = popover.isShown ? (panelVisible ? "shown, visible" : "shown, occluded") : "closed"
         let barPart = item == nil ? "" : "bar[\(barVisible ? "visible" : "hidden")] \(s(bar)); "
         let deskPart = desk.map { "\($0.stats()) \(s($0.surface)); " } ?? ""
-        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))"
+        var audioPart = ""
+        if audioFeed != nil {
+            // Rows since the last stats line, and how far behind now the
+            // newest row's time is (the window's half plus the device's buffer).
+            let rows = audioLog.rowsTotal - statsRows
+            statsRows = audioLog.rowsTotal
+            let age = audioLog.rows.last.map { "\(Int(((CACurrentMediaTime() - t0 - $0.t) * 1000).rounded())) ms" } ?? "-"
+            audioPart = "; audio rows \(rows) newest \(age) ago"
+        }
+        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(audioPart)"
     }
 
     func close() {
