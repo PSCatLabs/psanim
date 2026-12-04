@@ -1,0 +1,102 @@
+%!PS
+% Poster: 31
+% The Quadratic Formula: ax squared plus bx plus c is zero, solved for x
+% Seven lines, each becoming the next with `morphruns`, every term a
+% displayed formula set by PSCat's mathkit: fractions, a square root and
+% the plus-or-minus slide, grow and cross-fade into place, and the
+% derivation ends on the formula itself.
+%
+% Techniques
+%   - Every term is `[/tex (TeX)]`: mathkit lays it out as strokes at the
+%     current font's size, and the run list words (`morphruns`, `runbox`)
+%     treat it as any other term.
+%   - A term that changes on the way is tagged: b becomes b over a, and
+%     later the three terms of the left side become one square because the
+%     x squared is tagged /sq in both lines (the others fade out).
+%   - A lone = or + is written {}={} and {}+..., so TeX spaces it as it
+%     would inside one formula.
+%   - Every line tags its equals sign /eq, and `/Align /eq` holds it still.
+<< /Size [1280 720] /Duration 34 /FPS 30
+   /Title (The Quadratic Formula)
+   /Description (ax squared plus bx plus c equals zero, solved for x by completing the square: each line of the derivation becomes the next, every term a displayed formula.)
+>> animation
+/pkdiagram use                 % loads pkstage, pkmotion, pktype
+(lib/handscript.ps) run (lib/strokeglyphs.ps) run (lib/mathkit.ps) run
+
+% ------------------------------------------------------------------ the lines
+/T { [/tex 3 -1 roll] } def                       % (TeX) T -> [/tex (TeX)]
+/tagged { exch T [/as 4 2 roll] } def             % (TeX) /key tagged -> [/as /key [/tex (TeX)]]
+/EQ ({}={}) /eq tagged def
+/lines [
+  [ (ax^2) /sq tagged ({}+bx) /b tagged ({}+c) T EQ (0) T ]
+  [ (ax^2) /sq tagged ({}+bx) /b tagged EQ (-c) /c tagged ]
+  [ (x^2) /sq tagged ({}+\\frac{b}{a}x) /b tagged EQ (-\\frac{c}{a}) /c tagged ]
+  [ (x^2) /sq tagged ({}+\\frac{b}{a}x) /b tagged ({}+\\frac{b^2}{4a^2}) T EQ
+    (\\frac{b^2}{4a^2}) /r tagged ({}-\\frac{c}{a}) /c tagged ]
+  [ (\\left(x+\\frac{b}{2a}\\right)^2) /sq tagged EQ (\\frac{b^2-4ac}{4a^2}) /r tagged ]
+  [ (x+\\frac{b}{2a}) /sq tagged EQ (\\pm\\frac{\\sqrt{b^2-4ac}}{2a}) /r tagged ]
+  [ (x) /sq tagged EQ (\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}) /r tagged ]
+] def
+% what each step does, set under the line while it holds
+/says [
+  (Solve for x)
+  (Take c from both sides)
+  (Divide both sides by a)
+  (Add the square of half of b/a to both sides)
+  (The left side is now one square)
+  (Take the square root of both sides)
+  (Take b/2a from both sides)
+] def
+
+% ------------------------------------------------------------------ the clock
+/D 1.8 def                                        % seconds a move takes
+/moves [ 3.5 7.5 11.5 16.0 20.5 24.5 ] def        % when each move starts
+/progress-keys [
+  0 0
+  0 1 moves length 1 sub {
+    /k exch def
+    moves k get k                                 % hold line k until the move
+    moves k get D add k 1 add /cubic-inout        % then become line k+1
+  } for
+] def
+% when line k arrives, and when it starts to leave
+/arrives { dup 0 eq { pop 0 } { 1 sub moves exch get D add } ifelse } def
+/departs { dup moves length lt { moves exch get } { pop 40 } ifelse } def
+
+% ------------------------------------------------------------------ places
+/PY 380 def
+/EqSize 64 def
+% The equals sign stays at 620 while the lines are long; on the last move it
+% glides to where the answer is centred. (A font chosen here is only for
+% measuring: every frame starts with none.)
+/serif EqSize face
+/L lines 6 get def
+/PXend 640 L runwidth 2 div sub [ L 0 get ] runwidth add [ L 1 get ] runwidth 2 div add def
+/px-keys [ 0 620  moves 5 get 620  moves 5 get D add PXend /cubic-inout ] def
+
+/scene {
+  ground
+  /eqs progress-keys keyframes def
+  /PX px-keys keyframes def
+  /title 28 face /muted ink 64 660 moveto (The quadratic formula) show
+  % the equation
+  /fg ink /serif EqSize face
+  PX PY moveto
+  0 [/fade 0.8] { lines eqs /eq morphruns } enters
+  % what the step does, under the line
+  0 1 lines length 1 sub {
+    /k exch def
+    k arrives 0.3 add  k departs 0.1 add  [/fade 0.5] [/fade 0.3] {
+      /muted ink /serif 34 face
+      says k get dup stringwidth pop 2 div 640 exch sub PY 170 sub moveto show
+    } onstage
+  } for
+  % the answer, ringed
+  moves 5 get D add 1.2 add dup 1.2 add /cubic-inout tween /ringed exch def
+  ringed 0 gt {
+    /accent ink 3 setlinewidth /serif EqSize face
+    % where the last line starts: the equals sign's centre is on PX
+    PX [ L 0 get ] runwidth sub [ L 1 get ] runwidth 2 div sub PY moveto
+    L 0 runbox L 2 runbox boxunion 12 neg inset circled 0 ringed trimpath stroke
+  } if
+} def

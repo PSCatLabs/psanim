@@ -536,7 +536,7 @@ Symbol's design and in any font (`/neq /le /ge /approx
 A line of mathematics is a **run list**: an array of `(text)`, `/name`
 (a sign), `[/it (r)]` (italic, as variables are set), `[/sup x]`,
 `[/sub x]` and `[/frac a b]` (and, for `morphruns` below, `[/as /key
-run]` and groups). `showruns` sets it; `runs i showrun` sets
+run]` and groups, and formulas set by mathkit, `[/tex (TeX)]`). `showruns` sets it; `runs i showrun` sets
 one term where the line puts it, so an equation arrives term by term;
 `runs i runbox` is a term's box, for a ring, a marker or a pulse that
 ties it to the picture.
@@ -615,8 +615,63 @@ width of the runs before the equals sign and half its own. The gallery
 film `gallery/complete-the-square/complete-the-square.ps` derives a
 quadratic's roots in six moves this way.
 
-For displayed formulas beyond this (integrals, matrices), PSCat's `lib/mathkit.ps` lays a TeX subset out as stroke
-paths (see the psart skill); a path takes `trimpath` and any motion.
+### Displayed formulas as terms: `[/tex ...]`
+
+For what a line of type cannot set (stacked fractions, radicals, sums
+with limits, matrices), a term can be a formula: `[/tex (TeX)]` is set
+by PSCat's mathkit (a TeX subset laid out as strokes) at the current
+font's size, stroked in the current colour. It is a term like any
+other: `showruns`, `showrun`, `runbox`, `runwidth` and `morphruns`
+take it, a tag pairs it, and its box reaches as high and low as the
+formula does. Load mathkit in setup first:
+
+```postscript
+%!PS
+<< /Size [640 360] /Duration 4 >> animation
+/pktype use
+(lib/handscript.ps) run (lib/strokeglyphs.ps) run (lib/mathkit.ps) run
+/T { [/tex 3 -1 roll] } def                   % (TeX) T -> [/tex (TeX)]
+/EQ [/as /eq [/tex ({}={})]] def
+/lines [
+  [ (ax^2) T [/as /b [/tex ({}+bx)]] ({}+c) T EQ (0) T ]
+  [ (ax^2) T [/as /b [/tex ({}+bx)]] EQ [/as /c [/tex (-c)]] ]
+  [ (x^2) T [/as /b [/tex ({}+\\frac{b}{a}x)]] EQ [/as /c [/tex (-\\frac{c}{a})]] ]
+] def
+/scene {
+  ground /serif 44 face /fg ink
+  340 170 moveto
+  lines [ 0.3 0  1.1 1 /cubic-inout  1.9 1  2.7 2 /cubic-inout ] keyframes /eq morphruns
+} def
+```
+
+- **Write a backslash twice** in a PostScript string: `(\\frac{a}{b})`.
+- **A lone relation or operator has no spacing.** TeX spaces `=` and
+  `+` by what is beside them, and a term has nothing beside it: write
+  `({}={})` and `({}+bx)`, which set exactly as they would inside one
+  formula.
+- **Split where things should move separately**, as with text: each
+  term is laid out on its own, so the parts of one fraction move
+  together. A term whose content changes (`b` becoming `\\frac{b}{a}`)
+  is tagged and cross-fades as it moves.
+- **The look**: mathkit's letters are drawn with a pen, not a font, so a
+  line reads best with every term a formula (the example's `( = )` is a
+  formula too). `[/tex (TeX) << ... >>]` passes options to mathkit:
+  `/Irregular 1` writes it like a hand on a board (the default is clean
+  type that does not change as it moves), `/MathHand false` writes x
+  plainly, and `/Weight` is the stroke as a fraction of the size
+  (default 0.06).
+- **Cost**: a term is measured once per frame and drawn with mathkit
+  each time it shows; a seven-term line morphing costs a few
+  milliseconds a frame.
+
+A run list also goes in a box: `showin`, `placetext`, `fitface` and a
+`node`'s label take one in place of a string, set by its width and by
+how far it reaches up and down, so a fraction centres as a whole
+(`[ [/tex (\\sqrt{2})] ] box /surface node`).
+
+For a formula that does not move in parts, `mkpath` draws it whole as a
+path (see the psart skill); a path takes `trimpath` and any motion, and
+mathkit's `mkalign` lays out a derivation on a board.
 
 ## Hierarchy
 

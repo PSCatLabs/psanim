@@ -129,7 +129,7 @@ for the common case.
 | core additions | `within`, `fitted`, `script`/`then`, `storyboard`, `tempo`/`counts`, `cascade`, `onpath`, `taperpath`, `straightenpath`, `smoothkeys`, `valueat`, `fmtnum`, `codetokens` ... | Rust + prelude |
 | `pkstage` | boxes, themes, `lookat`, `spotlight` | PostScript |
 | `pkmotion` | `enters`, `leaves`, `onstage`, `emphasized`, `motion`, `echoed`, `rank` | native layer placement |
-| `pktype` | `showin`, `placetext`, `fitface`, `paragraph`, `kinetic`, `marker`, `typewrite`, `captions`, `credits`, `sym`, run lists (`showruns`, `morphruns`) | pkstage, pkmotion |
+| `pktype` | `showin`, `placetext`, `fitface`, `paragraph`, `kinetic`, `marker`, `typewrite`, `captions`, `credits`, `sym`, run lists (`showruns`, `morphruns`, mathkit formulas as `[/tex ...]` terms) | pkstage, pkmotion |
 | `pkdiagram` | `node`, `edge`, `connect`, `arrow`, `pulse`, `group`, `note`, `circled` | pktype |
 | `pkcode` | `codeblock`, `codelinebox`, `codediff` | native tokenizer and diff |
 | `pkchart` | `plotframe`, `plotaxes`, `bars`, `hbars`, `plotline`, `plotmark`, `plotrule`, `serieslabels`, `tracer`, `dots`, `donut`; for dashboards `stattile`, `dial`, `horizon`, `sparkline`, `heatmap`, `statuslight`, `panel`, `thresholdrole` | pktype |
@@ -231,6 +231,19 @@ libraries are about 2,000 lines of PostScript.
   (it cannot let a term cross the equals sign), and pairing by index
   arrays beside the lines (they are miscounted and drift when a line
   is edited).
+  Displayed formulas join the same model as a run form, `[/tex (TeX)]`:
+  a term set by mathkit at the current size, measured with its
+  `mkmetrics` and drawn with its `mkpath`, so fractions, radicals and
+  sums slide and pair like any other term (#31). The author splits a
+  formula into terms, as a line of text is split; mathkit's layout is
+  clean and seeded by the term, so a term does not change as it moves.
+  A malformed formula is found before any dictionary opens: each public
+  run word lays its formulas out once first and raises mathkit's own
+  error. Rejected: splitting one TeX string into atoms in psanim (it
+  needs mathkit's atom boxes, which mathkit does not return); and
+  adding TeX's spacing round every term automatically (whether a `-` is
+  a sign or an operation depends on the neighbours the term no longer
+  has, so `({}={})` is written where it is meant).
 
 ## How it was arrived at
 
