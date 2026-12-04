@@ -24,8 +24,10 @@ What psanim does not do today, stated plainly, and what would come next.
 - Sound goes out but does not come in. `render --audio` muxes a
   soundtrack into MP4 and WebM (`docs/cli.md`, "A soundtrack"); the
   browser player does not play it yet (#197). Signals can carry an audio
-  analysis made elsewhere (levels, beats as an event track), but psanim
-  does not analyse sound itself yet (#192).
+  analysis made elsewhere, in the names and scales of the audio contract
+  (`docs/audio.md`: a level, sixteen bands read with `signalbank`,
+  onsets and beats as event tracks), but psanim does not analyse sound
+  itself yet (#192), and no live host feeds a microphone yet (#176, #198).
 - Stateful and persistent movies render on one thread, in order, and
   seeking back replays from a checkpoint.
 - `trimpath` and friends flatten curves to polylines (about 1.5 pixels

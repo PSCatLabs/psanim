@@ -131,6 +131,14 @@ int32_t psanim_record_signal(psanim_movie *h, const char *name, double t, double
 int32_t psanim_event(psanim_movie *h, const char *name, double t);
 int32_t psanim_clear_events(psanim_movie *h, const char *name);
 
+/* A bank of signals in one call: values[k] becomes the signal prefix.k,
+ * read by the program with `/prefix n signalbank` (the audio bands are the
+ * bank "audio.band", docs/audio.md). n is at most 1024; values may be NULL
+ * when n is 0. The record form keeps earlier readings, as
+ * psanim_record_signal does, up to a million samples for the whole bank. */
+int32_t psanim_set_signal_bank(psanim_movie *h, const char *prefix, const double *values, size_t n);
+int32_t psanim_record_signal_bank(psanim_movie *h, const char *prefix, double t, const double *values, size_t n);
+
 /* The last rendered frame: size, and its pixels (straight RGBA unless the
  * load asked for premultiplied); a failed render keeps the last good one.
  * psanim_pixels sets *len (if len is not NULL) and is NULL before a first

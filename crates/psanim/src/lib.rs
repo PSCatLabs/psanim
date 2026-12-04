@@ -33,6 +33,8 @@
 //! - [`Movie`] loads a program and renders frames; [`Options`] is what a
 //!   host can override; [`Meta`] is what the movie turned out to be.
 //! - [`api`] is the animation vocabulary as data, the reference's source.
+//! - [`audio`] is the audio contract: the signal names and scales every
+//!   producer of sound signals gives a movie.
 //! - [`render`] renders ranges of frames on several threads.
 //! - [`sheet`] lays frames out as a contact sheet.
 //! - [`raster`], [`ease`], [`pathmath`], [`plane`] and [`signals`] are the pure
@@ -46,6 +48,7 @@
 #![allow(clippy::result_large_err)] // errors are the cold path; a rich one beats a boxed one
 
 pub mod api;
+pub mod audio;
 pub mod ca;
 pub mod catalog;
 pub mod code;

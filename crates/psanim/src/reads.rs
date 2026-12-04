@@ -10,7 +10,8 @@
 //!   `signaltime`, `realtime`) passes through an accessor of [`Ctx`] that
 //!   sets one flag. A frame that set it changes whenever the time does.
 //! - **The inputs.** Each `signal`, `signalago`, `signalseries`,
-//!   `signalbetween`, `sinceevent`, `eventcount` and `hassignal` is kept as
+//!   `signalbetween`, `signalbank`, `sinceevent`, `eventcount` and
+//!   `hassignal` is kept as
 //!   a probe with the answer it gave. Asking again later, against the
 //!   signals and events as they are then and at the new time, says whether
 //!   the frame would see anything different: `/build signal` on a held value
@@ -58,6 +59,8 @@ pub(crate) enum Probe {
     Count(String),
     /// `/name hassignal`.
     Has(String),
+    /// `/prefix n signalbank`: `prefix.0` to `prefix.(n-1)` at the moment.
+    Bank(String, usize),
 }
 
 /// What a probe answered.
@@ -111,6 +114,7 @@ impl Probe {
             Probe::Since(name) => Answer::Real(signals.last_event(name, g).0.unwrap_or(1.0e6)),
             Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
             Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
+            Probe::Bank(prefix, n) => Answer::Reals(signals.bank(prefix, g, *n)),
         }
     }
 
@@ -122,7 +126,8 @@ impl Probe {
             | Probe::Between(n, _, _, _)
             | Probe::Since(n)
             | Probe::Count(n)
-            | Probe::Has(n) => n,
+            | Probe::Has(n)
+            | Probe::Bank(n, _) => n,
         }
     }
 
@@ -357,7 +362,8 @@ pub struct FrameReads {
     /// scope, a component's clock and the like.
     pub time: bool,
     /// The signals it read (`signal`, `signalago`, `signalseries`,
-    /// `signalbetween`, `hassignal`), by name, sorted.
+    /// `signalbetween`, `hassignal`), by name, sorted; a bank read with
+    /// `signalbank` is listed by its prefix (`audio.band`).
     pub signals: Vec<String>,
     /// The event tracks it read (`sinceevent`, `eventcount`), sorted.
     pub events: Vec<String>,

@@ -30,6 +30,7 @@ static void *const exported[] = {
     (void *)psanim_error_text,   (void *)psanim_output,        (void *)psanim_last_steps,
     (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
     (void *)psanim_stuck_threads, (void *)psanim_unchanged,      (void *)psanim_frame_reads,
+    (void *)psanim_set_signal_bank, (void *)psanim_record_signal_bank,
 };
 
 #define CHECK(cond, ...)                                                   \
@@ -184,6 +185,11 @@ int main(int argc, char **argv) {
      * errors above did not touch. */
     CHECK(psanim_set_signal(h, "clock", 45296.0) == 0, "signal");
     CHECK(psanim_record_signal(h, "cpu", 0.5, 0.25) == 0, "record");
+    const double bands[3] = {0.25, 0.5, 1.0};
+    CHECK(psanim_set_signal_bank(h, "audio.band", bands, 3) == 0, "signal bank");
+    CHECK(psanim_record_signal_bank(h, "audio.band", 0.5, bands, 3) == 0, "record bank");
+    CHECK(psanim_set_signal_bank(h, "audio.band", NULL, 0) == 0, "empty bank");
+    CHECK(psanim_set_signal_bank(h, "audio.band", NULL, 3) == 1, "null values");
     CHECK(psanim_event(h, "click", 0.5) == 0, "event");
     CHECK(psanim_clear_events(h, "click") == 0, "clear events");
     CHECK(psanim_render(h, 2.0) == 0, "render again: %s", psanim_error_text(h));

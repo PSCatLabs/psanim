@@ -28,6 +28,12 @@ engine.open("<< /Size [16 8] >> animation /scene { /cpu 0.5 signalago 0 0 setrgb
 engine.recordSignal("cpu", 0, 0);
 engine.recordSignal("cpu", 1, 1);
 assert.ok(Math.abs(engine.render(1).data[0] - 128) <= 1, "recorded signals keep their past");
+engine.open("<< /Size [16 8] >> animation /scene { /audio.band 3 signalbank aload pop setrgbcolor 0 0 16 8 rectfill } def");
+engine.setSignalBank("audio.band", [1, 0.5, 0]);
+assert.deepEqual([...engine.render(0).data.slice(0, 3)].map((v) => Math.round(v / 127.5) / 2), [1, 0.5, 0], "a signal bank reaches the program");
+engine.recordSignalBank("audio.band", 0, [0, 0, 0]);
+engine.recordSignalBank("audio.band", 1, Float64Array.of(1, 1, 1));
+assert.ok(Math.abs(engine.render(0.5).data[2] - 128) <= 1, "a recorded bank keeps its past");
 
 engine.open("<< /Size [8 8] >> animation /scene { 1 (a) add } def");
 assert.throws(() => engine.render(0), (e) => e.name === "PsAnimError" && e.info.kind === "typecheck" && e.info.backtrace[0].procedure === "scene");

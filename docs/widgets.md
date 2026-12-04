@@ -287,7 +287,10 @@ the page's clock (seconds since the widget opened) maps to movie time:
   engine (rule 3 below). An event lands at that same frozen time and
   `sinceevent` stays 0: a click ripple freezes instead of playing. Use
   `run` for a widget that reacts to events.
-- **`run`**: seconds since open, past the declared duration. For movies
+- **`run`**: seconds since open, past the declared duration. Its event
+  tracks are never cleared, so each keeps its newest 100,000 events and
+  counts the older ones (`eventcount` stays exact; [audio.md](audio.md),
+  "Live feeds"). For movies
   that are written to be open-ended: the catalog clocks on a signal (held,
   they still follow the signal after their 24-hour duration, but any
   motion on the movie's own clock stops there) and the signal-driven

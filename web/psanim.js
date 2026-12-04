@@ -59,6 +59,20 @@ export class PsAnim {
     }
   }
 
+  // Doubles as little-endian bytes through a DataView: a pa_alloc buffer
+  // need not be 8-byte aligned, which a Float64Array view would require.
+  #withDoubles(values, f) {
+    const n = values.length;
+    const ptr = this.x.pa_alloc(n * 8);
+    const view = new DataView(this.x.memory.buffer, ptr, n * 8);
+    for (let k = 0; k < n; k++) view.setFloat64(k * 8, Number(values[k]), true);
+    try {
+      return f(ptr, n);
+    } finally {
+      this.x.pa_free(ptr, n * 8);
+    }
+  }
+
   #error() {
     const info = JSON.parse(this.#string(this.x.pa_error_ptr(), this.x.pa_error_len()));
     const text = this.#string(this.x.pa_error_text_ptr(), this.x.pa_error_text_len());
@@ -168,6 +182,21 @@ export class PsAnim {
    *  `signalseries`) and draw smoothly between readings. */
   recordSignal(name, t, value) {
     this.#withString(name, (p, n) => this.x.pa_record_signal(p, n, t, value));
+  }
+
+  /** Set a bank of signals in one call: `values[k]` becomes the signal
+   *  `prefix.k`, read with `/prefix n signalbank` (the audio bands are the
+   *  bank `audio.band`). At most 1024 values. */
+  setSignalBank(prefix, values) {
+    this.#withDoubles(values, (vp, n) =>
+      this.#withString(prefix, (p, len) => this.x.pa_set_signal_bank(p, len, vp, n)));
+  }
+
+  /** Add a reading of a bank of signals taken at movie time `t`, keeping
+   *  the earlier ones, as `recordSignal` does for each member. */
+  recordSignalBank(prefix, t, values) {
+    this.#withDoubles(values, (vp, n) =>
+      this.#withString(prefix, (p, len) => this.x.pa_record_signal_bank(p, len, t, vp, n)));
   }
 
   /** Interpreter steps the last frame took. */

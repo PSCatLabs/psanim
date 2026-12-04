@@ -72,6 +72,34 @@ pub struct Signals {
     pub tracks: BTreeMap<String, Track>,
     /// Event times in seconds, ascending.
     pub events: BTreeMap<String, Vec<f64>>,
+    /// Events a live host pushed past [`Signals::MAX_EVENTS`] and that were
+    /// let go, by track: still counted by [`Signals::last_event`].
+    pub dropped: BTreeMap<String, Dropped>,
+}
+
+/// The oldest events of a live event track, no longer kept one by one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dropped {
+    /// How many.
+    pub count: usize,
+    /// The latest of their times.
+    pub last: f64,
+}
+
+/// Cut `v` down to its newest `cap` entries once it has grown a sixteenth
+/// past `cap`, so that a host appending one entry at a time pays for the
+/// move once every `cap / 16` appends, not on each one. Returns the
+/// entries cut, oldest first.
+fn prune<T>(v: &mut Vec<T>, cap: usize) -> std::vec::Drain<'_, T> {
+    let n = v.len();
+    let cut = if n > cap + cap / 16 { n - cap } else { 0 };
+    v.drain(..cut)
+}
+
+/// The name of member `k` of the bank `prefix`: `audio.band` and 3 give
+/// `audio.band.3`.
+pub fn bank_name(prefix: &str, k: usize) -> String {
+    format!("{prefix}.{k}")
 }
 
 impl Signals {
@@ -84,22 +112,65 @@ impl Signals {
     /// each new reading, so the movie can read the signal's recent past
     /// (`signalago`, `signalseries`) and draw between readings. A sample
     /// earlier than the track's last replaces the track. The track keeps
-    /// its newest [`Signals::MAX_RECORDED`] samples.
+    /// its newest [`Signals::MAX_RECORDED`] samples (it is cut back to that
+    /// once it is a sixteenth over, so it may briefly hold a few more).
     pub fn record(&mut self, name: &str, t: f64, value: f64) {
-        let track = self.tracks.entry(name.to_string()).or_default();
+        self.record_capped(name, t, value, Self::MAX_RECORDED);
+    }
+
+    fn record_capped(&mut self, name: &str, t: f64, value: f64, cap: usize) {
+        let track = match self.tracks.get_mut(name) {
+            Some(track) => track,
+            None => self.tracks.entry(name.to_string()).or_default(),
+        };
         if track.samples.last().is_some_and(|s| s.0 > t) {
             track.samples.clear();
         }
         track.interpolation = Interpolation::Linear;
         track.samples.push((t, value));
-        let n = track.samples.len();
-        if n > Self::MAX_RECORDED {
-            track.samples.drain(..n - Self::MAX_RECORDED);
-        }
+        prune(&mut track.samples, cap);
     }
 
     /// How many samples [`Signals::record`] keeps per signal.
     pub const MAX_RECORDED: usize = 100_000;
+
+    /// How many samples a bank recorded with [`Signals::record_bank`] keeps
+    /// in all, shared evenly by its members (each keeps at most
+    /// [`Signals::MAX_RECORDED`]): 64 audio bands keep 15,625 samples each,
+    /// two and a half minutes at 100 readings a second, in about 16 MB.
+    pub const MAX_RECORDED_BANK: usize = 1_000_000;
+
+    /// How many samples each member of a recorded bank of `n` keeps.
+    pub fn bank_cap(n: usize) -> usize {
+        (Self::MAX_RECORDED_BANK / n.max(1)).min(Self::MAX_RECORDED)
+    }
+
+    /// Set the bank `prefix` to constants: `values[k]` becomes the signal
+    /// `prefix.k` (see [`bank_name`]). Members past `values.len()` are left
+    /// as they are.
+    pub fn set_bank(&mut self, prefix: &str, values: &[f64]) {
+        for (k, v) in values.iter().enumerate() {
+            self.set(&bank_name(prefix, k), *v);
+        }
+    }
+
+    /// Record a reading of the bank `prefix` at time `t`: `values[k]` is
+    /// appended to `prefix.k` as [`Signals::record`] would, except that the
+    /// bank keeps [`Signals::bank_cap`] samples per member.
+    pub fn record_bank(&mut self, prefix: &str, t: f64, values: &[f64]) {
+        let cap = Self::bank_cap(values.len());
+        for (k, v) in values.iter().enumerate() {
+            self.record_capped(&bank_name(prefix, k), t, *v, cap);
+        }
+    }
+
+    /// The values of `prefix.0` to `prefix.(n-1)` at time `t`, a missing
+    /// member reading 0, as `/prefix n signalbank` gives them.
+    pub fn bank(&self, prefix: &str, t: f64, n: usize) -> Vec<f64> {
+        (0..n)
+            .map(|k| self.value(&bank_name(prefix, k), t).unwrap_or(0.0))
+            .collect()
+    }
 
     pub fn value(&self, name: &str, t: f64) -> Option<f64> {
         self.tracks.get(name).map(|tr| tr.at(t))
@@ -120,40 +191,77 @@ impl Signals {
 
     /// Seconds since the most recent event at or before `t`, and how many
     /// events have happened by then. `None` when there has been none.
+    ///
+    /// Events a live host pushed past [`Signals::MAX_EVENTS`] are counted
+    /// but no longer kept: the answer is exact at any time from the latest
+    /// of them on; earlier, the answer is the one at that latest time
+    /// (0 seconds since, every dropped event counted).
     pub fn last_event(&self, name: &str, t: f64) -> (Option<f64>, usize) {
-        let Some(times) = self.events.get(name) else {
-            return (None, 0);
-        };
-        let n = times.partition_point(|e| *e <= t);
-        (n.checked_sub(1).map(|i| t - times[i]), n)
+        let (at, n) = self.last_event_at(name, t);
+        (at.map(|a| (t - a).max(0.0)), n)
     }
 
     /// The time of the most recent event at or before `t`, and how many
     /// events have happened by then: which event `sinceevent` measures from.
+    /// Events let go past [`Signals::MAX_EVENTS`] count as in
+    /// [`Signals::last_event`]: before the latest of them, the answer is
+    /// that latest one.
     pub(crate) fn last_event_at(&self, name: &str, t: f64) -> (Option<f64>, usize) {
-        let Some(times) = self.events.get(name) else {
-            return (None, 0);
-        };
-        let n = times.partition_point(|e| *e <= t);
-        (n.checked_sub(1).map(|i| times[i]), n)
+        let dropped = self.dropped.get(name);
+        let kept = self
+            .events
+            .get(name)
+            .map_or(0, |times| times.partition_point(|e| *e <= t));
+        match (kept.checked_sub(1), dropped) {
+            (Some(i), d) => (Some(self.events[name][i]), kept + d.map_or(0, |d| d.count)),
+            (None, Some(d)) => (Some(d.last), d.count),
+            (None, None) => (None, 0),
+        }
     }
 
+    /// How many events [`Signals::push_event`] keeps per track: about 1.5
+    /// hours of audio onsets at their densest (20 a second), in 800 KB.
+    pub const MAX_EVENTS: usize = 100_000;
+
     /// Add an event at time `t` to the track `name`: what a live host does
-    /// when the viewer clicks or presses a key. Times may arrive in any
-    /// order. Every event is kept, so `eventcount` and `sinceevent` answer
-    /// exactly at any time, earlier ones included: events are clicks and
-    /// keys, eight bytes each, and a host whose clock starts over (a looping
-    /// widget) calls [`Signals::clear_events`] as it does.
+    /// when the viewer clicks or presses a key, or a live audio feed hears
+    /// an onset. Times may arrive in any order.
+    ///
+    /// A track keeps its newest [`Signals::MAX_EVENTS`] events (cut back to
+    /// that once it is a sixteenth over). The ones let go are still
+    /// counted, so `eventcount` and `sinceevent` stay exact from the latest
+    /// of them on (see [`Signals::last_event`]): a `run` widget's clock
+    /// never wraps, so without the bound a feed of onsets would grow for as
+    /// long as the page stays open. An event older than every kept one,
+    /// once some were let go, is counted the same way. A host whose clock
+    /// starts over (a looping widget) calls [`Signals::clear_events`] as it
+    /// does.
     pub fn push_event(&mut self, name: &str, t: f64) {
-        let times = self.events.entry(name.to_string()).or_default();
+        if let Some(d) = self.dropped.get_mut(name)
+            && t <= d.last
+        {
+            d.count += 1;
+            return;
+        }
+        let times = match self.events.get_mut(name) {
+            Some(times) => times,
+            None => self.events.entry(name.to_string()).or_default(),
+        };
         let at = times.partition_point(|e| *e <= t);
         times.insert(at, t);
+        let cut: Vec<f64> = prune(times, Self::MAX_EVENTS).collect();
+        if let Some(&last) = cut.last() {
+            let d = self.dropped.entry(name.to_string()).or_default();
+            d.count += cut.len();
+            d.last = d.last.max(last);
+        }
     }
 
     /// Forget every event of the track `name` (a live host whose clock
     /// starts over, as a looping widget's does).
     pub fn clear_events(&mut self, name: &str) {
         self.events.remove(name);
+        self.dropped.remove(name);
     }
 
     /// Read signals from CSV text: a header row naming the columns, the
@@ -216,7 +324,11 @@ impl Signals {
     /// Merge `other` into this set; its entries replace same-named ones.
     pub fn extend(&mut self, other: Signals) {
         self.tracks.extend(other.tracks);
+        for name in other.events.keys().chain(other.dropped.keys()) {
+            self.dropped.remove(name);
+        }
         self.events.extend(other.events);
+        self.dropped.extend(other.dropped);
     }
 }
 
@@ -240,6 +352,99 @@ mod tests {
         assert_eq!(s.last_event("tick", 1000.0), (Some(0.0), 1000));
         s.clear_events("tick");
         assert_eq!(s.last_event("tick", 1000.0), (None, 0));
+    }
+
+    #[test]
+    fn a_live_event_track_is_bounded_and_still_counts_exactly() {
+        let mut s = Signals::default();
+        let n = Signals::MAX_EVENTS + Signals::MAX_EVENTS / 16 + 1;
+        // Onsets at 20 a second, the most a producer gives.
+        for k in 0..n {
+            s.push_event("audio.onset", k as f64 * 0.05);
+        }
+        let kept = s.events["audio.onset"].len();
+        assert_eq!(kept, Signals::MAX_EVENTS, "cut back to the cap");
+        let d = s.dropped["audio.onset"];
+        assert_eq!(d.count, n - kept);
+        assert_eq!(d.last, (d.count - 1) as f64 * 0.05);
+        // Exact from the latest dropped event on.
+        let end = (n - 1) as f64 * 0.05;
+        assert_eq!(s.last_event("audio.onset", end + 0.01).1, n);
+        assert_eq!(s.last_event("audio.onset", d.last).1, d.count);
+        let first_kept = d.count as f64 * 0.05;
+        assert_eq!(s.last_event("audio.onset", first_kept).1, d.count + 1);
+        // Earlier, the answer at the latest dropped event.
+        assert_eq!(s.last_event("audio.onset", 0.0), (Some(0.0), d.count));
+        // A late event older than every kept one is counted, not kept.
+        s.push_event("audio.onset", 1.0);
+        assert_eq!(s.dropped["audio.onset"].count, d.count + 1);
+        assert_eq!(s.events["audio.onset"].len(), kept);
+        assert_eq!(s.last_event("audio.onset", end + 0.01).1, n + 1);
+        // Pushing on does not move the whole track each time: it is cut
+        // once a sixteenth over, so it never holds more than that.
+        for k in 0..1000 {
+            s.push_event("audio.onset", end + 1.0 + k as f64 * 0.05);
+            assert!(s.events["audio.onset"].len() <= kept + kept / 16);
+        }
+        // A wrap forgets the count too.
+        s.clear_events("audio.onset");
+        assert_eq!(s.last_event("audio.onset", 1e9), (None, 0));
+        assert!(!s.dropped.contains_key("audio.onset"));
+        // Merging a track replaces what was dropped of it.
+        s.push_event("x", 1.0);
+        s.dropped.insert(
+            "x".into(),
+            Dropped {
+                count: 5,
+                last: 0.5,
+            },
+        );
+        let mut other = Signals::default();
+        other.events.insert("x".into(), vec![2.0]);
+        s.extend(other);
+        assert_eq!(s.last_event("x", 3.0), (Some(1.0), 1));
+    }
+
+    #[test]
+    fn a_bank_sets_records_and_reads_its_members() {
+        let mut s = Signals::default();
+        s.set_bank("audio.band", &[0.1, 0.2, 0.3]);
+        assert_eq!(s.value("audio.band.1", 5.0), Some(0.2));
+        // Members it was not given read 0; the first n are read in order.
+        assert_eq!(s.bank("audio.band", 0.0, 4), vec![0.1, 0.2, 0.3, 0.0]);
+        assert_eq!(s.bank("audio.band", 0.0, 2), vec![0.1, 0.2]);
+        s.record_bank("audio.band", 1.0, &[1.0, 1.0, 1.0]);
+        s.record_bank("audio.band", 2.0, &[0.0, 0.5, 1.0]);
+        assert_eq!(s.bank("audio.band", 1.5, 3), vec![0.5, 0.75, 1.0]);
+        // A bank's share of the million samples.
+        assert_eq!(Signals::bank_cap(64), 15_625);
+        assert_eq!(Signals::bank_cap(4), Signals::MAX_RECORDED);
+        assert_eq!(Signals::bank_cap(0), Signals::MAX_RECORDED);
+        let cap = Signals::bank_cap(64);
+        let zeros = [0.0; 64];
+        for k in 0..cap + cap / 16 + 1 {
+            s.record_bank("big", k as f64 * 0.01, &zeros);
+        }
+        assert_eq!(s.tracks["big.0"].samples.len(), cap);
+        assert_eq!(s.tracks["big.63"].samples.len(), cap);
+        // A track recorded one value at a time keeps the larger window.
+        for k in 0..cap + cap / 16 + 1 {
+            s.record("one", k as f64, 0.0);
+        }
+        assert_eq!(s.tracks["one"].samples.len(), cap + cap / 16 + 1);
+    }
+
+    #[test]
+    fn dotted_audio_names_read_from_csv() {
+        let s = Signals::from_csv(
+            "t,audio.level,audio.band.0,audio.band.1,audio.onset!,audio.beat!\n\
+             0,0,0.5,0.25,,\n0.5,1,1,0.5,x,x\n",
+        )
+        .unwrap();
+        assert_eq!(s.value("audio.level", 0.25), Some(0.5));
+        assert_eq!(s.bank("audio.band", 0.5, 2), vec![1.0, 0.5]);
+        assert_eq!(s.last_event("audio.onset", 1.0), (Some(0.5), 1));
+        assert_eq!(s.last_event("audio.beat", 1.0), (Some(0.5), 1));
     }
 
     #[test]

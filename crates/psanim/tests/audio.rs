@@ -1,0 +1,262 @@
+//! The audio contract (#190, `docs/audio.md`): the fixture's tolerances
+//! hold for the reference producer, with two different windows, so they
+//! are tolerances a real producer can meet; and a movie reading the bands
+//! with `signalbank` sees the sweep as one bump moving at an even pace.
+
+mod audio_fixture;
+
+use audio_fixture as fx;
+use fx::{Analysis, Window};
+use psanim::audio;
+use psanim::{Movie, Options, Signals};
+
+/// The producers held to the contract here: the same rules, different
+/// windows, at both common rates.
+fn producers() -> Vec<(&'static str, u32, Window, usize)> {
+    vec![
+        ("hann 4096 @ 48k", 48_000, Window::Hann, 4096),
+        ("hann 4096 @ 44.1k", 44_100, Window::Hann, 4096),
+        ("blackman 4096 @ 48k", 48_000, Window::Blackman, 4096),
+        ("hann 8192 @ 48k", 48_000, Window::Hann, 8192),
+    ]
+}
+
+fn loudest(bands: &[f64]) -> usize {
+    (0..bands.len())
+        .max_by(|&a, &b| bands[a].total_cmp(&bands[b]))
+        .unwrap()
+}
+
+#[test]
+fn the_scale_and_the_bands_are_as_documented() {
+    assert_eq!(audio::scale(1.0), 1.0);
+    assert_eq!(audio::scale(2.0), 1.0, "clamped");
+    assert_eq!(audio::scale(10f64.powf(-30.0 / 20.0)), 0.5);
+    assert_eq!(audio::scale(10f64.powf(audio::FLOOR_DB / 20.0)), 0.0);
+    assert_eq!(audio::scale(f64::NAN), 0.0);
+    let e = audio::band_edges(audio::DEFAULT_BANDS);
+    assert_eq!(e.len(), 17);
+    for k in 0..16 {
+        let mid = (e[k] * e[k + 1]).sqrt();
+        assert_eq!(audio::band_of(mid, 16), Some(k));
+        assert!((e[k + 1] / e[k] - 400f64.powf(1.0 / 16.0)).abs() < 1e-9);
+    }
+    assert_eq!(audio::band_of(39.9, 16), None);
+    assert_eq!(audio::band_of(16_000.0, 16), None);
+    assert_eq!(audio::band_of(15_999.0, 16), Some(15));
+}
+
+/// At the default 16 bands every band is wider than the bins of a
+/// 4096-sample window at 44.1 and 48 kHz, so no two bands share a bin.
+/// Past about 24 bands the lowest ones are narrower than a bin, and a
+/// producer gives them the nearest bin: neighbours can read alike.
+#[test]
+fn the_default_bands_are_each_wider_than_a_bin() {
+    for rate in [44_100.0, 48_000.0] {
+        let bin = rate / 4096.0;
+        let e = audio::band_edges(audio::DEFAULT_BANDS);
+        assert!(e[1] - e[0] > bin, "band 0 at {rate}");
+        let e = audio::band_edges(audio::MAX_BANDS);
+        assert!(
+            e[1] - e[0] < bin,
+            "64 bands: the lowest is narrower than a bin"
+        );
+    }
+}
+
+#[test]
+fn silence_reads_zero_and_gives_no_onset() {
+    for (name, rate, window, size) in producers() {
+        let a = fx::analyze(&vec![0.0; rate as usize], rate, 16, window, size);
+        for r in &a.rows {
+            assert_eq!(r.level, fx::SILENCE, "{name}");
+            assert!(r.bands.iter().all(|&b| b == fx::SILENCE), "{name}");
+        }
+        assert!(a.onsets.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_steady_sine_reads_its_level_in_its_band() {
+    let edges = audio::band_edges(16);
+    for (name, rate, window, size) in producers() {
+        for k in 0..16 {
+            let hz = (edges[k] * edges[k + 1]).sqrt();
+            for amp in [1.0, fx::AMPLITUDE, 0.01] {
+                let a = fx::analyze(&fx::tone(rate, hz, amp, 0.5), rate, 16, window, size);
+                let want = audio::scale(amp);
+                // A row whose window is all inside the tone.
+                let r = &a.rows[25];
+                assert!(
+                    (r.level - want).abs() <= fx::LEVEL_TOLERANCE,
+                    "{name}: level {} for {want} at {hz:.0} Hz",
+                    r.level
+                );
+                assert!(
+                    (r.bands[k] - want).abs() <= fx::BAND_TOLERANCE,
+                    "{name}: band {k} reads {} for {want}",
+                    r.bands[k]
+                );
+                assert_eq!(loudest(&r.bands), k, "{name}: {:?}", r.bands);
+                for (j, &b) in r.bands.iter().enumerate() {
+                    if j.abs_diff(k) >= 2 {
+                        assert!(
+                            r.bands[k] - b >= fx::BAND_SEPARATION.min(r.bands[k]),
+                            "{name}: band {j} reads {b} beside band {k} at {}",
+                            r.bands[k]
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The sweep crosses the bands one by one, evenly: the check a person
+/// makes by eye on a 16-bar movie, made by the numbers.
+fn check_sweep(name: &str, a: &Analysis) {
+    let mut last = 0;
+    let mut dwell = [0usize; 16];
+    for r in &a.rows {
+        if r.t < 0.1 || r.t > fx::SWEEP_SECONDS - 0.1 {
+            continue;
+        }
+        let k = loudest(&r.bands);
+        let want = audio::band_of(fx::sweep_hz(r.t), 16).unwrap();
+        assert!(
+            k.abs_diff(want) <= 1,
+            "{name}: at {:.2} s band {k} is loudest, the sweep is in {want}",
+            r.t
+        );
+        assert!(k >= last, "{name}: the bump went back at {:.2} s", r.t);
+        last = k;
+        dwell[k] += 1;
+        assert!((r.level - audio::scale(fx::AMPLITUDE)).abs() <= fx::LEVEL_TOLERANCE);
+    }
+    let even = fx::SWEEP_SECONDS / 16.0 * audio::ROWS_PER_SECOND;
+    for (k, &d) in dwell.iter().enumerate() {
+        // The first and last bands lose the 0.1 s trimmed at each end.
+        let want = if k == 0 || k == 15 { even - 10.0 } else { even };
+        assert!(
+            (d as f64 - want).abs() <= want * fx::SWEEP_DWELL_TOLERANCE,
+            "{name}: band {k} was loudest for {d} rows, not about {want}: {dwell:?}"
+        );
+    }
+    assert!(
+        a.onsets.len() <= 1 && a.onsets.iter().all(|&o| o <= fx::ONSET_TOLERANCE),
+        "{name}: the sweep starts once: {:?}",
+        a.onsets
+    );
+}
+
+#[test]
+fn the_sweep_moves_through_the_bands_at_an_even_pace() {
+    for (name, rate, window, size) in producers() {
+        let a = fx::analyze(&fx::sweep(rate), rate, 16, window, size);
+        check_sweep(name, &a);
+    }
+}
+
+#[test]
+fn each_click_is_one_onset() {
+    for (name, rate, window, size) in producers() {
+        let a = fx::analyze(&fx::clicks(rate), rate, 16, window, size);
+        let want = fx::click_times();
+        assert_eq!(a.onsets.len(), want.len(), "{name}: {:?}", a.onsets);
+        for (got, want) in a.onsets.iter().zip(&want) {
+            assert!(
+                (got - want).abs() <= fx::ONSET_TOLERANCE,
+                "{name}: onset at {got} for the click at {want}"
+            );
+        }
+        // Between clicks the level falls to silence.
+        let r = a
+            .rows
+            .iter()
+            .find(|r| (r.t - (want[0] + 0.25)).abs() < 1e-9)
+            .unwrap();
+        assert_eq!(r.level, 0.0, "{name}");
+    }
+}
+
+#[test]
+fn the_wav_writer_writes_a_header_and_samples() {
+    let w = fx::wav(&[0.0, 1.0, -1.0], 48_000);
+    assert_eq!(&w[..4], b"RIFF");
+    assert_eq!(&w[8..16], b"WAVEfmt ");
+    assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 48_000);
+    assert_eq!(w.len(), 44 + 6);
+    assert_eq!(i16::from_le_bytes([w[46], w[47]]), 32767);
+}
+
+/// The perceptual check, by the numbers: a 16-bar movie fed the sweep
+/// through a `--signals` CSV draws one bar tallest at a time, moving left
+/// to right. `PSANIM_AUDIO_FIXTURE=dir` writes the CSV and the WAV files
+/// there, to look at the movie (`docs/audio.md`, "The fixture").
+#[test]
+fn a_sixteen_bar_movie_shows_the_sweep_moving_left_to_right() {
+    let a = fx::analyze(&fx::sweep(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
+    let csv = a.csv();
+    if let Some(dir) = std::env::var_os("PSANIM_AUDIO_FIXTURE") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sweep.csv"), &csv).unwrap();
+        std::fs::write(
+            dir.join("sweep.wav"),
+            fx::wav(&fx::sweep(fx::RATE), fx::RATE),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("clicks.wav"),
+            fx::wav(&fx::clicks(fx::RATE), fx::RATE),
+        )
+        .unwrap();
+        let c = fx::analyze(&fx::clicks(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
+        std::fs::write(dir.join("clicks.csv"), c.csv()).unwrap();
+    }
+    let signals = Signals::from_csv(&csv).unwrap();
+    assert_eq!(signals.value(audio::BANDS, 9.0), Some(16.0));
+    // Bar k is drawn 1 unit wide at x = k, as tall as band k (0 to 16).
+    let src = "<< /Size [16 16] /Duration 16 /FPS 10 >> animation
+               /scene { 1 setgray /audio.band 16 signalbank { 16 mul 0 0 1 4 -1 roll rectfill 1 0 translate } forall } def";
+    let opts = Options {
+        signals,
+        ..Options::default()
+    };
+    let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{e}"));
+    let mut last = 0;
+    for f in 1..16 {
+        let t = f as f64 + 0.5;
+        let frame = m.render_at(t).unwrap();
+        let px = frame.premultiplied;
+        // The tallest bar: the column with the most lit pixels.
+        let height = |x: usize| (0..16).filter(|y| px[(y * 16 + x) * 4] > 128).count();
+        let tallest = (0..16).max_by_key(|&x| (height(x), x)).unwrap();
+        let want = audio::band_of(fx::sweep_hz(t), 16).unwrap();
+        assert!(
+            tallest.abs_diff(want) <= 1,
+            "at {t} s bar {tallest}, not {want}"
+        );
+        assert!(tallest >= last, "the bump went back at {t} s");
+        last = tallest;
+    }
+}
+
+/// The resolution rule: a producer's bins must be narrower than its
+/// narrowest band. A 2048-sample window at 48 kHz has 23 Hz bins, wider
+/// than the lowest of 16 bands (40 to 58 Hz): a tone there spills into
+/// the next band and its own reads low, outside the tolerance.
+#[test]
+fn a_window_coarser_than_the_lowest_band_cannot_meet_the_contract() {
+    let e = audio::band_edges(16);
+    let hz = (e[0] * e[1]).sqrt();
+    let a = fx::analyze(
+        &fx::tone(48_000, hz, 1.0, 0.5),
+        48_000,
+        16,
+        Window::Blackman,
+        2048,
+    );
+    assert!(48_000.0 / 2048.0 > e[1] - e[0]);
+    assert!((a.rows[25].bands[0] - 1.0).abs() > fx::BAND_TOLERANCE);
+}

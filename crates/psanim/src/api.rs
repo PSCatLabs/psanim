@@ -743,6 +743,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "signalbank",
+        "/prefix n  signalbank  [ v ... ]",
+        "The signals prefix.0 to prefix.(n-1) at the current movie time, as an array: a bank a host sets in one call. The audio bands are `/audio.band 16 signalbank`, each 0 to 1, lowest first (docs/audio.md). A member the host did not give reads 0. n is 1 to 1024.",
+    ),
+    e(
+        "input",
         "signaltime",
         "-  signaltime  t",
         "The movie time signals are read at: the movie's own clock, also inside a component (whose `globaltime` starts at its /At).",

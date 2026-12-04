@@ -832,6 +832,12 @@ n readings of signal name spread over the last span seconds, oldest first, the l
 
 n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide.
 
+### `signalbank`
+
+`/prefix n  signalbank  [ v ... ]`
+
+The signals prefix.0 to prefix.(n-1) at the current movie time, as an array: a bank a host sets in one call. The audio bands are `/audio.band 16 signalbank`, each 0 to 1, lowest first (docs/audio.md). A member the host did not give reads 0. n is 1 to 1024.
+
 ### `signaltime`
 
 `-  signaltime  t`
