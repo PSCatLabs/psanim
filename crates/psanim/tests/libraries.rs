@@ -163,10 +163,10 @@ fn a_masked_motion_never_leaves_the_drawings_box_and_a_wipe_shows_part_of_it() {
 }
 
 #[test]
-fn a_moving_layer_stays_inside_the_clip_it_began_in() {
-    // #233: the body is drawn under the clip and then moved; the placed
-    // layer is confined to that clip again. The box [20 10 100 60] is
-    // pixels x 20..120, y 50..110.
+fn a_moving_layer_stays_inside_the_box_it_began_in() {
+    // #233: the body is drawn under the clip and then moved; under an
+    // upright box on whole pixels the placed layer stays inside the box.
+    // The box [20 10 100 60] is pixels x 20..120, y 50..110.
     for motion in [
         "/rise",
         "/drop",
@@ -187,169 +187,17 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
             }
         }
     }
-    // Before the fix, a rise inside the box showed below it.
+    // Before, a rise inside the box showed below it.
     let mut m = load(
         "/scene { [20 10 100 60] { 0.5 /rise { 1 1 1 setrgbcolor 0 0 100 30 rectfill } motion } within } def",
     );
     assert_eq!(ink_at(&mut m, 0.0).map(|b| b.3), Some(110));
-    // A curved clip: every pixel painted lies inside the circle.
-    let mut m = load(
-        "/scene { gsave newpath 100 60 40 0 360 arc clip newpath
-           0.3 /rise { 1 1 1 setrgbcolor 60 30 80 40 rectfill } motion grestore } def",
-    );
-    let f = m.render_at(0.0).unwrap();
-    let mut painted = 0;
-    for y in 0..f.height {
-        for x in 0..f.width {
-            let o = ((y * f.width + x) * 4) as usize;
-            if f.premultiplied[o + 3] > 0 && f.premultiplied[o] > 8 {
-                painted += 1;
-                let (dx, dy) = (x as f64 + 0.5 - 100.0, y as f64 + 0.5 - 60.0);
-                assert!(
-                    (dx * dx + dy * dy).sqrt() < 41.0,
-                    "({x}, {y}) is outside the circle"
-                );
-            }
-        }
-    }
-    assert!(painted > 500, "{painted}");
-    // The second motion under the very same clip takes the coverage the
-    // first painted; the same clip set afresh for each gives the same.
-    let items = |fresh: bool| {
-        let (open, close) = if fresh {
-            (
-                "gsave initclip newpath 100 60 40 0 360 arc clip newpath",
-                "grestore",
-            )
-        } else {
-            ("", "")
-        };
-        format!(
-            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
-               {open} 0.3 /rise {{ 1 1 1 setrgbcolor 60 30 30 40 rectfill }} motion {close}
-               {open} 0.6 /drop {{ 1 0.5 0 setrgbcolor 100 30 40 40 rectfill }} motion {close}
-               grestore }} def"
-        )
-    };
-    assert_eq!(
-        pixels(&mut load(&items(false)), 0.0),
-        pixels(&mut load(&items(true)), 0.0)
-    );
-    // What a painted clip came to is kept for that clip alone: after a
-    // motion under a small circle, two under a clip that is not a box but
-    // covers the canvas paint far outside the circle.
-    let mut m = load(
-        "/scene { gsave newpath 40 30 20 0 360 arc clip newpath
-             0.5 /rise { 1 1 1 setrgbcolor 30 20 20 20 rectfill } motion grestore
-           gsave initclip newpath -10 -10 moveto 100 -10 lineto 210 -10 lineto 210 130 lineto -10 130 lineto closepath clip newpath
-             0.5 /rise { 1 1 1 setrgbcolor 150 20 30 30 rectfill } motion
-             0.5 /rise { 1 1 1 setrgbcolor 150 70 30 30 rectfill } motion grestore } def",
-    );
-    let (_, y0, x1, _, _) = ink_at(&mut m, 0.0).unwrap();
-    assert!(x1 >= 175 && y0 <= 50, "{x1} {y0}");
-    // A drawing larger than the box moves as the part that shows: its
-    // pivot is the middle of what the box shows, as at rest.
-    let pop = |w: u32| {
-        let mut m = load(&format!(
-            "/scene {{ [20 10 100 60] {{ 0.5 /pop {{ 1 1 1 setrgbcolor 0 0 {w} 60 rectfill }} motion }} within }} def"
-        ));
-        ink_at(&mut m, 0.0).map(|b| (b.0, b.2))
-    };
-    assert_eq!(pop(100), pop(300));
-    // A turned box: every pixel painted lies inside it (a pixel's slack).
-    let mut m = load(
-        "/scene { gsave 100 60 translate 30 rotate [-30 -20 60 40] { 0.3 /slide-right { 1 1 1 setrgbcolor 0 0 60 40 rectfill } motion } within grestore } def",
-    );
-    let f = m.render_at(0.0).unwrap();
-    let (sin, cos) = 30f64.to_radians().sin_cos();
-    let mut painted = 0;
-    for y in 0..f.height {
-        for x in 0..f.width {
-            let o = ((y * f.width + x) * 4) as usize;
-            if f.premultiplied[o] > 8 {
-                painted += 1;
-                // Back to the box's own axes (y up, about its centre).
-                let (dx, dy) = (x as f64 + 0.5 - 100.0, 120.0 - (y as f64 + 0.5) - 60.0);
-                let (u, v) = (cos * dx + sin * dy, -sin * dx + cos * dy);
-                assert!(
-                    u.abs() < 31.0 && v.abs() < 21.0,
-                    "({x}, {y}) is outside the turned box"
-                );
-            }
-        }
-    }
-    assert!(painted > 200, "{painted}");
-    // A clip that comes to nothing, met between two motions under the
-    // same circle, does not stand in for the circle afterwards.
-    let mut m = load(
-        "/scene { gsave newpath 100 60 40 0 360 arc clip newpath
-             0.5 /rise { 1 1 1 setrgbcolor 70 40 20 20 rectfill } motion
-             gsave initclip newpath 500 500 20 0 360 arc clip newpath
-               0.5 /rise { 1 1 1 setrgbcolor 0 0 200 120 rectfill } motion grestore
-             0.5 /rise { 1 1 1 setrgbcolor 110 40 20 20 rectfill } motion grestore } def",
-    );
-    let (_, _, x1, _, _) = ink_at(&mut m, 0.0).unwrap();
-    assert!(x1 >= 125, "the last motion shows nothing: {x1}");
-    // A curved clip wholly off the canvas: nothing shows, and the stack
-    // is left as it was.
-    let mut m = load(
-        "/scene { gsave newpath 500 500 20 0 360 arc clip newpath 0.5 /rise { 1 1 1 setrgbcolor 0 0 200 120 rectfill } motion grestore } def",
-    );
-    assert!(ink_at(&mut m, 0.0).is_none());
-    // A box with fractional edges inside a circle, which PSCat traces back
-    // to a box on whole pixels with a soft rim, holds a motion as the box
-    // alone does.
-    let slide = |open: &str| {
-        let mut m = load(&format!(
-            "/scene {{ gsave {open} newpath 20.4 10.6 100.3 60.5 rectclip
-               0.6 /slide-right {{ 1 1 1 setrgbcolor 0 0 200 120 rectfill }} motion grestore }} def"
-        ));
-        pixels(&mut m, 0.0)
-    };
-    assert_eq!(slide(""), slide("newpath 100 60 300 0 360 arc clip"));
-    // Under a curved clip the motion's box is what shows: a mark the clip
-    // hides does not move its pivot.
-    let pop = |hidden: &str| {
-        let mut m = load(&format!(
-            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
-               0.5 /pop {{ 1 1 1 setrgbcolor 90 50 20 20 rectfill {hidden} }} motion grestore }} def"
-        ));
-        ink_at(&mut m, 0.0).map(|b| (b.0, b.1, b.2, b.3))
-    };
-    assert_eq!(pop(""), pop("61 21 5 5 rectfill"));
-    // ... and a mark the clip hides inside the drawing's box stays hidden
-    // as the drawing moves.
-    let cross = |hidden: &str| {
-        let mut m = load(&format!(
-            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
-               0.5 /pop {{ 1 1 1 setrgbcolor 60 50 80 20 rectfill 90 20 20 80 rectfill {hidden} }} motion grestore }} def"
-        ));
-        pixels(&mut m, 0.0)
-    };
-    assert_eq!(cross(""), cross("1 0 0 setrgbcolor 62 22 8 8 rectfill"));
-    // ... nor does a blur spread it into view.
-    let blurred = |hidden: &str| {
-        let mut m = load(&format!(
-            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
-               0.5 /focus {{ 1 1 1 setrgbcolor 130 55 10 10 rectfill {hidden} }} motion grestore }} def"
-        ));
-        pixels(&mut m, 0.0)
-    };
-    assert_eq!(
-        blurred(""),
-        blurred("1 0 0 setrgbcolor 141 45 30 30 rectfill")
-    );
     // Nested boxes: confined to the outer box.
     let mut m = load(
         "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",
     );
     let (_, _, x1, _, _) = ink_at(&mut m, 0.0).unwrap();
     assert!(x1 <= 120, "{x1}");
-    // Everything clipped away: nothing shows.
-    let mut m = load(
-        "/scene { gsave newpath 50 50 0 0 rectclip 0.5 /rise { 1 1 1 setrgbcolor 0 0 200 120 rectfill } motion grestore } def",
-    );
-    assert!(ink_at(&mut m, 0.0).is_none());
     // A component's box holds its motions.
     let mut m = load(
         "/c << /Size [100 60] /Duration 4 /Scene { 0.5 /rise { 1 1 1 setrgbcolor 0 0 100 30 rectfill } motion } >> component
@@ -360,67 +208,61 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
         x0 >= 20 && x1 <= 120 && y0 >= 50 && y1 <= 110,
         "{x0} {y0} {x1} {y1}"
     );
-}
-
-#[test]
-fn a_motion_settles_into_place_with_no_jump_at_a_soft_clip_edge() {
-    // The clip's soft edge is applied once while the layer moves, as when
-    // the drawing is at rest: the last moving moment and the first at rest
-    // match at the edge. A box with fractional edges, alone and inside a
-    // circle (whose clip PSCat traces back to a box on whole pixels).
-    for (open, close) in [
-        ("", ""),
-        (
-            "gsave newpath 100 60 300 0 360 arc clip newpath",
-            "grestore",
-        ),
-    ] {
+    // A drawing larger than the box moves as the part that shows.
+    let pop = |w: u32| {
         let mut m = load(&format!(
-            "/scene {{ {open} [20.4 10.6 100.3 60.5] {{ [/rise 1] {{ 1 0.6 0.2 setrgbcolor -5 -5 110 30 rectfill }} entering }} within {close} }} def"
+            "/scene {{ [20 10 100 60] {{ 0.5 /pop {{ 1 1 1 setrgbcolor 0 0 {w} 60 rectfill }} motion }} within }} def"
         ));
-        let (a, b) = (pixels(&mut m, 0.999), pixels(&mut m, 1.0));
-        let worst = a.iter().zip(&b).map(|(p, q)| p.abs_diff(*q)).max().unwrap();
-        assert!(worst <= 2, "{open:?}: the edge jumps by {worst}");
-    }
+        ink_at(&mut m, 0.0).map(|b| (b.0, b.2))
+    };
+    assert_eq!(pop(100), pop(300));
 }
 
 #[test]
-fn a_rectangle_clip_read_from_its_path_matches_one_painted_through() {
-    // An upright box on whole pixels is read from the clip path; any other
-    // clip, a box with a fractional edge among them, is painted through as
-    // coverage. The same box both ways gives the same pixels.
-    for (box_, scale) in [
-        ((20.0, 10.0, 100.0, 60.0), 1.0),
-        ((20.3, 10.6, 99.5, 60.25), 1.0),
-        ((20.0, 10.0, 100.0, 60.0), 1.5),
+fn a_clip_that_is_not_a_whole_pixel_box_is_left_as_it_was() {
+    // Curved, turned and fractional clips are not confined yet (#271):
+    // the motion renders exactly as before #233, which is the same scene
+    // with pkmotion's `.motionclip` taken out.
+    let as_before = "/.motionclip { } def";
+    let body = |clip: &str| {
+        format!(
+            "/scene {{ gsave {clip} 0.4 /rise {{ 1 0.5 0.25 setrgbcolor 30 10 80 30 rectfill }} motion
+               0.6 /slide-right {{ 0.25 0.5 1 setrgbcolor 60 50 60 30 rectfill }} motion grestore }} def"
+        )
+    };
+    for clip in [
+        "newpath 100 60 40 0 360 arc clip newpath",
+        "100 60 translate 30 rotate newpath -40 -30 80 60 rectclip",
+        "newpath 20.4 10.6 100.3 60.5 rectclip",
+        "newpath 100 60 300 0 360 arc clip newpath 20.4 10.6 100.3 60.5 rectclip",
+        "newpath 20 10 moveto 70 10 lineto 120 10 lineto 120 70 lineto 20 70 lineto closepath clip newpath",
     ] {
-        let (x, y, w, h): (f64, f64, f64, f64) = box_;
-        let body = "0.4 /rise { 1 0.5 0.25 setrgbcolor 0 0 200 120 rectfill } motion";
-        let rect =
-            format!("/scene {{ gsave newpath {x} {y} {w} {h} rectclip {body} grestore }} def");
-        // Five points, one of them halfway along an edge: not read as a box.
-        let path = format!(
-            "/scene {{ gsave newpath {x} {y} moveto {mx} {y} lineto {x1} {y} lineto {x1} {y1} lineto {x} {y1} lineto closepath clip newpath {body} grestore }} def",
-            mx = x + w / 2.0,
-            x1 = x + w,
-            y1 = y + h
-        );
-        let opts = Options {
-            scale: psanim::Scale::Factor(scale),
-            ..Options::default()
-        };
-        let mut a = Movie::load(&format!("{HEAD}{rect}"), &opts).unwrap();
-        let mut b = Movie::load(&format!("{HEAD}{path}"), &opts).unwrap();
-        let (pa, pb) = (pixels(&mut a, 0.0), pixels(&mut b, 0.0));
-        let worst = pa
-            .iter()
-            .zip(&pb)
-            .map(|(p, q)| p.abs_diff(*q))
-            .max()
-            .unwrap();
-        assert_eq!(worst, 0, "{box_:?} at {scale}: differ by {worst}");
-        assert!(pa.iter().any(|v| *v > 0), "{box_:?}: nothing painted");
+        let now = pixels(&mut load(&body(clip)), 0.0);
+        let before = pixels(&mut load(&format!("{as_before}\n{}", body(clip))), 0.0);
+        assert!(now == before, "{clip}: differs from before #233");
     }
+    // The control: under a box on whole pixels the two differ.
+    let clip = "newpath 20 10 100 60 rectclip";
+    let now = pixels(&mut load(&body(clip)), 0.0);
+    let before = pixels(&mut load(&format!("{as_before}\n{}", body(clip))), 0.0);
+    assert!(now != before, "a box's motion is not confined");
+    // With no clip at all, nothing changes either.
+    let now = pixels(&mut load(&body("")), 0.0);
+    let before = pixels(&mut load(&format!("{as_before}\n{}", body(""))), 0.0);
+    assert!(now == before, "an unclipped motion changed");
+}
+
+#[test]
+fn a_box_clip_settles_into_place_with_no_jump() {
+    // The body is drawn under the box, so its edge is the clip's own while
+    // it moves and at rest: the last moving moment and the first at rest
+    // match at the edge.
+    let mut m = load(
+        "/scene { [20 10 100 60] { [/rise 1] { 1 0.6 0.2 setrgbcolor -5 -5 110 30 rectfill } entering } within } def",
+    );
+    let (a, b) = (pixels(&mut m, 0.999), pixels(&mut m, 1.0));
+    let worst = a.iter().zip(&b).map(|(p, q)| p.abs_diff(*q)).max().unwrap();
+    assert!(worst <= 2, "the edge jumps by {worst}");
 }
 
 #[test]

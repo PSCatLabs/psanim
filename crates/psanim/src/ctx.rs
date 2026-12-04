@@ -120,12 +120,12 @@ pub(crate) struct Ctx {
     /// Each `faded` / `blended` running its body as a transparency group
     /// (because one was open around it), innermost last.
     pub fades: Vec<FadeGroup>,
-    /// The pose each open motion will place its layer under, and the clip
-    /// in force where it began, which the placed layer stays inside.
-    pub poses: Vec<(crate::motion::Pose, MotionClip)>,
-    /// What the clip the latest moving motion painted through came to,
-    /// for the next one under the very same clip (a cascade's items).
-    pub motion_clip_kept: Option<MotionClip>,
+    /// The pose each open motion will place its layer under, and the box
+    /// (x0, y0, x1, y1, canvas pixels) of the clip it began under when that
+    /// clip is an upright box on whole pixels: the placed layer stays in it.
+    pub poses: Vec<(crate::motion::Pose, Option<[usize; 4]>)>,
+    /// The box whose rim `.motionclipbegin` is painting through the clip.
+    pub rim: Option<[usize; 4]>,
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
@@ -240,25 +240,6 @@ pub(crate) struct ClipMask {
     pub support: [usize; 4],
 }
 
-/// The clip in force where a moving motion began (#233). Its body is
-/// drawn under the clip and then moved, so the placed layer is confined
-/// to the clip again.
-#[derive(Clone, Debug)]
-pub(crate) enum MotionClip {
-    /// Nothing is clipped away.
-    All,
-    /// Everything is clipped away: the motion shows nothing.
-    Empty,
-    /// An upright rectangle on whole canvas pixels (x0, y0, x1, y1), as
-    /// `within`, `fitted` and a placed component leave: no mask to paint.
-    /// The body is drawn under the clip, so a soft edge inside the box
-    /// (a clip traced back from its coverage) is PSCat's own. A box with a
-    /// fractional edge is a `Mask`, so that its soft edge is applied once.
-    Rect([f64; 4]),
-    /// Any other clip, as coverage, shared with `Ctx::motion_clip_kept`.
-    Mask(std::rc::Rc<ClipMask>),
-}
-
 /// How a layer combinator finishes its layer.
 #[derive(Clone, Debug)]
 pub(crate) struct LayerEnd {
@@ -315,7 +296,7 @@ impl Ctx {
             pending: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
-            motion_clip_kept: None,
+            rim: None,
             views: Vec::new(),
             spares: Vec::new(),
             scratch: Vec::new(),
@@ -380,13 +361,6 @@ impl Ctx {
     }
 
     /// Keep a finished mask's buffer for the next one (a few at most).
-    /// Drop a shared mask, keeping its buffer once nothing else holds it.
-    pub fn release_mask(&mut self, m: std::rc::Rc<ClipMask>) {
-        if let Ok(m) = std::rc::Rc::try_unwrap(m) {
-            self.recycle_mask(m);
-        }
-    }
-
     pub fn recycle_mask(&mut self, m: ClipMask) {
         if self.mask_pool.len() <= MAX_LAYERS {
             self.mask_pool.push(m.alpha);
@@ -535,14 +509,8 @@ impl Ctx {
         for m in ends.into_iter().filter_map(|e| e.clip) {
             self.recycle_mask(m);
         }
-        for (_, c) in std::mem::take(&mut self.poses) {
-            if let MotionClip::Mask(m) = c {
-                self.release_mask(m);
-            }
-        }
-        if let Some(MotionClip::Mask(m)) = self.motion_clip_kept.take() {
-            self.release_mask(m);
-        }
+        self.poses.clear();
+        self.rim = None;
         self.fades.clear();
         self.views.clear();
         self.comps.clear();

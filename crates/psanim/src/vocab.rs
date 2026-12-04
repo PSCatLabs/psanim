@@ -9,13 +9,12 @@
 use pscat::host::{PathSegment, Value};
 use pscat::{Interp, PsError};
 
-use crate::ctx::MotionClip;
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
-    OpResult, Shared, begin_layer, ease_named, fail, flat_path, mask_begin_as, put_spare,
-    refuse_unclosed_inside, reg, with_canvas_pixels,
+    OpResult, Shared, begin_layer, ease_named, fail, flat_path, put_spare, refuse_unclosed_inside,
+    reg, with_canvas_pixels,
 };
-use crate::raster::{self, Cover, Placement};
+use crate::raster::{self, Placement};
 use crate::{code, pathmath};
 
 /// The libraries `use` can load: name, source, one line on what it is for.
@@ -820,143 +819,104 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             1
         } else {
             begin_layer(i, ctx, MOVING, MOVING_EXAMPLE)?;
-            ctx.borrow_mut().poses.push((pose, MotionClip::All));
+            ctx.borrow_mut().poses.push((pose, None));
             2
         };
         i.push_int(code);
         Ok(())
     });
-    // .motionclipbegin -> code, with the clip as the current path in
-    // device space (`.motionclip` in pkmotion), when a clip is set. It
-    // notes the clip the open motion's layer is placed inside:
-    //   0  done (nothing at all, or a painted clip that came to nothing);
-    //   1  a layer is open to paint the clip's coverage through, and the
-    //      rectangle to paint is on the stack (`.maskend` and
-    //      `.motionclipkeep` finish);
-    //   2  the clip reads as an upright box on whole pixels: a layer is
-    //      open to paint its rim through, its four rectangles are on the
-    //      stack as one array for `rectfill`,
-    //      and `.motionrimend` says whether the rim is fully covered.
+    // .motionclipbegin -> bool, with the clip as the current path in
+    // device space (`.motionclip` in pkmotion), when a clip is set. A clip
+    // that reads as an upright box on whole pixels may be the placed
+    // layer's bounds (#233): a layer is open to paint pixels on its rim
+    // through (its corners and the middle of each edge, eight 1x1 boxes in
+    // one array, four numbers each, for `rectfill` one by one), and true;
+    // `.motionrimend` decides. Any other clip: false, and the
+    // layer is placed as it always was. PSCat reports a clip that is not
+    // all rectangles as the outline of its coverage, which can be a box on
+    // whole pixels with a soft rim: only a fully covered rim is a hard box.
     reg(interp, ctx, ".motionclipbegin", |i, ctx| {
         let (w, h) = i.canvas_size();
         let path = i.current_path()?;
         let whole = |v: f64| (v - v.round()).abs() < 1e-6;
-        match upright_rect(&path) {
-            Some(r) if r[2] <= r[0] || r[3] <= r[1] => {
-                keep_motion_clip(ctx, MotionClip::Empty);
-                set_motion_clip(ctx, MotionClip::Empty)?;
-                i.push_int(0);
-                Ok(())
-            }
-            Some(r) if r.iter().all(|v| whole(*v)) => {
-                let r = r.map(f64::round);
-                let r = [
-                    r[0].max(0.0),
-                    r[1].max(0.0),
-                    r[2].min(f64::from(w)),
-                    r[3].min(f64::from(h)),
-                ];
-                if r[2] <= r[0] || r[3] <= r[1] {
-                    keep_motion_clip(ctx, MotionClip::Empty);
-                    set_motion_clip(ctx, MotionClip::Empty)?;
-                    i.push_int(0);
-                    return Ok(());
-                }
-                // PSCat may report a clip traced back from its coverage as
-                // a box on whole pixels, with a soft rim: paint the rim
-                // through the clip to see that it is fully covered.
-                set_motion_clip(ctx, MotionClip::Rect(r))?;
-                begin_layer(i, ctx, MOVING, MOVING_EXAMPLE)?;
-                let [x0, y0, x1, y1] = r;
-                i.push_numbers(&[
-                    x0,
-                    y0,
-                    x1 - x0,
-                    1.0,
-                    x0,
-                    y1 - 1.0,
-                    x1 - x0,
-                    1.0,
-                    x0,
-                    y0,
-                    1.0,
-                    y1 - y0,
-                    x1 - 1.0,
-                    y0,
-                    1.0,
-                    y1 - y0,
-                ]);
-                i.push_int(2);
-                Ok(())
-            }
-            _ => motion_clip_mask(i, ctx),
+        let Some(r) = upright_rect(&path).filter(|r| r.iter().all(|v| whole(*v))) else {
+            i.push_bool(false);
+            return Ok(());
+        };
+        let r = r.map(f64::round);
+        let r = [
+            r[0].max(0.0),
+            r[1].max(0.0),
+            r[2].min(f64::from(w)),
+            r[3].min(f64::from(h)),
+        ];
+        if r[2] <= r[0] || r[3] <= r[1] || r == [0.0, 0.0, f64::from(w), f64::from(h)] {
+            // Nothing shows, or nothing is clipped away: as it was.
+            i.push_bool(false);
+            return Ok(());
         }
+        if ctx.borrow().poses.is_empty() {
+            return fail(ctx, PsError::Rangecheck, "a motion's clip without a motion");
+        }
+        begin_layer(i, ctx, MOVING, MOVING_EXAMPLE)?;
+        // Its corners and the middle of each edge: a fractional edge is
+        // partly covered all along, a hard one nowhere.
+        let [x0, y0, x1, y1] = r;
+        let (mx, my) = (((x0 + x1) / 2.0).floor(), ((y0 + y1) / 2.0).floor());
+        let probes: Vec<f64> = [
+            (x0, y0),
+            (x1 - 1.0, y0),
+            (x0, y1 - 1.0),
+            (x1 - 1.0, y1 - 1.0),
+            (mx, y0),
+            (mx, y1 - 1.0),
+            (x0, my),
+            (x1 - 1.0, my),
+        ]
+        .iter()
+        .flat_map(|&(x, y)| [x, y, 1.0, 1.0])
+        .collect();
+        i.push_numbers(&probes);
+        ctx.borrow_mut().rim = Some(r.map(|v| v as usize));
+        i.push_bool(true);
+        Ok(())
     });
-    // .motionclipmask -> code   as `.motionclipbegin`, but the clip (the
-    // current path) is painted through whatever its shape: 0 or 1.
-    reg(interp, ctx, ".motionclipmask", motion_clip_mask);
-    // .motionrimend -> bool   close the layer `.motionclipbegin` opened for
-    // a box's rim: true when every rim pixel is fully covered, and the box
-    // is the clip (kept for the next motion under it); false when the clip
-    // must be painted through (`.motionclipmask`).
+    // .motionrimend: close the layer `.motionclipbegin` opened for a box's
+    // rim; when every probed pixel is fully covered, the box holds the open
+    // motion's placed layer.
     reg(interp, ctx, ".motionrimend", |i, ctx| {
-        let Some(below) = ctx.borrow_mut().layers.pop() else {
+        let rim = ctx.borrow_mut().rim.take();
+        let (Some(below), Some([x0, y0, x1, y1])) = (ctx.borrow_mut().layers.pop(), rim) else {
             return fail(ctx, PsError::Rangecheck, ".motionrimend without a rim");
         };
-        let page = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
-        let (w, h) = (page.width() as usize, page.height() as usize);
-        let clip = ctx.borrow().poses.last().map(|p| p.1.clone());
-        let Some(MotionClip::Rect(r)) = clip else {
-            put_spare(ctx, page, [0, 0, w, h]);
-            return fail(ctx, PsError::Rangecheck, ".motionrimend without a box");
-        };
-        let [x0, y0, x1, y1] = r.map(|v| v as usize);
-        let px = page.premultiplied_rgba8();
-        let full = |x: usize, y: usize| px[(y * w + x) * 4 + 3] == 255;
-        let covered = (x0..x1).all(|x| full(x, y0) && full(x, y1 - 1))
-            && (y0..y1).all(|y| full(x0, y) && full(x1 - 1, y));
-        put_spare(ctx, page, [x0, y0, x1, y1]);
-        if covered {
-            let clip = if r == [0.0, 0.0, w as f64, h as f64] {
-                MotionClip::All
-            } else {
-                MotionClip::Rect(r)
-            };
-            keep_motion_clip(ctx, clip.clone());
-            set_motion_clip(ctx, clip)?;
+        let mut page = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
+        let w = page.width() as usize;
+        let px = page.premultiplied_rgba8_mut();
+        let (mx, my) = ((x0 + x1) / 2, (y0 + y1) / 2);
+        let probes = [
+            (x0, y0),
+            (x1 - 1, y0),
+            (x0, y1 - 1),
+            (x1 - 1, y1 - 1),
+            (mx, y0),
+            (mx, y1 - 1),
+            (x0, my),
+            (x1 - 1, my),
+        ];
+        let covered = probes.iter().all(|&(x, y)| px[(y * w + x) * 4 + 3] == 255);
+        // Only the probes were painted: clear them, so the spare needs no
+        // clearing when it is next used.
+        for &(x, y) in &probes {
+            px[(y * w + x) * 4..(y * w + x) * 4 + 4].fill(0);
         }
-        i.push_bool(covered);
-        Ok(())
-    });
-    // .motionclipkeep: the coverage `.maskend` kept is the open motion's
-    // clip, and is kept for the next motion under the same clip (whatever
-    // it came to: a mask, all, or nothing).
-    reg(interp, ctx, ".motionclipkeep", |_, ctx| {
-        let clip = taken_motion_clip(ctx);
-        keep_motion_clip(ctx, clip.clone());
-        set_motion_clip(ctx, clip)
-    });
-    // .motionclipmasked -> bool   whether the open motion's clip is a
-    // painted coverage (its body is then drawn unclipped).
-    reg(interp, ctx, ".motionclipmasked", |i, ctx| {
-        let masked = matches!(ctx.borrow().poses.last(), Some((_, MotionClip::Mask(_))));
-        i.push_bool(masked);
-        Ok(())
-    });
-    // .motionclipreuse -> bool   the open motion takes the clip the last
-    // painted one came to (pkmotion has checked the clip is the very
-    // same, with `.sameclip`); false when none is kept.
-    reg(interp, ctx, ".motionclipreuse", |i, ctx| {
-        let kept = ctx.borrow().motion_clip_kept.clone();
-        let found = kept.is_some();
-        if let Some(c) = kept {
-            set_motion_clip(ctx, c)?;
+        put_spare(ctx, page, [0, 0, 0, 0]);
+        if covered && let Some(top) = ctx.borrow_mut().poses.last_mut() {
+            top.1 = Some([x0, y0, x1, y1]);
         }
-        i.push_bool(found);
         Ok(())
     });
     reg(interp, ctx, ".motionend", |i, ctx| {
-        let Some((pose, motion_clip)) = ctx.borrow_mut().poses.pop() else {
+        let Some((pose, held)) = ctx.borrow_mut().poses.pop() else {
             return fail(
                 ctx,
                 PsError::Rangecheck,
@@ -967,38 +927,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let px = ctx.borrow().px_scale;
         let (w, h) = i.canvas_size();
         let (w, h) = (w as usize, h as usize);
-        // What was painted, before any blur spreads it. Under a painted
-        // clip the body was drawn unclipped (pkmotion's `.domotion`).
-        let painted = raster::painted_box(i.canvas_premultiplied_rgba8(), w, h);
+        // What was painted, before any blur spreads it: the motion's box.
+        let rest = raster::painted_box(i.canvas_premultiplied_rgba8(), w, h);
         // Outside this the layer is transparent: what was painted, and as
         // far as the blur spread it.
-        let mut dirty = painted.map_or([0, 0, 0, 0], |(x0, y0, x1, y1)| [x0, y0, x1, y1]);
-        // The motion's box: what was painted inside the clip, as when the
-        // body was drawn under it, so its pivot, travel and wipe are those
-        // of the part that shows.
-        let rest = painted.and_then(|(x0, y0, x1, y1)| {
-            let r = match &motion_clip {
-                MotionClip::All => [x0, y0, x1, y1],
-                MotionClip::Empty => return None,
-                MotionClip::Rect(r) => raster::intersect([x0, y0, x1, y1], r.map(|v| v as usize)),
-                MotionClip::Mask(m) => raster::ink_area_under(
-                    i.canvas_premultiplied_rgba8(),
-                    w,
-                    &m.alpha,
-                    raster::intersect([x0, y0, x1, y1], m.support),
-                )?,
-            };
-            (r[2] > r[0] && r[3] > r[1]).then_some((r[0], r[1], r[2], r[3]))
-        });
-        if let (MotionClip::Mask(m), Some((x0, y0, x1, y1))) = (&motion_clip, painted) {
-            // The body was drawn unclipped: what the clip hides is cleared
-            // before any blur spreads it or the layer moves, so it stays
-            // hidden. The soft edge is applied once, where the layer lands.
-            with_canvas_pixels(i, ctx, |p, w, _, _| {
-                raster::clear_uncovered(p, w, &m.alpha, [x0, y0, x1, y1]);
-            })?;
-        }
-        if pose.blur > 0.0 && painted.is_some() {
+        let mut dirty = rest.map_or([0, 0, 0, 0], |(x0, y0, x1, y1)| [x0, y0, x1, y1]);
+        if pose.blur > 0.0 && rest.is_some() {
             with_canvas_pixels(i, ctx, |p, w, h, scratch| {
                 dirty = raster::blur_within(p, w, h, pose.blur * px, scratch, dirty);
             })?;
@@ -1038,27 +972,16 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             } else {
                 (0.0, 0.0, w as f64, h as f64)
             };
-            // The clip in force where the motion began holds the placed
-            // layer too (#233); with a mask, both hold it.
-            let mut confine = |b: [f64; 4]| {
+            // The box the motion began in holds the placed layer (#233).
+            if let Some(b) = held {
+                let b = b.map(|v| v as f64);
                 clip = (
                     clip.0.max(b[0]),
                     clip.1.max(b[1]),
                     clip.2.min(b[2]),
                     clip.3.min(b[3]),
                 );
-            };
-            let cover = match &motion_clip {
-                MotionClip::All | MotionClip::Empty => Cover::All,
-                MotionClip::Rect(r) => {
-                    confine(*r);
-                    Cover::All
-                }
-                MotionClip::Mask(m) => {
-                    confine(m.support.map(|v| v as f64));
-                    Cover::Mask(&m.alpha)
-                }
-            };
+            }
             raster::composite_placed(
                 below.premultiplied_rgba8_mut(),
                 i.canvas_premultiplied_rgba8(),
@@ -1076,12 +999,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     opacity: pose.alpha,
                     src,
                     clip,
-                    cover,
                 },
             );
-        }
-        if let MotionClip::Mask(m) = motion_clip {
-            ctx.borrow_mut().release_mask(m);
         }
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
         put_spare(ctx, layer, dirty);
@@ -1480,59 +1399,6 @@ fn upright_rect(path: &[PathSegment]) -> Option<[f64; 4]> {
         near(p.0, q.0) != near(p.1, q.1)
     });
     (pts.len() == 4 && pts.iter().all(corner) && upright).then_some(b)
-}
-
-/// `.motionclipmask`: paint the clip (the current path) through, for the
-/// open motion: 1 with the rectangle to paint, or 0 when there is nothing
-/// to paint (the motion's clip is then set).
-fn motion_clip_mask(i: &mut Interp, ctx: &Shared) -> OpResult {
-    mask_begin_as(i, ctx, MOVING, MOVING_EXAMPLE)?;
-    if i.pop_bool()? {
-        i.push_int(1);
-        return Ok(());
-    }
-    let clip = taken_motion_clip(ctx);
-    keep_motion_clip(ctx, clip.clone());
-    set_motion_clip(ctx, clip)?;
-    i.push_int(0);
-    Ok(())
-}
-
-/// Keep what a clip came to for the next motion under the very same clip.
-fn keep_motion_clip(ctx: &Shared, clip: MotionClip) {
-    let old = ctx.borrow_mut().motion_clip_kept.replace(clip);
-    if let Some(MotionClip::Mask(m)) = old {
-        ctx.borrow_mut().release_mask(m);
-    }
-}
-
-/// The clip `.maskend` kept, as a motion's: none when it covers the canvas.
-fn taken_motion_clip(ctx: &Shared) -> MotionClip {
-    let mut c = ctx.borrow_mut();
-    match c.clip_taken.take().flatten() {
-        None => MotionClip::All,
-        Some(m) if m.support[2] <= m.support[0] => {
-            c.recycle_mask(m);
-            MotionClip::Empty
-        }
-        Some(m) => MotionClip::Mask(std::rc::Rc::new(m)),
-    }
-}
-
-/// Make `clip` the clip of the innermost open motion.
-fn set_motion_clip(ctx: &Shared, clip: MotionClip) -> OpResult {
-    let mut c = ctx.borrow_mut();
-    let Some(top) = c.poses.last_mut() else {
-        drop(c);
-        if let MotionClip::Mask(m) = clip {
-            ctx.borrow_mut().release_mask(m);
-        }
-        return fail(ctx, PsError::Rangecheck, "a motion's clip without a motion");
-    };
-    if let MotionClip::Mask(m) = std::mem::replace(&mut top.1, clip) {
-        c.release_mask(m);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -317,35 +317,30 @@ Full reasoning in `docs/architecture.md`.
     1280x720 on an Apple M4, median frame, one `blurred`: +0.3 ms
     unclipped, +0.6 ms inside a `within`. A read-only PSCat accessor for
     the current clip's coverage (`None` when nothing is clipped) would
-    save the fill and the scan. pkmotion's moving layers stay inside
-    the clip they began under too (#233). With no clip (`.sameclip`
-    against a gstate taken after `initclip`) nothing changes.
-    `.motionclip` reads the clip path. An upright box on whole pixels
-    (`within`, `fitted`, a component's box) has its one-pixel rim
-    painted through the clip: PSCat traces a clip that is not all
-    rectangles back from its coverage, and that can come back as a box
-    on whole pixels with a soft rim. A fully covered rim makes the box
-    the composite's bounds, and the body is drawn under the clip as
-    before. Any other clip, a box with a fractional edge or a soft rim
-    among them, takes the same mask and the placed layer is multiplied
-    by it; the body is then drawn unclipped (`clipsave initclip ...
-    cliprestore`), so the soft edge is applied once, where the layer
-    lands, and what the mask does not cover at all is cleared from the
-    layer before any blur spreads it or the layer moves, so what the clip
-    hides stays hidden. Either way the last moving frame and the first at rest match
-    at the edge. The motion's box (its pivot, travel, wipe and `/mask`)
-    is what was painted inside the clip, as when the body was drawn
-    under it. What a clip came to is kept with a gstate, and the next
-    motion under the very same clip (`.sameclip`, a cascade's next item)
-    takes it rather than painting again. Cost at 1280x720 on an Apple M4
-    (busy: load average 25-40, so read the spread), median frame, old
-    and new binaries interleaved, three runs each: a 12-item `/rise`
-    cascade unclipped 1.8-1.9 ms both; inside one `within` 2.7-3.2 then
-    3.3-3.5 (one run 6.4); twelve items each in a `within` of its own
-    (twelve rims) 2.6-3.4 then 3.2-4.0; the cascade inside a `within` at
-    a fractional edge 2.3-2.4 then 3.5-3.6; under a circle clip 1.9-2.0
-    then 2.6-2.7. Painting the clip for every item, before what it came
-    to was kept, measured 18-46 ms under the circle.
+    save the fill and the scan. pkmotion's moving layers stay inside an
+    upright box on whole pixels too (#233): `within`, `fitted` and a
+    placed component's box at any scale that keeps their edges on whole
+    pixels. `.motionclip` does nothing with no clip (`.sameclip` against
+    a gstate taken after `initclip`); otherwise it reads `clippath` in
+    device space, and a box on whole pixels has eight pixels of its rim
+    (the corners and the middle of each edge) painted through the clip:
+    PSCat reports a clip that is not all rectangles as the outline of its
+    coverage, which can be such a box with a soft rim, partly covered all
+    along a fractional edge. Fully covered probes make the box the placed
+    layer's bounds. (Painting the whole rim cost about 0.13 ms a motion
+    at 1280x720; the eight probes cost nothing measurable.) The body
+    is still drawn under the clip, so its edge is the clip's own while it
+    moves and at rest. Curved, turned and fractional-edge clips are left
+    as they were (the layer is placed over the whole canvas) until
+    PSCat's read-only clip-coverage accessor (PSCatLabs/pscat#1726, PSCat
+    0.9.0) lets the engine read the coverage instead of painting it:
+    #271. A painted mask works but runs effects inside the moving body
+    without their clip (Codex on #266), and costs a mask per clip. Cost at
+    1280x720 on an Apple M4 (load average 45-53), median frame of a
+    12-item `/rise` cascade, main and branch interleaved, three runs
+    each: unclipped 1.8-2.0 ms both; inside one `within` 2.4-2.8 then
+    2.2-2.3; each item in a `within` of its own 2.5-3.2 then 2.6-3.7;
+    under a circle 1.8-2.0 both.
 
 14. **A persistent movie counts its own steps** (#107, #121, #122). Its
     scene steps at the declared FPS whatever `--fps` it is shown at;

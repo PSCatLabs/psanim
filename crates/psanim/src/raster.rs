@@ -164,7 +164,7 @@ fn box_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horizontal
 /// How [`composite_placed`] puts a layer down: an affine map of pixel
 /// coordinates, an opacity, and two rectangles (exclusive ends).
 #[derive(Clone, Copy, Debug)]
-pub struct Placement<'a> {
+pub struct Placement {
     /// Forward map: `x' = m[0] x + m[2] y + m[4]`, `y' = m[1] x + m[3] y + m[5]`.
     pub m: [f64; 6],
     pub opacity: f64,
@@ -172,17 +172,6 @@ pub struct Placement<'a> {
     pub src: (f64, f64, f64, f64),
     /// The part of the destination that may be painted.
     pub clip: (f64, f64, f64, f64),
-    /// How much of each destination pixel inside `clip` may be painted.
-    pub cover: Cover<'a>,
-}
-
-/// The coverage a [`Placement`] paints through.
-#[derive(Clone, Copy, Debug)]
-pub enum Cover<'a> {
-    /// All of every pixel.
-    All,
-    /// One byte of coverage per destination pixel, 0 to 255.
-    Mask(&'a [u8]),
 }
 
 /// The box of what is painted on a layer: [`ink_box`], public.
@@ -248,13 +237,6 @@ pub fn composite_placed(dst: &mut [u8], src: &[u8], w: usize, h: usize, place: &
     };
     for y in y0..y1 {
         for x in x0..x1 {
-            let k = match place.cover {
-                Cover::All => 1.0,
-                Cover::Mask(a) => f64::from(a[y * w + x]) / 255.0,
-            };
-            if k <= 0.0 {
-                continue;
-            }
             let (px, py) = (x as f64 + 0.5 - m[4], y as f64 + 0.5 - m[5]);
             let u = inv[0] * px + inv[2] * py - 0.5;
             let v = inv[1] * px + inv[3] * py - 0.5;
@@ -271,7 +253,7 @@ pub fn composite_placed(dst: &mut [u8], src: &[u8], w: usize, h: usize, place: &
             for c in 0..4 {
                 let top = p00[c] + (p10[c] - p00[c]) * a;
                 let bot = p01[c] + (p11[c] - p01[c]) * a;
-                s[c] = (top + (bot - top) * b) * op * k;
+                s[c] = (top + (bot - top) * b) * op;
             }
             if s[3] < 0.5 {
                 continue;
@@ -326,38 +308,6 @@ fn ink_box(buf: &[u8], w: usize, h: usize) -> Option<(usize, usize, usize, usize
 /// [`ink_box`] as `[x0, y0, x1, y1]`, or none when nothing is painted.
 pub fn ink_area(buf: &[u8], w: usize, h: usize) -> Option<[usize; 4]> {
     ink_box(buf, w, h).map(|(x0, y0, x1, y1)| [x0, y0, x1, y1])
-}
-
-/// The box of the pixels inside `area` that are painted on `buf` and
-/// covered by `alpha` (one byte a pixel), or none.
-pub fn ink_area_under(buf: &[u8], w: usize, alpha: &[u8], area: [usize; 4]) -> Option<[usize; 4]> {
-    let [ax0, ay0, ax1, ay1] = area;
-    let mut b: Option<[usize; 4]> = None;
-    for y in ay0..ay1 {
-        let inked = |x: &usize| alpha[y * w + *x] != 0 && buf[(y * w + *x) * 4 + 3] != 0;
-        let Some(a) = (ax0..ax1).find(inked) else {
-            continue;
-        };
-        let z = (ax0..ax1).rev().find(inked).unwrap_or(a);
-        b = Some(match b {
-            None => [a, y, z + 1, y + 1],
-            Some(r) => [r[0].min(a), r[1], r[2].max(z + 1), y + 1],
-        });
-    }
-    b
-}
-
-/// Clear the pixels inside `area` that `alpha` (one byte a pixel) does
-/// not cover at all.
-pub fn clear_uncovered(buf: &mut [u8], w: usize, alpha: &[u8], area: [usize; 4]) {
-    let [x0, y0, x1, y1] = area;
-    for y in y0..y1.max(y0) {
-        for x in x0..x1.max(x0) {
-            if alpha[y * w + x] == 0 {
-                buf[(y * w + x) * 4..(y * w + x) * 4 + 4].fill(0);
-            }
-        }
-    }
 }
 
 /// The overlap of two rectangles; empty ones come out as `[0, 0, 0, 0]`.
