@@ -1,6 +1,6 @@
 # The trailer
 
-A 25.9 second launch trailer (1280x720, 30 fps; 1080x1080 with
+A 25.8 second launch trailer (1280x720, 30 fps; 1080x1080 with
 `--param shape=square`) made of the gallery itself:
 
 1. **The wall** (0 to 3 s): nine gallery films playing at once in a three
@@ -9,14 +9,14 @@ A 25.9 second launch trailer (1280x720, 30 fps; 1080x1080 with
    settles back from a little closer. The hook leaves at 1.5 s, the wall
    lights up, and the camera pushes into the middle tile, the neon sign,
    until it fills the frame.
-2. **The cut** (3 to 21 s): six films full frame, two and a half to
+2. **The cut** (3 to 20.9 s): six films full frame, two and a half to
    three seconds each, joined by psanim's own transitions (dissolve, zoom,
    wipe, iris, push): Neon (the second line strikes), Halftone (the sun
    comes up through the ink screens), A Turing machine at work (the busy
-   beaver's long stretch, at four times speed and a little closer than the
-   film frames it), Departures (the board turns over), Midnight (23:59:59
+   beaver's long stretch, at four times speed), Departures (the board turns over), Midnight (23:59:59
    melts into 00:00:00), then the source beat, then Huzzah (the release
-   lands and the sky fills).
+   lands and the sky fills), which the source beat dips to black into, so
+   its pipeline never shows over the program.
    - **The source beat** (13.9 to 18.5 s): a short film, `wash.ps`
      beside this file, painting a lake at dusk in PSCat's paintkit
      watercolours, next to its own program, with "This whole film: N
@@ -24,7 +24,7 @@ A 25.9 second launch trailer (1280x720, 30 fps; 1080x1080 with
      the wash being brushed on. In the wide cut the whole program is on
      the left; in the square cut the film is on top and the program,
      larger, scrolls through every line below it.
-3. **The title** (21 to 25.9 s): the logo, "animation in PostScript" and
+3. **The title** (20.9 to 25.8 s): the logo, "animation in PostScript" and
    `pscatlabs.github.io/psanim`, over a strip of the same films still
    running and drifting left. The strip comes to rest, films and all, for
    the last second and a half, so the film ends on a still card.
@@ -78,6 +78,16 @@ Render them from the repository's root; the files land where `-o` says
 - **Square by a parameter.** `--param shape=square` is read before the
   declaration and sets the canvas; the wall, the hook, the title and the
   strip are measured in vmin, so the same file lays itself out in both.
+  The hook is set no wider than nine tenths of the frame.
+- **Closer in the square.** A 16:9 film fills only a band across the
+  square, so in that cut some films are shown closer about their centre
+  (the `framing` table), as far as nothing they show reaches an edge:
+  Neon, Halftone (filling the frame), Midnight and Huzzah. The wall's
+  tiles are framed the same way, so the push still ends on the neon clip.
+  Departures and the clock set their own captions larger there (their
+  `/Captions` parameter, 1 by default), and the Turing machine, which runs
+  edge to edge, is shown whole without its caption band, whose small type
+  changes as it runs.
 - **A strip that stops.** Each film in the end strip is placed with
   `/At now - (film time)/speed`, a fresh start on every frame, so the strip
   can hold its films still on a chosen moment without a word for it.
