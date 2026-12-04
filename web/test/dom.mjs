@@ -121,7 +121,7 @@ globalThis.Worker = class FakeWorker {
     this.opens = [];
     this.sleeps = () => false;
     this.printed = () => "";
-    this.holds = () => false;
+    this.holds = env.holds ?? (() => false);   // env.holds: for the next Workers made
     this.held = [];
     this.terminated = false;
     env.workers.push(this);

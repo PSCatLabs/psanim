@@ -161,7 +161,7 @@ export class PsAnimPlayer extends HTMLElement {
   set source(text) {
     this._request = (this._request ?? 0) + 1; // supersedes any src fetch still in flight
     this._source = text;
-    this.#open();
+    this.#open(true);
   }
 
   #timeout() {
@@ -187,13 +187,16 @@ export class PsAnimPlayer extends HTMLElement {
     return fresh;
   }
 
-  /** Open the program in `_source`. On a new engine when the engine is busy
-   * (a newer program does not wait behind a slow frame) or a timeout
-   * stopped the last one. */
-  async #open() {
+  /** Open the program in `_source` (`fromSource`: it was just given). On
+   * a new engine when the engine is busy (a newer program does not wait
+   * behind a slow frame) or a timeout stopped the last one. */
+  async #open(fromSource = false) {
     const generation = ++this.generation;
     const text = this._source;
-    const play = this.playing || this.playAfterOpen || this.hasAttribute("autoplay");
+    // Autoplay is for a program given to it, not for a restart after a
+    // timeout or a move in the document (which would only meet the same
+    // slow frame again).
+    const play = this.playing || this.playAfterOpen || (fromSource && this.hasAttribute("autoplay"));
     this.playAfterOpen = false;
     this.stopped = false;
     // No frames while it opens: one asked for now is drawn after the open,
@@ -331,6 +334,8 @@ export class PsAnimPlayer extends HTMLElement {
           if (generation === this.generation) this.time = at;
           this.#fail(e);
           this.#showTime();
+          // What was asked for meanwhile waits for a seek, play or program.
+          this.#settle(false);
         } else if (generation === this.generation) {
           // Playing, the times asked for meanwhile were the clock's: the
           // error pauses it, so they are not drawn (a scrub pauses first,
@@ -366,12 +371,13 @@ export class PsAnimPlayer extends HTMLElement {
   }
 
   play() {
-    if (!this.meta || this.playing) return;
+    if (this.playing) return;
     if (this.stopped) {
       this.playAfterOpen = true;
       this.#open();
       return;
     }
+    if (!this.meta) return;
     if (this.time >= this.meta.duration - 1e-3) this.time = 0;
     this.playing = true;
     this.#icon();

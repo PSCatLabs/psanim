@@ -558,8 +558,9 @@ The owner asked whether the widget framework should live in a repository
 of its own, depending on psanim (and through it PSCat) by git pin, as
 psanim depends on PSCat.
 
-- **Would move**: `web/widget.js`, `web/widget-core.js`,
-  `web/widget-worker.js`, `web/widgets.html`, most of this note (the host
+- **Would move**: `web/widget.js`, `web/widgets.html` (`web/drivers.js`,
+  `web/widget-core.js` and `web/widget-worker.js` are the player's too
+  since #6, so they stay or are copied), most of this note (the host
   channels, time policies, sizing, sleep rules and the desktop sketch),
   and `hosts/macos/` (#161) with its feeds config. Possibly
   the native static library (`crates/psanim-ffi`, #160), since only

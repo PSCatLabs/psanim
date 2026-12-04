@@ -121,7 +121,7 @@ Node; it has not yet been run in a browser page.
 For a movie that keeps running in a page, with live inputs and no
 controls, use `<psanim-widget>` (`web/widget.js`). It renders in a
 Worker of its own where the browser has `OffscreenCanvas`, so serve
-`widget-worker.js` and `widget-core.js` beside it. `docs/widgets.md` says
+`drivers.js`, `widget-worker.js` and `widget-core.js` beside it. `docs/widgets.md` says
 what it does and `web/widgets.html` is a demo.
 
 Errors throw `PsAnimError` with `.info`, the same structured error the
@@ -167,4 +167,7 @@ Native is about 1.5 to 2 times faster per thread and uses every core.
 - **Video export.** The page plays; it does not encode. (WebCodecs could;
   not built.)
 - **Stateful and persistent movies** play, but seeking backward replays
-  from a checkpoint and can stall on a long one.
+  from a checkpoint, and a long replay counts against the player's
+  `timeout`: one that runs past it is stopped, and seeking there again
+  replays again, so that time cannot be reached until `timeout` is
+  raised.

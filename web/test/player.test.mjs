@@ -206,3 +206,33 @@ test("a frame that fails while playing pauses, and the frames asked for meanwhil
   assert.equal(worker.frames.length, drawn + 1, "no second frame after the error");
   assert.equal(events(p, "psanim-error").filter((d) => d.message === "boom").length, 1);
 });
+
+test("after a timeout, a seek on an autoplay player draws there without playing on", async () => {
+  const { p, worker } = await player({ timeout: "30", autoplay: "" });
+  assert.equal(p.playing, true, "autoplay played the program given");
+  worker.holds = (d) => d.type === "frame";
+  env.now += 500;
+  animationFrame();
+  await until(() => worker.terminated, "stopped");
+  const workers = env.workers.length;
+  p.seek(1);
+  await until(() => env.workers.length === workers + 1 && env.workers.at(-1).frames.length > 0, "drew in a new worker");
+  assert.equal(p.playing, false, "not playing into the slow frame again");
+  assert.equal(env.workers.at(-1).frames.at(-1).at, 1);
+});
+
+test("play after an open that timed out starts another engine", async () => {
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const p = new PsAnimPlayer();
+  p.setAttribute("timeout", "30");
+  const before = env.workers.length;
+  env.holds = (d) => d.type === "open";
+  p.source = "% slow to open";
+  await until(() => env.workers.length > before && env.workers.at(-1).terminated, "the open timed out");
+  env.holds = undefined;
+  assert.equal(p.meta, null);
+  assert.match(p.err.textContent, /opening the movie took longer than 30 ms/);
+  p.play();
+  await until(() => env.workers.length === before + 2 && p.meta, "play started another and opened");
+  await until(() => p.playing, "and plays");
+});
