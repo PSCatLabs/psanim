@@ -265,17 +265,17 @@ always recorded, so the widget runs (`time` becomes `run`).
   `AVAudioEngine` and an `AVAudioSinkNode`, which hands over each device
   buffer as it comes (a tap's buffers are 100 ms at the least). The
   first start asks for microphone permission
-  (`AVCaptureDevice.requestAccess`). The prompt names the app that
-  started the host, Terminal for instance, since a bare binary is not an
-  app bundle; the binary carries an `Info.plist` with the usage string
+  (`AVCaptureDevice.requestAccess`). The prompt is expected to name the
+  app that started the host, Terminal for instance, since a bare binary
+  is not an app bundle (not seen yet); the binary carries an `Info.plist` with the usage string
   in its `__TEXT,__info_plist` section (`Package.swift` embeds
   `menubar/Info.plist`). Refused, the feed says so in the panel and on
   stderr, and the movie's `/audio.level hassignal` stays false. Choosing
   another input, or plugging in headphones, restarts the feed on the new
   device.
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
-  anything `AVAudioFile` reads (WAV, AIFF, CAF, MP3, AAC, FLAC), mixed to
-  mono, at most its first 6 minutes (kept in memory, 69 MB at 48 kHz, so
+  anything `AVAudioFile` reads (tried: 16-bit and 32-bit float WAV, AIFF,
+  AAC in M4A), mixed to mono, at most its first 6 minutes (kept in memory, 69 MB at 48 kHz, so
   the audio thread never reads the disk). It is played through the default output
   (`"play": false` mutes it) from an `AVAudioSourceNode`, and the samples
   played are the samples analyzed, so the bars keep time with what is
@@ -291,8 +291,12 @@ onsets from 10 ms frames at least 50 ms apart. It does not smooth over
 time: the contract leaves that to the movie, and `visualizer.ps` does.
 Each row is recorded at the time its window's centre was captured (or
 will be heard), from the device's host time stamp, counted on in samples
-so the times never go back; so a movie reading `signal` now sees the
-sound of about 45 ms ago, plus the device's buffer. One bank call
+so the times never go back. A movie reading `signal` now sees the
+newest row, whose time is about half a window (43 ms) before the newest
+sample: from a file, measured with `--stats`, 26 to 38 ms behind the
+host's clock (a file's samples are stamped with the time they will be
+heard, a little ahead); from the microphone it should be about 43 ms plus
+the input's buffer (not measured). One bank call
 (`psanim_record_signal_bank`) and one `psanim_record_signal` give each
 row to each movie, and an onset is a `psanim_event` at its time. Rows
 are not frame triggers: a widget draws at its `fps`, reading the newest.
@@ -318,10 +322,13 @@ silence the engine sleeps through every frame. Before any sound has come
 the bars rest and the panel says "no audio feed".
 
 ```sh
-hosts/macos/build.sh
-hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/visualizer.json        # the microphone
-hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/visualizer-file.json   # the fixture's sweep
+hosts/macos/build.sh test     # builds, and writes the fixture's sweep to target/audio-fixture/
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/visualizer.json --stats        # the microphone
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/visualizer-file.json --stats   # the fixture's sweep
 ```
+
+With `--stats`, each line ends with the audio rows of the last second
+(100) and how far behind now the newest one is.
 
 `visualizer-file.json` analyzes the contract's sweep (written by
 `hosts/macos/build.sh test` to `target/audio-fixture/`), muted with
@@ -676,11 +683,12 @@ Xcode; Swift Testing ships with them), one external display at scale
   the cursors, the grips, the menus, the fallback menu-bar item and
   dragging were not seen on screen.
 - **The audio feed and the visualizer** (#176), on the same Mac with the
-  screen locked. `swift test`, 13 more tests, 105 in all: the contract's
+  screen locked. `swift test`, 14 more tests, 106 in all: the contract's
   scale and band edges (the table in `docs/audio.md`), the window size at
   rates from 16 to 192 kHz, silence and noise 70 dB down reading exactly
-  0 with no onset, a steady sine at each band's centre at 44.1 and 48 kHz
-  and three amplitudes, chunking that changes nothing, the fixture's
+  0 with no onset, a steady sine at each band's centre (below Nyquist)
+  at 16, 24, 44.1, 48 and 96 kHz and three amplitudes, a stereo WAV
+  mixed to mono, chunking that changes nothing, the fixture's
   `sweep.wav` and `clicks.wav` (decoded with AVAudioFile, pushed in
   uneven chunks) against the contract's tolerances, agreement with the
   reference producer's `sweep.csv` and `clicks.csv` (largest difference
@@ -689,7 +697,11 @@ Xcode; Swift Testing ships with them), one external display at scale
   `--render-once` of `selftest.json`: the visualizer from the sweep at
   1 s (96 rows, the first two bars tall, the third lower, as `psanim
   sheet` of the reference CSV shows at that time) and with a microphone
-  feed (not opened; the resting bars and "no audio feed"). `psanim
+  feed (not opened; the resting bars and "no audio feed"), and a missing
+  file failing the widget (`expect_error`). The click fixture converted
+  with `afconvert` to AAC in M4A, AIFF and 32-bit float stereo WAV at
+  44.1 kHz, through `--render-once --at 4.6`: 9 onsets from each, as
+  from the WAV; at `--at 0.3` the panel's onset light is lit. `psanim
   check` and `psanim sheet` of `visualizer.ps` with the sweep's and the
   clicks' CSVs, both views: one bar at a time crossing the sweep, a
   spread of bars and the onset light on each click, falling back within
@@ -697,12 +709,13 @@ Xcode; Swift Testing ships with them), one external display at scale
 
   **Cost**, the app with `--timer --stats`, a file feed of the sweep
   (muted, looping), measured from 5 s to 65 s after launch with `ps -o
-  time` as above. The menu-bar view at 30 fps: 8.05 s of CPU in 60 s
-  (13 percent of one core), 76 MB resident, 30 frames a second drawn.
+  time` as above. The menu-bar view at 30 fps: 8.03 s of CPU in 60 s
+  (13 percent of one core), 73 MB resident, 30 frames a second drawn,
+  100 audio rows a second.
   The panel's view (360 by 180 at scale 1), run as the menu-bar surface
   since the lock keeps a popover occluded (`--open-panel` drew its first
-  frame and no more): 17.7 s in 60 s (30 percent of one core), 71 MB.
-  The same widget at `fps` 2 used 0.91 s in 30 s (3 percent): the audio
+  frame and no more): 18.1 s in 60 s (30 percent of one core), 52 MB.
+  The same widget at `fps` 2 used 0.73 s in 30 s (2.4 percent): the audio
   engine, the analysis and the 30 Hz timer. For comparison, the red
   build light (30 fps, the same timer) used 12.1 s in 60 s on the same
   run. `psanim bench` of `visualizer.ps` gives 0.13 ms a frame at 80 by
