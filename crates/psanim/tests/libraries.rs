@@ -279,6 +279,17 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
         }
     }
     assert!(painted > 200, "{painted}");
+    // A clip that comes to nothing, met between two motions under the
+    // same circle, does not stand in for the circle afterwards.
+    let mut m = load(
+        "/scene { gsave newpath 100 60 40 0 360 arc clip newpath
+             0.5 /rise { 1 1 1 setrgbcolor 70 40 20 20 rectfill } motion
+             gsave initclip newpath 500 500 20 0 360 arc clip newpath
+               0.5 /rise { 1 1 1 setrgbcolor 0 0 200 120 rectfill } motion grestore
+             0.5 /rise { 1 1 1 setrgbcolor 110 40 20 20 rectfill } motion grestore } def",
+    );
+    let (_, _, x1, _, _) = ink_at(&mut m, 0.0).unwrap();
+    assert!(x1 >= 125, "the last motion shows nothing: {x1}");
     // A curved clip wholly off the canvas: nothing shows, and the stack
     // is left as it was.
     let mut m = load(

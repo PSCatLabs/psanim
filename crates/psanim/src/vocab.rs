@@ -843,6 +843,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let whole = |v: f64| (v - v.round()).abs() < 1e-6;
         match upright_rect(&path) {
             Some(r) if r[2] <= r[0] || r[3] <= r[1] => {
+                keep_motion_clip(ctx, MotionClip::Empty);
                 set_motion_clip(ctx, MotionClip::Empty)?;
                 i.push_int(0);
                 Ok(())
@@ -856,6 +857,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     r[3].min(f64::from(h)),
                 ];
                 if r[2] <= r[0] || r[3] <= r[1] {
+                    keep_motion_clip(ctx, MotionClip::Empty);
                     set_motion_clip(ctx, MotionClip::Empty)?;
                     i.push_int(0);
                     return Ok(());

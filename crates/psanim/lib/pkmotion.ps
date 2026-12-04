@@ -43,13 +43,13 @@
     { .motionclipreuse } { false } ifelse
     not {
       gsave matrix setmatrix clippath .motionclipbegin
-      dup 1 eq { pop .motionpaint rectfill .maskend .motionclipkeep .mclip /gs gstate put } {
+      dup 1 eq { pop .motionpaint rectfill .maskend .motionclipkeep } {
       2 eq {
         .motionpaint rectfill .motionrimend not {
           clippath .motionclipmask 1 eq { rectfill .maskend .motionclipkeep } if
         } if
-        .mclip /gs gstate put
       } if } ifelse
+      .mclip /gs gstate put
       grestore
     } if
     .motionclipmasked
