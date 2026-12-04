@@ -25,7 +25,7 @@ scripts/build_wasm.sh && node scripts/wasm_smoke.mjs     # the browser build
 | Parallel rendering | `src/render.rs` tests | parallel equals serial, in order; errors and sink failures stop the render |
 | Contact sheets | `src/sheet.rs` tests | every thumbnail is on the sheet |
 | `psanim check` | `crates/psanim-cli/tests/check.rs`, `raster.rs` tests | a small pop in a busy frame is flagged, also where no sampled frame is; steady fast motion, fades, wipes and counters that step are not; a write into a string made in setup is reported, a copy or a read is not, a stateful movie is left alone |
-| The browser ABI | `crates/psanim-wasm` test, `scripts/wasm_smoke.mjs` | load, render, signals, errors through the C ABI, natively and in Node |
+| The browser ABI | `crates/psanim-wasm` test, `scripts/wasm_smoke.mjs` (CI job `wasm-smoke`) | load, render, signals, errors through the C ABI, natively and in Node |
 | PSCat's host API | `tests/host_api.rs` in the PSCat branch | see [pscat-integration](pscat-integration.md) |
 
 Determinism is tested on pixels, not assumed: the same frame must be the

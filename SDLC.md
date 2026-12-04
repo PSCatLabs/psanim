@@ -278,8 +278,11 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   re-renders the whole gallery (in the nightly Pages run and at the next
   release).
 - **What CI gates a merge (#226).** `test` (required, runs on every pull
-  request) and `ffi-macos` (runs on a pull request only when it can change
-  the FFI, the macOS host or the engine; skipped passes). The Pages
+  request), `ffi-macos` (runs on a pull request only when it can change
+  the FFI, the macOS host or the engine; skipped passes) and `wasm-smoke`
+  (the browser engine in Node, #252: runs on a pull request only when it
+  can change the wasm crate, the engine, `web/` or its scripts; skipped
+  passes). The Pages
   `build` is not a merge gate, except for a pull request that changes a
   film or the catalog, and runs on a pull request only when a film can
   change (`pages.yml`'s `paths`). A queued or running Pages build counts
