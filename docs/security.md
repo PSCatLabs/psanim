@@ -10,6 +10,14 @@ what the engine does about that, and what it does not.
   `invalidfileaccess`. There is no option to turn this on.
 - **Use the network or start processes.** The interpreter has no
   operators for either.
+- **Run a parameter.** A host's `--param` value reaches the program as
+  a number or as text, never as code. What the program then does with
+  it (`cvx exec` on the text, `load exec` on a name made from it) is the
+  program's business. The catalog's entries never run one: a style name
+  a host gives them is looked up in their own table, and a name not
+  there gives the default, so `--param Style=quit` on `fire` draws its
+  default flame; fireworks and confetti read text in brackets
+  (`--param Bursts='[1 2]'`) as an array of numbers and nothing else.
 - **Read the wall clock.** `realtime` and `usertime` return the movie
   time.
 

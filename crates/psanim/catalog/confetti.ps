@@ -5,8 +5,38 @@
 % In a movie:  /yay /confetti component   then   /yay << /Box [x y w h] >> place
 % The blast times are an event track: pass your own /Bursts and react to
 % the same array with `sincelast`.
-% A value given as text (`--param Palette=dusk`, `--param Bursts='[1 2]'`) as a name or an array.
-/astext { dup type /stringtype eq { dup length 0 gt { dup 0 get 91 eq { cvx exec } { cvn } ifelse } { cvn } ifelse } if } bind def
+% (text) .atarray  array true | false     numbers in brackets, nested up to 4 deep ([1 2], [[1 0 0] [0 0 1]]),
+%                                         read with `token` and never run; any other text is false
+/.atarray {
+  /.at-s exch def /.at-d 0 def
+  mark
+  {
+    { .at-s token } stopped { false exit } if
+    not { false exit } if                                       % the text ended inside brackets
+    exch /.at-s exch def
+    dup type dup /integertype eq exch /realtype eq or {
+      .at-d 0 eq { false exit } if                              % a number outside brackets
+    } {
+      dup type /nametype eq 1 index xcheck and not { false exit } if   % a procedure, string, literal name, operator ...
+      dup ([) cvn eq {
+        pop .at-d 4 ge { false exit } if
+        mark /.at-d .at-d 1 add def
+      } {
+        dup (]) cvn eq not { false exit } if                         % any other word
+        pop .at-d 0 eq { false exit } if
+        counttomark array astore exch pop /.at-d .at-d 1 sub def
+        .at-d 0 eq {                                            % the outer ] : nothing may follow it
+          { .at-s token } stopped { false exit } if
+          { pop pop false exit } if
+          true exit
+        } if
+      } ifelse
+    } ifelse
+  } loop
+  { exch pop true } { .at-d 1 add { cleartomark } repeat false } ifelse
+} bind def
+% A value given as text (`--param Palette=dusk`, `--param Bursts='[1 2]'`) as a name or an array of numbers; text is never run.
+/astext { dup type /stringtype eq { dup length 0 gt { dup 0 get 91 eq { dup .atarray { exch pop } { cvn } ifelse } { cvn } ifelse } { cvn } ifelse } if } bind def
 /Style /cannons param astext /style exch def                     % /cannons (from both bottom corners), /burst (from behind the message), /rain (a steady fall)
 /Bursts null param astext /bursts exch def                       % blast times on its own clock (the event track); null: the style's
 bursts null eq {

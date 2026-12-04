@@ -1037,3 +1037,122 @@ fn fireworks_with_no_bursts_shows_its_message_from_the_start() {
     let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     m.render_at(2.0).unwrap_or_else(|e| panic!("{e}"));
 }
+
+/// One frame of catalog entry `entry` run on its own, with host params.
+fn hosted_frame(entry: &str, params: &[(&str, psanim::Param)], t: f64) -> Result<Vec<u8>, String> {
+    // Capped, so a word that loops for ever (an entry's own /scene) fails
+    // instead of hanging the test.
+    let mut o = Options {
+        budget: psanim::Budget::untrusted(),
+        ..Options::default()
+    };
+    for (k, v) in params {
+        o.params.insert((*k).into(), v.clone());
+    }
+    let mut m = Movie::load(catalog::source(entry).unwrap(), &o).map_err(|e| e.to_string())?;
+    m.render_at(t)
+        .map(|f| f.premultiplied.to_vec())
+        .map_err(|e| e.to_string())
+}
+
+/// A host's /Style picks one of the entry's own styles and nothing else
+/// (#253): a name it does not know, even one that is a word in scope (an
+/// operator, a prelude word, one of the entry's own procedures), draws the
+/// default style and is never run.
+#[test]
+fn a_style_param_names_a_known_style_and_never_runs_another_word() {
+    use psanim::Param;
+    // entry, its other params, the time drawn, the words given as /Style
+    type Case<'a> = (&'a str, &'a [(&'a str, Param)], f64, &'a [&'a str]);
+    let cases: [Case; 3] = [
+        (
+            "fire",
+            &[],
+            1.3,
+            &["quit", "animation", "scene", "smoke", "halo", "realistic "],
+        ),
+        (
+            "spinner",
+            &[],
+            0.5,
+            &["quit", "animation", "scene", "answer", "ph"],
+        ),
+        // The spinner that fades into its answer runs the style a second way.
+        (
+            "spinner",
+            &[
+                ("Resolve", Param::Number(0.6)),
+                ("Result", Param::Text("fail".into())),
+            ],
+            0.7,
+            &["quit", "animation", "scene", "answer", "ph"],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (entry, base, t, hostile) in cases {
+        let want = hosted_frame(entry, base, t).unwrap();
+        assert!(has_ink(&want), "/{entry} draws its default style");
+        for word in hostile {
+            // On 0.2 a host's value is a number or text (no --param names).
+            let v = Param::Text((*word).into());
+            let mut p = base.to_vec();
+            p.push(("Style", v.clone()));
+            match hosted_frame(entry, &p, t) {
+                Ok(got) if got == want => {}
+                Ok(_) => wrong.push(format!("/{entry} /Style {v:?}: not the default style")),
+                Err(e) => wrong.push(format!("/{entry} /Style {v:?}: {e}")),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Fireworks and confetti read host text in brackets as numbers, nested
+/// (`--param Bursts='[1 2]'`, `--param Palette='[[1 0 0] [0 0 1]]'`), with
+/// `token`, and never run it: text that is anything else in brackets is a
+/// name, which the entry refuses or ignores. (On 0.2, which has no
+/// `--param` literals; main reads them in the host since #75.)
+#[test]
+fn bracketed_text_params_are_read_as_numbers_and_never_run() {
+    use psanim::Param;
+    let text = |s: &str| Param::Text(s.into());
+    for (entry, style, t, bursts) in [
+        ("fireworks", "single", 1.3, "[0.9]"),
+        ("confetti", "burst", 0.9, "[0.35]"),
+    ] {
+        let base = [("Style", text(style))];
+        let want = hosted_frame(entry, &base, t).unwrap();
+        assert!(has_ink(&want), "/{entry} /{style} draws");
+        // The style's own burst times, given as text, are the same film.
+        let same = hosted_frame(entry, &[base[0].clone(), ("Bursts", text(bursts))], t);
+        assert_eq!(same.as_ref().ok(), Some(&want), "/{entry} Bursts={bursts}");
+        // Nested brackets are a palette of colours.
+        let p = [base[0].clone(), ("Palette", text("[[1 0 0] [0 0 1]]"))];
+        let red_blue = hosted_frame(entry, &p, t).unwrap_or_else(|e| panic!("/{entry}: {e}"));
+        assert_ne!(red_blue, want, "/{entry} takes the palette");
+        // Hostile text: an error or the style's own frame, never what it says.
+        // `/style /finale def` would turn the single shell into a finale.
+        let mut wrong = Vec::new();
+        for hostile in [
+            "[quit]",
+            "[0.9] quit",
+            "[0.9 /style /finale def]",
+            "[0.9 /style (finale) cvn def]",
+            "[{quit}]",
+            "[//quit]",
+            "[/x]",
+            "[(a)]",
+            "[0.9",
+            "[0.9 }]",
+        ] {
+            for k in ["Bursts", "Palette"] {
+                match hosted_frame(entry, &[base[0].clone(), (k, text(hostile))], t) {
+                    Err(_) => {}
+                    Ok(got) if got == want => {}
+                    Ok(_) => wrong.push(format!("/{entry} {k}={hostile}: ran")),
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+}

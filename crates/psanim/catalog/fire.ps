@@ -11,6 +11,7 @@
 >> animation
 
 /Style /realistic param dup type /stringtype eq { cvn } if /style exch def   % /realistic or /stylized
+/style style /stylized eq { /stylized } { /realistic } ifelse def   % a name it does not know is /realistic: a host's word is never run (#253)
 /Height 0.55 param /fhf exch def                % flame height, as a fraction of its box's height
 /Width 0.42 param /fwf exch def                 % flame width, as a fraction of its box's width (up to 0.8; wide means several tongues)
 /Intensity 1 param /inten exch def              % 0.3 a candle .. 1 a fire .. 1.6 a blaze: height, flicker, glow, embers
@@ -254,5 +255,5 @@
 /stylized { flame embers } def
 
 /scene {
-  style load exec
+  style /stylized eq { stylized } { realistic } ifelse
 } def
