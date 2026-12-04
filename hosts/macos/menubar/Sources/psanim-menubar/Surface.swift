@@ -61,6 +61,9 @@ final class Surface {
     private var lastPixels: Data?
     /// Which recorded readings the current movie has been given.
     private var cursor = RecordCursor()
+    /// Which audio readings, and the audio feed's prefix (`audio`), if any.
+    private var audioCursor = AudioCursor()
+    private let audioPrefix: String?
     private(set) var lastError: MovieError?
     /// Frames rendered.
     private(set) var framesDrawn = 0
@@ -95,6 +98,7 @@ final class Surface {
         self.widget = widget
         self.host = host
         self.heightPx = heightPx
+        audioPrefix = host.audioFeed(widget)?.name
         queue = DispatchQueue(label: "psanim.\(widget.name).\(kind.rawValue)", qos: .userInitiated)
     }
 
@@ -180,6 +184,7 @@ final class Surface {
                     self.pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
                     self.lastPixels = nil
                     self.cursor = RecordCursor()   // a new handle: give it the whole window
+                    self.audioCursor = AudioCursor()
                     self.pointerRec = PointerRecorder()
                     self.eventNames = []
                     self.eventRound = nil
@@ -215,7 +220,9 @@ final class Surface {
     private(set) var gaveUp = false
 
     /// One display-link tick while this surface is visible.
-    func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog) {
+    func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
+              audio: AudioLog = AudioLog())
+    {
         if loading || gaveUp { return }
         if let r = retry {
             guard now >= r.at else { return }
@@ -243,6 +250,15 @@ final class Surface {
         {
             readings += pointerRec.readings(at: at, q)
         }
+        // Audio rows as one bank call each (docs/audio.md), onsets as events.
+        let prefix = audioPrefix
+        var audioRows: [(Double, Double, [Double])] = []
+        var audioOnsets: [Double] = []
+        if prefix != nil {
+            let a = audioCursor.take(from: audio)
+            audioRows = a.rows.map { (p.movieTime($0.t), $0.level, $0.bands) }
+            audioOnsets = a.onsets.map { p.movieTime($0) }
+        }
         var signals = signals
         if let latest = log.latestTime { signals.append(("sampletime", p.movieTime(latest))) }
         inflight = true
@@ -255,6 +271,13 @@ final class Surface {
         let wantReads = watchReads
         queue.async { [weak self] in
             for (k, t, v) in readings { movie.recordSignal(k, at: t, v) }
+            if let prefix {
+                for (t, level, bands) in audioRows {
+                    movie.recordSignalBank(prefix + ".band", at: t, bands)
+                    movie.recordSignal(prefix + ".level", at: t, level)
+                }
+                for t in audioOnsets { movie.event(prefix + ".onset", at: t) }
+            }
             for (k, v) in signals { movie.setSignal(k, v) }
             // The engine knows this frame would be the picture already
             // shown (it read no clock, or the same time, and none of the

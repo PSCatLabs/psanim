@@ -248,6 +248,8 @@ public enum FeedFetcher {
                 .flatMap { httpFeedValue($0, path: feed.path, map: feed.map, otherwise: feed.otherwise) }
         case .system:
             return .failure(FeedError("a system feed is read by its group"))
+        case .audio:
+            return .failure(FeedError("an audio feed streams; it is not polled"))
         }
     }
 }

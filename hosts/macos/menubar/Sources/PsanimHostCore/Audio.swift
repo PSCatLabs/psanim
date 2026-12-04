@@ -1,0 +1,398 @@
+// The `audio` feed's analysis (#176): sound in, the audio contract's
+// signals out (docs/audio.md, #190). Levels and band levels every 10 ms on
+// one dB scale, and onsets. No AppKit, no audio hardware: the app's
+// AudioFeed captures or plays the sound and hands the samples here, and
+// the tests feed the contract's fixture files through the same code.
+//
+// The rules are the reference producer's (crates/psanim/tests/audio_fixture):
+// a Hann window centred on each row, zeros before the sound starts, each
+// FFT bin's power shared between the bands by how much of its width falls
+// in each, and onsets from 10 ms frames. No smoothing over time: the
+// contract leaves that to the movie.
+import Accelerate
+import AVFoundation
+import Foundation
+
+/// The contract's constants (`psanim::audio` in the engine).
+public enum AudioContract {
+    public static let floorDB = -60.0
+    public static let bandLowHz = 40.0
+    public static let bandHighHz = 16_000.0
+    public static let defaultBands = 16
+    public static let maxBands = 64
+    public static let rowsPerSecond = 100.0
+    public static let minOnsetGap = 0.05
+    /// The widest bin a producer may use: a 4096-sample window's at 48 kHz,
+    /// narrower than the lowest of 16 bands (40 to 58 Hz).
+    public static let widestBinHz = 48_000.0 / 4096.0
+
+    /// A level from an amplitude (that of a sine with the same power; 1 is
+    /// full scale): 0 at the floor and below, 1 at full scale, linear in dB.
+    public static func scale(_ amplitude: Double) -> Double {
+        if amplitude.isNaN || amplitude <= 0 { return 0 }
+        return min(1, max(0, 1 + 20 * log10(amplitude) / -floorDB))
+    }
+
+    /// The `n + 1` edges of `n` bands, evenly spaced in log frequency.
+    public static func bandEdges(_ n: Int) -> [Double] {
+        let n = max(1, n)
+        let ratio = bandHighHz / bandLowHz
+        return (0...n).map { k in
+            k == 0 ? bandLowHz : k == n ? bandHighHz : bandLowHz * pow(ratio, Double(k) / Double(n))
+        }
+    }
+
+    /// The band of `n` that `hz` falls in, if any.
+    public static func bandOf(_ hz: Double, _ n: Int) -> Int? {
+        guard hz >= bandLowHz && hz < bandHighHz else { return nil }
+        let k = Int(log(hz / bandLowHz) / log(bandHighHz / bandLowHz) * Double(n))
+        return min(k, n - 1)
+    }
+
+    /// The window a producer at `rate` uses: the smallest power of two whose
+    /// bins are no wider than `widestBinHz` (4096 at 44.1 and 48 kHz, 8192
+    /// at 96 kHz, 2048 at 16 or 24 kHz).
+    public static func windowSize(rate: Double) -> Int {
+        var n = 256
+        while rate / Double(n) > widestBinHz + 1e-9 { n *= 2 }
+        return n
+    }
+}
+
+/// One row of the contract's signals. `centre` is the sample index (from
+/// the start of the stream) the row's window is centred on: its time.
+public struct AudioRow: Equatable, Sendable {
+    public var centre: Int
+    public var level: Double
+    public var bands: [Double]
+}
+
+/// What a stretch of sound gave: rows, and onsets as the sample index
+/// their 10 ms frame starts at.
+public struct AudioOutput: Equatable, Sendable {
+    public var rows: [AudioRow] = []
+    public var onsets: [Int] = []
+    public init() {}
+}
+
+/// A streaming analyzer: push samples in chunks of any size, get the rows
+/// whose windows are complete and the onsets found. The same samples give
+/// the same output however they are chunked.
+public struct AudioAnalyzer {
+    public let rate: Double
+    public let bandCount: Int
+    public let size: Int
+    private let weights: [Double]
+    private let sumW2: Double
+    /// Per band: (bin, share of its power).
+    private let bins: [[(Int, Double)]]
+    private let dft: DFTSetup
+
+    /// Samples kept, starting at stream index `bufferStart` (negative at
+    /// first: the zeros before the sound).
+    private var buffer: [Double]
+    private var bufferStart: Int
+    /// The next row to give.
+    private var nextRow = 0
+    // Onsets: 10 ms frames from stream index 0.
+    private let frame: Int
+    private var frameSum = 0.0
+    private var frameFill = 0
+    private var frameIndex = 0
+    private var recentLevels: [Double] = []
+    private var lastOnset: Double?
+
+    public init(rate: Double, bands: Int = AudioContract.defaultBands) {
+        self.rate = rate
+        bandCount = max(1, min(AudioContract.maxBands, bands))
+        size = AudioContract.windowSize(rate: rate)
+        let n = size
+        weights = (0..<n).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n)) }
+        sumW2 = weights.reduce(0) { $0 + $1 * $1 }
+        let edges = AudioContract.bandEdges(bandCount)
+        let binHz = rate / Double(n)
+        bins = (0..<bandCount).map { k in
+            let lo = edges[k] / binHz, hi = edges[k + 1] / binHz
+            let first = max(1, Int((lo - 0.5).rounded(.down)))
+            let last = min(n / 2 - 1, Int((hi + 0.5).rounded(.up)))
+            guard first <= last else { return [] }
+            return (first...last).compactMap { b in
+                let overlap = min(Double(b) + 0.5, hi) - max(Double(b) - 0.5, lo)
+                return overlap > 0 ? (b, overlap) : nil
+            }
+        }
+        dft = DFTSetup(size: n)
+        buffer = [Double](repeating: 0, count: n / 2)
+        bufferStart = -(n / 2)
+        frame = max(1, Int(rate / AudioContract.rowsPerSecond))
+    }
+
+    /// The stream index row `r` is centred on.
+    public func centre(ofRow r: Int) -> Int {
+        Int((Double(r) / AudioContract.rowsPerSecond * rate).rounded())
+    }
+
+    /// Samples pushed so far.
+    public var samplesIn: Int { bufferStart + buffer.count }
+
+    /// Add samples; returns the rows and onsets they complete.
+    public mutating func push<S: Sequence>(_ samples: S) -> AudioOutput where S.Element == Float {
+        var out = AudioOutput()
+        for s in samples {
+            let x = Double(s)
+            buffer.append(x)
+            frameSum += x * x
+            frameFill += 1
+            if frameFill == frame { endFrame(into: &out) }
+        }
+        rows(into: &out)
+        return out
+    }
+
+    /// The sound ended: zeros after it, until the last row (the one at or
+    /// before its end) is given, as the reference does for a file.
+    public mutating func finish() -> AudioOutput {
+        var out = AudioOutput()
+        let end = samplesIn
+        let lastRow = Int((Double(end) / rate * AudioContract.rowsPerSecond).rounded(.down))
+        let need = centre(ofRow: lastRow) + size / 2 - end
+        if need > 0 { buffer.append(contentsOf: repeatElement(0, count: need)) }
+        rows(into: &out)
+        if frameFill > 0 { endFrame(into: &out) }   // the last, shorter frame
+        return out
+    }
+
+    private mutating func endFrame(into out: inout AudioOutput) {
+        let level = AudioContract.scale((2 * frameSum / Double(frameFill)).squareRoot())
+        let before = recentLevels.reduce(frameIndex < 5 ? 0.0 : 1.0) { min($0, $1) }
+        let start = frameIndex * frame
+        let t = Double(start) / rate
+        if level - before > 0.3, lastOnset.map({ t - $0 >= AudioContract.minOnsetGap - 1e-9 }) ?? true {
+            out.onsets.append(start)
+            lastOnset = t
+        }
+        recentLevels.append(level)
+        if recentLevels.count > 5 { recentLevels.removeFirst() }
+        frameIndex += 1
+        frameSum = 0
+        frameFill = 0
+    }
+
+    private mutating func rows(into out: inout AudioOutput) {
+        let half = size / 2
+        var re = [Double](repeating: 0, count: size)
+        var im = [Double](repeating: 0, count: size)
+        var ore = [Double](repeating: 0, count: size)
+        var oim = [Double](repeating: 0, count: size)
+        while true {
+            let c = centre(ofRow: nextRow)
+            let first = c - half
+            guard first + size <= samplesIn else { break }
+            let off = first - bufferStart
+            var sum2 = 0.0
+            for i in 0..<size {
+                let x = buffer[off + i]
+                sum2 += x * x
+                re[i] = x * weights[i]
+                im[i] = 0
+            }
+            let level = AudioContract.scale((2 * sum2 / Double(size)).squareRoot())
+            dft.forward(&re, &im, &ore, &oim)
+            let norm = Double(size) * sumW2
+            let bands = bins.map { bs -> Double in
+                var p = 0.0
+                for (b, w) in bs { p += w * (ore[b] * ore[b] + oim[b] * oim[b]) }
+                return AudioContract.scale(2 * (p / norm).squareRoot())
+            }
+            out.rows.append(AudioRow(centre: c, level: level, bands: bands))
+            nextRow += 1
+        }
+        // Drop what no later window reaches, in batches.
+        let keepFrom = centre(ofRow: nextRow) - half
+        let drop = keepFrom - bufferStart
+        if drop > 4 * size {
+            buffer.removeFirst(drop)
+            bufferStart += drop
+        }
+    }
+}
+
+/// A forward DFT of one size (vDSP, double precision, unscaled).
+final class DFTSetup: @unchecked Sendable {
+    private let setup: vDSP_DFT_SetupD
+
+    init(size: Int) {
+        guard let s = vDSP_DFT_zop_CreateSetupD(nil, vDSP_Length(size), .FORWARD) else {
+            fatalError("vDSP has no DFT of size \(size)")
+        }
+        setup = s
+    }
+
+    deinit { vDSP_DFT_DestroySetupD(setup) }
+
+    func forward(_ re: inout [Double], _ im: inout [Double], _ ore: inout [Double], _ oim: inout [Double]) {
+        vDSP_DFT_ExecuteD(setup, re, im, &ore, &oim)
+    }
+}
+
+// MARK: time
+
+/// Sample indices to times on the widget's clock. Anchored once per run of
+/// the feed (its first buffer's host time) and then counted in samples, so
+/// times move by exactly the sound's duration; re-anchored only when the
+/// host clock and the count part by more than `slack` (a dropout, a device
+/// that runs fast). Row times never go back, because a reading earlier
+/// than a track's newest starts the track again.
+public struct AudioClock: Equatable, Sendable {
+    public let rate: Double
+    public let slack: Double
+    private var anchorTime: Double?
+    private var anchorIndex = 0
+    /// The newest row time given.
+    public private(set) var lastRowTime: Double?
+
+    public init(rate: Double, slack: Double = 0.05) {
+        self.rate = rate
+        self.slack = slack
+    }
+
+    /// A buffer starting at stream index `index` was captured (or will be
+    /// played) at `time`.
+    public mutating func buffer(at index: Int, time: Double) {
+        if let a = anchorTime {
+            let predicted = a + Double(index - anchorIndex) / rate
+            if abs(predicted - time) <= slack { return }
+        }
+        anchorTime = time
+        anchorIndex = index
+    }
+
+    /// The time of a stream index, as anchored.
+    public func time(of index: Int) -> Double {
+        (anchorTime ?? 0) + Double(index - anchorIndex) / rate
+    }
+
+    /// A row's time: its centre's, but never before the last row given.
+    public mutating func rowTime(of index: Int) -> Double {
+        var t = time(of: index)
+        if let last = lastRowTime, t <= last { t = last + 1e-6 }
+        lastRowTime = t
+        return t
+    }
+
+    /// A clock for a new stream (the feed restarted) whose rows must still
+    /// come after `t`, the last row time of the stream before.
+    public mutating func continueAfter(_ t: Double) {
+        lastRowTime = max(lastRowTime ?? t, t)
+    }
+}
+
+// MARK: the log of readings
+
+/// A row on the widget's clock.
+public struct AudioReading: Equatable, Sendable {
+    public var seq: Int
+    public var t: Double
+    public var level: Double
+    public var bands: [Double]
+}
+
+/// A widget's audio readings: rows and onsets, the newest `keep` rows and
+/// the onsets since the oldest of them, so a movie loaded later (the panel,
+/// a reload) is given the recent past too.
+public struct AudioLog: Sendable {
+    public let keep: Int
+    public private(set) var rows: [AudioReading] = []
+    public private(set) var onsets: [(seq: Int, t: Double)] = []
+    public private(set) var lastSeq = 0
+    /// The bank's size, once a row has come.
+    public private(set) var bandCount: Int?
+
+    public init(keep: Int = 300) { self.keep = max(1, keep) }
+
+    public mutating func append(t: Double, level: Double, bands: [Double]) {
+        lastSeq += 1
+        rows.append(AudioReading(seq: lastSeq, t: t, level: level, bands: bands))
+        bandCount = bands.count
+        if rows.count >= 2 * keep {
+            rows.removeFirst(rows.count - keep)
+            if let oldest = rows.first?.t { onsets.removeAll { $0.t < oldest } }
+        }
+    }
+
+    public mutating func onset(t: Double) {
+        lastSeq += 1
+        onsets.append((lastSeq, t))
+    }
+
+    public var isEmpty: Bool { rows.isEmpty && onsets.isEmpty }
+}
+
+/// Which audio readings one movie handle has been given; a new handle is
+/// given everything the log keeps. The engine bounds what it keeps itself
+/// (`Signals::bank_cap`, `MAX_EVENTS`), so no reseeding is needed.
+public struct AudioCursor: Equatable, Sendable {
+    public private(set) var through = 0
+    public init() {}
+
+    public mutating func take(from log: AudioLog) -> (rows: [AudioReading], onsets: [Double]) {
+        let after = through
+        through = log.lastSeq
+        return (log.rows.filter { $0.seq > after }, log.onsets.filter { $0.seq > after }.map(\.t))
+    }
+}
+
+// MARK: files
+
+public enum AudioFile {
+    /// A sound file as mono samples (channels averaged) and its rate, read
+    /// with AVAudioFile (WAV, AIFF, CAF, MP3, AAC/M4A, FLAC...). Up to
+    /// `maxSeconds`, so a long file is not read whole into memory.
+    public static func read(_ url: URL, maxSeconds: Double = 1800) throws -> (samples: [Float], rate: Double) {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        let rate = format.sampleRate
+        let channels = Int(format.channelCount)
+        let total = AVAudioFrameCount(min(Double(file.length), maxSeconds * rate))
+        guard total > 0 else { return ([], rate) }
+        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total) else {
+            throw FeedError("cannot make a buffer for \(url.lastPathComponent)")
+        }
+        try file.read(into: buf, frameCount: total)
+        let n = Int(buf.frameLength)
+        guard let data = buf.floatChannelData else {
+            throw FeedError("\(url.lastPathComponent): not float samples")
+        }
+        var out = [Float](repeating: 0, count: n)
+        for c in 0..<channels {
+            let ch = data[c]
+            for i in 0..<n { out[i] += ch[i] }
+        }
+        if channels > 1 {
+            let k = 1 / Float(channels)
+            for i in 0..<n { out[i] *= k }
+        }
+        return (out, rate)
+    }
+
+    /// The whole of `samples` through a fresh analyzer, as a file: rows to
+    /// the end and onsets, times in seconds from the start.
+    public static func analyze(_ samples: [Float], rate: Double, bands: Int = AudioContract.defaultBands,
+                               chunk: Int = 4800) -> (rows: [(t: Double, level: Double, bands: [Double])], onsets: [Double])
+    {
+        var a = AudioAnalyzer(rate: rate, bands: bands)
+        var out = AudioOutput()
+        var i = 0
+        while i < samples.count {
+            let j = min(samples.count, i + chunk)
+            let o = a.push(samples[i..<j])
+            out.rows += o.rows
+            out.onsets += o.onsets
+            i = j
+        }
+        let o = a.finish()
+        out.rows += o.rows
+        out.onsets += o.onsets
+        return (out.rows.map { (Double($0.centre) / rate, $0.level, $0.bands) }, out.onsets.map { Double($0) / rate })
+    }
+}

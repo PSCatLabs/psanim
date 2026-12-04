@@ -144,6 +144,13 @@ final class Movie {
         _ = psanim_record_signal(h, name, t, value)
     }
 
+    /// A reading of the bank `prefix` at movie time `t`: `values[k]` is
+    /// recorded as `prefix.k`, in one call (`/prefix n signalbank`).
+    func recordSignalBank(_ prefix: String, at t: Double, _ values: [Double]) {
+        guard let h = handle, !prefix.contains("\0") else { return }
+        values.withUnsafeBufferPointer { _ = psanim_record_signal_bank(h, prefix, t, $0.baseAddress, $0.count) }
+    }
+
     /// An event on the track `name` at movie time `t` (`/name sinceevent`).
     func event(_ name: String, at t: Double) {
         guard let h = handle, !name.contains("\0") else { return }

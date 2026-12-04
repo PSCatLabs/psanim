@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Embedded in the binary's __TEXT,__info_plist section by Package.swift
+     (a bare SwiftPM executable has no bundle): the microphone usage string
+     the permission prompt shows, for the `audio` feed (#176). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>psanim-menubar</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>psanim widgets with an audio feed draw what the microphone hears. The sound is analyzed on this Mac and never stored or sent.</string>
+</dict>
+</plist>

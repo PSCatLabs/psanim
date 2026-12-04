@@ -1,0 +1,296 @@
+// The audio feed's analysis held to the audio contract's fixture
+// (docs/audio.md, "The fixture"): the sweep and click files the Rust
+// fixture writes, decoded with AVAudioFile as the app decodes a file, fed
+// to the streaming analyzer in uneven chunks, and checked against the
+// contract's tolerances and the reference producer's CSVs.
+//
+// The files come from `PSANIM_AUDIO_FIXTURE=<dir> cargo test --release -p
+// psanim --test audio a_sixteen`; `hosts/macos/build.sh test` writes them
+// to target/audio-fixture first. Without them these tests fail.
+import Foundation
+import Testing
+@testable import PsanimHostCore
+
+private let root = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+private var fixtureDir: URL {
+    if let d = ProcessInfo.processInfo.environment["PSANIM_AUDIO_FIXTURE"] { return URL(fileURLWithPath: d) }
+    return root.appendingPathComponent("target/audio-fixture")
+}
+
+private func fixture(_ name: String) throws -> URL {
+    let url = fixtureDir.appendingPathComponent(name)
+    guard FileManager.default.fileExists(atPath: url.path) else {
+        throw FeedError("no \(url.path): run hosts/macos/build.sh test, or PSANIM_AUDIO_FIXTURE=\(fixtureDir.path) cargo test --release -p psanim --test audio a_sixteen")
+    }
+    return url
+}
+
+// The fixture's numbers (crates/psanim/tests/audio_fixture/mod.rs).
+private let amplitude = 0.5
+private let sweepSeconds = 16.0
+private let levelTolerance = 0.03
+private let bandTolerance = 0.05
+private let bandSeparation = 0.2
+private let dwellTolerance = 0.25
+private let onsetTolerance = 0.02
+private let clickTimes = (0..<16).map { 0.25 + Double($0) * 0.5 }
+
+private func sweepHz(_ t: Double) -> Double {
+    AudioContract.bandLowHz * pow(AudioContract.bandHighHz / AudioContract.bandLowHz, t / sweepSeconds)
+}
+
+private func loudest(_ b: [Double]) -> Int { b.indices.max { b[$0] < b[$1] }! }
+
+private func tone(rate: Double, hz: Double, amp: Double, seconds: Double) -> [Float] {
+    (0..<Int(seconds * rate)).map { Float(amp * sin(2 * Double.pi * hz * Double($0) / rate)) }
+}
+
+/// Pushed in uneven chunks, as an audio device delivers them, then finished.
+private func stream(_ samples: [Float], rate: Double) -> AudioOutput {
+    var a = AudioAnalyzer(rate: rate)
+    var out = AudioOutput()
+    let sizes = [1, 7, 512, 480, 4096, 333, 1024, 4800, 100]
+    var i = 0, k = 0
+    while i < samples.count {
+        let j = min(samples.count, i + sizes[k % sizes.count])
+        let o = a.push(samples[i..<j])
+        out.rows += o.rows
+        out.onsets += o.onsets
+        i = j
+        k += 1
+    }
+    let o = a.finish()
+    out.rows += o.rows
+    out.onsets += o.onsets
+    return out
+}
+
+// MARK: the contract's numbers
+
+@Test func theScaleAndTheBandsAreTheContracts() {
+    #expect(AudioContract.scale(1) == 1)
+    #expect(AudioContract.scale(2) == 1)
+    #expect(abs(AudioContract.scale(0.5) - 0.8995) < 0.001)
+    #expect(AudioContract.scale(0.001) < 1e-12)
+    #expect(AudioContract.scale(0) == 0)
+    #expect(AudioContract.scale(.nan) == 0)
+    let e = AudioContract.bandEdges(16)
+    // docs/audio.md's table of the default edges.
+    let from = [40, 58, 85, 123, 179, 260, 378, 550, 800, 1163, 1692, 2460, 3578, 5203, 7566, 11002]
+    for k in 0..<16 { #expect(Int(e[k].rounded(.down)) == from[k] || Int(e[k].rounded()) == from[k], "band \(k): \(e[k])") }
+    #expect(e[16] == 16_000)
+    #expect(AudioContract.bandOf(39.9, 16) == nil)
+    #expect(AudioContract.bandOf(15_999, 16) == 15)
+}
+
+@Test func theWindowsBinsAreNarrowerThanTheLowestBand() {
+    #expect(AudioContract.windowSize(rate: 48_000) == 4096)
+    #expect(AudioContract.windowSize(rate: 44_100) == 4096)
+    #expect(AudioContract.windowSize(rate: 96_000) == 8192)
+    #expect(AudioContract.windowSize(rate: 24_000) == 2048)
+    #expect(AudioContract.windowSize(rate: 16_000) == 2048)
+    let e = AudioContract.bandEdges(16)
+    for rate in [16_000.0, 22_050, 24_000, 44_100, 48_000, 88_200, 96_000, 192_000] {
+        #expect(rate / Double(AudioContract.windowSize(rate: rate)) < e[1] - e[0], "\(rate)")
+    }
+}
+
+// MARK: sounds made here
+
+@Test func silenceReadsZeroAndGivesNoOnset() {
+    for rate in [44_100.0, 48_000] {
+        let out = stream([Float](repeating: 0, count: Int(rate)), rate: rate)
+        #expect(out.rows.count == 101)
+        #expect(out.rows.allSatisfy { $0.level == 0 && $0.bands.allSatisfy { $0 == 0 } })
+        #expect(out.onsets.isEmpty)
+    }
+}
+
+/// A quiet room: noise 70 dB below a full-scale sine reads 0 everywhere, so
+/// a movie's bars rest instead of jittering.
+@Test func noiseBelowTheFloorReadsZero() {
+    var g = SystemRandomNumberGenerator()
+    let rms = pow(10, -70.0 / 20) / 2.0.squareRoot()
+    // Uniform noise of that RMS: amplitude √3 · rms.
+    let samples = (0..<48_000).map { _ in Float(Double.random(in: -1...1, using: &g) * 3.0.squareRoot() * rms) }
+    let out = stream(samples, rate: 48_000)
+    #expect(out.rows.allSatisfy { $0.level == 0 && $0.bands.allSatisfy { $0 == 0 } })
+    #expect(out.onsets.isEmpty)
+}
+
+@Test func aSteadySineReadsItsLevelInItsBand() {
+    let edges = AudioContract.bandEdges(16)
+    for rate in [44_100.0, 48_000] {
+        for k in 0..<16 {
+            let hz = (edges[k] * edges[k + 1]).squareRoot()
+            for amp in [1.0, amplitude, 0.01] {
+                var a = AudioAnalyzer(rate: rate)
+                let rows = a.push(tone(rate: rate, hz: hz, amp: amp, seconds: 0.5)).rows
+                let r = rows[25]   // a window wholly inside the tone
+                let want = AudioContract.scale(amp)
+                #expect(abs(r.level - want) <= levelTolerance, "\(rate) \(hz): level \(r.level)")
+                #expect(abs(r.bands[k] - want) <= bandTolerance, "\(rate): band \(k) \(r.bands[k]) for \(want)")
+                #expect(loudest(r.bands) == k, "\(rate): \(r.bands)")
+                for (j, b) in r.bands.enumerated() where abs(j - k) >= 2 {
+                    #expect(r.bands[k] - b >= min(bandSeparation, r.bands[k]), "\(rate): band \(j) \(b) beside \(k)")
+                }
+            }
+        }
+    }
+}
+
+@Test func howTheSamplesAreChunkedChangesNothing() {
+    let s = tone(rate: 48_000, hz: 440, amp: 0.3, seconds: 0.7) + [Float](repeating: 0, count: 9000)
+        + tone(rate: 48_000, hz: 2000, amp: 0.8, seconds: 0.3)
+    var whole = AudioAnalyzer(rate: 48_000)
+    var one = whole.push(s)
+    let rest = whole.finish()
+    one.rows += rest.rows
+    one.onsets += rest.onsets
+    #expect(stream(s, rate: 48_000) == one)
+    #expect(one.onsets.count == 2)
+}
+
+// MARK: the fixture files
+
+@Test func theSweepMovesThroughTheBandsAtAnEvenPace() throws {
+    let (samples, rate) = try AudioFile.read(try fixture("sweep.wav"))
+    #expect(rate == 48_000)
+    let out = stream(samples, rate: rate)
+    var last = 0
+    var dwell = [Int](repeating: 0, count: 16)
+    for r in out.rows {
+        let t = Double(r.centre) / rate
+        if t < 0.1 || t > sweepSeconds - 0.1 { continue }
+        let k = loudest(r.bands)
+        let want = AudioContract.bandOf(sweepHz(t), 16)!
+        #expect(abs(k - want) <= 1, "at \(t) s band \(k), the sweep is in \(want)")
+        #expect(k >= last, "the bump went back at \(t) s")
+        last = k
+        dwell[k] += 1
+        #expect(abs(r.level - AudioContract.scale(amplitude)) <= levelTolerance)
+    }
+    let even = sweepSeconds / 16 * AudioContract.rowsPerSecond
+    for (k, d) in dwell.enumerated() {
+        let want = k == 0 || k == 15 ? even - 10 : even
+        #expect(abs(Double(d) - want) <= want * dwellTolerance, "band \(k): \(d) rows, not about \(want): \(dwell)")
+    }
+    #expect(out.onsets.count <= 1 && out.onsets.allSatisfy { Double($0) / rate <= onsetTolerance })
+}
+
+@Test func eachClickIsOneOnset() throws {
+    let (samples, rate) = try AudioFile.read(try fixture("clicks.wav"))
+    let out = stream(samples, rate: rate)
+    let got = out.onsets.map { Double($0) / rate }
+    #expect(got.count == clickTimes.count, "\(got)")
+    for (g, w) in zip(got, clickTimes) { #expect(abs(g - w) <= onsetTolerance, "onset at \(g) for the click at \(w)") }
+    let between = out.rows.first { abs(Double($0.centre) / rate - 0.5) < 1e-9 }
+    #expect(between?.level == 0)
+}
+
+/// The reference producer's CSV (Hann 4096, the same rules): every row and
+/// onset agrees. The WAV is 16-bit, the reference read the samples before
+/// they were rounded, so values may differ in the last digits.
+@Test func theAnalysisAgreesWithTheReferenceProducer() throws {
+    for name in ["sweep", "clicks"] {
+        let (samples, rate) = try AudioFile.read(try fixture("\(name).wav"))
+        let out = stream(samples, rate: rate)
+        let csv = try String(contentsOf: try fixture("\(name).csv"), encoding: .utf8)
+        var lines = csv.split(separator: "\n").map { $0.split(separator: ",", omittingEmptySubsequences: false).map(String.init) }
+        let header = lines.removeFirst()
+        #expect(header.count == 20 && header[1] == "audio.level" && header[3] == "audio.band.0" && header[19] == "audio.onset!")
+        #expect(lines.count == out.rows.count, "\(name): \(lines.count) reference rows, \(out.rows.count) here")
+        var worst = 0.0
+        var refOnsets: [Double] = []
+        for (row, mine) in zip(lines, out.rows) {
+            let t = Double(row[0])!
+            #expect(abs(t - Double(mine.centre) / rate) < 1e-9)
+            worst = max(worst, abs(Double(row[1])! - mine.level))
+            for k in 0..<16 { worst = max(worst, abs(Double(row[3 + k])! - mine.bands[k])) }
+            if row[19] == "x" { refOnsets.append(t) }
+        }
+        print("audio fixture \(name): \(out.rows.count) rows, \(out.onsets.count) onsets, largest difference from the reference \(worst)")
+        #expect(worst <= 0.002, "\(name): the largest difference is \(worst)")
+        // The CSV puts an onset on the row at or after it.
+        let mine = out.onsets.map { (Double($0) / rate * 100 - 1e-9).rounded(.up) / 100 }
+        #expect(mine == refOnsets, "\(name): \(mine) against \(refOnsets)")
+    }
+}
+
+// MARK: time and the log
+
+@Test func rowTimesFollowTheSampleCountAndNeverGoBack() {
+    var c = AudioClock(rate: 48_000)
+    c.buffer(at: 0, time: 100)
+    #expect(c.time(of: 48_000) == 101)
+    // Host time a little off (jitter): the count is kept.
+    c.buffer(at: 4800, time: 100.13)
+    #expect(c.time(of: 4800) == 100.1)
+    // A dropout of half a second: re-anchored forward.
+    c.buffer(at: 9600, time: 100.7)
+    #expect(abs(c.time(of: 9600) - 100.7) < 1e-9)
+    #expect(abs(c.rowTime(of: 9600) - 100.7) < 1e-9)
+    // Re-anchored back (a device that ran fast): rows still go forward.
+    c.buffer(at: 14_400, time: 100.5)
+    let t = c.rowTime(of: 14_400)
+    #expect(t > 100.7)
+    // A new stream after a restart starts after the old one's last row.
+    var d = AudioClock(rate: 48_000)
+    d.continueAfter(t)
+    d.buffer(at: 0, time: 50)
+    #expect(d.rowTime(of: 0) > t)
+}
+
+@Test func theLogGivesEachHandleEveryReadingOnce() {
+    var log = AudioLog(keep: 3)
+    var cur = AudioCursor()
+    log.append(t: 1, level: 0.1, bands: [0.1])
+    log.onset(t: 0.95)
+    let a = cur.take(from: log)
+    #expect(a.rows.map(\.t) == [1] && a.onsets == [0.95])
+    #expect(cur.take(from: log).rows.isEmpty)
+    for t in 2...6 { log.append(t: Double(t), level: 0, bands: [0]) }
+    #expect(log.rows.count <= 5)
+    #expect(log.onsets.isEmpty)   // older than every row kept
+    #expect(cur.take(from: log).rows.map(\.t) == log.rows.map(\.t).filter { $0 > 1 })
+    var fresh = AudioCursor()   // a new handle: the whole window
+    #expect(fresh.take(from: log).rows.count == log.rows.count)
+}
+
+// MARK: config
+
+private func widget(_ json: String) throws -> WidgetConfig {
+    try JSONDecoder().decode(WidgetConfig.self, from: Data(json.utf8))
+}
+
+private func feed(_ json: String) throws -> FeedConfig {
+    try JSONDecoder().decode(FeedConfig.self, from: Data(json.utf8))
+}
+
+@Test func audioFeedsParse() throws {
+    let mic = try feed(#"{"feed": "audio"}"#)
+    #expect(mic.feed == .audio && mic.file == nil && mic.bands == 16 && mic.play && mic.loop && mic.record)
+    let f = try feed(#"{"feed": "audio", "file": "song.m4a", "bands": 32, "play": false, "loop": false}"#)
+    #expect(f.file == "song.m4a" && f.bands == 32 && !f.play && !f.loop)
+    let w = try widget(#"{"name": "v", "source": "v.ps", "time": "loop", "signals": {"audio": {"feed": "audio"}}}"#)
+    #expect(w.time == .run)   // recorded, so it runs
+    let host = HostConfig(widgets: [w], baseDirectory: URL(fileURLWithPath: "/cfg"))
+    #expect(host.audioFeed(w)?.name == "audio")
+    #expect(host.audioFileURL(f)?.path == "/cfg/song.m4a")
+    #expect(host.audioFileURL(mic) == nil)
+}
+
+@Test func audioFeedsRejectMistakes() {
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "bands": 0}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "bands": 65}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "record": false}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "file": ""}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "command", "command": "x", "file": "a.wav"}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "system", "metric": "cpu", "bands": 8}"#) }
+    #expect(throws: (any Error).self) {
+        try widget(#"{"name": "v", "source": "v.ps", "signals": {"a": {"feed": "audio"}, "b": {"feed": "audio"}}}"#)
+    }
+}

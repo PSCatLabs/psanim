@@ -11,6 +11,8 @@ import PackageDescription
 let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
 let staticLib = "\(root)/target/release/libpsanim_ffi.a"
+// Embedded in the binary (no bundle): the microphone usage string (#176).
+let infoPlist = "\(root)/hosts/macos/menubar/Info.plist"
 
 let package = Package(
     name: "psanim-menubar",
@@ -21,6 +23,7 @@ let package = Package(
         // Config, feeds and frame pacing: no AppKit and no library, so
         // `swift test` runs without the Rust build.
         // IOKit for the system feed's battery (power sources).
+        // Accelerate and AVFoundation for the audio feed's analysis and files.
         .target(name: "PsanimHostCore", linkerSettings: [.linkedFramework("IOKit")]),
         .executableTarget(
             name: "psanim-menubar",
@@ -36,7 +39,8 @@ let package = Package(
                 // SwiftPM does not track this file: after a new cargo
                 // build, `swift build` alone may not relink (build.sh
                 // touches a source when the library is newer).
-                .unsafeFlags([staticLib]),
+                .unsafeFlags([staticLib, "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                              "-Xlinker", infoPlist]),
                 .linkedLibrary("iconv"),
                 .linkedLibrary("m"),
             ]

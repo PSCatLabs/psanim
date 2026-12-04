@@ -278,7 +278,9 @@ final class Desk: NSObject, NSWindowDelegate {
 
     // MARK: frames
 
-    func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog) {
+    func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
+              audio: AudioLog = AudioLog())
+    {
         guard !hidden, window.isVisible else { return }
         // The first frame is drawn before the window can count as visible:
         // until then it shows nothing.
@@ -288,7 +290,7 @@ final class Desk: NSObject, NSWindowDelegate {
         sig.append(("mousey", pointer.y))
         sig.append(("mousedown", pointer.down))
         sig.append(("hover", pointer.hover))
-        surface.tick(now: now, elapsed: elapsed, signals: sig, log: log)
+        surface.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audio)
     }
 
     private func loaded(_ meta: MovieMeta) {

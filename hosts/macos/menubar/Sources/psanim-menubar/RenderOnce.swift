@@ -2,7 +2,9 @@
 // load, signals, render, premultiplied CGImage, PNG) for every widget and
 // surface, without any UI. For checking a config, and for CI. A `system`
 // feed is sampled every `every` seconds from 0 to `--at` (at least once
-// past the first sample, since a rate needs two), in real time.
+// past the first sample, since a rate needs two), in real time. An `audio`
+// feed from a file is analyzed from its start to `--at`, at once; one from
+// the microphone is not opened (no permission prompt in a headless run).
 import CoreGraphics
 import Foundation
 import PsanimHostCore
@@ -21,7 +23,7 @@ enum RenderOnce {
         for w in config.widgets {
             var signals: [String: Double] = [:]
             var log = SignalLog()
-            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock {
+            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock && feed.feed != .audio {
                 if feed.feed == .system {
                     // Seeded as the app's Widget.init does; sampleSystem polls it.
                     if let v = feed.initial {
@@ -40,6 +42,7 @@ enum RenderOnce {
                 if feed.record, let v = signals.removeValue(forKey: name) { log.append(name, t: 0, value: v) }
             }
             sampleSystem(w, until: elapsed, into: &log, held: &signals)
+            let audio = analyzeAudio(w, in: config, until: elapsed, held: &signals)
             let clockNames = w.signals.filter { $0.value.feed == .clock }.map(\.key)
             let frameSig = frameSignals(signals, clockNames: clockNames)
             var failed = false
@@ -67,6 +70,13 @@ enum RenderOnce {
                         var pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
                         let at = pacer.next(elapsed: elapsed) ?? 0
                         for r in log.window { movie.recordSignal(r.name, at: pacer.movieTime(r.t), r.value) }
+                        if let audio {
+                            for r in audio.rows {
+                                movie.recordSignalBank(audio.prefix + ".band", at: pacer.movieTime(r.t), r.bands)
+                                movie.recordSignal(audio.prefix + ".level", at: pacer.movieTime(r.t), r.level)
+                            }
+                            for t in audio.onsets { movie.event(audio.prefix + ".onset", at: pacer.movieTime(t)) }
+                        }
                         if let latest = log.latestTime { movie.setSignal("sampletime", pacer.movieTime(latest)) }
                         for (k, v) in frameSig { movie.setSignal(k, v) }
                         var f = try movie.render(at: at)
@@ -122,6 +132,38 @@ enum RenderOnce {
         if unwritten > 0 { print("\(unwritten) image(s) not written to \(out.path)") }
         if mismatches == 0 && unwritten == 0 { print("ok") }
         return mismatches == 0 && unwritten == 0 ? 0 : 1
+    }
+
+    /// The widget's audio feed from a file, analyzed from the file's start
+    /// to `until` seconds as the app would have heard it by then (the rows
+    /// whose windows are complete; a file that loops goes round). Nil for
+    /// no audio feed, a microphone or a file that cannot be read.
+    static func analyzeAudio(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double])
+        -> (prefix: String, rows: [(t: Double, level: Double, bands: [Double])], onsets: [Double])?
+    {
+        guard let (name, feed) = config.audioFeed(w) else { return nil }
+        held["\(name).bands"] = Double(feed.bands)
+        guard let url = config.audioFileURL(feed) else {
+            print("  \(w.name): audio \(name): the microphone is not opened by --render-once")
+            return nil
+        }
+        let file: (samples: [Float], rate: Double)
+        do {
+            file = try AudioFile.read(url, maxSeconds: until + 1)
+        } catch {
+            print("  \(w.name): audio \(name): cannot read \(url.path): \(error.localizedDescription)")
+            return nil
+        }
+        let player = FilePlayer(samples: file.samples, loop: feed.loop)
+        var heard = [Float](repeating: 0, count: max(0, Int(until * file.rate)))
+        heard.withUnsafeMutableBufferPointer { if let p = $0.baseAddress { player.fill(p, frames: $0.count) } }
+        var a = AudioAnalyzer(rate: file.rate, bands: feed.bands)
+        let out = a.push(heard)
+        let rows = out.rows.map { (t: Double($0.centre) / file.rate, level: $0.level, bands: $0.bands) }
+        let onsets = out.onsets.map { Double($0) / file.rate }
+        let last = rows.last.map { "level \(formatNumber(($0.level * 100).rounded() / 100)) at \(formatNumber(($0.t * 100).rounded() / 100)) s" } ?? "no row yet"
+        print("  \(w.name): audio \(name): \(url.lastPathComponent), \(rows.count) rows, \(onsets.count) onsets, \(last)")
+        return (name, rows, onsets)
     }
 
     /// Sample the widget's `system` feeds every `every` seconds from 0 to
