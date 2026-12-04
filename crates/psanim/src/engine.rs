@@ -636,7 +636,9 @@ impl Movie {
         // Nothing outlives a panic here: the interpreters and the context
         // built so far are dropped, as the error returns or as the panic
         // unwinds (PSCat supports dropping a poisoned interpreter).
-        catch_panic(Phase::Load, || Movie::load_unguarded(source, options, false))?
+        catch_panic(Phase::Load, || {
+            Movie::load_unguarded(source, options, false)
+        })?
     }
 
     /// `trace`: wrap the movie's own procedures after setup, so that a
@@ -755,7 +757,12 @@ impl Movie {
                 .chain(["overlay"])
                 .map(|n| format!("/{n} "))
                 .collect();
-            run(&mut interp, &ctx, Phase::Setup, &format!("[ {roots}] .pktrace"))?;
+            run(
+                &mut interp,
+                &ctx,
+                Phase::Setup,
+                &format!("[ {roots}] .pktrace"),
+            )?;
         }
         let mut byte_font_text = ByteFontReport::default();
         collect_byte_font_text(&interp, &mut byte_font_text, true);
@@ -1420,10 +1427,11 @@ impl Movie {
         let mut options = options.clone();
         // A live host's signals, as they are now.
         options.signals = self.ctx.borrow().signals.clone();
-        let mut traced =
-            catch_panic(Phase::Load, || Movie::load_unguarded(source, &options, true))
-                .ok()?
-                .ok()?;
+        let mut traced = catch_panic(Phase::Load, || {
+            Movie::load_unguarded(source, &options, true)
+        })
+        .ok()?
+        .ok()?;
         let t = traced.render(index, time).err()?;
         (t.kind == e.kind
             && t.phase == e.phase
