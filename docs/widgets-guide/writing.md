@@ -13,13 +13,15 @@ fills up. It runs on the Mac and in a page.
 
 ## You need
 
-The `psanim` command, built from the clone (see [Widgets on your
-Mac](mac.md) for getting the source):
+The `psanim` command, and for the Mac steps the app, both built from
+the clone (see [Widgets on your Mac](mac.md) for getting the source and
+building the app). Put both on your `PATH` for this Terminal window:
 
 ```sh
 cd ~/psanim
 cargo build --release
-export PATH="$HOME/psanim/target/release:$PATH"
+hosts/macos/build.sh
+export PATH="$HOME/psanim/target/release:$HOME/psanim/hosts/macos/menubar/.build/release:$PATH"
 ```
 
 ## The program

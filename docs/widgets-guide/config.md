@@ -8,7 +8,7 @@ where its numbers come from: the clock, a command, a web address, the
 Mac itself, or sound.
 
 The app reads `~/.config/psanim/widgets.json`, or the file you name when
-you start it (`psanim-menubar ~/my-widgets.json`). It reads the file
+you start it (`~/psanim/hosts/macos/menubar/.build/release/psanim-menubar ~/my-widgets.json`). It reads the file
 once, at start: after an edit, quit the app and start it again. [Widgets
 on your Mac](mac.md) says how to build and start it.
 

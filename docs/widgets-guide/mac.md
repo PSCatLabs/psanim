@@ -330,7 +330,7 @@ the positions in another file, so a test config does not move the
 widgets you use:
 
 ```sh
-psanim-menubar ~/test-widgets.json --positions ~/test-positions.json
+~/psanim/hosts/macos/menubar/.build/release/psanim-menubar ~/test-widgets.json --positions ~/test-positions.json
 ```
 
 **Seeing a widget without opening it.** `--render-once DIR` draws every
@@ -339,7 +339,7 @@ view at two sizes, over a light and a dark bar, and the panel. Useful
 for checking a config, or a widget you are writing.
 
 ```sh
-psanim-menubar ~/.config/psanim/widgets.json --render-once ~/Desktop/widget-pictures
+~/psanim/hosts/macos/menubar/.build/release/psanim-menubar ~/.config/psanim/widgets.json --render-once ~/Desktop/widget-pictures
 ```
 
 ## What has and has not been checked
