@@ -299,8 +299,8 @@ def linker(page, source):
             return href
         if target in BY_SOURCE:
             return rel(page, BY_SOURCE[target]) + (f"#{frag}" if frag else "")
-        if target.startswith("docs/img/"):
-            return rel(page, target[len("docs/"):])   # copied to the site's img/ (copy_assets)
+        if target.startswith("docs/img/widgets/"):
+            return rel(page, target[len("docs/"):])   # copied to the site's img/widgets/ (copy_assets)
         return f"https://github.com/PSCatLabs/psanim/blob/main/{target}"  # a file in the repository
     return link
 

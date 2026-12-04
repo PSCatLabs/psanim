@@ -121,10 +121,10 @@ Try a setting the way a host would, with `--param`, and draw one frame:
 psanim frame ~/widgets/downloads.ps --signals counts.csv --at 0.3 --param Full=20 -o frame.png
 ```
 
-**Run it in the Mac app.** Add it to `widgets.json` with a command feed
-that counts the files ([Configuring widgets](config.md) has this
-example). `--render-once` draws it through the app into PNG files, menu
-bar and panel, without opening anything:
+**Run it in the Mac app.** Save this as `~/widgets/downloads.json` (or
+add its widget to your `widgets.json`): a command feed counts the files
+every 30 seconds. `--render-once` draws it through the app into PNG
+files, menu bar and panel, without opening anything:
 
 ```json
 {

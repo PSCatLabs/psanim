@@ -159,9 +159,11 @@ build light starts amber (it has not heard from GitHub yet), then shows
 your latest run: green, amber while one is running, or red.
 
 The app reads the file once, when it starts: after an edit, quit and
-start it again. If the file has a mistake, the app says what and where
-in the Terminal window and does not start. [Configuring
-widgets](config.md) has every setting.
+start it again. If a value in the file is wrong (a `place` it does not
+know, a widget with no `entry` or `source`), the app says which, in the
+Terminal window, and does not start. A key it does not know is ignored
+without a word, so if a setting seems to do nothing, check its
+spelling. [Configuring widgets](config.md) has every setting.
 
 ## The menu bar
 
@@ -196,16 +198,19 @@ next. Then:
   and a handle in the bottom-right corner, which you can Command-drag.
   It keeps its shape unless the config says `"resize": "free"`, and is
   drawn again sharp at the new size a moment after you stop.
-- **Right-click** (or Control-click) it for its menu:
-  - **Open Panel**: the larger view, beside the widget.
-  - **Lock Position**: it can no longer be moved or resized, until
-    **Unlock Position**.
-  - **Keep in Front**: tick it to float the widget above your windows,
-    untick it to put it back on the desktop below them.
-  - **Hide**: the widget goes away, and stays hidden the next time the app
-    starts.
-  - **Show Hidden Widgets**: brings back every hidden widget.
-  - **Quit psanim**.
+- **Right-click** (or Control-click) it for its menu (next list).
+
+The right-click menu of a desktop widget:
+
+- **Open Panel**: the larger view, beside the widget.
+- **Lock Position**: it can no longer be moved or resized, until
+  **Unlock Position**.
+- **Keep in Front**: tick it to float the widget above your windows,
+  untick it to put it back on the desktop below them.
+- **Hide**: the widget goes away, and stays hidden the next time the app
+  starts.
+- **Show Hidden Widgets**: brings back every hidden widget.
+- **Quit psanim**.
 
 The app remembers where you put each widget, its size, the lock, Keep in
 Front and whether it is hidden, by the widget's `name`, in
@@ -339,11 +344,20 @@ psanim-menubar ~/.config/psanim/widgets.json --render-once ~/Desktop/widget-pict
 
 ## What has and has not been checked
 
-The pictures on this page, `--render-once` and the configs on this page
-were run on an Apple M4 Mac with macOS 27. The app has automated tests
-for its config, its feeds, the desktop windows' geometry and the
-positions file, and CI builds and tests it on every change. These have
-**not** been checked by anyone yet, so tell us if they misbehave:
+The build from a fresh clone, the pictures on this page and every
+config on this page (through `--render-once`) were run on an Apple M4
+Mac with macOS 27. The app has automated tests for its config, its
+feeds, the desktop windows' geometry and the positions file, and CI
+builds and tests it on every change to the app or the engine. These
+have **not** been checked in a recorded run, so tell us if they
+misbehave:
+
+- **The app on an unlocked screen.** The recorded runs of the app were
+  made with the screen locked, or without anyone looking at the screen:
+  how the widgets look in a real menu bar and on a real desktop,
+  dragging, resizing, the right-click menus, the panel opening, and the
+  eye item that appears when every widget is hidden were not seen in
+  them.
 
 - **The live microphone.** The audio visualizer has been run from sound
   files, but nobody has yet allowed the microphone and watched the bars
