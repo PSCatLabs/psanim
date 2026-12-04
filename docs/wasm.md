@@ -61,19 +61,25 @@ page's thread, as where Workers are missing; there only the step budget
 frame drew. `<psanim-widget>` dispatches the same three events.
 
 What was run for the player in a Worker (#6), the page served over
-HTTP, on an Apple M4 laptop: in Chrome 158 (through Playwright), a movie
+HTTP, on an Apple M4 laptop. In Chrome 158 (through Playwright): a movie
 whose frames past 2 s take about 2 s, with `timeout="800"`, played from
-1.8 s: the player stopped the Worker about 1 s after play, paused at the
+1.8 s; the player stopped the Worker about 1 s after play, paused at the
 frame that ran over (2.01 s) with the error shown, and the page's own
-animation frames never waited more than 17.7 ms meanwhile; a seek then
-drew in a new Worker. The same frame with `thread="main"` held the page
-for 1.77 s. Printed text arrived as `psanim-print` (setup once, then
-each frame drawn), a failing frame's text in the error's `printed`; the
-pointer reached the program after the canvas was replaced; the
-playground showed both in its panel; the widgets demo still drew all its
-widgets in Workers. In Playwright's WebKit 27.2 (not Safari) the same
-checks passed, the longest animation frame gap 39 ms. Not run: Firefox
-(Playwright's build would not start on this machine) and Safari itself.
+animation frames never waited more than 17.6 ms meanwhile; a seek then
+drew in a new Worker, without playing on although the player had
+`autoplay`. The same frame with `thread="main"` held the page for 1.8 s.
+Printed text arrived as `psanim-print` (setup once, then each frame
+drawn), and a failing frame's text once, in the error's `printed`. The
+pointer reached the program after the canvas was replaced. In the
+playground (`autoplay loop`) a frame over the default 5 s was stopped
+and a scrub drew the new time, paused; its panel showed the setup line,
+each frame's line and the error. The widgets demo still drew all eight
+widgets in Workers. In Playwright's WebKit 27.2 (not Safari) a smaller
+set passed: the Worker, setup and frame prints, the 800 ms timeout and a
+seek after it, a PostScript error's `printed`, and `thread="main"`; the
+longest animation-frame gap during the slow frame was 39 ms. Not run:
+Firefox (Playwright's build would not start on this machine) and Safari
+itself.
 
 Or drive the engine directly (`web/psanim.js`):
 
