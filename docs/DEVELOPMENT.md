@@ -319,22 +319,28 @@ Full reasoning in `docs/architecture.md`.
     the current clip's coverage (`None` when nothing is clipped) would
     save the fill and the scan. pkmotion's moving layers stay inside
     the clip they began under too (#233): `.motionclip` reads the clip
-    path, and an upright box on whole pixels (`within`, `fitted`, a
-    component's box) becomes the composite's bounds at no cost; any other
-    clip, a box with a fractional edge among them, takes the same mask.
-    The body is then drawn unclipped (`clipsave initclip ... cliprestore`)
-    so the clip's soft edge is applied once, where the layer lands: the
-    last moving frame and the first at rest match at the edge. A motion's
-    own box (its pivot, `/mask`) is therefore the whole drawing, not the
-    part the clip shows. A painted clip is kept with a gstate, and the
-    next motion under the very same clip (`.sameclip`, a cascade's next
-    item) takes it rather than painting it again. Cost at 1280x720 on an
-    Apple M4, median frame of a 12-item `/rise` cascade, three runs each,
-    old binary then new: unclipped 2.2-2.3 ms then 1.8-1.9; inside an
-    upright `within` 2.2-2.6 then 1.9-2.3 (no cost); inside a `within`
-    at a fractional edge 2.3-2.8 then 3.7-3.9; under a circle clip
-    1.8-2.2 then 2.8-4.4. Painting the clip for every item, before it
-    was kept, measured 18-46 ms under the circle.
+    path. An upright box on whole pixels (`within`, `fitted`, a
+    component's box) becomes the composite's bounds, at no cost, and the
+    body is drawn under the clip as before. Any other clip, a box with a
+    fractional edge among them, takes the same mask and the placed layer
+    is multiplied by it; the body is then drawn unclipped (`clipsave
+    initclip ... cliprestore`), so the soft edge is applied once, where
+    the layer lands. Either way the last moving frame and the first at
+    rest match at the edge. A clip PSCat traces back from its coverage
+    (a chain that is not all rectangles) can come back as a box on whole
+    pixels; the body drawn under it keeps its soft edge. The motion's box
+    (its pivot, travel, wipe and `/mask`) is what was painted inside the
+    clip, as when the body was drawn under it. A painted clip is kept
+    with a gstate, and the next motion under the very same clip
+    (`.sameclip`, a cascade's next item) takes what it came to rather
+    than painting it again. Cost at 1280x720 on an Apple M4 (busy: load
+    average about 40), median frame of a 12-item `/rise` cascade, old
+    and new binaries interleaved, three runs each: unclipped 1.9-2.4 ms
+    then 2.1; inside an upright `within` 2.3-2.7 then 2.1-2.7 (no
+    measurable cost); inside a `within` at a fractional edge 2.4-2.6
+    then 3.9-4.5; under a circle clip 1.9 then 2.7-3.2. Painting the
+    clip for every item, before it was kept, measured 18-46 ms under
+    the circle.
 
 14. **A persistent movie counts its own steps** (#107, #121, #122). Its
     scene steps at the declared FPS whatever `--fps` it is shown at;

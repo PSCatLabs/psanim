@@ -24,10 +24,12 @@
 % /pivot [fx fy].   motions /sink { 1 exch sub -30 mul /dy exch 2 array astore cvx exec ... } put
 /motions 16 dict def
 
-% - .motionclip -   note the clip in force, which the moving layer just
-% opened is placed inside (#233). An upright rectangle (`within`, a
-% component's box) is read from the path; any other clip is painted
-% through, on a layer of its own. The body is then drawn unclipped, so the
+% - .motionclip bool   note the clip in force, which the moving layer
+% just opened is placed inside (#233). An upright box on whole pixels
+% (`within`, a component's box) is read from the path and the layer is
+% cut to it: false, the body is drawn under the clip as it is. Any other
+% clip is painted through, on a layer of its own, and the placed layer is
+% multiplied by its coverage: true, the body is drawn unclipped, so the
 % clip's soft edge is applied once, where the layer lands, as at rest.
 % A painted clip is kept, with a gstate to know it by: the next motion
 % under the very same clip (`.sameclip`), a cascade's next item, takes it.
@@ -41,6 +43,7 @@
       .mclip /gs gstate put
     } if grestore
   } if
+  .motionclipmasked
 } bind def
 
 % proc u /name .domotion
@@ -48,7 +51,9 @@
   dup motions exch known { motions exch get 1 index exch exec } if
   .motionbegin
   dup 0 eq { pop pop } {
-    1 eq { exec } { .motionclip clipsave initclip exec cliprestore .motionend } ifelse
+    1 eq { exec } {
+      .motionclip { clipsave initclip exec cliprestore } { exec } ifelse .motionend
+    } ifelse
   } ifelse
 } bind def
 

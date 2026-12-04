@@ -882,6 +882,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         }
         set_motion_clip(ctx, clip)
     });
+    // .motionclipmasked -> bool   whether the open motion's clip is a
+    // painted coverage (its body is then drawn unclipped).
+    reg(interp, ctx, ".motionclipmasked", |i, ctx| {
+        let masked = matches!(ctx.borrow().poses.last(), Some((_, MotionClip::Mask(_))));
+        i.push_bool(masked);
+        Ok(())
+    });
     // .motionclipreuse -> bool   the open motion takes the clip the last
     // painted one came to (pkmotion has checked the clip is the very
     // same, with `.sameclip`); false when none is kept.
@@ -906,8 +913,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let px = ctx.borrow().px_scale;
         let (w, h) = i.canvas_size();
         let (w, h) = (w as usize, h as usize);
-        // What was painted, before any blur spreads it. The body was drawn
-        // unclipped (pkmotion's `.domotion`).
+        // What was painted, before any blur spreads it. Under a painted
+        // clip the body was drawn unclipped (pkmotion's `.domotion`).
         let painted = raster::painted_box(i.canvas_premultiplied_rgba8(), w, h);
         // Outside this the layer is transparent: what was painted, and as
         // far as the blur spread it.

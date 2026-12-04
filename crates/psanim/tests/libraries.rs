@@ -303,6 +303,28 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
 }
 
 #[test]
+fn a_motion_settles_into_place_with_no_jump_at_a_soft_clip_edge() {
+    // The clip's soft edge is applied once while the layer moves, as when
+    // the drawing is at rest: the last moving moment and the first at rest
+    // match at the edge. A box with fractional edges, alone and inside a
+    // circle (whose clip PSCat traces back to a box on whole pixels).
+    for (open, close) in [
+        ("", ""),
+        (
+            "gsave newpath 100 60 300 0 360 arc clip newpath",
+            "grestore",
+        ),
+    ] {
+        let mut m = load(&format!(
+            "/scene {{ {open} [20.4 10.6 100.3 60.5] {{ [/rise 1] {{ 1 0.6 0.2 setrgbcolor -5 -5 110 30 rectfill }} entering }} within {close} }} def"
+        ));
+        let (a, b) = (pixels(&mut m, 0.999), pixels(&mut m, 1.0));
+        let worst = a.iter().zip(&b).map(|(p, q)| p.abs_diff(*q)).max().unwrap();
+        assert!(worst <= 2, "{open:?}: the edge jumps by {worst}");
+    }
+}
+
+#[test]
 fn a_rectangle_clip_read_from_its_path_matches_one_painted_through() {
     // An upright box on whole pixels is read from the clip path; any other
     // clip, a box with a fractional edge among them, is painted through as

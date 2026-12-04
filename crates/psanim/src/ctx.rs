@@ -251,8 +251,9 @@ pub(crate) enum MotionClip {
     Empty,
     /// An upright rectangle on whole canvas pixels (x0, y0, x1, y1), as
     /// `within`, `fitted` and a placed component leave: no mask to paint.
-    /// One with a fractional edge is a `Mask`, so that its soft edge is
-    /// PSCat's own, as when the drawing is at rest.
+    /// The body is drawn under the clip, so a soft edge inside the box
+    /// (a clip traced back from its coverage) is PSCat's own. A box with a
+    /// fractional edge is a `Mask`, so that its soft edge is applied once.
     Rect([f64; 4]),
     /// Any other clip, as coverage, shared with `Ctx::motion_clip_kept`.
     Mask(std::rc::Rc<ClipMask>),
