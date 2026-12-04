@@ -345,32 +345,40 @@ public struct AudioCursor: Equatable, Sendable {
 // MARK: files
 
 public enum AudioFile {
+    /// The most of a file that is read: kept in memory as mono floats
+    /// (6 minutes at 48 kHz is 69 MB), so a feed can play it from the
+    /// audio thread without touching the disk.
+    public static let maxSeconds = 360.0
+
     /// A sound file as mono samples (channels averaged) and its rate, read
-    /// with AVAudioFile (WAV, AIFF, CAF, MP3, AAC/M4A, FLAC...). Up to
-    /// `maxSeconds`, so a long file is not read whole into memory.
-    public static func read(_ url: URL, maxSeconds: Double = 1800) throws -> (samples: [Float], rate: Double) {
+    /// with AVAudioFile (WAV, AIFF, CAF, MP3, AAC/M4A, FLAC...) a second at
+    /// a time, up to `maxSeconds`.
+    public static func read(_ url: URL, maxSeconds: Double = AudioFile.maxSeconds) throws -> (samples: [Float], rate: Double) {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         let rate = format.sampleRate
         let channels = Int(format.channelCount)
-        let total = AVAudioFrameCount(min(Double(file.length), maxSeconds * rate))
+        let total = Int(min(Double(file.length), maxSeconds * rate))
         guard total > 0 else { return ([], rate) }
-        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: total) else {
+        let chunk = AVAudioFrameCount(max(1, Int(rate)))
+        guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else {
             throw FeedError("cannot make a buffer for \(url.lastPathComponent)")
         }
-        try file.read(into: buf, frameCount: total)
-        let n = Int(buf.frameLength)
-        guard let data = buf.floatChannelData else {
-            throw FeedError("\(url.lastPathComponent): not float samples")
-        }
-        var out = [Float](repeating: 0, count: n)
-        for c in 0..<channels {
-            let ch = data[c]
-            for i in 0..<n { out[i] += ch[i] }
-        }
-        if channels > 1 {
-            let k = 1 / Float(channels)
-            for i in 0..<n { out[i] *= k }
+        var out = [Float]()
+        out.reserveCapacity(total)
+        let k = 1 / Float(max(1, channels))
+        while out.count < total {
+            try file.read(into: buf, frameCount: AVAudioFrameCount(min(Int(chunk), total - out.count)))
+            let n = Int(buf.frameLength)
+            if n == 0 { break }
+            guard let data = buf.floatChannelData else {
+                throw FeedError("\(url.lastPathComponent): not float samples")
+            }
+            for i in 0..<n {
+                var x: Float = 0
+                for c in 0..<channels { x += data[c][i] }
+                out.append(channels > 1 ? x * k : x)
+            }
         }
         return (out, rate)
     }

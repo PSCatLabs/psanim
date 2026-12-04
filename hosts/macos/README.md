@@ -275,7 +275,8 @@ always recorded, so the widget runs (`time` becomes `run`).
   device.
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
   anything `AVAudioFile` reads (WAV, AIFF, CAF, MP3, AAC, FLAC), mixed to
-  mono, at most 30 minutes of it. It is played through the default output
+  mono, at most its first 6 minutes (kept in memory, 69 MB at 48 kHz, so
+  the audio thread never reads the disk). It is played through the default output
   (`"play": false` mutes it) from an `AVAudioSourceNode`, and the samples
   played are the samples analyzed, so the bars keep time with what is
   heard. It loops unless `"loop": false`, after which it is silence.
