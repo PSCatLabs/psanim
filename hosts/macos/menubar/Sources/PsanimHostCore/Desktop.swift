@@ -182,7 +182,10 @@ public struct SavedPlace: Codable, Equatable {
 /// the rest kept. A change is written by reading the file again and
 /// replacing only that widget's entry (`set`), so two hosts running at once
 /// keep each other's widgets; a file that could not be read whole is first
-/// copied to `<file>.bak`.
+/// copied to `<file>.bak`. Each write holds an exclusive `flock` on
+/// `<file>.lock` from that read to the write (issue #232): without it, two
+/// hosts writing at the same moment could each write a file without the
+/// other's change.
 public struct PositionStore: Equatable {
     public let url: URL
     public private(set) var places: [String: SavedPlace]
@@ -253,30 +256,56 @@ public struct PositionStore: Equatable {
         set { places[name] = newValue }
     }
 
+    /// The lock file beside the positions file. The positions file itself
+    /// cannot be locked: each write replaces it with a new file.
+    public var lockURL: URL { url.appendingPathExtension("lock") }
+
+    /// Run `body` holding an exclusive lock on `lockURL`, so no other host's
+    /// read-merge-write runs meanwhile. The lock file is created if needed
+    /// and never removed; the lock ends when `body` returns (or the process
+    /// exits), and is not passed to child processes.
+    static func withLock<T>(_ lockURL: URL, _ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 {
+            guard errno == EINTR else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+        defer { flock(fd, LOCK_UN) }
+        return try body()
+    }
+
     /// Write every entry, replacing the file.
     public func save() throws {
-        try write(places)
+        try Self.withLock(lockURL) { try write(places) }
     }
 
     /// Set one widget's entry (nil removes it) and write it: the file is read
     /// again and only this entry replaced, so another host's changes to other
-    /// widgets stay. A file that could not be read whole is copied to
-    /// `backupURL` first. Returns the problem reading it, if any.
+    /// widgets stay. The read, the merge and the write are done holding the
+    /// lock (`lockURL`), so a host writing at the same moment waits rather
+    /// than overwriting this change. A file that could not be read whole is
+    /// copied to `backupURL` first. Returns the problem reading it, if any.
     @discardableResult
     public mutating func set(_ name: String, _ place: SavedPlace?) throws -> String? {
-        let r = Self.read(url)
-        var merged = r.places
-        if r.problem != nil {
-            // Keep what could not be read, and what this host had for the
-            // entries that were lost with it.
-            try? FileManager.default.removeItem(at: backupURL)
-            try FileManager.default.copyItem(at: url, to: backupURL)
-            for (k, v) in places where merged[k] == nil { merged[k] = v }
+        let mine = places
+        let (merged, problem) = try Self.withLock(lockURL) { () throws -> ([String: SavedPlace], String?) in
+            let r = Self.read(url)
+            var merged = r.places
+            if r.problem != nil {
+                // Keep what could not be read, and what this host had for the
+                // entries that were lost with it.
+                try? FileManager.default.removeItem(at: backupURL)
+                try FileManager.default.copyItem(at: url, to: backupURL)
+                for (k, v) in mine where merged[k] == nil { merged[k] = v }
+            }
+            merged[name] = place
+            try write(merged)
+            return (merged, r.problem)
         }
-        merged[name] = place
-        try write(merged)
         places = merged
-        return r.problem
+        return problem
     }
 
     private func write(_ entries: [String: SavedPlace]) throws {
