@@ -141,8 +141,9 @@ pub(crate) fn reg<F>(interp: &mut Interp, ctx: &Shared, name: &str, f: F)
 where
     F: Fn(&mut Interp, &Shared) -> OpResult + 'static,
 {
-    let ctx = ctx.clone();
     let op: Rc<str> = name.into();
+    ctx.borrow_mut().natives.push(op.clone());
+    let ctx = ctx.clone();
     interp
         .register_operator(name, move |i| {
             #[cfg(any(test, feature = "test-panic"))]
@@ -1069,6 +1070,24 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     reg(interp, ctx, ".timepop", |_, ctx| {
         ctx.borrow_mut().pop_scope();
+        Ok(())
+    });
+    // --- files loaded with `run` (see the prelude's `run` and `bind`) ----
+    // - .libenter -   a `run` begins loading a file
+    reg(interp, ctx, ".libenter", |_, ctx| {
+        let mut c = ctx.borrow_mut();
+        c.lib_runs = c.lib_runs.saturating_add(1);
+        Ok(())
+    });
+    // - .libleave -   that file has loaded
+    reg(interp, ctx, ".libleave", |_, ctx| {
+        let mut c = ctx.borrow_mut();
+        c.lib_runs = c.lib_runs.saturating_sub(1);
+        Ok(())
+    });
+    // - .inlib bool   a file is loading: `bind` leaves psanim's names alone
+    reg(interp, ctx, ".inlib", |i, ctx| {
+        i.push_bool(ctx.borrow().lib_runs > 0);
         Ok(())
     });
     // [ dur proc dur proc ... ] .sequence -> proc true | false

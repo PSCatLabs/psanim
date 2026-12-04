@@ -1257,6 +1257,27 @@ end
   { dup dup userdict exch get .pkwrap userdict 3 1 roll put } forall
 } bind def
 
+% --- files loaded with `run`: psanim's names are not theirs ----------------
+% A file a movie runs (PSCat's libraries: `(lib/mathkit.ps) run`) was written
+% for PostScript, not for psanim. Its `bind` would replace any of its names
+% that is a psanim operator by the operator, even one it means as its own
+% local (mathkit's /span, the length of a root's bar, became the scope's
+% length). While a file loads, `bind` looks names up with `.libshield` on top
+% of the dictionary stack: the engine defines it before this prelude, with
+% each psanim operator under its name wrapped in a procedure, so `bind`
+% leaves the name alone, and the file's procedures find it at run time as
+% in PSCat. Code the file runs as it loads still calls the operator. The
+% shield is open only across `bind`, so the file's `def`s land where they
+% would, and nothing is left open if loading the file fails. psanim's own
+% libraries (`use`) and the movie's own code bind as before.
+/.sysrun  systemdict /run  get def
+/.sysbind systemdict /bind get def
+/bind {
+  .inlib { dup type dup /arraytype eq exch /packedarraytype eq or } { false } ifelse
+  { .libshield begin .sysbind end } { .sysbind } ifelse
+} bind def
+/run { .libenter .sysrun .libleave } bind def
+
 % The prelude's own words, as the libraries' will be when they load: a
 % component sees these whatever names the movie defines (see .mkinst).
 /.base userdict dup length 256 add dict copy def

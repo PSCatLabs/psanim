@@ -95,6 +95,10 @@ fn every_entry_is_complete_and_categories_are_known() {
     assert_eq!(psanim::api::lookup("now").unwrap().category, "clock");
 }
 
+/// The built-ins the prelude wraps so a file loaded with `run` binds none
+/// of psanim's operators (#283).
+const LOADERS: &[&str] = &["run", "bind"];
+
 /// The built-ins the prelude redefines so `onplane` can project them.
 const PAINTERS: &[&str] = &[
     "fill",
@@ -130,7 +134,7 @@ fn every_public_name_the_prelude_defines_is_documented() {
             }
             // Built-in painting operators the prelude wraps for `onplane`:
             // PostScript's own, documented there.
-            if PAINTERS.contains(&name) {
+            if PAINTERS.contains(&name) || LOADERS.contains(&name) {
                 continue;
             }
             assert!(
@@ -293,6 +297,47 @@ fn a_library_loads_once_and_an_unknown_one_is_explained() {
     assert!(err.to_string().contains("/pkmotion use"), "{err}");
 }
 
+/// PSCat's libraries, each with what it needs loaded first: its `@requires`
+/// line. PSCat 0.8.0 fails at load, not at first call, when one is missing.
+const PSCAT_LIBS: &[(&str, &str)] = &[
+    ("artkit", ""),
+    ("paintkit", "artkit"),
+    ("drykit", "artkit paintkit"),
+    ("drychalk", "artkit paintkit drykit"),
+    ("drycharcoal", "artkit paintkit drykit hatchkit"),
+    ("drycrayon", "artkit paintkit drykit"),
+    ("graph", ""),
+    ("dataviz", ""),
+    ("pagekit", "artkit"),
+    ("functional", ""),
+    ("aspect", "functional"),
+    ("fillkit", "artkit"),
+    ("hatchkit", "artkit"),
+    ("stipplekit", "artkit"),
+    ("halftonekit", "artkit"),
+    ("surfacekit", "artkit"),
+    ("mathkit", "artkit handscript strokeglyphs"),
+    ("lettering", "artkit"),
+    ("headline", "artkit"),
+    ("handscript", "artkit"),
+    ("strokeglyphs", "handscript"),
+    ("typewriter_outlines", ""),
+    ("typewriter", "typewriter_outlines"),
+    ("warp", "functional aspect"),
+    ("printkit", "artkit hatchkit surfacekit"),
+    ("etching", ""),
+    ("qr", ""),
+    ("kernel", ""),
+    ("apparel", "artkit headline lettering"),
+    ("jersey", "artkit"),
+    ("hangul", "artkit"),
+    ("noiseref", ""),
+    ("fonts/phosphor", ""),
+    ("fonts/pinpoint", ""),
+    ("fonts/diode7", ""),
+    ("fonts/diode5", ""),
+];
+
 /// PSCat's libraries define hundreds of short names. If one of them
 /// redefined a psanim word, loading that library in a movie would silently
 /// change what the word means. This loads each library on a bare
@@ -300,48 +345,8 @@ fn a_library_loads_once_and_an_unknown_one_is_explained() {
 #[test]
 fn no_pscat_library_redefines_a_psanim_word() {
     let vocabulary: BTreeSet<&str> = API.iter().map(|e| e.name).collect();
-    // Each library with what it needs loaded first: its `@requires` line.
-    // PSCat 0.8.0 fails at load, not at first call, when one is missing.
-    let libs = [
-        ("artkit", ""),
-        ("paintkit", "artkit"),
-        ("drykit", "artkit paintkit"),
-        ("drychalk", "artkit paintkit drykit"),
-        ("drycharcoal", "artkit paintkit drykit hatchkit"),
-        ("drycrayon", "artkit paintkit drykit"),
-        ("graph", ""),
-        ("dataviz", ""),
-        ("pagekit", "artkit"),
-        ("functional", ""),
-        ("aspect", "functional"),
-        ("fillkit", "artkit"),
-        ("hatchkit", "artkit"),
-        ("stipplekit", "artkit"),
-        ("halftonekit", "artkit"),
-        ("surfacekit", "artkit"),
-        ("mathkit", "artkit handscript strokeglyphs"),
-        ("lettering", "artkit"),
-        ("headline", "artkit"),
-        ("handscript", "artkit"),
-        ("strokeglyphs", "handscript"),
-        ("typewriter_outlines", ""),
-        ("typewriter", "typewriter_outlines"),
-        ("warp", "functional aspect"),
-        ("printkit", "artkit hatchkit surfacekit"),
-        ("etching", ""),
-        ("qr", ""),
-        ("kernel", ""),
-        ("apparel", "artkit headline lettering"),
-        ("jersey", "artkit"),
-        ("hangul", "artkit"),
-        ("noiseref", ""),
-        ("fonts/phosphor", ""),
-        ("fonts/pinpoint", ""),
-        ("fonts/diode7", ""),
-        ("fonts/diode5", ""),
-    ];
     let mut clashes = Vec::new();
-    for (lib, needs) in libs {
+    for &(lib, needs) in PSCAT_LIBS {
         let before: String = needs
             .split_whitespace()
             .map(|n| format!("(lib/{n}.ps) run "))
@@ -361,4 +366,159 @@ fn no_pscat_library_redefines_a_psanim_word() {
         clashes.is_empty(),
         "name clashes with PSCat libraries: {clashes:?}"
     );
+}
+
+/// Setup that loads every PSCat library once, each after what it needs.
+fn load_all_pscat_libraries() -> String {
+    let mut loaded = BTreeSet::new();
+    let mut src = String::new();
+    for &(lib, needs) in PSCAT_LIBS {
+        for name in needs.split_whitespace().chain([lib]) {
+            if loaded.insert(name) {
+                src.push_str(&format!("(lib/{name}.ps) run\n"));
+            }
+        }
+    }
+    src
+}
+
+/// What a movie that loads every PSCat library finds psanim's operators
+/// captured in: `who name` for each procedure (in userdict, or a font's
+/// dictionary) holding psanim's operator `name` where its text had the name.
+fn captured_operators() -> BTreeSet<String> {
+    // The walk goes into procedures to any depth (they nest, but do not
+    // loop), and into dictionaries and data arrays only near the top, where
+    // a library keeps procedures (a font's /CharProcs, a table of them):
+    // deeper, shared structure makes a full walk take minutes. Never into
+    // the interpreter's own dictionaries.
+    // obj depth .pvwalk -
+    let src = format!(
+        "<< /Size [8 8] >> animation
+/.pv 4 dict def
+/.pvwalk {{
+  dup 40 gt {{ pop pop }} {{
+    1 add exch
+    dup type /operatortype eq {{
+      exch pop 64 string cvs dup cvn .libshield exch known
+        {{ .pv /who get print ( ) print print (\n) print }} {{ pop }} ifelse
+    }} {{
+      dup type dup /arraytype eq exch /packedarraytype eq or
+      1 index xcheck 3 index 3 le or and {{
+        {{ 1 index .pvwalk }} forall pop
+      }} {{
+        dup type /dicttype eq 2 index 2 le and
+        {{ false .pvskip {{ 2 index eq or }} forall not }} {{ false }} ifelse
+          {{ {{ exch pop 1 index .pvwalk }} forall pop }} {{ pop pop }} ifelse
+      }} ifelse
+    }} ifelse
+  }} ifelse
+}} def
+% The interpreter's own dictionaries, which a procedure may hold (warp's
+% `//systemdict /exec get`): every psanim operator is in there.
+/.pvskip [ systemdict userdict globaldict FontDirectory ] def
+/.pvnames {{ dup length dict exch {{ pop 1 index exch true put }} forall }} def
+/.pvuser userdict .pvnames def
+/.pvfonts FontDirectory .pvnames def
+{libs}
+% Two controls, each a procedure with a local named like psanim's `span`:
+% bound as a library loading binds, and with the built-in `bind`, which
+% the walk must find holding psanim's operator.
+.libenter /pvguarded {{ /span 1 def span }} bind def .libleave
+/pvbare {{ /span 1 def span }} .sysbind def
+/.pvscan {{ % dict before -
+  exch {{
+    2 index 2 index known {{ pop pop }} {{
+      exch 64 string cvs .pv exch /who exch put 0 .pvwalk
+    }} ifelse
+  }} forall pop
+}} def
+userdict .pvuser .pvscan
+FontDirectory .pvfonts .pvscan
+/scene {{ }} def",
+        libs = load_all_pscat_libraries()
+    );
+    let mut movie = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    movie.take_output().lines().map(str::to_string).collect()
+}
+
+/// A PSCat library's `bind` must not turn one of its own names into a
+/// psanim operator. mathkit's `/mknsqrt` keeps the length of a root's bar
+/// in a local `/span`; bound to psanim's `span` it was the time scope's
+/// length, and every `\sqrt` was cut short (#283). This walks every
+/// procedure every library defines, in a movie, for a psanim operator.
+#[test]
+fn no_pscat_library_binds_a_psanim_operator() {
+    let found = captured_operators();
+    // The walk finds a capture (the control bound with the built-in
+    // `bind`), and nothing else.
+    assert!(
+        found.contains("pvbare span"),
+        "the walk did not find the control's /span bound to psanim's operator: {found:?}"
+    );
+    let found: Vec<&String> = found.iter().filter(|f| *f != "pvbare span").collect();
+    assert!(
+        found.is_empty(),
+        "PSCat libraries hold psanim operators bound by name: {found:?}"
+    );
+}
+
+/// The width of mathkit's `\sqrt{x}` at 46 points, as PostScript prints it.
+const SQRT_X: &str =
+    "newpath (\\\\sqrt{x}) 0 0 << /Size 46 /Seed 21 >> mkpath pathbbox pop exch pop exch sub ==";
+const MATHKIT: &str =
+    "(lib/artkit.ps) run (lib/handscript.ps) run (lib/strokeglyphs.ps) run (lib/mathkit.ps) run";
+
+/// A root's bar in a movie is as long as PSCat draws it, whatever the time
+/// scope's length (#283).
+#[test]
+fn a_mathkit_root_is_as_wide_in_a_movie_as_in_pscat() {
+    let mut interp = pscat::Interp::new();
+    interp.capture_stdout();
+    interp
+        .run_str(&format!("{MATHKIT} {SQRT_X}"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let width = |text: &str| -> f64 { text.trim().parse().unwrap_or_else(|_| panic!("{text:?}")) };
+    let pscat_width = width(&String::from_utf8_lossy(interp.captured_stdout()));
+    let src = format!(
+        "<< /Size [200 100] /Duration 60 >> animation
+{MATHKIT}
+{SQRT_X}
+0 6.5 {{ {SQRT_X} }} during
+/scene {{ }} def"
+    );
+    let mut movie = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let out = movie.take_output();
+    let widths: Vec<f64> = out.lines().map(width).collect();
+    // The same to rounding; cut to
+    // the scope's length it was 75 points at 60 s and 51 inside 6.5 s.
+    assert_eq!(widths.len(), 2, "{out}");
+    for w in widths {
+        assert!(
+            (w - pscat_width).abs() < 1e-3,
+            "{w} in psanim, {pscat_width} in PSCat"
+        );
+    }
+}
+
+/// The prelude's `run` leaves nothing behind when the file fails: an error
+/// is reported at the library's own line, and a `stopped` that catches it
+/// finds the dictionary stack as it was.
+#[test]
+fn a_library_that_fails_to_load_is_reported_and_leaves_no_dictionary_open() {
+    let err = Movie::load(
+        "<< /Size [8 8] >> animation (lib/drykit.ps) run /scene { } def",
+        &Options::default(),
+    )
+    .map(|_| ())
+    .expect_err("drykit needs artkit");
+    assert_eq!(err.file.as_deref(), Some("lib/drykit.ps"), "{err}");
+    let mut movie = Movie::load(
+        "<< /Size [8 8] >> animation
+         countdictstack currentdict { (lib/drykit.ps) run } stopped ==
+         currentdict eq == countdictstack eq ==
+         /scene { } def",
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(movie.take_output().trim(), "true\ntrue\ntrue");
 }
