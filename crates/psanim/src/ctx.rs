@@ -123,9 +123,9 @@ pub(crate) struct Ctx {
     /// The pose each open motion will place its layer under, and the clip
     /// in force where it began, which the placed layer stays inside.
     pub poses: Vec<(crate::motion::Pose, MotionClip)>,
-    /// The coverage the latest moving motion painted its clip through,
+    /// What the clip the latest moving motion painted through came to,
     /// for the next one under the very same clip (a cascade's items).
-    pub motion_mask: Option<std::rc::Rc<ClipMask>>,
+    pub motion_clip_kept: Option<MotionClip>,
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
@@ -254,7 +254,7 @@ pub(crate) enum MotionClip {
     /// One with a fractional edge is a `Mask`, so that its soft edge is
     /// PSCat's own, as when the drawing is at rest.
     Rect([f64; 4]),
-    /// Any other clip, as coverage, shared with `Ctx::motion_mask`.
+    /// Any other clip, as coverage, shared with `Ctx::motion_clip_kept`.
     Mask(std::rc::Rc<ClipMask>),
 }
 
@@ -314,7 +314,7 @@ impl Ctx {
             pending: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
-            motion_mask: None,
+            motion_clip_kept: None,
             views: Vec::new(),
             spares: Vec::new(),
             scratch: Vec::new(),
@@ -539,7 +539,7 @@ impl Ctx {
                 self.release_mask(m);
             }
         }
-        if let Some(m) = self.motion_mask.take() {
+        if let Some(MotionClip::Mask(m)) = self.motion_clip_kept.take() {
             self.release_mask(m);
         }
         self.fades.clear();

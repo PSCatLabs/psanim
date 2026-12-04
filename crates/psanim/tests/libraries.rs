@@ -235,7 +235,51 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
         pixels(&mut load(&items(false)), 0.0),
         pixels(&mut load(&items(true)), 0.0)
     );
-    // Nested boxes, one rotated: confined to the outer box and the turned one.
+    // What a painted clip came to is kept for that clip alone: after a
+    // motion under a small circle, two under a clip that is not a box but
+    // covers the canvas paint far outside the circle.
+    let mut m = load(
+        "/scene { gsave newpath 40 30 20 0 360 arc clip newpath
+             0.5 /rise { 1 1 1 setrgbcolor 30 20 20 20 rectfill } motion grestore
+           gsave initclip newpath -10 -10 moveto 100 -10 lineto 210 -10 lineto 210 130 lineto -10 130 lineto closepath clip newpath
+             0.5 /rise { 1 1 1 setrgbcolor 150 20 30 30 rectfill } motion
+             0.5 /rise { 1 1 1 setrgbcolor 150 70 30 30 rectfill } motion grestore } def",
+    );
+    let (_, y0, x1, _, _) = ink_at(&mut m, 0.0).unwrap();
+    assert!(x1 >= 175 && y0 <= 50, "{x1} {y0}");
+    // A drawing larger than the box moves as the part that shows: its
+    // pivot is the middle of what the box shows, as at rest.
+    let pop = |w: u32| {
+        let mut m = load(&format!(
+            "/scene {{ [20 10 100 60] {{ 0.5 /pop {{ 1 1 1 setrgbcolor 0 0 {w} 60 rectfill }} motion }} within }} def"
+        ));
+        ink_at(&mut m, 0.0).map(|b| (b.0, b.2))
+    };
+    assert_eq!(pop(100), pop(300));
+    // A turned box: every pixel painted lies inside it (a pixel's slack).
+    let mut m = load(
+        "/scene { gsave 100 60 translate 30 rotate [-30 -20 60 40] { 0.3 /slide-right { 1 1 1 setrgbcolor 0 0 60 40 rectfill } motion } within grestore } def",
+    );
+    let f = m.render_at(0.0).unwrap();
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let mut painted = 0;
+    for y in 0..f.height {
+        for x in 0..f.width {
+            let o = ((y * f.width + x) * 4) as usize;
+            if f.premultiplied[o] > 8 {
+                painted += 1;
+                // Back to the box's own axes (y up, about its centre).
+                let (dx, dy) = (x as f64 + 0.5 - 100.0, 120.0 - (y as f64 + 0.5) - 60.0);
+                let (u, v) = (cos * dx + sin * dy, -sin * dx + cos * dy);
+                assert!(
+                    u.abs() < 31.0 && v.abs() < 21.0,
+                    "({x}, {y}) is outside the turned box"
+                );
+            }
+        }
+    }
+    assert!(painted > 200, "{painted}");
+    // Nested boxes: confined to the outer box.
     let mut m = load(
         "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",
     );
