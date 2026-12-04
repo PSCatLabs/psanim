@@ -257,3 +257,28 @@ test("a pause while a new program opens is kept when it opens", async () => {
   await settle();
   assert.equal(p.playing, false, "the pause stood");
 });
+
+test("a seek after a timeout settles with the restarted frame's result", async () => {
+  const { p, worker } = await player({ timeout: "30" });
+  worker.holds = (d) => d.type === "frame";
+  p.seek(2);
+  await until(() => worker.terminated, "stopped");
+  assert.equal(await p.seek(0.5), true, "drawn in the new engine");
+  assert.equal(env.workers.at(-1).frames.at(-1).at, 0.5);
+});
+
+test("a program that arrives while the player is detached opens when it is put back", async () => {
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const p = new PsAnimPlayer();
+  p.setAttribute("autoplay", "");
+  p.isConnected = false;
+  const before = env.workers.length;
+  p.source = "% fetched after removal";
+  await settle();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(env.workers.length, before, "no engine for a detached player");
+  p.isConnected = true;
+  p.connectedCallback();
+  await until(() => p.meta && env.workers.at(-1).frames.length > 0, "opened and drew once connected");
+  await until(() => p.playing, "and autoplays");
+});

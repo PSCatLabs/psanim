@@ -191,6 +191,12 @@ export class PsAnimPlayer extends HTMLElement {
    * a new engine when the engine is busy (a newer program does not wait
    * behind a slow frame) or a timeout stopped the last one. */
   async #open(fromSource = false) {
+    // Detached (a src fetch that came back after removal, or a program set
+    // before the element is put in a page): connectedCallback opens it.
+    if (!this.isConnected) {
+      if (fromSource && this.hasAttribute("autoplay")) this.playAfterOpen = true;
+      return;
+    }
     const generation = ++this.generation;
     const text = this._source;
     // Autoplay is for a program given to it, not for a restart after a
@@ -361,14 +367,10 @@ export class PsAnimPlayer extends HTMLElement {
   }
 
   /** Go to `time` and draw it. A promise of whether it drew. After a
-   * timeout this starts a new engine, which draws the time once open. */
+   * timeout this starts a new engine and draws the time once it is open. */
   seek(time) {
     this.time = Math.max(0, Math.min(time, this.meta?.duration ?? 0));
-    if (this.stopped) {
-      this.#showTime();
-      this.#open();
-      return Promise.resolve(false);
-    }
+    if (this.stopped) this.#open();   // the request waits for the open
     return this.#request();
   }
 
