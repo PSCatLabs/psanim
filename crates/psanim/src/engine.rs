@@ -1722,13 +1722,20 @@ impl Movie {
         given
     }
 
-    /// Run one of the engine's own save/restore programs with no caps and
-    /// no stop flag, then put the frame's caps and the flag back. Only
-    /// after the same program was cut short under them: `set_limits` also
-    /// starts the memory cap's count again from here.
+    /// Run one of the engine's own save/restore programs again, after the
+    /// same program was cut short, with no time cap and no stop flag (the
+    /// two that are read after a run that already did its work), then put
+    /// the frame's caps and the flag back. A step cap stays: the program's
+    /// names are looked up like any other, so a movie that redefined
+    /// `restore` would otherwise run its own code without a bound. The
+    /// frame's memory cap stays too, its count started again from here.
     fn unbudgeted(&mut self, phase: Phase, program: &str) -> Result<(), Error> {
+        let mut limits = Limits::none().with_max_steps(PLUMBING_STEPS);
+        if let Some(max) = self.frame_limits.max_memory {
+            limits = limits.with_max_memory(max);
+        }
         self.interp
-            .set_limits(Limits::none())
+            .set_limits(limits)
             .map_err(|e| Error::new(phase, "internal", e.to_string()))?;
         self.interp.set_interrupt(None);
         let ran = self.exec(phase, program);
@@ -1884,6 +1891,10 @@ fn host_params(params: &BTreeMap<String, Param>) -> BTreeMap<String, Value> {
         .map(|(k, v)| (k.clone(), v.to_value()))
         .collect()
 }
+
+/// The step cap on a rerun of the engine's own save/restore plumbing
+/// ([`Movie::unbudgeted`]): far above the three steps it takes.
+const PLUMBING_STEPS: u64 = 10_000;
 
 /// The run was stopped from outside the program, by a cap on its steps,
 /// time or memory or by the host's stop flag, rather than by an error of
@@ -2637,6 +2648,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The recovery of a guard cut short runs `restore` by name again, so a
+    /// movie that redefined it gets a bounded run there too, not a hang.
+    #[test]
+    fn a_redefined_restore_is_bounded_in_the_recovery() {
+        let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+            /n 0 def /step { /n n 1 add def } def
+            /restore { { } loop } def
+            /scene { 0 0 8 8 rectfill } def";
+        let opts = Options {
+            budget: Budget {
+                setup: Limits::none(),
+                frame: Limits::none().with_max_time(std::time::Duration::from_millis(100)),
+            },
+            ..Options::default()
+        };
+        let mut m = Movie::load(src, &opts).unwrap();
+        let t0 = std::time::Instant::now();
+        let Err(e) = m.render_frame(3) else {
+            panic!("the redefined restore ran to the end")
+        };
+        assert_eq!(e.kind, "limitexceeded", "{e}");
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t0.elapsed()
+        );
     }
 
     /// The stop flag already up when a frame starts: the rollback stops
