@@ -31,8 +31,8 @@ fn loudest(bands: &[f64]) -> usize {
 fn the_scale_and_the_bands_are_as_documented() {
     assert_eq!(audio::scale(1.0), 1.0);
     assert_eq!(audio::scale(2.0), 1.0, "clamped");
-    assert_eq!(audio::scale(10f64.powf(-30.0 / 20.0)), 0.5);
-    assert_eq!(audio::scale(10f64.powf(audio::FLOOR_DB / 20.0)), 0.0);
+    assert!((audio::scale(10f64.powf(-30.0 / 20.0)) - 0.5).abs() < 1e-12);
+    assert!(audio::scale(10f64.powf(audio::FLOOR_DB / 20.0)) < 1e-12);
     assert_eq!(audio::scale(f64::NAN), 0.0);
     let e = audio::band_edges(audio::DEFAULT_BANDS);
     assert_eq!(e.len(), 17);

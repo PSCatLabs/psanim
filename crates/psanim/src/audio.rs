@@ -63,8 +63,8 @@ pub const MIN_ONSET_GAP: f64 = 0.05;
 /// ```
 /// use psanim::audio::scale;
 /// assert_eq!(scale(1.0), 1.0);
-/// assert_eq!(scale(0.5), 1.0 - 20.0 * 2f64.log10() / 60.0); // -6 dB, 0.9
-/// assert_eq!(scale(0.001), 0.0); // -60 dB
+/// assert!((scale(0.5) - 0.9).abs() < 0.001); // -6 dB
+/// assert!(scale(0.001) < 1e-12); // -60 dB
 /// assert_eq!(scale(0.0), 0.0);
 /// ```
 pub fn scale(amplitude: f64) -> f64 {

@@ -102,10 +102,14 @@ default.
 
 How a producer windows the sound, and which FFT it uses, is its own
 choice: the contract fixes what a sound reads, and the fixture below
-checks it. The reference producer in the tests shares each FFT bin's
-power between the bands by how much of the bin's width falls in each.
-It passes with a Hann or a Blackman window of 4096 samples, and with a
-Hann window of 8192. A live feed turns off any smoothing its platform
+checks it at the default 16 bands. The reference producer in the tests
+shares each FFT bin's power between the bands by how much of the bin's
+width falls in each. It passes with a Hann or a Blackman window of 4096
+samples, and with a Hann window of 8192. Giving each bin wholly to the
+band its centre falls in does not pass with 4096 samples: the lowest
+band gets one bin and the next three, and the sweep lingers in band 1
+(measured 0.63 s in band 0 and 1.38 s in band 1, against one second
+each). So a producer with a 4096-sample window shares its bins too. A live feed turns off any smoothing its platform
 adds (an `AnalyserNode`'s `smoothingTimeConstant` is set to 0). Smoothing
 over time belongs to the movie: `signalago` and `signalseries`.
 
