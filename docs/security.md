@@ -60,10 +60,13 @@ Be precise about these before hosting psanim for others:
   16 canvases per interpreter.
 - **Total work is frames × per-frame budget.** A program may declare a
   long duration; bound `Options::duration` and the output size yourself.
-- **In the browser** (`psanim-wasm`) there is no clock, so only the step
-  limit applies, and the module shares a thread with the page: a frame
-  that takes long blocks it. Use a step limit (the player sets 50 M) or a
-  worker.
+- **In the browser** (`psanim-wasm`) there is no clock, so inside the
+  engine only the step limit applies. `<psanim-player>` and
+  `<psanim-widget>` run it in a Worker of their own and terminate the
+  Worker when an open or a frame runs past their `timeout` (5000 ms unless
+  set); with `thread="main"`, or `PsAnim` used directly, the module shares
+  a thread with the page and a frame that takes long blocks it, bounded
+  only by the step limit (the elements set 50 M).
 - **Not a sandbox.** These are resource and access controls inside one
   process, built on PSCat's (see PSCat's `SECURITY.md`). They have not had
   an adversarial audit. For hostile input, add an operating-system

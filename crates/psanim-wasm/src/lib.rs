@@ -462,6 +462,27 @@ pub extern "C" fn pa_error_text_len() -> usize {
     with(|s| s.text.len())
 }
 
+/// Put what the program has printed (`print`, `=`, `==`, `pstack`) since
+/// the last call where [`pa_out_ptr`] reads it, and forget it here: after
+/// a [`pa_load`], what the code before `animation` and the setup printed;
+/// after a [`pa_render`], what that frame printed. Returns the length (0
+/// when nothing was printed or no movie is loaded). The movie keeps 64 KB
+/// between calls; past that the text ends with a line saying it was cut.
+/// A failed load or frame puts what it printed in its error's `printed`;
+/// after a failed frame the movie still holds that text, so the next call
+/// here returns it again (a page that showed the error takes it first).
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_take_printed() -> i32 {
+    with(|s| {
+        s.out = s
+            .movie
+            .as_mut()
+            .map(|m| m.take_printed().text)
+            .unwrap_or_default();
+        s.out.len() as i32
+    })
+}
+
 /// Interpreter steps the last frame took (when a step cap is set).
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_last_steps() -> f64 {
@@ -633,6 +654,28 @@ mod tests {
                 .lines()
                 .any(|l| l == "clock-digital")
         );
+
+        // What the program printed: the setup's after the load, each
+        // frame's after its render, and nothing twice.
+        let talk = "(setup) print << /Size [8 8] /Duration 1 >> animation
+                    /scene { (t=) print now == 0 0 8 8 rectfill } def";
+        // SAFETY: `talk` is a live string.
+        assert_eq!(unsafe { pa_load(talk.as_ptr(), talk.len(), 1.0, 1e6) }, 0);
+        assert!(pa_take_printed() > 0);
+        assert_eq!(string(pa_out_ptr(), pa_out_len()), "setup");
+        assert_eq!(pa_take_printed(), 0, "taken once");
+        assert_eq!(pa_render(0.5), 0);
+        pa_take_printed();
+        assert_eq!(string(pa_out_ptr(), pa_out_len()), "t=0.5\n");
+        let fails = "<< /Size [8 8] >> animation /scene { (before) print nosuchword } def";
+        // SAFETY: `fails` is a live string.
+        assert_eq!(unsafe { pa_load(fails.as_ptr(), fails.len(), 1.0, 1e6) }, 0);
+        assert_eq!(pa_render(0.0), 1);
+        assert!(string(pa_error_ptr(), pa_error_len()).contains("\"printed\":\"before\""));
+        pa_take_printed();
+        assert_eq!(string(pa_out_ptr(), pa_out_len()), "before");
+        pa_unload();
+        assert_eq!(pa_take_printed(), 0, "no movie, nothing printed");
 
         // A native thread must not leave an interpreter for thread-local
         // teardown to drop (the interpreter's own thread-locals may go

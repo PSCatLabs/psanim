@@ -9,6 +9,7 @@
 //   engine.setSignal("clock", 12 * 3600);               // live inputs
 //   engine.event("click", 3.2);                         // an event at movie time 3.2
 //   if (!engine.unchanged(1.3)) draw(engine.render(1.3)); // skip a frame that would repeat
+//   console.log(engine.takePrinted());                  // what the program printed since
 //
 // The module is the same engine as the native `psanim` binary; there is no
 // generated glue, only the C ABI in crates/psanim-wasm.
@@ -197,6 +198,18 @@ export class PsAnim {
   recordSignalBank(prefix, t, values) {
     this.#withDoubles(values, (vp, n) =>
       this.#withString(prefix, (p, len) => this.x.pa_record_signal_bank(p, len, t, vp, n)));
+  }
+
+  /**
+   * What the program printed (`print`, `=`, `==`, `pstack`) since the last
+   * call, and forget it: after `open`, what the setup printed; after
+   * `render`, what that frame printed. "" when nothing was. A failed
+   * frame's text is also in its error's `info.printed`, and is returned
+   * here again unless taken. Kept to 64 KB between calls.
+   */
+  takePrinted() {
+    const n = this.x.pa_take_printed();
+    return n > 0 ? this.#string(this.x.pa_out_ptr(), n) : "";
   }
 
   /** Interpreter steps the last frame took. */

@@ -2,8 +2,9 @@
 
 Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
-as the native build. Tested in Node 24 and in Chromium (through
-Playwright); not yet tested in Firefox or Safari.
+as the native build. Tested in Node 24, in Chrome and in Playwright's
+WebKit build (through Playwright); not yet tested in Firefox or in Safari
+itself.
 
 ## Build
 
@@ -25,8 +26,62 @@ most of that is PSCat's embedded fonts and libraries.
 ```
 
 `<psanim-player>` (`web/player.js`) gives play, pause, a scrubber and an
-error panel showing the engine's own message. Or drive the engine
-directly (`web/psanim.js`):
+error panel showing the engine's own message. Serve `psanim.js`,
+`drivers.js`, `widget-core.js`, `widget-worker.js` and `psanim.wasm`
+beside `player.js`: a page with only `player.js` and `psanim.js` does not
+load.
+
+The player renders in a Worker of its own where the browser has
+`OffscreenCanvas` and module Workers, so a heavy frame does not hold up
+the page: the scrubber and the clock run on, one frame is drawn at a
+time, and the next one drawn is the newest time asked for (a slow movie
+drops frames). Opening the movie or drawing one frame may take
+`timeout` milliseconds (5000 unless set); past that the player
+terminates the Worker, pauses and shows the error, and a seek, play or
+new program starts another. `thread="main"` keeps the engine on the
+page's thread, as where Workers are missing; there only the step budget
+(50 M steps) stops a frame. `player.thread` says which it got.
+
+| Attribute | |
+|---|---|
+| `src` | URL of the program (or set `player.source`) |
+| `autoplay`, `loop` | |
+| `scale` | pixels per canvas unit (default: fit the element's width) |
+| `wasm` | URL of `psanim.wasm` (default: beside `player.js`) |
+| `thread` | `worker` (default) or `main` |
+| `timeout` | milliseconds for an open or a frame in a Worker (default 5000) |
+
+| Event | `detail` |
+|---|---|
+| `psanim-load` | the movie's metadata |
+| `psanim-error` | the structured error; `printed` holds what the program printed before it failed |
+| `psanim-print` | `{ text, phase, time }`: what the program printed; `phase` is `"setup"` for the open (the code before `animation` and the setup), else `"frame"` with the movie time |
+
+`player.draw()` and `player.seek(t)` return a promise of whether the
+frame drew. `<psanim-widget>` dispatches the same three events.
+
+What was run for the player in a Worker (#6), the page served over
+HTTP, on an Apple M4 laptop. In Chrome 158 (through Playwright): a movie
+whose frames past 2 s take about 2 s, with `timeout="800"`, played from
+1.8 s; the player stopped the Worker about 1 s after play, paused at the
+frame that ran over (2.01 s) with the error shown, and the page's own
+animation frames never waited more than 17.6 ms meanwhile; a seek then
+drew in a new Worker, without playing on although the player had
+`autoplay`. The same frame with `thread="main"` held the page for 1.8 s.
+Printed text arrived as `psanim-print` (setup once, then each frame
+drawn), and a failing frame's text once, in the error's `printed`. The
+pointer reached the program after the canvas was replaced. In the
+playground (`autoplay loop`) a frame over the default 5 s was stopped
+and a scrub drew the new time, paused; its panel showed the setup line,
+each frame's line and the error. The widgets demo still drew all eight
+widgets in Workers. In Playwright's WebKit 27.2 (not Safari) a smaller
+set passed: the Worker, setup and frame prints, the 800 ms timeout and a
+seek after it, a PostScript error's `printed`, and `thread="main"`; the
+longest animation-frame gap during the slow frame was 39 ms. Not run:
+Firefox (Playwright's build would not start on this machine) and Safari
+itself.
+
+Or drive the engine directly (`web/psanim.js`):
 
 ```js
 import { PsAnim } from "./psanim.js";
@@ -43,7 +98,14 @@ engine.open(engine.catalog("ledmatrix"), { params: { Grid: [65, 5], Colour: [1, 
 engine.catalogNames();                       // ["clock-analog", "clock-digital", ...]
 engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, keeping the earlier ones
 engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
+engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
 ```
+
+`takePrinted()` returns what the program printed (`print`, `=`, `==`,
+`pstack`) since the last call and forgets it: after `open`, the setup's
+text; after `render`, that frame's. The engine keeps 64 KB between
+calls, then ends the text with a line saying it was cut. A failed frame's
+text is also in its error's `info.printed`.
 
 A parameter that is a string or a number is a number if it parses as
 one, else text (`"[SALE]"` stays text: a string is never read as
@@ -65,7 +127,7 @@ Node; it has not yet been run in a browser page.
 For a movie that keeps running in a page, with live inputs and no
 controls, use `<psanim-widget>` (`web/widget.js`). It renders in a
 Worker of its own where the browser has `OffscreenCanvas`, so serve
-`widget-worker.js` and `widget-core.js` beside it. `docs/widgets.md` says
+`drivers.js`, `widget-worker.js` and `widget-core.js` beside it. `docs/widgets.md` says
 what it does and `web/widgets.html` is a demo.
 
 Errors throw `PsAnimError` with `.info`, the same structured error the
@@ -100,14 +162,18 @@ Native is about 1.5 to 2 times faster per thread and uses every core.
 
 ## What the browser build does not do
 
-- **Threads.** One movie renders on the page's main thread. Run it in a
-  Worker for heavy pieces (the module is self-contained and works there;
-  not packaged yet).
-- **Time limits.** There is no clock in this target, so only the step
-  limit bounds a frame.
+- **Threads inside a movie.** One movie renders on one thread: the
+  player's or widget's Worker, or the page's thread with `thread="main"`.
+- **Time limits inside the engine.** There is no clock in this target, so
+  the engine itself stops a frame only at its step limit. The elements add
+  a wall-clock limit from outside, by terminating their Worker
+  (`timeout`); `PsAnim` used directly has none.
 - **Files.** A program can `run` PSCat's built-in libraries and nothing
   else: no images from disk, no font packs.
 - **Video export.** The page plays; it does not encode. (WebCodecs could;
   not built.)
 - **Stateful and persistent movies** play, but seeking backward replays
-  from a checkpoint and can stall on a long one.
+  from a checkpoint, and a long replay counts against the player's
+  `timeout`: one that runs past it is stopped, and seeking there again
+  replays again, so that time cannot be reached until `timeout` is
+  raised.

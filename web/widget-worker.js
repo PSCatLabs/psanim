@@ -1,9 +1,10 @@
-// widget-worker.js: one <psanim-widget>'s engine, off the page's main thread.
+// widget-worker.js: one <psanim-widget>'s or <psanim-player>'s engine, off
+// the page's main thread (drivers.js WorkerDriver starts it).
 //
-// The widget posts, in order:
+// The element posts, in order:
 //   { type: "init", module, canvas }   a compiled psanim.wasm and the widget's
 //                                      OffscreenCanvas (transferred)
-//   { type: "open", id, text | entry, params, scale, want }
+//   { type: "open", id, text | entry, params, scale, want, maxScale }
 //   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...] }
 //   { type: "event", name, t }  { type: "clear", name }
 // and gets back, for each message with an id,
@@ -13,7 +14,7 @@
 // posted after a clear is added after it.
 //
 // A frame that never finishes is the page's to stop: it terminates this
-// Worker (the widget's `timeout`), which is why each widget has its own.
+// Worker (the element's `timeout`), which is why each element has its own.
 
 import { PsAnim, PsAnimError } from "./psanim.js";
 import { openMovie, drawFrame } from "./widget-core.js";

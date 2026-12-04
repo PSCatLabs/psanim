@@ -7,7 +7,7 @@ procedure. A release is a GitHub Release with:
 |---|---|
 | `psanim-X.Y.Z-aarch64-apple-darwin.tar.gz` | the CLI for macOS on Apple silicon, built on `macos-latest` |
 | `psanim-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | the CLI for Linux on x86_64, needing glibc 2.28 or newer: built on `ubuntu-latest` with `cargo zigbuild` against glibc 2.28, checked to need no newer symbol, and run in Debian 10 (glibc 2.28) and Debian 12 |
-| `psanim-web-X.Y.Z.zip` | the browser engine `psanim.wasm` and the player (`player.js`, `psanim.js`, the widget files), with `docs/wasm.md` and `docs/widgets.md` |
+| `psanim-web-X.Y.Z.zip` | the browser engine `psanim.wasm` and the player (`player.js`, `psanim.js`, `drivers.js`, the widget files), with `docs/wasm.md` and `docs/widgets.md` |
 | `SHA256SUMS` | the SHA-256 of each of the above |
 
 Each archive also carries `README.md`, psanim's two licences, and under

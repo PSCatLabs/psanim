@@ -577,6 +577,7 @@ def build_playground():
                      + "\n".join("  " + l if l else l for l in block.rstrip("\n").split("\n")) + "\n} def\n")
         examples[title] = block
     examples["Pointer (move over the canvas)"] = part("pointer.ps")
+    examples["Printing (what it prints shows below)"] = part("printing.ps")
     body = part("playground.html").replace("{{EXAMPLES}}", json.dumps(examples))
     write("playground.html", shell("playground.html", "Playground", body, wide=True))
 
@@ -625,7 +626,7 @@ def copy_assets():
     for f in LOGO_ASSETS:
         shutil.copy(ROOT / "docs/img" / f, SITE / "img" / f)
     shutil.copy(ROOT / "scripts/site/source-viewer.js", SITE / "source-viewer.js")
-    for f in ["psanim.js", "player.js", "widget.js", "widget-core.js", "widget-worker.js"]:
+    for f in ["psanim.js", "player.js", "drivers.js", "widget.js", "widget-core.js", "widget-worker.js"]:
         shutil.copy(ROOT / "web" / f, SITE / f)
     # The widgets demo is a page of web/ as written; on the site it gets the favicon too,
     # unless it already links an icon of its own.

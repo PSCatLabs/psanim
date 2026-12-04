@@ -1,10 +1,13 @@
-// <psanim-player>'s src attribute in Node, with fetches the test controls:
+// <psanim-player> in Node: its src attribute, with fetches the test
+// controls, and its frames, timeout and printed output against a fake Worker:
 //   node --test web/test/*.test.mjs   (crates/psanim/tests/web.rs runs it)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { env, settle } from "./dom.mjs";
+import { env, settle, animationFrame, emptyWasm } from "./dom.mjs";
 
 const { PsAnimPlayer } = await import("../player.js");
+env.fetches.set(new URL("../psanim.wasm", import.meta.url).href,
+  () => ({ ok: true, arrayBuffer: async () => emptyWasm.buffer }));
 
 /** A fetch of `url` that answers only when the test says. */
 function held(url) {
@@ -53,4 +56,229 @@ test("setting source supersedes a src fetch still in flight", async () => {
   a.text("% movie A");
   await settle();
   assert.equal(p.source, "% set directly");
+});
+
+/** Wait (in real time) until `f()` is true. */
+async function until(f, what) {
+  const deadline = Date.now() + 5000;
+  while (!f() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 2));
+  assert.ok(f(), what);
+}
+
+/** A player open on a pure movie of `duration` seconds, in a fake Worker. */
+async function player(attrs = {}, setup = () => {}) {
+  env.now = 0;
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const p = new PsAnimPlayer();
+  for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, v);
+  const before = env.workers.length;
+  p.source = "% a movie";
+  await until(() => env.workers.length > before, "a worker was started");
+  const worker = env.workers.at(-1);
+  setup(worker);
+  await until(() => p.meta && worker.frames.length > 0, "the movie opened and drew");
+  return { p, worker };
+}
+
+const events = (p, type) => p.listeners.filter((e) => e.type === type).map((e) => e.detail);
+
+test("the player renders in a Worker and sends the pointer with each frame", async () => {
+  const { p, worker } = await player();
+  assert.equal(p.thread, "worker");
+  assert.equal(worker.opens.length, 1);
+  p.pointer.x = 12;
+  await p.seek(2);
+  const last = worker.frames.at(-1);
+  assert.equal(last.at, 2);
+  assert.equal(last.signals.mousex, 12);
+  assert.ok("mousey" in last.signals && "mousedown" in last.signals);
+});
+
+test("what the program printed is a psanim-print event, setup and frames", async () => {
+  const { p } = await player({}, (w) => {
+    w.printed = (d) => (d.type === "open" ? "setup text" : `at ${d.at}\n`);
+  });
+  // The open was answered before the test set `printed`: open again.
+  p.source = "% again";
+  await until(() => events(p, "psanim-print").some((d) => d.phase === "setup"), "setup printed");
+  await p.seek(1.5);
+  const prints = events(p, "psanim-print");
+  assert.deepEqual(prints.find((d) => d.phase === "setup"), { text: "setup text", phase: "setup", time: null });
+  assert.ok(prints.some((d) => d.phase === "frame" && d.time === 1.5 && d.text === "at 1.5\n"), JSON.stringify(prints));
+});
+
+test("one frame at a time: a scrub during a slow frame draws its last position once", async () => {
+  const { p, worker } = await player();
+  const drawn = worker.frames.length;
+  worker.holds = (d) => d.type === "frame";
+  p.seek(1);
+  await until(() => worker.frames.length === drawn + 1, "the slow frame began");
+  for (const t of [1.2, 1.4, 1.6, 3.3]) p.seek(t);
+  await settle();
+  assert.equal(worker.frames.length, drawn + 1, "nothing more is sent while a frame is drawn");
+  worker.holds = () => false;
+  worker.release();
+  await until(() => worker.frames.length === drawn + 2, "the newest time was drawn next");
+  await settle();
+  assert.equal(worker.frames.length, drawn + 2, "once");
+  assert.equal(worker.frames.at(-1).at, 3.3);
+});
+
+test("a frame past the timeout stops the Worker; a seek starts another", async () => {
+  const { p, worker } = await player({ timeout: "30" });
+  worker.holds = (d) => d.type === "frame";
+  p.play();
+  env.now = 500;
+  animationFrame();
+  await until(() => worker.terminated, "the stuck worker was stopped");
+  assert.equal(p.playing, false, "paused");
+  assert.match(p.err.textContent, /the frame at 0.50 s took longer than 30 ms/);
+  assert.equal(p.time, 0.5, "the scrubber is put back at the frame that ran over");
+  assert.ok(events(p, "psanim-error").some((d) => /took longer/.test(d.message)));
+  assert.equal(p.thread, null);
+  // A draw (what a pointer move asks for) does not start another: it would only time out again.
+  const workers = env.workers.length;
+  await p.draw();
+  assert.equal(env.workers.length, workers);
+  p.seek(0.5);
+  await until(() => env.workers.length === workers + 1, "a seek started a new worker");
+  const fresh = env.workers.at(-1);
+  await until(() => fresh.frames.length > 0, "and drew");
+  assert.equal(fresh.frames.at(-1).at, 0.5);
+  assert.equal(p.err.textContent, "");
+});
+
+test("a new program does not wait behind a slow frame", async () => {
+  const { p, worker } = await player();
+  worker.holds = (d) => d.type === "frame";
+  p.seek(2);
+  await until(() => worker.held.length === 1, "a slow frame");
+  const workers = env.workers.length;
+  p.source = "% edited";
+  await until(() => env.workers.length === workers + 1, "a new worker for the new program");
+  assert.ok(worker.terminated, "the busy one was stopped");
+  const fresh = env.workers.at(-1);
+  await until(() => fresh.frames.length > 0, "the new program drew");
+  assert.equal(p.err.textContent, "", "the old frame's end is not an error");
+});
+
+test("thread=main renders on the page's thread", async () => {
+  // The fake module has no exports: opening fails, but on the page's thread.
+  const p = new PsAnimPlayer();
+  p.setAttribute("thread", "main");
+  const workers = env.workers.length;
+  p.source = "% a movie";
+  await until(() => p.err.textContent !== "", "the open finished");
+  assert.equal(env.workers.length, workers, "no worker");
+  assert.equal(p.thread, "main");
+});
+
+test("removed from the page the Worker stops; put back, it opens again", async () => {
+  const { p, worker } = await player();
+  await p.seek(1.25);
+  p.disconnectedCallback();
+  assert.ok(worker.terminated);
+  assert.equal(p.thread, null);
+  const workers = env.workers.length;
+  p.connectedCallback();
+  await until(() => env.workers.length === workers + 1 && env.workers.at(-1).frames.length > 0, "opened and drew again");
+  assert.equal(env.workers.at(-1).frames.at(-1).at, 1.25, "at the time it had");
+});
+
+test("a frame that fails while playing pauses, and the frames asked for meanwhile are not drawn", async () => {
+  const { p, worker } = await player();
+  const drawn = worker.frames.length;
+  worker.holds = (d) => d.type === "frame";
+  p.play();
+  for (let k = 1; k <= 5; k++) {
+    env.now = k * 50;
+    animationFrame();
+  }
+  await until(() => worker.held.length === 1, "one frame being drawn");
+  const original = worker.onmessage;
+  // Answer the frame being drawn with a program error.
+  const id = Math.max(...p.driver.calls.keys());
+  worker.held = [];
+  original({ data: { id, ok: false, info: { kind: "undefined", message: "boom" }, text: "boom", ps: true } });
+  await settle();
+  assert.equal(p.playing, false);
+  assert.equal(p.err.textContent, "boom");
+  assert.equal(worker.frames.length, drawn + 1, "no second frame after the error");
+  assert.equal(events(p, "psanim-error").filter((d) => d.message === "boom").length, 1);
+});
+
+test("after a timeout, a seek on an autoplay player draws there without playing on", async () => {
+  const { p, worker } = await player({ timeout: "30", autoplay: "" });
+  assert.equal(p.playing, true, "autoplay played the program given");
+  worker.holds = (d) => d.type === "frame";
+  env.now += 500;
+  animationFrame();
+  await until(() => worker.terminated, "stopped");
+  const workers = env.workers.length;
+  p.seek(1);
+  await until(() => env.workers.length === workers + 1 && env.workers.at(-1).frames.length > 0, "drew in a new worker");
+  assert.equal(p.playing, false, "not playing into the slow frame again");
+  assert.equal(env.workers.at(-1).frames.at(-1).at, 1);
+});
+
+test("play after an open that timed out starts another engine", async () => {
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const p = new PsAnimPlayer();
+  p.setAttribute("timeout", "30");
+  const before = env.workers.length;
+  env.holds = (d) => d.type === "open";
+  p.source = "% slow to open";
+  await until(() => env.workers.length > before && env.workers.at(-1).terminated, "the open timed out");
+  env.holds = undefined;
+  assert.equal(p.meta, null);
+  assert.match(p.err.textContent, /opening the movie took longer than 30 ms/);
+  p.play();
+  await until(() => env.workers.length === before + 2 && p.meta, "play started another and opened");
+  await until(() => p.playing, "and plays");
+});
+
+test("a pause while a new program opens is kept when it opens", async () => {
+  const { p } = await player();
+  p.play();
+  assert.equal(p.playing, true);
+  env.holds = (d) => d.type === "open";
+  // A frame is in flight or not: either way the open goes to a Worker that holds it.
+  const before = env.workers.length;
+  p.source = "% another";
+  p.pause();
+  await settle();
+  const w = env.workers.length > before ? env.workers.at(-1) : null;
+  env.holds = undefined;
+  const target = w ?? env.workers.at(-1);
+  await until(() => target.held.length > 0 || p.meta, "the open is held");
+  target.holds = () => false;
+  target.release();
+  await until(() => target.opens.length > 0 && p.opening == null, "opened");
+  await settle();
+  assert.equal(p.playing, false, "the pause stood");
+});
+
+test("a seek after a timeout settles with the restarted frame's result", async () => {
+  const { p, worker } = await player({ timeout: "30" });
+  worker.holds = (d) => d.type === "frame";
+  p.seek(2);
+  await until(() => worker.terminated, "stopped");
+  assert.equal(await p.seek(0.5), true, "drawn in the new engine");
+  assert.equal(env.workers.at(-1).frames.at(-1).at, 0.5);
+});
+
+test("a program that arrives while the player is detached opens when it is put back", async () => {
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const p = new PsAnimPlayer();
+  p.setAttribute("autoplay", "");
+  p.isConnected = false;
+  const before = env.workers.length;
+  p.source = "% fetched after removal";
+  await settle();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(env.workers.length, before, "no engine for a detached player");
+  p.isConnected = true;
+  p.connectedCallback();
+  await until(() => p.meta && env.workers.at(-1).frames.length > 0, "opened and drew once connected");
+  await until(() => p.playing, "and autoplays");
 });

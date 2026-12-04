@@ -21,7 +21,8 @@ how far the idea could go.
   `clearEvents(name)`), backed by `Movie::push_event` /
   `Movie::clear_events` in the engine.
 - **A Worker of its own per widget** (`web/widget-worker.js`, shared code
-  in `web/widget-core.js`): where the browser has `OffscreenCanvas` and
+  in `web/widget-core.js` and `web/drivers.js`, which `<psanim-player>`
+  uses too since #6): where the browser has `OffscreenCanvas` and
   module Workers, each widget's engine runs in a Worker and draws into the
   widget's canvas through an `OffscreenCanvas`, so a heavy frame does not
   hold up the page. The page keeps the clock, the inputs and the decision
@@ -30,6 +31,11 @@ how far the idea could go.
   terminated and an error shown; a new `src`, `entry` or `params` starts
   another. `thread="main"` keeps the engine in the page, which is also
   what happens where Workers are missing.
+- **Printed output** (#6): what the program prints, at open and in each
+  frame it draws, reaches the page as a `psanim-print` event (`detail`:
+  `{ text, phase, time }`), from the widget and the player alike; a
+  frame the engine sleeps through prints nothing. `docs/wasm.md` has the
+  player's attributes and events.
 - **A demo**, `web/widgets.html`: a digital clock and an analog clock
   (the catalog's clocks on the `clock` signal), a pointer toy reacting to
   hover and clicks, the catalog's eyes following the pointer anywhere on
@@ -552,8 +558,9 @@ The owner asked whether the widget framework should live in a repository
 of its own, depending on psanim (and through it PSCat) by git pin, as
 psanim depends on PSCat.
 
-- **Would move**: `web/widget.js`, `web/widget-core.js`,
-  `web/widget-worker.js`, `web/widgets.html`, most of this note (the host
+- **Would move**: `web/widget.js`, `web/widgets.html` (`web/drivers.js`,
+  `web/widget-core.js` and `web/widget-worker.js` are the player's too
+  since #6, so they stay or are copied), most of this note (the host
   channels, time policies, sizing, sleep rules and the desktop sketch),
   and `hosts/macos/` (#161) with its feeds config. Possibly
   the native static library (`crates/psanim-ffi`, #160), since only
