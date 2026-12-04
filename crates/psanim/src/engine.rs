@@ -402,7 +402,10 @@ pub struct Movie {
     /// values left) and what each found: a live host that draws the same
     /// failing frame over and over loads the movie again once, not every
     /// time.
-    culprits: Vec<(Phase, String, Vec<String>, Option<String>)>,
+    culprits: Vec<(Phase, u64, String, Vec<String>, Option<String>)>,
+    /// Counts the host's changes to signals and events, so that a failure
+    /// after one is looked into again.
+    inputs: u64,
 }
 
 /// UTF-8 text a program showed in a font that reads one character per byte.
@@ -928,6 +931,7 @@ impl Movie {
             retrace: (!trace).then(|| Box::new((source.to_string(), options.clone()))),
             tracing: trace,
             culprits: Vec::new(),
+            inputs: 0,
         };
         if mode == Mode::Persistent {
             movie.reset_canvas()?;
@@ -1100,6 +1104,7 @@ impl Movie {
     /// render returns the panic.
     pub fn set_signal(&mut self, name: &str, value: f64) {
         self.ctx.borrow_mut().signals.set(name, value);
+        self.inputs += 1;
     }
 
     /// Add an event at movie time `t` to the track `name`, for
@@ -1107,11 +1112,13 @@ impl Movie {
     /// clicks or presses a key. See [`Signals::push_event`].
     pub fn push_event(&mut self, name: &str, t: f64) {
         self.ctx.borrow_mut().signals.push_event(name, t);
+        self.inputs += 1;
     }
 
     /// Forget the events of the track `name`.
     pub fn clear_events(&mut self, name: &str) {
         self.ctx.borrow_mut().signals.clear_events(name);
+        self.inputs += 1;
     }
 
     /// Add a reading of signal `name` taken at movie time `t`, keeping the
@@ -1121,6 +1128,7 @@ impl Movie {
     /// value a second ago, interpolated).
     pub fn record_signal(&mut self, name: &str, t: f64, value: f64) {
         self.ctx.borrow_mut().signals.record(name, t, value);
+        self.inputs += 1;
     }
 
     /// Set a bank of signals in one call: `values[k]` becomes the signal
@@ -1129,6 +1137,7 @@ impl Movie {
     /// each member.
     pub fn set_signal_bank(&mut self, prefix: &str, values: &[f64]) {
         self.ctx.borrow_mut().signals.set_bank(prefix, values);
+        self.inputs += 1;
     }
 
     /// Record a reading of a bank of signals taken at movie time `t`:
@@ -1137,6 +1146,7 @@ impl Movie {
     /// all) instead of [`crate::Signals::MAX_RECORDED`] each.
     pub fn record_signal_bank(&mut self, prefix: &str, t: f64, values: &[f64]) {
         self.ctx.borrow_mut().signals.record_bank(prefix, t, values);
+        self.inputs += 1;
     }
 
     /// Whether rendering the moment `time` now, with the signals and events
@@ -1433,23 +1443,27 @@ impl Movie {
     /// the frame is drawn again (`.pktrace`, `ProcTrace`). The answer is
     /// used only if that pass fails the same way, with the same values left.
     ///
-    /// The same failure (phase, message and values) gets the same answer
+    /// The same failure (phase, message and values, with no signal or event
+    /// changed since) gets the same answer
     /// without looking again, and after [`MAX_CULPRIT_LOOKS`] different ones
     /// none is looked for: each look runs the movie's setup again.
     fn culprit(&mut self, index: u64, time: f64, e: &Error) -> Option<String> {
-        if let Some((.., found)) = self
-            .culprits
-            .iter()
-            .find(|(p, m, stack, _)| *p == e.phase && *m == e.message && *stack == e.stack)
-        {
+        if let Some((.., found)) = self.culprits.iter().find(|(p, inputs, m, stack, _)| {
+            *p == e.phase && *inputs == self.inputs && *m == e.message && *stack == e.stack
+        }) {
             return found.clone();
         }
         if self.culprits.len() >= MAX_CULPRIT_LOOKS {
             return None;
         }
         let found = self.look_for_culprit(index, time, e);
-        self.culprits
-            .push((e.phase, e.message.clone(), e.stack.clone(), found.clone()));
+        self.culprits.push((
+            e.phase,
+            self.inputs,
+            e.message.clone(),
+            e.stack.clone(),
+            found.clone(),
+        ));
         found
     }
 

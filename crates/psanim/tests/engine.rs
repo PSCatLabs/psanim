@@ -354,6 +354,23 @@ fn a_stackleft_names_the_procedure_that_returned_it() {
             .message
             .contains("`b` returned")
     );
+    // And the same frame after a signal changed.
+    let mut m =
+        load("/a { 1 } def /b { 1 } def /scene { /level signal 0 gt { a } { b } ifelse } def");
+    m.set_signal("level", 1.0);
+    assert!(
+        m.render_frame(0)
+            .unwrap_err()
+            .message
+            .contains("`a` returned")
+    );
+    m.set_signal("level", 0.0);
+    assert!(
+        m.render_frame(0)
+            .unwrap_err()
+            .message
+            .contains("`b` returned")
+    );
     // A frame that works draws the same as it ever did: nothing is wrapped
     // unless a frame left operands.
     let mut ok = load("/sq { 0 0 4 4 rectfill } def /scene { 1 setgray sq } def");
