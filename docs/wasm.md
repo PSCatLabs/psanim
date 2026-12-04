@@ -15,7 +15,8 @@ scripts/build_wasm.sh                        # writes web/psanim.wasm
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
 small C ABI and the module has **no imports**, so it instantiates with
-`WebAssembly.instantiate(bytes, {})`. Size: about 13 MB, 5.8 MB gzipped;
+`WebAssembly.instantiate(bytes, {})`. Size: about 16 MB, 7 MB gzipped
+(16.4 MB and 7.1 MB as `scripts/build_wasm.sh` reported in December 2026);
 most of that is PSCat's embedded fonts and libraries.
 
 ## Use

@@ -12,6 +12,12 @@ code, built with Swift Package Manager alone (no Xcode project), over the
 native static library `crates/psanim-ffi` (issue #161; the library is
 #160).
 
+This README is the developer reference. The user guide, for someone who
+wants to install, run and configure widgets, is
+[Widgets on your Mac](../../docs/widgets-guide/mac.md) and
+[Configuring widgets](../../docs/widgets-guide/config.md), also on the
+docs site.
+
 ## Build
 
 Needs Rust (the workspace's toolchain) and Swift 6 (the Xcode

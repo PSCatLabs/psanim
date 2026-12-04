@@ -143,6 +143,7 @@ standard library of Python 3 (for the site).
 | [Staging](skills/psanim/references/stage.md), [type](skills/psanim/references/type.md), [diagrams, code, charts](skills/psanim/references/explain.md), [ink](skills/psanim/references/ink.md), [storytelling](skills/psanim/references/storytelling.md) | the libraries, by what you want to make; every example is run by the tests and rendered on the site |
 | [Patterns](skills/psanim/references/patterns.md), [craft](skills/psanim/references/craft.md), [pitfalls](skills/psanim/references/pitfalls.md), [modes](skills/psanim/references/modes.md) | the chapters, shared with the agent skill; every example is run by the tests |
 | [Vocabulary](skills/psanim/references/vocabulary.md), [library vocabulary](skills/psanim/references/vocabulary-libraries.md) | every word (generated) |
+| [Widgets on your Mac](docs/widgets-guide/mac.md) · [configuring them](docs/widgets-guide/config.md) · [in a web page](docs/widgets-guide/web.md) · [writing your own](docs/widgets-guide/writing.md) | the widgets user guide |
 | [Command line](docs/cli.md) · [Rust API](docs/rust.md) · [Browser](docs/wasm.md) · [Widgets](docs/widgets.md) | reference |
 | [Architecture](docs/architecture.md) | the model, the decisions, what was rejected |
 | [The expressive vocabulary](docs/vocabulary-design.md) · [its evaluation](docs/vocabulary-evaluation.md) | the five ideas behind the libraries, and what fresh agents did with them |

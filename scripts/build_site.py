@@ -77,6 +77,9 @@ def inline(text, link):
         return f"\0{len(codes) - 1}\0"
     text = re.sub(r"`([^`]+)`", stash, text)
     text = html.escape(text, quote=False)
+    # An image before a link: the link pattern would take its [alt](src).
+    text = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)",
+                  lambda m: f'<img class="shot" src="{link(m.group(2))}" alt="{m.group(1)}" loading="lazy">', text)
     text = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", lambda m: f'<a href="{link(m.group(2))}">{m.group(1)}</a>', text)
     text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
     text = re.sub(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])", r"<em>\1</em>", text)
@@ -160,6 +163,10 @@ DOCS = [
     ("guide/craft.html", "Craft", "skills/psanim/references/craft.md", "Guide"),
     ("guide/pitfalls.html", "Pitfalls", "skills/psanim/references/pitfalls.md", "Guide"),
     ("guide/modes.html", "State, inputs, blur", "skills/psanim/references/modes.md", "Guide"),
+    ("widgets/mac.html", "Widgets on your Mac", "docs/widgets-guide/mac.md", "Widgets"),
+    ("widgets/config.html", "Configuring widgets", "docs/widgets-guide/config.md", "Widgets"),
+    ("widgets/web.html", "Widgets in a web page", "docs/widgets-guide/web.md", "Widgets"),
+    ("widgets/writing.html", "Writing your own", "docs/widgets-guide/writing.md", "Widgets"),
     ("libraries/stage.html", "Staging: boxes, themes, motions", "skills/psanim/references/stage.md", "Libraries"),
     ("libraries/type.html", "Type", "skills/psanim/references/type.md", "Libraries"),
     ("libraries/explain.html", "Diagrams, code, charts", "skills/psanim/references/explain.md", "Libraries"),
@@ -169,7 +176,7 @@ DOCS = [
     ("guide/cli.html", "Command line", "docs/cli.md", "Reference"),
     ("guide/rust.html", "Rust API", "docs/rust.md", "Reference"),
     ("guide/browser.html", "Browser", "docs/wasm.md", "Reference"),
-    ("guide/widgets.html", "Widgets", "docs/widgets.md", "Design"),
+    ("guide/widgets.html", "Widgets: design", "docs/widgets.md", "Design"),
     ("guide/architecture.html", "Architecture", "docs/architecture.md", "Design"),
     ("guide/vocabulary-design.html", "The expressive vocabulary", "docs/vocabulary-design.md", "Design"),
     ("guide/vocabulary-evaluation.html", "Evaluating the vocabulary", "docs/vocabulary-evaluation.md", "Design"),
@@ -183,6 +190,7 @@ BY_SOURCE = {src: out for out, _, src, _ in DOCS if src}
 BY_SOURCE["skills/psanim/references/vocabulary.md"] = "reference.html"
 BY_SOURCE["skills/psanim/references/vocabulary-libraries.md"] = "reference.html"
 BY_SOURCE["docs/gallery.md"] = "gallery.html"
+BY_SOURCE["web/widgets.html"] = "widgets.html"   # the live demo, copied to the site's root
 
 # The library chapters are a visual cookbook: every runnable example in
 # them is rendered and shown, looping, under its code.
@@ -269,6 +277,11 @@ def film_tag(page, name):
     return (f'<figure class="film"><video src="{src}" autoplay loop muted playsinline '
             f'preload="metadata" style="width:100%;max-width:640px;height:auto;display:block;border-radius:6px"></video></figure>')
 
+def embed_tag(page, name):
+    src = rel(page, f"{name}.html")
+    return (f'<figure class="embed"><iframe src="{src}" title="psanim {name}, live" loading="lazy" '
+            f'style="width:100%;height:1540px;border:0;border-radius:6px;display:block;background:#0b0d12"></iframe></figure>')
+
 def rel(from_page, to_page):
     depth = from_page.count("/")
     return "../" * depth + to_page
@@ -286,12 +299,15 @@ def linker(page, source):
             return href
         if target in BY_SOURCE:
             return rel(page, BY_SOURCE[target]) + (f"#{frag}" if frag else "")
+        if target.startswith("docs/img/widgets/"):
+            return rel(page, target[len("docs/"):])   # copied to the site's img/widgets/ (copy_assets)
         return f"https://github.com/PSCatLabs/psanim/blob/main/{target}"  # a file in the repository
     return link
 
 def shell(page, title, body, toc=None, wide=False):
     nav = []
     top = [("index.html", "psanim"), ("gallery.html", "Gallery"), ("guide/writing.html", "Guide"),
+           ("widgets/mac.html", "Widgets"),
            ("reference.html", "Reference"), ("playground.html", "Playground"), ("guide/architecture.html", "Design")]
     mark = f'<img src="{rel(page, "img/logo-mark.png")}" alt="" width="28" height="28">'
     top_html = "".join(
@@ -355,6 +371,8 @@ def build_docs():
         body, toc = markdown(text, linker(out, source))
         body = re.sub(r"<p>&lt;!-- film: ([a-z0-9-]+) --&gt;</p>", lambda m: film_tag(out, m.group(1)), body)
         body = re.sub(r"<p>&lt;!-- diagram: ([a-z-]+) --&gt;</p>", lambda m: part(m.group(1) + ".svg.html"), body)
+        # A live page of the site in a frame: `<!-- embed: widgets -->` shows widgets.html.
+        body = re.sub(r"<p>&lt;!-- embed: ([a-z-]+) --&gt;</p>", lambda m: embed_tag(out, m.group(1)), body)
         if source == "docs/architecture.md":
             # The ASCII overview becomes the drawn one.
             body = re.sub(r'<pre class="code lang-text"><code>\s*┌.*?</code></pre>', part("architecture.svg.html"), body, count=1, flags=re.S)
@@ -625,6 +643,8 @@ def copy_assets():
     (SITE / "img").mkdir(exist_ok=True)
     for f in LOGO_ASSETS:
         shutil.copy(ROOT / "docs/img" / f, SITE / "img" / f)
+    # Pictures the guide pages show (Markdown images under docs/img/widgets/).
+    shutil.copytree(ROOT / "docs/img/widgets", SITE / "img/widgets", dirs_exist_ok=True)
     shutil.copy(ROOT / "scripts/site/source-viewer.js", SITE / "source-viewer.js")
     for f in ["psanim.js", "player.js", "drivers.js", "widget.js", "widget-core.js", "widget-worker.js"]:
         shutil.copy(ROOT / "web" / f, SITE / f)
