@@ -158,6 +158,7 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
 % loads PSCat's paintkit stays lit, and so does the wash being brushed on.
 /washstarts [0.0 0.5 1.1 1.8 2.6 3.4] def    % when wash.ps starts each wash
 /washspeed 1.3 def
+/washfrom 0.4 def                             % where the film starts: the first wash is down
 /linetext { % tokens -> (the line's text)
   () exch { dup type /stringtype eq { strcat } { pop } ifelse } forall } def
 % The lines (from 0) that load paintkit and that call `wash` in the scene.
@@ -171,7 +172,7 @@ washlines length washstarts length ne kitline null eq or
 /sourcebeat {
   ground
   % Which wash is being brushed on now.
-  /k 0 washstarts { now washspeed mul le { 1 add } if } forall 1 sub 0 max def
+  /k 0 washstarts { now washspeed mul washfrom add le { 1 add } if } forall 1 sub 0 max def
   square {
     % The film on top; under it the source, larger, scrolling through
     % every line: the top (and paintkit) first, the washes at the end.
@@ -195,13 +196,18 @@ washlines length washstarts length ne kitline null eq or
     /cbar cl 1.6 mul def
     /shown cbox 3 get cpad 2 mul sub cbar sub cl div floor def
     opts /Size csize put
-    opts /Scroll 0.9 span 0.8 sub /sine-inout tween washsrc length shown sub 0 max mul put
-    % The plate and its title bar, then the lines, clipped below the bar.
+    % The top (and paintkit) first; then down to the washes as they are brushed.
+    opts /Scroll 1.0 1.8 /sine-inout tween washsrc length shown sub 0 max mul put
+    % The plate and its title bar, then the lines, clipped below the bar and
+    % under the last whole line, so a line at rest is never cut.
     [] cbox opts codeblock
     opts /Plate false put
-    gsave cbox aload pop cbar sub rectclip washsrc cbox opts codeblock grestore
+    /ctop cbox 1 get cbox 3 get add cbar sub def
+    /cbot ctop cpad sub shown cl mul sub csize 0.05 mul add def
+    gsave cbox 0 get cbot cbox 2 get ctop cbot sub rectclip
+      washsrc cbox opts codeblock grestore
   } { washsrc cbox opts codeblock } ifelse
-  /f-wash fbox 0 washspeed film
+  /f-wash fbox washfrom washspeed film
   /fg ink /display 4.6 vm mul face
   (This whole film: ) washsrc length 4 string cvs strcat ( lines) strcat
     [ capx 40 vm mul sub capy 80 vm mul 6 vm mul ] /c showin
