@@ -428,8 +428,6 @@ built; `docs/roadmap.md` ranks it.
 - `MAX_OUTPUT` truncates printed text at 64 KB per collection. The text
   then ends with `[output truncated at 64 KB]` and `--json` says
   `"output_truncated": true`.
-- The browser player renders on the main thread and has no way to show
-  `print` output.
 - Dropping a `Movie` from thread-local teardown panics (a PSCat interner
   ordering issue; documented in the PSCat note). `psanim-wasm`'s test
   unloads explicitly.

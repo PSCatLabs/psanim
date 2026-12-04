@@ -11,7 +11,9 @@
     <textarea id="src" spellcheck="false" aria-label="Program"></textarea>
     <div>
       <psanim-player id="player" autoplay loop></psanim-player>
-      <p class="hint">Errors appear over the canvas, with the frame, the command, a trace through your procedures and a hint. <code>now ==</code> prints nowhere here yet; use the command line for that. The page cannot read files or encode video: for those, <a href="guide/cli.html">install the CLI</a>.</p>
+      <div class="out-head"><span class="status">Printed</span><button id="clear" type="button">Clear</button></div>
+      <pre id="out" class="out" aria-label="What the program printed" aria-live="polite"></pre>
+      <p class="hint">What the program prints (<code>print</code>, <code>==</code>, <code>pstack</code>) appears above, from the setup and from each frame drawn. Errors appear over the canvas, with the frame, the command, a trace through your procedures and a hint. The engine runs in a Worker: a frame that takes over 5 s is stopped. The page cannot read files or encode video: for those, <a href="guide/cli.html">install the CLI</a>.</p>
     </div>
   </div>
 </section>
@@ -21,7 +23,22 @@
   const src = document.getElementById("src"), player = document.getElementById("player");
   const pick = document.getElementById("ex"), status = document.getElementById("status");
   for (const name of Object.keys(examples)) pick.add(new Option(name, name));
-  const run = () => { player.source = src.value; };
+  const out = document.getElementById("out");
+  // The newest printed lines, at most MAX characters of them.
+  const MAX = 20000;
+  const say = (text, cls) => {
+    const span = document.createElement("span");
+    if (cls) span.className = cls;
+    span.textContent = text.endsWith("\n") ? text : text + "\n";
+    out.append(span);
+    while (out.textContent.length > MAX && out.firstChild) out.firstChild.remove();
+    out.scrollTop = out.scrollHeight;
+  };
+  document.getElementById("clear").addEventListener("click", () => { out.textContent = ""; });
+  player.addEventListener("psanim-print", (e) => {
+    say(e.detail.text, e.detail.phase === "setup" ? "setup" : "");
+  });
+  const run = () => { out.textContent = ""; player.source = src.value; };
   const load = (name) => { src.value = examples[name]; player.time = 0; run(); };
   pick.addEventListener("change", () => load(pick.value));
   document.getElementById("run").addEventListener("click", run);
@@ -34,6 +51,11 @@
     const m = e.detail;
     status.textContent = `${m.width}×${m.height} units · ${m.duration}s at ${m.fps} fps · ${m.mode} · rendering at ${m.pixel_width}×${m.pixel_height}`;
   });
-  player.addEventListener("psanim-error", (e) => { status.textContent = `${e.detail.phase ?? "error"}: ${e.detail.kind ?? ""}`; });
+  player.addEventListener("psanim-error", (e) => {
+    const d = e.detail;
+    status.textContent = `${d.phase ?? "error"}: ${d.kind ?? ""}`;
+    if (d.printed) say(d.printed);
+    say(`${d.kind ? d.kind + ": " : ""}${d.message}`, "error");
+  });
   load(location.hash ? decodeURIComponent(location.hash.slice(1)) in examples ? decodeURIComponent(location.hash.slice(1)) : "Hello" : "Hello");
 </script>

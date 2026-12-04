@@ -25,8 +25,41 @@ most of that is PSCat's embedded fonts and libraries.
 ```
 
 `<psanim-player>` (`web/player.js`) gives play, pause, a scrubber and an
-error panel showing the engine's own message. Or drive the engine
-directly (`web/psanim.js`):
+error panel showing the engine's own message. Serve `psanim.js`,
+`drivers.js`, `widget-core.js`, `widget-worker.js` and `psanim.wasm`
+beside `player.js`: a page with only `player.js` and `psanim.js` does not
+load.
+
+The player renders in a Worker of its own where the browser has
+`OffscreenCanvas` and module Workers, so a heavy frame does not hold up
+the page: the scrubber and the clock run on, one frame is drawn at a
+time, and the next one drawn is the newest time asked for (a slow movie
+drops frames). Opening the movie or drawing one frame may take
+`timeout` milliseconds (5000 unless set); past that the player
+terminates the Worker, pauses and shows the error, and a seek, play or
+new program starts another. `thread="main"` keeps the engine on the
+page's thread, as where Workers are missing; there only the step budget
+(50 M steps) stops a frame. `player.thread` says which it got.
+
+| Attribute | |
+|---|---|
+| `src` | URL of the program (or set `player.source`) |
+| `autoplay`, `loop` | |
+| `scale` | pixels per canvas unit (default: fit the element's width) |
+| `wasm` | URL of `psanim.wasm` (default: beside `player.js`) |
+| `thread` | `worker` (default) or `main` |
+| `timeout` | milliseconds for an open or a frame in a Worker (default 5000) |
+
+| Event | `detail` |
+|---|---|
+| `psanim-load` | the movie's metadata |
+| `psanim-error` | the structured error; `printed` holds what the program printed before it failed |
+| `psanim-print` | `{ text, phase, time }`: what the program printed; `phase` is `"setup"` for the open (the code before `animation` and the setup), else `"frame"` with the movie time |
+
+`player.draw()` and `player.seek(t)` return a promise of whether the
+frame drew. `<psanim-widget>` dispatches the same three events.
+
+Or drive the engine directly (`web/psanim.js`):
 
 ```js
 import { PsAnim } from "./psanim.js";
@@ -43,7 +76,14 @@ engine.open(engine.catalog("ledmatrix"), { params: { Grid: [65, 5], Colour: [1, 
 engine.catalogNames();                       // ["clock-analog", "clock-digital", ...]
 engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, keeping the earlier ones
 engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
+engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
 ```
+
+`takePrinted()` returns what the program printed (`print`, `=`, `==`,
+`pstack`) since the last call and forgets it: after `open`, the setup's
+text; after `render`, that frame's. The engine keeps 64 KB between
+calls, then ends the text with a line saying it was cut. A failed frame's
+text is also in its error's `info.printed`.
 
 A parameter that is a string or a number is a number if it parses as
 one, else text (`"[SALE]"` stays text: a string is never read as
@@ -100,11 +140,12 @@ Native is about 1.5 to 2 times faster per thread and uses every core.
 
 ## What the browser build does not do
 
-- **Threads.** One movie renders on the page's main thread. Run it in a
-  Worker for heavy pieces (the module is self-contained and works there;
-  not packaged yet).
-- **Time limits.** There is no clock in this target, so only the step
-  limit bounds a frame.
+- **Threads inside a movie.** One movie renders on one thread: the
+  player's or widget's Worker, or the page's thread with `thread="main"`.
+- **Time limits inside the engine.** There is no clock in this target, so
+  the engine itself stops a frame only at its step limit. The elements add
+  a wall-clock limit from outside, by terminating their Worker
+  (`timeout`); `PsAnim` used directly has none.
 - **Files.** A program can `run` PSCat's built-in libraries and nothing
   else: no images from disk, no font packs.
 - **Video export.** The page plays; it does not encode. (WebCodecs could;

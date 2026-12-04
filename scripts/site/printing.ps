@@ -1,0 +1,13 @@
+%!PS
+% What a program prints shows under the player: the setup once when the movie
+% opens, then each frame as it is drawn. Pause and drag the scrubber.
+<< /Size [640 360] /Duration 4 /FPS 30 /Loop true /Background [0.05 0.06 0.09] >> animation
+
+(opened: 640 x 360, 4 s) =
+
+/scene {
+  /x 1 turns sin 220 mul 320 add def
+  (t = ) print now 100 mul round 100 div =only (  x = ) print x round cvi =
+  1 0.8 0.3 setrgbcolor
+  x 180 30 0 360 arc fill
+} def

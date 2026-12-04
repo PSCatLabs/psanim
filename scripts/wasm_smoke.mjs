@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { PsAnim } from "../web/psanim.js";
-import { pointerReadings } from "../web/widget-core.js";
+import { pointerReadings, openMovie, drawFrame } from "../web/widget-core.js";
 
 const bytes = readFileSync(new URL("../web/psanim.wasm", import.meta.url));
 const module = await WebAssembly.compile(bytes);
@@ -127,6 +127,22 @@ assert.throws(() => engine.open(probe, { params: { S: "kept?", A: [10n] } }),
   (e) => e.name === "PsAnimError" && e.info.kind === "param");
 engine.open("/S /S (none) param def << /Size [8 8] >> animation /scene { S (none) eq { 1 } { 0 } ifelse 0 0 setrgbcolor 0 0 8 8 rectfill } def");
 assert.equal(engine.render(0).data[0], 255, "a failed param drops the ones given before it");
+// What a program prints (#6): the setup's after open, each frame's after
+// render, taken once; a failed frame's text in its error and not again
+// with the next frame; the probe open of an element prints nothing twice.
+engine.open("(setup) print << /Size [8 8] >> animation /scene { (t=) print now == 0 0 8 8 rectfill } def");
+assert.equal(engine.takePrinted(), "setup");
+assert.equal(engine.takePrinted(), "", "taken once");
+engine.render(0.5);
+assert.equal(engine.takePrinted(), "t=0.5\n");
+const canvas = { width: 0, height: 0 };
+const ctx = { putImageData() {} };
+globalThis.ImageData ??= class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
+const talky = "(setup) print << /Size [8 8] >> animation /scene { now 1 gt { (late) print nosuchword } { (ok) print } ifelse 0 0 8 8 rectfill } def";
+assert.equal(openMovie(engine, canvas, { text: talky, want: 16 }).printed, "setup", "the probe's setup print is not kept");
+assert.equal(drawFrame(engine, ctx, 0.5, []).printed, "ok");
+assert.throws(() => drawFrame(engine, ctx, 1.5, []), (e) => e.info.printed === "late");
+assert.equal(drawFrame(engine, ctx, 0.25, []).printed, "ok", "the failed frame's text is not repeated");
 engine.close();
 
 console.log(`wasm ok: ${(bytes.length / 1e6).toFixed(1)} MB, hello.ps at ${perFrame.toFixed(2)} ms/frame`);
