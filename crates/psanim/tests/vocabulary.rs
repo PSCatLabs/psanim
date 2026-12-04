@@ -496,3 +496,26 @@ fn a_mathkit_root_is_as_wide_in_a_movie_as_in_pscat() {
         );
     }
 }
+
+/// The prelude's `run` leaves nothing behind when the file fails: an error
+/// is reported at the library's own line, and a `stopped` that catches it
+/// finds the dictionary stack as it was.
+#[test]
+fn a_library_that_fails_to_load_is_reported_and_leaves_no_dictionary_open() {
+    let err = Movie::load(
+        "<< /Size [8 8] >> animation (lib/drykit.ps) run /scene { } def",
+        &Options::default(),
+    )
+    .map(|_| ())
+    .expect_err("drykit needs artkit");
+    assert_eq!(err.file.as_deref(), Some("lib/drykit.ps"), "{err}");
+    let mut movie = Movie::load(
+        "<< /Size [8 8] >> animation
+         countdictstack currentdict { (lib/drykit.ps) run } stopped ==
+         currentdict eq == countdictstack eq ==
+         /scene { } def",
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(movie.take_output().trim(), "true\ntrue\ntrue");
+}
