@@ -523,6 +523,31 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   height in points times the screen's scale) with premultiplied output.
   The RGBA bytes become a `CGImage` (`premultipliedLast`, big-endian)
   without conversion. A screen change re-renders at the new size.
+- **Where a menu-bar frame's time goes** (#273). Each new picture set
+  on the status item's button costs about 7 to 12 ms of CPU (macOS 27.2,
+  one display at scale 1), almost all of it in AppKit, not in the host
+  or the movie. On this macOS a status item is shown through a
+  *replicant*: after each change AppKit draws the button again into a
+  bitmap (`-[NSStatusItem _updateReplicants]`,
+  `_redrawReplicantSnapshot:sourceView:`), the replicant's image view
+  draws that snapshot, the variable-length item is laid out again, and
+  the item's scene is sent its new settings with an animation fence
+  (`-[NSSceneStatusItem _setSelectedContentFrame:options:]`). In a 20 s
+  `sample` at 30 fps, the movie's worker thread, the frame queue and the
+  host's own main-thread code were about a tenth of the busy samples,
+  for the 360 by 180 view and for the 40 by 20 one alike; the replicant
+  update and the Core Animation commit that redraws the button were the
+  rest. So the cost is mostly a fixed amount per picture set, with a
+  smaller part that grows with the picture's size. What the host
+  controls is the number of pictures: a frame whose pixels did
+  not change is not set (the visualizer's menu-bar view skips about
+  half its frames that way), and a frame the engine knows would not
+  change is not rendered. Three changes to how the picture is handed
+  over were measured and none lowered the cost: the `CGImage` in
+  CoreGraphics' native byte order (BGRA, alpha first, little-endian),
+  a fixed item length, and the picture in a layer under the button
+  (which AppKit snapshots the same way). An open popover's panel view is
+  not a status item and costs little beside it. ("What was run", #273.)
 
 ## What was run
 
@@ -722,6 +747,45 @@ Xcode; Swift Testing ships with them), one external display at scale
   40 pixels and 0.22 ms at 720 by 360, so most of the cost is the host's
   per frame (the image made and set), not the movie or the analysis. A
   silent file: 1014 of 1016 frames slept, 0.61 s of CPU in 30 s.
+
+- **The per-frame image path** (#273), on macOS 27.2.1, one 3440 by
+  1440 display at scale 1, the machine shared and loaded (load average
+  20 to 40 on 10 cores). Each run: the app with `--timer --stats` and a
+  config of its own, CPU from `ps -o time` from 10 s to 70 s after
+  launch, the `--stats` counters read at both ends; the screen was
+  locked for every run in the table (unlocked 20 s runs gave the same
+  costs). The visualizer reads the sweep fixture, muted and looping;
+  "panel view" is the 360 by 180 view run as the menu-bar surface, as
+  in #176; the build light's signal is a command that prints `failure`.
+  "Changed" is the hand-over changes of "Where a menu-bar frame's time
+  goes" together, in a throwaway build (the layer only for pictures that
+  are not template images, so the template row has byte order and fixed
+  length only); before and changed runs alternated, two pairs per
+  config. Sizes are in pixels. The last column is the process's whole
+  CPU over the pictures set on the button, so the visualizer's rows
+  also carry the audio analysis and the frames rendered but not set
+  (pixels unchanged).
+
+  | Config, 30 fps | Before: CPU share | Changed: CPU share | ms of CPU per picture set (before / changed) |
+  |---|---|---|---|
+  | visualizer menu bar, 40 by 20 px, template | 14.4%, 15.6% | 14.5%, 12.1% | 9.2, 9.8 / 9.2, 8.9 |
+  | visualizer panel view, 360 by 180 px | 30.9%, 30.1% | 33.8%, 32.4% | 11.1, 10.8 / 12.0, 11.5 |
+  | red build light, 20 by 20 px | 21.8%, 21.8% | 21.5%, 21.5% | 7.3, 7.3 / 7.2, 7.2 |
+
+  Each change alone on the panel view, 60 s, against a before run
+  straight after: native byte order 32.6%, fixed length 30.1%, layer
+  30.0%, before 30.1%. The second changed menu-bar run drew fewer frames
+  (1539 of 1800) and so used less; per picture it is the same. A
+  separate pair of three runs a config before any change gave 14.8 and
+  15.0% (menu bar), 31.3 and 28.6% (panel view), 20.2 and 20.9% (build
+  light). With the popover open as well (`--open-panel`, unlocked, one
+  20 s run) the visualizer used 15.5%, its menu-bar view and panel view
+  both drawing. Where the time goes was read from `sample` (20 s, 1 ms)
+  of the panel view and of the menu-bar view before any change. A
+  throwaway build that put the picture in the deprecated
+  `NSStatusItem.view` instead of the button used 1.5 ms of CPU per
+  picture with the screen locked; whether that view reaches the menu bar
+  was not seen, so the number says nothing yet.
 
 - **Two hosts writing the positions file at once** (#232): two
   processes running the host's `PositionStore` (its sources compiled
