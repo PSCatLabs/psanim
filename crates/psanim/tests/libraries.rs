@@ -3262,7 +3262,9 @@ fn a_tex_term_is_mathkits_formula_measured_and_drawn_where_the_line_puts_it() {
     let w = "(x^2) << /Size 20 /Irregular 0 /Jitter 0 /Seed 1 >> mkmetrics /Width get";
     assert_eq!(
         at(&format!("[ [/tex (x^2)] (a) ] showruns")),
-        at(&format!("[ [/tex (x^2)] ] showruns 20 {w} add 60 moveto (a) show"))
+        at(&format!(
+            "[ [/tex (x^2)] ] showruns 20 {w} add 60 moveto (a) show"
+        ))
     );
 }
 
@@ -3304,7 +3306,10 @@ fn a_tex_terms_box_reaches_as_far_as_the_formula() {
     let (h0, y0) = (out[0], out[2]);
     let (h1, y1) = (out[4], out[6]);
     let (fh, fd) = (out[8], out[9]);
-    assert!((h0 - 19.6).abs() < 1e-6 && (y0 - 55.6).abs() < 1e-6, "{out:?}");
+    assert!(
+        (h0 - 19.6).abs() < 1e-6 && (y0 - 55.6).abs() < 1e-6,
+        "{out:?}"
+    );
     assert!(fh > 15.2 && fd > 4.4, "a tall formula: {out:?}");
     assert!((y1 - (60.0 - fd)).abs() < 1e-6, "{out:?}");
     assert!((h1 - (fh + fd)).abs() < 1e-6, "{out:?}");
@@ -3377,9 +3382,19 @@ fn tex_terms_check_themselves_before_any_dictionary_opens() {
     // cannot set raises mathkit's own error.
     let cases = [
         ("[ [/tex (x)] ] showruns", 1, "", "mathkit not loaded"),
-        ("[ [/tex (\\\\frac{a)] ] showruns", 1, MATHKIT, "malformed TeX"),
+        (
+            "[ [/tex (\\\\frac{a)] ] showruns",
+            1,
+            MATHKIT,
+            "malformed TeX",
+        ),
         ("[ [/tex (\\\\aleph)] ] runwidth", 1, MATHKIT, "unsupported"),
-        ("[ (a) [/tex (\\\\aleph)] ] 0 showrun", 2, MATHKIT, "showrun"),
+        (
+            "[ (a) [/tex (\\\\aleph)] ] 0 showrun",
+            2,
+            MATHKIT,
+            "showrun",
+        ),
         ("[ (a) [/tex (\\\\aleph)] ] 0 runbox", 2, MATHKIT, "runbox"),
         (
             "[ [ [/tex (\\\\aleph)] ] [ (a) ] ] 0.5 morphruns",
@@ -3423,11 +3438,36 @@ fn tex_terms_check_themselves_before_any_dictionary_opens() {
             MATHKIT,
             "a bad mathkit option",
         ),
-        ("[ [/tex (x) << /Weight 0 >>] ] showruns", 1, MATHKIT, "/Weight 0"),
-        ("[ [/tex 5] ] showruns", 1, MATHKIT, "a formula that is not a string"),
-        ("[ [/tex (x) 5] ] showruns", 1, MATHKIT, "options that are not a dictionary"),
-        ("[ (a) /nosuch ] [0 0 100 100] /c showin", 3, "", "showin, an unknown sign"),
-        ("[ [/sup] ] [0 0 100 100] /surface node", 3, "", "node, a bad run"),
+        (
+            "[ [/tex (x) << /Weight 0 >>] ] showruns",
+            1,
+            MATHKIT,
+            "/Weight 0",
+        ),
+        (
+            "[ [/tex 5] ] showruns",
+            1,
+            MATHKIT,
+            "a formula that is not a string",
+        ),
+        (
+            "[ [/tex (x) 5] ] showruns",
+            1,
+            MATHKIT,
+            "options that are not a dictionary",
+        ),
+        (
+            "[ (a) /nosuch ] [0 0 100 100] /c showin",
+            3,
+            "",
+            "showin, an unknown sign",
+        ),
+        (
+            "[ [/sup] ] [0 0 100 100] /surface node",
+            3,
+            "",
+            "node, a bad run",
+        ),
     ];
     for (call, operands, setup, why) in cases {
         let out = eval_at(
@@ -3440,7 +3480,10 @@ fn tex_terms_check_themselves_before_any_dictionary_opens() {
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 4, "{why}: {out}");
         assert_eq!(lines[1], "true", "{why}: `{call}` fails");
-        assert_eq!(lines[0], lines[3], "{why}: the dictionary stack is as it was");
+        assert_eq!(
+            lines[0], lines[3],
+            "{why}: the dictionary stack is as it was"
+        );
         assert_eq!(
             lines[2],
             (1 + operands).to_string(),
@@ -3451,7 +3494,9 @@ fn tex_terms_check_themselves_before_any_dictionary_opens() {
     let named = |setup: &str, call: &str| {
         eval_at(
             setup,
-            &format!("{EQ_FONT} 20 60 moveto mark {{ {call} }} stopped pop cleartomark $error /command get =="),
+            &format!(
+                "{EQ_FONT} 20 60 moveto mark {{ {call} }} stopped pop cleartomark $error /command get =="
+            ),
             0.0,
         )
     };
