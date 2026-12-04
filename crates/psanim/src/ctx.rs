@@ -194,6 +194,10 @@ pub(crate) struct Ctx {
     /// (message, hint): `.compfail`, which takes no operands, raises it,
     /// so the error's stack shows what the setup left and nothing else.
     pub comp_stack: Option<(String, &'static str)>,
+    /// The operand heights the movie's own procedures were called and
+    /// returned at, when a second pass after a `stackleft` wraps them
+    /// (`.procin`, `.procout`): which one returned what was left.
+    pub procs: ProcTrace,
     /// The command the error that left `hint` / `failure` names (the
     /// operator, or the missing name of an `undefined`): they describe an
     /// error only if it is the one that escapes (a `stopped` may have
@@ -311,6 +315,7 @@ impl Ctx {
             failure: None,
             raised: None,
             comp_stack: None,
+            procs: ProcTrace::default(),
             hint_op: None,
         }
     }
@@ -599,5 +604,138 @@ mod tests {
             last = v;
         }
         assert_ne!(wiggle(3, 0.0, 0.37), wiggle(3, 1.0, 0.37));
+    }
+}
+
+/// Which of the movie's own procedures returned each operand still on the
+/// stack, as far as their calls and returns show (`.procin`, `.procout`,
+/// `.procnote`). Only the second pass after a `stackleft` wraps procedures,
+/// so in a normal run this stays empty.
+#[derive(Debug, Default)]
+pub(crate) struct ProcTrace {
+    /// Calls not yet returned: name, operand height at the call, serial.
+    calls: Vec<(String, usize, u64)>,
+    /// One per operand slot (0 is the bottom), the procedure that returned
+    /// the value now there, if one did.
+    slots: Vec<Option<SlotFill>>,
+    serial: u64,
+    /// A return whose values `.procnote` is reading, top first: name,
+    /// serial of its call, height at the call, height at the return, and
+    /// how many it has read.
+    notes: Option<(String, u64, usize, usize, usize)>,
+}
+
+/// A value a procedure returned with more than it was called with.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SlotFill {
+    /// The innermost procedure that returned it.
+    pub inner: String,
+    /// How many more operands `inner` returned with than it was called with.
+    pub surplus: usize,
+    /// The outermost procedure it came back out of.
+    pub outer: String,
+    /// The serial of `inner`'s call: a later return covers this value only
+    /// if its call came first.
+    serial: u64,
+    /// The value's fingerprint (`fingerprint`), to tell it from one the
+    /// caller pushed after taking it.
+    pub print: String,
+}
+
+/// How a value is told apart on the operand stack, the same whether it was
+/// read by `.procnote` (where PostScript turned an array, dictionary or
+/// other composite object into its type name, so none is copied out) or at
+/// the end: the value for a number, boolean, name, string or null, the type
+/// for anything else. So an array the caller pushed in place of one a
+/// procedure returned, or an equal number, is taken for it.
+pub(crate) fn fingerprint(v: &Value) -> String {
+    match v {
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(i) => i.to_string(),
+        Value::Real(r) => format!("{r}"),
+        Value::Name(n) => format!("/{n}"),
+        Value::String(b) => format!("({})", String::from_utf8_lossy(b)),
+        Value::Array(_) => "/arraytype".into(),
+        Value::Dict(_) => "/dicttype".into(),
+        Value::Other(o) => format!("/{}", o.type_name()),
+        _ => "?".into(),
+    }
+}
+
+/// At most this many returned values are read per return.
+const MAX_NOTES: usize = 64;
+
+impl ProcTrace {
+    /// Forget everything: a step or a scene starts.
+    pub fn clear(&mut self) {
+        *self = ProcTrace::default();
+    }
+
+    /// Values above `height` are gone.
+    fn drop_above(&mut self, height: usize) {
+        self.slots.truncate(height);
+        self.notes = None;
+    }
+
+    /// `name` is called with `height` operands on the stack.
+    pub fn call(&mut self, name: String, height: usize) {
+        self.drop_above(height);
+        self.serial += 1;
+        self.calls.push((name, height, self.serial));
+    }
+
+    /// `name` returns with `height` operands on the stack; how many of the
+    /// values it returned the caller should hand to `note`, top first.
+    pub fn ret(&mut self, name: &str, height: usize) -> usize {
+        self.drop_above(height);
+        // A call that never returned (an `exit` or `stop` through it) is
+        // dropped with the one it was inside.
+        let Some(at) = self.calls.iter().rposition(|c| c.0 == name) else {
+            return 0;
+        };
+        let (name, called, serial) = self.calls[at].clone();
+        self.calls.truncate(at);
+        if height <= called {
+            return 0;
+        }
+        if self.slots.len() < height {
+            self.slots.resize(height, None);
+        }
+        self.notes = Some((name, serial, called, height, 0));
+        (height - called).min(MAX_NOTES)
+    }
+
+    /// The next value (top first) of the return `ret` announced, as its
+    /// fingerprint.
+    pub fn note(&mut self, print: String) {
+        let Some((name, serial, called, height, read)) = self.notes.as_mut() else {
+            return;
+        };
+        let k = *height - 1 - *read;
+        *read += 1;
+        let slot = &mut self.slots[k];
+        match slot {
+            // Returned by a procedure inside this one, and still there.
+            Some(f) if f.serial >= *serial && f.print == print => f.outer = name.clone(),
+            _ => {
+                *slot = Some(SlotFill {
+                    inner: name.clone(),
+                    surplus: *height - *called,
+                    outer: name.clone(),
+                    serial: *serial,
+                    print,
+                })
+            }
+        }
+    }
+
+    /// The procedure that returned the value at slot `k`, if its
+    /// fingerprint is still `print`.
+    pub fn filled(&self, k: usize, print: &str) -> Option<&SlotFill> {
+        self.slots
+            .get(k)
+            .and_then(Option::as_ref)
+            .filter(|f| f.print == print)
     }
 }

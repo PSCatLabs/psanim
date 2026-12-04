@@ -799,3 +799,18 @@ fn bench_times_only_the_range() {
     assert_eq!(code, 2, "{r}");
     assert_eq!(r["ok"], false, "{r}");
 }
+
+#[test]
+fn check_names_the_procedure_that_left_an_operand() {
+    let result = run_json(
+        "check_stackleft",
+        &format!("{HEAD}/label {{ 7 }} def /drawall {{ label }} def /scene {{ drawall }} def"),
+        &["check", "--count", "2"],
+    );
+    assert_eq!(result["error"]["kind"], "stackleft");
+    assert_eq!(
+        result["error"]["message"],
+        "`scene` left 1 operand on the stack; `label` returned with 1 more operand than it was called with (called from `drawall`)"
+    );
+    assert_eq!(result["error"]["stack"], serde_json::json!(["7"]));
+}

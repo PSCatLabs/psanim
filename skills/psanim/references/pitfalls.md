@@ -118,6 +118,16 @@ procedure name written `/name` where `name` was meant, an operator given
 one operand too many. (One operand too few is a `stackunderflow`.) Bodies
 of loops and combinators must be stack-neutral too.
 
+When one of your own procedures returned the value, the message names it,
+and the outermost procedure the value came back out of:
+
+```
+`scene` left 1 operand on the stack; `label` returned with 1 more operand than it was called with (called from `drawall`)
+```
+
+No name means the scene or step pushed it itself, or it came from a
+procedure defined inside a dictionary, a component, or during the frame.
+
 ## The value is right at the top level and wrong inside a scope
 
 `now`, `tween`, `keyframes` and `progress` read the innermost time scope.
