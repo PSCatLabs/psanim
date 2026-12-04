@@ -126,8 +126,10 @@ jobs:
   # The browser engine (crates/psanim-wasm) built for wasm32 and driven from
   # Node by scripts/wasm_smoke.mjs (#252): load, render, signals and signal
   # banks, errors, limits, parameters at open (pa_param_json), the catalog,
-  # events, the Worker player's core. The same steps as release.yml's
-  # `wasm` job, which runs only for tags and release.yml changes. Named
+  # events, the pointer, printed output and widget-core.js. The same steps
+  # as release.yml's `wasm` job, which runs on tags, manual runs and pull
+  # requests that change release.yml, release.sh, build_wasm.sh or
+  # cliff.toml. Named
   # `wasm-smoke`, not `wasm`, so a check name never means two jobs. The
   # elements' own Node tests (web/test) run in `test`, inside cargo test
   # (crates/psanim/tests/web.rs). Not a required check.
