@@ -280,7 +280,7 @@ def film_tag(page, name):
 def embed_tag(page, name):
     src = rel(page, f"{name}.html")
     return (f'<figure class="embed"><iframe src="{src}" title="psanim {name}, live" loading="lazy" '
-            f'style="width:100%;height:1240px;border:0;border-radius:6px;display:block;background:#0b0d12"></iframe></figure>')
+            f'style="width:100%;height:1540px;border:0;border-radius:6px;display:block;background:#0b0d12"></iframe></figure>')
 
 def rel(from_page, to_page):
     depth = from_page.count("/")

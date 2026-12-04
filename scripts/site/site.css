@@ -47,7 +47,7 @@ h1, h2, h3 { line-height: 1.2; font-weight: 650; letter-spacing: -0.01em; }
 .prose ul, .prose ol { padding-left: 22px; }
 .prose li { margin: 5px 0; }
 .prose blockquote { margin: 18px 0; padding: 4px 18px; border-left: 3px solid var(--amber); color: var(--dim); }
-.prose img.shot { display: block; max-width: 100%; height: auto; margin: 14px 0; border-radius: 6px; }
+.prose img.shot { display: block; max-width: min(100%, 560px); height: auto; margin: 14px 0; border-radius: 6px; }
 .prose figure.embed { margin: 18px 0; }
 .lede { font-size: 18px; color: var(--dim); max-width: 64ch; }
 pre.code { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 15px 18px; overflow-x: auto;

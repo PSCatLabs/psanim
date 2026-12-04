@@ -155,8 +155,8 @@ your builds. Then start the app with no arguments:
 ```
 
 The clock appears at the top right of the screen, above your windows. The
-build light starts amber (it has not heard from GitHub yet) and turns
-green or red within a few seconds.
+build light starts amber (it has not heard from GitHub yet), then shows
+your latest run: green, amber while one is running, or red.
 
 The app reads the file once, when it starts: after an edit, quit and
 start it again. If the file has a mistake, the app says what and where
