@@ -653,8 +653,6 @@ formula does. Load mathkit in setup first:
   term is laid out on its own, so the parts of one fraction move
   together. A term whose content changes (`b` becoming `\\frac{b}{a}`)
   is tagged and cross-fades as it moves.
-- **A square root has no bar** in the mathkit psanim is built with:
-  write `(\\sqrt{\\overline{b^2-4ac}})` to draw one.
 - **Terms with options pair by content only if they share the options**:
   `[/tex (x) << /Irregular 1 >>]` written twice is two dictionaries, so
   define the dictionary once (`/chalk << /Irregular 1 >> def`) and use

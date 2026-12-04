@@ -1,7 +1,7 @@
 %!PS
-% Poster: 37
+% Poster: 41
 % The Quadratic Formula: ax squared plus bx plus c is zero, solved for x
-% Nine lines, each becoming the next with `morphruns`, every term a
+% Eleven lines, each becoming the next with `morphruns`, every term a
 % displayed formula set by PSCat's mathkit: fractions, a square root and
 % the plus-or-minus slide, grow and cross-fade into place, and the
 % derivation ends on the formula itself.
@@ -17,10 +17,12 @@
 %     would inside one formula.
 %   - The terms share one options dictionary (x written plainly), so they
 %     still pair by content: the x and the b/2a slide out of the brackets.
-%   - mathkit draws a square root without its bar, so the bar is an
-%     \overline inside it.
+%   - Each move is its own `morphruns` call on two lines, so a move can
+%     have its own /Rise: where terms cancel, and where two fractions
+%     become one, the terms that leave lift well clear before the ones
+%     that arrive come up from below, instead of cross-fading in place.
 %   - Every line tags its equals sign /eq, and `/Align /eq` holds it still.
-<< /Size [1280 720] /Duration 39 /FPS 30
+<< /Size [1280 720] /Duration 43 /FPS 30
    /Title (The Quadratic Formula)
    /Description (ax squared plus bx plus c equals zero, solved for x by completing the square: each line of the derivation becomes the next, every term a displayed formula.)
 >> animation
@@ -34,8 +36,17 @@
 /T { [/tex 3 -1 roll MK] } def                    % (TeX) T -> [/tex (TeX) MK]
 /tagged { exch T [/as 4 2 roll] } def             % (TeX) /key tagged -> [/as /key [/tex (TeX) MK]]
 /EQ ({}={}) /eq tagged def
-% mathkit draws a root with no bar over it, so the bar is an \overline
-/ROOT (\\sqrt{\\overline{b^2-4ac}}) def
+% Where the two b/2a terms cancel they first fade where they are, leaving a
+% gap, and only then does x close it: GAP is a blank formula (TeX spaces) as
+% wide as the two terms, so nothing moves while they go.
+/EqSize 64 def
+/serif EqSize face
+/CANCEL [ ({}+\\frac{b}{2a}) T ({}-\\frac{b}{2a}) T ] def
+/em EqSize def
+/W CANCEL runwidth def
+/quads W em div floor cvi def
+/thins W quads em mul sub em 6 div div round cvi def
+/GAP [ /tex () 0 1 quads 1 sub { pop (\\quad) strcat } for 0 1 thins 1 sub { pop (\\,) strcat } for MK ] def
 /lines [
   [ (ax^2) /q tagged ({}+bx) /b tagged ({}+c) T EQ (0) T ]
   [ (ax^2) /q tagged ({}+bx) /b tagged EQ (-c) /c tagged ]
@@ -46,10 +57,12 @@
     (\\frac{b^2}{4a^2}) /r tagged ({}-\\frac{c}{a}) /c tagged ]
   [ (\\Big\() T (x) T ({}+\\frac{b}{2a}) /h tagged (\\Big\)^2) T EQ (\\frac{b^2-4ac}{4a^2}) /r tagged ]
   [ (x) T ({}+\\frac{b}{2a}) /h tagged EQ (\\pm) /pm tagged
-    (\\frac{) ROOT strcat (}{2a}) strcat /r tagged ]
-  [ (x) T EQ (-\\frac{b}{2a}) /h tagged ({}\\pm{}) /pm tagged
-    (\\frac{) ROOT strcat (}{2a}) strcat /r tagged ]
-  [ (x) T EQ (\\frac{-b\\pm) ROOT strcat (}{2a}) strcat /r tagged ]
+    (\\frac{\\sqrt{b^2-4ac}}{2a}) /r tagged ]
+  [ (x) T ({}+\\frac{b}{2a}) /h tagged ({}-\\frac{b}{2a}) T EQ
+    (-\\frac{b}{2a}) /h2 tagged ({}\\pm{}) /pm tagged (\\frac{\\sqrt{b^2-4ac}}{2a}) /r tagged ]
+  [ (x) T GAP EQ (-\\frac{b}{2a}) /h2 tagged ({}\\pm{}) /pm tagged (\\frac{\\sqrt{b^2-4ac}}{2a}) /r tagged ]
+  [ (x) T EQ (-\\frac{b}{2a}) /h2 tagged ({}\\pm{}) /pm tagged (\\frac{\\sqrt{b^2-4ac}}{2a}) /r tagged ]
+  [ (x) T EQ (\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}) T ]
 ] def
 % what each step does, set under the line while it holds
 /says [
@@ -61,12 +74,17 @@
   (Put the right side over one denominator)
   (Take the square root of both sides)
   (Take b/2a from both sides)
+  (On the left they cancel)
+  ()
   (The quadratic formula)
 ] def
 
 % ------------------------------------------------------------------ the clock
 /D 1.8 def                                        % seconds a move takes
-/moves [ 3.5 7.5 11.5 16.0 20.0 24.0 28.0 32.0 ] def   % when each move starts
+/moves [ 3.5 7.5 11.5 16.0 20.0 24.0 28.0 32.0 34.0 37.0 ] def   % when each move starts
+% how far, in ems, the terms that leave or arrive in each move drift: far
+% where terms cancel and where the last two fractions become one
+/rises [ 0.25 0.25 0.25 0.25 0.25 0.25 0.9 0.9 0.25 1.1 ] def
 /progress-keys [
   0 0
   0 1 moves length 1 sub {
@@ -82,7 +100,6 @@
 % ------------------------------------------------------------------ places
 /PY 380 def
 /PX0 640 def
-/EqSize 64 def
 % The equals sign stays at PX0 while the lines are long; on the last move it
 % glides to where the answer is centred. (A font chosen here is only for
 % measuring: every frame starts with none.)
@@ -100,7 +117,10 @@
   % the equation
   /fg ink /serif EqSize face
   PX PY moveto
-  0 [/fade 0.8] { lines eqs /eq morphruns } enters
+  /k eqs floor cvi 0 max lines length 2 sub min def
+  0 [/fade 0.8] {
+    [ lines k get lines k 1 add get ] eqs k sub << /Align /eq /Rise rises k get >> morphruns
+  } enters
   % what the step does, under the line
   0 1 lines length 1 sub {
     /k exch def
