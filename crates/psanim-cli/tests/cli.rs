@@ -742,6 +742,14 @@ fn bench_times_only_the_range() {
     };
     // 1 s at 10 fps: frames 0 to 9; 0.3 s to 0.7 s is frames 3 to 6.
     let pure = format!("{HEAD}{SCENE}");
+    let (code, r, _) = bench("bench_whole", pure.clone(), &[]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(
+        (r["first_frame"].as_u64(), r["last_frame"].as_u64()),
+        (Some(0), Some(9)),
+        "{r}"
+    );
+    assert_eq!(r["frames_timed"], 10, "{r}");
     let (code, r, _) = bench(
         "bench_pure",
         pure.clone(),
