@@ -13,6 +13,7 @@
 >> animation
 
 /Start (23:58:57) param /start exch def     % time of day at the start of the film: (HH:MM:SS), or seconds since midnight
+/Captions 1 param /capscale exch def        % the caption's size, 1 as designed (the trailer's square cut makes it larger)
 
 /clock /clock-morph << /Params << /Start start /Panel 0 /Theme /midnight /Melt 0.7 >> >> instance
 /ink { 0.42 0.86 1.0 setrgbcolor } def
@@ -67,6 +68,6 @@
   /clock << /Box [100 200 1080 360] >> place
   % a caption
   0.62 0.7 0.82 setrgbcolor 0.8 setalpha
-  /Helvetica findfont 22 scalefont setfont
+  /Helvetica findfont 22 capscale mul scalefont setfont
   100 140 moveto (a clock is a function of the time it is given) show
 } def

@@ -59,6 +59,8 @@
    /Description (A station departures board updating: it fills from blank, trains are called, one is delayed and one cancelled, the first leaves and the whole board turns over. Split-flap and odometer catalog entries.)
 >> animation
 
+/Captions 1 param /capscale exch def    % the footer's size, 1 as designed (the trailer's square cut makes it larger)
+
 /putflap { /sc exch def /nm exch def /y exch def /x exch def
   nm componentsize sc mul /h exch def sc mul /w exch def
   nm << /Box [ x y w h ] /After /hold >> place } def
@@ -81,11 +83,11 @@
   1042 614 /clock 1 putflap
   75 148 /board 1 putflap
   % the footer
-  /Helvetica-Narrow-Bold findfont 34 scalefont setfont
+  /Helvetica-Narrow-Bold findfont 34 capscale mul scalefont setfont
   0.72 0.76 0.82 setrgbcolor
   76 84 moveto (PASSENGERS TODAY) show
-  0.45 0.48 0.54 setrgbcolor /Helvetica-Narrow-Bold findfont 20 scalefont setfont
-  76 52 moveto (EVERY SERVICE ON THIS BOARD IS INVENTED) show
+  0.45 0.48 0.54 setrgbcolor /Helvetica-Narrow-Bold findfont 20 capscale mul scalefont setfont
+  76 84 32 capscale mul sub moveto (EVERY SERVICE ON THIS BOARD IS INVENTED) show
   840 34 /count 1.45 putflap
   0.1 vignette
 } def

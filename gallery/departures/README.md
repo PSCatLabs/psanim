@@ -37,6 +37,11 @@ digits and a colon, so "09:15" never rattles through the alphabet.
   of this film defined its own `scale` helper and broke the odometer's
   `scale`: call helpers something else (`putflap` here).
 
+## Parameters
+
+`/Captions` (1 by default) scales the footer under the board; the
+trailer's square cut sets it to 1.5 so it reads at phone size.
+
 ## Render
 
 ```sh
