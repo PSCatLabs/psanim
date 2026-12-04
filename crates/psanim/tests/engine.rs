@@ -339,6 +339,21 @@ fn a_stackleft_names_the_procedure_that_returned_it() {
         m.starts_with("`overlay` left 1 operand on the stack; `leak` returned"),
         "{m}"
     );
+    // The same values left by another procedure in another frame are
+    // looked into again, not taken for the first frame's.
+    let mut m = load("/a { 1 } def /b { 1 } def /scene { frame 0 eq { a } { b } ifelse } def");
+    assert!(
+        m.render_frame(0)
+            .unwrap_err()
+            .message
+            .contains("`a` returned")
+    );
+    assert!(
+        m.render_frame(1)
+            .unwrap_err()
+            .message
+            .contains("`b` returned")
+    );
     // A frame that works draws the same as it ever did: nothing is wrapped
     // unless a frame left operands.
     let mut ok = load("/sq { 0 0 4 4 rectfill } def /scene { 1 setgray sq } def");

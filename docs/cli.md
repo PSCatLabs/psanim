@@ -204,8 +204,8 @@ scene pushed, or one from a procedure in a dictionary, a component or
 defined during the frame, is not named. The second pass runs only after
 the error, so a movie that works pays nothing for it; it runs the setup
 again, file reads included. A movie looks into at most four different
-`stackleft`s, and the same one twice gets the same answer without
-another pass.
+`stackleft`s, and the same one again (the same frame or step, message
+and values) gets the same answer without another pass.
 
 **Code before `animation` runs twice.** The declaration is found by a
 first pass that runs the program in a throwaway interpreter until

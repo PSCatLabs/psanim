@@ -398,10 +398,11 @@ pub struct Movie {
     retrace: Option<Box<(String, Options)>>,
     /// This is that second load: [`Movie::check_stack`] names a culprit.
     tracing: bool,
-    /// The `stackleft`s looked into so far (message and values left) and
-    /// what each found: a live host that draws the same failing frame over
-    /// and over loads the movie again once, not every frame.
-    culprits: Vec<(String, Vec<String>, Option<String>)>,
+    /// The `stackleft`s looked into so far (where, the message and the
+    /// values left) and what each found: a live host that draws the same
+    /// failing frame over and over loads the movie again once, not every
+    /// time.
+    culprits: Vec<(Phase, String, Vec<String>, Option<String>)>,
 }
 
 /// UTF-8 text a program showed in a font that reads one character per byte.
@@ -1432,14 +1433,14 @@ impl Movie {
     /// the frame is drawn again (`.pktrace`, `ProcTrace`). The answer is
     /// used only if that pass fails the same way, with the same values left.
     ///
-    /// The same message and values get the same answer without looking
-    /// again, and after [`MAX_CULPRIT_LOOKS`] different ones none is looked
-    /// for: each look runs the movie's setup again.
+    /// The same failure (phase, message and values) gets the same answer
+    /// without looking again, and after [`MAX_CULPRIT_LOOKS`] different ones
+    /// none is looked for: each look runs the movie's setup again.
     fn culprit(&mut self, index: u64, time: f64, e: &Error) -> Option<String> {
         if let Some((.., found)) = self
             .culprits
             .iter()
-            .find(|(m, stack, _)| *m == e.message && *stack == e.stack)
+            .find(|(p, m, stack, _)| *p == e.phase && *m == e.message && *stack == e.stack)
         {
             return found.clone();
         }
@@ -1448,7 +1449,7 @@ impl Movie {
         }
         let found = self.look_for_culprit(index, time, e);
         self.culprits
-            .push((e.message.clone(), e.stack.clone(), found.clone()));
+            .push((e.phase, e.message.clone(), e.stack.clone(), found.clone()));
         found
     }
 
