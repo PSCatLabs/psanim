@@ -392,6 +392,12 @@ pub struct Movie {
     /// The last frame drawn, if the last render succeeded: its time and
     /// what it read, for [`Movie::unchanged_at`].
     last_drawn: Option<reads::Drawn>,
+    /// The source and options it was loaded from, kept to load it again
+    /// with its procedures wrapped when a scene or step leaves operands
+    /// ([`Movie::culprit`]); `None` in that second load.
+    retrace: Option<Box<(String, Options)>>,
+    /// This is that second load: [`Movie::check_stack`] names a culprit.
+    tracing: bool,
 }
 
 /// UTF-8 text a program showed in a font that reads one character per byte.
@@ -630,10 +636,13 @@ impl Movie {
         // Nothing outlives a panic here: the interpreters and the context
         // built so far are dropped, as the error returns or as the panic
         // unwinds (PSCat supports dropping a poisoned interpreter).
-        catch_panic(Phase::Load, || Movie::load_unguarded(source, options))?
+        catch_panic(Phase::Load, || Movie::load_unguarded(source, options, false))?
     }
 
-    fn load_unguarded(source: &str, options: &Options) -> Result<Movie, Error> {
+    /// `trace`: wrap the movie's own procedures after setup, so that a
+    /// `stackleft` names the one that returned what was left (see
+    /// [`Movie::culprit`]). Only that second pass does.
+    fn load_unguarded(source: &str, options: &Options, trace: bool) -> Result<Movie, Error> {
         // Pass 1, the probe: run just far enough to read the declaration,
         // which decides the canvas the real interpreter is built with.
         let probed = probe(source, options)?;
@@ -740,6 +749,14 @@ impl Movie {
         )?;
         load_prelude(&mut interp, &ctx)?;
         load_movie(&mut interp, &ctx, source)?;
+        if trace {
+            let roots: String = std::iter::once(decl.scene.as_str())
+                .chain(decl.step.as_deref())
+                .chain(["overlay"])
+                .map(|n| format!("/{n} "))
+                .collect();
+            run(&mut interp, &ctx, Phase::Setup, &format!("[ {roots}] .pktrace"))?;
+        }
         let mut byte_font_text = ByteFontReport::default();
         collect_byte_font_text(&interp, &mut byte_font_text, true);
         // `reelduration` guessed which names were transitions; everything is
@@ -892,6 +909,8 @@ impl Movie {
             poisoned: None,
             contained: None,
             last_drawn: None,
+            retrace: (!trace).then(|| Box::new((source.to_string(), options.clone()))),
+            tracing: trace,
         };
         if mode == Mode::Persistent {
             movie.reset_canvas()?;
@@ -1182,6 +1201,11 @@ impl Movie {
         }
         match drawn {
             Err(mut e) => {
+                if e.kind == "stackleft"
+                    && let Some(message) = self.culprit(index, time, &e)
+                {
+                    e.message = message;
+                }
                 // What the frame printed before it failed is often the
                 // clue: the error carries a copy (the movie keeps it too).
                 e.printed = Printed {
@@ -1303,6 +1327,7 @@ impl Movie {
         // Layers left by a frame that failed are dropped; the frame about
         // to be drawn erases whatever canvas is current.
         c.layers.clear();
+        c.procs.clear();
     }
 
     fn exec(&mut self, phase: Phase, program: &str) -> Result<(), Error> {
@@ -1340,25 +1365,72 @@ impl Movie {
         if left == 0 {
             return Ok(());
         }
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let mut message = format!("`{who}` left {left} operand{} on the stack", s(left));
         let mut stack = Vec::new();
-        while stack.len() < 6 {
-            match self.interp.pop_value() {
-                Ok(v) => stack.push(short_repr(&v)),
-                Err(_) => break,
+        let mut prints = Vec::new();
+        while self.tracing || stack.len() < 6 {
+            let Ok(v) = self.interp.pop_value() else {
+                break;
+            };
+            if stack.len() < 6 {
+                stack.push(short_repr(&v));
+            }
+            if self.tracing {
+                // Slot `left - 1 - i` of the stack, 0 at the bottom.
+                prints.push((left - 1 - prints.len(), crate::ctx::fingerprint(&v)));
             }
         }
         stack.reverse();
         self.interp.clear_operands();
-        let mut e = Error::new(
-            phase,
-            "stackleft",
-            format!("`{who}` left {left} operand{} on the stack", if left == 1 { "" } else { "s" }),
-        )
+        // The lowest value one of the movie's procedures returned and the
+        // caller left there (see `ProcTrace`).
+        if let Some(f) = prints
+            .iter()
+            .rev()
+            .find_map(|(k, p)| self.ctx.borrow().procs.filled(*k, p).cloned())
+        {
+            message.push_str(&format!(
+                "; `{}` returned with {} more operand{} than it was called with",
+                f.inner,
+                f.surplus,
+                s(f.surplus)
+            ));
+            if f.outer != f.inner {
+                message.push_str(&format!(" (called from `{}`)", f.outer));
+            }
+        }
+        let mut e = Error::new(phase, "stackleft", message)
         .hint(format!(
             "`{who}` is called on an empty stack and must leave it empty. Something pushed a value nothing used: look for the values shown above. (The time is not passed as an operand; read it with `now`.)"
         ));
         e.stack = stack;
         Err(e)
+    }
+
+    /// The message of `e`, a `stackleft` from drawing frame `index` at
+    /// `time`, naming the procedure that returned what was left, if one of
+    /// the movie's own did. PSCat says nothing about where an operand came
+    /// from, so the movie is loaded again with each procedure it defined
+    /// wrapped to note the operand height as it is called and returns, and
+    /// the frame is drawn again (`.pktrace`, `ProcTrace`). The answer is
+    /// used only if that pass fails the same way, with the same values left.
+    fn culprit(&self, index: u64, time: f64, e: &Error) -> Option<String> {
+        let (source, options) = self.retrace.as_deref()?;
+        let mut options = options.clone();
+        // A live host's signals, as they are now.
+        options.signals = self.ctx.borrow().signals.clone();
+        let mut traced =
+            catch_panic(Phase::Load, || Movie::load_unguarded(source, &options, true))
+                .ok()?
+                .ok()?;
+        let t = traced.render(index, time).err()?;
+        (t.kind == e.kind
+            && t.phase == e.phase
+            && t.stack == e.stack
+            && t.message.len() > e.message.len()
+            && t.message.starts_with(&e.message))
+        .then_some(t.message)
     }
 
     /// What the program has printed (`print`, `=`, `==`, `pstack`) since

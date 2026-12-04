@@ -187,6 +187,20 @@ code before `animation` that prints or takes more than 50 ms. Under
 from or closing to the background; local abrupt changes in the default
 scan; frequent small changes taken as an effect; a join excused as a beat.
 
+**A scene or step that leaves operands** fails with `stackleft`. To say
+which procedure left them, the engine loads the movie a second time with
+every procedure the program defined in userdict wrapped to note the
+operand height at each call and return, and draws the failing frame again.
+The message then names the innermost procedure that returned more than it
+was called with, and the outermost one the value came back out of, if the
+value is still the one it returned (`` `scene` left 1 operand on the
+stack; `label` returned with 1 more operand than it was called with
+(called from `drawall`) ``). PSCat reports nothing about where an operand
+came from, and only calls and returns are seen, so a value the scene
+pushed itself, or one from a procedure in a dictionary or a component, is
+not named. The second pass runs only after the error, so a movie that
+works pays nothing for it.
+
 **Code before `animation` runs twice.** The declaration is found by a
 first pass that runs the program in a throwaway interpreter until
 `animation` is called (the canvas must exist before the real pass can

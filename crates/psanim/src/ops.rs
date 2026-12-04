@@ -2109,6 +2109,42 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         ctx.borrow_mut().failure = Some(("stackleft", message));
         fail(ctx, PsError::Rangecheck, hint)
     });
+    // The second pass after a `stackleft` (engine.rs `Movie::culprit`)
+    // wraps each of the movie's own procedures in
+    // `/name .procin proc exec /name .procout .pknotes`, so these see the
+    // operand height at every call and return of one.
+    // /name .procin -          a call starts
+    reg(interp, ctx, ".procin", |i, ctx| {
+        let name = i.pop_name()?;
+        let height = i.operand_count();
+        ctx.borrow_mut().procs.call(name, height);
+        Ok(())
+    });
+    // /name .procout n         it returns; n of the values it returned
+    //                          (top first) are for `.procnote`
+    reg(interp, ctx, ".procout", |i, ctx| {
+        let name = i.pop_name()?;
+        let height = i.operand_count();
+        let n = ctx.borrow_mut().procs.ret(&name, height);
+        i.push_int(n as i64);
+        Ok(())
+    });
+    // v .procnote -            the next of those values, a composite one
+    //                          already turned into its type name
+    reg(interp, ctx, ".procnote", |i, ctx| {
+        let v = i.pop_value()?;
+        ctx.borrow_mut().procs.note(crate::ctx::fingerprint(&v));
+        Ok(())
+    });
+    // /name .pkdotname bool    is it one of the engine's own (`.`) names
+    reg(interp, ctx, ".pkdotname", |i, _| {
+        let dot = match i.pop_value()? {
+            Value::Name(n) => n.starts_with('.'),
+            _ => true,
+        };
+        i.push_bool(dot);
+        Ok(())
+    });
     reg(interp, ctx, ".compdepth", |i, ctx| {
         let n = ctx.borrow().comps.len();
         i.push_int(n as i64);

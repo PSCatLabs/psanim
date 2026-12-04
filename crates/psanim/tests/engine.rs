@@ -222,6 +222,67 @@ fn a_scene_must_leave_the_stack_empty() {
     assert!(matches!(e.phase, Phase::Step { tick: 0, .. }));
 }
 
+/// The message of the `stackleft` frame `index` of `source` fails with.
+fn stackleft(source: &str, index: u64) -> String {
+    let mut m = Movie::load(source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let e = m.render_frame(index).unwrap_err();
+    assert_eq!(e.kind, "stackleft", "{e}");
+    e.message
+}
+
+#[test]
+fn a_stackleft_names_the_procedure_that_returned_it() {
+    let head = "<< /Size [64 48] /Duration 1 /FPS 10 >> animation ";
+    // The innermost procedure that returned more than it took, and the
+    // outermost one the value came back out of.
+    let m = stackleft(
+        &format!("{head}/label {{ 7 }} def /box {{ 0 0 4 4 rectfill }} def /drawall {{ box label }} def /scene {{ drawall }} def"),
+        0,
+    );
+    assert_eq!(
+        m,
+        "`scene` left 1 operand on the stack; `label` returned with 1 more operand than it was called with (called from `drawall`)"
+    );
+    // A helper whose values its caller took is not blamed for what the
+    // caller left in their place.
+    let m = stackleft(
+        &format!("{head}/pt {{ 3 4 }} def /bad {{ pt moveto 9 }} def /scene {{ bad }} def"),
+        0,
+    );
+    assert!(m.ends_with("; `bad` returned with 1 more operand than it was called with"), "{m}");
+    // Nor for what the scene pushed itself: the message says no more.
+    let m = stackleft(&format!("{head}/pt {{ 3 4 }} def /scene {{ pt moveto 9 }} def"), 0);
+    assert_eq!(m, "`scene` left 1 operand on the stack");
+    // A procedure that takes its operands and returns one is not a culprit;
+    // the lowest value a procedure returned more than it took is named.
+    let m = stackleft(
+        &format!("{head}/sum {{ add }} def /two {{ 1 2 }} def /scene {{ 5 1 2 sum two }} def"),
+        0,
+    );
+    assert!(
+        m.ends_with("; `two` returned with 2 more operands than it was called with"),
+        "{m}"
+    );
+    // A call that never returned (an `exit` through it) is dropped, and a
+    // recursive one is matched to its own return.
+    let m = stackleft(
+        &format!("{head}/brk {{ exit }} def /down {{ dup 0 gt {{ 1 sub down }} {{ pop 6 6 }} ifelse }} def /scene {{ {{ brk }} loop 2 down }} def"),
+        0,
+    );
+    assert!(m.ends_with("; `down` returned with 1 more operand than it was called with"), "{m}");
+    // A step, and a movie with a library loaded (whose words are not the
+    // movie's own and are not wrapped).
+    let m = stackleft(
+        "<< /Size [8 8] /Duration 1 /FPS 10 >> animation /pkmotion use /helper { 42 } def /step { helper } def /scene { } def",
+        2,
+    );
+    assert!(m.starts_with("`step` left 1 operand on the stack; `helper` returned with 1 more"), "{m}");
+    // A frame that works draws the same as it ever did: nothing is wrapped
+    // unless a frame left operands.
+    let mut ok = load("/sq { 0 0 4 4 rectfill } def /scene { 1 setgray sq } def");
+    assert!(ok.render_frame(0).is_ok());
+}
+
 #[test]
 fn what_a_program_prints_is_collected() {
     let mut m = load("(setup says hi) = /scene { frame 2 eq { now == (x) print } if } def");
