@@ -152,7 +152,7 @@ enum RenderOnce {
         }
         let file: (samples: [Float], rate: Double)
         do {
-            file = try AudioFile.read(url, maxSeconds: until + 1)
+            file = try AudioFile.read(url, maxSeconds: min(AudioFile.maxSeconds, until + 1))
         } catch {
             print("  \(w.name): audio \(name): cannot read \(url.path): \(error.localizedDescription)")
             failed = true
