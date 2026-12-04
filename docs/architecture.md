@@ -132,11 +132,21 @@ interpreter, and should not need to.
   `onplane` the built-ins are untouched, so they cost nothing extra and
   errors are reported where they happen; the price is that procedures
   `bind`-ed earlier (the prelude's, the libraries') paint flat inside it.
+- A file a movie loads with `run` (PSCat's libraries) binds none of
+  psanim's operators. Its `bind` would otherwise turn any of its own
+  names that matches a native word into psanim's operator: mathkit's
+  local `/span` became the time scope's length (#283). The prelude wraps
+  `run` and `bind`. While a file loads, `bind` looks names up with
+  `.libshield` on top, a dictionary the engine fills with every operator
+  it registers, each wrapped in a procedure, so `bind` leaves those names
+  alone. Nothing changes for a frame: the cost is one check per `bind`.
+  psanim's own libraries load with `use` and bind as before.
 
 The vocabulary is one table (`api.rs`). `psanim api`, the reference in
 the docs and the agent skill are generated from it, and tests check it
 against the interpreter in both directions, and against every PSCat
-library for name clashes (which is how `grain` became `filmgrain`).
+library for name clashes (which is how `grain` became `filmgrain`) and
+for procedures that hold a psanim operator.
 
 ### Movies that are not pure
 

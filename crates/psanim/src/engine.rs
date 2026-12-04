@@ -2010,10 +2010,26 @@ fn run_keeping(
 /// Load psanim's prelude under a name of its own, so that a line PSCat
 /// reports for one of its procedures is not read as a line of the movie.
 fn load_prelude(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>) -> Result<(), Error> {
+    let shield = lib_shield(&ctx.borrow());
     interp.set_main_file_name(Some(PRELUDE_FILE));
-    let r = run(interp, ctx, Phase::Setup, PRELUDE);
+    let r = run(interp, ctx, Phase::Setup, &shield)
+        .and_then(|()| run(interp, ctx, Phase::Setup, PRELUDE));
     interp.set_main_file_name(None);
     r
+}
+
+/// The program that defines `.libshield`: every operator psanim registered,
+/// under its own name, as a procedure that calls it. The prelude's `bind`
+/// looks names up through it while a file loads with `run`, so a PSCat
+/// library's own local named like a psanim word (mathkit's /span) is not
+/// bound to psanim's operator (#283).
+fn lib_shield(ctx: &Ctx) -> String {
+    let mut s = String::from("/.libshield <<\n");
+    for name in &ctx.natives {
+        s.push_str(&format!("/{name} {{//{name}}}\n"));
+    }
+    s.push_str(">> readonly def\n");
+    s
 }
 
 /// The name the movie's own text is read under. PSCat records where a
