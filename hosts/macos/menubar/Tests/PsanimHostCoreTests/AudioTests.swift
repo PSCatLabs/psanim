@@ -281,6 +281,14 @@ private func feed(_ json: String) throws -> FeedConfig {
     #expect(host.audioFeed(w)?.name == "audio")
     #expect(host.audioFileURL(f)?.path == "/cfg/song.m4a")
     #expect(host.audioFileURL(mic) == nil)
+    // The example configs.
+    let examples = root.appendingPathComponent("hosts/macos/examples")
+    for name in ["visualizer.json", "visualizer-file.json"] {
+        let c = try HostConfig.load(examples.appendingPathComponent(name))
+        let a = try #require(c.audioFeed(c.widgets[0]))
+        #expect(a.name == "audio" && c.widgets[0].time == .run)
+        if let url = c.audioFileURL(a.feed) { #expect(url.path == root.appendingPathComponent("target/audio-fixture/sweep.wav").path) }
+    }
 }
 
 @Test func audioFeedsRejectMistakes() {

@@ -181,7 +181,8 @@ final class Widget: NSObject, NSPopoverDelegate {
     private func audioReadings(_ rows: [(t: Double, level: Double, bands: [Double])], _ onsets: [Double]) {
         for r in rows { audioLog.append(t: r.t - t0, level: r.level, bands: r.bands) }
         for t in onsets { audioLog.onset(t: t - t0) }
-        markAllDirty()
+        // Not marked as an input: readings come 100 times a second, so the
+        // frames come at the widget's `fps` and read the newest rows.
     }
 
     /// The audio feed stopped or could not start (why), or runs (nil).
