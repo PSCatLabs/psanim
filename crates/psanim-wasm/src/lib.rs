@@ -357,8 +357,10 @@ unsafe fn doubles(values: *const u8, n: usize) -> Option<Vec<f64>> {
     let bytes = unsafe { std::slice::from_raw_parts(values, n * 8) };
     Some(
         bytes
-            .chunks_exact(8)
-            .map(|b| f64::from_le_bytes(b.try_into().expect("8 bytes")))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| f64::from_le_bytes(*b))
             .collect(),
     )
 }
@@ -543,7 +545,7 @@ mod tests {
                     /scene { /audio.band 3 signalbank aload pop setrgbcolor 0 0 4 4 rectfill } def";
         // SAFETY: `bank` is a live string.
         assert_eq!(unsafe { pa_load(bank.as_ptr(), bank.len(), 1.0, 1e6) }, 0);
-        let mut bytes = vec![0u8; 1 + 3 * 8];
+        let mut bytes = [0u8; 1 + 3 * 8];
         for (k, v) in [1.0f64, 0.5, 0.0].iter().enumerate() {
             bytes[1 + k * 8..9 + k * 8].copy_from_slice(&v.to_le_bytes());
         }
