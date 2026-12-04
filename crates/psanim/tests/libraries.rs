@@ -316,6 +316,18 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
         pixels(&mut m, 0.0)
     };
     assert_eq!(cross(""), cross("1 0 0 setrgbcolor 62 22 8 8 rectfill"));
+    // ... nor does a blur spread it into view.
+    let blurred = |hidden: &str| {
+        let mut m = load(&format!(
+            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
+               0.5 /focus {{ 1 1 1 setrgbcolor 130 55 10 10 rectfill {hidden} }} motion grestore }} def"
+        ));
+        pixels(&mut m, 0.0)
+    };
+    assert_eq!(
+        blurred(""),
+        blurred("1 0 0 setrgbcolor 141 45 30 30 rectfill")
+    );
     // Nested boxes: confined to the outer box.
     let mut m = load(
         "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",
