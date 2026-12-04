@@ -1223,14 +1223,15 @@ end
 % library's, in .base, nor the dot-names, nor the roots: scene, step,
 % overlay) and draws the frame again. The wrapper tells `.procin` and
 % `.procout` the operand height at the call and the return, and hands
-% `.procnote` each value it returned with more than it took, a composite
-% one as its type name (so no array or dictionary is copied out).
+% `.procnote` each value it returned with more than it took, an array,
+% dictionary or other composite one as its type name (so none is copied out).
 /.sysexec systemdict /exec get def
 % v .pkprint v'   the value, or its type name if it is not a number, a
-%                 boolean, a name or null
+%                 boolean, a name, a string or null
 /.pkprint {
   dup type dup /integertype eq 1 index /realtype eq or 1 index /booleantype eq or
-  1 index /nametype eq or 1 index /nulltype eq or { pop } { exch pop } ifelse
+  1 index /nametype eq or 1 index /nulltype eq or 1 index /stringtype eq or
+  { pop } { exch pop } ifelse
 } bind def
 % n .pknotes -    note the top n values, top first
 /.pknotes { 0 1 3 -1 roll 1 sub { index .pkprint .procnote } for } bind def

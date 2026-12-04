@@ -643,9 +643,11 @@ pub(crate) struct SlotFill {
 }
 
 /// How a value is told apart on the operand stack, the same whether it was
-/// read by `.procnote` (where PostScript turned a composite object into its
-/// type name, so its identity is never copied out) or at the end: the value
-/// for a number, boolean, name or null, the type for anything else.
+/// read by `.procnote` (where PostScript turned an array, dictionary or
+/// other composite object into its type name, so none is copied out) or at
+/// the end: the value for a number, boolean, name, string or null, the type
+/// for anything else. So an array the caller pushed in place of one a
+/// procedure returned, or an equal number, is taken for it.
 pub(crate) fn fingerprint(v: &Value) -> String {
     match v {
         Value::Null => "null".into(),
@@ -653,7 +655,7 @@ pub(crate) fn fingerprint(v: &Value) -> String {
         Value::Int(i) => i.to_string(),
         Value::Real(r) => format!("{r}"),
         Value::Name(n) => format!("/{n}"),
-        Value::String(_) => "/stringtype".into(),
+        Value::String(b) => format!("({})", String::from_utf8_lossy(b)),
         Value::Array(_) => "/arraytype".into(),
         Value::Dict(_) => "/dicttype".into(),
         Value::Other(o) => format!("/{}", o.type_name()),

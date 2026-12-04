@@ -398,6 +398,10 @@ pub struct Movie {
     retrace: Option<Box<(String, Options)>>,
     /// This is that second load: [`Movie::check_stack`] names a culprit.
     tracing: bool,
+    /// The `stackleft`s looked into so far (message and values left) and
+    /// what each found: a live host that draws the same failing frame over
+    /// and over loads the movie again once, not every frame.
+    culprits: Vec<(String, Vec<String>, Option<String>)>,
 }
 
 /// UTF-8 text a program showed in a font that reads one character per byte.
@@ -537,6 +541,10 @@ pub(crate) fn short_repr(v: &Value) -> String {
         s
     }
 }
+
+/// How many different `stackleft`s one movie looks for a culprit for
+/// ([`Movie::culprit`]).
+const MAX_CULPRIT_LOOKS: usize = 4;
 
 /// The names a mistyped psanim word is compared against.
 fn vocabulary() -> impl Iterator<Item = &'static str> {
@@ -918,6 +926,7 @@ impl Movie {
             last_drawn: None,
             retrace: (!trace).then(|| Box::new((source.to_string(), options.clone()))),
             tracing: trace,
+            culprits: Vec::new(),
         };
         if mode == Mode::Persistent {
             movie.reset_canvas()?;
@@ -1422,7 +1431,28 @@ impl Movie {
     /// wrapped to note the operand height as it is called and returns, and
     /// the frame is drawn again (`.pktrace`, `ProcTrace`). The answer is
     /// used only if that pass fails the same way, with the same values left.
-    fn culprit(&self, index: u64, time: f64, e: &Error) -> Option<String> {
+    ///
+    /// The same message and values get the same answer without looking
+    /// again, and after [`MAX_CULPRIT_LOOKS`] different ones none is looked
+    /// for: each look runs the movie's setup again.
+    fn culprit(&mut self, index: u64, time: f64, e: &Error) -> Option<String> {
+        if let Some((.., found)) = self
+            .culprits
+            .iter()
+            .find(|(m, stack, _)| *m == e.message && *stack == e.stack)
+        {
+            return found.clone();
+        }
+        if self.culprits.len() >= MAX_CULPRIT_LOOKS {
+            return None;
+        }
+        let found = self.look_for_culprit(index, time, e);
+        self.culprits
+            .push((e.message.clone(), e.stack.clone(), found.clone()));
+        found
+    }
+
+    fn look_for_culprit(&self, index: u64, time: f64, e: &Error) -> Option<String> {
         let (source, options) = self.retrace.as_deref()?;
         let mut options = options.clone();
         // A live host's signals, as they are now.

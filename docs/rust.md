@@ -113,6 +113,11 @@ element marked and, for a procedure written in the movie's source, its
 error the movie is still usable: the next frame starts from the
 checkpoint.
 
+A `stackleft` from `render_frame` or `render_at` loads the movie a second
+time, with its procedures wrapped, to name the one that returned what was
+left ([cli.md](cli.md), "`check`, in detail"): its setup, file reads
+included, runs again, once for each different `stackleft` up to four.
+
 The one exception is kind `panic`: the engine itself panicked (a bug in
 psanim or PSCat, never the program's fault). `Movie::load`, `render_frame`,
 `render_at` and `string_snapshot` return it as an error that names the

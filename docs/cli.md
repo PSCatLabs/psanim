@@ -192,14 +192,20 @@ which procedure left them, the engine loads the movie a second time with
 every procedure the program defined in userdict wrapped to note the
 operand height at each call and return, and draws the failing frame again.
 The message then names the innermost procedure that returned more than it
-was called with, and the outermost one the value came back out of, if the
-value is still the one it returned (`` `scene` left 1 operand on the
+was called with, and the outermost one the value came back out of (`` `scene` left 1 operand on the
 stack; `label` returned with 1 more operand than it was called with
 (called from `drawall`) ``). PSCat reports nothing about where an operand
-came from, and only calls and returns are seen, so a value the scene
-pushed itself, or one from a procedure in a dictionary or a component, is
-not named. The second pass runs only after the error, so a movie that
-works pays nothing for it.
+came from, and only calls and returns are seen, so the value left is
+matched to the one returned by its place on the stack and its content: a
+number, name, boolean or string by value, an array, dictionary or
+procedure only by type. A value the scene pushed itself in place of an
+equal one a procedure returned is taken for the procedure's. A value the
+scene pushed, or one from a procedure in a dictionary, a component or
+defined during the frame, is not named. The second pass runs only after
+the error, so a movie that works pays nothing for it; it runs the setup
+again, file reads included. A movie looks into at most four different
+`stackleft`s, and the same one twice gets the same answer without
+another pass.
 
 **Code before `animation` runs twice.** The declaration is found by a
 first pass that runs the program in a throwaway interpreter until

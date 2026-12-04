@@ -293,6 +293,52 @@ fn a_stackleft_names_the_procedure_that_returned_it() {
         m.starts_with("`step` left 1 operand on the stack; `helper` returned with 1 more"),
         "{m}"
     );
+    // A string is told by its text: the one `show` took is not the one the
+    // scene left.
+    let m = stackleft(
+        &format!(
+            "{head}/title {{ (Hello) }} def /scene {{ /Helvetica 9 selectfont 0 0 moveto title show (stray) }} def"
+        ),
+        0,
+    );
+    assert_eq!(m, "`scene` left 1 operand on the stack");
+    // A name that is not ASCII.
+    let m = stackleft(
+        &format!("{head}/étiquette {{ 7 }} def /scene {{ étiquette }} def"),
+        0,
+    );
+    assert!(
+        m.ends_with("; `étiquette` returned with 1 more operand than it was called with"),
+        "{m}"
+    );
+    // When the wrapped pass does not fail the same way (here the program
+    // looks inside its own procedure), the message is the plain one.
+    let mut m = load("/pts { 1 2 3 } def /scene { /pts load length } def");
+    let e = m.render_frame(0).unwrap_err();
+    assert_eq!(
+        (e.message.as_str(), e.stack.as_slice()),
+        (
+            "`scene` left 1 operand on the stack",
+            &["3".to_string()][..]
+        )
+    );
+    // The scene of a simulation, and the overlay of a persistent movie.
+    let m = stackleft(
+        "<< /Size [8 8] /Duration 1 /FPS 10 >> animation /n 0 def /step { /n n 1 add def } def /leak { n } def /scene { leak } def",
+        3,
+    );
+    assert!(
+        m.starts_with("`scene` left 1 operand on the stack; `leak` returned"),
+        "{m}"
+    );
+    let m = stackleft(
+        "<< /Size [8 8] /Duration 1 /FPS 10 /Persist true >> animation /leak { 1 } def /scene { } def /overlay { leak } def",
+        2,
+    );
+    assert!(
+        m.starts_with("`overlay` left 1 operand on the stack; `leak` returned"),
+        "{m}"
+    );
     // A frame that works draws the same as it ever did: nothing is wrapped
     // unless a frame left operands.
     let mut ok = load("/sq { 0 0 4 4 rectfill } def /scene { 1 setgray sq } def");
