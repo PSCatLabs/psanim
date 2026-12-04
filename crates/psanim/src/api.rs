@@ -809,6 +809,12 @@ pub const API: &[ApiEntry] = &[
         "The /Size an instance declared, for choosing a box with its aspect.",
     ),
     e(
+        "component",
+        "readtext",
+        "(file)  readtext  (text)",
+        "A text file read whole, found beside the movie as a component's file is, the read roots deciding: a program's own source to show (`(film.ps) readtext /postscript codetokens`). Up to 1 MB. Call it in setup.",
+    ),
+    e(
         "playlist",
         "playlist",
         "/name entries-or-(file) opts  playlist  -",

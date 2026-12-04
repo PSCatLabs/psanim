@@ -1,0 +1,31 @@
+%!PS
+% Dusk on a lake, in PSCat's watercolours.
+<< /Size [1280 720] /Duration 5 /FPS 30 >> animation
+(lib/artkit.ps) run (lib/paintkit.ps) run
+
+% y p q edge ->  a hill's outline, out to the edge
+/ridge { /e exch def /q exch def /p exch def /y exch def
+  -40 e moveto -40 y lineto 430 y p add
+  800 y q add 1320 y curveto 1320 e lineto
+} def
+
+% {shape} [r g b] alpha t ->  a wash brushed on
+% from the left, starting at t seconds
+/wash { /t exch def /a exch def /c exch def
+  now t ge { gsave
+    -40 -40 t t 1.1 add /sine-inout tween 1360 mul
+    800 rectclip newpath exec c aload pop setrgbcolor
+    << /Alpha a /Wet 18 /Layers 2 /Bloom 0.9
+       /Grain 0.6 /Seed t 10 mul cvi >> pkwash
+  grestore } { pop } ifelse
+} def
+
+/scene {
+  0 0 1280 720 << /Grain 0.6 /Seed 9 >> pkpaper
+  { 760 0 0 -40 ridge } [0.98 0.8 0.52] 0.35 0.0 wash
+  { 480 60 -40 760 ridge } [0.88 0.48 0.5] 0.28 0.5 wash
+  { 980 470 56 0 360 arc } [0.9 0.3 0.15] 0.5 1.1 wash
+  { 330 240 40 330 ridge } [0.48 0.42 0.6] 0.35 1.8 wash
+  { 330 0 0 -40 ridge } [0.3 0.45 0.8] 0.3 2.6 wash
+  { 110 120 -110 -40 ridge } [0.2 0.16 0.3] 0.5 3.4 wash
+} def

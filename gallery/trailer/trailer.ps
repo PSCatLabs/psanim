@@ -1,7 +1,8 @@
 %!PS
 % The psanim trailer: a wall of live gallery films, a push into one of them,
-% then a cut of seven more and a title card. Every clip is the real film,
-% placed as a component and drawn frame by frame, not pasted video.
+% then a cut of six more, a short watercolour beside its own whole program,
+% and a title card. Every clip is the real film, placed as a component and
+% drawn frame by frame, not pasted video.
 %
 %   psanim render gallery/trailer/trailer.ps --read-root gallery -o trailer.mp4
 %   --param shape=square    the 1080x1080 cut, for feeds that crop to a square
@@ -24,7 +25,7 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   /turing 2.5     [tx /wipe-left]
   /departures 2.9 [tx /iris]
   /midnight 2.8   [tx /push-left]
-  /banner 2.5     [tx /zoom]
+  /source 4.6     [tx /zoom]
   /huzzah 2.9     [0.5 /dip]
   /title 5.4
 ] storyboard
@@ -35,17 +36,18 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
    % Changes from one frame to the next that are meant: the end of the push
    % into the neon sign, the zoom transitions, the Turing machine's steps at
    % four times speed, the clock's digits melting at midnight, the departures
-   % board and the fireworks' flashes. Listed as the frames they follow, at 30
-   % fps; retime the storyboard and `psanim check --all` names the new ones.
+   % board, the washes' fronts and lit lines in the source beat, and the
+   % fireworks' flashes. Listed as the frames they follow, at 30 fps; retime
+   % the storyboard and `psanim check --all` names the new ones.
    /Cuts [ square
-     { [ 89 210 211 248 264 270 341 521 532 548 651 ] }
+     { [ 89 210 211 248 264 270 341 420 422 423 486 584 595 611 714 ] }
      { [ 88 208 209 210 211 212 213 223 226 247 267 270 341
-         419 420 421 422 423 424 425 426 483 484 485 518 521 532 ] } ifelse
+         419 420 421 422 423 424 425 426 427 581 584 595 ] } ifelse
      { 0.5 add 30 div } forall ]
    /Title (psanim: the trailer)
-   /Description (A launch trailer made of the gallery itself: a wall of live films, a push into the neon sign, then a halftone sunrise, a Turing machine, a departures board, a clock at midnight, a banner printer and a fireworks finale, each the real film placed as a component, ending on the logo and the address.)
+   /Description (A launch trailer made of the gallery itself: a wall of live films, a push into the neon sign, then a halftone sunrise, a Turing machine, a departures board, a clock at midnight, a watercolour painting itself beside its whole program, and a fireworks finale, each the real film placed as a component, ending on the logo and the address.)
 >> animation
-/pktype use
+/pktype use /pkcode use
 
 % ---- the films ---------------------------------------------------------------
 % Each is the gallery's own file, read through the read root above this one.
@@ -61,6 +63,10 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
 /f-halftone (../halftone/halftone.ps) component
 /f-logo-file (../logo/logo.ps) component
 /f-logo /f-logo-file << /Params << /ground (transparent) >> >> instance
+% A film short enough to show whole beside its own source, which is read
+% from the file itself, so the text and the count on screen are the file's.
+/f-wash (wash.ps) component
+/washsrc (wash.ps) readtext /postscript codetokens def
 
 % Where each clip starts in its film (seconds of the film), and how fast it runs.
 % The neon sign is already lit on the wall, so its clip carries on from there.
@@ -71,7 +77,6 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   /turing     [ 31 4 ]                % the busy beaver's long stretch, at four times
   /departures [ 13.4 1.2 ]            % the board turns over
   /midnight   [ 61.4 1 ]              % 23:59:59 melts into 00:00:00
-  /banner     [ 35.9 1.1 ]            % the sheets close up into HELLO
   /huzzah     [ 4.9 1 ]               % the release lands and the sky fills
 >> def
 
@@ -148,6 +153,69 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   grestore
 } def
 
+% ---- the source beside the film ---------------------------------------------
+% The program on one side, the film it draws on the other. The line that
+% loads PSCat's paintkit stays lit, and so does the wash being brushed on.
+/washstarts [0.0 0.5 1.1 1.8 2.6 3.4] def    % when wash.ps starts each wash
+/washspeed 1.3 def
+/washfrom 0.4 def                             % where the film starts: the first wash is down
+/linetext { % tokens -> (the line's text)
+  () exch { dup type /stringtype eq { strcat } { pop } ifelse } forall } def
+% The lines (from 0) that load paintkit and that call `wash` in the scene.
+/kitline null def /washlines [] def
+0 1 washsrc length 1 sub { /i exch def /ln washsrc i get linetext def
+  ln (paintkit.ps) search { pop pop pop /kitline i def } { pop } ifelse
+  ln ( wash) search { pop pop length 0 eq { /washlines [ washlines aload pop i ] def } if } { pop } ifelse
+} for
+washlines length washstarts length ne kitline null eq or
+  { (trailer: wash.ps no longer has the lines the source beat lights) raise } if
+/sourcebeat {
+  ground
+  % Which wash is being brushed on now.
+  /k 0 washstarts { now washspeed mul washfrom add le { 1 add } if } forall 1 sub 0 max def
+  square {
+    % The film on top; under it the source, larger, scrolling through
+    % every line: the top (and paintkit) first, the washes at the end.
+    /fbox [ 18 vm mul 62 vm mul 64 vm mul 36 vm mul ] def
+    /cbox [ 3 vm mul 3 vm mul 94 vm mul 45 vm mul ] def
+    /capx 50 vm mul def /capy 55.5 vm mul def
+    /csize 2.1 vm mul def
+  } {
+    % The whole source on the left, the film and the count on the right.
+    /cbox [ 2.5 vm mul 2.5 vm mul 94 vm mul 95 vm mul ] def
+    /fbox [ 100 vm mul 36 vm mul 74 vm mul 41.625 vm mul ] def
+    /capx 137 vm mul def /capy 24 vm mul def
+    /csize null def
+  } ifelse
+  /opts << /Title (wash.ps) /Leading 1.25 /FocusAmount 0.6
+           /Focus [ kitline washlines k get ] >> def
+  csize null ne {
+    % As pkcode lays it out: padding, a title bar, then lines csize*1.25 apart.
+    /cl csize 1.25 mul def
+    /cpad cbox 2 get cbox 3 get min 0.06 mul def
+    /cbar cl 1.6 mul def
+    /shown cbox 3 get cpad 2 mul sub cbar sub cl div floor def
+    opts /Size csize put
+    % The top (and paintkit) first; then down to the washes as they are brushed.
+    opts /Scroll 1.0 1.8 /sine-inout tween washsrc length shown sub 0 max mul put
+    % The plate and its title bar, then the lines, clipped below the bar and
+    % under the last whole line, so a line at rest is never cut.
+    [] cbox opts codeblock
+    opts /Plate false put
+    /ctop cbox 1 get cbox 3 get add cbar sub def
+    /cbot ctop cpad sub shown cl mul sub csize 0.05 mul add def
+    gsave cbox 0 get cbot cbox 2 get ctop cbot sub rectclip
+      washsrc cbox opts codeblock grestore
+  } { washsrc cbox opts codeblock } ifelse
+  /f-wash fbox washfrom washspeed film
+  /fg ink /display 4.6 vm mul face
+  (This whole film: ) washsrc length 4 string cvs strcat ( lines) strcat
+    [ capx 40 vm mul sub capy 80 vm mul 6 vm mul ] /c showin
+  /muted ink /body 3.2 vm mul face
+  (PostScript, painted with PSCat's paintkit)
+    [ capx 40 vm mul sub capy 5.5 vm mul sub 80 vm mul 4.5 vm mul ] /c showin
+} def
+
 % ---- the title card ----------------------------------------------------------
 % The logo film, what psanim is, the address; under them a strip of the films
 % the trailer showed, still running, drifting left.
@@ -199,7 +267,7 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   /turing { /turing full 1.2 0.5 0.56 zoombox clipbeat } inbeat
   /departures { /departures full clipbeat } inbeat
   /midnight { /midnight full clipbeat } inbeat
-  /banner { /banner full clipbeat } inbeat
+  /source { sourcebeat } inbeat
   /huzzah { /huzzah full clipbeat } inbeat
   /title { titlecard } inbeat
 } def

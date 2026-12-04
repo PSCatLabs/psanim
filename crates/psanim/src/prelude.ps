@@ -854,6 +854,15 @@ end
 } bind def
 /componentduration { .compget /dur get } bind def      % /name -> seconds
 /componentsize { .compget /size get aload pop } bind def % /name -> w h
+% (path)  readtext  (text)   a text file read whole from beside the movie, as a
+% component's file is (the read roots decide): a program's own source, to show.
+/readtext {
+  .comppath (r) file () exch
+  { dup 65535 string readstring exch 4 -1 roll exch strcat 3 1 roll
+    2 index length 1048576 gt { pop closefile pop (readtext reads files up to 1 MB) .comperror } if
+    not { exit } if } loop
+  closefile
+} bind def
 % bg t dur seed params ns scene .placed     draw one instance at its time t.
 /.placed {
   7 -1 roll dup null ne { aload pop backdrop } { pop } ifelse

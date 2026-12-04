@@ -192,6 +192,41 @@ fn a_file_component_may_name_a_sibling_directory_inside_the_read_roots() {
 }
 
 #[test]
+fn readtext_reads_a_file_beside_the_movie_whole_inside_the_read_roots() {
+    // gallery/trailer/trailer.ps shows wash.ps's source with
+    // `(wash.ps) readtext`, so what is on screen is the file.
+    let dir = std::env::temp_dir().join(format!("psanim-text-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("host")).unwrap();
+    // Longer than one 65535-byte read, with balanced and unbalanced
+    // parentheses and backslashes, ending in a newline.
+    let mut text = String::new();
+    for i in 0..3000 {
+        text.push_str(&format!("line {i} (paren) ) \\ %{i}\n"));
+    }
+    std::fs::write(dir.join("host/src.txt"), &text).unwrap();
+    std::fs::write(dir.join("outside.txt"), "no").unwrap();
+    let opts = Options {
+        base_dir: Some(dir.join("host")),
+        read_roots: Some(vec![dir.join("host")]),
+        ..Options::default()
+    };
+    let src = format!(
+        "{HEAD}/t (src.txt) readtext def /scene {{ t length == t 0 22 getinterval print }} def"
+    );
+    let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"));
+    let out = printed(&mut m, 0.0);
+    let mut lines = out.lines();
+    assert_eq!(lines.next().unwrap(), text.len().to_string());
+    assert_eq!(lines.next().unwrap(), "line 0 (paren) ) \\ %0");
+    let src = format!("{HEAD}(../outside.txt) readtext pop /scene {{ }} def");
+    let e = Movie::load(&src, &opts)
+        .err()
+        .expect("read outside the root");
+    assert!(format!("{e}").contains("invalidfileaccess"), "{e}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn mistakes_are_explained() {
     let mut m = load("/scene { /nope << >> place } def");
     let e = m.render_at(0.0).unwrap_err().to_string();
