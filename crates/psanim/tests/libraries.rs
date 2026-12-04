@@ -3269,6 +3269,24 @@ fn a_tex_term_is_mathkits_formula_measured_and_drawn_where_the_line_puts_it() {
 }
 
 #[test]
+fn a_tex_term_is_measured_by_its_options_values_not_their_dictionary() {
+    // One options dictionary, changed between two measurements: the second
+    // is mathkit's width for the new options, not the first one remembered.
+    let out = nums(&eval_at(
+        &format!("{MATHKIT} /o << /Spacing 1 >> def"),
+        &format!(
+            "{EQ_FONT} [ [/tex (x+x) o] ] runwidth ==
+             o /Spacing 2 put [ [/tex (x+x) o] ] runwidth ==
+             (x+x) << /Size 20 /Irregular 0 /Jitter 0 /Seed 1 /Spacing 2 >> mkmetrics /Width get =="
+        ),
+        0.0,
+    ));
+    assert_eq!(out.len(), 3, "{out:?}");
+    assert!(out[1] > out[0] + 1.0, "{out:?}");
+    assert!((out[1] - out[2]).abs() < 1e-6, "{out:?}");
+}
+
+#[test]
 fn tex_terms_morph_like_any_term() {
     let lines = "/A [ [/tex (x^2)] [/as /eq [/tex ({}={})]] [/tex (\\\\frac{1}{2})] ] def
                  /B [ [/tex (\\\\frac{1}{2})] [/as /eq [/tex ({}={})]] [/tex (x^2)] ] def";

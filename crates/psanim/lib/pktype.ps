@@ -559,7 +559,7 @@ end
 % mathkit is clean type here: no board-writing wobble, and a fixed seed, so a
 % term does not change as it moves (mathkit otherwise seeds by position).
 /.texdefaults << /Irregular 0 /Jitter 0 /Seed 1 >> def
-% Metrics by source, size and options, and the terms already checked: setup's
+% Metrics by source, size and option values, and the terms already checked: setup's
 % copies are empty, so a frame measures each term once and keeps nothing for
 % the next.
 /.texcache 32 dict def
@@ -572,11 +572,29 @@ end
   dup /Size 5 -1 roll put
   exch { 2 index 3 1 roll put } forall
 } bind def
+% run .texkey -> key       the term's options by value (/none without any), so a
+%   dictionary changed between two calls is measured again
+/.texkeys [ /Size /Style /Seed /Irregular /Slope /Jitter /Slant /Spacing /MathHand ] def
+/.texkey {
+  dup length 3 lt { pop /none } {
+    2 get 400 string 0
+    .texkeys {
+      3 index 1 index known {
+        3 index exch get
+        dup type /stringtype ne { 32 string cvs } if
+        dup length 32 gt { 0 32 getinterval } if
+      } { pop (-) } ifelse
+      3 copy putinterval length add
+      2 copy (|) putinterval 1 add
+    } forall
+    1 index 0 3 -1 roll getinterval exch pop exch pop
+  } ifelse
+} bind def
 % run .texm -> [w h d]      width, height above and depth below the baseline
 /.texm {
   .texcache 1 index 1 get 2 copy known not { 2 copy 4 dict put } if get
   fontsize 2 copy known not { 2 copy 4 dict put } if get
-  1 index length 3 ge { 1 index 2 get } { /none } ifelse
+  1 index .texkey
   2 copy known { get exch pop } {
     3 -1 roll dup 1 get exch fontsize .texopts mkmetrics
     [ 1 index /Width get 2 index /Height get 4 -1 roll /Depth get ]
@@ -611,7 +629,7 @@ end
     errordict /undefined get exec
   } ifelse
   .texchecked 1 index 1 get 2 copy known not { 2 copy 4 dict put } if get
-  1 index length 3 ge { 1 index 2 get } { /none } ifelse
+  1 index .texkey
   2 copy known { pop pop pop } {
     3 -1 roll dup 1 get exch 100 .texopts mkmetrics pop
     true put
