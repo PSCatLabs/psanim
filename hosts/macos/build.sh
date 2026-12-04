@@ -4,9 +4,11 @@
 # hosts/macos/menubar/.build/release/psanim-menubar.
 #
 #   hosts/macos/build.sh           build
-#   hosts/macos/build.sh test      build, run the Swift tests, and render
-#                                  every widget of examples/selftest.json
-#                                  once to target/menubar-selftest/
+#   hosts/macos/build.sh test      build, write the audio fixture to
+#                                  target/audio-fixture/, run the Swift
+#                                  tests, and render every widget of
+#                                  examples/selftest.json once to
+#                                  target/menubar-selftest/
 #
 # Run it after `cargo test`, not alongside it: both use target/release.
 set -euo pipefail
@@ -24,6 +26,11 @@ pkg="hosts/macos/menubar"
 (cd "$root" && swift build -c release --package-path "$pkg")
 
 if [ "${1:-}" = "test" ]; then
+  # The audio contract's fixture (docs/audio.md): the sweep and click files
+  # and the reference producer's CSVs, which the Swift tests and the
+  # self-test's visualizer read from target/audio-fixture.
+  (cd "$root" && PSANIM_AUDIO_FIXTURE="$root/target/audio-fixture" \
+    cargo test --release -p psanim --test audio a_sixteen_bar_movie_shows_the_sweep_moving_left_to_right)
   # With the Swift 6.4 command-line tools, the first `swift test` of this
   # package at a path where it was never built fails with "plugin for
   # module 'TestingMacros' not found"; later runs pass. Naming the
