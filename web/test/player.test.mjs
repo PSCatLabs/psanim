@@ -132,7 +132,8 @@ test("a frame past the timeout stops the Worker; a seek starts another", async (
   animationFrame();
   await until(() => worker.terminated, "the stuck worker was stopped");
   assert.equal(p.playing, false, "paused");
-  assert.match(p.err.textContent, /a frame took longer than 30 ms/);
+  assert.match(p.err.textContent, /the frame at 0.50 s took longer than 30 ms/);
+  assert.equal(p.time, 0.5, "the scrubber is put back at the frame that ran over");
   assert.ok(events(p, "psanim-error").some((d) => /took longer/.test(d.message)));
   assert.equal(p.thread, null);
   // A draw (what a pointer move asks for) does not start another: it would only time out again.
@@ -170,4 +171,16 @@ test("thread=main renders on the page's thread", async () => {
   await until(() => p.err.textContent !== "", "the open finished");
   assert.equal(env.workers.length, workers, "no worker");
   assert.equal(p.thread, "main");
+});
+
+test("removed from the page the Worker stops; put back, it opens again", async () => {
+  const { p, worker } = await player();
+  await p.seek(1.25);
+  p.disconnectedCallback();
+  assert.ok(worker.terminated);
+  assert.equal(p.thread, null);
+  const workers = env.workers.length;
+  p.connectedCallback();
+  await until(() => env.workers.length === workers + 1 && env.workers.at(-1).frames.length > 0, "opened and drew again");
+  assert.equal(env.workers.at(-1).frames.at(-1).at, 1.25, "at the time it had");
 });

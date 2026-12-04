@@ -142,7 +142,7 @@ export class PsAnimPlayer extends HTMLElement {
   connectedCallback() {
     // Moved in the document: disconnect stopped the engine, so open again
     // (the time is kept).
-    if (!this.driver && this._source != null && this.meta) this.#open();
+    if (!this.driver && this._source != null && this.opening == null) this.#open();
   }
 
   disconnectedCallback() {
@@ -312,7 +312,7 @@ export class PsAnimPlayer extends HTMLElement {
     const signals = [["mousex", this.pointer.x], ["mousey", this.pointer.y], ["mousedown", this.pointer.down]];
     const frame = driver.frame(at, signals, []);
     this.inflight = frame;
-    guard(frame, driver, this.#timeout(), "a frame", "the player")
+    guard(frame, driver, this.#timeout(), `the frame at ${at.toFixed(2)} s`, "the player")
       .then((r) => {
         if (generation !== this.generation) return false;
         if (!r.slept) {
@@ -325,7 +325,15 @@ export class PsAnimPlayer extends HTMLElement {
         if (e?.closed) return false;
         // A timeout stops the engine whatever happened since; another
         // error matters only for the program still open.
-        if (this.driver === driver && (timedOut(e) || generation === this.generation)) this.#fail(e);
+        if (this.driver !== driver) return false;
+        if (timedOut(e)) {
+          // The scrubber ran on while it waited: put it back at the frame.
+          if (generation === this.generation) this.time = at;
+          this.#fail(e);
+          this.#showTime();
+        } else if (generation === this.generation) {
+          this.#fail(e);
+        }
         return false;
       })
       .then((ok) => {
