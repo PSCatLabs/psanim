@@ -317,10 +317,30 @@ Full reasoning in `docs/architecture.md`.
     1280x720 on an Apple M4, median frame, one `blurred`: +0.3 ms
     unclipped, +0.6 ms inside a `within`. A read-only PSCat accessor for
     the current clip's coverage (`None` when nothing is clipped) would
-    save the fill and the scan. pkmotion's moving layers still ignore the
-    clip (a slide or /focus inside a `within` shows past its edge). The
-    same mask fixes them, but a 12-item cascade then measured +3.9 ms a
-    frame inside a `within` (+1.0 ms unclipped), so that is a follow-up.
+    save the fill and the scan. pkmotion's moving layers stay inside an
+    upright box on whole pixels too (#233): `within`, `fitted` and a
+    placed component's box at any scale that keeps their edges on whole
+    pixels. `.motionclip` does nothing with no clip (`.sameclip` against
+    a gstate taken after `initclip`); otherwise it reads `clippath` in
+    device space, and a box on whole pixels has eight pixels of its rim
+    (the corners and the middle of each edge) painted through the clip:
+    PSCat reports a clip that is not all rectangles as the outline of its
+    coverage, which can be such a box with a soft rim, partly covered all
+    along a fractional edge. Fully covered probes make the box the placed
+    layer's bounds. (Painting the whole rim cost about 0.13 ms a motion
+    at 1280x720; the eight probes cost nothing measurable.) The body
+    is still drawn under the clip, so its edge is the clip's own while it
+    moves and at rest. Curved, turned and fractional-edge clips are left
+    as they were (the layer is placed over the whole canvas) until
+    PSCat's read-only clip-coverage accessor (PSCatLabs/pscat#1726, PSCat
+    0.9.0) lets the engine read the coverage instead of painting it:
+    #271. A painted mask works but runs effects inside the moving body
+    without their clip (Codex on #266), and costs a mask per clip. Cost at
+    1280x720 on an Apple M4 (load average 45-53), median frame of a
+    12-item `/rise` cascade, main and branch interleaved, three runs
+    each: unclipped 1.8-2.0 ms both; inside one `within` 2.4-2.8 then
+    2.2-2.3; each item in a `within` of its own 2.5-3.2 then 2.6-3.7;
+    under a circle 1.8-2.0 both.
 
 14. **A persistent movie counts its own steps** (#107, #121, #122). Its
     scene steps at the declared FPS whatever `--fps` it is shown at;

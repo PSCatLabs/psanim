@@ -163,6 +163,109 @@ fn a_masked_motion_never_leaves_the_drawings_box_and_a_wipe_shows_part_of_it() {
 }
 
 #[test]
+fn a_moving_layer_stays_inside_the_box_it_began_in() {
+    // #233: the body is drawn under the clip and then moved; under an
+    // upright box on whole pixels the placed layer stays inside the box.
+    // The box [20 10 100 60] is pixels x 20..120, y 50..110.
+    for motion in [
+        "/rise",
+        "/drop",
+        "/slide-left",
+        "/slide-right",
+        "/pop",
+        "/focus",
+    ] {
+        for u in [0.1, 0.4, 0.8] {
+            let mut m = load(&format!(
+                "/scene {{ [20 10 100 60] {{ {u} {motion} {{ 1 1 1 setrgbcolor 0 0 100 30 rectfill }} motion }} within }} def"
+            ));
+            if let Some((x0, y0, x1, y1, _)) = ink_at(&mut m, 0.0) {
+                assert!(
+                    x0 >= 20 && x1 <= 120 && y0 >= 50 && y1 <= 110,
+                    "{motion} at {u}: {x0} {y0} {x1} {y1}"
+                );
+            }
+        }
+    }
+    // Before, a rise inside the box showed below it.
+    let mut m = load(
+        "/scene { [20 10 100 60] { 0.5 /rise { 1 1 1 setrgbcolor 0 0 100 30 rectfill } motion } within } def",
+    );
+    assert_eq!(ink_at(&mut m, 0.0).map(|b| b.3), Some(110));
+    // Nested boxes: confined to the outer box.
+    let mut m = load(
+        "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",
+    );
+    let (_, _, x1, _, _) = ink_at(&mut m, 0.0).unwrap();
+    assert!(x1 <= 120, "{x1}");
+    // A component's box holds its motions.
+    let mut m = load(
+        "/c << /Size [100 60] /Duration 4 /Scene { 0.5 /rise { 1 1 1 setrgbcolor 0 0 100 30 rectfill } motion } >> component
+         /scene { /c << /Box [20 10 100 60] >> place } def",
+    );
+    let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.0).unwrap();
+    assert!(
+        x0 >= 20 && x1 <= 120 && y0 >= 50 && y1 <= 110,
+        "{x0} {y0} {x1} {y1}"
+    );
+    // A drawing larger than the box moves as the part that shows.
+    let pop = |w: u32| {
+        let mut m = load(&format!(
+            "/scene {{ [20 10 100 60] {{ 0.5 /pop {{ 1 1 1 setrgbcolor 0 0 {w} 60 rectfill }} motion }} within }} def"
+        ));
+        ink_at(&mut m, 0.0).map(|b| (b.0, b.2))
+    };
+    assert_eq!(pop(100), pop(300));
+}
+
+#[test]
+fn a_clip_that_is_not_a_whole_pixel_box_is_left_as_it_was() {
+    // Curved, turned and fractional clips are not confined yet (#271):
+    // the motion renders exactly as before #233, which is the same scene
+    // with pkmotion's `.motionclip` taken out.
+    let as_before = "/.motionclip { } def";
+    let body = |clip: &str| {
+        format!(
+            "/scene {{ gsave {clip} 0.4 /rise {{ 1 0.5 0.25 setrgbcolor 30 10 80 30 rectfill }} motion
+               0.6 /slide-right {{ 0.25 0.5 1 setrgbcolor 60 50 60 30 rectfill }} motion grestore }} def"
+        )
+    };
+    for clip in [
+        "newpath 100 60 40 0 360 arc clip newpath",
+        "100 60 translate 30 rotate newpath -40 -30 80 60 rectclip",
+        "newpath 20.4 10.6 100.3 60.5 rectclip",
+        "newpath 100 60 300 0 360 arc clip newpath 20.4 10.6 100.3 60.5 rectclip",
+        "newpath 20 10 moveto 70 10 lineto 120 10 lineto 120 70 lineto 20 70 lineto closepath clip newpath",
+    ] {
+        let now = pixels(&mut load(&body(clip)), 0.0);
+        let before = pixels(&mut load(&format!("{as_before}\n{}", body(clip))), 0.0);
+        assert!(now == before, "{clip}: differs from before #233");
+    }
+    // The control: under a box on whole pixels the two differ.
+    let clip = "newpath 20 10 100 60 rectclip";
+    let now = pixels(&mut load(&body(clip)), 0.0);
+    let before = pixels(&mut load(&format!("{as_before}\n{}", body(clip))), 0.0);
+    assert!(now != before, "a box's motion is not confined");
+    // With no clip at all, nothing changes either.
+    let now = pixels(&mut load(&body("")), 0.0);
+    let before = pixels(&mut load(&format!("{as_before}\n{}", body(""))), 0.0);
+    assert!(now == before, "an unclipped motion changed");
+}
+
+#[test]
+fn a_box_clip_settles_into_place_with_no_jump() {
+    // The body is drawn under the box, so its edge is the clip's own while
+    // it moves and at rest: the last moving moment and the first at rest
+    // match at the edge.
+    let mut m = load(
+        "/scene { [20 10 100 60] { [/rise 1] { 1 0.6 0.2 setrgbcolor -5 -5 110 30 rectfill } entering } within } def",
+    );
+    let (a, b) = (pixels(&mut m, 0.999), pixels(&mut m, 1.0));
+    let worst = a.iter().zip(&b).map(|(p, q)| p.abs_diff(*q)).max().unwrap();
+    assert!(worst <= 2, "the edge jumps by {worst}");
+}
+
+#[test]
 fn leaving_is_entering_run_backward() {
     let mut a = load(&format!(
         "{BLOCK} /scene {{ 0 2 {{ [/rise 1] {{ blk }} entering }} during }} def"

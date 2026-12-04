@@ -24,12 +24,29 @@
 % /pivot [fx fy].   motions /sink { 1 exch sub -30 mul /dy exch 2 array astore cvx exec ... } put
 /motions 16 dict def
 
+% - .motionclip -   note the clip in force, for the moving layer just
+% opened (#233). With no clip, nothing. An upright box on whole pixels
+% (`within`, `fitted`, a component's box) is read from the path, and
+% pixels on its rim (corners, the middle of each edge) painted through
+% the clip to see that it is a hard edge: then the placed layer stays
+% inside it. Any other clip (curved, turned, a
+% fractional edge) is not confined yet (#271).
+/.mclip << /none gsave initclip gstate grestore >> def
+/.motionclip {
+  .mclip /none get .sameclip not {
+    gsave matrix setmatrix clippath .motionclipbegin {
+      1 setgray 1 setalpha /Normal setblendmode
+      0 4 28 { 1 index exch 4 getinterval rectfill } for pop .motionrimend
+    } if grestore
+  } if
+} bind def
+
 % proc u /name .domotion
 /.domotion {
   dup motions exch known { motions exch get 1 index exch exec } if
   .motionbegin
   dup 0 eq { pop pop } {
-    1 eq { exec } { exec .motionend } ifelse
+    1 eq { exec } { .motionclip exec .motionend } ifelse
   } ifelse
 } bind def
 

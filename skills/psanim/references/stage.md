@@ -363,6 +363,13 @@ ground
 - **`leaving` at the top of a scene** departs at the end of the film,
   since the current scope is the whole movie. Use `leaves`, `onstage`, or
   put it inside `during` / `thenfor` / `inbeat`.
+- **A travelling entrance inside a box is cut at the box.** Inside
+  `within`, `fitted` or a placed component (a playlist's scenes sit in
+  its safe area), a moving thing stays inside the box, as it does at
+  rest, when the box is upright with edges on whole pixels (a turned or
+  fractional box does not hold it yet: #271). A `/slide-right` that starts beyond the box's edge shows a hard
+  cut there. Keep the travel inside the margin (your own motion with a
+  short `/dx`, as the Signage gallery film's rows do) or use `/fade`.
 - **Many motions at once are many layers.** Thirty things entering in the
   same half second cost thirty layer composites for those frames (a few
   ms each at 720p). Fine for a render; if a preview crawls, put a group

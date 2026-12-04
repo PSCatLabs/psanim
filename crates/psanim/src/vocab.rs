@@ -818,20 +818,105 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         } else if pose.at_rest() {
             1
         } else {
-            begin_layer(
-                i,
-                ctx,
-                "a motion while it moves (`enters`, `entering`, `leaving`, `emphasized`, ...)",
-                "`t /rise { << /Alpha 0.5 >> begingroup ... endgroup } enters`",
-            )?;
-            ctx.borrow_mut().poses.push(pose);
+            begin_layer(i, ctx, MOVING, MOVING_EXAMPLE)?;
+            ctx.borrow_mut().poses.push((pose, None));
             2
         };
         i.push_int(code);
         Ok(())
     });
+    // .motionclipbegin -> bool, with the clip as the current path in
+    // device space (`.motionclip` in pkmotion), when a clip is set. A clip
+    // that reads as an upright box on whole pixels may be the placed
+    // layer's bounds (#233): a layer is open to paint pixels on its rim
+    // through (its corners and the middle of each edge, eight 1x1 boxes in
+    // one array, four numbers each, for `rectfill` one by one), and true;
+    // `.motionrimend` decides. Any other clip: false, and the
+    // layer is placed as it always was. PSCat reports a clip that is not
+    // all rectangles as the outline of its coverage, which can be a box on
+    // whole pixels with a soft rim: only a fully covered rim is a hard box.
+    reg(interp, ctx, ".motionclipbegin", |i, ctx| {
+        let (w, h) = i.canvas_size();
+        let path = i.current_path()?;
+        let whole = |v: f64| (v - v.round()).abs() < 1e-6;
+        let Some(r) = upright_rect(&path).filter(|r| r.iter().all(|v| whole(*v))) else {
+            i.push_bool(false);
+            return Ok(());
+        };
+        let r = r.map(f64::round);
+        let r = [
+            r[0].max(0.0),
+            r[1].max(0.0),
+            r[2].min(f64::from(w)),
+            r[3].min(f64::from(h)),
+        ];
+        if r[2] <= r[0] || r[3] <= r[1] || r == [0.0, 0.0, f64::from(w), f64::from(h)] {
+            // Nothing shows, or nothing is clipped away: as it was.
+            i.push_bool(false);
+            return Ok(());
+        }
+        if ctx.borrow().poses.is_empty() {
+            return fail(ctx, PsError::Rangecheck, "a motion's clip without a motion");
+        }
+        begin_layer(i, ctx, MOVING, MOVING_EXAMPLE)?;
+        // Its corners and the middle of each edge: a fractional edge is
+        // partly covered all along, a hard one nowhere.
+        let [x0, y0, x1, y1] = r;
+        let (mx, my) = (((x0 + x1) / 2.0).floor(), ((y0 + y1) / 2.0).floor());
+        let probes: Vec<f64> = [
+            (x0, y0),
+            (x1 - 1.0, y0),
+            (x0, y1 - 1.0),
+            (x1 - 1.0, y1 - 1.0),
+            (mx, y0),
+            (mx, y1 - 1.0),
+            (x0, my),
+            (x1 - 1.0, my),
+        ]
+        .iter()
+        .flat_map(|&(x, y)| [x, y, 1.0, 1.0])
+        .collect();
+        i.push_numbers(&probes);
+        ctx.borrow_mut().rim = Some(r.map(|v| v as usize));
+        i.push_bool(true);
+        Ok(())
+    });
+    // .motionrimend: close the layer `.motionclipbegin` opened for a box's
+    // rim; when every probed pixel is fully covered, the box holds the open
+    // motion's placed layer.
+    reg(interp, ctx, ".motionrimend", |i, ctx| {
+        let rim = ctx.borrow_mut().rim.take();
+        let (Some(below), Some([x0, y0, x1, y1])) = (ctx.borrow_mut().layers.pop(), rim) else {
+            return fail(ctx, PsError::Rangecheck, ".motionrimend without a rim");
+        };
+        let mut page = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
+        let w = page.width() as usize;
+        let px = page.premultiplied_rgba8_mut();
+        let (mx, my) = ((x0 + x1) / 2, (y0 + y1) / 2);
+        let probes = [
+            (x0, y0),
+            (x1 - 1, y0),
+            (x0, y1 - 1),
+            (x1 - 1, y1 - 1),
+            (mx, y0),
+            (mx, y1 - 1),
+            (x0, my),
+            (x1 - 1, my),
+        ];
+        let covered = probes.iter().all(|&(x, y)| px[(y * w + x) * 4 + 3] == 255);
+        // Only the probes were painted: clear them, so the spare needs no
+        // clearing when it is next used.
+        for &(x, y) in &probes {
+            px[(y * w + x) * 4..(y * w + x) * 4 + 4].fill(0);
+        }
+        put_spare(ctx, page, [0, 0, 0, 0]);
+        if covered && let Some(top) = ctx.borrow_mut().poses.last_mut() {
+            top.1 = Some([x0, y0, x1, y1]);
+        }
+        Ok(())
+    });
     reg(interp, ctx, ".motionend", |i, ctx| {
-        let Some(pose) = ctx.borrow_mut().poses.pop() else {
+        let Some((pose, held)) = ctx.borrow_mut().poses.pop() else {
             return fail(
                 ctx,
                 PsError::Rangecheck,
@@ -882,11 +967,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             } else {
                 (x0 - reach, y0 - reach, x1 + reach, y1 + reach)
             };
-            let clip = if pose.mask {
+            let mut clip = if pose.mask {
                 (x0, y0, x1, y1)
             } else {
                 (0.0, 0.0, w as f64, h as f64)
             };
+            // The box the motion began in holds the placed layer (#233).
+            if let Some(b) = held {
+                let b = b.map(|v| v as f64);
+                clip = (
+                    clip.0.max(b[0]),
+                    clip.1.max(b[1]),
+                    clip.2.min(b[2]),
+                    clip.3.min(b[3]),
+                );
+            }
             raster::composite_placed(
                 below.premultiplied_rgba8_mut(),
                 i.canvas_premultiplied_rgba8(),
@@ -1254,6 +1349,56 @@ fn parse_clock(text: &str) -> Option<f64> {
         return None;
     }
     Some(f64::from(h) * 3600.0 + f64::from(m) * 60.0 + s)
+}
+
+/// Who opens a layer for a moving motion, and an example, for an error.
+const MOVING: &str = "a motion while it moves (`enters`, `entering`, `leaving`, `emphasized`, ...)";
+const MOVING_EXAMPLE: &str = "`t /rise { << /Alpha 0.5 >> begingroup ... endgroup } enters`";
+
+/// The box (x0, y0, x1, y1) of `path` when it is one upright rectangle,
+/// with zero area for an empty clip (a lone moveto, a flat box); `None`
+/// for any other shape (rotated, curved, several subpaths).
+fn upright_rect(path: &[PathSegment]) -> Option<[f64; 4]> {
+    let mut pts: Vec<(f64, f64)> = Vec::with_capacity(5);
+    let mut moves = 0;
+    for s in path {
+        match *s {
+            PathSegment::MoveTo(x, y) => {
+                moves += 1;
+                pts.push((x, y));
+            }
+            PathSegment::LineTo(x, y) => pts.push((x, y)),
+            PathSegment::CurveTo(..) => return None,
+            PathSegment::Close => {}
+        }
+    }
+    if moves != 1 || !matches!(path.first(), Some(PathSegment::MoveTo(..))) {
+        return None;
+    }
+    let b = pts.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, &(x, y)| [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)],
+    );
+    if b[2] <= b[0] || b[3] <= b[1] {
+        // A lone point or a flat box: nothing is inside.
+        return Some([b[0], b[1], b[0], b[1]]);
+    }
+    if pts.len() == 5 && pts[4] == pts[0] {
+        pts.pop();
+    }
+    let near = |a: f64, v: f64| (a - v).abs() < 1e-6;
+    let corner =
+        |&(x, y): &(f64, f64)| (near(x, b[0]) || near(x, b[2])) && (near(y, b[1]) || near(y, b[3]));
+    let upright = (0..pts.len()).all(|k| {
+        let (p, q) = (pts[k], pts[(k + 1) % pts.len()]);
+        near(p.0, q.0) != near(p.1, q.1)
+    });
+    (pts.len() == 4 && pts.iter().all(corner) && upright).then_some(b)
 }
 
 #[cfg(test)]

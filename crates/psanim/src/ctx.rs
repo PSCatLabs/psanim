@@ -120,8 +120,12 @@ pub(crate) struct Ctx {
     /// Each `faded` / `blended` running its body as a transparency group
     /// (because one was open around it), innermost last.
     pub fades: Vec<FadeGroup>,
-    /// The pose each open motion will place its layer under.
-    pub poses: Vec<crate::motion::Pose>,
+    /// The pose each open motion will place its layer under, and the box
+    /// (x0, y0, x1, y1, canvas pixels) of the clip it began under when that
+    /// clip is an upright box on whole pixels: the placed layer stays in it.
+    pub poses: Vec<(crate::motion::Pose, Option<[usize; 4]>)>,
+    /// The box whose rim `.motionclipbegin` is painting through the clip.
+    pub rim: Option<[usize; 4]>,
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
@@ -292,6 +296,7 @@ impl Ctx {
             pending: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
+            rim: None,
             views: Vec::new(),
             spares: Vec::new(),
             scratch: Vec::new(),
@@ -505,6 +510,7 @@ impl Ctx {
             self.recycle_mask(m);
         }
         self.poses.clear();
+        self.rim = None;
         self.fades.clear();
         self.views.clear();
         self.comps.clear();
