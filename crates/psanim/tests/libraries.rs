@@ -3261,7 +3261,7 @@ fn a_tex_term_is_mathkits_formula_measured_and_drawn_where_the_line_puts_it() {
     // The term after it starts where it ends.
     let w = "(x^2) << /Size 20 /Irregular 0 /Jitter 0 /Seed 1 >> mkmetrics /Width get";
     assert_eq!(
-        at(&format!("[ [/tex (x^2)] (a) ] showruns")),
+        at("[ [/tex (x^2)] (a) ] showruns"),
         at(&format!(
             "[ [/tex (x^2)] ] showruns 20 {w} add 60 moveto (a) show"
         ))
