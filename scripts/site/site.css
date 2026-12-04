@@ -39,6 +39,12 @@ h1, h2, h3 { line-height: 1.2; font-weight: 650; letter-spacing: -0.01em; }
 .side a.here { color: var(--amber); }
 .side a:hover, .onpage a:hover { color: var(--ink); text-decoration: none; }
 .prose { padding: 34px 0 20px; min-width: 0; }
+/* A long word (a path, a snake_case name in inline code) breaks rather than push
+   the page wider than a phone (#277). break-word leaves min-content widths, and
+   so table columns, as they were: code blocks and wide tables keep scrolling in
+   their own box. */
+.prose, .readme { overflow-wrap: break-word; }
+.prose img, .readme img { max-width: 100%; height: auto; }
 .prose h1 { font: italic 600 44px/1.1 var(--serif); margin: 0 0 22px; letter-spacing: -0.015em; }
 .prose h2 { font-size: 24px; margin: 54px 0 14px; padding-top: 22px; border-top: 1px solid var(--line); }
 .prose h3 { font-size: 18px; margin: 34px 0 10px; }
