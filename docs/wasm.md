@@ -2,8 +2,9 @@
 
 Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
-as the native build. Tested in Node 24 and in Chromium (through
-Playwright); not yet tested in Firefox or Safari.
+as the native build. Tested in Node 24, in Chrome and in Playwright's
+WebKit build (through Playwright); not yet tested in Firefox or in Safari
+itself.
 
 ## Build
 
@@ -58,6 +59,21 @@ page's thread, as where Workers are missing; there only the step budget
 
 `player.draw()` and `player.seek(t)` return a promise of whether the
 frame drew. `<psanim-widget>` dispatches the same three events.
+
+What was run for the player in a Worker (#6), the page served over
+HTTP, on an Apple M4 laptop: in Chrome 158 (through Playwright), a movie
+whose frames past 2 s take about 2 s, with `timeout="800"`, played from
+1.8 s: the player stopped the Worker about 1 s after play, paused at the
+frame that ran over (2.01 s) with the error shown, and the page's own
+animation frames never waited more than 17.7 ms meanwhile; a seek then
+drew in a new Worker. The same frame with `thread="main"` held the page
+for 1.77 s. Printed text arrived as `psanim-print` (setup once, then
+each frame drawn), a failing frame's text in the error's `printed`; the
+pointer reached the program after the canvas was replaced; the
+playground showed both in its panel; the widgets demo still drew all its
+widgets in Workers. In Playwright's WebKit 27.2 (not Safari) the same
+checks passed, the longest animation frame gap 39 ms. Not run: Firefox
+(Playwright's build would not start on this machine) and Safari itself.
 
 Or drive the engine directly (`web/psanim.js`):
 
