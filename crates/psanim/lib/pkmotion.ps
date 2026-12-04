@@ -25,25 +25,35 @@
 /motions 16 dict def
 
 % - .motionclip bool   note the clip in force, which the moving layer
-% just opened is placed inside (#233). An upright box on whole pixels
-% (`within`, a component's box) is read from the path and the layer is
-% cut to it: false, the body is drawn under the clip as it is. Any other
-% clip is painted through, on a layer of its own, and the placed layer is
+% just opened is placed inside (#233). With no clip, nothing. An upright
+% box on whole pixels (`within`, a component's box) is read from the path,
+% its rim painted through to see it is a hard edge, and the layer is cut
+% to it: false, the body is drawn under the clip as it is. Any other clip
+% is painted through, on a layer of its own, and the placed layer is
 % multiplied by its coverage: true, the body is drawn unclipped, so the
 % clip's soft edge is applied once, where the layer lands, as at rest.
-% A painted clip is kept, with a gstate to know it by: the next motion
-% under the very same clip (`.sameclip`), a cascade's next item, takes it.
-/.mclip 1 dict def
+% What a clip came to is kept, with a gstate to know it by: the next
+% motion under the very same clip (`.sameclip`), a cascade's next item,
+% takes it.
+/.mclip << /none gsave initclip gstate grestore >> def
+/.motionpaint { 1 setgray 1 setalpha /Normal setblendmode } bind def
 /.motionclip {
-  .mclip /gs known { .mclip /gs get .sameclip } { false } ifelse
-  { .motionclipreuse } { false } ifelse
-  not {
-    gsave matrix setmatrix clippath .motionclipbegin {
-      1 setgray 1 setalpha /Normal setblendmode rectfill .maskend .motionclipkeep
-      .mclip /gs gstate put
-    } if grestore
-  } if
-  .motionclipmasked
+  .mclip /none get .sameclip { false } {
+    .mclip /gs known { .mclip /gs get .sameclip } { false } ifelse
+    { .motionclipreuse } { false } ifelse
+    not {
+      gsave matrix setmatrix clippath .motionclipbegin
+      dup 1 eq { pop .motionpaint rectfill .maskend .motionclipkeep .mclip /gs gstate put } {
+      2 eq {
+        .motionpaint rectfill .motionrimend not {
+          clippath .motionclipmask 1 eq { rectfill .maskend .motionclipkeep } if
+        } if
+        .mclip /gs gstate put
+      } if } ifelse
+      grestore
+    } if
+    .motionclipmasked
+  } ifelse
 } bind def
 
 % proc u /name .domotion

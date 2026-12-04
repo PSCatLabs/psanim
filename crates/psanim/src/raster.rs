@@ -328,6 +328,25 @@ pub fn ink_area(buf: &[u8], w: usize, h: usize) -> Option<[usize; 4]> {
     ink_box(buf, w, h).map(|(x0, y0, x1, y1)| [x0, y0, x1, y1])
 }
 
+/// The box of the pixels inside `area` that are painted on `buf` and
+/// covered by `alpha` (one byte a pixel), or none.
+pub fn ink_area_under(buf: &[u8], w: usize, alpha: &[u8], area: [usize; 4]) -> Option<[usize; 4]> {
+    let [ax0, ay0, ax1, ay1] = area;
+    let mut b: Option<[usize; 4]> = None;
+    for y in ay0..ay1 {
+        let inked = |x: &usize| alpha[y * w + *x] != 0 && buf[(y * w + *x) * 4 + 3] != 0;
+        let Some(a) = (ax0..ax1).find(inked) else {
+            continue;
+        };
+        let z = (ax0..ax1).rev().find(inked).unwrap_or(a);
+        b = Some(match b {
+            None => [a, y, z + 1, y + 1],
+            Some(r) => [r[0].min(a), r[1], r[2].max(z + 1), y + 1],
+        });
+    }
+    b
+}
+
 /// The overlap of two rectangles; empty ones come out as `[0, 0, 0, 0]`.
 pub fn intersect(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
     let r = [

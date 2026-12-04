@@ -279,6 +279,33 @@ fn a_moving_layer_stays_inside_the_clip_it_began_in() {
         }
     }
     assert!(painted > 200, "{painted}");
+    // A curved clip wholly off the canvas: nothing shows, and the stack
+    // is left as it was.
+    let mut m = load(
+        "/scene { gsave newpath 500 500 20 0 360 arc clip newpath 0.5 /rise { 1 1 1 setrgbcolor 0 0 200 120 rectfill } motion grestore } def",
+    );
+    assert!(ink_at(&mut m, 0.0).is_none());
+    // A box with fractional edges inside a circle, which PSCat traces back
+    // to a box on whole pixels with a soft rim, holds a motion as the box
+    // alone does.
+    let slide = |open: &str| {
+        let mut m = load(&format!(
+            "/scene {{ gsave {open} newpath 20.4 10.6 100.3 60.5 rectclip
+               0.6 /slide-right {{ 1 1 1 setrgbcolor 0 0 200 120 rectfill }} motion grestore }} def"
+        ));
+        pixels(&mut m, 0.0)
+    };
+    assert_eq!(slide(""), slide("newpath 100 60 300 0 360 arc clip"));
+    // Under a curved clip the motion's box is what shows: a mark the clip
+    // hides does not move its pivot.
+    let pop = |hidden: &str| {
+        let mut m = load(&format!(
+            "/scene {{ gsave newpath 100 60 40 0 360 arc clip newpath
+               0.5 /pop {{ 1 1 1 setrgbcolor 90 50 20 20 rectfill {hidden} }} motion grestore }} def"
+        ));
+        ink_at(&mut m, 0.0).map(|b| (b.0, b.1, b.2, b.3))
+    };
+    assert_eq!(pop(""), pop("61 21 5 5 rectfill"));
     // Nested boxes: confined to the outer box.
     let mut m = load(
         "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",
