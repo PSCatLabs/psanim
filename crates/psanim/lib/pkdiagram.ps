@@ -9,6 +9,7 @@
 
 % --- nodes ----------------------------------------------------------------------
 % (label) box opts node -
+%   the label is a string or a run list (see showruns: a formula as a label)
 %   opts is a fill role (/surface, /accent ...) or a dictionary:
 %   << /Fill /surface /Stroke /line /Ink /fg /Shape /box /Size 24 /Sub (smaller line) /Font /title >>
 %   /Shape: /box /pill /circle /diamond /cylinder /plain (no outline, label only)
@@ -50,6 +51,10 @@
   end
 } bind def
 /node {
+  2 index type /arraytype eq {
+    2 index .runsok? not { /node errordict /typecheck get exec } if
+    2 index .texcheck
+  } if
   16 dict begin
     dup type /nametype eq { /nd-o 1 dict def nd-o exch /Fill exch put } { /nd-o exch def } ifelse
     /nd-b exch def /nd-l exch def
@@ -69,7 +74,13 @@
       /nd-size
         nd-o /Size known { nd-o /Size get } {
           nd-h nd-sub length 0 gt { 0.24 } { 0.30 } ifelse mul
-          nd-w 0.84 mul nd-l stringwidth pop 0.001 max div 100 mul min
+          nd-l type /arraytype eq {
+            nd-w 0.84 mul nd-l .runsw 0.001 max div 100 mul min
+            nd-h 0.84 mul nd-sub length 0 gt { 0.40 mul } if
+              nd-l .runsext exch sub 0.001 max div 100 mul min
+          } {
+            nd-w 0.84 mul nd-l stringwidth pop 0.001 max div 100 mul min
+          } ifelse
           5 vmin min
         } ifelse def
       nd-font nd-size face nd-o /Ink /fg .opt ink

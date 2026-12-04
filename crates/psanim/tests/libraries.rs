@@ -3220,3 +3220,241 @@ fn difflines_refuses_a_diff_too_large_to_compare() {
         "{text}"
     );
 }
+
+// --- formulas from mathkit as run terms ([/tex ...]), and run lists in boxes ---------
+
+const MATHKIT: &str = "(lib/handscript.ps) run (lib/strokeglyphs.ps) run (lib/mathkit.ps) run";
+/// The options a `[/tex]` term gives mathkit at the test font's size.
+const TEX_OPTS: &str = "<< /Size 20 /Irregular 0 /Jitter 0 /Seed 1 >>";
+
+#[test]
+fn a_tex_term_is_mathkits_formula_measured_and_drawn_where_the_line_puts_it() {
+    // Its width is mathkit's, and the line goes on after it.
+    let out = nums(&eval_at(
+        MATHKIT,
+        &format!(
+            "{EQ_FONT} [ [/tex (\\\\frac{{a}}{{b}})] ] runwidth ==
+             (\\\\frac{{a}}{{b}}) {TEX_OPTS} mkmetrics /Width get ==
+             20 60 moveto [ [/tex (x^2)] ] showruns currentpoint pop 20 sub ==
+             (x^2) {TEX_OPTS} mkmetrics /Width get =="
+        ),
+        0.0,
+    ));
+    assert_eq!(out.len(), 4, "{out:?}");
+    assert!(out[0] > 5.0 && (out[0] - out[1]).abs() < 1e-6, "{out:?}");
+    assert!((out[2] - out[3]).abs() < 1e-3, "{out:?}");
+    // It draws exactly mathkit's clean path, stroked at /Weight (0.06 of the
+    // size by default), in the current colour.
+    let at = |body: &str| pixels(&mut eq_movie(MATHKIT, 20, body), 0.0);
+    let plain = at(&format!(
+        "newpath (x^2) 20 60 {TEX_OPTS} mkpath 1.2 setlinewidth 1 setlinecap 1 setlinejoin stroke"
+    ));
+    assert_eq!(plain, at("[ [/tex (x^2)] ] showruns"));
+    assert_eq!(plain, at("[ [/as /k [/tex (x^2)]] ] showruns"), "tagged");
+    assert_eq!(plain, at("[ [/tex (x^2) << /Weight 0.06 >>] ] showruns"));
+    assert_ne!(plain, at("[ [/tex (x^2) << /Weight 0.12 >>] ] showruns"));
+    assert_ne!(
+        plain,
+        at("[ [/tex (x^2) << /Irregular 1 >>] ] showruns"),
+        "the options go to mathkit"
+    );
+    // The term after it starts where it ends.
+    let w = "(x^2) << /Size 20 /Irregular 0 /Jitter 0 /Seed 1 >> mkmetrics /Width get";
+    assert_eq!(
+        at(&format!("[ [/tex (x^2)] (a) ] showruns")),
+        at(&format!("[ [/tex (x^2)] ] showruns 20 {w} add 60 moveto (a) show"))
+    );
+}
+
+#[test]
+fn tex_terms_morph_like_any_term() {
+    let lines = "/A [ [/tex (x^2)] [/as /eq [/tex ({}={})]] [/tex (\\\\frac{1}{2})] ] def
+                 /B [ [/tex (\\\\frac{1}{2})] [/as /eq [/tex ({}={})]] [/tex (x^2)] ] def";
+    let setup = format!("{MATHKIT} {lines}");
+    let at = |body: &str| pixels(&mut eq_movie(&setup, 100, body), 0.0);
+    assert_eq!(at("A showruns"), at("[A B] 0 morphruns"));
+    assert_eq!(at("B showruns"), at("[A B] 1 morphruns"));
+    // A held equals sign: the same picture as showruns started where it puts it.
+    let held = "A dup 0 runbox 2 get neg 1 index 1 runbox 2 get 2 div sub 0 rmoveto showruns";
+    assert_eq!(at(held), at("[A B] 0 /eq morphruns"));
+    // Half way, the two terms are on their way past each other: neither end.
+    let mid = at("[A B] 0.5 /eq morphruns");
+    assert_ne!(mid, at("[A B] 0 /eq morphruns"));
+    assert_ne!(mid, at("[A B] 1 /eq morphruns"));
+    // Frames stay the same however often they are drawn (the metrics a frame
+    // keeps are its own).
+    let mut m = eq_movie(&setup, 100, "[A B] 0.5 /eq morphruns");
+    let first = pixels(&mut m, 0.0);
+    assert_eq!(first, pixels(&mut m, 0.0));
+}
+
+#[test]
+fn a_tex_terms_box_reaches_as_far_as_the_formula() {
+    let out = nums(&eval_at(
+        MATHKIT,
+        &format!(
+            "{EQ_FONT} 20 60 moveto
+             [ (a) [/tex (\\\\dfrac{{1}}{{2}})] ] 0 runbox aload pop == == == ==
+             [ (a) [/tex (\\\\dfrac{{1}}{{2}})] ] 1 runbox aload pop == == == ==
+             (\\\\dfrac{{1}}{{2}}) {TEX_OPTS} mkmetrics dup /Height get == /Depth get =="
+        ),
+        0.0,
+    ));
+    // printed h w y x for each box, then the formula's height and depth
+    let (h0, y0) = (out[0], out[2]);
+    let (h1, y1) = (out[4], out[6]);
+    let (fh, fd) = (out[8], out[9]);
+    assert!((h0 - 19.6).abs() < 1e-6 && (y0 - 55.6).abs() < 1e-6, "{out:?}");
+    assert!(fh > 15.2 && fd > 4.4, "a tall formula: {out:?}");
+    assert!((y1 - (60.0 - fd)).abs() < 1e-6, "{out:?}");
+    assert!((h1 - (fh + fd)).abs() < 1e-6, "{out:?}");
+}
+
+#[test]
+fn a_run_list_in_a_box_sits_where_the_string_would() {
+    // A run list of text is set in a box exactly as the string is, by every
+    // word that takes one.
+    let at = |body: &str| pixels(&mut eq_movie("", 20, body), 0.0);
+    for anchor in ["/c", "/nw", "/se", "/w"] {
+        assert_eq!(
+            at(&format!("(Hello) [10 10 180 100] {anchor} showin")),
+            at(&format!("[ (Hel) (lo) ] [10 10 180 100] {anchor} showin")),
+            "{anchor}"
+        );
+        assert_eq!(
+            at(&format!(
+                "(Hello) [10 10 180 100] {anchor} placetext currentpoint 4 4 rectfill"
+            )),
+            at(&format!(
+                "[ (Hello) ] [10 10 180 100] {anchor} placetext currentpoint 4 4 rectfill"
+            )),
+            "{anchor}"
+        );
+    }
+    let size = |label: &str| {
+        eval_at(
+            "",
+            &format!("{label} [0 0 150 40] /title fitface fontsize =="),
+            0.0,
+        )
+    };
+    assert_eq!(size("(Hello)"), size("[ (Hello) ]"));
+    assert_eq!(
+        at("(Hello) [20 20 160 80] /surface node"),
+        at("[ (Hel) (lo) ] [20 20 160 80] /surface node")
+    );
+    assert_eq!(
+        at("(Hello) [20 20 160 80] << /Sub (world) >> node"),
+        at("[ (Hello) ] [20 20 160 80] << /Sub (world) >> node")
+    );
+}
+
+#[test]
+fn a_formula_in_a_box_is_centred_as_a_whole() {
+    let mut m = eq_movie(
+        MATHKIT,
+        20,
+        "[ [/tex (\\\\dfrac{a+b}{2})] ] [0 0 200 120] /c showin",
+    );
+    let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.0).unwrap();
+    let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+    assert!((cx - 100.0).abs() < 3.0, "{x0} {x1}");
+    assert!((cy - 60.0).abs() < 3.0, "{y0} {y1}");
+    // A formula fills a node's box by its height as well as its width.
+    let mut n = eq_movie(
+        MATHKIT,
+        20,
+        "[ [/tex (\\\\dfrac{a}{b})] ] [40 10 120 100] << /Shape /plain /Size 200 >> node",
+    );
+    let (_, ny0, _, ny1, _) = ink_at(&mut n, 0.0).unwrap();
+    assert!(ny1 - ny0 > 40, "{ny0} {ny1}");
+}
+
+#[test]
+fn tex_terms_check_themselves_before_any_dictionary_opens() {
+    // As the run words' check above: each call fails, the dictionary stack is
+    // as it was, and only the word's operands are left. A formula mathkit
+    // cannot set raises mathkit's own error.
+    let cases = [
+        ("[ [/tex (x)] ] showruns", 1, "", "mathkit not loaded"),
+        ("[ [/tex (\\\\frac{a)] ] showruns", 1, MATHKIT, "malformed TeX"),
+        ("[ [/tex (\\\\aleph)] ] runwidth", 1, MATHKIT, "unsupported"),
+        ("[ (a) [/tex (\\\\aleph)] ] 0 showrun", 2, MATHKIT, "showrun"),
+        ("[ (a) [/tex (\\\\aleph)] ] 0 runbox", 2, MATHKIT, "runbox"),
+        (
+            "[ [ [/tex (\\\\aleph)] ] [ (a) ] ] 0.5 morphruns",
+            2,
+            MATHKIT,
+            "morphruns",
+        ),
+        (
+            "[ [ (a) ] [ [/as /q [/tex (\\\\aleph)]] ] ] 0.5 << /Arc 0 >> morphruns",
+            3,
+            MATHKIT,
+            "morphruns, a tagged term in the second line",
+        ),
+        (
+            "[ [/tex (\\\\aleph)] ] [0 0 100 100] /c showin",
+            3,
+            MATHKIT,
+            "showin",
+        ),
+        (
+            "[ [/tex (\\\\aleph)] ] [0 0 100 100] /c placetext",
+            3,
+            MATHKIT,
+            "placetext",
+        ),
+        (
+            "[ [/tex (\\\\aleph)] ] [0 0 100 100] /title fitface",
+            3,
+            MATHKIT,
+            "fitface",
+        ),
+        (
+            "[ [/tex (\\\\aleph)] ] [0 0 100 100] /surface node",
+            3,
+            MATHKIT,
+            "node",
+        ),
+        (
+            "[ [/tex (x) << /Irregular -1 >>] ] showruns",
+            1,
+            MATHKIT,
+            "a bad mathkit option",
+        ),
+        ("[ [/tex (x) << /Weight 0 >>] ] showruns", 1, MATHKIT, "/Weight 0"),
+        ("[ [/tex 5] ] showruns", 1, MATHKIT, "a formula that is not a string"),
+        ("[ [/tex (x) 5] ] showruns", 1, MATHKIT, "options that are not a dictionary"),
+        ("[ (a) /nosuch ] [0 0 100 100] /c showin", 3, "", "showin, an unknown sign"),
+        ("[ [/sup] ] [0 0 100 100] /surface node", 3, "", "node, a bad run"),
+    ];
+    for (call, operands, setup, why) in cases {
+        let out = eval_at(
+            setup,
+            &format!(
+                "{EQ_FONT} 20 60 moveto countdictstack == mark (S) {{ {call} }} stopped == counttomark == countdictstack == cleartomark"
+            ),
+            0.0,
+        );
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 4, "{why}: {out}");
+        assert_eq!(lines[1], "true", "{why}: `{call}` fails");
+        assert_eq!(lines[0], lines[3], "{why}: the dictionary stack is as it was");
+        assert_eq!(
+            lines[2],
+            (1 + operands).to_string(),
+            "{why}: only the operands of `{call}` are left"
+        );
+    }
+    // The error names what went wrong.
+    let named = |setup: &str, call: &str| {
+        eval_at(
+            setup,
+            &format!("{EQ_FONT} 20 60 moveto mark {{ {call} }} stopped pop cleartomark $error /command get =="),
+            0.0,
+        )
+    };
+    assert!(named("", "[ [/tex (x)] ] showruns").contains("needs mathkit"));
+    assert!(named(MATHKIT, "[ [/tex (\\\\aleph)] ] showruns").contains("aleph"));
+}
