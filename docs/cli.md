@@ -11,7 +11,7 @@ psanim <command> <program.ps> [options]
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs. |
-| `bench` | Times loading and rendering, serial and on all cores. |
+| `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
 
@@ -31,7 +31,7 @@ is kept per command; past that the text ends with
 | `--at T[,T...]` | times in seconds | frame, sheet |
 | `--frame K[,K...]` | frame indices | frame, sheet |
 | `--count N` | N frames spread evenly (12 for sheet, 16 for check) | sheet, check |
-| `--from T --to T` | a time range | sheet, render, check |
+| `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
 | `--all` | every frame | check |
 | `--sweep N` | exactly N runs of 24 frames scanned for pops, the same on any machine | check |
