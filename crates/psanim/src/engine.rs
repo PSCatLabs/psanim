@@ -366,6 +366,13 @@ pub struct Movie {
     accum: Accumulator,
     blurred: Vec<u8>,
     frame_limits: Limits,
+    /// The host's stop flag, kept to put back after the engine's own
+    /// save/restore plumbing ran without it ([`Movie::unbudgeted`]).
+    interrupt: Option<Arc<AtomicBool>>,
+    /// A tick, a rollback or a drawing's guard failed part way, so the
+    /// interpreter's state is not known to be any tick's: the next seek
+    /// rolls back to a checkpoint first (#276).
+    stale: bool,
     /// Interpreter steps the last frame took, when a step limit is set.
     last_steps: u64,
     /// What the program printed and nobody has collected yet.
@@ -928,6 +935,8 @@ impl Movie {
             accum: Accumulator::default(),
             blurred: Vec::new(),
             frame_limits: options.budget.frame,
+            interrupt: options.interrupt.clone(),
+            stale: false,
             last_steps: 0,
             output: setup_output,
             output_truncated: setup_truncated,
@@ -1291,16 +1300,13 @@ impl Movie {
                 self.forget_tick_reads();
                 // The drawing runs between a save and a restore of its own,
                 // so it cannot change the simulation's state.
-                self.exec(phase, "save")?;
-                let guard = self.pop_save(phase)?;
+                let guard = self.take_save(phase, "save")?;
                 self.begin(Running::Frame, index as i64, time, 1.0 / self.meta.fps);
                 self.ctx.borrow_mut().set_step(ticks as i64 - 1);
                 let drawn = self
                     .exec(phase, &self.draw_program(true))
                     .and_then(|()| self.check_stack(phase, &self.scene.clone()));
-                self.interp.clear_operands();
-                self.push_save(phase, &guard)?;
-                self.exec(phase, "cleardictstack restore")?;
+                self.give_back(phase, &guard)?;
                 drawn?;
                 self.check_layers(phase)?;
             }
@@ -1321,8 +1327,7 @@ impl Movie {
                         Error::new(phase, "internal", "the canvas could not be copied")
                     })?;
                     self.kept = self.interp.swap_canvas(copy).ok();
-                    self.exec(phase, "cleardictstack save")?;
-                    let guard = self.pop_save(phase)?;
+                    let guard = self.take_save(phase, "cleardictstack save")?;
                     self.begin(Running::Frame, index as i64, time, 1.0 / self.meta.fps);
                     {
                         let mut c = self.ctx.borrow_mut();
@@ -1336,9 +1341,7 @@ impl Movie {
                     let drawn = self
                         .exec(phase, &program)
                         .and_then(|()| self.check_stack(phase, &overlay));
-                    self.interp.clear_operands();
-                    self.push_save(phase, &guard)?;
-                    self.exec(phase, "cleardictstack restore")?;
+                    self.give_back(phase, &guard)?;
                     drawn?;
                     self.check_layers(phase)?;
                 }
@@ -1368,18 +1371,35 @@ impl Movie {
     }
 
     fn exec(&mut self, phase: Phase, program: &str) -> Result<(), Error> {
-        let r = run(&mut self.interp, &self.ctx, phase, program);
+        self.exec_keeping(phase, program, false).map_err(|(e, _)| e)
+    }
+
+    /// One of the engine's own save/restore programs, run on a stack that
+    /// holds at most the save it takes or gives: [`Movie::exec`], and when
+    /// a cap or the host's stop flag cuts the run short, the save still on
+    /// the stack (the error's description would pop it to report it).
+    fn plumb(&mut self, phase: Phase, program: &str) -> Result<(), (Error, Option<Value>)> {
+        self.exec_keeping(phase, program, true)
+    }
+
+    fn exec_keeping(
+        &mut self,
+        phase: Phase,
+        program: &str,
+        keep: bool,
+    ) -> Result<(), (Error, Option<Value>)> {
+        let r = run_keeping(&mut self.interp, &self.ctx, phase, program, keep);
         if let Some(message) = self.interp.poisoned() {
             // PSCat contained a panic (this run's or an earlier one's):
             // read nothing more from the interpreter, and keep the first.
             let first = self
                 .contained
                 .get_or_insert_with(|| match &r {
-                    Err(e) => e.clone(),
+                    Err((e, _)) => e.clone(),
                     Ok(()) => panic_error(phase, message),
                 })
                 .clone();
-            return Err(first);
+            return Err((first, None));
         }
         collect_byte_font_text(&self.interp, &mut self.byte_font_text, false);
         let printed = self.interp.captured_stdout();
@@ -1636,15 +1656,113 @@ impl Movie {
         self.interp.clear_operands();
         let save = self.checkpoints[k].save.clone();
         self.push_save(phase, &save)?;
-        self.exec(phase, "cleardictstack restore save")?;
+        if let Err((e, left)) = self.plumb(phase, "cleardictstack restore save") {
+            // A cap or the stop flag, read at the end of the run, can stop
+            // it after `restore` spent the checkpoint's save (#276). A save
+            // left on the stack is the old one (nothing ran) or the new one
+            // (all of it ran); either way restoring to it and saving again
+            // lands on the checkpoint. None left: `restore` ran, `save` did
+            // not.
+            if !cut_short(&e) {
+                return Err(e);
+            }
+            match left {
+                Some(save) => {
+                    self.push_save(phase, &save)?;
+                    self.unbudgeted(phase, "cleardictstack restore save")?;
+                }
+                None => self.unbudgeted(phase, "cleardictstack save")?,
+            }
+        }
         self.checkpoints[k].save = self.pop_save(phase)?;
         self.cursor = self.checkpoints[k].tick;
+        self.stale = false;
         Ok(())
     }
 
-    /// Bring the simulation to exactly `target` ticks applied.
+    /// Take a save with `program` (which ends in `save`) and return it. A
+    /// cap or the stop flag that cuts the run short does not cut the
+    /// engine's bookkeeping short (#276): the save is taken without them.
+    fn take_save(&mut self, phase: Phase, program: &str) -> Result<Value, Error> {
+        self.interp.clear_operands();
+        match self.plumb(phase, program) {
+            Ok(()) => self.pop_save(phase),
+            // It ran to the end, and the cap was read after.
+            Err((e, Some(save))) if cut_short(&e) => Ok(save),
+            Err((e, None)) if cut_short(&e) => {
+                self.unbudgeted(phase, program)?;
+                self.pop_save(phase)
+            }
+            Err((e, _)) => Err(e),
+        }
+    }
+
+    /// Restore `guard`, the save [`Movie::take_save`] took before a frame's
+    /// drawing, whatever the drawing left on the stacks, and even when the
+    /// host's stop flag is still up or the frame's time has run out.
+    fn give_back(&mut self, phase: Phase, guard: &Value) -> Result<(), Error> {
+        self.interp.clear_operands();
+        let given = self.push_save(phase, guard).and_then(|()| {
+            match self.plumb(phase, "cleardictstack restore") {
+                Ok(()) => Ok(()),
+                // Stopped before `restore` took the save.
+                Err((e, Some(save))) if cut_short(&e) => {
+                    self.push_save(phase, &save)?;
+                    self.unbudgeted(phase, "cleardictstack restore")
+                }
+                // It ran, and the cap was read after.
+                Err((e, None)) if cut_short(&e) => Ok(()),
+                Err((e, _)) => Err(e),
+            }
+        });
+        if given.is_err() {
+            // What the drawing changed may still be in place.
+            self.stale = true;
+        }
+        given
+    }
+
+    /// Run one of the engine's own save/restore programs again, after the
+    /// same program was cut short, with no time cap and no stop flag (the
+    /// two that are read after a run that already did its work), then put
+    /// the frame's caps and the flag back. A step cap stays: the program's
+    /// names are looked up like any other, so a movie that redefined
+    /// `restore` would otherwise run its own code without a bound. The
+    /// frame's memory cap stays too, its count started again from here.
+    fn unbudgeted(&mut self, phase: Phase, program: &str) -> Result<(), Error> {
+        let mut limits = Limits::none().with_max_steps(PLUMBING_STEPS);
+        if let Some(max) = self.frame_limits.max_memory {
+            limits = limits.with_max_memory(max);
+        }
+        self.interp
+            .set_limits(limits)
+            .map_err(|e| Error::new(phase, "internal", e.to_string()))?;
+        self.interp.set_interrupt(None);
+        let ran = self.exec(phase, program);
+        self.interp.set_interrupt(self.interrupt.clone());
+        if let Err(e) = self.interp.set_limits(self.frame_limits) {
+            // Never left running without the host's caps.
+            let e = Error::new(phase, "internal", format!("the frame budget: {e}"));
+            self.poisoned = Some(e.clone());
+            return Err(e);
+        }
+        ran
+    }
+
+    /// Bring the simulation to exactly `target` ticks applied. A tick
+    /// stopped part way (by its budget, say) leaves the simulation, or a
+    /// persistent movie's painting, between two ticks: then the next seek
+    /// starts from a checkpoint.
     fn seek(&mut self, target: u64) -> Result<(), Error> {
-        if target < self.cursor {
+        let sought = self.seek_unmarked(target);
+        if sought.is_err() {
+            self.stale = true;
+        }
+        sought
+    }
+
+    fn seek_unmarked(&mut self, target: u64) -> Result<(), Error> {
+        if target < self.cursor || self.stale {
             let k = self
                 .checkpoints
                 .iter()
@@ -1725,24 +1843,19 @@ impl Movie {
             if self.overlay.is_some() || tick.is_multiple_of(self.checkpoint_every) {
                 self.settle_canvas();
             }
-            self.exec(phase, "cleardictstack save")?;
-            let guard = self.pop_save(phase)?;
+            let guard = self.take_save(phase, "cleardictstack save")?;
             self.begin(Running::Frame, tick as i64, time, dt);
             self.ctx.borrow_mut().canvas = Canvas::Kept;
             let drawn = self
                 .exec(phase, &self.draw_program(false))
                 .and_then(|()| self.check_stack(phase, &self.scene.clone()));
-            self.interp.clear_operands();
-            self.push_save(phase, &guard)?;
-            self.exec(phase, "cleardictstack restore")?;
+            self.give_back(phase, &guard)?;
             drawn?;
             self.check_layers(phase)?;
         }
         self.cursor += 1;
         if self.cursor.is_multiple_of(self.checkpoint_every) {
-            self.interp.clear_operands();
-            self.exec(phase, "cleardictstack grestoreall save")?;
-            let save = self.pop_save(phase)?;
+            let save = self.take_save(phase, "cleardictstack grestoreall save")?;
             let canvas = (self.meta.mode == Mode::Persistent)
                 .then(|| self.interp.canvas_premultiplied_rgba8().to_vec());
             self.checkpoints.push(Checkpoint {
@@ -1777,6 +1890,17 @@ fn host_params(params: &BTreeMap<String, Param>) -> BTreeMap<String, Value> {
         .iter()
         .map(|(k, v)| (k.clone(), v.to_value()))
         .collect()
+}
+
+/// The step cap on a rerun of the engine's own save/restore plumbing
+/// ([`Movie::unbudgeted`]): far above the three steps it takes.
+const PLUMBING_STEPS: u64 = 10_000;
+
+/// The run was stopped from outside the program, by a cap on its steps,
+/// time or memory or by the host's stop flag, rather than by an error of
+/// its own.
+fn cut_short(e: &Error) -> bool {
+    matches!(e.kind.as_str(), "limitexceeded" | "interrupt")
 }
 
 /// Run `program`, turning a PostScript error into an [`Error`] that says
@@ -1849,18 +1973,38 @@ fn run(
     phase: Phase,
     program: &str,
 ) -> Result<(), Error> {
+    run_keeping(interp, ctx, phase, program, false).map_err(|(e, _)| e)
+}
+
+/// [`run`]; with `keep`, a run stopped by a cap or the host's stop flag
+/// that left one operand hands it back, taken off the stack before the
+/// error is described.
+fn run_keeping(
+    interp: &mut Interp,
+    ctx: &Rc<RefCell<Ctx>>,
+    phase: Phase,
+    program: &str,
+    keep: bool,
+) -> Result<(), (Error, Option<Value>)> {
     RUNNING.with(|r| r.set(phase));
     let Err(err) = interp.run_str(program) else {
         return Ok(());
     };
-    match err {
+    let stopped = err.limit().is_some() || matches!(err, PsError::Interrupted);
+    let left = if keep && stopped && interp.operand_count() == 1 {
+        interp.pop_value().ok()
+    } else {
+        None
+    };
+    let e = match err {
         // PSCat contained a panic and poisoned the interpreter: ask it
         // nothing more (`describe` would read its error details).
-        PsError::Panicked(message) => Err(panic_error(phase, &message)),
+        PsError::Panicked(message) => panic_error(phase, &message),
         // `PsError` is `#[non_exhaustive]`: every other error, today's and
         // tomorrow's, is described from the interpreter's error details.
-        err => Err(describe(interp, ctx, phase, &err)),
-    }
+        err => describe(interp, ctx, phase, &err),
+    };
+    Err((e, left))
 }
 
 /// Load psanim's prelude under a name of its own, so that a line PSCat
@@ -2405,5 +2549,225 @@ mod tests {
         assert_eq!(e, panic_error(Phase::Setup, "not in a run"));
         assert_eq!(e.kind, "panic");
         assert_eq!(e.message, "the engine panicked: not in a run");
+    }
+
+    // --- a frame stopped by its budget (#276) -------------------------------
+
+    /// A scene with the engine's save/restore plumbing, a `save` and a
+    /// `gsave` of its own, a pkmotion layer and an open `beginlayer`, in
+    /// each mode. The stateful one saves and restores in its step too.
+    fn stop_sources() -> Vec<(&'static str, String)> {
+        let draw = "save gsave 0.3 0.5 0.2 setrgbcolor 0 0 32 24 rectfill grestore \
+            0.5 [/rise 0.8] { 0.9 0.3 0.1 setrgbcolor 4 4 12 12 rectfill } enters \
+            beginlayer 0 0 1 setrgbcolor now 20 mul 8 10 10 rectfill 0.5 endlayer restore";
+        vec![
+            (
+                "pure",
+                format!(
+                    "<< /Size [32 24] /Duration 3 /FPS 10 >> animation /pkmotion use
+                     /scene {{ {draw} }} def"
+                ),
+            ),
+            (
+                "stateful",
+                format!(
+                    "<< /Size [32 24] /Duration 3 /FPS 10 >> animation /pkmotion use
+                     /n 0 def
+                     /step {{ save 40 array pop restore /n n 1 add def }} def
+                     /scene {{ {draw} n 0.04 mul setgray 0 0 4 4 rectfill }} def"
+                ),
+            ),
+            (
+                "persistent",
+                format!(
+                    "<< /Size [32 24] /Duration 3 /FPS 10 /Persist true >> animation /pkmotion use
+                     /scene {{ save frame 8 mod 4 mul 20 4 4 rectfill
+                       frame 2 mod 0 eq {{ {draw} }} if restore }} def"
+                ),
+            ),
+        ]
+    }
+
+    fn pixels(m: &mut Movie, k: u64) -> Vec<u8> {
+        match m.render_frame(k) {
+            Ok(f) => f.premultiplied.to_vec(),
+            Err(e) => panic!("frame {k}: {e}"),
+        }
+    }
+
+    /// Put `limits` on the frames of `m` from now on, as loading with them
+    /// would.
+    fn cap(m: &mut Movie, limits: Limits) {
+        m.interp.set_limits(limits).unwrap();
+        m.frame_limits = limits;
+    }
+
+    /// Stop one frame with `limitexceeded` at every step it takes (the
+    /// engine's own rollback, guards and checkpoints included): the frames
+    /// after it render as a fresh handle renders them. Frame 4 to 9 stays
+    /// inside the first checkpoint's span; frame 18 to 23 takes the
+    /// checkpoint at tick 20, and frame 21 after it rolls back to it.
+    #[test]
+    fn a_frame_stopped_by_its_step_budget_leaves_later_frames_whole() {
+        for (mode, src) in stop_sources() {
+            for (from, stop) in [(4, 9), (18, 23)] {
+                let after = [stop, stop + 1, stop - 2, 3];
+                let mut fresh = Movie::load(&src, &Options::default()).unwrap();
+                let want: Vec<Vec<u8>> = after.iter().map(|&k| pixels(&mut fresh, k)).collect();
+                // How many steps the frame takes, after `from`, in all.
+                let mut m = Movie::load(&src, &Options::default()).unwrap();
+                pixels(&mut m, from);
+                cap(&mut m, Limits::none().with_max_steps(u64::MAX));
+                pixels(&mut m, stop);
+                let total = m.last_frame_steps();
+                let mut caps: Vec<u64> = (1..=48).collect();
+                while *caps.last().unwrap() <= total {
+                    let next = caps.last().unwrap() * 23 / 20;
+                    caps.push(next);
+                }
+                let mut stopped = 0;
+                for n in caps {
+                    let mut m = Movie::load(&src, &Options::default()).unwrap();
+                    pixels(&mut m, from);
+                    cap(&mut m, Limits::none().with_max_steps(n));
+                    if let Err(e) = m.render_frame(stop) {
+                        assert_eq!(e.kind, "limitexceeded", "{mode}, cap {n}: {e}");
+                        stopped += 1;
+                    }
+                    cap(&mut m, Limits::none());
+                    for (k, want) in after.iter().zip(&want) {
+                        assert!(
+                            pixels(&mut m, *k) == *want,
+                            "{mode}: frame {k} after frame {stop} stopped at {n} steps differs from a fresh handle's"
+                        );
+                    }
+                }
+                assert!(
+                    stopped > 40,
+                    "{mode}: only {stopped} caps stopped frame {stop}"
+                );
+            }
+        }
+    }
+
+    /// The recovery of a guard cut short runs `restore` by name again, so a
+    /// movie that redefined it gets a bounded run there too, not a hang.
+    #[test]
+    fn a_redefined_restore_is_bounded_in_the_recovery() {
+        let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+            /n 0 def /step { /n n 1 add def } def
+            /restore { { } loop } def
+            /scene { 0 0 8 8 rectfill } def";
+        let opts = Options {
+            budget: Budget {
+                setup: Limits::none(),
+                frame: Limits::none().with_max_time(std::time::Duration::from_millis(100)),
+            },
+            ..Options::default()
+        };
+        let mut m = Movie::load(src, &opts).unwrap();
+        let t0 = std::time::Instant::now();
+        let Err(e) = m.render_frame(3) else {
+            panic!("the redefined restore ran to the end")
+        };
+        assert_eq!(e.kind, "limitexceeded", "{e}");
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t0.elapsed()
+        );
+    }
+
+    /// The stop flag already up when a frame starts: the rollback stops
+    /// before it runs, and the frames after are a fresh handle's (the
+    /// scene changes `n`, so a frame drawn without the rollback shows).
+    #[test]
+    fn a_frame_started_with_the_flag_up_leaves_later_frames_whole() {
+        use std::sync::atomic::Ordering;
+        for step in ["", "/step { } def"] {
+            let src = format!(
+                "<< /Size [32 24] /Duration 2 /FPS 10 >> animation
+                 /n 0 def {step}
+                 /scene {{ /n n 3 add def n 0.05 mul setgray 0 0 32 24 rectfill }} def"
+            );
+            let mut fresh = Movie::load(&src, &Options::default()).unwrap();
+            let want = pixels(&mut fresh, 3);
+            let stop = Arc::new(AtomicBool::new(false));
+            let opts = Options {
+                interrupt: Some(stop.clone()),
+                ..Options::default()
+            };
+            let mut m = Movie::load(&src, &opts).unwrap();
+            pixels(&mut m, 1);
+            stop.store(true, Ordering::SeqCst);
+            let Err(e) = m.render_frame(2) else {
+                panic!("{step}: the frame ran with the flag up")
+            };
+            assert_eq!(e.kind, "interrupt", "{e}");
+            stop.store(false, Ordering::SeqCst);
+            assert!(pixels(&mut m, 3) == want, "{step}");
+        }
+    }
+
+    /// The case seen in the macOS host (#276): the time cap runs out while
+    /// the rollback's `restore` runs (a paused process; here, a restore of
+    /// a large frame's work), and is read only after it. The next frames
+    /// are a fresh handle's, not `invalidrestore`.
+    #[test]
+    fn a_frame_stopped_by_its_time_budget_in_the_rollback_leaves_later_frames_whole() {
+        let src = "<< /Size [32 24] /Duration 2 /FPS 10 >> animation
+            /keep 300000 array def
+            /scene { 0 1 299999 { keep exch 4 array put } for
+                     now 0.4 mul setgray 0 0 32 24 rectfill } def";
+        let mut fresh = Movie::load(src, &Options::default()).unwrap();
+        let want = [pixels(&mut fresh, 3), pixels(&mut fresh, 4)];
+        let mut m = Movie::load(src, &Options::default()).unwrap();
+        pixels(&mut m, 1);
+        cap(
+            &mut m,
+            Limits::none().with_max_time(std::time::Duration::from_millis(1)),
+        );
+        let stopped = m.render_frame(2).err();
+        if let Some(e) = &stopped {
+            assert_eq!(e.kind, "limitexceeded", "{e}");
+        }
+        cap(&mut m, Limits::none());
+        assert!(pixels(&mut m, 3) == want[0]);
+        assert!(pixels(&mut m, 4) == want[1]);
+    }
+
+    /// The stop flag raised while a stateful scene runs, after the scene
+    /// changed the simulation: the guard's restore still runs (the flag is
+    /// still up when it starts), so the next frames are a fresh handle's.
+    #[test]
+    fn an_interrupted_stateful_scene_does_not_change_the_simulation() {
+        use std::sync::atomic::Ordering;
+        let src = "<< /Size [32 24] /Duration 2 /FPS 10 >> animation
+            /n 0 def
+            /step { /n n 1 add def } def
+            /scene { n 0.05 mul setgray 0 0 32 24 rectfill
+                     frame 5 eq { /n n 10 add def { } loop } if } def";
+        let mut fresh = Movie::load(src, &Options::default()).unwrap();
+        let want = [pixels(&mut fresh, 6), pixels(&mut fresh, 9)];
+        let stop = Arc::new(AtomicBool::new(false));
+        let opts = Options {
+            interrupt: Some(stop.clone()),
+            ..Options::default()
+        };
+        let mut m = Movie::load(src, &opts).unwrap();
+        pixels(&mut m, 4);
+        let raise = stop.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            raise.store(true, Ordering::SeqCst);
+        });
+        let Err(e) = m.render_frame(5) else {
+            panic!("the loop was not stopped")
+        };
+        t.join().unwrap();
+        assert_eq!(e.kind, "interrupt", "{e}");
+        stop.store(false, Ordering::SeqCst);
+        assert!(pixels(&mut m, 6) == want[0]);
+        assert!(pixels(&mut m, 9) == want[1]);
     }
 }
