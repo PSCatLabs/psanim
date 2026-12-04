@@ -402,7 +402,7 @@ pub struct Movie {
     /// values left) and what each found: a live host that draws the same
     /// failing frame over and over loads the movie again once, not every
     /// time.
-    culprits: Vec<(Phase, u64, String, Vec<String>, Option<String>)>,
+    culprits: Vec<Looked>,
     /// Counts the host's changes to signals and events, so that a failure
     /// after one is looked into again.
     inputs: u64,
@@ -544,6 +544,16 @@ pub(crate) fn short_repr(v: &Value) -> String {
     } else {
         s
     }
+}
+
+/// A `stackleft` [`Movie::culprit`] looked into: where, after how many
+/// changes to the inputs, its message and values, and what it found.
+struct Looked {
+    phase: Phase,
+    inputs: u64,
+    message: String,
+    stack: Vec<String>,
+    found: Option<String>,
 }
 
 /// How many different `stackleft`s one movie looks for a culprit for
@@ -1448,22 +1458,25 @@ impl Movie {
     /// without looking again, and after [`MAX_CULPRIT_LOOKS`] different ones
     /// none is looked for: each look runs the movie's setup again.
     fn culprit(&mut self, index: u64, time: f64, e: &Error) -> Option<String> {
-        if let Some((.., found)) = self.culprits.iter().find(|(p, inputs, m, stack, _)| {
-            *p == e.phase && *inputs == self.inputs && *m == e.message && *stack == e.stack
+        if let Some(l) = self.culprits.iter().find(|l| {
+            l.phase == e.phase
+                && l.inputs == self.inputs
+                && l.message == e.message
+                && l.stack == e.stack
         }) {
-            return found.clone();
+            return l.found.clone();
         }
         if self.culprits.len() >= MAX_CULPRIT_LOOKS {
             return None;
         }
         let found = self.look_for_culprit(index, time, e);
-        self.culprits.push((
-            e.phase,
-            self.inputs,
-            e.message.clone(),
-            e.stack.clone(),
-            found.clone(),
-        ));
+        self.culprits.push(Looked {
+            phase: e.phase,
+            inputs: self.inputs,
+            message: e.message.clone(),
+            stack: e.stack.clone(),
+            found: found.clone(),
+        });
         found
     }
 
