@@ -57,125 +57,15 @@
 // time. Even then the engine is asked first, and a frame it knows would
 // repeat the picture (it read no clock and none of the inputs it read
 // changed) is not rendered: a status light on a steady signal sleeps. It stops drawing while it is off screen or the tab is hidden. It
-// dispatches psanim-load (detail: metadata) and psanim-error (detail: the
-// structured error).
+// dispatches psanim-load (detail: metadata), psanim-error (detail: the
+// structured error, with what the program printed before it failed in
+// `printed`) and psanim-print (detail: { text, phase, time }: what the
+// program printed, `phase` "setup" while it opened, else "frame" at movie
+// time `time`; a frame the engine slept through prints nothing).
 
-import { PsAnim, PsAnimError } from "./psanim.js";
-import { openMovie, drawFrame, pointerReadings } from "./widget-core.js";
-
-// Compiled engines, one per wasm URL. A failed fetch or compile is
-// forgotten, so a later widget (or a retry) can try again.
-const modules = new Map();
-function compiled(url) {
-  let p = modules.get(url);
-  if (!p) {
-    p = fetch(url)
-      .then((r) => {
-        if (!r.ok) throw new Error(`cannot fetch ${url}: ${r.status}`);
-        return r.arrayBuffer();
-      })
-      .then((bytes) => WebAssembly.compile(bytes));
-    p.catch(() => modules.delete(url));
-    modules.set(url, p);
-  }
-  return p;
-}
-
-/** The error a widget's timeout gives. */
-function timedOut(e) {
-  return e?.timedOut === true;
-}
-
-/** Whether this browser can render a widget in a Worker. */
-function workersWork() {
-  return typeof Worker === "function" && typeof OffscreenCanvas === "function" &&
-    typeof HTMLCanvasElement.prototype.transferControlToOffscreen === "function";
-}
-
-/** A widget's engine on the page's main thread. */
-class PageDriver {
-  constructor(module, canvas) {
-    this.thread = "main";
-    this.canvas = canvas;
-    this.ctx = canvas.getContext("2d");
-    this.ready = WebAssembly.instantiate(module, {}).then((instance) => {
-      this.engine = new PsAnim(instance);
-    });
-  }
-  async open(o) {
-    await this.ready;
-    return openMovie(this.engine, this.canvas, o);
-  }
-  async frame(at, signals, readings) {
-    return drawFrame(this.engine, this.ctx, at, signals, readings);
-  }
-  event(name, t) { this.engine?.event(name, t); }
-  clear(name) { this.engine?.clearEvents(name); }
-  close() { this.engine?.close(); this.engine = null; }
-}
-
-/** A widget's engine in a Worker of its own, drawing into the widget's
- * canvas through an OffscreenCanvas. */
-class WorkerDriver {
-  constructor(module, canvas) {
-    this.thread = "worker";
-    this.worker = new Worker(new URL("widget-worker.js", import.meta.url), { type: "module" });
-    this.calls = new Map();
-    this.next = 0;
-    this.worker.onmessage = (m) => {
-      const r = m.data;
-      const call = this.calls.get(r.id);
-      if (!call) return;
-      if (r.begun) {
-        call.begin();
-        return;
-      }
-      this.calls.delete(r.id);
-      if (r.ok) call.resolve(r.value);
-      else call.reject(r.ps ? new PsAnimError(r.info, r.text) : new Error(r.text));
-    };
-    this.worker.onerror = (e) => {
-      e.preventDefault?.();
-      this.#failAll(new Error(`the widget's worker failed: ${e.message || "it could not start"}`));
-    };
-    const off = canvas.transferControlToOffscreen();
-    // Settles once the Worker has run its script and started the engine;
-    // rejects if the browser could not run it (a module Worker it does not
-    // support fails here, after the constructor returned). Timed from now,
-    // not from when it begins: a script that never loads never begins.
-    this.ready = this.#call({ type: "init", module, canvas: off }, [off]);
-    delete this.ready.begun;
-  }
-  /** Post `msg`; a promise of its result, with `begun`, a promise that
-   * settles when the Worker starts on it (after anything queued before). */
-  #call(msg, transfer = []) {
-    const id = ++this.next;
-    let begin;
-    const begun = new Promise((r) => { begin = r; });
-    const done = new Promise((resolve, reject) => {
-      this.calls.set(id, { resolve, reject, begin });
-      this.worker.postMessage({ ...msg, id }, transfer);
-    });
-    done.begun = begun;
-    return done;
-  }
-  #failAll(err) {
-    for (const call of this.calls.values()) call.reject(err);
-    this.calls.clear();
-  }
-  open(o) { return this.#call({ type: "open", ...o }); }
-  frame(at, signals, readings) { return this.#call({ type: "frame", at, signals, readings }); }
-  event(name, t) { this.worker.postMessage({ type: "event", name, t }); }
-  clear(name) { this.worker.postMessage({ type: "clear", name }); }
-  close() {
-    this.worker.terminate();
-    // What was waiting on it was cut off by the widget itself (a timeout,
-    // a disconnect): not an error of its own to show.
-    const e = new Error("the widget was closed");
-    e.closed = true;
-    this.#failAll(e);
-  }
-}
+import { PsAnimError } from "./psanim.js";
+import { pointerReadings } from "./widget-core.js";
+import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** Local seconds since midnight, with the fraction. */
 export function secondsSinceMidnight(d = new Date()) {
@@ -401,31 +291,10 @@ export class PsAnimWidget extends HTMLElement {
     return ms > 0 ? ms : 5000;
   }
 
-  /** `work`, or an error once it has taken longer than the timeout. Only a
-   * Worker can be stopped: the page's own thread cannot be interrupted.
-   * The time counts from when the Worker starts on it (`work.begun`), not
-   * while it waits behind an earlier call: that call has its own timeout. */
+  /** `work`, or an error once it has taken longer than the timeout (a
+   * Worker's only: drivers.js `guard`). */
   #guard(work, what, driver = this.driver) {
-    if (driver?.thread !== "worker") return work;
-    const ms = this.#timeout();
-    let timer;
-    const late = new Promise((_, reject) => {
-      const arm = () => {
-        timer = setTimeout(() => {
-          const e = new Error(
-            `${what} took longer than ${ms} ms, so the widget was stopped (its timeout attribute sets the limit)`);
-          e.timedOut = true;
-          reject(e);
-        }, ms);
-      };
-      if (work.begun) work.begun.then(() => { if (!settled) arm(); });
-      else arm();
-    });
-    let settled = false;
-    return Promise.race([work, late]).finally(() => {
-      settled = true;
-      clearTimeout(timer);
-    });
+    return guard(work, driver, this.#timeout(), what, "the widget");
   }
 
   /** Close the engine and put a fresh canvas in place of the one it had. */
@@ -445,28 +314,16 @@ export class PsAnimWidget extends HTMLElement {
     return fresh;
   }
 
-  /** An engine in a Worker if this browser can run one, else in the page.
-   * A Worker that fails to start (synchronously, or once it runs its
-   * script) is dropped for the page. Null when a newer open (or a
-   * disconnect) superseded `generation` while the Worker started: the
-   * canvas is that open's by then, and is left alone. */
-  async #newDriver(module, generation) {
-    if (this.getAttribute("thread") !== "main" && workersWork()) {
-      let driver = null;
-      try {
-        driver = new WorkerDriver(module, this.#freshCanvas());
-        await this.#guard(driver.ready, "starting the widget's worker", driver);
-      } catch {
-        driver?.close();
-        driver = null;
-      }
-      if (generation !== this.generation || !this.isConnected) {
-        driver?.close();
-        return null;
-      }
-      if (driver) return driver;
-    }
-    return new PageDriver(module, this.#freshCanvas());
+  /** An engine in a Worker if this browser can run one, else in the page
+   * (drivers.js `newDriver`). Null when a newer open (or a disconnect)
+   * superseded `generation` while the Worker started. */
+  #newDriver(module, generation) {
+    return newDriver(module, {
+      thread: this.getAttribute("thread"),
+      canvas: () => this.#freshCanvas(),
+      ms: this.#timeout(),
+      stale: () => generation !== this.generation || !this.isConnected,
+    });
   }
 
   async #open() {
@@ -516,6 +373,7 @@ export class PsAnimWidget extends HTMLElement {
       this.pointerRec = {};    // nor any of the pointer's past
       this.dirty = true;
       this.dispatchEvent(new CustomEvent("psanim-load", { detail: this.meta }));
+      this.#printed(opened.printed, "setup");
       this.#wake();
     } catch (e) {
       if (e?.closed) return;
@@ -530,6 +388,11 @@ export class PsAnimWidget extends HTMLElement {
     } finally {
       if (this.opening === generation) this.opening = null;
     }
+  }
+
+  /** Tell the page what the program printed, if anything. */
+  #printed(text, phase, time = null) {
+    if (text) this.dispatchEvent(new CustomEvent("psanim-print", { detail: { text, phase, time } }));
   }
 
   #resized() {
@@ -630,6 +493,7 @@ export class PsAnimWidget extends HTMLElement {
         this.frameMs = r.ms;
         this.framesDrawn++;
         this.err.textContent = "";
+        this.#printed(r.printed, "frame", at);
       })
       .catch((e) => {
         // Decided by the engine, not the animation loop: a widget that went

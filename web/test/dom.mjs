@@ -112,28 +112,47 @@ globalThis.ImageData = class { constructor(data, width, height) { Object.assign(
  * A Worker that answers the widget worker's protocol (web/widget-worker.js)
  * without an engine: `open` gives `env.meta`; each `frame` is recorded with
  * its time and signals, and answers `slept` when `sleeps(frame)` says so.
+ * `printed(d)` is what an open or frame printed. A message `holds(d)` says
+ * to keep is begun but not answered until `release()` (a slow frame).
  */
 globalThis.Worker = class FakeWorker {
   constructor() {
     this.frames = [];
+    this.opens = [];
     this.sleeps = () => false;
+    this.printed = () => "";
+    this.holds = () => false;
+    this.held = [];
+    this.terminated = false;
     env.workers.push(this);
   }
   postMessage(d) {
-    if (d.id == null) return;
+    if (d.id == null || this.terminated) return;
     queueMicrotask(() => {
+      if (this.terminated) return;
       this.onmessage?.({ data: { id: d.id, begun: true } });
       let value;
-      if (d.type === "open") value = { meta: env.meta, scale: 1 };
+      if (d.type === "open") {
+        this.opens.push(d);
+        value = { meta: env.meta, scale: 1, printed: this.printed(d) };
+      }
       if (d.type === "frame") {
         const frame = { at: d.at, signals: Object.fromEntries(d.signals) };
         this.frames.push(frame);
-        value = { ms: 0, steps: 0, slept: this.sleeps(frame) };
+        value = { ms: 0, steps: 0, slept: this.sleeps(frame), printed: this.printed(d) };
       }
-      this.onmessage?.({ data: { id: d.id, ok: true, value } });
+      const answer = () => { if (!this.terminated) this.onmessage?.({ data: { id: d.id, ok: true, value } }); };
+      if (this.holds(d)) this.held.push(answer);
+      else answer();
     });
   }
-  terminate() {}
+  /** Answer the messages held so far. */
+  release() {
+    const held = this.held;
+    this.held = [];
+    for (const answer of held) answer();
+  }
+  terminate() { this.terminated = true; }
 };
 
 /** The smallest WebAssembly module: what the elements fetch as psanim.wasm. */

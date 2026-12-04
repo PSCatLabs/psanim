@@ -1,11 +1,14 @@
-// widget-core.js: what <psanim-widget> does with an engine, wherever the
-// engine runs (in the page, or in the widget's Worker: widget-worker.js).
+// widget-core.js: what <psanim-widget> and <psanim-player> do with an
+// engine, wherever the engine runs (in the page, or in the element's
+// Worker: widget-worker.js).
 
 /**
  * Open a widget's movie on `engine` and size `canvas` to it.
  * `o`: { text, entry, params, scale, want }: the program text or a catalog
  * entry's name; its params; pixels per canvas unit, or none to fit `want`
- * device pixels across. Returns { meta, scale }.
+ * device pixels across, at most `maxScale` pixels per unit (2 unless
+ * given). Returns { meta, scale, printed }: `printed` is what the program
+ * printed while it opened (the code before `animation` and the setup).
  */
 export function openMovie(engine, canvas, o) {
   let text = o.text;
@@ -19,12 +22,12 @@ export function openMovie(engine, canvas, o) {
   if (!(scale > 0)) {
     const probe = engine.open(text, { scale: 0.05, params });
     const want = o.want || probe.width;
-    scale = Math.max(0.05, Math.min(2, want / probe.width));
+    scale = Math.max(0.05, Math.min(o.maxScale > 0 ? Math.min(2, o.maxScale) : 2, want / probe.width));
   }
   const meta = engine.open(text, { scale, params });
   canvas.width = meta.pixel_width;
   canvas.height = meta.pixel_height;
-  return { meta, scale };
+  return { meta, scale, printed: engine.takePrinted() };
 }
 
 /**
@@ -63,7 +66,8 @@ export function pointerReadings(rec, at, x, y) {
 /**
  * Record `readings` ([[name, t, value], ...]: the pointer, above), set
  * `signals` ([[name, value], ...]), render the moment `at` and draw it
- * on `ctx`. Returns { ms, steps, slept }. When the engine knows the frame
+ * on `ctx`. Returns { ms, steps, slept, printed }, `printed` being what
+ * the frame printed. When the engine knows the frame
  * would be the picture already on the canvas (it read no clock, or the
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
@@ -71,10 +75,18 @@ export function pointerReadings(rec, at, x, y) {
 export function drawFrame(engine, ctx, at, signals, readings = []) {
   for (const [name, t, value] of readings) engine.recordSignal(name, t, value);
   for (const [name, value] of signals) engine.setSignal(name, value);
-  if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true };
+  if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true, printed: "" };
   const started = performance.now();
-  const frame = engine.render(at);
+  let frame;
+  try {
+    frame = engine.render(at);
+  } catch (e) {
+    // The error's info.printed has what the frame printed: not again with
+    // the next frame.
+    engine.takePrinted();
+    throw e;
+  }
   const ms = performance.now() - started;
   ctx.putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
-  return { ms, steps: engine.lastSteps, slept: false };
+  return { ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted() };
 }
