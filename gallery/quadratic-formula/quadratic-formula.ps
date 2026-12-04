@@ -10,9 +10,9 @@
 %   - Every term is `[/tex (TeX)]`: mathkit lays it out as strokes at the
 %     current font's size, and the run list words (`morphruns`, `runbox`)
 %     treat it as any other term.
-%   - A term that changes on the way is tagged: b becomes b over a, and
-%     later the three terms of the left side become one square because the
-%     x squared is tagged /sq in both lines (the others fade out).
+%   - A term that changes on the way is tagged: b becomes b over a. Where
+%     the left side's three terms become one square, none is tagged, so
+%     they fade out as the square fades in instead of overprinting.
 %   - A lone = or + is written {}={} and {}+..., so TeX spaces it as it
 %     would inside one formula.
 %   - Every line tags its equals sign /eq, and `/Align /eq` holds it still.
@@ -28,10 +28,10 @@
 /tagged { exch T [/as 4 2 roll] } def             % (TeX) /key tagged -> [/as /key [/tex (TeX)]]
 /EQ ({}={}) /eq tagged def
 /lines [
-  [ (ax^2) /sq tagged ({}+bx) /b tagged ({}+c) T EQ (0) T ]
-  [ (ax^2) /sq tagged ({}+bx) /b tagged EQ (-c) /c tagged ]
-  [ (x^2) /sq tagged ({}+\\frac{b}{a}x) /b tagged EQ (-\\frac{c}{a}) /c tagged ]
-  [ (x^2) /sq tagged ({}+\\frac{b}{a}x) /b tagged ({}+\\frac{b^2}{4a^2}) T EQ
+  [ (ax^2) /q tagged ({}+bx) /b tagged ({}+c) T EQ (0) T ]
+  [ (ax^2) /q tagged ({}+bx) /b tagged EQ (-c) /c tagged ]
+  [ (x^2) /q tagged ({}+\\frac{b}{a}x) /b tagged EQ (-\\frac{c}{a}) /c tagged ]
+  [ (x^2) /q tagged ({}+\\frac{b}{a}x) /b tagged ({}+\\frac{b^2}{4a^2}) T EQ
     (\\frac{b^2}{4a^2}) /r tagged ({}-\\frac{c}{a}) /c tagged ]
   [ (\\left(x+\\frac{b}{2a}\\right)^2) /sq tagged EQ (\\frac{b^2-4ac}{4a^2}) /r tagged ]
   [ (x+\\frac{b}{2a}) /sq tagged EQ (\\pm\\frac{\\sqrt{b^2-4ac}}{2a}) /r tagged ]

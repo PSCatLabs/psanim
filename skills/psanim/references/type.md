@@ -653,9 +653,13 @@ formula does. Load mathkit in setup first:
   term is laid out on its own, so the parts of one fraction move
   together. A term whose content changes (`b` becoming `\\frac{b}{a}`)
   is tagged and cross-fades as it moves.
+- **Terms with options pair by content only if they share the options**:
+  `[/tex (x) << /Irregular 1 >>]` written twice is two dictionaries, so
+  define the dictionary once (`/chalk << /Irregular 1 >> def`) and use
+  it in both lines, or tag the term.
 - **The look**: mathkit's letters are drawn with a pen, not a font, so a
-  line reads best with every term a formula (the example's `( = )` is a
-  formula too). `[/tex (TeX) << ... >>]` passes options to mathkit:
+  line reads best with every term a formula (the example's equals sign
+  is `[/tex ({}={})]`, not a string). `[/tex (TeX) << ... >>]` passes options to mathkit:
   `/Irregular 1` writes it like a hand on a board (the default is clean
   type that does not change as it moves), `/MathHand false` writes x
   plainly, and `/Weight` is the stroke as a fraction of the size

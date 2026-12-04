@@ -24,8 +24,8 @@ and cross-fade into place.
   written `({}={})` or `({}+bx)`: TeX then spaces it as it would inside one formula.
 - **Pairing.** A term that changes on the way is tagged, `[/as /b [/tex ({}+bx)]]` in one
   line and `[/as /b [/tex ({}+\\frac{b}{a}x)]]` in the next, and cross-fades as it moves.
-  Where three terms become one (the left side becoming a square), the `x²` carries the
-  tag and the others fade out.
+  Where three terms become one (the left side becoming a square), none is tagged: they
+  fade out together as the square fades in, rather than sliding through each other.
 - **An aligned derivation.** Every line tags its equals sign `/eq` and `/Align /eq`
   holds it still; on the last move the sign glides, by a second `keyframes` track, to
   where the answer is centred.
