@@ -320,7 +320,9 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   config's `height` or `size` decides it, and with `resize` `fixed` it
   always does. Two configs with a widget of the same name share its
   place. A write reads the file again and replaces only that widget's
-  entry, so two hosts running at once keep each other's widgets. An
+  entry, so two hosts running at once keep each other's widgets; each
+  write holds a lock on `desktop-widgets.json.lock` from that read to
+  the write, so two writing at the same moment both keep their change. An
   entry that cannot be read is skipped (the others kept); a file that
   cannot be read whole is copied to `desktop-widgets.json.bak` before the
   next write. What is saved is always where you put the widget: at
@@ -588,6 +590,19 @@ Xcode; Swift Testing ships with them), one external display at scale
   `hosts/macos/build.sh test`. The app itself was not run by the agent:
   the cursors, the grips, the menus, the fallback menu-bar item and
   dragging were not seen on screen.
+- **Two hosts writing the positions file at once** (#232): two
+  processes running the host's `PositionStore` (its sources compiled
+  with a small driver, not the app, since the app writes the file only
+  on a drag or a menu choice), started together, each writing 300
+  entries of its own to one scratch file: before the lock 302, 309 and
+  314 of the 600 survived in three runs; with it, 600 of 600 in five.
+  `swift test`, 2 more tests, 92 in all: four threads writing 50
+  entries each keep all 200 (each opens the lock itself, so they
+  contend as hosts do), and a write waits while the lock is held, then
+  keeps the entry written meanwhile; both fail with the lock taken out.
+  Two `psanim-menubar` processes on one scratch `--positions` file ran
+  6 s and were stopped by PID; the screen was locked, so they paused and
+  wrote nothing.
 
 ## Not verified, and limits
 

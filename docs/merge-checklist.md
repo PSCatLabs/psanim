@@ -30,10 +30,11 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    `merge_policy.visible_change_review` unset and this item is how a
    visible change is reviewed.
 
-4. **What CI gates the merge (#226).** The `test` job (required) and
-   `ffi-macos` must pass; `ffi-macos` shows as skipped on a pull request
-   that cannot change the FFI, the macOS host or the engine, and skipped
-   passes. **The Pages `build` check is not a merge gate**, except for a
+4. **What CI gates the merge (#226, #252).** The `test` job (required),
+   `ffi-macos` and `wasm-smoke` must pass; `ffi-macos` shows as skipped on
+   a pull request that cannot change the FFI, the macOS host or the
+   engine, `wasm-smoke` on one that cannot change the wasm crate, the
+   engine, `web/` or its scripts, and skipped passes. **The Pages `build` check is not a merge gate**, except for a
    pull request that changes a film or the catalog (`gallery/`,
    `crates/psanim/catalog/`): that one waits for the Pages build, unless
    the blind review (item 2) rendered every changed film with the

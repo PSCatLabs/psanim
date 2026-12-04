@@ -18,6 +18,9 @@ same film. A live page would instead supply a signal (see
 `skills/psanim/references/modes.md`, "Time of day"); the clock entry takes
 either.
 
+`/Captions` (1 by default) scales the caption under the clock; the
+trailer's square cut sets it to 1.5 so the line reads at phone size.
+
 ## Techniques
 
 - The clock is the `/clock-morph` catalog entry, placed as a component with

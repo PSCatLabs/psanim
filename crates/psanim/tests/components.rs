@@ -227,6 +227,20 @@ fn readtext_reads_a_file_beside_the_movie_whole_inside_the_read_roots() {
 }
 
 #[test]
+fn readtext_given_no_file_name_says_so() {
+    // Not a message about loading components: it names readtext, what it
+    // takes, and leaves what it was handed on the stack.
+    let e = load_err("1 readtext pop");
+    assert!(e.contains("typecheck in `readtext`"), "{e}");
+    assert!(
+        e.contains("takes a file name as a string, not an integer"),
+        "{e}"
+    );
+    assert!(e.contains("operand stack (top last): 1"), "{e}");
+    assert!(!e.contains("component"), "{e}");
+}
+
+#[test]
 fn mistakes_are_explained() {
     let mut m = load("/scene { /nope << >> place } def");
     let e = m.render_at(0.0).unwrap_err().to_string();

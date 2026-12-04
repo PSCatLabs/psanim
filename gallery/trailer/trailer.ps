@@ -25,7 +25,7 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   /turing 2.5     [tx /wipe-left]
   /departures 2.9 [tx /iris]
   /midnight 2.8   [tx /push-left]
-  /source 4.6     [tx /zoom]
+  /source 4.6     [0.5 /dip]      % no overlap: Huzzah's buttons never sit on the source
   /huzzah 2.9     [0.5 /dip]
   /title 5.4
 ] storyboard
@@ -36,13 +36,15 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
    % Changes from one frame to the next that are meant: the end of the push
    % into the neon sign, the zoom transitions, the Turing machine's steps at
    % four times speed, the clock's digits melting at midnight, the departures
-   % board, the washes' fronts and lit lines in the source beat, and the
+   % board, the halftone's screens seen close in the square cut, the washes'
+   % fronts and lit lines in the source beat, and the
    % fireworks' flashes. Listed as the frames they follow, at 30 fps; retime
    % the storyboard and `psanim check --all` names the new ones.
    /Cuts [ square
-     { [ 89 210 211 248 264 270 341 420 422 423 486 584 595 611 714 ] }
+     { [ 89 208 210 211 212 213 248 264 270 341 420 422 423 486
+         569 581 592 601 608 711 ] }
      { [ 88 208 209 210 211 212 213 223 226 247 267 270 341
-         419 420 421 422 423 424 425 426 427 581 584 595 ] } ifelse
+         419 420 421 422 423 424 425 426 427 554 578 581 592 ] } ifelse
      { 0.5 add 30 div } forall ]
    /Title (psanim: the trailer)
    /Description (A launch trailer made of the gallery itself: a wall of live films, a push into the neon sign, then a halftone sunrise, a Turing machine, a departures board, a clock at midnight, a watercolour painting itself beside its whole program, and a fireworks finale, each the real film placed as a component, ending on the logo and the address.)
@@ -55,8 +57,13 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
 /f-neon (../neon/neon.ps) component
 /f-orrery (../orrery/orrery.ps) component
 /f-turing (../turing/turing.ps) component
-/f-departures (../departures/departures.ps) component
-/f-midnight (../morph-clock/morph-clock.ps) component
+% The square cut sets the departures board's footer and the clock's caption
+% larger (their /Captions parameter), to read at phone size.
+/capsize square { 1.5 } { 1 } ifelse def
+/f-departures-file (../departures/departures.ps) component
+/f-departures /f-departures-file << /Params << /Captions capsize >> >> instance
+/f-midnight-file (../morph-clock/morph-clock.ps) component
+/f-midnight /f-midnight-file << /Params << /Captions capsize >> >> instance
 /f-banner (../banner/banner.ps) component
 /f-huzzah (../huzzah/huzzah.ps) component
 /f-tesseract (../tesseract/tesseract.ps) component
@@ -100,6 +107,17 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   [ x w fx mul k 1 sub mul sub  y h fy mul k 1 sub mul sub  w k mul  h k mul ]
   end } def
 
+% In the square cut a 16:9 film fills only a band across the middle, so some
+% are shown closer, about their centre, as far as nothing they show reaches
+% an edge: [k fx fy] for zoombox. The wall's tiles use it too, so the push
+% into the neon sign ends on the neon clip as it is framed.
+/framing square {
+  << /f-neon [1.5 0.5 0.5] /f-halftone [1.78 0.5 0.5]
+     /f-midnight [1.08 0.5 0.5] /f-huzzah [1.5 0.5 0.5] >>
+} { << >> } ifelse def
+/closer { % /f-name box -> /f-name box   closer, as `framing` says for that film
+  framing 2 index known { framing 2 index get aload pop zoombox } if } def
+
 % ---- things at rest ----------------------------------------------------------
 % A film placed in a box, running from `start` in its own time at `speed`.
 /film { % /name box start speed -> -
@@ -108,7 +126,7 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   end } def
 /clipfilm { % /name box -> -   the film for the beat of that name, at its offset
   2 dict begin /b exch def /n exch def
-  (f-) n 16 string cvs strcat cvn  b  clips n get aload pop  film
+  (f-) n 16 string cvs strcat cvn  b closer  clips n get aload pop  film
   end } def
 
 /clipbeat { % /name box -> -   paint the ground, then the film
@@ -136,7 +154,7 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
     wallfilms wallorder i get get aload pop /sp exch def /st exch def /r exch def /c exch def /n exch def
     /b c r tile def
     0.08 0.09 0.12 setrgbcolor b aload pop rectfill
-    gsave b aload pop rectclip n b st sp film grestore
+    gsave b aload pop rectclip n b closer st sp film grestore
   } for
   grestore
   % The hook, alone and large over the dimmed wall from the first frame; it
@@ -147,7 +165,12 @@ square not shape (wide) ne and { (--param shape must be wide or square) raise } 
   hook 0.4 sub hook /cubic-in tween /gone exch def
   gsave
   0 gone 6 vm mul mul translate 1 gone sub setalpha
-  /fg ink /display square { 9.5 } { 8.5 } ifelse vm mul face
+  % Large, but never wider than nine tenths of the frame.
+  /hsize square { 9.5 } { 8.5 } ifelse vm mul def
+  /display hsize face
+  /hw (one PostScript program) stringwidth pop def
+  hw W 0.9 mul gt { /display hsize W 0.9 mul mul hw div face } if
+  /fg ink
   (Every film here is) [ 0 H 0.5 mul W 12 vm mul ] /c showin
   (one PostScript program) [ 0 H 0.5 mul 12 vm mul sub W 12 vm mul ] /c showin
   grestore
@@ -263,8 +286,13 @@ washlines length washstarts length ne kitline null eq or
   /wall { wall } inbeat
   /neon { /neon full clipbeat } inbeat
   /halftone { /halftone full clipbeat } inbeat
-  % The machine's tape and head, closer than the film shows them.
-  /turing { /turing full 1.2 0.5 0.56 zoombox clipbeat } inbeat
+  % The Turing machine is edge to edge, so it is never shown closer. In the
+  % square cut its caption band, whose small type changes as it runs, is
+  % left out and the machine centred.
+  /turing { square {
+      ground gsave 0 H W 2 div sub 2 div W W 2 div rectclip
+      /turing [ 0 H W 2 div sub 2 div W W 9 mul 16 div ] clipfilm grestore
+    } { /turing full clipbeat } ifelse } inbeat
   /departures { /departures full clipbeat } inbeat
   /midnight { /midnight full clipbeat } inbeat
   /source { sourcebeat } inbeat

@@ -857,6 +857,7 @@ end
 % (path)  readtext  (text)   a text file read whole from beside the movie, as a
 % component's file is (the read roots decide): a program's own source, to show.
 /readtext {
+  dup type /stringtype ne { .readtextfail } if
   .comppath (r) file () exch
   { dup 65535 string readstring exch 4 -1 roll exch strcat 3 1 roll
     2 index length 1048576 gt { pop closefile pop (readtext reads files up to 1 MB) .comperror } if

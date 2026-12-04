@@ -320,6 +320,45 @@ private func scratchURL() -> URL {
     #expect(!FileManager.default.fileExists(atPath: a.backupURL.path))
 }
 
+@Test func writersAtTheSameMomentKeepEveryChange() throws {
+    // Issue #232: each thread opens the lock file itself, so they contend as
+    // two hosts would. A key per write: a lost write is never healed later.
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    let writers = 4, each = 50
+    DispatchQueue.concurrentPerform(iterations: writers) { w in
+        var s = PositionStore(url: url)
+        for i in 0..<each { try! s.set("w\(w)-\(i)", SavedPlace(x: Double(i), top: Double(w))) }
+    }
+    let back = PositionStore.load(url)
+    #expect(back.problem == nil)
+    #expect(back.store.places.count == writers * each)
+}
+
+@Test func aWriteWaitsForTheLock() throws {
+    let url = scratchURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    let s = PositionStore(url: url)
+    let done = DispatchSemaphore(value: 0)
+    let finished = NSLock()
+    nonisolated(unsafe) var wrote = false
+    try PositionStore.withLock(s.lockURL) {
+        // Another host is between its read and its write.
+        Thread.detachNewThread {
+            var t = PositionStore(url: url)
+            try! t.set("clock", SavedPlace(x: 1, top: 2))
+            finished.withLock { wrote = true }
+            done.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(finished.withLock { !wrote })
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"version": 1, "widgets": {"monitor": {"x": 3, "top": 4}}}"#.utf8).write(to: url, options: .atomic)
+    }
+    #expect(done.wait(timeout: .now() + 10) == .success)
+    #expect(PositionStore.load(url).store.places == ["clock": SavedPlace(x: 1, top: 2), "monitor": SavedPlace(x: 3, top: 4)])
+}
+
 @Test func aBadEntryIsSkippedAndTheFileKept() throws {
     let url = scratchURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }

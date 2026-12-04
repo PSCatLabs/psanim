@@ -2166,7 +2166,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 return fail(
                     ctx,
                     PsError::Typecheck,
-                    "loadcomponent takes a file name as a string: /fire (fire.ps) loadcomponent",
+                    "a component's file is named by a string: /fire (fire.ps) component",
                 );
             }
         };
@@ -2178,6 +2178,30 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let full = fold_dots(&full);
         i.push_string(full.to_string_lossy().as_bytes());
         Ok(())
+    });
+
+    // v .readtextfail -     `readtext` was handed v, not a file name: fail
+    //                       naming `readtext` and what it wanted, with v
+    //                       left on the stack for the report.
+    reg(interp, ctx, ".readtextfail", |i, ctx| {
+        let v = i.pop_value()?;
+        let got = match &v {
+            Value::Int(_) => "an integer",
+            Value::Real(_) => "a real number",
+            Value::Name(_) => "a name",
+            Value::Array(_) => "an array",
+            Value::Dict(_) => "a dictionary",
+            Value::Bool(_) => "a boolean",
+            Value::Null => "null",
+            _ => "another kind of object",
+        };
+        i.push_value(&v)?;
+        ctx.borrow_mut().failure = Some(("typecheck", "typecheck in `readtext`".to_string()));
+        fail(
+            ctx,
+            PsError::Typecheck,
+            format!("`readtext` takes a file name as a string, not {got}: (film.ps) readtext"),
+        )
     });
 
     reg(interp, ctx, "signal", |i, ctx| {
