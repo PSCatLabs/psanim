@@ -32,7 +32,8 @@ how far the idea could go.
   what happens where Workers are missing.
 - **A demo**, `web/widgets.html`: a digital clock and an analog clock
   (the catalog's clocks on the `clock` signal), a pointer toy reacting to
-  hover and clicks, three spinners, and a build-status pipeline driven by a
+  hover and clicks, the catalog's eyes following the pointer anywhere on
+  the page (a menu of their styles), three spinners, and a build-status pipeline driven by a
   signal the page sets from JavaScript.
 - **A native static library for desktop hosts** (`crates/psanim-ffi`,
   issue #160): the browser engine's operations behind a C ABI
@@ -181,7 +182,67 @@ A widget that reacts to the pointer:
 | Events | the moment they happen | `widget.event(name)` | `/name sinceevent`, `/name eventcount` |
 | Wall clock | before every frame | automatic: `clock` (local seconds since midnight, with the fraction) | `/clock signal`, or a catalog clock with `/Signal (clock)` |
 | Pointer | before every frame | automatic: `mousex`, `mousey` (canvas units, y up), `mousedown`, `hover` | `/mousex signal` |
+| Pointer anywhere | each frame it has moved | automatic: `pointerx`, `pointery` (canvas units from the widget's corner, outside it too), recorded | `/pointerx 0.1 signalago` |
 | Pointer and keys | as they happen | automatic: events `click`, `keydown`; signal `key` (last key code) | `/click sinceevent` |
+
+### The pointer anywhere (#215)
+
+`mousex` and `mousey` are the pointer over the widget, clamped to it.
+`pointerx` and `pointery` are the pointer anywhere on the page (in
+`<psanim-widget>`) or the screen (in the macOS host), in the same units,
+measured from the widget's own bottom-left corner: below 0 or past the
+movie's `/Size` is outside it. Eyes that look at the pointer across the
+screen read these. How the hosts give them:
+
+- **Recorded, not set**: each frame the host draws, if the pointer has
+  moved since the last reading, it records a reading at that frame's
+  movie time (`Movie::record_signal`), with the old place again at the
+  last frame's time. So `/pointerx 0.2 signalago` reads where it was a
+  fifth of a second ago, and the movie can trail or ease after it; a
+  pointer at rest reads the same at any time, so it does not wake a
+  sleeping frame. The first frame records where it is, and so does a
+  frame earlier than the last reading (a loop's new round restarts the
+  track). There are none until the host has seen the pointer:
+  `/pointerx hassignal` is false before it first moves on the page.
+- **Never a wake-up of its own**: the host picks the pointer up at the
+  frames it draws anyway (its `fps`), and the engine draws one only if
+  the movie read the pointer (rule 3 below). A clock on the same page is
+  not redrawn on every move.
+- **`<psanim-widget>`**: a document-level `pointermove` keeps the
+  pointer's client position, turned into the widget's units at each frame
+  (so a scroll or a resize does not leave it stale).
+- **The macOS host**: `NSEvent.mouseLocation` read for each frame drawn
+  (no Accessibility permission is needed), against where the picture is on
+  screen: the desktop or floating window, the menu-bar button's image, or
+  the panel's. Only while that surface is visible, since only then is it
+  ticked.
+
+The catalog's `eyes` entry is the widget written for this: a pair of eyes
+whose pupils follow the pointer, blink, glance about while it rests, and
+react to the pointer over them and to a click, in eight styles.
+
+```html
+<psanim-widget entry="eyes" params='{"Style": "creepy"}'></psanim-widget>
+```
+
+It declares `/Loop true`, so the widget's `time` is `loop` unless set:
+keep it so. Under `run` its 60 s schedule ends after the first round: no
+more blinks or glances, and no promise to sleep on.
+
+| Parameter | Default | |
+|---|---|---|
+| `Style` | `normal` | `normal`, `sexy`, `creepy`, `scary`, `cartoon`, `robot`, `sleepy`, `googly`: the shape, colours, blink rhythm, how far the pupils trail the pointer and what the hover does. Unknown names are `normal`. |
+| `Iris` | the style's | `blue`, `green`, `brown`, `hazel`, `grey`, `amber`, `red`, `violet`, `cyan` |
+| `Lag` | the style's | seconds the pupils trail the pointer |
+| `Seed` | 0 | moves the blinks and glances |
+| `Width`, `Height` | 240, 120 | the canvas, in units |
+
+Its blinks, glances and twitches are on a seeded schedule inside each
+60 s round. Between them, with the pointer at rest, the frame promises
+the host its picture holds until the next one (`steadyfor`, below), so
+the engine sleeps through those frames. With no pointer signals at all
+(`psanim sheet`, an offline render) a scripted pointer wanders round and
+through the box, so a sheet shows the eyes looking several ways.
 
 A parameter given as a string or a number is a number if it parses as
 one, else a string (a string is never read as PostScript, so `"[SALE]"`
@@ -286,6 +347,18 @@ Each animation frame the widget decides whether to draw:
    no clock, or this is the same time, and every signal and event it read
    would read the same now, the frame is not rendered and the canvas keeps
    its picture. The demo page counts these as `unchanged`.
+4. **The program promised a steady picture** (#215): a frame that reads
+   the clock but knows it will not change for a while says so with
+   `d steadyfor`: the picture stays the same for the next `d` seconds of
+   movie time, as long as the signals and events it read do not change.
+   Within the promise the engine treats the clock read as unchanged (and
+   a `sinceevent` read too, until a new event lands); the inputs are still
+   asked as in rule 3. Eyes that blink every few seconds promise until
+   the next blink and sleep in between. The promise is the program's, so
+   it is trusted: a frame that promises past a moment it moves would show
+   a stale picture. It holds only forwards (a loop's new round draws
+   again), and only at the top of the movie's own scene: inside a time
+   scope or a component it cancels the frame's promise.
 
 ### How the engine knows (read tracking)
 
@@ -633,7 +706,11 @@ the config format and what was run. In short:
   and a window is kept on a screen when displays change. A click reaches
   the movie as the `click` event and the pointer as `mousex`, `mousey`,
   `mousedown` and `hover`, as `<psanim-widget>` gives them; a loop's new
-  round clears the events. `click_through` makes the window ignore the
+  round clears the events. Every surface (the menu bar, the panel, a
+  window) also records the pointer anywhere on the screen as `pointerx`
+  and `pointery` ("The pointer anywhere", above). Reading `pointerx` does
+  not make a plain drag the movie's; reading `click` does, so a widget
+  such as `eyes`, which startles at a click, moves with a Command-drag. `click_through` makes the window ignore the
   mouse. Right-click gives Open Panel, Lock or Unlock Position, Keep in
   Front (floating above other windows or on the desktop below them, at
   once, overriding the window part of `place`), Hide, Show Hidden

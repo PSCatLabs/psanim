@@ -844,6 +844,12 @@ The movie time signals are read at: the movie's own clock, also inside a compone
 
 Whether the host gave a signal of that name: to draw a "no data" state instead of a row of zeros.
 
+### `steadyfor`
+
+`d  steadyfor  -`
+
+A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).
+
 ## Viewports and libraries
 
 ### `within`

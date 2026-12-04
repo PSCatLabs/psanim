@@ -690,3 +690,69 @@ public enum PressAction: Equatable {
         return .movie
     }
 }
+
+// MARK: the pointer anywhere (#215)
+
+extension DesktopGeometry {
+    /// The pointer at `point` (screen coordinates, y up) in the movie's
+    /// units (y up) from the corner of its picture, drawn at `picture`
+    /// (screen coordinates), the movie being `units` wide and high. Not
+    /// clamped: below 0 or past `units` is outside the picture, as
+    /// `pointerx` and `pointery` give it. nil while the picture or the movie
+    /// has no size.
+    public static func pointerAnywhere(_ point: CGPoint, picture: CGRect, units: CGSize) -> CGPoint? {
+        guard picture.width > 0, picture.height > 0, units.width > 0, units.height > 0 else { return nil }
+        return CGPoint(x: (point.x - picture.minX) / picture.width * units.width,
+                       y: (point.y - picture.minY) / picture.height * units.height)
+    }
+
+    /// Where a picture of `size` points is drawn centred in `box` (both in
+    /// the same coordinates): a menu-bar button's image, or the panel's.
+    public static func centred(_ size: CGSize, in box: CGRect) -> CGRect {
+        CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height)
+    }
+}
+
+/// What to record of the pointer anywhere (`pointerx`, `pointery`) for each
+/// frame drawn: a reading when it has moved, with the old place again at
+/// the last frame's time, so the movie reads it still until then and moving
+/// since (`signalago` does not glide across a long rest); where it is on
+/// the first frame, and again when the movie's time goes back (a loop's new
+/// round, which restarts the track). The rules of `pointerReadings` in
+/// `web/widget-core.js`.
+public struct PointerRecorder: Equatable {
+    private var last: (t: Double, x: Double, y: Double)?
+    private var prevAt: Double?
+
+    public init() {}
+
+    public static func == (a: PointerRecorder, b: PointerRecorder) -> Bool {
+        a.last?.t == b.last?.t && a.last?.x == b.last?.x && a.last?.y == b.last?.y && a.prevAt == b.prevAt
+    }
+
+    /// The readings (name, movie time, value) to record for the frame at
+    /// movie time `at`, the pointer being at `p` in the movie's units.
+    public mutating func readings(at: Double, _ p: CGPoint) -> [(String, Double, Double)] {
+        let x = Double(p.x), y = Double(p.y)
+        var out: [(String, Double, Double)] = []
+        if let l = last, at >= l.t, at >= (prevAt ?? at) {
+            if x != l.x || y != l.y {
+                if let pa = prevAt, pa > l.t, pa < at {
+                    out += [("pointerx", pa, l.x), ("pointery", pa, l.y)]
+                }
+                out += [("pointerx", at, x), ("pointery", at, y)]
+            }
+        } else {
+            // A new round whose time is past the last reading would only add
+            // to the old round's track: a reading earlier than every one
+            // restarts it.
+            if let l = last, at >= l.t {
+                out += [("pointerx", l.t - 1, x), ("pointery", l.t - 1, y)]
+            }
+            out += [("pointerx", at, x), ("pointery", at, y)]
+        }
+        if !out.isEmpty { last = (at, x, y) }
+        prevAt = at
+        return out
+    }
+}

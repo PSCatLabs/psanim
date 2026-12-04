@@ -437,6 +437,16 @@ impl Ctx {
         self.global_t
     }
 
+    /// `steadyfor`: the frame promises its picture holds for `d` more
+    /// seconds of the movie's clock, given the same inputs. Kept only at
+    /// the top of the movie's own scene: inside a time scope or a component
+    /// the clock is not the movie's, so the promise there is that none can
+    /// be kept (the frame is then judged as if it made none).
+    pub fn promise_steady(&self, d: f64) {
+        let top = self.scopes.len() <= 1 && self.comps.is_empty();
+        self.reads.promise_steady(if top { d } else { 0.0 });
+    }
+
     /// What the program reads of the host's inputs: `probe`'s answer at
     /// the moment, kept so a later frame can tell whether it would read
     /// the same. Signals are read on the movie's own clock.

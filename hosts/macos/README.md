@@ -265,6 +265,16 @@ desktop, so it can run beside a menu-bar host:
 hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/desktop.json --stats
 ```
 
+`examples/eyes.json` puts the catalog's `eyes` (#215) in the menu bar and
+in a floating window (a cartoon pair in the panel), and a scary pair on
+the desktop. Their pupils follow the pointer anywhere on the screen
+(`pointerx`, `pointery`: "Pointer" below); they startle at a click, so a
+plain drag is theirs and a Command-drag moves them:
+
+```sh
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/eyes.json --stats
+```
+
 By default the catalog clocks draw their unlit segments opaque, in the
 colour of their theme's panel, which suits only a background like that
 panel: with `Panel 0` a dark theme's unlit segments show as dark ghosts
@@ -327,7 +337,13 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   `<psanim-widget>` gives (`docs/widgets.md`). On a looping movie a new
   round clears the events, as on the web. Keys are not passed: the window
   never takes the keyboard. The menu-bar item and its panel take no
-  pointer input.
+  clicks or `mousex`. Every surface, the menu-bar item and the panel
+  included, records the pointer anywhere on the screen as `pointerx` and
+  `pointery` (#215): `NSEvent.mouseLocation`, read for each frame drawn
+  while the surface is visible, in the movie's units from the corner of
+  its picture (outside it, below 0 or past the size), recorded when it has
+  moved (`docs/widgets.md`, "The pointer anywhere"). It never wakes a frame
+  of its own, and reading it does not make a plain drag the movie's.
 - **Menu.** Right-click or Control-click: Open Panel (the popover with
   the panel view, beside the window), Lock Position or Unlock Position
   (locked, it cannot be moved or resized; remembered), Keep in Front,
@@ -622,7 +638,8 @@ Xcode; Swift Testing ships with them), one external display at scale
   pixels unchanged) and `skipped`.
 - Pointer input reaches desktop and floating windows only (`mousex`,
   `mousey`, `mousedown`, `hover`, the `click` event), not the menu-bar
-  item or its panel. No keys reach any widget.
+  item or its panel, which get only the pointer anywhere (`pointerx`,
+  `pointery`). No keys reach any widget.
 - All widgets run in one process. A runaway or panicking movie is
   contained by the library (budgets, poisoning, a fresh thread), but a
   crash in native code would take the host down. Untrusted widgets

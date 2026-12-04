@@ -17,8 +17,9 @@
 //!   answers the same at any time, `/click eventcount` until a click lands,
 //!   `/cpu 1 signalago` on a recorded track not once time moves.
 //!
-//! A frame that read no clock and whose probes all answer as before draws
-//! the same picture (for a stateful or persistent movie, also at the same
+//! A frame that read no clock (or promised with `steadyfor` that its
+//! picture holds for a while, and is asked within it) and whose probes all
+//! answer as before draws the same picture (for a stateful or persistent movie, also at the same
 //! number of ticks). Anything unknown counts as a change: a log past its
 //! size, a failed frame, a frame not drawn yet.
 //!
@@ -138,6 +139,11 @@ struct Entry {
     /// blur): the movie's clock read `time + offset` when it was asked.
     offset: f64,
     answer: u64,
+    /// For `sinceevent`: the last event's time (its bits) and how many
+    /// events had landed by then, so that inside a promised steady window
+    /// (`steadyfor`) the read counts as the same while that is still the
+    /// last event, though its seconds have moved on.
+    count: Option<(Option<u64>, usize)>,
 }
 
 /// The reads of the moment being drawn. Interior mutability, so the
@@ -149,6 +155,16 @@ pub(crate) struct Reads {
     overflow: Cell<bool>,
     /// The blur sample being drawn: its offset from the frame's time.
     offset: Cell<f64>,
+    /// The shortest `steadyfor` promise the blur sample being drawn made.
+    sample_steady: Cell<Option<f64>>,
+    /// The frame's promise so far: the shortest of its finished samples'
+    /// (seconds after the frame's time during which its picture stays the
+    /// same, given the same inputs), none once a sample made none.
+    steady: Cell<Option<f64>>,
+    /// How many blur samples have finished.
+    samples: Cell<u32>,
+    /// A blur sample has begun (`set_offset`).
+    sampling: Cell<bool>,
 }
 
 impl Reads {
@@ -158,11 +174,40 @@ impl Reads {
         self.entries.borrow_mut().clear();
         self.overflow.set(false);
         self.offset.set(0.0);
+        self.sample_steady.set(None);
+        self.steady.set(None);
+        self.samples.set(0);
+        self.sampling.set(false);
+    }
+
+    /// The sample being drawn is done: the frame keeps a promise only when
+    /// every sample made one.
+    fn end_sample(&self) {
+        let mine = self.sample_steady.take();
+        let n = self.samples.get();
+        self.steady.set(match (n, mine, self.steady.get()) {
+            (0, m, _) => m,
+            (_, Some(m), Some(s)) => Some(m.min(s)),
+            _ => None,
+        });
+        self.samples.set(n + 1);
+    }
+
+    /// The program promised that its picture holds for `d` more seconds
+    /// (`steadyfor`); the shortest promise counts. Not a positive finite
+    /// number: no promise, and none can be kept.
+    pub fn promise_steady(&self, d: f64) {
+        let d = if d.is_finite() && d > 0.0 { d } else { 0.0 };
+        self.sample_steady
+            .set(Some(self.sample_steady.get().map_or(d, |s| s.min(d))));
     }
 
     /// The next reads belong to the blur sample at `offset` seconds after
     /// the frame's time.
     pub fn set_offset(&self, offset: f64) {
+        if self.sampling.replace(true) {
+            self.end_sample();
+        }
         self.offset.set(offset);
     }
 
@@ -175,6 +220,13 @@ impl Reads {
     /// the answer to the word.
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
         let answer = probe.ask(signals, g);
+        let count = match &probe {
+            Probe::Since(name) => {
+                let (at, n) = signals.last_event_at(name, g);
+                Some((at.map(f64::to_bits), n))
+            }
+            _ => None,
+        };
         let mut entries = self.entries.borrow_mut();
         let offset = self.offset.get();
         let fingerprint = answer.fingerprint();
@@ -192,6 +244,7 @@ impl Reads {
                     probe,
                     offset,
                     answer: fingerprint,
+                    count,
                 });
             }
         }
@@ -200,8 +253,10 @@ impl Reads {
 
     /// What was read, for the movie to keep once the frame is drawn.
     pub fn take(&self) -> Log {
+        self.end_sample();
         Log {
             time: self.time.get(),
+            steady: self.steady.get(),
             entries: std::mem::take(&mut *self.entries.borrow_mut()),
             complete: !self.overflow.get(),
         }
@@ -212,6 +267,8 @@ impl Reads {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Log {
     time: bool,
+    /// The frame's `steadyfor` promise, if it made one.
+    steady: Option<f64>,
     entries: Vec<Entry>,
     complete: bool,
 }
@@ -245,13 +302,27 @@ impl Drawn {
         if ticks_at(meta, time) != self.ticks {
             return false;
         }
-        if self.log.time && time.to_bits() != self.time.to_bits() {
+        // A promise covers later times only, up to its end: a loop's new
+        // round (an earlier time) draws again.
+        let steady = self
+            .log
+            .steady
+            .is_some_and(|d| time >= self.time && time < self.time + d);
+        if self.log.time && time.to_bits() != self.time.to_bits() && !steady {
             return false;
         }
-        self.log
-            .entries
-            .iter()
-            .all(|e| e.probe.ask(signals, time + e.offset).fingerprint() == e.answer)
+        self.log.entries.iter().all(|e| {
+            let g = time + e.offset;
+            match (&e.probe, e.count) {
+                // Within the promise the seconds since an event do not
+                // matter; a new event does.
+                (Probe::Since(name), Some((at, n))) if steady => {
+                    let (now_at, now_n) = signals.last_event_at(name, g);
+                    now_n == n && now_at.map(f64::to_bits) == at
+                }
+                _ => e.probe.ask(signals, g).fingerprint() == e.answer,
+            }
+        })
     }
 
     pub fn summary(&self) -> FrameReads {

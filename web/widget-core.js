@@ -28,13 +28,48 @@ export function openMovie(engine, canvas, o) {
 }
 
 /**
- * Set `signals` ([[name, value], ...]), render the moment `at` and draw it
+ * The readings of the pointer anywhere on the page (`pointerx`,
+ * `pointery`) to record for the frame at movie time `at`, the pointer being
+ * at `x`, `y` in canvas units: [[name, t, value], ...]. A reading is
+ * recorded when the pointer has moved, with the old place again at the
+ * last frame's time, so the movie reads it still until then and moving
+ * since (`signalago` does not glide across a long rest). The first frame,
+ * and a time earlier than the last reading or the last frame (a loop's new
+ * round, which restarts the track), record where it is now. `rec` is the widget's
+ * state for this, {} for a movie just opened.
+ */
+export function pointerReadings(rec, at, x, y) {
+  const out = [];
+  const last = rec.last;
+  if (!last || at < last.t || (rec.prevAt !== undefined && at < rec.prevAt)) {
+    // A new round whose time is past the last reading would only add to the
+    // old round's track: a reading earlier than every one restarts it.
+    if (last && at >= last.t) {
+      const before = last.t - 1;
+      out.push(["pointerx", before, x], ["pointery", before, y]);
+    }
+    out.push(["pointerx", at, x], ["pointery", at, y]);
+  } else if (x !== last.x || y !== last.y) {
+    if (rec.prevAt > last.t && rec.prevAt < at) {
+      out.push(["pointerx", rec.prevAt, last.x], ["pointery", rec.prevAt, last.y]);
+    }
+    out.push(["pointerx", at, x], ["pointery", at, y]);
+  }
+  if (out.length) rec.last = { t: at, x, y };
+  rec.prevAt = at;
+  return out;
+}
+
+/**
+ * Record `readings` ([[name, t, value], ...]: the pointer, above), set
+ * `signals` ([[name, value], ...]), render the moment `at` and draw it
  * on `ctx`. Returns { ms, steps, slept }. When the engine knows the frame
  * would be the picture already on the canvas (it read no clock, or the
- * same time, and the signals and events it read are as they were), it is
+ * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
  */
-export function drawFrame(engine, ctx, at, signals) {
+export function drawFrame(engine, ctx, at, signals, readings = []) {
+  for (const [name, t, value] of readings) engine.recordSignal(name, t, value);
   for (const [name, value] of signals) engine.setSignal(name, value);
   if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true };
   const started = performance.now();

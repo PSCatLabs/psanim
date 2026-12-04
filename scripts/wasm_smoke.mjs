@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { PsAnim } from "../web/psanim.js";
+import { pointerReadings } from "../web/widget-core.js";
 
 const bytes = readFileSync(new URL("../web/psanim.wasm", import.meta.url));
 const module = await WebAssembly.compile(bytes);
@@ -57,6 +58,46 @@ assert.equal(engine.render(2.5).data[0], 0, "events cleared");
 const spin = engine.open(engine.catalog("spinner"), { params: { Style: "dots" } });
 assert.equal(spin.loop, true);
 engine.render(spin.duration * 3.5); // a looping widget past its duration renders
+
+// The pointer anywhere on the page (#215): recorded only when it moves, with
+// the old place again at the last frame's time, and afresh after a loop wraps.
+const rec = {};
+assert.deepEqual(pointerReadings(rec, 1, 10, 20), [["pointerx", 1, 10], ["pointery", 1, 20]]);
+assert.deepEqual(pointerReadings(rec, 1.5, 10, 20), [], "still: nothing new");
+assert.deepEqual(pointerReadings(rec, 2, 30, 20), [
+  ["pointerx", 1.5, 10], ["pointery", 1.5, 20], ["pointerx", 2, 30], ["pointery", 2, 20],
+], "moved: where it rested until the last frame, then where it is");
+assert.deepEqual(pointerReadings(rec, 0.1, 30, 20), [["pointerx", 0.1, 30], ["pointery", 0.1, 20]], "a new round");
+// A new round whose frame comes after the last reading but before the last frame.
+const rec2 = {};
+pointerReadings(rec2, 0, 5, 5);
+pointerReadings(rec2, 0.02, 6, 5);
+assert.deepEqual(pointerReadings(rec2, 59.99, 6, 5), [], "still");
+assert.deepEqual(pointerReadings(rec2, 0.03, 6, 5), [
+  ["pointerx", -0.98, 6], ["pointery", -0.98, 5], ["pointerx", 0.03, 6], ["pointery", 0.03, 5],
+], "a new round after a long rest: a reading before every one restarts the track");
+// ...and the engine's track does restart: a lagged read gives where it rests, not last round's place.
+engine.open("<< /Size [8 8] /Duration 60 /Loop true >> animation /scene { /pointerx 0.1 signalago 10 div 0 0 setrgbcolor 0 0 8 8 rectfill } def");
+const rec3 = {};
+for (const [t, px] of [[0, 5], [0.02, 6], [59.99, 6], [0.03, 6]]) {
+  for (const [n, at, v] of pointerReadings(rec3, t, px, 5)) engine.recordSignal(n, at, v);
+}
+assert.equal(engine.render(0.03).data[0], 153, "the old round's movement is gone");
+// The eyes follow it and sleep while it rests between blinks.
+engine.open(engine.catalog("eyes"), { scale: 0.25, params: { Style: "scary" } });
+const eyes = {};
+const look = (t, x, y) => {
+  engine.setSignal("mousex", 0);
+  for (const [n, at, v] of pointerReadings(eyes, t, x, y)) engine.recordSignal(n, at, v);
+  const same = engine.unchanged(t);
+  return { same, data: Uint8Array.from(engine.render(t).data) };
+};
+look(2, -500, 0);
+const left = look(2.1, -500, 0);
+assert.equal(left.same, true, "the pointer rests, no blink: asleep");
+look(2.2, 900, 0);
+const right = look(4, 900, 0);
+assert.notDeepEqual(right.data, left.data, "the pupils turned to the other side");
 
 // Arrays and objects as params (#75): values, never run; a string is never a literal.
 const probe = "/A /A null param def /O /O null param def /S /S null param def << /Size [8 8] >> animation " +

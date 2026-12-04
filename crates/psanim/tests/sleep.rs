@@ -164,6 +164,103 @@ fn events_wake_the_frame_when_they_change_what_it_reads() {
     assert!(!check(&mut m, 2.0, 2.1, |_| {}));
 }
 
+/// #215: `steadyfor` promises the picture holds for a while though the
+/// frame read the clock: a blink every 2 s that is still in between.
+#[test]
+fn a_steady_promise_sleeps_through_the_clock_until_it_ends() {
+    let blinker = "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene {
+           now 2 fmod /p exch def
+           p 1.8 ge { 0 0 16 8 rectfill } { 1.8 p sub steadyfor 0 0 8 8 rectfill } ifelse
+         } def";
+    let mut m = load(blinker);
+    assert!(check(&mut m, 0.0, 1.0, |_| {}), "inside the promise");
+    assert!(check(&mut m, 1.0, 1.7, |_| {}));
+    assert!(!check(&mut m, 1.7, 1.85, |_| {}), "past it: the blink");
+    assert!(
+        !check(&mut m, 1.85, 1.9, |_| {}),
+        "no promise while it blinks"
+    );
+    assert!(
+        !check(&mut m, 2.5, 2.0, |_| {}),
+        "earlier: a loop's new round"
+    );
+    // A promise inside a time scope is no promise, and cancels the frame's.
+    for scoped in [
+        "0 10 { 5 steadyfor } during",
+        "5 steadyfor 0 10 { 5 steadyfor } during",
+    ] {
+        let mut m = load(&format!(
+            "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+             /scene {{ {scoped} now 0 8 8 rectfill }} def"
+        ));
+        assert!(!check(&mut m, 0.0, 1.0, |_| {}), "{scoped}");
+    }
+    // The shortest promise counts; nonsense is none.
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene { 5 steadyfor 0.5 steadyfor now 0 8 8 rectfill } def",
+    );
+    assert!(check(&mut m, 0.0, 0.4, |_| {}));
+    assert!(!check(&mut m, 0.4, 1.0, |_| {}));
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene { -1 steadyfor now 0 8 8 rectfill } def",
+    );
+    assert!(!check(&mut m, 0.0, 0.1, |_| {}));
+}
+
+/// Within a promise the seconds since an event do not wake the frame; a
+/// new event does, and so does a signal the frame read.
+#[test]
+fn a_steady_promise_still_wakes_for_inputs() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene {
+           /s /click sinceevent def
+           s 0.5 lt { s 16 mul 0 8 8 rectfill } { 5 steadyfor } ifelse
+           /x signal 0 4 4 rectfill
+         } def",
+    );
+    m.set_signal("x", 1.0);
+    assert!(check(&mut m, 0.0, 1.0, |_| {}));
+    assert!(!check(&mut m, 1.0, 1.2, |m| m.push_event("click", 1.1)));
+    assert!(!check(&mut m, 1.2, 1.3, |_| {}), "the click still plays");
+    assert!(check(&mut m, 2.0, 3.0, |_| {}), "played out: asleep again");
+    assert!(!check(&mut m, 3.0, 3.1, |m| m.push_event("click", 3.05)));
+    assert!(!check(&mut m, 4.0, 4.1, |m| m.set_signal("x", 2.0)));
+    assert!(check(&mut m, 4.1, 4.2, |_| {}));
+}
+
+/// Codex on #250: with motion blur, every sample must promise, or the frame
+/// keeps none: one sample still moving draws again.
+#[test]
+fn a_blurred_frame_keeps_a_promise_only_when_every_sample_made_one() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 /MotionBlur 2 /Shutter 1 >> animation
+         /scene { now 1.05 lt { now 10 mul 0 4 4 rectfill } { 5 steadyfor 10 0 4 4 rectfill } ifelse } def",
+    );
+    assert!(!check(&mut m, 1.0, 1.1, |_| {}), "one sample still moves");
+    assert!(check(&mut m, 1.1, 1.5, |_| {}), "both samples promise");
+}
+
+/// Codex on #250: a host that replaces an event track keeps the count but
+/// changes the last event: the promise does not cover it.
+#[test]
+fn a_steady_promise_wakes_when_the_last_event_is_replaced() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 10 /FPS 10 >> animation
+         /scene { /s /click sinceevent def
+           s 0.5 lt { s 16 mul 0 8 8 rectfill } { 5 steadyfor } ifelse } def",
+    );
+    m.push_event("click", 0.1);
+    assert!(check(&mut m, 1.0, 1.5, |_| {}));
+    assert!(!check(&mut m, 1.5, 1.6, |m| {
+        m.clear_events("click");
+        m.push_event("click", 1.55);
+    }));
+}
+
 #[test]
 fn a_component_reads_its_own_clock() {
     // A still component: placing it is checked against the pixels, whatever
@@ -392,6 +489,67 @@ fn every_catalog_entry_is_drawn_whenever_it_would_change() {
         assert!(
             slept.iter().any(|s| s.starts_with(want)),
             "{want} should sleep on a held signal: {slept:?}"
+        );
+    }
+}
+
+/// #215: the catalog's eyes as a live host runs them, with the pointer
+/// recorded as `pointerx` / `pointery` (the hosts record a reading only
+/// when it moves, with the old value again just before). With the pointer
+/// still, outside the widget or resting on it, they sleep between blinks; a
+/// move wakes them, and so do a click, each blink and each glance. Whenever the engine says a frame is unchanged, it is.
+#[test]
+fn the_eyes_sleep_between_blinks_while_the_pointer_rests() {
+    for style in [
+        "normal", "sexy", "creepy", "scary", "cartoon", "robot", "sleepy", "googly",
+    ] {
+        let mut opts = Options {
+            scale: psanim::Scale::Factor(0.25),
+            ..Options::default()
+        };
+        opts.params
+            .insert("Style".into(), Param::Text(style.into()));
+        let src = psanim::catalog::source("eyes").unwrap();
+        let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{style}: {e}"));
+        m.set_signal("mousex", 0.0);
+        m.record_signal("pointerx", 0.0, 400.0);
+        m.record_signal("pointery", 0.0, -50.0);
+        let (mut asleep, mut total) = (0, 0);
+        let dt = 1.0 / 15.0;
+        // The pointer moves twice (out to the left and up, then onto the
+        // widget, where it rests: the hover), and a click lands.
+        let moves = [(100, -300.0, 200.0), (180, 120.0, 60.0)];
+        let mut at = (400.0, -50.0);
+        for k in 0..400 {
+            let t0 = f64::from(k) * dt;
+            let t1 = t0 + dt;
+            let step = moves.iter().find(|m| m.0 == k).copied();
+            let same = check(&mut m, t0, t1, |m| {
+                if let Some((_, x, y)) = step {
+                    m.record_signal("pointerx", t0, at.0);
+                    m.record_signal("pointery", t0, at.1);
+                    m.record_signal("pointerx", t1, x);
+                    m.record_signal("pointery", t1, y);
+                    at = (x, y);
+                }
+                if k == 300 {
+                    m.push_event("click", t1);
+                }
+            });
+            if step.is_some() || k == 300 {
+                assert!(
+                    !same,
+                    "{style}: the pointer moved or a click landed at frame {k}"
+                );
+            }
+            asleep += usize::from(same);
+            total += 1;
+        }
+        eprintln!("eyes {style}: asleep {asleep} of {total}");
+        // Measured 0.43 to 0.70 of the frames (the sleepy eyes blink slowly and nod off).
+        assert!(
+            asleep * 5 > total * 2,
+            "{style} should sleep much of the time: {asleep} of {total}"
         );
     }
 }

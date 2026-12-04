@@ -1093,8 +1093,9 @@ impl Movie {
     /// the answer is yes: a status light whose signal held still sleeps.
     ///
     /// Yes only when the last render succeeded and that frame read no clock
-    /// (`now`, `progress`, `frame`, a time scope, a component's clock...) or
-    /// `time` is the same time; every signal and event it read answers as
+    /// (`now`, `progress`, `frame`, a time scope, a component's clock...),
+    /// or `time` is the same time, or `time` falls in the while after it that
+    /// the frame promised would look the same (`steadyfor`); every signal and event it read answers as
     /// it did then, at `time`; and a stateful or persistent movie is at the
     /// same tick. Anything unknown is a no. It runs no PostScript.
     ///

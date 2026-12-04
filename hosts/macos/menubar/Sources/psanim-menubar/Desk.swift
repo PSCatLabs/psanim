@@ -250,6 +250,11 @@ final class Desk: NSObject, NSWindowDelegate {
         column.join(index: index) { [weak self] in self?.restack() }
         surface.onLoad = { [weak self] meta in self?.loaded(meta) }
         surface.onImage = { [weak self] img, _, err in self?.show(img, err) }
+        surface.pointerOnScreen = { [weak self] in
+            guard let self, window.isVisible else { return nil }
+            let picture = window.convertToScreen(view.convert(view.imageLayer.frame, to: nil))
+            return (NSEvent.mouseLocation, picture)
+        }
         surface.watchReads = true
         surface.onReads = { [weak self] r in
             guard let self else { return }

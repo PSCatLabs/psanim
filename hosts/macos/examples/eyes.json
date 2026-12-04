@@ -1,0 +1,23 @@
+{
+  "widgets": [
+    {
+      "name": "eyes",
+      "entry": "eyes",
+      "time": "loop",
+      "fps": 30,
+      "params": { "Style": "normal" },
+      "place": ["menubar", "floating"],
+      "desktop": { "height": 90 },
+      "panel": { "height": 120, "params": { "Style": "cartoon" } }
+    },
+    {
+      "name": "desktop-eyes",
+      "entry": "eyes",
+      "time": "loop",
+      "fps": 30,
+      "params": { "Style": "scary" },
+      "place": "desktop",
+      "desktop": { "height": 140 }
+    }
+  ]
+}

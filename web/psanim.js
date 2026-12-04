@@ -128,7 +128,7 @@ export class PsAnim {
    * Whether rendering `time` now, with the signals and events as they are,
    * would draw exactly the last render's picture: true only when the
    * engine knows (the last frame read no clock, or this is the same time,
-   * and every signal and event it read is as it was). A live host asks
+   * or a time within its `steadyfor` promise, and every signal and event it read is as it was). A live host asks
    * before each frame and keeps the picture it has on true.
    */
   unchanged(time) {

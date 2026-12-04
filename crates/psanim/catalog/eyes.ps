@@ -1,0 +1,553 @@
+%!PS
+% Catalog entry: eyes. A pair of eyes in the spirit of xeyes: the pupils
+% follow the pointer anywhere on the screen or page, the eyes blink now and
+% then, and the style changes their shape, colour and manner.
+% As a widget:  <psanim-widget entry="eyes" params='{"Style": "creepy"}'>
+% The pointer comes from the host's recorded `pointerx` / `pointery` (the
+% pointer anywhere, in canvas units relative to this box: negative or past
+% the size is outside it; docs/widgets.md, "Pointer"). With no pointer
+% signals at all (an offline render) a scripted pointer wanders about, so
+% a sheet shows the eyes looking several ways. Between blinks, with the
+% pointer still, it promises the host a steady picture (`steadyfor`).
+/Width 240 param /cw0 exch def                           % its width in units
+/Height 120 param /ch0 exch def                          % its height in units
+<< /Size [cw0 ch0] /Duration 60 /Loop true /FPS 30 /Background /transparent
+   /Title (Eyes)
+   /Description (A pair of eyes whose pupils follow the pointer anywhere on the screen and which blink now and then, in a switchable style: normal, sexy, creepy, scary, cartoon, robot, sleepy, googly.)
+>> animation
+
+/Style /normal param dup type /stringtype eq { cvn } if /sty exch def  % /normal /sexy /creepy /scary /cartoon /robot /sleepy /googly
+/Iris null param dup type /stringtype eq { cvn } if /irisname exch def  % the iris colour by name (/blue /green /brown /hazel /grey /amber /red /violet /cyan), null for the style's
+/Lag null param /lag0 exch def                           % seconds the pupils trail the pointer, null for the style's
+/Seed 0 param /seed0 exch def                            % changes when the blinks and glances fall
+
+/irises <<
+  /blue [0.25 0.5 0.85] /green [0.28 0.62 0.32] /brown [0.45 0.27 0.13]
+  /hazel [0.58 0.5 0.22] /grey [0.55 0.6 0.66] /amber [0.98 0.62 0.08]
+  /red [0.92 0.1 0.08] /violet [0.55 0.3 0.82] /cyan [0.2 0.85 0.95]
+>> def
+
+% ---- the styles -------------------------------------------------------------
+% /Scale /Raise  the eyes' size, and how far up they sit (of the height)
+% /Shape      /ellipse /almond /round /slant /screen
+% /Sclera /Rim /Lid /Liner  colours; /RimW the outline's width (of the eye's height)
+% /IrisR /PupilR  of the eye's height; /Pupil /round /slit /pin /square /none
+% /Rest       how far the upper lid sits closed at rest (0 open, 1 shut)
+% /Blink      seconds a blink takes; /Gaps [lo hi] seconds between blinks
+% /Wink       the share of blinks that are one eye (a wink or a twitch)
+% /Lag /Ease  the pupils trail the pointer by Lag, then ease in Ease seconds
+% /Spring     the pupils overshoot and wobble (googly)
+% /Hover      what the pointer over the widget does: /wide /cross /narrow /sultry /alert /wake /jiggle
+/styles <<
+  /normal << /Scale 1 /Raise 0 /Shape /ellipse /Sclera [0.98 0.98 0.97] /Rim [0.3 0.32 0.38] /RimW 0.05
+             /Lid [0.94 0.8 0.68] /Under [0.94 0.8 0.68] /Liner [0.25 0.15 0.12] /Iris [0.25 0.5 0.85]
+             /IrisR 0.42 /PupilR 0.2 /Pupil /round /Rest 0.06 /Blink 0.22
+             /Gaps [2.5 6] /Wink 0 /Lag 0 /Ease 0.06 /Spring false /Hover /cross >>
+  /sexy   << /Scale 0.76 /Raise -0.06 /Shape /almond /Sclera [1 0.97 0.96] /Rim [0.12 0.04 0.08] /RimW 0.04
+             /Lid [0.55 0.32 0.6] /Under [0.95 0.8 0.72] /Liner [0.06 0.02 0.04] /Iris [0.2 0.62 0.38]
+             /IrisR 0.52 /PupilR 0.22 /Pupil /round /Rest 0.38 /Blink 0.6
+             /Gaps [3 6.5] /Wink 0.3 /Lag 0.05 /Ease 0.18 /Spring false /Hover /sultry >>
+  /creepy << /Scale 0.82 /Raise 0 /Shape /round /Sclera [0.97 0.93 0.8] /Rim [0.32 0.1 0.1] /RimW 0.03
+             /Lid [0.62 0.6 0.52] /Under [0.6 0.55 0.5] /Liner [0.25 0.08 0.08] /Iris [0.72 0.74 0.7]
+             /IrisR 0.3 /PupilR 0.05 /Pupil /pin /Rest 0 /Blink 0.14
+             /Gaps [11 17] /Wink 0.5 /Lag 0.35 /Ease 0.12 /Spring false /Hover /wide >>
+  /scary  << /Scale 0.82 /Raise -0.08 /Shape /slant /Sclera [0.98 0.62 0.05] /Rim [0.05 0.02 0.02] /RimW 0.06
+             /Lid [0.16 0.1 0.08] /Under [0.16 0.1 0.08] /Liner [0.02 0.01 0.01] /Iris [0.98 0.62 0.05]
+             /IrisR 0.9 /PupilR 0.2 /Pupil /slit /Rest 0.22 /Blink 0.1
+             /Gaps [3 7] /Wink 0 /Lag 0 /Ease 0.04 /Spring false /Hover /narrow >>
+  /cartoon << /Scale 1 /Raise 0 /Shape /ellipse /Sclera [1 1 1] /Rim [0 0 0] /RimW 0.08
+             /Lid [1 0.86 0.72] /Under [1 0.86 0.72] /Liner [0 0 0] /Iris [0 0 0]
+             /IrisR 0.36 /PupilR 0.36 /Pupil /none /Rest 0 /Blink 0.18
+             /Gaps [2 4.5] /Wink 0.15 /Lag 0 /Ease 0.08 /Spring false /Hover /cross >>
+  /robot  << /Scale 0.95 /Raise 0 /Shape /screen /Sclera [0.04 0.08 0.1] /Rim [0.45 0.5 0.55] /RimW 0.07
+             /Lid [0.2 0.22 0.25] /Under [0.2 0.22 0.25] /Liner [0.55 0.6 0.65] /Iris [0.2 0.85 0.95]
+             /IrisR 0.34 /PupilR 0 /Pupil /square /Rest 0 /Blink 0.16
+             /Gaps [4 8] /Wink 0 /Lag 0 /Ease 0.02 /Spring false /Hover /alert >>
+  /sleepy << /Scale 0.85 /Raise 0.06 /Shape /ellipse /Sclera [0.97 0.95 0.92] /Rim [0.2 0.15 0.15] /RimW 0.04
+             /Lid [0.86 0.72 0.62] /Under [0.86 0.72 0.62] /Liner [0.3 0.2 0.18] /Iris [0.45 0.27 0.13]
+             /IrisR 0.4 /PupilR 0.2 /Pupil /round /Rest 0.55 /Blink 0.9
+             /Gaps [4 7.5] /Wink 0 /Lag 0.25 /Ease 0.3 /Spring false /Hover /wake >>
+  /googly << /Scale 1 /Raise 0 /Shape /round /Sclera [1 1 1] /Rim [0.72 0.75 0.78] /RimW 0.1
+             /Lid [1 1 1] /Under [1 1 1] /Liner [0.6 0.62 0.66] /Iris [0.03 0.03 0.03]
+             /IrisR 0.46 /PupilR 0.46 /Pupil /none /Rest 0 /Blink 0
+             /Gaps [1000 1000] /Wink 0 /Lag 0 /Ease 0.1 /Spring true /Hover /jiggle >>
+>> def
+/S styles sty known { styles sty get } { styles /normal get } ifelse def
+/irisc irisname null ne { irises irisname known } { false } ifelse
+  { irises irisname get } { S /Iris get } ifelse def
+/lagS lag0 null eq { S /Lag get } { lag0 } ifelse def
+/shape S /Shape get def
+
+% ---- layout -----------------------------------------------------------------
+% Two eyes side by side, each rx by ry about its centre.
+/rx cw0 0.19 mul S /Scale get mul def
+/ry ch0 0.44 mul S /Scale get mul def
+shape /round eq shape /screen eq or { /rx rx ry min def /ry rx def } if
+shape /slant eq shape /almond eq or { /ry ry 0.78 mul def } if
+/eyeL [cw0 0.5 mul cw0 0.24 mul sub ch0 0.5 S /Raise get add mul] def
+/eyeR [cw0 0.5 mul cw0 0.24 mul add ch0 0.5 S /Raise get add mul] def
+/irisr ry S /IrisR get mul def
+shape /round eq S /Spring get not and { /irisr ry S /IrisR get mul def } if
+
+% ---- the schedule: blinks, glances and twitches, seeded, inside one round ---
+% [t0 dur who] who: 0 both, 1 the left eye, 2 the right eye.
+/dur0 60 def
+% A blink of /Blink seconds: down in 35% of it, shut for 15%, up in the rest;
+% down and shut take two frames at the least, and up three, so a fast blink
+% is seen closing, shut and opening.
+/bdown S /Blink get 0.35 mul 2 30 div max def
+/bhold S /Blink get 0.15 mul 2 30 div max def
+/bup S /Blink get 0.5 mul 3 30 div max def
+/blen bdown bhold add bup add def
+/blinks [
+  S /Blink get 0 gt {
+    /bt 1.2 seed0 0.5 mul 1 fmod add def /k 0 def
+    { bt blen add dur0 0.6 sub ge { exit } if
+      /who [k seed0 1] hash01 S /Wink get lt { [k seed0 2] hash01 0.5 lt { 1 } { 2 } ifelse } { 0 } ifelse def
+      [bt blen who]
+      /g S /Gaps get aload pop exch dup 3 1 roll sub [k seed0 3] hash01 mul add def
+      % a double blink now and then, for the lively styles
+      [k seed0 4] hash01 0.18 lt sty /creepy ne and sty /scary ne and {
+        bt blen 1.6 mul add dup blen add dur0 0.6 sub lt
+          { [exch blen who] } { pop } ifelse } if
+      /bt bt g add def /k k 1 add def
+    } loop
+  } if
+] def
+% glances: the eyes look somewhere else for a moment while the pointer rests
+/glances [
+  /gtm 4.5 seed0 0.7 mul 1 fmod add def /k 0 def
+  { gtm 1.6 add dur0 0.6 sub ge { exit } if
+    [gtm 1.6 [k seed0 5] hash01 2 mul 1 sub 2.2 mul [k seed0 6] hash01 2 mul 1 sub 1.2 mul]
+    /gtm gtm 6 add [k seed0 7] hash01 7 mul add def /k k 1 add def
+  } loop
+] def
+% the creepy eyes twitch; the sleepy ones nod off
+/twitches [
+  sty /creepy eq sty /sleepy eq or {
+    /wt 7 seed0 0.3 mul 1 fmod add def /k 0 def
+    { wt 1.8 add dur0 0.6 sub ge { exit } if
+      [wt sty /sleepy eq { 1.8 } { 0.45 } ifelse [k seed0 8] hash01 0.5 lt { 1 } { 2 } ifelse]
+      /wt wt 8 add [k seed0 9] hash01 9 mul add def /k k 1 add def
+    } loop
+  } if
+] def
+
+% ---- the pointer ------------------------------------------------------------
+% The pupils follow a weighted sum of the pointer's last readings, so they
+% trail it and ease (or, googly, overshoot and wobble): the weights are the
+% steps of the response to a jump, so they sum to 1.
+/nread 12 def
+/win lagS S /Ease get 4 mul add S /Spring get { 0.9 max } if 0.05 max def
+/respond {   % age -> share of a jump the pupils have made after it
+  /a exch lagS sub def
+  a 0 le { 0 } {
+    S /Spring get
+      { 1 2.718282 a -5 mul exp a wom mul 57.2958 mul cos mul sub }
+      { 1 2.718282 a S /Ease get 0.001 max div neg exp sub } ifelse
+  } ifelse
+} def
+/weighting {   % -> [w ...]   weights[i]: the reading i steps ago
+  [ 0 1 nread 2 sub { /i exch def
+      i 1 add win mul nread 1 sub div respond i win mul nread 1 sub div respond sub } for
+    1 nread 2 sub win mul nread 1 sub div respond sub ]
+} def
+/wom 22 def /weights weighting def
+/wom 15 def /weights2 weighting def     % the googly right eye wobbles at its own rate
+
+% The scripted pointer, for an offline render: it hops from place to place
+% round the box and through it (0.8 s a hop) and rests between hops (2.2 to
+% 6 s), so a sheet shows the eyes looking several ways and glancing about.
+/hops [ /ht 0 def /k 0 def
+  { ht dur0 ge { exit } if
+    [ht [k 21] hash01 1.9 mul 0.45 sub cw0 mul [k 22] hash01 2.2 mul 0.6 sub ch0 mul]
+    /ht ht 3 add [k 23] hash01 3.8 mul add def /k k 1 add def } loop
+] def
+/hops [hops aload pop [dur0 hops 0 get 1 get hops 0 get 2 get]] def   % the loop ends where it began
+/demo {      % t -> x y
+  /tt exch dur0 add dur0 fmod def
+  /hk 0 def 0 1 hops length 2 sub { /hi exch def hops hi get 0 get tt le { /hk hi def } if } for
+  /h0 hops hk get def /h1 hops hk 1 add get def
+  /hu tt h1 0 get sub 0.8 add 0.8 div 0 max 1 min def      % the hop is the 0.8 s before h1
+  hu hu mul 3 2 hu mul sub mul /hu exch def
+  h0 1 get h1 1 get h0 1 get sub hu mul add
+  h0 2 get h1 2 get h0 2 get sub hu mul add
+} def
+
+% ---- drawing ----------------------------------------------------------------
+% Each eye is drawn about its centre with +x pointing away from the other
+% eye (the left eye is mirrored), so a wing or a brow is written once.
+/eyepath {   % -> -   the eye's outline about the origin
+  shape /almond eq {
+    rx neg 0 moveto
+    rx -0.45 mul ry 1.3 mul rx 0.5 mul ry 1.35 mul rx ry 0.12 mul curveto
+    rx 0.45 mul ry -1.25 mul rx -0.45 mul ry -1.3 mul rx neg 0 curveto closepath
+  } {
+  shape /slant eq {
+    matrix currentmatrix 13 rotate
+    rx neg 0 moveto
+    rx -0.4 mul ry 1.3 mul rx 0.5 mul ry 1.25 mul rx ry 0.1 mul curveto
+    rx 0.4 mul ry -1.25 mul rx -0.5 mul ry -1.2 mul rx neg 0 curveto closepath
+    setmatrix
+  } {
+  shape /screen eq {
+    /cr rx 0.35 mul def
+    0 ry neg moveto
+    rx ry neg rx ry cr arcto 4 { pop } repeat
+    rx ry rx neg ry cr arcto 4 { pop } repeat
+    rx neg ry rx neg ry neg cr arcto 4 { pop } repeat
+    rx neg ry neg rx ry neg cr arcto 4 { pop } repeat closepath
+  } {
+    matrix currentmatrix rx ry scale 0 0 1 0 360 arc closepath setmatrix
+  } ifelse } ifelse } ifelse
+} def
+
+% The upper lid's edge: a curve from beyond the inner corner to beyond the
+% outer one, sagging at the ends; bend 0 is a straight line.
+/lidpt {     % s y bend -> x y   a point along the edge, s 0..1
+  /bend exch def /ly exch def /s exch def
+  /s1 1 s sub def
+  rx -1.3 mul s1 s1 s1 mul mul mul rx -1.5 mul s1 s1 s mul mul mul add
+  rx 1.5 mul s1 s s mul mul mul add rx 1.3 mul s s s mul mul mul add
+  ly bend sub s1 s1 s1 mul mul s s s mul mul add mul
+  ly bend add 3 s1 s1 s mul mul s1 s s mul mul add mul mul add
+} def
+/lidedge {   % y bend -> -   that edge as a path
+  /bend exch def /ly exch def
+  rx -1.3 mul ly bend sub moveto
+  rx -0.5 mul ly bend add rx 0.5 mul ly bend add rx 1.3 mul ly bend sub curveto
+} def
+
+/drawpupil { % px py -> -   the iris and pupil at the offset
+  /py exch def /px exch def
+  gsave px py translate
+  flip { -1 1 scale } if                 % the highlight on the same side in both eyes
+  S /Pupil get /square eq {
+    % a glowing block, stepped to the screen's grid
+    irisr 0.5 mul 1.4 { irisc aload pop setrgbcolor
+      irisr neg irisr neg irisr 2 mul dup rectfill } glowing
+  } {
+    S /Pupil get /none ne S /Pupil get /slit ne and {
+      irisc aload pop setrgbcolor 0 0 irisr 0 360 arc fill
+      irisc { 0.5 mul } forall setrgbcolor ry 0.03 mul setlinewidth
+      0 0 irisr 0.96 mul 0 360 arc stroke
+      irisc { 0.72 mul } forall setrgbcolor ry 0.012 mul setlinewidth
+      0 30 330 { /fa exch def
+        fa cos irisr 0.35 mul mul fa sin irisr 0.35 mul mul moveto
+        fa cos irisr 0.85 mul mul fa sin irisr 0.85 mul mul lineto } for stroke
+    } if
+    S /Pupil get /slit eq {
+      0.12 0.02 0 setrgbcolor
+      matrix currentmatrix ry S /PupilR get mul narrowing mul ry 0.8 mul scale
+        0 0 1 0 360 arc setmatrix fill
+    } {
+      0.02 0.02 0.03 setrgbcolor
+      0 0 ry S /PupilR get mul dilate mul 0 360 arc fill
+    } ifelse
+    S /Pupil get /slit ne S /Pupil get /pin ne and {
+      1 1 1 setrgbcolor
+      irisr -0.35 mul irisr 0.38 mul irisr 0.2 mul 0 360 arc fill
+      sty /cartoon eq sty /googly eq or {
+        irisr 0.3 mul irisr -0.3 mul irisr 0.1 mul 0 360 arc fill } if
+    } if
+  } ifelse
+  grestore
+} def
+
+/veins {     % the creepy eyes' bloodshot sclera
+  % reddened towards the edge
+  0.4 { 0.85 0.3 0.28 setrgbcolor ry 0.3 mul setlinewidth eyepath stroke } faded
+  0.75 0.1 0.1 setrgbcolor 1 setlinecap 1 setlinejoin
+  0 1 8 { /vk exch def
+    ry 0.012 [vk 14] hash01 0.014 mul add mul setlinewidth
+    /va [vk 11 seed0] hash01 360 mul def
+    va cos rx mul 1.05 mul va sin ry mul 1.05 mul moveto
+    /vx va 25 add cos rx mul 0.72 mul def /vy va 25 add sin ry mul 0.72 mul def
+    /wx va -20 add cos rx mul 0.55 mul def /wy va -20 add sin ry mul 0.55 mul def
+    vx vy wx wy va 10 add cos rx mul 0.42 mul va 10 add sin ry mul 0.42 mul curveto
+    stroke
+  } for
+} def
+
+/lashes {    % y bend -> -   long lashes along the upper lid's edge, longest outside
+  /lb exch def /lyy exch def
+  S /Liner get aload pop setrgbcolor 1 setlinecap
+  0 1 5 { /lk exch def
+    /ls lk 5 div 0.62 mul 0.3 add def
+    /ll ls 0.3 sub 0.62 div 0.3 mul 0.45 add ry mul def
+    up 0.85 gt { /ll ll -0.6 mul def } if
+    ry 0.03 mul setlinewidth
+    ls lyy lb lidpt /ly0 exch def /lx0 exch def
+    lx0 ly0 moveto
+    lx0 ll abs 0.05 mul add ly0 ll 0.6 mul add
+    lx0 ll abs 0.3 mul add ly0 ll 0.95 mul add
+    lx0 ll abs 0.5 mul add ly0 ll 0.85 mul add curveto stroke
+  } for
+} def
+
+/brow {      % the scary eyes' heavy brow, low over the inner corner
+  0.3 0.08 0.04 setrgbcolor
+  /bl narrowing 1 sub ry 0.6 mul mul def    % it comes down further over the hover
+  rx -1.35 mul ry 0.62 mul bl add moveto
+  rx 0.2 mul ry 1.05 mul bl add rx 0.9 mul ry 1.25 mul bl add rx 1.25 mul ry 1.45 mul curveto
+  rx 1.05 mul ry 1.75 mul lineto
+  rx 0.2 mul ry 1.5 mul rx -0.8 mul ry 1.3 mul rx -1.4 mul ry 1.0 mul curveto closepath fill
+} def
+
+% Keep the whole iris (radius pr) inside the eye: an almond or slanted eye
+% narrows towards its corners, where the travel ellipse alone would let the
+% iris cross the outline. Pulls px py back towards the centre till it fits.
+/fitsat {    % s -> bool   the iris, at s times the offset, inside the eye
+  /fs exch def true
+  0 30 330 { /fa exch def
+    px fs mul fa cos pr mul add py fs mul fa sin pr mul add eyepath infill newpath and } for
+} def
+/fitpupil {
+  1 fitsat not {
+    /lo 0 def /hi 1 def
+    8 { /mid lo hi add 2 div def mid fitsat { /lo mid def } { /hi mid def } ifelse } repeat
+    /px px lo mul def /py py lo mul def
+  } if
+} def
+
+/draweye {   % centre side close px py -> -   side 1 the left eye, -1 the right
+  /py exch def /px exch def /cl exch def /sd exch def /cen exch def
+  gsave cen aload pop translate
+  /flip sd 1 eq def
+  flip { -1 1 scale /px px neg def } if
+  sty /creepy eq { sd 1 eq { 1.12 } { 0.86 } ifelse dup scale } if
+  sty /scary ne sty /robot ne and { fitpupil } if
+  % around the eye
+  sty /sleepy eq {
+    0.55 0.4 0.45 setrgbcolor ry 0.07 mul setlinewidth 1 setlinecap
+    rx -0.75 mul ry -1.12 mul moveto rx -0.25 mul ry -1.42 mul rx 0.35 mul ry -1.42 mul rx 0.8 mul ry -1.08 mul curveto stroke
+  } if
+  sty /creepy eq {
+    0.55 { 0.22 0.15 0.2 setrgbcolor
+      matrix currentmatrix rx 1.2 mul ry 1.2 mul scale 0 0 1 0 360 arc setmatrix fill } faded
+  } if
+  sty /sexy eq {
+    0.6 { S /Lid get aload pop setrgbcolor
+      rx -1.05 mul ry 0.1 mul moveto
+      rx -0.55 mul ry 1.55 mul rx 0.65 mul ry 1.75 mul rx 1.3 mul ry 0.5 mul curveto
+      rx 0.6 mul ry 1.1 mul rx -0.4 mul ry 1.0 mul rx -1.05 mul ry 0.1 mul curveto closepath fill } faded
+  } if
+  % the white of the eye
+  S /Sclera get aload pop setrgbcolor
+  sty /scary eq { rx 0.3 mul 1.2 { eyepath fill } glowing } { eyepath fill } ifelse
+  gsave eyepath clip newpath
+    sty /creepy eq { veins } if
+    px py drawpupil
+    sty /robot eq {
+      0 0 0 setrgbcolor ry neg ry 0.16 mul ry { /sy exch def rx neg sy rx 2 mul ry 0.05 mul rectfill } for
+    } if
+    % the lids: the upper comes down to meet the lower
+    /up cl rest max sd 1 eq { upL max } if 1 min def
+    /yu ry 1.12 mul ry 1.36 mul up mul sub def
+    /yl ry -1.3 mul ry 1.2 mul cl mul add def
+    /bu ry 0.42 mul 1 up sub mul def
+    sty /robot eq {
+      S /Lid get aload pop setrgbcolor
+      rx -1.2 mul yu rx 2.4 mul ry 2 mul rectfill
+      rx -1.2 mul yl ry 2 mul sub rx 2.4 mul ry 2 mul rectfill
+      S /Liner get aload pop setrgbcolor
+      rx -1.2 mul yu rx 2.4 mul ry 0.06 mul rectfill
+      rx -1.2 mul yl ry 0.06 mul sub rx 2.4 mul ry 0.06 mul rectfill
+    } {
+      S /Lid get aload pop setrgbcolor
+      yu bu lidedge rx 1.3 mul ry 2 mul lineto rx -1.3 mul ry 2 mul lineto closepath fill
+      S /Under get aload pop setrgbcolor
+      yl ry -0.3 mul 1 cl sub mul lidedge rx 1.3 mul ry -2 mul lineto rx -1.3 mul ry -2 mul lineto closepath fill
+      up 0.02 gt {
+        S /Liner get aload pop setrgbcolor
+        ry sty /sexy eq { 0.13 } { 0.06 } ifelse mul setlinewidth 1 setlinecap
+        yu bu lidedge stroke
+      } if
+    } ifelse
+  grestore
+  % the outline
+  S /Rim get aload pop setrgbcolor ry S /RimW get mul setlinewidth 1 setlinejoin
+  eyepath stroke
+  sty /googly eq {
+    % the clear dome's shine
+    1 1 1 setrgbcolor ry 0.07 mul setlinewidth 1 setlinecap
+    0 0 ry 0.84 mul 115 155 arc stroke
+  } if
+  sty /sexy eq {
+    % a winged liner, and the lashes on the lid
+    S /Liner get aload pop setrgbcolor
+    rx 0.85 mul ry 0.3 mul moveto rx 1.38 mul ry 0.68 mul lineto rx 1.02 mul ry 0.04 mul lineto closepath fill
+    yu up 0.9 gt { ry 0.05 mul } { bu } ifelse lashes
+  } if
+  sty /scary eq { brow } if
+  grestore
+} def
+
+/blinkcurve {  % seconds into the blink -> closure   down fast, a moment shut, up slower
+  /u exch def
+  u bdown lt { u bdown div dup mul } {
+    u bdown bhold add lt { 1 } { 1 u bdown sub bhold sub bup div sub 0 max dup mul } ifelse } ifelse
+} def
+
+/same {     % xs ys -> bool   every reading of both equal to its last
+  /sy exch def /sx exch def
+  true 0 1 sx length 1 sub { /si exch def
+    sx si get sx sx length 1 sub get ne sy si get sy sy length 1 sub get ne or { pop false } if } for
+} def
+
+% ---- the frame --------------------------------------------------------------
+/scene {
+  /t now def
+  /live /pointerx hassignal /pointery hassignal and def
+  /hosted /mousex hassignal def          % a live host that has not seen the pointer yet
+
+  % the pointer, as the pupils see it, and whether it rests on the widget
+  live {
+    /xs /pointerx win nread signalseries def
+    /ys /pointery win nread signalseries def
+    /tx 0 def /ty 0 def /inside 0 def /tx2 0 def /ty2 0 def
+    0 1 nread 1 sub { /i exch def
+      /w weights i get def /w2 weights2 i get def
+      /ix xs nread 1 sub i sub get def /iy ys nread 1 sub i sub get def
+      /tx tx ix w mul add def /ty ty iy w mul add def
+      /tx2 tx2 ix w2 mul add def /ty2 ty2 iy w2 mul add def
+      ix 0 ge ix cw0 le and iy 0 ge and iy ch0 le and { /inside inside 1 nread div add def } if
+    } for
+    % resting: the pointer has not moved in the last two seconds
+    /still /pointerx 2 5 signalseries /pointery 2 5 signalseries same def
+    /ahead false def
+  } {
+    hosted {
+      % a host that has not seen the pointer yet: look straight ahead
+      /tx 0 def /ty 0 def /tx2 0 def /ty2 0 def /inside 0 def /still true def /ahead true def
+    } {
+      /ahead false def
+      /tx 0 def /ty 0 def /tx2 0 def /ty2 0 def
+      0 1 nread 1 sub { /i exch def /w weights i get def /w2 weights2 i get def
+        t i win mul nread 1 sub div sub demo /iy exch def /ix exch def
+        /tx tx ix w mul add def /ty ty iy w mul add def
+        /tx2 tx2 ix w2 mul add def /ty2 ty2 iy w2 mul add def } for
+      t demo /iy exch def /ix exch def
+      /inside ix 0 ge ix cw0 le and iy 0 ge and iy ch0 le and { 1 } { 0 } ifelse def
+      /still [0 1 4 { 2 mul 4 div t exch sub demo pop } for] [0 1 4 { 2 mul 4 div t exch sub demo exch pop } for] same def
+    } ifelse
+  } ifelse
+  % whether the pointer rested over the two seconds before time g (a glance plays only then)
+  /restedbefore {   % g -> bool
+    /gg exch def
+    live { /pointerx gg 2 sub gg 5 signalbetween /pointery gg 2 sub gg 5 signalbetween same }
+         { hosted { true } {
+             [0 1 4 { 2 mul 4 div gg exch sub demo pop } for] [0 1 4 { 2 mul 4 div gg exch sub demo exch pop } for] same
+           } ifelse } ifelse
+  } def
+
+  % what is going on now
+  /busy false def
+  /nextat dur0 def
+  /clL 0 def /clR 0 def
+  blinks { aload pop /who exch def /bd exch def /b0 exch def
+    t b0 ge t b0 bd add lt and {
+      /busy true def
+      t b0 sub blinkcurve /c exch def
+      who 2 ne { /clL clL c max def } if
+      who 1 ne { /clR clR c max def } if
+    } if
+    b0 t gt { /nextat nextat b0 min def } if
+  } forall
+  /gx 0 def /gy 0 def
+  glances { aload pop /gyy exch def /gxx exch def /gd exch def /g0 exch def
+    t g0 ge t g0 gd add lt and { still { g0 restedbefore } { false } ifelse } { false } ifelse {
+      /busy true def
+      /gu t g0 sub gd div def
+      gu 0.25 lt { gu 0.25 div } { gu 0.75 gt { 1 gu sub 0.25 div } { 1 } ifelse } ifelse
+      dup 3 mul dup mul exch 2 mul 3 exch sub mul 9 div 1 min
+      /gease exch def
+      /gx gxx gease mul def /gy gyy gease mul def
+    } if
+    g0 t gt { /nextat nextat g0 min def } if
+  } forall
+  /twL 0 def /twR 0 def /jit 0 def
+  twitches { aload pop /who exch def /wd exch def /w0 exch def
+    t w0 ge t w0 wd add lt and {
+      /busy true def
+      /wu t w0 sub wd div def
+      sty /sleepy eq {
+        % nodding off: the lids sink, then snap open
+        wu 0.85 lt { wu 0.85 div 0.95 mul } { 1 wu sub 0.15 div 0.95 mul } ifelse
+        dup /twL exch def /twR exch def
+      } {
+        /jit 1 wu sub def
+        wu 3 mul 180 mul sin abs 0.7 mul who 1 eq { /twL exch def } { /twR exch def } ifelse
+      } ifelse
+    } if
+    w0 t gt { /nextat nextat w0 min def } if
+  } forall
+  % a click: startle, or a blink, or a jolt
+  /ck /click sinceevent def
+  /jolt ck 0.6 lt { 1 ck 0.6 div sub } { 0 } ifelse def
+  jolt 0 gt { /busy true def } if
+
+  % the style's response to the hover and the click
+  /rest S /Rest get def
+  /dilate 1 def /narrowing 1 def
+  S /Hover get /wide eq { /dilate 1 inside 0.6 mul sub def /rest 0 def } if
+  S /Hover get /narrow eq { /rest rest 0.4 inside mul add def /narrowing 1 inside 0.5 mul sub def } if
+  % sultry: the left upper lid sinks half-way (the lower lid stays, so the
+  % pupil looking down is not cut from below)
+  /upL 0 def
+  S /Hover get /sultry eq { /rest rest inside 0.2 mul add def /upL inside 0.6 mul def } if
+  S /Hover get /wake eq { /rest rest 1 inside 0.85 mul sub mul def /dilate 1 inside 0.3 mul add def } if
+  S /Hover get /cross eq { /dilate 1 inside 0.35 mul add def } if
+  sty /robot eq inside 0.5 gt and { /irisc [1 0.25 0.15] def } if
+  jolt 0 gt {
+    sty /normal eq sty /cartoon eq or sty /sleepy eq or {
+      /rest rest 1 jolt sub mul def /dilate dilate 1 jolt 0.5 mul sub mul def } if
+    sty /scary eq sty /robot eq or { /clL clL jolt 3 mul 1 min max def /clR clR jolt 3 mul 1 min max def } if
+    sty /sexy eq { /clR clR jolt 1.6 mul 1 min max def } if
+    sty /creepy eq { /jit jit jolt max def } if
+  } if
+  jit 0 gt { /busy true def } if         % the jitter moves with time
+
+  % pupils toward the point, each on its own (they cross when it is near)
+  /pupil {   % centre -> px py
+    aload pop /ecy exch def /ecx exch def
+    /dx tx ecx sub def /dy ty ecy sub def
+    sty /googly eq ecx cw0 0.5 mul gt and { /dx tx2 ecx sub def /dy ty2 ecy sub def } if
+    /dd dx dup mul dy dup mul add sqrt 0.001 max def
+    /reach dd dd rx 1.2 mul add div def
+    % the travel keeps the whole iris, or a pupil grown past it, inside
+    /pr irisr ry S /PupilR get mul dilate mul max def
+    /mx rx pr sub rx 0.08 mul max def /my ry pr sub ry 0.08 mul max def
+    sty /scary eq { /mx rx 0.3 mul def /my ry 0.15 mul def } if
+    ahead { 0 0 } {
+    sty /googly eq {
+      % the loose pupil sags, and a jolt spins it round
+      /dy dy dd div reach mul 0.6 mul 0.3 sub def /dx dx dd div reach mul 0.6 mul def
+      jolt 0 gt { /ka jolt dup mul 540 mul def
+        dx ka cos mul dy ka sin mul sub dx ka sin mul dy ka cos mul add /dy exch def /dx exch def } if
+      /dl dx dup mul dy dup mul add sqrt def
+      dl 1 gt { /dx dx dl div def /dy dy dl div def } if
+      dx mx mul dy my mul
+    } {
+      dx dd div reach mul mx mul gx mx mul add
+      dy dd div reach mul my mul gy my mul add
+      jit 0 gt {
+        exch [ecx 1] 9 mx 0.25 mul jit mul wiggle add
+        exch [ecx 2] 9 my 0.25 mul jit mul wiggle add
+      } if
+      % keep inside: the glance can push past the edge
+      /qy exch def /qx exch def
+      /ql qx mx div dup mul qy my div dup mul add sqrt def
+      ql 1 gt { qx ql div qy ql div } { qx qy } ifelse
+      sty /robot eq { irisr 0.5 mul div round irisr 0.5 mul mul exch
+                      irisr 0.5 mul div round irisr 0.5 mul mul exch } if
+    } ifelse
+    } ifelse
+  } def
+
+  eyeL 1 clL twL max eyeL pupil draweye
+  eyeR -1 clR twR max eyeR pupil draweye
+
+  % between blinks, with the pointer resting, the picture holds: tell the host
+  live hosted or { busy not { nextat t sub 0.02 sub steadyfor } if } if
+} def

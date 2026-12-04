@@ -40,6 +40,11 @@
 //   mousex, mousey   pointer position in canvas units, y up
 //   mousedown  1 while a button is down over the widget
 //   hover      1 while the pointer is over the widget
+//   pointerx, pointery   the pointer anywhere on the page, in the same
+//              units from the widget's own corner (below 0 or past the
+//              movie's size is outside it), recorded each frame it has
+//              moved, so `signalago` reads where it was; none until the
+//              pointer first moves on the page
 //   key        the code of the last key pressed while it had focus
 //   and any signal the page sets with widget.setSignal(name, value)
 // Events (tracks for `/name sinceevent` and `/name eventcount`)
@@ -56,7 +61,7 @@
 // structured error).
 
 import { PsAnim, PsAnimError } from "./psanim.js";
-import { openMovie, drawFrame } from "./widget-core.js";
+import { openMovie, drawFrame, pointerReadings } from "./widget-core.js";
 
 // Compiled engines, one per wasm URL. A failed fetch or compile is
 // forgotten, so a later widget (or a retry) can try again.
@@ -101,8 +106,8 @@ class PageDriver {
     await this.ready;
     return openMovie(this.engine, this.canvas, o);
   }
-  async frame(at, signals) {
-    return drawFrame(this.engine, this.ctx, at, signals);
+  async frame(at, signals, readings) {
+    return drawFrame(this.engine, this.ctx, at, signals, readings);
   }
   event(name, t) { this.engine?.event(name, t); }
   clear(name) { this.engine?.clearEvents(name); }
@@ -159,7 +164,7 @@ class WorkerDriver {
     this.calls.clear();
   }
   open(o) { return this.#call({ type: "open", ...o }); }
-  frame(at, signals) { return this.#call({ type: "frame", at, signals }); }
+  frame(at, signals, readings) { return this.#call({ type: "frame", at, signals, readings }); }
   event(name, t) { this.worker.postMessage({ type: "event", name, t }); }
   clear(name) { this.worker.postMessage({ type: "clear", name }); }
   close() {
@@ -205,6 +210,8 @@ export class PsAnimWidget extends HTMLElement {
     this.signals = new Map();       // the page's own signals, kept across reopens
     this.eventNames = new Set();    // event tracks used so far
     this.pointer = { x: 0, y: 0, down: 0, hover: 0, key: 0 };
+    this.page = null;               // the pointer on the page (client coordinates), once it moved
+    this.pointerRec = {};           // what has been recorded of it (pointerReadings)
     this.dirty = true;              // an input changed since the last frame
     this.inflight = false;          // a frame is being drawn
     this.lastFrame = -1;
@@ -258,6 +265,13 @@ export class PsAnimWidget extends HTMLElement {
     this.io.observe(this);
     this.onVisibility = () => this.#wake();
     document.addEventListener("visibilitychange", this.onVisibility);
+    // The pointer anywhere on the page: kept in client coordinates and
+    // turned into the widget's units at each frame, so a scroll or a resize
+    // does not leave it stale. It wakes nothing: the next frame at the
+    // widget's fps picks it up (the engine then draws only if the movie
+    // reads it), so a clock is not redrawn on every move.
+    this.onPagePointer = (e) => { this.page = { x: e.clientX, y: e.clientY }; };
+    document.addEventListener("pointermove", this.onPagePointer, { passive: true });
     this.ro = new ResizeObserver(() => this.#resized());
     this.ro.observe(this);
     // Moved in the document: disconnect closed the engine, so open again
@@ -276,6 +290,7 @@ export class PsAnimWidget extends HTMLElement {
     this.io?.disconnect();
     this.ro?.disconnect();
     document.removeEventListener("visibilitychange", this.onVisibility);
+    document.removeEventListener("pointermove", this.onPagePointer);
     this.#dropDriver();
     this.meta = null;
   }
@@ -498,6 +513,7 @@ export class PsAnimWidget extends HTMLElement {
       this.lastFrame = -1;
       this.lastT = 0;
       this.lastRound = null;   // a new movie has no events from earlier rounds
+      this.pointerRec = {};    // nor any of the pointer's past
       this.dirty = true;
       this.dispatchEvent(new CustomEvent("psanim-load", { detail: this.meta }));
       this.#wake();
@@ -592,10 +608,19 @@ export class PsAnimWidget extends HTMLElement {
       ["key", this.pointer.key],
       ...this.signals,
     ];
+    let readings = [];
+    if (this.page) {
+      const r = this.canvas.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        const x = ((this.page.x - r.left) / r.width) * meta.width;
+        const y = (1 - (this.page.y - r.top) / r.height) * meta.height;
+        readings = pointerReadings(this.pointerRec, at, x, y);
+      }
+    }
     const generation = this.generation;
     this.inflight = true;
     const driver = this.driver;
-    this.#guard(driver.frame(at, signals), "a frame")
+    this.#guard(driver.frame(at, signals, readings), "a frame")
       .then((r) => {
         if (generation !== this.generation) return;
         if (r.slept) {
