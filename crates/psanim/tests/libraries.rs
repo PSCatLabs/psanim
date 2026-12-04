@@ -3287,6 +3287,24 @@ fn a_tex_term_is_measured_by_its_options_values_not_their_dictionary() {
 }
 
 #[test]
+fn a_tex_term_is_always_set_at_the_fonts_size() {
+    // A /Size among the options does not take the term away from the font,
+    // so a run list fitted to a box fits it.
+    let out = nums(&eval_at(
+        MATHKIT,
+        &format!(
+            "{EQ_FONT} [ [/tex (x) << /Size 400 >>] ] runwidth == [ [/tex (x)] ] runwidth ==
+             [ [/tex (x) << /Size 400 >>] ] [0 0 100 100] /title fitface
+             [ [/tex (x) << /Size 400 >>] ] runwidth =="
+        ),
+        0.0,
+    ));
+    assert_eq!(out.len(), 3, "{out:?}");
+    assert!((out[0] - out[1]).abs() < 1e-6, "{out:?}");
+    assert!(out[2] <= 100.001, "{out:?}");
+}
+
+#[test]
 fn tex_terms_morph_like_any_term() {
     let lines = "/A [ [/tex (x^2)] [/as /eq [/tex ({}={})]] [/tex (\\\\frac{1}{2})] ] def
                  /B [ [/tex (\\\\frac{1}{2})] [/as /eq [/tex ({}={})]] [/tex (x^2)] ] def";

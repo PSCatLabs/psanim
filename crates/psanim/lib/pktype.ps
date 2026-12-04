@@ -569,12 +569,12 @@ end
   exch dup length 3 ge { 2 get } { pop 0 dict } ifelse
   dup length 4 add dict
   .texdefaults { 2 index 3 1 roll put } forall
-  dup /Size 5 -1 roll put
   exch { 2 index 3 1 roll put } forall
+  dup /Size 4 -1 roll put                % always the font's size, so a run fits as measured
 } bind def
 % run .texkey -> key       the term's options by value (/none without any), so a
 %   dictionary changed between two calls is measured again
-/.texkeys [ /Size /Style /Seed /Irregular /Slope /Jitter /Slant /Spacing /MathHand ] def
+/.texkeys [ /Style /Seed /Irregular /Slope /Jitter /Slant /Spacing /MathHand ] def
 /.texkey {
   dup length 3 lt { pop /none } {
     2 get 400 string 0
