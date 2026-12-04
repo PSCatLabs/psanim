@@ -236,3 +236,24 @@ test("play after an open that timed out starts another engine", async () => {
   await until(() => env.workers.length === before + 2 && p.meta, "play started another and opened");
   await until(() => p.playing, "and plays");
 });
+
+test("a pause while a new program opens is kept when it opens", async () => {
+  const { p } = await player();
+  p.play();
+  assert.equal(p.playing, true);
+  env.holds = (d) => d.type === "open";
+  // A frame is in flight or not: either way the open goes to a Worker that holds it.
+  const before = env.workers.length;
+  p.source = "% another";
+  p.pause();
+  await settle();
+  const w = env.workers.length > before ? env.workers.at(-1) : null;
+  env.holds = undefined;
+  const target = w ?? env.workers.at(-1);
+  await until(() => target.held.length > 0 || p.meta, "the open is held");
+  target.holds = () => false;
+  target.release();
+  await until(() => target.opens.length > 0 && p.opening == null, "opened");
+  await settle();
+  assert.equal(p.playing, false, "the pause stood");
+});

@@ -29,9 +29,15 @@
   const say = (text, cls) => {
     const span = document.createElement("span");
     if (cls) span.className = cls;
+    // A chunk longer than the panel keeps its newest lines (and the
+    // engine's note that it cut the text, which comes last).
+    if (text.length > MAX) {
+      const cut = text.indexOf("\n", text.length - MAX);
+      text = "[earlier output not shown]\n" + text.slice(cut < 0 ? text.length - MAX : cut + 1);
+    }
     span.textContent = text.endsWith("\n") ? text : text + "\n";
     out.append(span);
-    while (out.textContent.length > MAX && out.firstChild) out.firstChild.remove();
+    while (out.textContent.length > MAX && out.childNodes.length > 1) out.firstChild.remove();
     out.scrollTop = out.scrollHeight;
   };
   document.getElementById("clear").addEventListener("click", () => { out.textContent = ""; });

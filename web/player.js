@@ -196,8 +196,8 @@ export class PsAnimPlayer extends HTMLElement {
     // Autoplay is for a program given to it, not for a restart after a
     // timeout or a move in the document (which would only meet the same
     // slow frame again).
-    const play = this.playing || this.playAfterOpen || (fromSource && this.hasAttribute("autoplay"));
-    this.playAfterOpen = false;
+    // Kept on the element so that a pause while it opens cancels it.
+    this.playAfterOpen = this.playing || this.playAfterOpen || (fromSource && this.hasAttribute("autoplay"));
     this.stopped = false;
     // No frames while it opens: one asked for now is drawn after the open,
     // at the new movie's time.
@@ -243,6 +243,8 @@ export class PsAnimPlayer extends HTMLElement {
       this.dispatchEvent(new CustomEvent("psanim-load", { detail: this.meta }));
       this.#printed(opened.printed, "setup");
       this.#request();
+      const play = this.playAfterOpen;
+      this.playAfterOpen = false;
       if (play) this.play();
     } catch (e) {
       if (opening && this.inflight === opening) this.inflight = null;
@@ -407,6 +409,7 @@ export class PsAnimPlayer extends HTMLElement {
 
   pause() {
     this.playing = false;
+    this.playAfterOpen = false;
     this.#icon();
   }
 }
