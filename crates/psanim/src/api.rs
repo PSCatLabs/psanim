@@ -1370,7 +1370,7 @@ pub const API: &[ApiEntry] = &[
         "pktype",
         "showruns",
         "runs  showruns  -",
-        "Show a line of mixed type at the current point, in the current font and colour. A run list is an array of (text), /name (a sign from `symbols`: /pi /times ...), [/it (r)] (italic, as variables are set), [/sup x], [/sub x] and [/frac a b]: `[ (Area = ) /pi [/it (r)] [/sup (2)] ] showruns`. [/as /key run] tags a term for `morphruns` and draws as the run; an array of runs, `[ /minus (5) ]`, is a group set as one term.",
+        "Show a line of mixed type at the current point, in the current font and colour. A run list is an array of (text), /name (a sign from `symbols`: /pi /times ...), [/it (r)] (italic, as variables are set), [/sup x], [/sub x] and [/frac a b]: `[ (Area = ) /pi [/it (r)] [/sup (2)] ] showruns`. [/as /key run] tags a term for `morphruns` and draws as the run; an array of runs, `[ /minus (5) ]`, is a group set as one term. [/tex (TeX)] is a formula set by PSCat's mathkit at the current size, stroked in the current colour (`[/tex (\\\\frac{a}{b})]`; load mathkit first: `(lib/handscript.ps) run (lib/strokeglyphs.ps) run (lib/mathkit.ps) run`); [/tex (TeX) opts] passes opts to mathkit (/Irregular 1 for board writing; clean by default) and /Weight is the stroke, a fraction of the size (default 0.06). A lone relation or operator loses TeX's spacing: write `[/tex ({}={})]`.",
     ),
     e(
         "pktype",
@@ -1411,20 +1411,20 @@ pub const API: &[ApiEntry] = &[
     e(
         "pktype",
         "showin",
-        "(text) box /anchor  showin  -",
-        "Show the string inside a box, set against an anchor: /c centres it both ways, /w sets it left and vertically centred, /nw top left.",
+        "(text) box /anchor  showin  -    or  runs box /anchor  showin  -",
+        "Show the string inside a box, set against an anchor: /c centres it both ways, /w sets it left and vertically centred, /nw top left. A run list (see `showruns`) is set by its width and by how far it reaches up and down, so a formula centres as a whole; a run list of plain text sits where the string would.",
     ),
     e(
         "pktype",
         "placetext",
-        "(text) box /anchor  placetext  -",
+        "(text) box /anchor  placetext  -    or  runs box /anchor  placetext  -",
         "Move to where `showin` would start the string, without showing it: the way to put `kinetic`, `typewrite`, `showruns` or a `charpath` in a box. `(TITLE) box /c placetext (TITLE) /glyphs 0.05 /rise kinetic`.",
     ),
     e(
         "pktype",
         "fitface",
-        "(text) box /role  fitface  -",
-        "Select the role's font (or any font name) at the largest size at which the string's width fits the box's width and its capital height the box's height: a headline that fills its column whatever the words.",
+        "(text) box /role  fitface  -    or  runs box /role  fitface  -",
+        "Select the role's font (or any font name) at the largest size at which the string's width fits the box's width and its capital height the box's height: a headline that fills its column whatever the words. A run list fits by its width and its whole height.",
     ),
     e(
         "pktype",
@@ -1568,7 +1568,7 @@ pub const API: &[ApiEntry] = &[
         "pkdiagram",
         "node",
         "(label) box opts  node  -",
-        "Draw a labelled node filling a box. opts is a fill role (/surface, /accent) or << /Fill /surface /Stroke /line /Ink /fg /Shape /box /Sub (second line) /Size s /Font /title >>; shapes: /box /pill /circle /diamond /cylinder /plain. The label is sized to fit; /Size, like every size, is in canvas units (`4 vmin`, not 4).",
+        "Draw a labelled node filling a box. The label is a string or a run list (see `showruns`), so a node can hold a formula. opts is a fill role (/surface, /accent) or << /Fill /surface /Stroke /line /Ink /fg /Shape /box /Sub (second line) /Size s /Font /title >>; shapes: /box /pill /circle /diamond /cylinder /plain. The label is sized to fit; /Size, like every size, is in canvas units (`4 vmin`, not 4).",
     ),
     e(
         "pkdiagram",

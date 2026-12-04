@@ -61,7 +61,26 @@
 } bind def
 % (str) box /anchor showin -     show the string inside the box, set against
 %                                 that anchor (/c centres it both ways)
+% runs box /anchor showin -      the same for a run list (see showruns): set
+%                                 by its width and by how far it reaches up
+%                                 and down, so a fraction centres as a whole
+% runs box anchor /word .runsin -> runs    check a run list (as /word), then
+%   move to where it starts in the box
+/.runsin {
+  3 index .runsok? not { errordict /typecheck get exec } if pop
+  2 index .texcheck
+  .anchorfrac
+  10 dict begin
+    /si-fy exch def /si-fx exch def
+    aload pop /si-h exch def /si-w exch def /si-y exch def /si-x exch def
+    dup .runsext /si-hi exch def /si-lo exch def
+    si-x si-w 2 index .runsw sub si-fx mul add
+    si-y si-h si-hi si-lo sub sub si-fy mul add si-lo sub
+    moveto
+  end
+} bind def
 /showin {
+  2 index type /arraytype eq { /showin .runsin showruns } {
   .anchorfrac
   8 dict begin
     /si-fy exch def /si-fx exch def
@@ -71,11 +90,13 @@
     si-y si-h si-cap sub si-fy mul add
     moveto si-s show
   end
+  } ifelse
 } bind def
 % (str) box /anchor placetext -     move to where `showin` would start the
 %   string, without showing it: for `kinetic`, `typewrite`, `charpath` or a
 %   run in a box.  (TITLE) box /c placetext (TITLE) /glyphs 0.05 /rise kinetic
 /placetext {
+  2 index type /arraytype eq { /placetext .runsin pop } {
   .anchorfrac
   8 dict begin
     /si-fy exch def /si-fx exch def
@@ -85,11 +106,25 @@
     si-y si-h si-cap sub si-fy mul add
     moveto
   end
+  } ifelse
 } bind def
 % (str) box /role fitface -      select the role's font (or any font name)
 %                                 at the largest size at which the string
 %                                 fits the box
 /fitface {
+  2 index type /arraytype eq {
+    2 index .runsok? not { /fitface errordict /typecheck get exec } if
+    2 index .texcheck
+    8 dict begin
+      /ff-r exch def
+      aload pop /ff-h exch def /ff-w exch def pop pop
+      /ff-s exch def
+      ff-r 100 face
+      ff-r  ff-w ff-s .runsw 0.001 max div 100 mul
+      ff-h ff-s .runsext exch sub 0.001 max div 100 mul  min
+    end
+    face
+  } {
   8 dict begin
     /ff-r exch def
     aload pop /ff-h exch def /ff-w exch def pop pop
@@ -98,6 +133,7 @@
     ff-r  ff-w ff-s stringwidth pop 0.001 max div 100 mul  ff-h 0.72 div  min
   end
   face
+  } ifelse
 } bind def
 
 % (text) width proc .wrap -> [ (line) ... ]    wraplines, measuring with proc
@@ -499,6 +535,11 @@ end
 %   [/sup x] [/sub x] raised or lowered and smaller; x is (text) or /name
 %   [/frac a b]       a over b; each is (text) or /name
 %   [/as /key run]    run, tagged: draws as run; `morphruns` matches it by key
+%   [/tex (TeX)]      a formula set by PSCat's mathkit at the current size, stroked
+%   [/tex (TeX) opts]   in the current colour; opts go to mathkit, and /Weight is
+%                     the stroke as a fraction of the size (default 0.06). Load
+%                     mathkit first: (lib/handscript.ps) run (lib/strokeglyphs.ps) run
+%                     (lib/mathkit.ps) run
 %   [ run run ... ]   a group: a run list set as one term
 % e.g.  [ (Area = ) /pi [/it (r)] [/sup (2)] ]
 /.runbase {              % x -> draws (text) or /name at the current point
@@ -509,8 +550,125 @@ end
 /.rungroup? {
   dup length 0 eq { pop true } {
     0 get dup type /nametype eq {
-      dup /it eq 1 index /sup eq or 1 index /sub eq or 1 index /frac eq or exch /as eq or not
+      dup /it eq 1 index /sup eq or 1 index /sub eq or 1 index /frac eq or
+      1 index /tex eq or exch /as eq or not
     } { pop true } ifelse
+  } ifelse
+} bind def
+% --- [/tex ...] terms -------------------------------------------------------------------
+% mathkit is clean type here: no board-writing wobble, and a fixed seed, so a
+% term does not change as it moves (mathkit otherwise seeds by position).
+/.texdefaults << /Irregular 0 /Jitter 0 /Seed 1 >> def
+% Metrics by source, size and option values, and the terms already checked: setup's
+% copies are empty, so a frame measures each term once and keeps nothing for
+% the next.
+/.texcache 32 dict def
+/.texchecked 32 dict def
+% run size .texopts -> dict      the options mathkit is given for this term
+/.texopts {
+  exch dup length 3 ge { 2 get } { pop 0 dict } ifelse
+  dup length 4 add dict
+  .texdefaults { 2 index 3 1 roll put } forall
+  exch { 2 index 3 1 roll put } forall
+  dup /Size 4 -1 roll put                % always the font's size, so a run fits as measured
+} bind def
+% run .texkey -> key       the term's options by value (/none without any), so a
+%   dictionary changed between two calls is measured again
+/.texkeys [ /Style /Seed /Irregular /Slope /Jitter /Slant /Spacing /MathHand ] def
+/.texkey {
+  dup length 3 lt { pop /none } {
+    2 get 400 string 0
+    .texkeys {
+      3 index 1 index known {
+        3 index exch get
+        dup type /stringtype ne { 32 string cvs } if
+        dup length 32 gt { 0 32 getinterval } if
+      } { pop (-) } ifelse
+      3 copy putinterval length add
+      2 copy (|) putinterval 1 add
+    } forall
+    1 index 0 3 -1 roll getinterval exch pop exch pop
+  } ifelse
+} bind def
+% run .texm -> [w h d]      width, height above and depth below the baseline
+/.texm {
+  .texcache 1 index 1 get 2 copy known not { 2 copy 4 dict put } if get
+  fontsize 2 copy known not { 2 copy 4 dict put } if get
+  1 index .texkey
+  2 copy known { get exch pop } {
+    3 -1 roll dup 1 get exch fontsize .texopts mkmetrics
+    [ 1 index /Width get 2 index /Height get 4 -1 roll /Depth get ]
+    dup 4 1 roll put
+  } ifelse
+} bind def
+% run .texok? -> bool       [/tex (s)] or [/tex (s) opts], /Weight a positive number
+/.texok? {
+  dup length dup 2 lt exch 3 gt or { pop false } {
+    dup 1 get type /stringtype ne { pop false } {
+      dup length 3 eq {
+        2 get dup type /dicttype ne { pop false } {
+          dup /Weight known {
+            /Weight get dup type dup /integertype eq exch /realtype eq or { 0 gt } { pop false } ifelse
+          } { pop true } ifelse
+        } ifelse
+      } { pop true } ifelse
+    } ifelse
+  } ifelse
+} bind def
+% run .texchk1 -     lay out every /tex term in run once, at any size (mathkit
+%   raises a bad one), whatever the current font
+/.texchk1 {
+  dup type /arraytype ne { pop } {
+  dup .rungroup? { { .texchk1 } forall } {
+  dup 0 get dup /tex eq { pop .texchk } { /as eq { 2 get .texchk1 } { pop } ifelse } ifelse
+  } ifelse } ifelse
+} bind def
+/.texchk {
+  /mkmetrics where { pop } {
+    (a /tex run needs mathkit: \(lib/handscript.ps\) run \(lib/strokeglyphs.ps\) run \(lib/mathkit.ps\) run)
+    errordict /undefined get exec
+  } ifelse
+  .texchecked 1 index 1 get 2 copy known not { 2 copy 4 dict put } if get
+  1 index .texkey
+  2 copy known { pop pop pop } {
+    3 -1 roll dup 1 get exch 100 .texopts mkmetrics pop
+    true put
+  } ifelse
+} bind def
+% runs .texcheck -    for the public words, before they open a dictionary: a
+%   /tex term mathkit cannot set raises mathkit's own error, with the word's
+%   operands left as they were
+/.texcheck {
+  mark exch { { .texchk1 } forall } stopped
+  { cleartomark $error /command get errordict $error /errorname get get exec } { pop } ifelse
+} bind def
+% run .runtex? -> bool      does the term hold a /tex term?
+/.runtex? {
+  dup type /arraytype ne { pop false } {
+  dup .rungroup? { false exch { .runtex? or } forall } {
+  dup 0 get dup /tex eq { pop pop true } { /as eq { 2 get .runtex? } { pop false } ifelse } ifelse
+  } ifelse } ifelse
+} bind def
+% run .runext -> lo hi      how far the term reaches below and above the baseline:
+%   text to the capital height (as showin sets a string), scripts and fractions
+%   to where they are set, a /tex term by mathkit's measure
+/.runext {
+  dup type /arraytype ne { pop 0 fontsize 0.72 mul } {
+  dup .rungroup? { .runsext } {
+    dup 0 get
+    dup /tex eq { pop .texm dup 2 get neg exch 1 get } {
+    dup /as eq { pop 2 get .runext } {
+    dup /sup eq { pop pop 0 fontsize 0.846 mul } {
+    dup /sub eq { pop pop fontsize -0.16 mul fontsize 0.72 mul } {
+    /frac eq { pop fontsize -0.18 mul fontsize 0.866 mul } {
+      pop 0 fontsize 0.72 mul
+    } ifelse } ifelse } ifelse } ifelse } ifelse
+  } ifelse } ifelse
+} bind def
+% runs .runsext -> lo hi
+/.runsext {
+  dup length 0 eq { pop 0 fontsize 0.72 mul } {
+    1e30 -1e30 3 -1 roll { .runext 3 -1 roll max 3 1 roll min exch } forall
   } ifelse
 } bind def
 /.runw {                 % run -> width
@@ -519,12 +677,13 @@ end
     4 dict begin
       /rn-r exch def /rn-k rn-r 0 get def
       rn-k /as eq { rn-r 2 get .runw } {
+      rn-k /tex eq { rn-r .texm 0 get } {
       rn-k /it eq { currentfont /Times-Italic fontsize face rn-r 1 get stringwidth pop exch setfont } {
       rn-k /frac eq {
         rn-r 1 get .runbasew rn-r 2 get .runbasew max 0.62 mul fontsize 0.24 mul add
       } {
         rn-r 1 get .runbasew 0.62 mul
-      } ifelse } ifelse } ifelse
+      } ifelse } ifelse } ifelse } ifelse
     end
   } ifelse } ifelse
 } bind def
@@ -535,6 +694,14 @@ end
       /rn-r exch def /rn-k rn-r 0 get def /rn-f currentfont def /rn-s fontsize def
       currentpoint /rn-y exch def /rn-x exch def
       rn-k /as eq { rn-r 2 get .rundraw } {
+      rn-k /tex eq {
+        gsave
+          newpath rn-r 1 get rn-x rn-y rn-r rn-s .texopts mkpath
+          rn-s rn-r length 3 ge { rn-r 2 get /Weight 0.06 .opt } { 0.06 } ifelse mul setlinewidth
+          1 setlinecap 1 setlinejoin stroke
+        grestore
+        rn-x rn-r .texm 0 get add rn-y moveto
+      } {
       rn-k /it eq { /Times-Italic rn-s face rn-r 1 get show rn-f setfont } {
       rn-k /frac eq {
         /rn-w rn-r .runw def
@@ -550,7 +717,7 @@ end
         0 rn-k /sup eq { rn-s 0.40 mul } { rn-s -0.16 mul } ifelse rmoveto
         rn-r 1 get .runbase
         rn-f setfont currentpoint pop rn-y moveto
-      } ifelse } ifelse } ifelse
+      } ifelse } ifelse } ifelse } ifelse
     end
   } ifelse } ifelse
 } bind def
@@ -567,11 +734,12 @@ end
     dup .rungroup? { .runsok? } {
       dup 0 get
       dup /as eq { pop dup length 3 ge { 2 get .runok? } { pop false } ifelse } {
+      dup /tex eq { pop .texok? } {
       dup /it eq { pop dup length 2 ge { 1 get type /stringtype eq } { pop false } ifelse } {
       /frac eq
         { dup length 3 ge { dup 1 get .runbaseok? exch 2 get .runbaseok? and } { pop false } ifelse }
         { dup length 2 ge { 1 get .runbaseok? } { pop false } ifelse } ifelse
-      } ifelse } ifelse
+      } ifelse } ifelse } ifelse
     } ifelse
   } ifelse
 } bind def
@@ -589,10 +757,11 @@ end
 } bind def
 /.runsw { 0 exch { .runw add } forall } bind def
 /.runsdraw { { .rundraw } forall } bind def
-/runwidth { dup .runsok? not { /runwidth errordict /typecheck get exec } if .runsw } bind def
+/runwidth { dup .runsok? not { /runwidth errordict /typecheck get exec } if dup .texcheck .runsw } bind def
 % runs showruns -          show the whole line at the current point
 /showruns {
   dup .runsok? not { /showruns errordict /typecheck get exec } if
+  dup .texcheck
   currentpoint pop pop .runsdraw
 } bind def
 % runs i showrun -         show only run i, at the place it has in the line
@@ -600,6 +769,7 @@ end
 %                          equation in term by term, each with its own motion
 /showrun {
   .runiok? not { /showrun errordict /rangecheck get exec } if
+  1 index .texcheck
   currentpoint pop pop
   4 dict begin
     /sr-i exch def /sr-r exch def
@@ -612,14 +782,20 @@ end
 %                          current point, for a marker, a ring or a note
 /runbox {
   .runiok? not { /runbox errordict /rangecheck get exec } if
+  1 index .texcheck
   currentpoint pop pop
-  4 dict begin
+  6 dict begin
     /sr-i exch def /sr-r exch def
     currentpoint /sr-y exch def /sr-x exch def
+    % a term with a formula in it reaches as far as the formula does
+    /sr-lo fontsize -0.22 mul def /sr-hi fontsize 0.76 mul def
+    sr-r sr-i get .runtex? {
+      sr-r sr-i get .runext sr-hi max /sr-hi exch def sr-lo min /sr-lo exch def
+    } if
     [ sr-x 0 1 sr-i 1 sub { sr-r exch get .runw add } for
-      sr-y fontsize 0.22 mul sub
+      sr-y sr-lo add
       sr-r sr-i get .runw
-      fontsize 0.98 mul ]
+      sr-hi sr-lo sub ]
   end
 } bind def
 
@@ -789,6 +965,8 @@ end
   dup type /nametype eq 1 index type /dicttype eq or
     { 3 copy .mrerr } { 2 copy null .mrerr } ifelse
   dup null eq { pop } { /morphruns exch errordict exch get exec } ifelse
+  dup type /nametype eq 1 index type /dicttype eq or { 2 index } { 1 index } ifelse
+  { .texcheck } forall
   currentpoint pop pop
   40 dict begin
     dup type /nametype eq { 1 dict dup /Align 4 -1 roll put } if
