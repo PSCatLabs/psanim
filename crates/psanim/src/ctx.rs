@@ -207,6 +207,13 @@ pub(crate) struct Ctx {
     /// error only if it is the one that escapes (a `stopped` may have
     /// caught theirs).
     pub hint_op: Option<std::rc::Rc<str>>,
+    /// Every operator psanim registers, by name, in the order registered:
+    /// the names `.libshield` hides from `bind` while a file loads.
+    pub natives: Vec<std::rc::Rc<str>>,
+    /// How many `run`s are loading a file now (see the prelude's `run`).
+    /// An error inside one can leave it counting; the only effect is that a
+    /// later `bind` hides psanim's operators too, as a library's does.
+    pub lib_runs: u32,
 }
 
 /// One open component: its own clock, length, seed and parameters.
@@ -322,6 +329,8 @@ impl Ctx {
             comp_stack: None,
             procs: ProcTrace::default(),
             hint_op: None,
+            natives: Vec::new(),
+            lib_runs: 0,
         }
     }
 
