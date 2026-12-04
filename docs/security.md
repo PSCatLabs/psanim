@@ -16,7 +16,8 @@ what the engine does about that, and what it does not.
   program's business. The catalog's entries never run one: a style name
   a host gives them is looked up in their own table, and a name not
   there gives the default, so `--param Style=quit` on `fire` draws its
-  default flame.
+  default flame; fireworks and confetti read text in brackets
+  (`--param Bursts='[1 2]'`) as an array of numbers and nothing else.
 - **Read the wall clock.** `realtime` and `usertime` return the movie
   time.
 

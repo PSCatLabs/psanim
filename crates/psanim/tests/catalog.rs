@@ -1106,3 +1106,53 @@ fn a_style_param_names_a_known_style_and_never_runs_another_word() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Fireworks and confetti read host text in brackets as numbers, nested
+/// (`--param Bursts='[1 2]'`, `--param Palette='[[1 0 0] [0 0 1]]'`), with
+/// `token`, and never run it: text that is anything else in brackets is a
+/// name, which the entry refuses or ignores. (On 0.2, which has no
+/// `--param` literals; main reads them in the host since #75.)
+#[test]
+fn bracketed_text_params_are_read_as_numbers_and_never_run() {
+    use psanim::Param;
+    let text = |s: &str| Param::Text(s.into());
+    for (entry, style, t, bursts) in [
+        ("fireworks", "single", 1.3, "[0.9]"),
+        ("confetti", "burst", 0.9, "[0.35]"),
+    ] {
+        let base = [("Style", text(style))];
+        let want = hosted_frame(entry, &base, t).unwrap();
+        assert!(has_ink(&want), "/{entry} /{style} draws");
+        // The style's own burst times, given as text, are the same film.
+        let same = hosted_frame(entry, &[base[0].clone(), ("Bursts", text(bursts))], t);
+        assert_eq!(same.as_ref().ok(), Some(&want), "/{entry} Bursts={bursts}");
+        // Nested brackets are a palette of colours.
+        let p = [base[0].clone(), ("Palette", text("[[1 0 0] [0 0 1]]"))];
+        let red_blue = hosted_frame(entry, &p, t).unwrap_or_else(|e| panic!("/{entry}: {e}"));
+        assert_ne!(red_blue, want, "/{entry} takes the palette");
+        // Hostile text: an error or the style's own frame, never what it says.
+        // `/style /finale def` would turn the single shell into a finale.
+        let mut wrong = Vec::new();
+        for hostile in [
+            "[quit]",
+            "[0.9] quit",
+            "[0.9 /style /finale def]",
+            "[0.9 /style (finale) cvn def]",
+            "[{quit}]",
+            "[//quit]",
+            "[/x]",
+            "[(a)]",
+            "[0.9",
+            "[0.9 }]",
+        ] {
+            for k in ["Bursts", "Palette"] {
+                match hosted_frame(entry, &[base[0].clone(), (k, text(hostile))], t) {
+                    Err(_) => {}
+                    Ok(got) if got == want => {}
+                    Ok(_) => wrong.push(format!("/{entry} {k}={hostile}: ran")),
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+}
