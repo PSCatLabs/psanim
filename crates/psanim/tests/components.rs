@@ -219,7 +219,9 @@ fn readtext_reads_a_file_beside_the_movie_whole_inside_the_read_roots() {
     assert_eq!(lines.next().unwrap(), text.len().to_string());
     assert_eq!(lines.next().unwrap(), "line 0 (paren) ) \\ %0");
     let src = format!("{HEAD}(../outside.txt) readtext pop /scene {{ }} def");
-    let e = Movie::load(&src, &opts).err().expect("read outside the root");
+    let e = Movie::load(&src, &opts)
+        .err()
+        .expect("read outside the root");
     assert!(format!("{e}").contains("invalidfileaccess"), "{e}");
     std::fs::remove_dir_all(&dir).ok();
 }
