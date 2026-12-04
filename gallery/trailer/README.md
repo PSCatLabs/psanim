@@ -17,14 +17,14 @@ A 25.9 second launch trailer (1280x720, 30 fps; 1080x1080 with
    film frames it), Departures (the board turns over), Midnight (23:59:59
    melts into 00:00:00), then the source beat, then Huzzah (the release
    lands and the sky fills).
-   - **The source beat** (13.5 to 18.1 s): a short film, `wash.ps`
+   - **The source beat** (13.9 to 18.5 s): a short film, `wash.ps`
      beside this file, painting a lake at dusk in PSCat's paintkit
      watercolours, next to its own program, with "This whole film: N
      lines" under it. The line that loads paintkit stays lit, and so does
      the wash being brushed on. In the wide cut the whole program is on
      the left; in the square cut the film is on top and the program,
      larger, scrolls through every line below it.
-3. **The title** (20.5 to 25.9 s): the logo, "animation in PostScript" and
+3. **The title** (21 to 25.9 s): the logo, "animation in PostScript" and
    `pscatlabs.github.io/psanim`, over a strip of the same films still
    running and drifting left. The strip comes to rest, films and all, for
    the last second and a half, so the film ends on a still card.
