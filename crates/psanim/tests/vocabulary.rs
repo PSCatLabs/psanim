@@ -368,16 +368,14 @@ fn no_pscat_library_redefines_a_psanim_word() {
     );
 }
 
-/// Setup that loads every PSCat library once, each after what it needs,
-/// with `load` (`run`, or the built-in `.sysrun` to load one bypassing the
-/// prelude's guard).
-fn load_all_pscat_libraries(load: impl Fn(&str) -> &'static str) -> String {
+/// Setup that loads every PSCat library once, each after what it needs.
+fn load_all_pscat_libraries() -> String {
     let mut loaded = BTreeSet::new();
     let mut src = String::new();
     for &(lib, needs) in PSCAT_LIBS {
         for name in needs.split_whitespace().chain([lib]) {
             if loaded.insert(name) {
-                src.push_str(&format!("(lib/{name}.ps) {}\n", load(name)));
+                src.push_str(&format!("(lib/{name}.ps) run\n"));
             }
         }
     }
@@ -387,7 +385,7 @@ fn load_all_pscat_libraries(load: impl Fn(&str) -> &'static str) -> String {
 /// What a movie that loads every PSCat library finds psanim's operators
 /// captured in: `who name` for each procedure (in userdict, or a font's
 /// dictionary) holding psanim's operator `name` where its text had the name.
-fn captured_operators(load: impl Fn(&str) -> &'static str) -> BTreeSet<String> {
+fn captured_operators() -> BTreeSet<String> {
     // The walk goes into procedures to any depth (they nest, but do not
     // loop), and into dictionaries and data arrays only near the top, where
     // a library keeps procedures (a font's /CharProcs, a table of them):
@@ -422,6 +420,11 @@ fn captured_operators(load: impl Fn(&str) -> &'static str) -> BTreeSet<String> {
 /.pvuser userdict .pvnames def
 /.pvfonts FontDirectory .pvnames def
 {libs}
+% Two controls, each a procedure with a local named like psanim's `span`:
+% bound as a library loading binds, and with the built-in `bind`, which
+% the walk must find holding psanim's operator.
+.libenter /pvguarded {{ /span 1 def span }} bind def .libleave
+/pvbare {{ /span 1 def span }} .sysbind def
 /.pvscan {{ % dict before -
   exch {{
     2 index 2 index known {{ pop pop }} {{
@@ -432,7 +435,7 @@ fn captured_operators(load: impl Fn(&str) -> &'static str) -> BTreeSet<String> {
 userdict .pvuser .pvscan
 FontDirectory .pvfonts .pvscan
 /scene {{ }} def",
-        libs = load_all_pscat_libraries(load)
+        libs = load_all_pscat_libraries()
     );
     let mut movie = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     movie.take_output().lines().map(str::to_string).collect()
@@ -445,17 +448,17 @@ FontDirectory .pvfonts .pvscan
 /// procedure every library defines, in a movie, for a psanim operator.
 #[test]
 fn no_pscat_library_binds_a_psanim_operator() {
-    let found = captured_operators(|_| "run");
+    let found = captured_operators();
+    // The walk finds a capture (the control bound with the built-in
+    // `bind`), and nothing else.
+    assert!(
+        found.contains("pvbare span"),
+        "the walk did not find the control's /span bound to psanim's operator: {found:?}"
+    );
+    let found: Vec<&String> = found.iter().filter(|f| *f != "pvbare span").collect();
     assert!(
         found.is_empty(),
         "PSCat libraries hold psanim operators bound by name: {found:?}"
-    );
-    // The walk finds the capture the prelude's `run` prevents: mathkit
-    // loaded past it, with the built-in `run`.
-    let unguarded = captured_operators(|lib| if lib == "mathkit" { ".sysrun" } else { "run" });
-    assert!(
-        unguarded.contains("mknsqrt span"),
-        "the walk did not find mathkit's /span bound to psanim's operator: {unguarded:?}"
     );
 }
 
