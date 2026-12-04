@@ -24,12 +24,23 @@
 % /pivot [fx fy].   motions /sink { 1 exch sub -30 mul /dy exch 2 array astore cvx exec ... } put
 /motions 16 dict def
 
+% - .motionclip -   note the clip in force, which the moving layer just
+% opened is placed inside (#233). An upright rectangle (`within`, a
+% component's box) is read from the path; any other clip is painted
+% through, on a layer of its own. The body is then drawn unclipped, so the
+% clip's soft edge is applied once, where the layer lands, as at rest.
+/.motionclip {
+  gsave matrix setmatrix clippath .motionclipbegin {
+    1 setgray 1 setalpha /Normal setblendmode rectfill .maskend .motionclipkeep
+  } if grestore
+} bind def
+
 % proc u /name .domotion
 /.domotion {
   dup motions exch known { motions exch get 1 index exch exec } if
   .motionbegin
   dup 0 eq { pop pop } {
-    1 eq { exec } { exec .motionend } ifelse
+    1 eq { exec } { .motionclip clipsave initclip exec cliprestore .motionend } ifelse
   } ifelse
 } bind def
 

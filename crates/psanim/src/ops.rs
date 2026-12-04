@@ -592,6 +592,16 @@ fn take_clip(ctx: &Shared) -> Option<ClipMask> {
 /// on a fresh layer, and true; or false when the clip is empty and there
 /// is nothing to paint.
 fn mask_begin(i: &mut Interp, ctx: &Shared) -> OpResult {
+    mask_begin_as(
+        i,
+        ctx,
+        "`blurred`, `glowing`, `blurlayer`, `glowlayer`, `vignette` or `filmgrain`",
+        "`4 { << /Alpha 0.5 >> begingroup ... endgroup } blurred`",
+    )
+}
+
+/// [`mask_begin`] for `who`, which an error names, with `example`.
+pub(crate) fn mask_begin_as(i: &mut Interp, ctx: &Shared, who: &str, example: &str) -> OpResult {
     if groups_open(i) > 0 {
         // The effect asking for the mask refuses to run here, naming
         // itself; painting the mask would mark the group's layer.
@@ -642,12 +652,7 @@ fn mask_begin(i: &mut Interp, ctx: &Shared) -> OpResult {
         i.push_bool(false);
         return Ok(());
     }
-    begin_layer(
-        i,
-        ctx,
-        "`blurred`, `glowing`, `blurlayer`, `glowlayer`, `vignette` or `filmgrain`",
-        "`4 { << /Alpha 0.5 >> begingroup ... endgroup } blurred`",
-    )?;
+    begin_layer(i, ctx, who, example)?;
     i.push_numbers(&[x0, y0, x1 - x0, y1 - y0]);
     i.push_bool(true);
     Ok(())

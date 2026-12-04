@@ -120,8 +120,9 @@ pub(crate) struct Ctx {
     /// Each `faded` / `blended` running its body as a transparency group
     /// (because one was open around it), innermost last.
     pub fades: Vec<FadeGroup>,
-    /// The pose each open motion will place its layer under.
-    pub poses: Vec<crate::motion::Pose>,
+    /// The pose each open motion will place its layer under, and the clip
+    /// in force where it began, which the placed layer stays inside.
+    pub poses: Vec<(crate::motion::Pose, MotionClip)>,
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
@@ -234,6 +235,24 @@ pub(crate) struct ClipMask {
     pub alpha: Vec<u8>,
     /// The pixels with any coverage (x0, y0, x1, y1); outside it, nothing.
     pub support: [usize; 4],
+}
+
+/// The clip in force where a moving motion began (#233). Its body is
+/// drawn under the clip and then moved, so the placed layer is confined
+/// to the clip again.
+#[derive(Clone, Debug)]
+pub(crate) enum MotionClip {
+    /// Nothing is clipped away.
+    All,
+    /// Everything is clipped away: the motion shows nothing.
+    Empty,
+    /// An upright rectangle on whole canvas pixels (x0, y0, x1, y1), as
+    /// `within`, `fitted` and a placed component leave: no mask to paint.
+    /// One with a fractional edge is a `Mask`, so that its soft edge is
+    /// PSCat's own, as when the drawing is at rest.
+    Rect([f64; 4]),
+    /// Any other clip, as coverage.
+    Mask(ClipMask),
 }
 
 /// How a layer combinator finishes its layer.
@@ -504,7 +523,11 @@ impl Ctx {
         for m in ends.into_iter().filter_map(|e| e.clip) {
             self.recycle_mask(m);
         }
-        self.poses.clear();
+        for (_, c) in std::mem::take(&mut self.poses) {
+            if let MotionClip::Mask(m) = c {
+                self.recycle_mask(m);
+            }
+        }
         self.fades.clear();
         self.views.clear();
         self.comps.clear();

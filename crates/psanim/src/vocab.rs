@@ -9,12 +9,13 @@
 use pscat::host::{PathSegment, Value};
 use pscat::{Interp, PsError};
 
+use crate::ctx::MotionClip;
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
-    OpResult, Shared, begin_layer, ease_named, fail, flat_path, put_spare, refuse_unclosed_inside,
-    reg, with_canvas_pixels,
+    OpResult, Shared, begin_layer, ease_named, fail, flat_path, mask_begin_as, put_spare,
+    refuse_unclosed_inside, reg, with_canvas_pixels,
 };
-use crate::raster::{self, Placement};
+use crate::raster::{self, Cover, Placement};
 use crate::{code, pathmath};
 
 /// The libraries `use` can load: name, source, one line on what it is for.
@@ -818,20 +819,65 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         } else if pose.at_rest() {
             1
         } else {
-            begin_layer(
-                i,
-                ctx,
-                "a motion while it moves (`enters`, `entering`, `leaving`, `emphasized`, ...)",
-                "`t /rise { << /Alpha 0.5 >> begingroup ... endgroup } enters`",
-            )?;
-            ctx.borrow_mut().poses.push(pose);
+            begin_layer(i, ctx, MOVING, MOVING_EXAMPLE)?;
+            ctx.borrow_mut().poses.push((pose, MotionClip::All));
             2
         };
         i.push_int(code);
         Ok(())
     });
+    // .motionclipbegin, with the clip as the current path in device space
+    // (`.motionclip` in pkmotion): note the clip the open motion's layer
+    // is placed inside, and false; or, for a clip that is not an upright
+    // rectangle, open a layer to paint its coverage through, and the
+    // rectangle to paint and true (`.maskend` and `.motionclipkeep` finish).
+    reg(interp, ctx, ".motionclipbegin", |i, ctx| {
+        let (w, h) = i.canvas_size();
+        let path = i.current_path()?;
+        let whole = |v: f64| (v - v.round()).abs() < 1e-6;
+        let clip = match upright_rect(&path) {
+            Some(r) if r[2] <= r[0] || r[3] <= r[1] => Some(MotionClip::Empty),
+            Some(r) if r.iter().all(|v| whole(*v)) => {
+                let r = r.map(f64::round);
+                let r = [
+                    r[0].max(0.0),
+                    r[1].max(0.0),
+                    r[2].min(f64::from(w)),
+                    r[3].min(f64::from(h)),
+                ];
+                Some(if r[2] <= r[0] || r[3] <= r[1] {
+                    MotionClip::Empty
+                } else if r == [0.0, 0.0, f64::from(w), f64::from(h)] {
+                    MotionClip::All
+                } else {
+                    MotionClip::Rect(r)
+                })
+            }
+            _ => None,
+        };
+        let clip = match clip {
+            Some(c) => c,
+            None => {
+                mask_begin_as(i, ctx, MOVING, MOVING_EXAMPLE)?;
+                let painting = i.pop_bool()?;
+                i.push_bool(painting);
+                if painting {
+                    return Ok(());
+                }
+                taken_motion_clip(ctx)
+            }
+        };
+        set_motion_clip(ctx, clip)?;
+        i.push_bool(false);
+        Ok(())
+    });
+    // .motionclipkeep: the coverage `.maskend` kept is the open motion's clip.
+    reg(interp, ctx, ".motionclipkeep", |_, ctx| {
+        let clip = taken_motion_clip(ctx);
+        set_motion_clip(ctx, clip)
+    });
     reg(interp, ctx, ".motionend", |i, ctx| {
-        let Some(pose) = ctx.borrow_mut().poses.pop() else {
+        let Some((pose, motion_clip)) = ctx.borrow_mut().poses.pop() else {
             return fail(
                 ctx,
                 PsError::Rangecheck,
@@ -855,6 +901,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let Some(mut below) = ctx.borrow_mut().layers.pop() else {
             return fail(ctx, PsError::Rangecheck, "a motion's layer is missing");
         };
+        let rest = rest.filter(|_| !matches!(motion_clip, MotionClip::Empty));
         if let Some((x0, y0, x1, y1)) = rest {
             let (x0, y0, x1, y1) = (x0 as f64, y0 as f64, x1 as f64, y1 as f64);
             let (bw, bh) = (x1 - x0, y1 - y0);
@@ -882,10 +929,31 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             } else {
                 (x0 - reach, y0 - reach, x1 + reach, y1 + reach)
             };
-            let clip = if pose.mask {
+            let mut clip = if pose.mask {
                 (x0, y0, x1, y1)
             } else {
                 (0.0, 0.0, w as f64, h as f64)
+            };
+            // The clip in force where the motion began holds the placed
+            // layer too (#233); with a mask, both hold it.
+            let mut confine = |b: [f64; 4]| {
+                clip = (
+                    clip.0.max(b[0]),
+                    clip.1.max(b[1]),
+                    clip.2.min(b[2]),
+                    clip.3.min(b[3]),
+                );
+            };
+            let cover = match &motion_clip {
+                MotionClip::All | MotionClip::Empty => Cover::All,
+                MotionClip::Rect(r) => {
+                    confine(*r);
+                    Cover::All
+                }
+                MotionClip::Mask(m) => {
+                    confine(m.support.map(|v| v as f64));
+                    Cover::Mask(&m.alpha)
+                }
             };
             raster::composite_placed(
                 below.premultiplied_rgba8_mut(),
@@ -904,8 +972,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     opacity: pose.alpha,
                     src,
                     clip,
+                    cover,
                 },
             );
+        }
+        if let MotionClip::Mask(m) = motion_clip {
+            ctx.borrow_mut().recycle_mask(m);
         }
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
         put_spare(ctx, layer, dirty);
@@ -1254,6 +1326,85 @@ fn parse_clock(text: &str) -> Option<f64> {
         return None;
     }
     Some(f64::from(h) * 3600.0 + f64::from(m) * 60.0 + s)
+}
+
+/// Who opens a layer for a moving motion, and an example, for an error.
+const MOVING: &str = "a motion while it moves (`enters`, `entering`, `leaving`, `emphasized`, ...)";
+const MOVING_EXAMPLE: &str = "`t /rise { << /Alpha 0.5 >> begingroup ... endgroup } enters`";
+
+/// The box (x0, y0, x1, y1) of `path` when it is one upright rectangle,
+/// with zero area for an empty clip (a lone moveto, a flat box); `None`
+/// for any other shape (rotated, curved, several subpaths).
+fn upright_rect(path: &[PathSegment]) -> Option<[f64; 4]> {
+    let mut pts: Vec<(f64, f64)> = Vec::with_capacity(5);
+    let mut moves = 0;
+    for s in path {
+        match *s {
+            PathSegment::MoveTo(x, y) => {
+                moves += 1;
+                pts.push((x, y));
+            }
+            PathSegment::LineTo(x, y) => pts.push((x, y)),
+            PathSegment::CurveTo(..) => return None,
+            PathSegment::Close => {}
+        }
+    }
+    if moves != 1 || !matches!(path.first(), Some(PathSegment::MoveTo(..))) {
+        return None;
+    }
+    let b = pts.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, &(x, y)| [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)],
+    );
+    if b[2] <= b[0] || b[3] <= b[1] {
+        // A lone point or a flat box: nothing is inside.
+        return Some([b[0], b[1], b[0], b[1]]);
+    }
+    if pts.len() == 5 && pts[4] == pts[0] {
+        pts.pop();
+    }
+    let near = |a: f64, v: f64| (a - v).abs() < 1e-6;
+    let corner =
+        |&(x, y): &(f64, f64)| (near(x, b[0]) || near(x, b[2])) && (near(y, b[1]) || near(y, b[3]));
+    let upright = (0..pts.len()).all(|k| {
+        let (p, q) = (pts[k], pts[(k + 1) % pts.len()]);
+        near(p.0, q.0) != near(p.1, q.1)
+    });
+    (pts.len() == 4 && pts.iter().all(corner) && upright).then_some(b)
+}
+
+/// The clip `.maskend` kept, as a motion's: none when it covers the canvas.
+fn taken_motion_clip(ctx: &Shared) -> MotionClip {
+    let mut c = ctx.borrow_mut();
+    match c.clip_taken.take().flatten() {
+        None => MotionClip::All,
+        Some(m) if m.support[2] <= m.support[0] => {
+            c.recycle_mask(m);
+            MotionClip::Empty
+        }
+        Some(m) => MotionClip::Mask(m),
+    }
+}
+
+/// Make `clip` the clip of the innermost open motion.
+fn set_motion_clip(ctx: &Shared, clip: MotionClip) -> OpResult {
+    let mut c = ctx.borrow_mut();
+    let Some(top) = c.poses.last_mut() else {
+        drop(c);
+        if let MotionClip::Mask(m) = clip {
+            ctx.borrow_mut().recycle_mask(m);
+        }
+        return fail(ctx, PsError::Rangecheck, "a motion's clip without a motion");
+    };
+    if let MotionClip::Mask(m) = std::mem::replace(&mut top.1, clip) {
+        c.recycle_mask(m);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -163,6 +163,119 @@ fn a_masked_motion_never_leaves_the_drawings_box_and_a_wipe_shows_part_of_it() {
 }
 
 #[test]
+fn a_moving_layer_stays_inside_the_clip_it_began_in() {
+    // #233: the body is drawn under the clip and then moved; the placed
+    // layer is confined to that clip again. The box [20 10 100 60] is
+    // pixels x 20..120, y 50..110.
+    for motion in [
+        "/rise",
+        "/drop",
+        "/slide-left",
+        "/slide-right",
+        "/pop",
+        "/focus",
+    ] {
+        for u in [0.1, 0.4, 0.8] {
+            let mut m = load(&format!(
+                "/scene {{ [20 10 100 60] {{ {u} {motion} {{ 1 1 1 setrgbcolor 0 0 100 30 rectfill }} motion }} within }} def"
+            ));
+            if let Some((x0, y0, x1, y1, _)) = ink_at(&mut m, 0.0) {
+                assert!(
+                    x0 >= 20 && x1 <= 120 && y0 >= 50 && y1 <= 110,
+                    "{motion} at {u}: {x0} {y0} {x1} {y1}"
+                );
+            }
+        }
+    }
+    // Before the fix, a rise inside the box showed below it.
+    let mut m = load(
+        "/scene { [20 10 100 60] { 0.5 /rise { 1 1 1 setrgbcolor 0 0 100 30 rectfill } motion } within } def",
+    );
+    assert_eq!(ink_at(&mut m, 0.0).map(|b| b.3), Some(110));
+    // A curved clip: every pixel painted lies inside the circle.
+    let mut m = load(
+        "/scene { gsave newpath 100 60 40 0 360 arc clip newpath
+           0.3 /rise { 1 1 1 setrgbcolor 60 30 80 40 rectfill } motion grestore } def",
+    );
+    let f = m.render_at(0.0).unwrap();
+    let mut painted = 0;
+    for y in 0..f.height {
+        for x in 0..f.width {
+            let o = ((y * f.width + x) * 4) as usize;
+            if f.premultiplied[o + 3] > 0 && f.premultiplied[o] > 8 {
+                painted += 1;
+                let (dx, dy) = (x as f64 + 0.5 - 100.0, y as f64 + 0.5 - 60.0);
+                assert!(
+                    (dx * dx + dy * dy).sqrt() < 41.0,
+                    "({x}, {y}) is outside the circle"
+                );
+            }
+        }
+    }
+    assert!(painted > 500, "{painted}");
+    // Nested boxes, one rotated: confined to the outer box and the turned one.
+    let mut m = load(
+        "/scene { [20 10 100 60] { [10 10 200 30] { 0.3 /slide-left { 1 1 1 setrgbcolor 0 0 90 20 rectfill } motion } within } within } def",
+    );
+    let (_, _, x1, _, _) = ink_at(&mut m, 0.0).unwrap();
+    assert!(x1 <= 120, "{x1}");
+    // Everything clipped away: nothing shows.
+    let mut m = load(
+        "/scene { gsave newpath 50 50 0 0 rectclip 0.5 /rise { 1 1 1 setrgbcolor 0 0 200 120 rectfill } motion grestore } def",
+    );
+    assert!(ink_at(&mut m, 0.0).is_none());
+    // A component's box holds its motions.
+    let mut m = load(
+        "/c << /Size [100 60] /Duration 4 /Scene { 0.5 /rise { 1 1 1 setrgbcolor 0 0 100 30 rectfill } motion } >> component
+         /scene { /c << /Box [20 10 100 60] >> place } def",
+    );
+    let (x0, y0, x1, y1, _) = ink_at(&mut m, 0.0).unwrap();
+    assert!(
+        x0 >= 20 && x1 <= 120 && y0 >= 50 && y1 <= 110,
+        "{x0} {y0} {x1} {y1}"
+    );
+}
+
+#[test]
+fn a_rectangle_clip_read_from_its_path_matches_one_painted_through() {
+    // An upright box on whole pixels is read from the clip path; any other
+    // clip, a box with a fractional edge among them, is painted through as
+    // coverage. The same box both ways gives the same pixels.
+    for (box_, scale) in [
+        ((20.0, 10.0, 100.0, 60.0), 1.0),
+        ((20.3, 10.6, 99.5, 60.25), 1.0),
+        ((20.0, 10.0, 100.0, 60.0), 1.5),
+    ] {
+        let (x, y, w, h): (f64, f64, f64, f64) = box_;
+        let body = "0.4 /rise { 1 0.5 0.25 setrgbcolor 0 0 200 120 rectfill } motion";
+        let rect =
+            format!("/scene {{ gsave newpath {x} {y} {w} {h} rectclip {body} grestore }} def");
+        // Five points, one of them halfway along an edge: not read as a box.
+        let path = format!(
+            "/scene {{ gsave newpath {x} {y} moveto {mx} {y} lineto {x1} {y} lineto {x1} {y1} lineto {x} {y1} lineto closepath clip newpath {body} grestore }} def",
+            mx = x + w / 2.0,
+            x1 = x + w,
+            y1 = y + h
+        );
+        let opts = Options {
+            scale: psanim::Scale::Factor(scale),
+            ..Options::default()
+        };
+        let mut a = Movie::load(&format!("{HEAD}{rect}"), &opts).unwrap();
+        let mut b = Movie::load(&format!("{HEAD}{path}"), &opts).unwrap();
+        let (pa, pb) = (pixels(&mut a, 0.0), pixels(&mut b, 0.0));
+        let worst = pa
+            .iter()
+            .zip(&pb)
+            .map(|(p, q)| p.abs_diff(*q))
+            .max()
+            .unwrap();
+        assert_eq!(worst, 0, "{box_:?} at {scale}: differ by {worst}");
+        assert!(pa.iter().any(|v| *v > 0), "{box_:?}: nothing painted");
+    }
+}
+
+#[test]
 fn leaving_is_entering_run_backward() {
     let mut a = load(&format!(
         "{BLOCK} /scene {{ 0 2 {{ [/rise 1] {{ blk }} entering }} during }} def"
