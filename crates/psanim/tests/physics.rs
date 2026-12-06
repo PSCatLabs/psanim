@@ -89,7 +89,8 @@ const LAUNCHER: &str = "%!PS
 fn clicks_and_a_held_button_reach_step_from_a_csv() {
     // A CSV signal is read straight between its rows, so a press is a row
     // either side of each edge.
-    let csv = "t,mousedown,click!\n0,0,\n0.5,0,x\n1.0,0,x\n1.99,0,\n2.0,1,\n2.44,1,\n2.45,0,\n3.0,0,x\n";
+    let csv =
+        "t,mousedown,click!\n0,0,\n0.5,0,x\n1.0,0,x\n1.99,0,\n2.0,1,\n2.44,1,\n2.45,0,\n3.0,0,x\n";
     let opts = Options {
         signals: Signals::from_csv(csv).unwrap(),
         ..Options::default()
@@ -172,7 +173,10 @@ fn a_tray_of_balls_settles_without_overlap_and_wakes_when_struck() {
         .collect();
     assert_eq!(balls.len(), 20);
     for (i, a) in balls.iter().enumerate() {
-        assert!(a[1] >= 24.9 && a[0] >= 44.9 && a[0] <= 155.1, "inside the tray: {a:?}");
+        assert!(
+            a[1] >= 24.9 && a[0] >= 44.9 && a[0] <= 155.1,
+            "inside the tray: {a:?}"
+        );
         for b in &balls[i + 1..] {
             let d = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
             assert!(d > 9.5, "overlap {d}: {a:?} {b:?}");
@@ -181,7 +185,10 @@ fn a_tray_of_balls_settles_without_overlap_and_wakes_when_struck() {
     // A ball thrown in at 4 s wakes some.
     let struck = printed(&mut m, 4.4);
     let moving: usize = struck.lines().next().unwrap().parse().unwrap();
-    assert!(moving >= 2, "{moving} moving after the strike: the ball and one it woke");
+    assert!(
+        moving >= 2,
+        "{moving} moving after the strike: the ball and one it woke"
+    );
 }
 
 #[test]

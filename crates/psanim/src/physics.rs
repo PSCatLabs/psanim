@@ -26,9 +26,9 @@ use crate::ops::{Shared, fail, reg};
 
 /// The most worlds one movie may make: they are meant to be made in setup.
 pub const MAX_WORLDS: usize = 64;
-/// The most fixed steps one `worldstep` runs: a second of world time at
-/// the default step. Time beyond it is dropped.
-pub const MAX_STEPS_PER_CALL: usize = 960;
+/// The most world time one `worldstep` runs, seconds. Time beyond it is
+/// dropped.
+pub const MAX_SECONDS_PER_CALL: f64 = 1.0;
 /// The most pieces a step is cut into so that no ball moves more than
 /// half its radius in one piece (no tunnelling through a thin wall).
 const MAX_PIECES: usize = 64;
@@ -369,7 +369,11 @@ impl Statics {
                         w: *w,
                         h: *h,
                     }),
-                    _ => return Err(format!("{what} is a box [x y w h] with some width and height")),
+                    _ => {
+                        return Err(format!(
+                            "{what} is a box [x y w h] with some width and height"
+                        ));
+                    }
                 }
             }
         }
@@ -581,13 +585,17 @@ pub struct Outcome {
 
 /// Advance `balls` by `dt` seconds of world time in fixed steps, carrying
 /// the part of a step left over in `lag` and the world's clock in `time`.
-pub fn advance(
+///
+/// `charge` is told of each fixed step's contact tests as it goes, so the
+/// interpreter's budgets and the host's stop flag can end a long call.
+pub fn advance<E>(
     st: &Statics,
     balls: &mut Vec<Ball>,
     lag: &mut f64,
     time: &mut f64,
     dt: f64,
-) -> Outcome {
+    mut charge: impl FnMut(u64) -> Result<(), E>,
+) -> Result<Outcome, E> {
     let h = st.rules.step;
     let mut out = Outcome::default();
     let total = *lag + dt.max(0.0);
@@ -597,7 +605,7 @@ pub fn advance(
     if n < 0.0 {
         n = 0.0;
     }
-    let steps = (n as usize).min(MAX_STEPS_PER_CALL);
+    let steps = (n as usize).min((MAX_SECONDS_PER_CALL / h).ceil() as usize);
     *lag = if steps as f64 == n {
         (total - n * h).max(0.0)
     } else {
@@ -605,9 +613,11 @@ pub fn advance(
     };
     for _ in 0..steps {
         *time += h;
+        let before = out.work;
         fixed_step(st, balls, *time, &mut out);
+        charge(out.work - before)?;
     }
-    out
+    Ok(out)
 }
 
 fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome) {
@@ -623,10 +633,7 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
         }
     }
     let reach = r.radius * 0.5;
-    let mut pieces = ((fastest2.sqrt() * h) / reach).ceil();
-    if !(pieces >= 1.0) {
-        pieces = 1.0;
-    }
+    let pieces = ((fastest2.sqrt() * h) / reach).ceil().max(1.0);
     let pieces = (pieces as usize).min(MAX_PIECES);
     let hs = h / pieces as f64;
     // Past the cut, a ball is slowed to what the cut allows.
@@ -634,7 +641,11 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
     let rest_speed = 2.0 * (r.gravity.0 * r.gravity.0 + r.gravity.1 * r.gravity.1).sqrt() * h;
     // A ball resting on something rolls: no friction holds it on a slope
     // (it rolls off the top of a pin), and rolling slows it a little.
-    let roll = (ROLL_DRAG * hs).min(1.0);
+    let feel = Feel {
+        rest_speed,
+        roll: (ROLL_DRAG * hs).min(1.0),
+        time,
+    };
     let mut order: Vec<usize> = Vec::with_capacity(balls.len());
     let mut touched = vec![false; balls.len()];
     let mut from: Vec<(f64, f64)> = Vec::with_capacity(balls.len());
@@ -664,12 +675,12 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
                 if b.rest >= r.sleep_time {
                     continue;
                 }
-                if statics_contacts(st, b, from[k], rest_speed, roll, pass == 0, time, out) {
+                if statics_contacts(st, b, from[k], &feel, pass == 0, out) {
                     touched[k] = true;
                 }
             }
             if pass < PASSES {
-                ball_contacts(st, balls, &mut order, &mut touched, rest_speed, roll, out);
+                ball_contacts(st, balls, &mut order, &mut touched, &feel, out);
             }
         }
         // Pockets and bounds take balls out.
@@ -728,18 +739,33 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
     }
 }
 
+/// What every contact in a piece shares.
+#[derive(Clone, Copy)]
+struct Feel {
+    /// Below this approach speed a contact is resting: no bounce, and the
+    /// ball rolls.
+    rest_speed: f64,
+    /// The share of a resting ball's tangential speed rolling takes away.
+    roll: f64,
+    /// World time at the end of the step, for events.
+    time: f64,
+}
+
 /// Push `b` out of the pins and walls it overlaps, and bounce it. True if
 /// it touched any.
 fn statics_contacts(
     st: &Statics,
     b: &mut Ball,
     from: (f64, f64),
-    rest_speed: f64,
-    roll: f64,
+    feel: &Feel,
     report: bool,
-    time: f64,
     out: &mut Outcome,
 ) -> bool {
+    let Feel {
+        rest_speed,
+        roll,
+        time,
+    } = *feel;
     let Some(cell) = st.grid.cell_of(b.x, b.y) else {
         return false;
     };
@@ -758,7 +784,11 @@ fn statics_contacts(
                 continue;
             }
             let d = d2.sqrt();
-            let (nx, ny) = if d > 0.0 { (dx / d, dy / d) } else { (0.0, 1.0) };
+            let (nx, ny) = if d > 0.0 {
+                (dx / d, dy / d)
+            } else {
+                (0.0, 1.0)
+            };
             (nx, ny, reach - d, Some(item))
         } else {
             let s = &st.segs[item - st.pins.len()];
@@ -820,10 +850,12 @@ fn ball_contacts(
     balls: &mut [Ball],
     order: &mut Vec<usize>,
     touched: &mut [bool],
-    rest_speed: f64,
-    roll: f64,
+    feel: &Feel,
     out: &mut Outcome,
 ) {
+    let Feel {
+        rest_speed, roll, ..
+    } = *feel;
     let r = &st.rules;
     let n = balls.len();
     if n < 2 {
@@ -840,8 +872,16 @@ fn ball_contacts(
             if balls[j].x - balls[i].x >= reach {
                 break;
             }
-            let wi = if balls[i].rest >= r.sleep_time { 0.0 } else { 1.0 };
-            let wj = if balls[j].rest >= r.sleep_time { 0.0 } else { 1.0 };
+            let wi = if balls[i].rest >= r.sleep_time {
+                0.0
+            } else {
+                1.0
+            };
+            let wj = if balls[j].rest >= r.sleep_time {
+                0.0
+            } else {
+                1.0
+            };
             if wi + wj == 0.0 {
                 continue;
             }
@@ -854,7 +894,11 @@ fn ball_contacts(
             touched[i] = true;
             touched[j] = true;
             let d = d2.sqrt();
-            let (nx, ny) = if d > 0.0 { (dx / d, dy / d) } else { (0.0, 1.0) };
+            let (nx, ny) = if d > 0.0 {
+                (dx / d, dy / d)
+            } else {
+                (0.0, 1.0)
+            };
             let pen = reach - d;
             let wsum = wi + wj;
             balls[i].x -= nx * pen * wi / wsum;
@@ -989,7 +1033,11 @@ fn statics_for(ctx: &Shared, id: &Value) -> Result<Rc<Statics>, PsError> {
 fn pop_number(i: &mut Interp, ctx: &Shared, what: &str) -> Result<f64, PsError> {
     match i.pop_value()?.as_f64() {
         Some(x) if x.is_finite() => Ok(x),
-        _ => fail(ctx, PsError::Typecheck, format!("{what} must be a finite number")),
+        _ => fail(
+            ctx,
+            PsError::Typecheck,
+            format!("{what} must be a finite number"),
+        ),
     }
 }
 
@@ -1011,7 +1059,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     return fail(
                         ctx,
                         PsError::Limitcheck,
-                        format!("more than {MAX_WORLDS} different worlds: make each world once, in setup, and keep it"),
+                        format!(
+                            "more than {MAX_WORLDS} different worlds: make each world once, in setup, and keep it"
+                        ),
                     );
                 }
                 None => {
@@ -1039,8 +1089,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             ("Radius".into(), Value::Real(r.radius)),
             ("SleepTime".into(), Value::Real(r.sleep_time)),
             ("MaxBalls".into(), Value::Int(r.max_balls as i64)),
-            ("Pins".into(), spec.get("Pins").cloned().unwrap_or_else(empty)),
-            ("Walls".into(), spec.get("Walls").cloned().unwrap_or_else(empty)),
+            (
+                "Pins".into(),
+                spec.get("Pins").cloned().unwrap_or_else(empty),
+            ),
+            (
+                "Walls".into(),
+                spec.get("Walls").cloned().unwrap_or_else(empty),
+            ),
             (
                 "Pockets".into(),
                 spec.get("Pockets").cloned().unwrap_or_else(empty),
@@ -1067,8 +1123,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             Ok(b) => b,
             Err(msg) => return fail(ctx, PsError::Typecheck, msg),
         };
-        let out = advance(&st, &mut balls, &mut lag, &mut time, dt);
-        i.check_limits(out.work / TESTS_PER_STEP + 1)?;
+        let out = advance(&st, &mut balls, &mut lag, &mut time, dt, |work| {
+            i.check_limits(work / TESTS_PER_STEP + 1)
+        })?;
         i.push_value(&balls_value(&balls))?;
         i.push_real(lag);
         i.push_real(time);
@@ -1129,6 +1186,10 @@ mod tests {
         Value::Array(v.iter().map(|x| Value::Real(*x)).collect())
     }
 
+    fn step(st: &Statics, balls: &mut Vec<Ball>, lag: &mut f64, t: &mut f64, dt: f64) -> Outcome {
+        advance::<()>(st, balls, lag, t, dt, |_| Ok(())).unwrap()
+    }
+
     fn ball(x: f64, y: f64, vx: f64, vy: f64, id: i64) -> Ball {
         Ball {
             x,
@@ -1150,7 +1211,7 @@ mod tests {
         let mut balls = vec![ball(100.0, 50.0, 0.0, 0.0, 0)];
         let (mut lag, mut t) = (0.0, 0.0);
         for _ in 0..120 {
-            advance(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0);
+            step(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0);
         }
         let b = &balls[0];
         assert!((b.y - 5.0).abs() < 0.5, "resting on the floor: {b:?}");
@@ -1171,7 +1232,7 @@ mod tests {
         let mut balls = vec![ball(0.0, 0.0, 20000.0, 0.0, 0)];
         let (mut lag, mut t) = (0.0, 0.0);
         for _ in 0..30 {
-            advance(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0);
+            step(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0);
             assert!(balls[0].x < 100.0, "{:?}", balls[0]);
         }
     }
@@ -1180,14 +1241,17 @@ mod tests {
     fn a_pin_hit_is_an_event_and_a_pocket_takes_the_ball() {
         let st = Statics::from_spec(&spec(vec![
             ("Pins", Value::Array(vec![nums(&[100.0, 100.0, 4.0])])),
-            ("Pockets", Value::Array(vec![nums(&[0.0, 0.0, 300.0, 20.0])])),
+            (
+                "Pockets",
+                Value::Array(vec![nums(&[0.0, 0.0, 300.0, 20.0])]),
+            ),
         ]))
         .unwrap();
         let mut balls = vec![ball(101.0, 200.0, 0.0, 0.0, 7)];
         let (mut lag, mut t) = (0.0, 0.0);
         let mut events = Vec::new();
         for _ in 0..60 {
-            events.extend(advance(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0).events);
+            events.extend(step(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0).events);
         }
         assert!(balls.is_empty());
         assert_eq!(events[0].kind, Kind::Pin);
@@ -1202,7 +1266,7 @@ mod tests {
         let (mut lag, mut t) = (0.0, 0.0);
         let mut balls = Vec::new();
         for _ in 0..1000 {
-            advance(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
+            step(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
         }
         assert_eq!((t * 240.0).round(), 4000.0);
         assert!(lag < 1e-9);
@@ -1230,18 +1294,25 @@ mod tests {
         let (mut lag, mut t) = (0.0, 0.0);
         let mut on_arc = 0;
         for _ in 0..240 {
-            advance(&st, &mut balls, &mut lag, &mut t, 1.0 / 240.0);
+            step(&st, &mut balls, &mut lag, &mut t, 1.0 / 240.0);
             let b = &balls[0];
             if b.y > 350.0 {
                 on_arc += 1;
                 let d = ((b.x - 150.0) * (b.x - 150.0) + (b.y - 300.0) * (b.y - 300.0)).sqrt();
-                assert!(d > 140.0 - 5.0 - 1.0 && d < 140.0 - 5.0 + 0.5, "off the arc at {b:?}: {d}");
+                assert!(
+                    d > 140.0 - 5.0 - 1.0 && d < 140.0 - 5.0 + 0.5,
+                    "off the arc at {b:?}: {d}"
+                );
             }
             if b.x < 20.0 {
                 break;
             }
         }
         assert!(on_arc > 20, "it went round: {on_arc} steps on the arc");
-        assert!(balls[0].x < 150.0, "and came down the far side: {:?}", balls[0]);
+        assert!(
+            balls[0].x < 150.0,
+            "and came down the far side: {:?}",
+            balls[0]
+        );
     }
 }
