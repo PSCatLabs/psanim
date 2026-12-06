@@ -257,11 +257,12 @@ compact 1 eq {
     /flights [flights aload pop [now pend 0 get pend 1 get]] def
     /pend pend 2 pend length 2 sub getinterval def } if
   /landed 0 def
-  /flights [ flights { dup 0 get now exch sub ft ge { pop /landed landed 1 add def } if } forall ] def
+  flights length 0 gt {
+    /flights [ flights { dup 0 get now exch sub ft ge { pop /landed landed 1 add def } if } forall ] def } if
   landed { /balls balls 1 add def pour } repeat
   /want balls cap min def
   owed 0 gt frame 2 mod 0 eq and { /owed owed 1 sub def /balls balls 1 add def pour }
-    { tray worldcount want lt frame 2 mod 1 eq and { pour } if } ifelse
+    { tray worldcount want lt frame 2 mod 1 eq and landed 0 eq and { pour } if } ifelse
   tray worldcount want 6 add gt balls cap lt or owed 0 eq pend length 0 eq and flights length 0 eq and or
     tray worldcount want gt and {
     /best -1 def /bk 1e9 def                              % the feeder takes from the bottom of the far end
