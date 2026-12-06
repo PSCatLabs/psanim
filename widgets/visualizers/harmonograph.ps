@@ -156,13 +156,13 @@ ifelse
       compact 1 eq { /hgca hgal 0.8 hgflash 0.2 mul add mul def } if
       compact 1 eq {
         1 setgray
-        1.1 setlinewidth
+        0.9 setlinewidth
         hgca setalpha stroke
       } {
         1 0.62 0.25 setrgbcolor                            % the halo, amber
         gsave 3 setlinewidth hgca 0.14 mul setalpha stroke grestore
         1 0.93 0.76 setrgbcolor                            % the ink, cream
-        0.8 hgflash 0.9 mul add setlinewidth
+        0.8 hgflash 0.5 mul add setlinewidth
         hgca setalpha stroke
       } ifelse
     } for
@@ -184,7 +184,7 @@ ifelse
 
 /hgrest {
   % The pendulums laid down: a small dim figure at a fixed phase. Nothing here moves.
-  /hgamp 0.3 def /hgd 0.08 hgdk mul def /hgph 40 def /hgflash 0 def
+  /hgamp 0.4 def /hgd 0.08 hgdk mul def /hgph 40 def /hgflash 0 def
   hgratios hgdefault get aload pop 0.5
   hgfigure
 } def
@@ -230,6 +230,6 @@ ifelse
     hgfigure
     hgratios hgi1 get aload pop hgw
     hgfigure
-    compact 0 eq { hgi1 hgtext hgnote } if
+    compact 0 eq { hgw 0.5 ge { hgi1 } { hgi0 } ifelse hgtext hgnote } if
   } ifelse
 } def
