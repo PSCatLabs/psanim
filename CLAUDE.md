@@ -38,7 +38,8 @@ current state lives"). Never commit a status or handoff note.
 - **The pk libraries** are PostScript in `crates/psanim/lib/`, compiled
   into the binary and loaded by a movie with `/pkmotion use`; their
   native halves are in `src/vocab.rs`, `src/motion.rs`, `src/code.rs`,
-  `src/listen.rs` (pkaudio's beat and silence rules).
+  `src/listen.rs` (pkaudio's beat and silence rules), `src/physics.rs`
+  (pkphysics's step, which keeps no state between calls).
   `docs/vocabulary-design.md` says why they are shaped as they are.
   Library words that run a caller's procedure must not leave a
   dictionary open around it.

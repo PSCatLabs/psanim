@@ -1,0 +1,106 @@
+%!PS
+% pkphysics: balls that fall, bounce off pins and walls, knock into each
+% other, come to rest and drop into pockets.
+%
+% A world is made once, in setup, and lives in the movie's `step` state:
+%
+%   /board << /Pins [[x y r] ...] /Walls [[x0 y0 x1 y1 ...] ...]
+%             /Pockets [[x y w h] ...] >> worldnew def
+%   /step { ... board x y vx vy worldadd pop ... board dt worldstep } def
+%   /scene { board { 4 0 360 arc fill pop } worldballs } def   % x y id
+%
+% The stepping is native (deterministic, the same in the browser); the
+% world is a plain dictionary, so the engine's checkpoints keep it and a
+% seek replays it. Nothing here draws: the movie draws what it reads.
+%
+% Read-only keys of a world: /Pins /Walls /Pockets (as given), /Radius,
+% /Time (seconds the world has run), /Balls (records [x y vx vy id rest]).
+
+/.worldkinds [/pin /pocket /lost] def
+
+% spec worldnew w
+/worldnew { .worldnew } bind def
+
+% w x y vx vy worldadd id      a ball, moving; -1 if the world is full
+/worldadd {
+  4 index dup /Id get exch dup /Balls get exch /Next get   % w x y vx vy id balls next
+  7 3 roll .worldadd                                       % w balls next id
+  exch 3 index exch /Next exch put                         % w balls id
+  exch 2 index exch /Balls exch put                        % w id
+  exch pop
+} bind def
+
+% w .worldtally -      note the last step's hits: pins' and pockets' times, pockets' counts
+/.worldtally {
+  dup /Events get                                          % w ev
+  0 4 2 index length 1 sub {                               % w ev k
+    1 index exch 4 getinterval aload pop                   % w ev kind index ball time
+    exch pop 3 -1 roll                                     % w ev index time kind
+    dup 0 eq {
+      pop 3 index /PinAt get 3 1 roll put                  % w ev
+    } {
+      1 eq {
+        3 index /PocketAt get 2 index 3 -1 roll put        % w ev index
+        2 index /PocketCount get exch 2 copy get 1 add put % w ev
+      } { pop pop } ifelse
+    } ifelse
+  } for
+  pop pop
+} bind def
+
+% w dt worldstep -     advance the world by dt seconds (in `step`, give it dt)
+/worldstep {
+  exch dup dup /Id get exch dup /Balls get exch dup /Lag get exch /Time get   % dt w id balls lag time
+  6 -1 roll .worldstep                                     % w balls lag time events
+  4 index exch /Events exch put
+  3 index exch /Time exch put
+  2 index exch /Lag exch put
+  1 index exch /Balls exch put                             % w
+  .worldtally
+} bind def
+
+% w proc worldballs -   proc gets x y id for each ball
+/worldballs {
+  exch /Balls get exch
+  [ { aload pop pop 3 1 roll pop pop } aload pop 10 -1 roll /exec load ] cvx
+  forall
+} bind def
+
+% w proc worldevents -  proc gets kind index ball for each thing the last
+% worldstep saw: /pin (index: the pin), /pocket (the pocket), /lost (-1)
+/worldevents {
+  exch /Events get exch                                    % ev proc
+  [ 2 index
+    { exch 4 getinterval aload pop pop 3 -1 roll .worldkinds exch get 3 1 roll } aload pop
+    18 -1 roll /exec load ] cvx                            % ev body
+  exch length 1 sub 0 4 3 -1 roll 4 -1 roll for
+} bind def
+
+% w worldcount n       balls in the world
+/worldcount { /Balls get length } bind def
+
+% w worldmoving n      balls not asleep
+/worldmoving {
+  dup /SleepTime get exch /Balls get 0 exch { 5 get 2 index lt { 1 add } if } forall
+  exch pop
+} bind def
+
+% w i worldpinage s    seconds of world time since pin i was last hit
+/worldpinage { exch dup /Time get exch /PinAt get 3 -1 roll get sub } bind def
+% w i worldpocketage s
+/worldpocketage { exch dup /Time get exch /PocketAt get 3 -1 roll get sub } bind def
+% w i worldpocketcount n
+/worldpocketcount { exch /PocketCount get exch get } bind def
+
+% cx cy r a0 a1 n worldarc [x0 y0 ... xn yn]    n segments of an arc,
+% for a curved wall: angles in degrees, counterclockwise from +x as `arc`
+/worldarc {
+  cvi 1 max 6 1 roll                                      % n cx cy r a0 a1
+  [ 7 1 roll                                              % [ n cx cy r a0 a1
+  0 1 7 index {                                           % [ n cx cy r a0 a1 k
+    6 index div 1 index 3 index sub mul 2 index add       % ... a
+    dup cos 4 index mul 6 index add exch sin 4 index mul 5 index add
+    8 2 roll                                              % move the point below the operands
+  } for
+  pop pop pop pop pop pop ]
+} bind def

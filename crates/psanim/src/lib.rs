@@ -64,6 +64,7 @@ mod paint;
 mod param;
 mod particles;
 pub mod pathmath;
+pub mod physics;
 pub mod plane;
 pub mod playlist;
 pub mod raster;

@@ -1080,3 +1080,73 @@ The integral over time of base + k × the signal: a position whose speed follows
 
 `audiophase` as it was at movie time t (now, if t is later): for something launched at t, `audiophase` minus this is how far it has travelled since, at the music's speed. A ring launched on each beat: `/audio.level 0.3 1.2 audiophase  /audio.level 0.3 1.2 0 audiobeattime audiophaseat sub`. For a t in the past it is steady, so it does not keep a frame awake; it costs at most a second of readings more than `audiophase`.
 
+## pkphysics: balls that bounce off pins and walls, rest and drop into pockets
+
+Load with `/pkphysics use`.
+
+### `worldnew`
+
+`dict  worldnew  w`
+
+A world of balls, made once in setup and kept by the movie (`/board << ... >> worldnew def`): a plain dictionary, so the engine's checkpoints keep it and a seek replays it. Fixed parts: /Pins [[x y r] ...] (a fourth number, [x y r kick], makes a bumper that throws a ball off at that much more speed), /Walls [[x0 y0 x1 y1 ...] ...] (each a line through two points or more: walls, rails, a curve from `worldarc`), /Pockets [[x y w h] ...] (a ball whose centre enters one is taken out and counted), /Bounds [x y w h] (a ball whose centre leaves it is taken out, as lost). Rules, with their defaults: /Gravity [0 -980], /Radius 5 (every ball's), /Restitution 0.5 (0 to 1), /Friction 0.1, /Step 1/240 (the fixed step, seconds), /MaxBalls 256, /HitSpeed 40 (the least approach speed that is a hit), /SleepSpeed 12 and /SleepTime 0.4 (a ball that slow and touching something that long is asleep: it holds still and others rest on it), /WakeSpeed 80 (a sleeping ball struck harder wakes). Canvas units and seconds throughout. An unknown key or a malformed entry is an error. Read-only keys of w: /Pins /Walls /Pockets as given, /Radius, /Time (seconds the world has run), /Balls (records [x y vx vy id rest]).
+
+### `worldadd`
+
+`w x y vx vy  worldadd  id`
+
+Add a ball at x y moving at vx vy (canvas units a second); leaves its id, a number never used before in this world, or -1 if the world holds /MaxBalls already. In `step`, as balls are launched; in setup, for balls there from the start.
+
+### `worldstep`
+
+`w dt  worldstep  -`
+
+Advance the world by dt seconds, natively, in fixed steps of /Step (the part of a step left over carries to the next call; at most a second a call): gravity, contacts with pins, walls and other balls (restitution, a little friction, so balls roll down rails; a contact that only grazes a wall does not bounce, so a rail of segments is smooth), sleep, pockets and bounds. A step is cut finer while a ball is fast, so none passes through a wall. In `step`: `board dt worldstep`. Deterministic: the same world, balls and steps give the same numbers to the bit, natively and in the browser. Charged to the budgets.
+
+### `worldballs`
+
+`w proc  worldballs  -`
+
+Run proc for each ball with `x y id` on the stack, in the order they were added; draw with it: `board { pop 5 0 360 arc fill } worldballs`. No dictionary is open around proc.
+
+### `worldevents`
+
+`w proc  worldevents  -`
+
+Run proc for each thing the last `worldstep` saw, in order, with `kind index ball` on the stack: /pin (index: the pin, in /Pins order; a hit at /HitSpeed or more), /pocket (the pocket; the ball is gone) or /lost (index -1; the ball left /Bounds). In `step`, right after `worldstep`, to count, pay out or fire a jackpot. The scene runs less often than `step`, so for drawing read `worldpinage` and `worldpocketcount`, which keep every step's.
+
+### `worldcount`
+
+`w  worldcount  n`
+
+How many balls are in the world.
+
+### `worldmoving`
+
+`w  worldmoving  n`
+
+How many balls are awake: 0 once every ball has come to rest or gone.
+
+### `worldpinage`
+
+`w i  worldpinage  s`
+
+Seconds of world time since pin i was last hit (about 1e9 if never): a pin that flashes, `board i worldpinage 0.25 lt`.
+
+### `worldpocketage`
+
+`w i  worldpocketage  s`
+
+Seconds of world time since a ball last dropped into pocket i (about 1e9 if never).
+
+### `worldpocketcount`
+
+`w i  worldpocketcount  n`
+
+How many balls have dropped into pocket i.
+
+### `worldarc`
+
+`cx cy r a0 a1 n  worldarc  pts`
+
+The points of an arc as n straight pieces, [x0 y0 ... xn yn], from angle a0 to a1 (degrees, counterclockwise from +x as `arc`, either way round): a curved wall or the top of a launch rail, `/Walls [ 150 300 140 0 180 48 worldarc ]`.
+
