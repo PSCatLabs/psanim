@@ -141,6 +141,25 @@ fn a_recorded_signal_is_read_at_the_time_so_it_wakes_as_time_moves() {
     assert!(check(&mut m, 2.5, 3.0, |_| {}));
 }
 
+/// #340: `signalat` reads a fixed movie time, one input: the frame sleeps
+/// as the clock moves, and wakes when the track changes at that time.
+#[test]
+fn a_signal_read_at_a_fixed_time_sleeps_until_the_track_changes_there() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /scene { /cpu 1 signalat 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    m.record_signal("cpu", 0.0, 0.0);
+    m.record_signal("cpu", 2.0, 1.0);
+    assert!(check(&mut m, 0.0, 3.0, |_| {}), "a fixed time does not move");
+    let r = reads(&m);
+    assert_eq!(r.signals, vec!["cpu".to_string()]);
+    assert!(!r.time);
+    // A new reading past that time leaves it be; one that moves it wakes it.
+    assert!(check(&mut m, 3.0, 3.5, |m| m.record_signal("cpu", 3.0, 0.5)));
+    assert!(!check(&mut m, 3.5, 3.5, |m| m.record_signal("cpu", 0.5, 1.0)));
+}
+
 #[test]
 fn events_wake_the_frame_when_they_change_what_it_reads() {
     // A toggle: the count of clicks so far.

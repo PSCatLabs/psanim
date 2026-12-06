@@ -735,6 +735,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "signalat",
+        "/name t  signalat  num",
+        "The host's signal name at movie time t, a fixed moment: a beat's time, a cursor. Interpolated between readings (the first value before the first, the last after the last), 0 for a signal the host did not give. The same as `/name t t 2 signalbetween 0 get`, as one input read, so a quiet frame may ask: `/audio.level beat signalat` is the loudness at that beat. `signalago` is the same read relative to now.",
+    ),
+    e(
+        "input",
         "signalseries",
         "/name span n  signalseries  [ v ... ]",
         "n readings of signal name spread over the last span seconds, oldest first, the last one now: the history for a sparkline. The readings move with now; for a window that must not shimmer use `signalbetween` on a grid.",
@@ -743,7 +749,7 @@ pub const API: &[ApiEntry] = &[
         "input",
         "signalbetween",
         "/name t0 t1 n  signalbetween  [ v ... ]",
-        "n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide.",
+        "n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide. n is 1 to 100000; one reading is the one at t1 (see `signalat`).",
     ),
     e(
         "input",

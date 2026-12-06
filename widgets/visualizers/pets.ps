@@ -51,7 +51,7 @@ ifelse
 % t pheard bool: was there sound at movie time t? (A fixed time, so a quiet
 % frame may ask.)
 /pheard {
-  dup -1.0e5 lt { pop false } { /audio.level exch dup 2 signalbetween 0 get pqlevel gt } ifelse
+  dup -1.0e5 lt { pop false } { /audio.level exch signalat pqlevel gt } ifelse
 } def
 
 % Sets quiet; the beats: nb (so far), tb0 and tb1 (the newest's time and
@@ -75,7 +75,7 @@ ifelse
     /bl tp 0 gt { 60 tp div } { 0.5 } ifelse def
     /since tb0 -1.0e5 gt { now tb0 sub } { 1.0e6 } ifelse def
     /since1 tb1 -1.0e5 gt { now tb1 sub } { 1.0e6 } ifelse def
-    /loud tb0 -1.0e5 gt { /audio.level tb0 tb0 2 signalbetween 0 get 0 max 1 min } { 0 } ifelse def
+    /loud tb0 -1.0e5 gt { /audio.level tb0 signalat 0 max 1 min } { 0 } ifelse def
     % the voice, bands 5 to 11, as Twiddle sings
     /sing 0 5 1 11 { 3 0.04 bandheld add } for 7 div 0.12 sub 1.8 mul 0 max 1 min def
     % a sway in time with the beat, while a tempo is followed and there is sound

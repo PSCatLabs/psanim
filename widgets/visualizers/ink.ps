@@ -22,7 +22,7 @@
 %                    quiet and goes on when the sound comes back, so the
 %                    page holds still in silence and nothing jumps after.
 %   colour and size  the 16 bands and the level as they were just after
-%                    the beat (0.06 s, signalbetween over that one moment):
+%                    the beat (0.06 s, signalat that one moment):
 %                    the bands' centre of mass picks the ink, the level the
 %                    size.
 %   where and shape  a hash of the beat's number (audiobeats less n): its
@@ -77,7 +77,7 @@ ifelse
   /ibs 0 def /ibm 0 def
   0 1 15 {
     /ibk exch def
-    bandnames ibk get ibt ibt 2 signalbetween 0 get dup mul
+    bandnames ibk get ibt signalat dup mul
     dup ibs add /ibs exch def  ibk mul ibm add /ibm exch def
   } for
   ibs 0.0001 gt { ibm ibs div 15 div } { 0.5 } ifelse
@@ -211,7 +211,7 @@ ifelse
       ba inklife gt { exit } if
       /bs bt 0.06 add tn min def
       audiobeats bj sub  ba
-      /audio.level bs bs 2 signalbetween 0 get 0.15 sub 0.6 div 0 max 1 min
+      /audio.level bs signalat 0.15 sub 0.6 div 0 max 1 min
       bs inkbands
       4 array astore
     } for

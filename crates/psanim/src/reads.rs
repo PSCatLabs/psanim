@@ -9,7 +9,7 @@
 //!   `globaltime`, `frame`, `stepnow`, each time scope, a component's clock,
 //!   `signaltime`, `realtime`) passes through an accessor of [`Ctx`] that
 //!   sets one flag. A frame that set it changes whenever the time does.
-//! - **The inputs.** Each `signal`, `signalago`, `signalseries`,
+//! - **The inputs.** Each `signal`, `signalago`, `signalat`, `signalseries`,
 //!   `signalbetween`, `signalbank`, `sinceevent`, `eventcount` and
 //!   `hassignal` is kept as
 //!   a probe with the answer it gave. Asking again later, against the
@@ -51,6 +51,8 @@ pub(crate) enum Probe {
     Signal(String),
     /// `/name dt signalago`.
     Ago(String, f64),
+    /// `/name t signalat`: a fixed time, so only the track matters.
+    At(String, f64),
     /// `/name span n signalseries`.
     Series(String, f64, usize),
     /// `/name t0 t1 n signalbetween`: fixed times, so only the track matters.
@@ -136,6 +138,7 @@ impl Probe {
         match self {
             Probe::Signal(name) => Answer::Real(signals.value(name, g).unwrap_or(0.0)),
             Probe::Ago(name, dt) => Answer::Real(signals.value(name, g - dt).unwrap_or(0.0)),
+            Probe::At(name, t) => Answer::Real(signals.value(name, *t).unwrap_or(0.0)),
             Probe::Series(name, span, n) => Answer::Reals(
                 signals
                     .series(name, g - span, g, *n)
@@ -191,6 +194,7 @@ impl Probe {
         match self {
             Probe::Signal(n)
             | Probe::Ago(n, _)
+            | Probe::At(n, _)
             | Probe::Series(n, _, _)
             | Probe::Between(n, _, _, _)
             | Probe::Has(n)
@@ -433,7 +437,7 @@ pub struct FrameReads {
     /// It read the clock: `now`, `progress`, `globaltime`, `frame`, a time
     /// scope, a component's clock and the like.
     pub time: bool,
-    /// The signals it read (`signal`, `signalago`, `signalseries`,
+    /// The signals it read (`signal`, `signalago`, `signalat`, `signalseries`,
     /// `signalbetween`, `hassignal`), by name, sorted; a bank read with
     /// `signalbank` is listed by its prefix (`audio.band`).
     pub signals: Vec<String>,

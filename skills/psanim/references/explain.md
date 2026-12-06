@@ -326,6 +326,7 @@ across their duration. By hand:
 ```postscript partial
 /cpu signal                           % now
 /cpu 0.5 signalago                    % half a second ago: live values glide between updates
+/cpu 12.5 signalat                    % at movie time 12.5: a beat's time, a cursor
 /cpu 3 60 signalseries                % the last 3 seconds, 60 readings, for a sparkline
 /cpu 0 60 360 signalbetween           % a fixed stretch: a recorded day behind a sweeping cursor
 signaltime                            % the clock signals are read on, also inside a component

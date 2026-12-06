@@ -1458,6 +1458,41 @@ fn literal_params_arrive_as_values() {
     assert_eq!(m.take_output(), "[65 5]\ntrue\n[1 (dusk)]\nnull\n");
 }
 
+/// #340: `/name t signalat` is the one reading `/name t t 2 signalbetween
+/// 0 get` made, and `signalbetween` takes n = 1, the reading at t1.
+#[test]
+fn a_signal_can_be_read_at_a_given_movie_time() {
+    let src = format!(
+        "{HEAD}/scene {{
+           [ -1 0 0.25 0.5 1 1.7 5 ] {{
+             dup /level exch signalat exch /level exch dup 2 signalbetween 0 get
+             eq == }} forall
+           [ -1 0 0.25 0.5 1 1.7 5 ] {{ /level exch signalat == }} forall
+           /nope 0.5 signalat == /nope 0.5 0.5 2 signalbetween 0 get ==
+           /level 0 0.5 1 signalbetween == }} def"
+    );
+    let opts = Options {
+        signals: psanim::Signals::from_csv("t,level\n0,0\n1,10\n").unwrap(),
+        ..Options::default()
+    };
+    let mut m = Movie::load(&src, &opts).unwrap();
+    m.take_output();
+    m.render_frame(0).unwrap();
+    let out = m.take_output();
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[..7].iter().all(|l| *l == "true"), "{out}");
+    // Before the first reading the first value, between them the line, after
+    // the last the last.
+    assert_eq!(
+        lines[7..14],
+        ["0.0", "0.0", "2.5", "5.0", "10.0", "10.0", "10.0"],
+        "{out}"
+    );
+    assert_eq!(lines[14..16], ["0.0", "0.0"], "{out}");
+    // One reading is the one at t1.
+    assert_eq!(lines[16], "[5.0]", "{out}");
+}
+
 #[test]
 fn a_signal_has_a_past_that_a_movie_can_read() {
     // 10 FPS; level rises 0 -> 10 over the first second, then holds.
