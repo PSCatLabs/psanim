@@ -1,0 +1,192 @@
+%!PS
+% scope: an oscilloscope. The sound's own waveform, drawn across the screen as
+% a bright trace over a faint glow, on a graticule (ported from twiddle's
+% b_scope; docs/widgets-guide/writing.md, "Writing a visualizer").
+%   the trigger is the producer's: the 128 points of each channel
+%     (audio.wave.l, audio.wave.r; docs/audio.md, "Waveforms") start at the
+%     latest rising zero crossing, so a steady tone stands still. The trace
+%     is the mix of the two;
+%   the gain follows the sound: the trace is scaled by a peak hold of
+%     audio.level (the loudest of the last 1.2 s, each reading counting for
+%     what it was less 18 dB a second), so a quiet passage is magnified, up
+%     to 40 times (the original's limit), and a loud one is not; a window
+%     that would still run off the screen is scaled to fit (95% of the
+%     height). On real music with a wide dynamic range it is mostly that fit
+%     that sets the size, so the trace fills the screen; the held gain is
+%     what keeps it from being magnified past that in a lull, and breathing
+%     between passages. The level is a decibel scale, so a peak hold that
+%     falls in level falls in decibels;
+%   the glow and the trace brighten with the level, which is held for 0.3 s
+%     (pkaudio's heldsignal), as the original's brightness follows the energy.
+% In silence (audioquiet) the beam rests: a flat line on the centre. That
+% frame reads no waveform and nothing that changes with time, so a live
+% host sleeps through it. A host that gives no waveform (the browser, for
+% now) gets the flat line and the words "no waveform", and sleeps whatever
+% plays; no feed at all, "no audio feed".
+%
+% Not like the original: there the phosphor is the previous frames' traces,
+% kept and drawn dimmer, fading over about 0.3 s. A movie keeps no frames,
+% and the waveform banks are set, not recorded (no signalago on them), so
+% there is no past of the trace to draw. A persistent movie could keep its
+% own, but a persistent frame never counts as unchanged, so it could not
+% sleep in silence, and the menu bar's transparent background cannot be
+% veiled back to clear. So the glow is a bloom, not an afterimage: the same
+% trace stroked wide and faint under the sharp one. A fast transient does
+% not leave a ghost. The brightness follows the level over the last 0.3 s,
+% which is a fade of sorts.
+%
+% Reads (docs/audio.md): audio.wave.l and audio.wave.r (128 points each),
+% audio.level (the gain, the brightness). Not onsets or beats: the trace is
+% the sound, so nothing waits for one.
+%
+% /Compact 1 (the menu bar): the trace alone, white, with a dim glow.
+% /Compact 0 (the panel): a green phosphor on a graticule, with the gain
+%   written in the corner.
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
+% it as a noise reference: 0.17 ms panel, 0.05 ms compact): the panel 0.75 ms
+% (1.2 to 1.6 ms at the 95th percentile), compact 0.23 ms. A resting frame
+% draws a flat line and sleeps. Well inside the 33 ms of the declared 30 fps,
+% which the macOS host held for the menu-bar view of a real song (analysed
+% from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
+% The panel was not timed open in the host.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: scope) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.015 0.03 0.03] /Title (Audio visualizer: scope) >> animation }
+ifelse
+/pkaudio use
+<< /Gate gate >> audiorules
+
+/scn 128 def                           % points a channel has
+/scmaxgain 40 def                      % the most the gain may be
+/scfill 0.75 def                       % how much of the screen the held peak fills
+/sccrest 1.2 def                         % a sound's peak against its level's sine, about
+/scfall 0.3 def                        % how fast the gain's memory falls: level a second, 18 dB
+/scstep 0.1 def                        % seconds between the readings of that memory
+/screach 12 def                        % readings of it: 1.2 s
+
+% The screen the trace is drawn in: its left, centre line, half height, width.
+compact 1 eq
+  { /scx 1 def /scy 10 def /schh 8.5 def /scw 38 def }
+  { /scx 12 def /scy 90 def /schh 70 def /scw 336 def }
+ifelse
+
+% The loudest the sound has been lately, as a level: each reading counts for
+% what it was less the fall since. Rises at once.
+/screcent {
+  0
+  0 1 screach 1 sub {
+    /scj exch def
+    /audio.level scj scstep mul signalago  scj scstep mul scfall mul sub max
+  } for
+} def
+
+% The gain for that: 1 where the loudest sound fills the screen, up to the
+% limit where it is very quiet. The level is a decibel scale (docs/audio.md,
+% "One scale"): 1 + 20 log10(a)/60, so a is 10 to the (level - 1) times 3.
+/scgain {
+  screcent 1 sub 3 mul 10 exch exp  sccrest mul     % the loudest peak to expect
+  scfill exch div  1 max scmaxgain min
+} def
+
+% The points as the screen's: the mix of the two channels, each a height from
+% the centre line, and the gain that fits them in. Sets scmix and scg.
+/scmeasure {
+  /scl /audio.wave.l scn signalbank def
+  /scr /audio.wave.r scn signalbank def
+  /scmix scn array def
+  /scpeak 0 def
+  0 1 scn 1 sub {
+    /sci exch def
+    scmix sci  scl sci get scr sci get add 2 div  dup abs scpeak gt { dup abs /scpeak exch def } if
+    put
+  } for
+  /scg scgain def
+  scpeak 1e-4 gt { scpeak scg mul 0.95 gt { 0.95 scpeak div /scg exch def } if } if
+} def
+
+% The trace as a path: every point of scmix, times the gain (the flat line when
+% the gain is 0).
+/scpath {
+  newpath
+  0 1 scn 1 sub {
+    /sci exch def
+    scx scw scn 1 sub div sci mul add
+    scy scmix sci get scg mul schh mul add
+    sci 0 eq { moveto } { lineto } ifelse
+  } for
+} def
+
+% The flat line of a beam at rest.
+/scflat {
+  /scmix scn array def /scg 0 def
+  0 1 scn 1 sub { scmix exch 0 put } for
+} def
+
+% The graticule: eight divisions across, four down, the centre lines with
+% ticks, in the phosphor's colour.
+/scgrid {
+  0.38 0.5 0.6 sethsbcolor
+  0.5 setlinewidth
+  0.18 setalpha
+  0 1 8 { scw 8 div mul scx add scy schh sub moveto 0 schh 2 mul rlineto stroke } for
+  0 1 4 { schh 2 mul 4 div mul scy schh sub add scx exch moveto scw 0 rlineto stroke } for
+  0.3 setalpha
+  scx scy moveto scw 0 rlineto stroke
+  scx scw 2 div add scy schh sub moveto 0 schh 2 mul rlineto stroke
+  0.5 setalpha
+  0 1 40 { scw 40 div mul scx add scy moveto 0 3 rlineto stroke } for
+  0 1 20 { schh 2 mul 20 div mul scy schh sub add scx scw 2 div add exch moveto 3 0 rlineto stroke } for
+  1 setalpha
+} def
+
+% The trace: the glow, wide and faint, under the sharp line. b is its
+% brightness, 0 to 1.
+/sctrace {
+  /scb exch def
+  1 setlinejoin 1 setlinecap
+  scpath                                 % built once, stroked in each layer
+  compact 1 eq {
+    1 setgray
+    gsave 2.4 setlinewidth scb 0.2 mul setalpha stroke grestore
+    1 setlinewidth scb 0.5 mul 0.5 add setalpha stroke
+  } {
+    0.38 0.85 1 sethsbcolor
+    gsave 7 setlinewidth scb 0.1 mul setalpha stroke grestore
+    gsave 4 setlinewidth scb 0.2 mul setalpha stroke grestore
+    gsave 2 setlinewidth scb 0.3 mul setalpha stroke grestore
+    0.34 0.3 1 sethsbcolor
+    1.1 setlinewidth scb 0.45 mul 0.55 add setalpha stroke
+  } ifelse
+  1 setalpha
+} def
+
+% A word in the corner.
+/scnote {
+  /Helvetica findfont 10 selectfont 0.38 0.6 0.7 sethsbcolor 0.8 setalpha
+  scx 2 add 166 moveto show
+  1 setalpha
+} def
+
+/scene {
+  compact 0 eq { scgrid } if
+  /audio.wave.l.0 hassignal {
+    audioquiet {
+      scflat 0.5 sctrace
+      compact 0 eq { (L+R) scnote } if
+    } {
+      scmeasure
+      /scb /audio.level 6 0.05 heldsignal def
+      0.5 scb 0.5 mul add sctrace
+      compact 0 eq { (L+R  x) scg round cvi 8 string cvs strcat scnote } if
+    } ifelse
+  } {
+    % No waveforms from this host: nothing here changes with time, so it sleeps.
+    scflat 0.5 sctrace
+    compact 0 eq {
+      /audio.level hassignal { (no waveform) } { (no audio feed) } ifelse scnote
+    } if
+  } ifelse
+} def

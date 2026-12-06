@@ -301,6 +301,8 @@ of the speed since its birth, summed from one `signalbetween` read of
 `audio.level` on a grid of times (read its header). The same program runs
 live and from a CSV, stops when `audioquiet`, and sleeps in silence.
 
+`scope.ps` (an oscilloscope) is the one to read for drawing the waveform banks: `/audio.wave.l 128 signalbank` and `.r`, already triggered by the producer, a gain that follows a peak hold of `audio.level` (the banks have no past to read), a bloom under the trace instead of a persistent fade (which could not sleep), and `/audio.wave.l.0 hassignal` for a host that gives none.
+
 A small visualizer, whole:
 
 ```postscript
