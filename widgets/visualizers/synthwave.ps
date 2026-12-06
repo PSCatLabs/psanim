@@ -9,8 +9,8 @@
 %                  1.5 + 3 * level^2 units a second (level gated, 0 to 1),
 %                  and each beat jolts the whole grid forward and brightens
 %                  it
-%   the sun        swells on the beat; its stripes drift down at a speed
-%                  that follows the energy too
+%   the sun        swells on the beat (and, in the menu bar, with the bass);
+%                  its stripes drift down at a speed that follows the energy too
 %   the mountains  the 16 bands, mirrored, bass in the middle (panel)
 %   the stars      twinkle with the treble (panel)
 %   silence        (audioquiet) the grid stops, the mountains lie flat and
@@ -240,7 +240,8 @@ compact 1 eq {
   zs {
     /gz exch def
     gz zy /gy exch def
-    Zf gz sub 1.5 div 1 min  2.5 gz div 1 min 1.3 exp 0.92 mul 0.08 add mul /ga exch def
+    Zf gz sub 1.5 div 1 min  2.5 gz div 1 min 1.3 exp 0.92 mul 0.08 add mul
+    gz Zn sub 0.6 div 1 min mul /ga exch def           % gone by the bottom edge, not a border
     gz 3.5 lt {
       ga 0.25 mul setalpha 1.5 4 gz div add setlinewidth           % the glow, near lines only
       0 gy moveto W gy lineto stroke
@@ -285,7 +286,7 @@ compact 1 eq {
 } def
 /compactdraw {
   1 setgray
-  /sr sunr 1 kick 0.07 mul add mul def
+  /sr sunr 0.88 kick 0.07 mul add bass 0.17 mul add mul def
   /cur 0 def
   0 2 gaps length 1 sub {
     /gi exch def
@@ -298,7 +299,8 @@ compact 1 eq {
   zs {
     /gz exch def
     gz zy /gy exch def
-    Zf gz sub 1 div 1 min  2.2 gz div 1 min 1.5 exp 0.85 mul 0.15 add mul setalpha
+    Zf gz sub 1 div 1 min  2.2 gz div 1 min 1.5 exp 0.85 mul 0.15 add mul
+    gz Zn sub 0.6 div 1 min mul setalpha
     0.5 0.6 gz div add setlinewidth
     0 gy moveto W gy lineto stroke
   } forall
@@ -314,12 +316,15 @@ compact 1 eq {
 /scene {
   audioquiet /quiet exch def
   quiet {
-    /kick 0 def /treble 0 def /bd [ 16 { 0 } repeat ] def
+    /kick 0 def /treble 0 def /bass 0 def /bd [ 16 { 0 } repeat ] def
     restdepths /zs exch def
     reststripes gapsof /gaps exch def
   } {
     history
     /kick 0.2 beatpulse def
+    compact 1 eq {                  % the menu bar's sun swells with the bass
+      /bass 0 4 0.04 bandheld 1 4 0.04 bandheld add 2 4 0.04 bandheld add 3 div def
+    } if
     compact 0 eq {
       /bd 16 4 0.04 bandsheld def
       /treble bd 12 get bd 13 get add bd 14 get add bd 15 get add 4 div 1.6 mul 1 min def
