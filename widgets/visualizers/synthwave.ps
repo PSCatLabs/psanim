@@ -57,9 +57,10 @@ compact 1 eq {
 } ifelse
 % The speeds as audiophase takes them, base + k * audio.level: v0 + gv *
 % e^2 for the gated level e, fitted through a soft passage (level 0.3) and
-% a loud one (0.75). The lattices' spacing is the distance at v0.
-/gk gv 1.044 mul def  /gb v0 gv 0.253 mul sub def  /Dz v0 Dl mul def
-/sk sg 1.044 mul def  /sb s0 sg 0.253 mul sub def  /Dk s0 Ds mul def
+% a loud one (0.75). The lattices' spacing is the distance travelled in a
+% lattice step at a middling level (0.6), as the old lines were spaced.
+/gk gv 1.044 mul def  /gb v0 gv 0.253 mul sub def  /Dz gb gk 0.6 mul add Dl mul def
+/sk sg 1.044 mul def  /sb s0 sg 0.253 mul sub def  /Dk sb sk 0.6 mul add Ds mul def
 /Jolt 0.1 def                   % how far a beat throws the grid forward, in depth units
 
 % ---------------------------------------------------------------- colours

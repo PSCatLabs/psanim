@@ -675,9 +675,9 @@ impl PhaseRule {
 
 /// Where an integral has got to: just after the reading at `at` (none
 /// yet: before the first), the sum up to it, the speed it set, until when
-/// the sound counts as heard, and the gap from the reading before (for
-/// the first: none if the signal is recorded, as no time past it is known
-/// yet; for a signal a host sets, all time).
+/// the sound counts as heard, the smallest gap between two readings so far
+/// (infinite before the second), and whether the signal is one a host sets
+/// (`held`: its one value stands until it is set again).
 #[derive(Clone, Copy, Debug)]
 struct Phase {
     at: f64,
@@ -685,6 +685,7 @@ struct Phase {
     speed: f64,
     heard_until: f64,
     gap: f64,
+    held: bool,
 }
 
 impl Phase {
@@ -694,18 +695,29 @@ impl Phase {
             sum: 0.0,
             speed: 0.0,
             heard_until: f64::NEG_INFINITY,
-            gap: if recorded { 0.0 } else { f64::INFINITY },
+            gap: f64::INFINITY,
+            held: !recorded,
         }
     }
 
-    /// The integral from the reading at `at` to `t` (no reading between),
-    /// at most one gap past it: a live feed's next readings, not yet in,
-    /// can only add to it, so the phase never steps back.
+    /// The integral from the reading at `at` to `t` (no reading between).
+    /// For a recorded signal, at most the smallest gap past it: the next
+    /// reading of a feed on a steady grid (the audio contract's 10 ms rows)
+    /// comes no sooner, so readings not yet in can only add to it and the
+    /// phase never steps back. Nothing past the first reading, before a
+    /// gap is known; a held value, all the way.
     fn tail(&self, t: f64) -> f64 {
         if self.at == f64::NEG_INFINITY {
             return self.sum;
         }
-        let end = t.min(self.heard_until).min(self.at + self.gap).max(self.at);
+        let reach = if self.held {
+            f64::INFINITY
+        } else if self.gap.is_finite() {
+            self.gap
+        } else {
+            0.0
+        };
+        let end = t.min(self.heard_until).min(self.at + reach).max(self.at);
         self.sum + self.speed * (end - self.at)
     }
 
@@ -714,12 +726,17 @@ impl Phase {
         if self.at > f64::NEG_INFINITY {
             let end = t.min(self.heard_until).max(self.at);
             self.sum += self.speed * (end - self.at);
-            self.gap = t - self.at;
+            self.gap = self.gap.min(t - self.at);
         }
         self.at = t;
         self.speed = rule.base + rule.k * v;
         if v > rule.gate {
-            self.heard_until = t + rule.hold.max(0.0);
+            // A held value above the gate is heard for as long as it stands.
+            self.heard_until = if self.held {
+                f64::INFINITY
+            } else {
+                t + rule.hold.max(0.0)
+            };
         }
     }
 }
@@ -1256,6 +1273,41 @@ mod tests {
         );
         let got = phase(&s, audio::LEVEL, PH, g);
         assert!((got - want).abs() < 1e-6 * want, "{got} against {want}");
+    }
+
+    /// Readings on a steady grid that arrive in bursts, late by anything
+    /// from 0 to 80 ms (Codex, #327): the phase never steps back. And a
+    /// value a host sets above the gate keeps it going.
+    #[test]
+    fn the_phase_holds_its_ground_on_odd_feeds() {
+        let r = PhaseRule {
+            base: 0.2,
+            k: 1.5,
+            gate: 0.1,
+            hold: 1.5,
+        };
+        let mut s = Signals::default();
+        let (mut next, mut last) = (0usize, 0.0);
+        for f in 0..900 {
+            let g = f as f64 / 30.0;
+            let lag = 0.08 * ((f * 7919 % 13) as f64 / 12.0);
+            while (next as f64) * 0.01 <= g - lag {
+                let t = next as f64 * 0.01;
+                s.record(audio::LEVEL, t, level_at(t));
+                next += 1;
+            }
+            let v = phase(&s, audio::LEVEL, r, g);
+            assert!(v >= last, "back from {last} to {v} at {g}");
+            last = v;
+        }
+        let r = PhaseRule {
+            base: 1.0,
+            k: 0.0,
+            ..r
+        };
+        let mut s = Signals::default();
+        s.set("x", 0.5);
+        assert!((phase(&s, "x", r, 10.0) - 10.0).abs() < 1e-9);
     }
 
     #[test]
