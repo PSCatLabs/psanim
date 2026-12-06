@@ -286,7 +286,7 @@ with few onsets and long gaps between beats. `/BeatLevel` 0.3 was tuned
 on the fixture's synthetic music; real songs may want another value
 (`audiorules`).
 
-`tunnel.ps` (rings rushing down a tunnel) is the one to read for motion that depends on the sound over time, with no state kept: each ring's depth is the energy summed over the recorded past since the ring was launched (`signalbetween` on a grid aligned to the clock).
+`tunnel.ps` (rings rushing down a tunnel) is the one to read for things that are launched and then fly: each ring is launched at a moment on a grid or at a kick and is drawn from its age, with no state kept, the kicks found in a few seconds of `signalbetween` history.
 
 A small visualizer, whole:
 

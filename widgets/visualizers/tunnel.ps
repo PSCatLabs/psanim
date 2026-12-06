@@ -1,25 +1,29 @@
 %!PS
 % tunnel: a warp tunnel of rings rushing at you (ported from twiddle's
-% l_tunnel). The energy sets the speed; the tunnel curves and sways with the
-% bass; every kick launches a bright ring from the far end; every 16 beats
-% the rings change shape (square, hexagon, triangle, circle); the rings
-% twist as they come, faster when it is loud. In silence the tunnel stops
-% dead: a still picture, and the host sleeps.
+% l_tunnel). The tunnel sways with the bass; every kick launches a bright
+% ring from the far end; every 16 beats the rings change shape (square,
+% hexagon, triangle, circle); the energy lights the rings. In silence the
+% tunnel stops dead: a still picture, and the host sleeps.
 %
 % Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), audio.onset
 % through pkaudio's beat count.
 %
+% Not yet like the original: there the energy sets the speed and the twist
+% rate, which are integrals of the energy over time, and a movie that keeps
+% no state has no word for those yet (#315, pkaudio's audiophase). Until it
+% lands the rings rush and twist at fixed rates, and the energy shows in how
+% bright each ring is and how far the bass swings the tunnel. #315 replaces
+% /tnspeed and the 0.2 t and 0.3 t below.
+%
 % A movie is a pure function of its time and the recorded past, so the rings
 % keep no state. A ring is launched at a moment on a grid (every 0.2 s) or at
-% a kick, and its depth, twist and sway are the energy, the energy and the
-% bass summed since its launch: each frame reads the last 12 s of level and
-% bass once (signalbetween, on a grid aligned to the movie's clock so nothing
-% shimmers) and sums it. The kicks are found in that same history: a level
-% that rises 0.28 (17 dB) in one reading and clears pkaudio's beat rules
-% (/BeatLevel, /BeatGap). pkaudio's newest beat is always lit as well, since
-% a real song's onsets are not always a jump in level and are few; between
-% them the rings still rush at the pace of the level. pkaudio's beat count
-% (`16 audiopattern`) changes the shape, every ring at once.
+% a kick, and its depth is its age at the fixed speed. Each frame reads the
+% last 3 s of level (signalbetween, on a grid aligned to the movie's clock)
+% to find the kicks: a level that rises 0.28 (17 dB) in one reading and
+% clears pkaudio's beat rules (/BeatLevel, /BeatGap). pkaudio's newest beat
+% is always lit as well, since a real song's onsets are not always a jump in
+% level and are few. pkaudio's beat count (`16 audiopattern`) changes the
+% shape, every ring at once.
 %
 % /Compact 1 (the menu bar): the three nearest rings, thin and white, shaded
 %   by opacity (a kick's ring bright).
@@ -27,9 +31,9 @@
 %   light at the far end on each beat.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame): panel
-% 1.0 ms, compact 0.4 ms, well inside the 33 ms of the declared 30 fps. It is
-% the history read and summed on every frame that moves; a quiet frame reads
-% only audioquiet and the beat count, so the host sleeps. The timing is of
+% 0.4 ms, compact 0.07 ms, well inside the 33 ms of the declared 30 fps. It is
+% the 3 s of history read on every frame that moves; a quiet frame reads
+% only held levels, audioquiet and the beat count, so the host sleeps. The timing is of
 % the engine; it was not timed inside the macOS host.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
@@ -42,8 +46,9 @@ ifelse
 
 /tnfar 4.5 def          % where rings are launched, and the nearest they are drawn
 /tnstep 0.1 def         % the grid the history is read on, seconds
-/tnreach 120 def        % slots of history read: 12 s, longer than a ring lives
+/tnreach 30 def         % slots of history read: 3 s, longer than a ring lives
 /tnevery compact 1 eq { 4 } { 2 } ifelse def   % a ring every this many slots, kicks aside
+/tnspeed 1.8 def        % depth a second
 /tnrise 0.28 def        % a kick: the level rises this much in a reading
 /tnsides [ 4 6 3 0 ] def                % 0 is a circle
 /tnr0 width height min 0.3 mul def      % radius of a ring at depth 1
@@ -54,7 +59,6 @@ ifelse
 % the gate. 1 where there is sound to move the tunnel (0 below the gate,
 % so silence stops it dead).
 /tnenergy { dup gate gt { 0.4 sub 0.5 div 0 max 1 min dup mul } { pop 0 } ifelse } def
-/tnbass { dup gate gt { 0.1 sub 0.5 div 0 max 1 min } { pop 0 } ifelse } def
 /tnon { gate sub 0.06 div 0 max 1 min } def
 
 % z lit twist sway  ring  -     (twist and sway in radians; z is the depth)
@@ -65,8 +69,8 @@ ifelse
   /rr tnr0 rz div def
   rr tnrmin lt rr tnrmax gt or not {
     /rf rz tnfar div def
-    /rcx width 2 div  width 0.12 mul  rsw 0.9 rz mul add 57.2958 mul sin  mul rf mul add def
-    /rcy height 2 div height 0.1 mul  0.8 rsw mul 0.7 rz mul add 57.2958 mul cos  mul rf mul add def
+    /rcx width 2 div  width tnamp mul  rsw 0.9 rz mul add 57.2958 mul sin  mul rf mul add def
+    /rcy height 2 div height tnamp 0.8 mul mul  0.8 rsw mul 0.7 rz mul add 57.2958 mul cos  mul rf mul add def
     /rnear 0.9 rz div 1 min def
     /rv 0.1 0.55 rnear mul add 0.7 rlit mul rnear sqrt mul add 1 min tnfade mul def
     compact 1 eq {
@@ -94,7 +98,7 @@ ifelse
 % The tunnel at rest: ten rings evenly spaced (three in the menu bar), a
 % still picture.
 /tnrest {
-  /tnfade 0.5 def
+  /tnfade 0.5 def  /tnamp 0.06 def
   /tndrawn 0 def
   compact 1 eq
     { [ 0.7 1.3 2.2 ] { 0 0 0 ring } forall }
@@ -105,38 +109,24 @@ ifelse
 % The tunnel in motion.
 /tnmoving {
   /tnfade tnheld 4 mul 1 min def        % rings go dark as the sound dies
+  /tnamp 0.04 0.1  0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max  mul add def
   /t signaltime def
   /k1 t tnstep div floor cvi def
   /k0 k1 tnreach sub 0 max def
   /ie k1 k0 sub def                     % the index of the last whole slot
   /n ie 1 add 2 max def
-  /t0 k0 tnstep mul def
-  /t1 k0 n add 1 sub tnstep mul def
-  /lv /audio.level  t0 t1 n signalbetween def
-  /b0 /audio.band.0 t0 t1 n signalbetween def
-  /b1 /audio.band.1 t0 t1 n signalbetween def
-  /b2 /audio.band.2 t0 t1 n signalbetween def
+  /lv /audio.level  k0 tnstep mul  k0 n add 1 sub tnstep mul  n signalbetween def
   /lbeat .aurules /BeatLevel get def
   /gbeat .aurules /BeatGap get tnstep div ceiling def     % in slots
-  % One pass over the history: the running integrals (trapezoids) of the
-  % sound's presence, of the energy and of the bass at each slot, and the
-  % kicks: a rise of tnrise over the quieter of the two readings before,
-  % at a level that clears pkaudio's rule, a gap after the last.
-  /cn n array def /ce n array def /cb n array def /bt n array def
-  /pn lv 0 get tnon def  /pe lv 0 get tnenergy def
-  /pb b0 0 get b1 0 get max b2 0 get max tnbass def
-  cn 0 0 put ce 0 0 put cb 0 0 put bt 0 false put
+  % The kicks, from the level over the last few seconds: a rise of tnrise
+  % over the quieter of the two readings before, at a level that clears
+  % pkaudio's rule, a gap after the last.
+  /bt n array def
+  bt 0 false put
   /lastk -100 def
-  /hs tnstep 2 div def
   1 1 n 1 sub {
     /j exch def
     /l lv j get def
-    /qn l tnon def  /qe l tnenergy def
-    /qb b0 j get b1 j get max b2 j get max tnbass def
-    cn j  cn j 1 sub get  pn qn add hs mul add put
-    ce j  ce j 1 sub get  pe qe add hs mul add put
-    cb j  cb j 1 sub get  pb qb add hs mul add put
-    /pn qn def /pe qe def /pb qb def
     l lbeat ge  l lv j 1 sub get lv j 2 sub 0 max get min sub tnrise ge and
     j lastk sub gbeat ge and
       { bt j true put /lastk j def } { bt j false put } ifelse
@@ -149,14 +139,9 @@ ifelse
     jb 2 sub 0 max 1 jb 2 add ie min { bt exch false put } for
     bt jb true put
   } if
-  % Up to now, from the last whole slot: the partial step.
-  /part t k1 tnstep mul sub 2 div def
-  /cend ce ie get  lv ie get tnenergy /audio.level signal tnenergy add part mul add def
-  /nend cn ie get  lv ie get tnon /audio.level signal tnon add part mul add def
-  /bend cb ie get  b0 ie get b1 ie get max b2 ie get max tnbass
-    /audio.band.0 signal /audio.band.1 signal max /audio.band.2 signal max tnbass add part mul add def
   % The oldest ring is the nearest: draw the nearest first, and in the menu
-  % bar no more than three.
+  % bar no more than three. A ring is launched on every tnevery-th slot and
+  % at each kick, where there is sound, and rushes at tnspeed.
   /tndrawn 0 def
   k0 1 k1 {
     /m exch def
@@ -165,12 +150,11 @@ ifelse
     mj ie le {
       /lit bt mj get def
       m tnevery mod 0 eq lit or lv mj get tnon 0.5 gt and {
-        % depth: 0.6 a second of sound, and 3.5 for the energy
-        tnfar 0.6 nend cn mj get sub mul 3.5 cend ce mj get sub mul add sub
+        tnfar tnspeed t m tnstep mul sub mul sub
         dup 0.05 gt {
           lit { 1 } { lv mj get tnenergy 0.4 mul } ifelse
-          0.2 t mul 1.2 cend ce mj get sub mul add
-          0.3 t mul 1.5 bend cb mj get sub mul add
+          0.2 t mul
+          0.3 t mul
           ring
         } { pop } ifelse
       } if
