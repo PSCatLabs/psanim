@@ -1,0 +1,219 @@
+%!PS
+% goniometer: a stereo phase scope, the studio's. Each point of the waveform
+% window is placed by its left and right samples, turned 45 degrees: the
+% mid (l + r) goes up, the side (r - l) across. A mono sound is a vertical
+% line, a wide stereo one a cloud, one in opposite phase (r = -l) lies down
+% flat, and a sound in the left channel only leans to the left. Ported from
+% twiddle's c_lissajous (docs/widgets-guide/writing.md, "Writing a
+% visualizer"). It reads the optional waveform banks (docs/audio.md,
+% "Waveforms"): audio.wave.l.0 ... 127 and audio.wave.r.0 ... 127, the
+% newest 21 ms of each channel, and the level (audio.level) for the gain.
+%
+% Left is on the left, as on a studio scope. Twiddle puts it on the right
+% (it takes l - r across), and so does the #289 reference sheet; the mirror
+% is deliberate.
+%
+% The trail. A goniometer's phosphor keeps the picture of the last frames.
+% A frame here has no past of the banks (a live host sets them, it does not
+% record them, so there is no signalago on them), and a persistent canvas
+% is unchanged only at the same tick, so the host could not sleep through
+% silence (docs/widgets.md, "State"): there is no trail across frames. The
+% trail is within the window: its 128 points come oldest first, and the
+% trace fades from the oldest to the newest, ending in a bright head, so a
+% moving figure leaves a comet and a still one is drawn in full.
+%
+% The gain settles slowly. Quiet music has peaks of 0.03 and a kick 0.3, so
+% a fixed scale shows nothing or clips. The scale is 1 over the larger of
+% the window's own peak (a loud window shrinks the figure at once, so
+% nothing leaves the circle) and a peak held from the level, which falls by
+% half each second: after a kick the figure grows back over a few seconds
+% instead of jumping to fill the circle the moment the sound falls away.
+% The level is a dB scale (docs/audio.md, "One scale"), turned back into an
+% amplitude for this. The most it magnifies is 40.
+%
+% Below the figure, in the panel, a correlation bar: the window's l-r
+% correlation from -1 (opposite phase) through 0 (unrelated) to +1 (mono),
+% and the trace is coloured by it (cool for mono, to pink for opposite).
+%
+% When the sound has been quiet (pkaudio's audioquiet) the figure is a dot
+% on the graticule and the frame reads nothing that moves, so a live host
+% sleeps. A host that gives levels but no waveforms (the browser, for now,
+% and a live feed's first few frames) shows the graticule and, in the panel,
+% a dim "no waveform".
+%
+% /Compact 1 (the menu bar): the figure in white at 20 pixels, its fade as
+%   opacity, on a faint cross.
+% /Compact 0 (the panel): the figure in neon on a graticule with L and R,
+%   and the correlation bar.
+%
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame): the panel
+% 0.56 ms (0.64 ms at the 95th percentile), compact 0.29 ms, quiet 0.11 ms
+% and asleep. Well inside 30 fps, so /FPS stays 30. The timing is of the
+% engine; it was not timed inside the macOS host.
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: goniometer) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.03 0.035 0.06] /Title (Audio visualizer: goniometer) >> animation }
+ifelse
+/pkaudio use
+
+/n 128 def                              % points in a window
+/root2 0.70710678 def
+/gmax 40 def                            % the most the figure is magnified
+/gfill 0.95 def                         % the figure's extent, of the radius
+/gsteps 50 def /gdt 0.08 def            % the held peak looks back 4 s ...
+/ghalf 1 def                            % ... and halves each second
+/gc 0.6 def                               % held amplitude to figure size
+
+% The held peak: the loudest recent amplitude of audio.level (a dB scale:
+% value = 1 + 20 log10(a) / 60), each reading weighed by 0.5 to the power
+% of its age over the half-life.
+/heldpeak {
+  0 0 1 gsteps 1 sub {
+    gdt mul /gage exch def
+    /audio.level gage signalago 1 sub 3 mul 10 exch exp
+    0.5 gage ghalf div exp mul max
+  } for
+} def
+
+/cx compact 1 eq { 20 } { 180 } ifelse def
+/cy compact 1 eq { 10 } { 98 } ifelse def
+/R compact 1 eq { 9 } { 74 } ifelse def
+
+% The graticule: the circle, the mid and side axes, the L and R diagonals.
+/graticule {
+  gsave
+    compact 1 eq {
+      1 setgray 0.3 setalpha 1 setlinewidth
+      cx cy R sub moveto 0 R 2 mul rlineto stroke
+      cx R sub cy moveto R 2 mul 0 rlineto stroke
+    } {
+      0.55 0.7 1 setrgbcolor 0.25 setalpha 0.7 setlinewidth
+      newpath cx cy R 0 360 arc stroke
+      0.16 setalpha
+      newpath cx cy R 2 div 0 360 arc stroke
+      cx cy R sub moveto 0 R 2 mul rlineto stroke
+      cx R sub cy moveto R 2 mul 0 rlineto stroke
+      /d R root2 mul def
+      cx d sub cy d sub moveto d 2 mul d 2 mul rlineto stroke
+      cx d sub cy d add moveto d 2 mul d -2 mul rlineto stroke
+      0.5 setalpha
+      /Helvetica findfont 9 selectfont
+      cx d sub 11 sub cy d add 1 add moveto (L) show
+      cx d add 5 add cy d add 1 add moveto (R) show
+    } ifelse
+  grestore
+} def
+
+% At rest: the graticule and a dot at the centre.
+/rest {
+  graticule
+  gsave
+    compact 1 eq { 1 setgray 0.6 setalpha 1.2 } { 0.6 0.9 1 setrgbcolor 0.8 setalpha 2 } ifelse
+    /dr exch def
+    newpath cx cy dr 0 360 arc fill
+  grestore
+} def
+
+% Draws one window: the arrays wl and wr, the gain, the trail, the bar.
+/trace {
+  /wl /audio.wave.l n signalbank def
+  /wr /audio.wave.r n signalbank def
+  % The window's extent on the rotated axes, and its correlation.
+  /pm 0 def /sll 0 def /srr 0 def /slr 0 def
+  0 1 n 1 sub {
+    /k exch def
+    /l wl k get def /r wr k get def
+    pm l r sub abs l r add abs max max /pm exch def
+    /sll sll l l mul add def /srr srr r r mul add def /slr slr l r mul add def
+  } for
+  /pm pm root2 mul def
+  /den sll srr mul sqrt def
+  /corr den 1e-9 gt { slr den div } { 0 } ifelse def
+  % The gain: the larger of the window's extent and the held peak, never
+  % more than gmax.
+  /held heldpeak gc mul def
+  /g gfill pm held max gfill gmax div max div R mul def
+  /px n array def /py n array def
+  0 1 n 1 sub {
+    /k exch def
+    /l wl k get def /r wr k get def
+    px k cx r l sub root2 mul g mul add put
+    py k cy l r add root2 mul g mul add put
+  } for
+  % The colour: cool for mono, through blue, to pink for opposite phase.
+  /hue corr 0 ge { 1 corr sub 0.11 mul 0.47 add } { corr neg 0.37 mul 0.58 add } ifelse def
+  graticule
+  /bands compact 1 eq { 8 } { 16 } ifelse def
+  /per n bands idiv def                          % points in a band
+  0 1 bands 1 sub {
+    /bi exch def
+    /u bi 1 add bands div def                   % 0 oldest to 1 newest
+    gsave
+      /pa bi per mul def
+      /pb pa per add n 1 sub min def
+      compact 1 eq {
+        1 setgray u 2 exp 0.85 mul 0.15 add setalpha 1 setlinewidth
+        1 setlinecap 1 setlinejoin
+        px pa get py pa get moveto
+        pa 1 add 1 pb { /k exch def px k get py k get lineto } for stroke
+      } {
+        1 setlinecap 1 setlinejoin
+        hue 0.7 1 sethsbcolor
+        u 2 exp 0.3 mul 0.04 add setalpha 1 setlinewidth
+        px pa get py pa get moveto
+        pa 1 add 1 pb { /k exch def px k get py k get lineto } for stroke
+        hue 0.5 1 sethsbcolor
+        u 0.8 mul 0.2 add setalpha
+        pa 1 pb { /k exch def px k get 0.8 sub py k get 0.8 sub 1.6 1.6 rectfill } for
+      } ifelse
+    grestore
+  } for
+  % The head: the newest sample.
+  gsave
+    compact 1 eq { 1 setgray 1 setalpha px n 1 sub get py n 1 sub get 0.9 0 360 arc fill }
+    { hue 0.2 1 sethsbcolor px n 1 sub get py n 1 sub get 2 0 360 arc fill } ifelse
+  grestore
+  compact 0 eq { corr bar } if
+} def
+
+% corr bar: the correlation meter under the figure, -1 to +1.
+/bar {
+  /bc exch def
+  /bx0 100 def /bx1 260 def /by 10 def
+  gsave
+    0.55 0.7 1 setrgbcolor
+    0.2 setalpha bx0 by 1 add bx1 bx0 sub 2 rectfill
+    0.3 setalpha
+    bx0 by 1 sub 1 5 rectfill bx1 by 1 sub 1 5 rectfill cx 0.5 sub by 1 sub 1 5 rectfill
+    0.5 setalpha
+    /Helvetica findfont 7 selectfont
+    bx0 6 sub by 6 sub moveto (-1) show
+    bx1 1 add by 6 sub moveto (+1) show
+    cx 1.5 sub by 6 sub moveto (0) show
+    hue 0.55 1 sethsbcolor 1 setalpha
+    cx bc bx1 bx0 sub 2 div mul add 1.5 sub by 3 sub 3 7 rectfill
+  grestore
+} def
+
+/scene {
+  /live /audio.level hassignal def
+  /haswave /audio.wave.l.0 hassignal def
+  audioquiet {
+    rest
+    compact 0 eq {
+      /Helvetica findfont 11 selectfont 0.6 setgray
+      live not { 22 164 moveto (no audio feed) show } if
+    } if
+  } {
+    haswave not {
+      rest
+      compact 0 eq {
+        /Helvetica findfont 9 selectfont 0.4 setgray 22 164 moveto (no waveform) show
+      } if
+    } {
+      trace
+    } ifelse
+  } ifelse
+} def

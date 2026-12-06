@@ -228,6 +228,8 @@ file it runs). `bars.ps` is the first one and the one to copy.
 
 The clone has no music in it: bring a song of your own.
 
+`goniometer.ps` (a stereo phase scope: mid up, side across) is the one to read for a visualizer that draws the waveform banks: a trail within the window, a gain that settles slowly, and the rest picture when the banks are absent.
+
 `lasers.ps` (a club laser show: beams sweep with the groove, flash on each beat and change rig every 8 beats) is a second one to read, for a trail of afterimages drawn at earlier moments of the clock instead of kept in state.
 
 **What a visualizer reads.** The audio contract's names
