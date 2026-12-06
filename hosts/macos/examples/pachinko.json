@@ -1,0 +1,14 @@
+{
+  "widgets": [
+    {
+      "name": "pachinko",
+      "source": "../../../widgets/pachinko.ps",
+      "time": "run",
+      "fps": 30,
+      "place": ["menubar", "floating"],
+      "menubar": { "template": true, "params": { "Compact": 1 } },
+      "panel": { "height": 300 },
+      "desktop": { "height": 420 }
+    }
+  ]
+}
