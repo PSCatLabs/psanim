@@ -2230,6 +2230,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::Ago(name, dt));
         push_answer(i, v)
     });
+    // /name t signalat -> v     the signal at movie time t: one fixed time,
+    // what `/name t t 2 signalbetween 0 get` reads.
+    reg(interp, ctx, "signalat", |i, ctx| {
+        let t = i.pop_f64()?;
+        let name = i.pop_name()?;
+        let v = ctx.borrow().ask(Probe::At(name, t));
+        push_answer(i, v)
+    });
     // /name span n signalseries -> [v ...]   n readings over the last span
     // seconds, oldest first, the last one now.
     reg(interp, ctx, "signalseries", |i, ctx| {
@@ -2247,17 +2255,18 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         push_answer(i, v)
     });
     // /name t0 t1 n signalbetween -> [v ...]   n readings from signal time
-    // t0 to t1: a fixed grid, for a window that does not slide.
+    // t0 to t1: a fixed grid, for a window that does not slide. One reading
+    // is the one at t1.
     reg(interp, ctx, "signalbetween", |i, ctx| {
         let n = i.pop_int()?;
         let t1 = i.pop_f64()?;
         let t0 = i.pop_f64()?;
         let name = i.pop_name()?;
-        if !(2..=100_000).contains(&n) {
+        if !(1..=100_000).contains(&n) {
             return fail(
                 ctx,
                 PsError::Rangecheck,
-                "signalbetween wants 2 to 100000 readings: /cpu 0 60 240 signalbetween",
+                "signalbetween wants 1 to 100000 readings: /cpu 0 60 240 signalbetween",
             );
         }
         let v = ctx.borrow().ask(Probe::Between(name, t0, t1, n as usize));

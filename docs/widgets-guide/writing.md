@@ -170,7 +170,7 @@ signal from JavaScript ([Widgets in a web page](web.md)):
 |---|---|---|
 | Settings | `/Name default param` | `params` in `widgets.json` or the page |
 | Numbers that change | `/name signal`, and `/name hassignal` to ask if it has come | a feed, or `setSignal` in a page |
-| The past of a recorded number | `/cpu 5 signalago` (5 seconds ago), `signalseries`, `signalbetween` | a recorded feed (`system`, `audio`, `"record": true`) |
+| The past of a recorded number | `/cpu 5 signalago` (5 seconds ago), `/cpu t signalat` (at movie time t), `signalseries`, `signalbetween` | a recorded feed (`system`, `audio`, `"record": true`) |
 | The time of day | `/clock signal`: seconds since midnight | set by every host |
 | The pointer over the widget | `/mousex signal`, `/mousey signal`, `/hover signal`, `/mousedown signal` | the page, and desktop widgets on the Mac |
 | The pointer anywhere | `/pointerx signal`, `/pointery signal`, from the widget's own corner | the page, and every widget on the Mac |
@@ -359,7 +359,7 @@ pulse), so keep a fallback. The catalog's Twiddle, listening (`/Beat
 
 `ridgelines.ps` (the spectrum's recent past as stacked ridges, each one moment's sixteen bands) is the one to read for drawing the past: a grid of times read with `signalbetween` (16 reads a frame, one a band), so each ridge keeps its shape and only slides, `signalseries` for the resting frames, and a nearer shape hiding what is behind it (a fill in the panel, a clip in the transparent menu bar).
 
-`ink.ps` (each beat drops a bloom of ink on paper that spreads, feathers and dries lighter) is the one to read for something a persistent movie would paint and keep, drawn instead from the recorded past: each of the last beats (`n audiobeattime`, until one is older than the ink lasts) is a bloom whose colour and size are the bands and the level read at that moment with `signalbetween`, and whose age is the running clock (`/audio.level 1 0 audiophase`) now less at its beat, so the page holds still in a quiet and goes on without a jump.
+`ink.ps` (each beat drops a bloom of ink on paper that spreads, feathers and dries lighter) is the one to read for something a persistent movie would paint and keep, drawn instead from the recorded past: each of the last beats (`n audiobeattime`, until one is older than the ink lasts) is a bloom whose colour and size are the bands and the level read at that moment with `signalat`, and whose age is the running clock (`/audio.level 1 0 audiophase`) now less at its beat, so the page holds still in a quiet and goes on without a jump.
 
 `harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch of a second, from the mean of the second before it, so the choice is a pure function of the epoch's number and the new figure fades in over the old for half a second.
 

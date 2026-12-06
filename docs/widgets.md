@@ -389,7 +389,7 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   reads of the clock. Reading the clock is coarse on purpose: a scene
   that opens a time scope reads it even if nothing in the scope would
   change, and draws every frame, as before.
-- **The inputs.** `signal`, `signalago`, `signalseries`,
+- **The inputs.** `signal`, `signalago`, `signalat`, `signalseries`,
   `signalbetween`, `hassignal`, `sinceevent` and `eventcount` are each
   kept with the answer they gave (a series as a hash), up to 4096 reads
   a frame. To decide, the engine asks each again, against the signals and

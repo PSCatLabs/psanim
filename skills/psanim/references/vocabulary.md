@@ -820,6 +820,12 @@ How many events on track name have happened so far.
 
 The host's signal name as it was dt seconds ago, interpolated between readings: the recent past of a recording, or of a live signal its host records (`Movie::record_signal`). `/cpu 0.5 signalago` reads half a second late, so a value updated once a second glides instead of stepping.
 
+### `signalat`
+
+`/name t  signalat  num`
+
+The host's signal name at movie time t, a fixed moment: a beat's time, a cursor. Interpolated between readings (the first value before the first, the last after the last), 0 for a signal the host did not give. The same as `/name t t 2 signalbetween 0 get`, as one input read, so a quiet frame may ask: `/audio.level beat signalat` is the loudness at that beat. `signalago` is the same read relative to now.
+
 ### `signalseries`
 
 `/name span n  signalseries  [ v ... ]`
@@ -830,7 +836,7 @@ n readings of signal name spread over the last span seconds, oldest first, the l
 
 `/name t0 t1 n  signalbetween  [ v ... ]`
 
-n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide.
+n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide. n is 1 to 100000; one reading is the one at t1 (see `signalat`).
 
 ### `signalbank`
 
