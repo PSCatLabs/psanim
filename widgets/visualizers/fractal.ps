@@ -1,0 +1,236 @@
+%!PS
+% fractal: Julia sets and mandalas that morph with the music (ported from
+% twiddle's i_fractal). A Julia set is z -> z^p + c iterated from every
+% point; how fast a point escapes is its colour, and where a point that
+% stays settles is the colour inside. Moving c moves the whole shape.
+%
+%   c              travels just inside the edge of the main cardioid (its
+%                  cubic analogue for p = 3), where the sets are connected
+%                  and full of spirals, at a speed that follows the energy
+%   the bass       pushes c nearer the edge: more spirals
+%   the colours    the escape bands flow outward at a speed that follows
+%                  the energy; the treble tightens them
+%   each beat      punches the zoom in and kicks the colours on
+%   every 16 beats the form changes: a plain Julia set, a six-fold
+%                  kaleidoscope of it, a cubic (three-lobed) set, an
+%                  eight-fold kaleidoscope of that
+%   silence        (audioquiet) everything stops where it is and dims: a
+%                  still picture, and the host sleeps
+%
+% Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), 9-11 (the
+% treble), and pkaudio's beats.
+%
+% A frame keeps no state. c's travel, the turn and the colour flow are
+% pkaudio's audiophase (the integral of a speed that follows the level,
+% which stops in a quiet); the beat count adds the colour kicks and picks
+% the form (16 audiopattern); the zoom's punch is beatpulse. twiddle also
+% turns the rotation round every 32 beats; that needs the angle it had
+% reached, which a frame does not know, so here the picture turns one way.
+%
+% The escape-time loop runs once for every cell, 16,200 of them on the
+% panel, up to 40 times each: far too much for the interpreter (a 90x45
+% grid drawn cell by cell took 42 ms a frame). PSCat's `kernelimage`
+% compiles the per-cell procedure and paints its colours as an image, and
+% the compact's grid comes back as numbers from `kernelarray`. The cell
+% procedure (fcell) reads only plain numbers that the scene sets first,
+% and the palette table.
+%
+% /Compact 1 (the menu bar): a 40x20 set, one cell a point, in white: the
+%   set solid, its escape bands as opacity, so the shape reads at that size.
+% /Compact 0 (the panel): 180x90 cells, two points each, in twiddle's
+%   psychedelic palette.
+% /Form -1 (the default) picks the form from the beats; 0 to 3 holds one.
+%
+% Cost, `psanim bench` over the fixture on an Apple M4 (the median a frame):
+% panel 1.6 ms with the kernel on one thread (the wasm build's case), 0.8 ms
+% on every core; the eight-fold cubic form, the heaviest, 2.3 ms on one
+% thread. Compact 0.4 ms. It was not timed inside the macOS host.
+/Compact 0 param /compact exch def
+/Form -1 param cvi /fform exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: fractal) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.06 0.0 0.17] /Title (Audio visualizer: fractal) >> animation }
+ifelse
+/pkaudio use
+<< /Gate gate >> audiorules
+
+% The grid: y runs -1 to 1 over its height, x as far as the width takes it.
+/fgw compact 1 eq { 40 } { 180 } ifelse def
+/fgh compact 1 eq { 20 } { 90 } ifelse def
+/fiter 40 def                          % at most this many steps a cell
+/fesc 16 def                           % |z|^2 past this has escaped
+% [power folds] for each form (0 folds: no kaleidoscope)
+/fforms [ [2 0] [2 6] [3 0] [3 8] ] def
+
+% twiddle's psyche palette, dark to white, as one table: r g b of each stop.
+/fpal [
+  16#10 16#00 16#2b   16#5a 16#00 16#c8   16#ff 16#00 16#b4   16#ff 16#5a 16#00
+  16#ff 16#e6 16#00   16#3d 16#ff 16#7a   16#00 16#e5 16#ff   16#ff 16#ff 16#ff
+] [ exch { 255 div } forall ] def
+/fstops 7 def                          % gaps between the stops
+
+% What the scene sets for the cell procedure, all plain numbers:
+%   fa fb      the grid's turn and zoom, as the complex number z is multiplied by
+%   fp ffo     the power, the folds
+%   fcr fci    c
+%   fxr fxi    the attracting fixed point (inside, cells settle on it)
+%   ffreq      colour bands a doubling of the escape count
+%   fph        the colour cycle
+%   fdim       1 in the music, less at rest
+
+% i j fcell heat inside nu
+%   One cell: its heat (0 to 1, the palette position), 1 if the point never
+%   escaped, and its smooth escape count (low far from the set; 0 inside).
+%   Compiled by kernelimage and kernelarray, so it does only arithmetic.
+/fcell {
+  /fj exch def /fi exch def
+  /fx fi 0.5 add fgw 2 div sub fgh 2 div div def
+  /fy fj 0.5 add fgh 2 div sub fgh 2 div div def
+  /fzr fx fa mul fy fb mul sub def
+  /fzi fx fb mul fy fa mul add def
+  ffo 0 gt {
+    % kaleidoscope: every sector the mirror image of the first
+    /fsec 360 ffo div def
+    /fang fzi fzr 1.0e-12 add atan def
+    /fang fang fang fsec div floor fsec mul sub fsec 2 div sub abs def
+    /fr fzr dup mul fzi dup mul add sqrt def
+    /fzr fr fang cos mul def /fzi fr fang sin mul def
+  } if
+  /fn 0 def /fout 0 def /fm 0.0 def
+  {
+    fp 3 eq {
+      /fq fzr dup mul def /fs fzi dup mul def
+      fzr fq fs 3 mul sub mul fcr add
+      fzi fq 3 mul fs sub mul fci add
+    } {
+      fzr dup mul fzi dup mul sub fcr add
+      fzr fzi mul 2 mul fci add
+    } ifelse
+    /fzi exch def /fzr exch def
+    /fn fn 1 add def
+    /fm fzr dup mul fzi dup mul add def
+    fm fesc gt { /fout 1 def exit } if
+    fn fiter ge { exit } if
+  } loop
+  fout 1 eq {
+    % the smooth escape count, banded on a log scale
+    /fnu fn fm ln 2 div 1.0e-6 max ln fp ln div sub def
+    /fh fnu 0 max 1 add ln 2 ln div ffreq mul def
+  } {
+    % inside: the angle and distance it approaches the fixed point from
+    /fdr fzr fxr sub def /fdi fzi fxi sub def
+    /fh fdi fdr 1.0e-12 add atan 180 div
+        fdr dup mul fdi dup mul add sqrt 1.0e-12 add ln 0.6 mul add def
+    /fnu 0 def
+  } ifelse
+  /fh fh fph add def
+  /fh fh fh floor sub 2 mul 1 sub abs 1 exch sub def   % 0..1..0 every unit
+  fh 1 fout sub fnu
+} bind def
+
+% i j fpixel r g b     a panel cell's colour
+/fpixel {
+  fcell
+  /fnu exch def /fin exch def
+  /fu exch fstops mul def
+  /fk fu floor cvi fstops 1 sub min def
+  /ff fu fk sub def
+  /fv fin 0 eq fnu 1.5 le and { 0.5 } { 1 } ifelse fdim mul def   % far from the set: softer
+  /fk fk 3 mul def
+  fpal fk get 1 ff sub mul fpal fk 3 add get ff mul add fv mul
+  fpal fk 1 add get 1 ff sub mul fpal fk 4 add get ff mul add fv mul
+  fpal fk 2 add get 1 ff sub mul fpal fk 5 add get ff mul add fv mul
+} bind def
+
+% i j fmini alpha     a menu-bar point's opacity: the set's inside banded by
+%   where it settles, and the rim outside it brightest at the edge of the
+%   set, so the shape reads in white alone
+/fmini {
+  fcell
+  /fnu exch def /fin exch def /fh exch def
+  fin 1 eq { fh 0.3 mul 0.7 add } { fnu 1.5 sub 5 div 0 max 1 min fh 0.6 mul 0.4 add mul } ifelse
+  fdim mul
+} bind def
+
+% The geometry from where everything has got to:
+%   theta turn breathe kick bass treble phase dim form fset
+/fset {
+  /fdim exch def /fph exch def /ftreble exch def /fbass exch def
+  /fkick exch def /fbreathe exch def /fturn exch def /ftheta exch def
+  /fpf fforms fform 0 ge { fform 3 min } { 16 audiopattern 4 mod } ifelse get def
+  /fp fpf 0 get def /ffo fpf 1 get def
+  /fzoom 1.3 1 fbreathe 57.2958 mul sin 0.2 mul add mul 1 fkick 0.25 mul add div def
+  /fa fturn 57.2958 mul cos fzoom mul def
+  /fb fturn 57.2958 mul sin fzoom mul def
+  /ffreq 0.7 ftreble 0.8 mul add def
+  % c where z^p + c has a fixed point of multiplier k e^(i theta): k just
+  % under 1 is the edge of the main cardioid (its cubic analogue for p 3)
+  /fk 0.955 fbass 0.04 mul add def
+  /fdeg ftheta 57.2958 mul def
+  fp 2 eq {
+    /fxr fk 2 div fdeg cos mul def /fxi fk 2 div fdeg sin mul def
+    /fcr fxr fxr dup mul fxi dup mul sub sub def
+    /fci fxi fxr fxi mul 2 mul sub def
+  } {
+    /fxr fk 3 div sqrt fdeg 2 div cos mul def /fxi fk 3 div sqrt fdeg 2 div sin mul def
+    /fcr fxr fxr fxr dup mul fxi dup mul 3 mul sub mul sub def
+    /fci fxi fxi fxr dup mul 3 mul fxi dup mul sub mul sub def
+  } ifelse
+} def
+
+/fdraw {
+  compact 1 eq {
+    % one opacity a point, from fmini; one rectangle each, the faint left out
+    /fcells fgw fgh /fmini load 1 kernelarray def
+    1 setgray
+    0 1 fgh 1 sub {
+      /fy exch def
+      0 1 fgw 1 sub {
+        fcells fy fgw mul 2 index add get dup 0.08 gt
+          { setalpha fy 1 1 rectfill } { pop pop } ifelse
+      } for
+    } for
+  } {
+    gsave width height scale
+    fgw fgh [fgw 0 0 fgh 0 0] /fpixel load 3 kernelimage
+    grestore
+  } ifelse
+} def
+
+/scene {
+  /live /audio.level hassignal def
+  /quiet audioquiet def
+  live quiet not and {
+    /audio.level 0.03 0.3 audiophase 1.2 add
+    /audio.level 0.06 0.35 audiophase
+    /audio.level 0.1 0.3 audiophase
+    0.5 beatpulse dup mul
+    0 6 0.1 bandheld 1 6 0.1 bandheld max 2 6 0.1 bandheld max
+    9 6 0.1 bandheld 10 6 0.1 bandheld max 11 6 0.1 bandheld max 3 mul 1 min
+    /audio.level 0.15 1.2 audiophase audiobeats 0.12 mul add
+    1
+  } {
+    % at rest: where the music left it, dimmed (with no feed, where it starts)
+    live {
+      /audio.level 0.03 0.3 audiophase 1.2 add
+      /audio.level 0.06 0.35 audiophase
+      /audio.level 0.1 0.3 audiophase
+      0 0 0
+      /audio.level 0.15 1.2 audiophase audiobeats 0.12 mul add
+    } { 1.2 0 0 0 0 0 0 } ifelse
+    0.45
+  } ifelse
+  % below the quiet level and not yet quiet: dim towards the rest over the
+  % quiet hold, so the rest is no jump (this reads the clock, but only
+  % while the frame is awake anyway)
+  live quiet not and {
+    pop now quietsince sub 1.5 div 0 max 1 min 0.55 mul 1 exch sub
+  } if
+  fset
+  fdraw
+  compact 0 eq live not and {
+    /Helvetica findfont 11 selectfont 0.6 setgray
+    12 164 moveto (no audio feed) show
+  } if
+} def
