@@ -1,6 +1,7 @@
 // psanim-menubar: psanim widgets in the macOS menu bar.
 //
 //   psanim-menubar [CONFIG] [--stats] [--timer] [--open-panel NAME] [--positions FILE]
+//                  [--full-screen NAME [--screen N]]
 //   psanim-menubar [CONFIG] --render-once DIR [--at SECONDS]
 //
 // CONFIG defaults to ~/.config/psanim/widgets.json; without it the clock
@@ -10,15 +11,24 @@ import PsanimHostCore
 
 let usage = """
     usage: psanim-menubar [CONFIG] [--stats] [--timer] [--open-panel NAME] [--positions FILE]
+                          [--full-screen NAME [--screen N]]
            psanim-menubar [CONFIG] --render-once DIR [--at SECONDS]
 
     CONFIG     the widgets file (default ~/.config/psanim/widgets.json)
     --stats    print frames drawn and skipped per widget every second
     --timer    diagnostics: pace frames with a 30 Hz timer instead of the
                display link (which stops while the screen is locked), and
-               ignore lock and sleep
+               ignore lock and sleep (a full-screen window draws even when
+               macOS counts it as covered, as under a locked screen)
     --open-panel NAME
                diagnostics: open that widget's panel at launch, as a click would
+    --full-screen NAME
+               open that widget full screen at launch (Escape closes it)
+    --screen N with --full-screen: on the Nth display (1, the default, is
+               the one with the menu bar)
+    --full-screen-native
+               diagnostics: render full screen at the window's whole pixel
+               size, never lowered for slow frames
     --positions FILE
                where desktop widgets' positions and sizes are kept (default
                ~/Library/Application Support/psanim/desktop-widgets.json)
@@ -38,6 +48,9 @@ var stats = false
 var timerPacing = false
 var openPanel: String?
 var positionsPath: String?
+var fullScreenName: String?
+var fullScreenScreen: Int?
+var fullScreenNative = false
 while !args.isEmpty {
     let a = args.removeFirst()
     switch a {
@@ -53,6 +66,14 @@ while !args.isEmpty {
     case "--open-panel":
         guard !args.isEmpty else { log(usage); exit(2) }
         openPanel = args.removeFirst()
+    case "--full-screen":
+        guard !args.isEmpty else { log(usage); exit(2) }
+        fullScreenName = args.removeFirst()
+    case "--screen":
+        guard let v = args.first.flatMap(Int.init) else { log(usage); exit(2) }
+        args.removeFirst()
+        fullScreenScreen = v
+    case "--full-screen-native": fullScreenNative = true
     case "--positions":
         guard !args.isEmpty else { log(usage); exit(2) }
         positionsPath = args.removeFirst()
@@ -63,6 +84,11 @@ while !args.isEmpty {
         if a.hasPrefix("-") || configPath != nil { log(usage); exit(2) }
         configPath = a
     }
+}
+
+if (fullScreenScreen != nil || fullScreenNative) && fullScreenName == nil {
+    log("psanim-menubar: --screen and --full-screen-native go with --full-screen NAME")
+    exit(2)
 }
 
 let config: HostConfig
@@ -88,6 +114,7 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)   // menu bar only: no Dock icon, no main menu
 let positionsURL = positionsPath.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? PositionStore.defaultURL
 let delegate = AppDelegate(
-    config: config, stats: stats, timerPacing: timerPacing, openPanel: openPanel, positionsURL: positionsURL)
+    config: config, stats: stats, timerPacing: timerPacing, openPanel: openPanel, positionsURL: positionsURL,
+    fullScreen: fullScreenName.map { (name: $0, screen: fullScreenScreen) }, fullScreenNative: fullScreenNative)
 app.delegate = delegate
 app.run()

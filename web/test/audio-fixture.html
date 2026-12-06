@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>psanim: the browser's audio feed against the audio contract's fixture</title>
+<!--
+  The audio contract's fixture (docs/audio.md, "The fixture") played through
+  Web Audio in real time and heard by the browser's feed (web/audio-feed.js:
+  the worklet, then the analysis), held to the same checks as the Node test
+  (audio-checks.mjs). Serve the repository's root and open
+    web/test/audio-fixture.html?dir=<fixture folder, relative to this page>
+  the folder written by
+    PSANIM_AUDIO_FIXTURE=<dir> cargo test --release -p psanim --test audio a_sixteen
+  then press Run (sound needs a click). It takes about 45 s; the result is
+  in the page and in window.results. Each file starts at a context frame
+  the feed's rows are aligned to, so its rows are the reference's rows.
+-->
+<style>body { font: 14px system-ui, sans-serif; margin: 2em; } pre { white-space: pre-wrap; }</style>
+<h1>Audio feed: the fixture in this browser</h1>
+<p><button id="run">Run</button> <label><input type="checkbox" id="mute"> mute</label> <span id="state"></span></p>
+<pre id="out"></pre>
+<script type="module">
+import { AudioFeed } from "../audio-feed.js";
+import { checkSweep, checkClicks, checkNotes, checkReference, checkWave, banksBefore } from "./audio-checks.mjs";
+
+const dir = new URLSearchParams(location.search).get("dir") ?? "../../target/audio-fixture";
+const out = document.getElementById("out");
+const say = (s) => { out.textContent += s + "\n"; };
+const state = (s) => { document.getElementById("state").textContent = s; };
+const until = (f) => new Promise((resolve) => { const t = setInterval(() => { if (f()) { clearInterval(t); resolve(); } }, 20); });
+
+async function run() {
+  const ctx = new AudioContext({ sampleRate: 48000 });
+  await ctx.resume();
+  const rate = ctx.sampleRate;
+  const input = ctx.createGain();
+  const feed = new AudioFeed(input, { context: ctx });
+  // Every sample the tap gave, by context frame, to check the waveform banks.
+  const heard = { left: [], right: [], frames: [] };
+  feed.onChunk = (c) => { heard.frames.push(c.frame); heard.left.push(c.left.slice()); heard.right.push(c.right.slice()); };
+  feed.acquire("fixture page");
+  await until(() => feed.streamStart != null);
+  const results = { rate, baseLatency: ctx.baseLatency, outputLatency: ctx.outputLatency, files: {} };
+  const speakers = ctx.createGain();
+  speakers.gain.value = document.getElementById("mute").checked ? 0 : 0.3;
+  speakers.connect(ctx.destination);
+  for (const name of ["sweep", "clicks", "notes", "wave"]) {
+    state(`playing ${name}`);
+    const bytes = await (await fetch(`${dir}/${name}.wav`)).arrayBuffer();
+    const buffer = await ctx.decodeAudioData(bytes);
+    const csv = await (await fetch(`${dir}/${name}.csv`)).text();
+    // Start on a row of the feed's grid (480 frames at 48 kHz), 0.3 s ahead.
+    const step = rate / 100;
+    let F = Math.ceil((ctx.currentTime + 0.3) * rate);
+    F = feed.streamStart + Math.ceil((F - feed.streamStart) / step) * step;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(input);
+    src.connect(speakers);
+    src.start(F / rate);
+    const end = F + buffer.length;
+    // Until the rows past the end (the reference pads with zeros) are in.
+    await until(() => feed.rows.length && feed.rows.at(-1).frame >= end + rate * 0.1);
+    src.disconnect();
+    const rows = feed.rows.filter((r) => r.frame >= F).map((r) => ({ centre: r.frame - F, level: r.level, bands: r.bands }));
+    const onsets = feed.onsets.filter((o) => o.frame >= F && o.frame < end).map((o) => o.frame - F);
+    const want = Math.floor((buffer.length / rate) * 100) + 1;
+    const a = { rows: rows.slice(0, want), onsets };
+    const r = { length: buffer.length / rate, start: F };
+    if (name === "wave") {
+      // The samples the tap gave for this file, then the banks as the feed makes them.
+      const left = new Float32Array(buffer.length), right = new Float32Array(buffer.length);
+      heard.frames.forEach((f, i) => {
+        for (let j = 0; j < heard.left[i].length; j++) {
+          const k = f + j - F;
+          if (k >= 0 && k < buffer.length) { left[k] = heard.left[i][j]; right[k] = heard.right[i][j]; }
+        }
+      });
+      const L = buffer.getChannelData(0), R = buffer.getChannelData(1);
+      let differ = 0;
+      for (let k = 0; k < buffer.length; k++) differ = Math.max(differ, Math.abs(left[k] - L[k]), Math.abs(right[k] - R[k]));
+      r.samplesDiffer = differ;
+      r.wave = checkWave(csv, (e) => banksBefore(left, right, rate, e));
+    } else {
+      const check = { sweep: checkSweep, clicks: checkClicks, notes: checkNotes }[name];
+      r.tolerances = check(a, rate);
+      r.reference = checkReference(a, rate, csv);
+    }
+    results.files[name] = r;
+    say(`${name}: ${JSON.stringify(r)}`);
+  }
+  feed.release("fixture page");
+  results.analysisMsPerSecond = (feed.analysisMs / (feed.samples / rate));
+  results.pass = Object.values(results.files).every((r) =>
+    (!r.tolerances || !r.tolerances.fails.length) && (!r.reference || !r.reference.fails.length) &&
+    (!r.wave || (!r.wave.fails.length && r.samplesDiffer < 1e-6)));
+  say(`analysis: ${results.analysisMsPerSecond.toFixed(2)} ms of the page's thread per second of sound`);
+  say(results.pass ? "PASS" : "FAIL");
+  state("done");
+  window.results = results;
+  await ctx.close();
+}
+
+document.getElementById("run").onclick = () => run().catch((e) => { say(`error: ${e.stack ?? e}`); window.results = { error: String(e) }; });
+</script>

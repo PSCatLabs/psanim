@@ -66,13 +66,23 @@ export function pointerReadings(rec, at, x, y) {
 /**
  * Record `readings` ([[name, t, value], ...]: the pointer, above), set
  * `signals` ([[name, value], ...]), render the moment `at` and draw it
- * on `ctx`. Returns { ms, steps, slept, printed }, `printed` being what
+ * on `ctx`. `audio`, from a widget that listens (audio-feed.js), is
+ * { recordBanks: [[prefix, t, values]], record: [[name, t, value]],
+ * events: [[name, t]], setBanks: [[prefix, values]] }: the bands and the
+ * level recorded, the onsets added and the waveform banks set, in that
+ * order, before everything else. Returns { ms, steps, slept, printed }, `printed` being what
  * the frame printed. When the engine knows the frame
  * would be the picture already on the canvas (it read no clock, or the
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
  */
-export function drawFrame(engine, ctx, at, signals, readings = []) {
+export function drawFrame(engine, ctx, at, signals, readings = [], audio = null) {
+  if (audio) {
+    for (const [prefix, t, values] of audio.recordBanks ?? []) engine.recordSignalBank(prefix, t, values);
+    for (const [name, t, value] of audio.record ?? []) engine.recordSignal(name, t, value);
+    for (const [name, t] of audio.events ?? []) engine.event(name, t);
+    for (const [prefix, values] of audio.setBanks ?? []) engine.setSignalBank(prefix, values);
+  }
   for (const [name, t, value] of readings) engine.recordSignal(name, t, value);
   for (const [name, value] of signals) engine.setSignal(name, value);
   if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true, printed: "" };

@@ -7,7 +7,8 @@ reads them (#190, part of the audio epic #189). The producers are:
 
 - the command line's analyzer, from a file into a `--signals` CSV (#192);
 - the macOS host's `audio` feed, from the microphone or a file (#176);
-- the browser's microphone feed (#198).
+- the browser's `audio` feed, from the microphone or a file (#198;
+  [Widgets in a web page](widgets-guide/web.md), "Sound").
 
 Because all three give the same names on the same scales, one movie runs
 unchanged on any of them, offline or live. The engine never decodes or
@@ -27,8 +28,8 @@ Putting a soundtrack in a rendered video is a separate thing:
 | `audio.bands` | signal, constant | N | every producer |
 | `audio.onset` | event track (`audio.onset!` in a CSV) | | every producer |
 | `audio.beat` | event track (`audio.beat!` in a CSV) | | the analyzer only |
-| `audio.wave.l.0` … `audio.wave.l.127` | a bank: the left channel's waveform, oldest first | −1 to 1 each | optional: the macOS host |
-| `audio.wave.r.0` … `audio.wave.r.127` | a bank: the right channel's, the same window | −1 to 1 each | optional: the macOS host |
+| `audio.wave.l.0` … `audio.wave.l.127` | a bank: the left channel's waveform, oldest first | −1 to 1 each | optional: the macOS host, the browser |
+| `audio.wave.r.0` … `audio.wave.r.127` | a bank: the right channel's, the same window | −1 to 1 each | optional: the macOS host, the browser |
 
 A movie reads them so:
 
@@ -213,8 +214,8 @@ A producer makes them so (`audio::wave_step`, and the reference,
 A frame that reads them sleeps only when no point changed: in silence,
 where they are 0, and not while there is any sound above the floor. So
 a visualizer that should rest in a quiet room stops reading them when
-pkaudio's `audioquiet` says so. A producer that gives no waveforms (the
-browser's feed, for now) leaves the banks absent: `/audio.wave.l 128
+pkaudio's `audioquiet` says so. A producer that gives no waveforms (a
+`--signals` CSV without the columns) leaves the banks absent: `/audio.wave.l 128
 signalbank` reads 128 zeros, which is silence, and `/audio.wave.l.0
 hassignal` is false, so a visualizer can say it has nothing to draw.
 
@@ -363,5 +364,22 @@ wider than 11.7 Hz at other rates). Its waveform banks (#289) agree with
 the reference's of `wave.wav` to within 0.00001, and a steady sine stands
 still in them at 44.1 and 48 kHz. Its live microphone path has not been
 run by anyone yet ([hosts/macos/README.md](../hosts/macos/README.md),
-"The audio feed"). Not run yet: the analyzer (#192) and the browser feed
-(#198), each held to this fixture when it lands.
+"The audio feed"). Not run yet: the analyzer (#192), held to this
+fixture when it lands.
+
+**The browser's feed (#198)** is held to the fixture twice. In Node, by
+`web/test/audio.test.mjs` (run by `cargo test`, through
+`crates/psanim/tests/web.rs`, which writes the files first): the
+analysis (`web/audio-analysis.js`, a port of the macOS host's) fed
+`sweep.wav`, `clicks.wav` and `notes.wav` in uneven chunks passes every
+row of the table above and agrees with the reference producer's CSVs to
+within 0.00016, onsets on the same rows; its waveform banks of
+`wave.wav` agree to within 0.00001. And in Chrome 158 on a Mac, by
+`web/test/audio-fixture.html`: the four files played through Web Audio
+in real time at 48 kHz and heard by the whole feed (an AudioWorklet that
+copies every sample, then the same analysis) pass the same checks,
+within 0.0002 of the reference, onsets on the same rows, and the
+worklet's samples are the file's. The feed shares bins as the reference
+does, with a Hann window of 4096 samples; it does not use an
+AnalyserNode, whose window, smoothing and once-a-frame snapshots are not
+the contract's. A real microphone, Firefox and Safari have not been run.

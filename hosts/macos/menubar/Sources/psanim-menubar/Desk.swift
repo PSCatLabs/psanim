@@ -206,6 +206,8 @@ final class Desk: NSObject, NSWindowDelegate {
     var anyHidden: (() -> Bool)?
     var onShowHidden: (() -> Void)?
     var onImage: ((MovieError?) -> Void)?
+    /// The full-screen items for the menu (set by the widget).
+    var fullScreenItems: (() -> [NSMenuItem])?
 
     var scale: CGFloat { window.backingScaleFactor }
 
@@ -609,6 +611,7 @@ final class Desk: NSObject, NSWindowDelegate {
         add(locked ? "Unlock Position" : "Lock Position", #selector(toggleLock))
         add("Keep in Front", #selector(toggleFront))
         menu.items.last?.state = floats ? .on : .off
+        for i in fullScreenItems?() ?? [] { menu.addItem(i) }
         add("Hide", #selector(hide))
         if anyHidden?() == true { add("Show Hidden Widgets", #selector(showHidden)) }
         menu.addItem(.separator())
