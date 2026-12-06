@@ -783,7 +783,7 @@ fn fixed_step<E>(
             let b = &balls[k];
             let mut gone = None;
             if b.rest < r.sleep_time {
-                out.work += st.pockets.len() as u64;
+                out.work += 2 * st.pockets.len() as u64;
                 // A sensor counts a ball that enters it: one that was
                 // outside when the piece began.
                 for (p, pocket) in st.pockets.iter().enumerate() {

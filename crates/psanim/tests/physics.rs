@@ -280,6 +280,20 @@ fn a_fast_ball_does_not_step_over_a_thin_pocket() {
     assert_eq!(out, ["0", "1"]);
 }
 
+/// A sensor crossed inside one piece (a start pocket at launch speed)
+/// still counts the ball, and the ball goes on.
+#[test]
+fn a_fast_ball_through_a_thin_sensor_is_counted_once() {
+    let out = world_movie(
+        "/w << /Gravity [0 0] /Pockets [[0 49 100 1 /pass]] >> worldnew def
+         w 50 51 0 -1000 worldadd pop
+         /step { w dt worldstep } def",
+        "w worldcount == w 0 worldpocketcount ==",
+        0.2,
+    );
+    assert_eq!(out, ["1", "1"]);
+}
+
 /// A sensor counts a ball that falls through it and lets it go on; a ball
 /// that comes to rest inside one is counted once, not every step.
 #[test]

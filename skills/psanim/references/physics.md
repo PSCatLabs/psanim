@@ -57,7 +57,10 @@ replays it, and a frame cannot change it.
   go on: a start pocket the ball falls through, a gate, a tray's floor. It
   counts entries: a ball that comes to rest inside counts once, but one
   that bounces out and back in counts again (the event's ball id tells
-  them apart if a payout must not).
+  them apart if a payout must not). So a tray sensor's count is not how
+  many balls are in the tray: `worldpocketclear` says how many it took.
+  `w /Pockets get` still holds the `/pass`: draw a sensor's box with
+  `0 4 getinterval aload pop rectfill`.
 - `/Bounds [x y w h]`: a ball whose centre leaves it is taken out (a
   `/lost` event). Without bounds, a ball that falls off the board falls
   for ever (and costs a little each step): give bounds or a drain pocket.
@@ -92,7 +95,7 @@ The scene reads the world; it never needs to remember anything:
 |---|---|
 | `w proc worldballs` | runs proc with `x y id` for each ball |
 | `w i worldpinage` | seconds since pin i was last hit: a flash, a ring, a spinner's kick |
-| `w i worldpocketcount`, `w i worldpocketage` | balls a pocket has taken, and how long since the last |
+| `w i worldpocketcount`, `w i worldpocketage` | balls a pocket has taken (a sensor: entries), and how long since the last |
 | `w worldcount`, `w worldmoving` | balls in the world, and those still moving |
 | `w /Balls get` | every ball as `[x y vx vy id rest]`, for a streak or a shadow |
 

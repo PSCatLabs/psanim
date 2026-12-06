@@ -1088,7 +1088,7 @@ Load with `/pkphysics use`.
 
 `dict  worldnew  w`
 
-A world of balls, made once in setup and kept by the movie (`/board << ... >> worldnew def`): a plain dictionary, so the engine's checkpoints keep it and a seek replays it. Fixed parts: /Pins [[x y r] ...] (a fourth number, [x y r kick], makes a bumper that throws a ball off at that much more speed), /Walls [[x0 y0 x1 y1 ...] ...] (each a line through two points or more: walls, rails, a curve from `worldarc`), /Pockets [[x y w h] ...] (a ball whose centre enters one, or whose move crosses it, is taken out and counted; [x y w h /pass] is a sensor, which counts each ball that enters and lets it go on), /Bounds [x y w h] (a ball whose centre leaves it is taken out, as lost). Rules, with their defaults: /Gravity [0 -980], /Radius 5 (every ball's), /Restitution 0.5 (0 to 1), /Friction 0.1, /Step 1/240 (the fixed step, seconds), /MaxBalls 256, /HitSpeed 40 (the least approach speed that is a hit), /SleepSpeed 12 and /SleepTime 0.4 (a ball that slow and touching something that long is asleep: it holds still and others rest on it), /WakeSpeed 80 (a sleeping ball struck harder wakes). Canvas units and seconds throughout. An unknown key or a malformed entry is an error. Read-only keys of w: /Pins /Walls /Pockets as given, /Radius, /Time (seconds the world has run), /Balls (records [x y vx vy id rest]).
+A world of balls, made once in setup and kept by the movie (`/board << ... >> worldnew def`): a plain dictionary, so the engine's checkpoints keep it and a seek replays it. Fixed parts: /Pins [[x y r] ...] (a fourth number, [x y r kick], makes a bumper that throws a ball off at that much more speed), /Walls [[x0 y0 x1 y1 ...] ...] (each a line through two points or more: walls, rails, a curve from `worldarc`), /Pockets [[x y w h] ...] (a ball whose centre enters one, or whose move crosses it, is taken out and counted; [x y w h /pass] is a sensor, which counts each ball that enters and lets it go on), /Bounds [x y w h] (a ball whose centre leaves it is taken out, as lost). Rules, with their defaults: /Gravity [0 -980], /Radius 5 (every ball's), /Restitution 0.5 (0 to 1), /Friction 0.1, /Step 1/240 (the fixed step, seconds), /MaxBalls 256, /HitSpeed 40 (the least approach speed that is a hit), /SleepSpeed 12 and /SleepTime 0.4 (a ball that slow and touching something that long is asleep: it holds still and others rest on it), /WakeSpeed 80 (a sleeping ball struck harder wakes). Canvas units and seconds throughout. An unknown key or a malformed entry is an error. Read-only keys of w: /Pins /Walls /Pockets as given (a sensor's entry still ends in /pass: `0 4 getinterval aload pop` before drawing it), /Radius, /Time (seconds the world has run), /Balls (records [x y vx vy id rest]).
 
 ### `worldadd`
 
@@ -1136,7 +1136,7 @@ Seconds of world time since pin i was last hit (about 1e9 if never): a pin that 
 
 `w i  worldpocketage  s`
 
-Seconds of world time since a ball last dropped into pocket i (about 1e9 if never).
+Seconds of world time since a ball last dropped into pocket i, or entered it if it is a sensor (about 1e9 if never).
 
 ### `worldpocketcount`
 
