@@ -252,7 +252,7 @@ involved):
 | goniometer | 7.6 ms, 30 fps | 11.2 ms, 30 fps | 1920x960, 7.1 ms, 30 fps | 2880x1440, 10.7 ms, 30 fps |
 | harmonograph | 23.1 ms, 28 fps | 40 ms, 19 fps | 1440x720, 13.7 ms, 30 fps (1 step) | 1215x608, 12.5 ms, 30 fps (3 steps) |
 | ink | 24 ms, 30 fps | 44.1 ms, 20 fps | 1920x960, 23.2 ms, 30 fps | 1620x810, 18.3 ms, 30 fps (2 steps) |
-| lasers | 26.7 ms, 26 fps | 50.8 ms, 15 fps | 1080x540, 16.3 ms, 30 fps (2 steps) | 1527x764, 16.7 ms, 30 fps (2 steps) |
+| lasers | 25 ms, 27 fps | 46.2 ms, 17 fps | 1080x540, 19.2 ms, 29.5 fps (2 steps) | 1477x739, 15.9 ms, 30 fps (2 steps) |
 | murmuration | 9.5 ms, 30 fps | 14.2 ms, 30 fps | 1920x960, 9.6 ms, 30 fps | 2880x1440, 13.5 ms, 30 fps |
 | neon | 56.6 ms, 14 fps | 103.2 ms, 8 fps | 960x480, 16 ms, 30 fps (2 steps) | 810x405, 16.6 ms, 30 fps (3 steps) |
 | orrery | 20.4 ms, 30 fps | 33.8 ms, 20 fps | 1920x960, 19.9 ms, 30 fps | 2034x1017, 21 ms, 30 fps (1 step) |
@@ -262,12 +262,13 @@ involved):
 | spectrum | 24.2 ms, 30 fps | 44.6 ms, 18 fps | 1920x960, 24.2 ms, 30 fps | 1978x989, 24.5 ms, 30 fps (1 step) |
 | starfield | 44.5 ms, 20 fps | 96.2 ms, 9 fps | 1348x674, 22.6 ms, 30 fps (1 step) | 1080x540, 14.9 ms, 30 fps (2 steps) |
 | synthwave | 71.1 ms, 12 fps | 152.8 ms, 6 fps | 1062x531, 24.5 ms, 30 fps (1 step) | 1044x522, 23.5 ms, 30 fps (2 steps) |
-| tunnel | 7.1 ms, 30 fps | 11.1 ms, 30 fps | 1920x960, 7.1 ms, 30 fps | 2880x1440, 11 ms, 30 fps |
+| tunnel | 7 ms, 30 fps | 11 ms, 30 fps | 1920x960, 7.5 ms, 30 fps | 2880x1440, 12.3 ms, 30 fps |
 | twiddle | 49.9 ms, 15 fps | 106.6 ms, 9 fps | 1266x633, 22.2 ms, 30 fps (1 step) | 1080x540, 16.2 ms, 30 fps (2 steps) |
 | waterfall | 10.7 ms, 30 fps | 14.4 ms, 30 fps | 1920x960, 10.7 ms, 30 fps | 2880x1440, 13.9 ms, 30 fps |
 
-Frames a second in the table are those handled in 8 s after the size
-settled, in a fresh page per visualizer (a window first, then the full
+Lasers and tunnel were measured again after #349 changed them; the
+others are the files as they were at #298. Frames a second in the table
+are those handled in 8 s after the size settled, in a fresh page per visualizer (a window first, then the full
 screen). The machine was shared: the load average was 2 to 6 for the
 uncapped columns and 4 to 7 for the others, on 10 cores. A busy machine
 makes the page settle smaller: an earlier run of the same page at a load
