@@ -28,7 +28,7 @@
 % /Compact 0 (the panel): 32 bars (the sixteen bands, each pair of
 %   neighbours with a bar between them at their mean: the original draws as
 %   many bars as fit, from its few bands, in the same way), cyan at the
-%   floor to pink at the top, white caps, the reflection in the same colours.
+%   floor to pink at 70% of the top, white caps, the reflection in the same colours.
 %
 % In silence (audioquiet, which here takes 2.1 s, longer than a cap takes to
 % fall, so nothing jumps to rest) it draws the resting picture and reads no band and
@@ -134,9 +134,10 @@ ifelse
 /spy0 50 def /sphmax 118 def             % the floor, the tallest bar
 /spdepth 44 def /spstrips 8 def          % the reflection's depth, in strips
 /spc0 [ 0.1 0.8 0.95 ] def               % cyan at the floor ...
-/spc1 [ 1.0 0.3 0.6 ] def                % ... pink at the top
+/spc1 [ 1.0 0.3 0.6 ] def                % ... pink at 70% of the top (music seldom goes higher)
+/spgrad 0.7 def
 /spsh <<
-  /ShadingType 2 /ColorSpace /DeviceRGB /Coords [ 0 spy0 0 spy0 sphmax add ]
+  /ShadingType 2 /ColorSpace /DeviceRGB /Coords [ 0 spy0 0 spy0 sphmax spgrad mul add ]
   /Function << /FunctionType 2 /Domain [0 1] /C0 spc0 /C1 spc1 /N 1 >>
   /Extend [ true true ]
 >> def
@@ -169,7 +170,7 @@ ifelse
       /spj exch def
       spl spj spdepth spstrips div mul sub spdepth spstrips div min dup 0 gt {
         /spq exch def
-        spj 0.5 add spdepth spstrips div mul sphmax div spmix
+        spj 0.5 add spdepth spstrips div mul sphmax spgrad mul div spmix
         1 spj spstrips div sub 0.3 mul setalpha
         spx spy0 spj spdepth spstrips div mul sub spq sub spbw spq rectfill
       } { pop } ifelse
