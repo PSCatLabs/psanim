@@ -71,7 +71,7 @@ ifelse
     /nbe skip 4 lt { nb skip sub } { nb } ifelse 0 max def
     /tb0 skip 4 lt { skip audiobeattime } { -1.0e6 } ifelse def
     /tb1 skip 4 lt { skip 1 add audiobeattime } { -1.0e6 } ifelse def
-  } { /nbe 0 def /tb0 -1.0e6 def /tb1 -1.0e6 def } ifelse
+  } { /nbe 0 def /skip 4 def /tb0 -1.0e6 def /tb1 -1.0e6 def } ifelse
   /pat nbe 16 idiv def
   /form pat 4 mod def
   /kin nbe 16 mod def
