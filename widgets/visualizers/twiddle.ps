@@ -1,0 +1,205 @@
+%!PS
+% twiddle: Twiddle, the twiddle project's mascot, dancing to whatever is
+% playing: the gallery film gallery/twiddle/ made live, and twiddle's buddy
+% mode, which is the same character. The panel places the catalog's
+% /twiddle listening to the audio feed (/Beat /audio: pkaudio's beats, a
+% step 0.9 s after the last one while the sound goes on, his mouth singing
+% with the voice's bands), in the film's kitchen cut down: the Bakelite set
+% glows while there is sound, and its speaker breathes with the level.
+%
+% His rule holds: nothing looks like a reaction to music unless it is one.
+% When the sound stops he settles and sleeps where he stands, with a z, the
+% set goes dark, and once pkaudio calls it quiet (audioquiet) the picture is
+% still and promises so (steadyfor), so a live host sleeps.
+%
+% /Compact 1 (the menu bar): his head, antenna and bobble in white, for a
+%   template image, the face cut out of it: the head bobs on each beat, the
+%   bobble swings with the level, the mouth sings; asleep, a z.
+% /Compact 0 (the panel): the kitchen, the set and Twiddle.
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Twiddle) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.075 0.05 0.045] /Title (Twiddle) >> animation }
+ifelse
+/pkaudio use
+
+compact 0 eq {
+  /tw /twiddle << /Params << /Beat /audio /Level /audio.level >> >> instance
+} if
+
+% ---- what he hears, for the set and the compact head -------------------
+% glow: the set's lamp, up while there is sound and fading over 1.5 s
+% after it; breath: the speaker, with the level.
+/listen {
+  /live /audio.level hassignal def
+  /quiet live { audioquiet } { true } ifelse def
+  /held live { /audio.level 10 0.15 heldsignal } { 0 } ifelse def
+  /glow held 0 gt quiet not and { held 0.25 add 1 min } { 0 } ifelse def
+  /breath live { /audio.level 4 0.04 heldsignal } { 0 } ifelse def
+} def
+
+% ---- the panel -----------------------------------------------------------
+/rrect { % x y w h r
+  /rr exch def /rh exch def /rw exch def /ry exch def /rx exch def
+  newpath rx rr add ry moveto
+  rx rw add ry rx rw add ry rh add rr arcto 4 { pop } repeat
+  rx rw add ry rh add rx ry rh add rr arcto 4 { pop } repeat
+  rx ry rh add rx ry rr arcto 4 { pop } repeat
+  rx ry rx rw add ry rr arcto 4 { pop } repeat
+  closepath
+} def
+
+/wall [0.075 0.05 0.045] def
+/kitchen {
+  % the set's lamp light on the wall: a soft disc, wall-coloured at its rim
+  glow 0 gt {
+    /lamp [ 0 1 2 { /j exch def wall j get [1 0.62 0.3] j get wall j get sub glow 0.6 mul mul add } for ] def
+    << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [142 94 0 142 94 100] /Extend [false false]
+       /Function << /FunctionType 2 /Domain [0 1] /N 1 /C0 lamp /C1 wall >> >> shfill
+  } if
+  % the window: night, a moon, a few stars (still: they are not the music)
+  0.11 0.12 0.2 setrgbcolor 16 108 54 54 4 rrect fill
+  gsave 16 108 54 54 4 rrect clip newpath
+    0.95 0.92 0.82 setrgbcolor 56 150 7 0 360 arc fill
+    0.11 0.12 0.2 setrgbcolor 59 152 6.3 0 360 arc fill
+    0.9 0.88 0.8 setrgbcolor
+    0 1 6 { /i exch def
+      i hash01 0.4 mul 0.3 add setalpha
+      i hash01 46 mul 20 add  i 7 add hash01 46 mul 112 add  0.7 0 360 arc fill
+    } for
+  grestore
+  1 setalpha 0.2 0.12 0.09 setrgbcolor 4 setlinewidth 16 108 54 54 4 rrect stroke
+  2 setlinewidth 43 108 moveto 43 162 lineto 16 135 moveto 70 135 lineto stroke
+  % the counter
+  0.25 0.14 0.1 setrgbcolor 0 0 360 44 rectfill
+  0.38 0.22 0.15 setrgbcolor 0 40 360 8 rectfill
+  0.45 0.27 0.18 setrgbcolor 0 47 360 1.2 rectfill
+  % a kettle and a mug on it
+  0.3 0.31 0.33 setrgbcolor 22 48 moveto 58 48 lineto 54 74 lineto 26 74 lineto closepath fill
+  32 74 16 5 3 rrect fill  38 79 4 3 rectfill
+  2.5 setlinewidth 1 setlinecap 28 70 moveto 30 90 50 90 52 70 curveto stroke
+  58 56 moveto 66 64 lineto 69 70 lineto stroke
+  0.42 0.43 0.45 setrgbcolor 26 60 2 10 rectfill
+  0.62 0.2 0.16 setrgbcolor 4 48 10 13 2 rrect fill
+  1.6 setlinewidth 14 57 2.8 -90 90 arc stroke
+} def
+
+% The Bakelite set, after the film's, at about a third of its size.
+/radio {
+  gsave 76 48 translate
+  % cabinet
+  0.36 0.15 0.09 setrgbcolor 0 0 132 90 14 rrect fill
+  0.47 0.2 0.12 setrgbcolor 4 4 124 82 11 rrect fill
+  gsave 0.62 0.3 0.18 setrgbcolor 0.5 setalpha 12 79 90 4 2 rrect fill grestore
+  % speaker grille, breathing with the sound
+  gsave 42 39 translate
+    1 breath 0.06 mul add dup scale
+    0.24 0.1 0.06 setrgbcolor 0 0 29 0 360 arc fill
+    0.62 0.38 0.22 setrgbcolor 1.6 setlinewidth 0 0 29 0 360 arc stroke
+    0 0 29 0 360 arc clip newpath
+    0.55 0.33 0.2 setrgbcolor 1.4 setlinewidth
+    -29 5 29 { /yy exch def -30 yy moveto 30 yy lineto stroke } for
+  grestore
+  % dial window, lit while the set plays
+  0.86 0.8 0.66 setrgbcolor 81 50 42 30 4 rrect fill
+  glow 0 gt { gsave glow 0.85 mul setalpha 1 0.78 0.42 setrgbcolor 81 50 42 30 4 rrect fill grestore } if
+  0.3 0.15 0.09 setrgbcolor 0.6 setlinewidth 86 71 moveto 118 71 lineto stroke
+  86 2.6 118.5 { 69 moveto 0 1.5 rlineto stroke } for
+  % the needle: between 1610 and 1620, where he was born
+  0.75 0.12 0.1 setrgbcolor 1 setlinewidth 116.5 53 moveto 116.5 77 lineto stroke
+  % knobs
+  [ 90 114 ] { /kx exch def
+    0.24 0.1 0.06 setrgbcolor kx 30 8 0 360 arc fill
+    0.62 0.38 0.22 setrgbcolor kx 30 6 0 360 arc fill
+  } forall
+  % pilot light
+  glow 0.8 mul 0.2 add 0.25 glow 0.5 mul add 0.12 setrgbcolor 102 16 2.2 0 360 arc fill
+  % a note from the speaker on each beat, rising for a second and a half
+  quiet not {
+    /age sinceaudiobeat def
+    age 1.5 lt {
+      gsave
+        1 age 1.5 div sub glow mul breath 3 mul 1 min mul setalpha   % gone when the sound is
+        audiobeats 2 mod 0 eq { 1 0.56 0.66 } { 1 0.92 0.84 } ifelse setrgbcolor
+        /nx 42 audiobeats hash01 20 mul 10 sub add age 63 mul sin age 7 mul mul add def
+        /ny 62 age 30 mul add def
+        gsave nx ny translate -20 rotate 1 0.7 scale 0 0 4.5 0 360 arc fill grestore
+        1 setlinewidth nx 3.8 add ny moveto 0 14 rlineto 4.5 -3.5 rlineto stroke
+      grestore
+    } if
+  } if
+  grestore
+} def
+
+% ---- the compact head ----------------------------------------------------
+% His head: the body's rounded square (power 3.2), 1.05 by 0.85, here 8.4 by
+% 6.8 px half-sizes, with the face cut out by the even-odd rule.
+/headpath { % adds the outline at the current origin
+  0 7.5 360 {
+    /a exch def
+    a cos dup abs 0.625 exp exch 0 lt { neg } if 8.4 mul
+    a sin dup abs 0.625 exp exch 0 lt { neg } if 6.8 mul
+    a 0 eq { moveto } { lineto } ifelse
+  } for
+  closepath
+} def
+/oval { % x y rx ry: a closed subpath
+  matrix currentmatrix 5 1 roll
+  4 2 roll translate scale 1 0 moveto 0 0 1 0 360 arc closepath setmatrix
+} def
+/compactscene {
+  1 setgray
+  /beat quiet { 0 } { 0.3 beatpulse } ifelse def
+  % a grin on a big kick, every other beat, as in the panel
+  /grin beat 0.6 gt { audiobeats 2 mod 0 eq /audio.level sinceaudiobeat signalago 0.75 ge and } { false } ifelse def
+  % the sound has gone and he is dropping off: eyes half shut
+  /drowsy quiet { false } { /audio.level 8 0.05 heldsignal 0 eq } ifelse def
+  % bob: up on a beat, back down over 0.3 s
+  /hop beat 1.2 mul def
+  % the bobble: swings with the sound while it plays, rests in silence
+  /sw quiet { 0 } { now 6.0 mul 57.3 mul sin breath mul 3 mul } ifelse def
+  gsave 20 7.0 hop add translate
+    % antenna and bobble
+    0.9 setlinewidth 1 setlinecap
+    0 6.4 moveto 0 8 sw 0.4 mul 9 sw 10 curveto stroke
+    sw 10 1.5 0 360 arc fill
+    % head, eyes and mouth as holes
+    newpath headpath
+    quiet {
+      % asleep: closed eyes, a line each
+      -5 1 moveto -1.6 1 lineto -1.6 -0.4 lineto -5 -0.4 lineto closepath
+      1.6 1 moveto 5 1 lineto 5 -0.4 lineto 1.6 -0.4 lineto closepath
+    } {
+      grin { % a grin: ^ ^
+        [-3.2 3.2] { /ex exch def
+          ex 2.2 sub -0.6 moveto ex 2.2 lineto ex 2.2 add -0.6 lineto
+          ex 0.8 add -0.6 lineto ex 0.8 lineto ex 0.8 sub -0.6 lineto closepath
+        } forall
+      } {
+        drowsy { -3.2 0.2 1.5 0.9 oval  3.2 0.2 1.5 0.9 oval }
+        { -3.2 0.6 1.5 2 oval  3.2 0.6 1.5 2 oval } ifelse
+      } ifelse
+    } ifelse
+    % the mouth: open with the voice
+    /mo quiet { 0 } { 0 5 1 11 { 3 0.04 bandheld add } for 7 div 0.12 sub 1.8 mul 0 max 1 min } ifelse def
+    0 -3.3 2 mo 1.6 mul 0.7 max oval
+    eofill
+  grestore
+  % asleep: a z
+  quiet {
+    /Helvetica-Bold findfont 8 scalefont setfont 31 12 moveto (Z) show
+  } if
+} def
+
+/scene {
+  listen
+  compact 1 eq { compactscene } {
+    kitchen
+    radio
+    /tw << /Box [206 21 150 150] >> place
+    % Placing him reads the clock (his own clock runs from the movie's),
+    % but asleep in the quiet he draws the same at any time: say so, so a
+    % live host sleeps until the sound comes back.
+    quiet { duration steadyfor } if
+  } ifelse
+} def

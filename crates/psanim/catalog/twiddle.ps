@@ -23,8 +23,9 @@
 /Until 0 param /tw-until exch def          % seconds into his clock when the tempo's music stops (0: it never does)
 /Accents [1 0.5 0.8 0.5] param /tw-acc exch def   % loudness of beat after beat, cycled (a bar, or a whole song), times /Level
 /Level 0.9 param /tw-level exch def        % loudness 0..1, or a signal name to read it from (/level)
-/Beat /none param /tw-track exch def       % an event track to dance to instead of the tempo (/beat, via --signals)
+/Beat /none param /tw-track exch def       % an event track to dance to instead of the tempo (/beat, via --signals); /audio: the audio feed's beats (pkaudio)
 /Period 0.5 param /tw-period exch def      % with /Beat: about how long a beat is, in seconds
+tw-track /audio eq { /pkaudio use } if
 
 % The clay palette (twiddle's viz/canvas.py): heats of his half blocks.
 /tw-shadow [0.08 0.04 0.03] def
@@ -55,7 +56,57 @@
 % beat index, seconds since it, beat length, this beat's loudness, the
 % last beat's (he sings it), and whether there is music at all.
 /tw-level-now { tw-level type /nametype eq { tw-level signal } { tw-level } ifelse 0 max 1 min } def
+% With /Beat /audio he listens to the audio contract (docs/audio.md)
+% through pkaudio, as twiddle's buddy mode does: awake while there is
+% sound, a step on each beat and, while the sound goes on, one 0.9 s after
+% the last step when no beat comes; each step as loud as audio.level was
+% then, a grin on a big kick every other step, and a mouth that sings with
+% the voice's bands (about 300 Hz to 3 kHz). Once the sound stops he
+% settles, and once pkaudio calls it quiet he reads nothing that changes,
+% so the picture is still and a live host can sleep.
+/tw-gap 0.9 def
+/tw-lsig tw-level type /nametype eq { tw-level } { /audio.level } ifelse def
+% ago tw-sounding bool: was there sound around ago seconds back?
+/tw-sounding {
+  false exch 0 1 3 { 0.1 mul 1 index add /audio.level exch signalago 0.02 gt { exch pop true exch } if } for pop
+} def
+% k tw-stepheard bool: did the k-th step since the last beat come with sound?
+/tw-stepheard { dup 1 ge { tw-gap mul since exch sub tw-sounding } { pop false } ifelse } def
+/tw-audio {
+  /bl tw-period def
+  audioquiet {
+    /nb -1 def /since 1.0e6 def /loud 0 def /sing 0 def /awake false def
+  } {
+    /nb audiobeats def
+    % before the first beat, his steps count from the start of the movie's clock
+    /since nb 0 eq { globaltime } { sinceaudiobeat } ifelse def
+    % the steps between beats: the latest that came while there was sound
+    since tw-gap gt {
+      /tw-k since tw-gap div floor cvi def
+      tw-k tw-stepheard not { /tw-k tw-k 1 sub def } if
+      tw-k tw-stepheard {
+        /nb nb tw-k add def
+        /since since tw-k tw-gap mul sub def
+      } if
+    } if
+    /loud tw-lsig since signalago 0 max 1 min def
+    % the voice: bands 5 to 11 of 16
+    /sing 0 5 1 11 { 3 0.04 bandheld add } for 7 div 0.12 sub 1.8 mul 0 max 1 min def
+    /awake since tw-gap bl add lt def
+  } ifelse
+} def
+% pose tw-audiopose pose: grins only on every other step, as in buddy
+% mode; the mouth sings with the voice all through the beat; and a step
+% after a second of silence wakes him with a start.
+/tw-audiopose {
+  nb 2 mod 1 eq { dup /Eyes get /grin eq { dup /Eyes /open put dup /Mouth 0 put } if } if
+  dup /Mouth 2 copy get sing max put
+  % hops scaled to the sound: a quiet passage is a small bounce
+  dup /Hop 2 copy get loud 0.5 div 1 min 0.3 max mul put
+  since 0.25 lt nb 0 gt and { /audio.level since 1.2 add signalago 0.02 lt { restpose exch since 0.25 div blendpose } if } if
+} def
 /tw-listen {
+  tw-track /audio eq { tw-audio } {
   tw-track /none ne {
     /bl tw-period def
     /nb tw-track eventcount 1 sub def
@@ -75,8 +126,10 @@
       /nb -1 def /since 1.0e6 def /bl 0.5 def /loud 0 def /sing 0 def
     } ifelse
   } ifelse
-  % No beat yet, or none for two beats: the music has stopped.
-  /awake nb 0 ge since bl 2 mul lt and def
+  } ifelse
+  % No beat yet, or none for two beats: the music has stopped. (Listening,
+  % tw-audio has said whether he is awake.)
+  tw-track /audio ne { /awake nb 0 ge since bl 2 mul lt and def } if
 } def
 
 % ---- poses ---------------------------------------------------------------
@@ -99,19 +152,22 @@
     end
   } {
     tw-listen
+    % when he starts to settle: a beat late, or (listening) a step late
+    /tw-settle tw-track /audio eq { tw-gap } { bl } ifelse def
     awake {
       /zt -1 def
       << /Beat nb /Since since /Length bl /Loud loud /Sing sing >> dancepose
+      tw-track /audio eq { tw-audiopose } if
       dup /Eyes get /open eq tw-blinking and { dup /Eyes /blink put } if
       % The first beat after silence wakes him with a start.
       nb 0 eq since 0.25 lt and tw-from 0 gt tw-track /none ne or and { restpose exch since 0.25 div blendpose } if
       % A beat late and no next one: the music has stopped. He settles,
       % his eyes droop, and he is asleep where he stands.
-      since bl gt {
-        restpose since bl sub bl div /cubic-inout ease blendpose
-        dup /Eyes get /sleep ne since bl sub bl div 0.3 gt and { dup /Eyes /blink put } if
+      since tw-settle gt {
+        restpose since tw-settle sub bl div /cubic-inout ease blendpose
+        dup /Eyes get /sleep ne since tw-settle sub bl div 0.3 gt and { dup /Eyes /blink put } if
       } if
-    } { /zt nb 0 ge { since bl 2 mul sub } { 1.0e6 } ifelse def restpose } ifelse
+    } { /zt nb 0 ge { since tw-settle bl add sub } { 1.0e6 } ifelse def restpose } ifelse
   } ifelse } ifelse
 } def
 
