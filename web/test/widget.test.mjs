@@ -77,3 +77,77 @@ test("a signal set on a held movie draws a frame at once", async () => {
   assert.equal(worker.frames.at(-1).signals.level, 3);
   w.disconnectedCallback();
 });
+
+/** A feed with `rows` (times on the page's clock, ms) and one onset, as
+ * audio-feed.js gives them; it counts who holds it. */
+function fakeFeed() {
+  const f = {
+    state: "listening", bands: 16, rows: [], onsets: [], seq: 0, held: 0,
+    add(tMs, level) {
+      this.rows.push({ seq: ++this.seq, t: tMs, level, bands: new Array(16).fill(level) });
+    },
+    take(cursor) {
+      return { rows: this.rows.filter((r) => r.seq > cursor), onsets: this.onsets.filter((o) => o.seq > cursor), cursor: this.seq };
+    },
+    wave() { return { left: new Array(128).fill(0.25), right: new Array(128).fill(-0.25) }; },
+    onStatus() { return () => {}; },
+    acquire() { this.held++; },
+    release() { this.held--; },
+  };
+  return f;
+}
+
+test("a listening widget records the sound with each frame, on the movie's clock, and runs past its end (#198)", async () => {
+  const { w, worker } = await widget(1, { audio: "mic" });
+  const feed = fakeFeed();
+  // What listen() would have made; set here, as Node has no Web Audio.
+  w.feed = feed;
+  await run(0, 0.5);
+  feed.add(500, 0.4);
+  feed.add(510, 0.6);
+  feed.onsets.push({ seq: ++feed.seq, t: 505 });
+  await run(0.55, 0.6);
+  const f = worker.frames.find((x) => x.audio?.record?.length);
+  assert.ok(f, "a frame carried the readings");
+  assert.deepEqual(f.audio.record.map(([n, t, v]) => [n, +t.toFixed(3), v]), [["audio.level", 0.5, 0.4], ["audio.level", 0.51, 0.6]]);
+  assert.equal(f.audio.recordBanks[0][0], "audio.band");
+  assert.equal(f.audio.recordBanks[0][2].length, 16);
+  assert.deepEqual(f.audio.events.map(([n, t]) => [n, +t.toFixed(3)]), [["audio.onset", 0.505]]);
+  assert.equal(f.signals["audio.bands"], 16);
+  assert.deepEqual(f.audio.setBanks.map(([p, v]) => [p, v[0]]), [["audio.wave.l", 0.25], ["audio.wave.r", -0.25]]);
+  // A listening widget runs: past its 1 s duration the time goes on.
+  await run(0.6, 2);
+  // Each reading once: the next frames carry none of them again.
+  const later = worker.frames.filter((x) => x.at > f.at);
+  assert.ok(later.length > 0 && later.every((x) => x.audio.record.length === 0));
+  assert.ok(worker.frames.at(-1).at > 1.5, `time ${worker.frames.at(-1).at}`);
+  w.disconnectedCallback();
+});
+
+test("an audio widget waits for a gesture, and lets its feed go when hidden or removed (#198)", async () => {
+  const { w } = await widget(1, { audio: "mic" });
+  assert.ok(w.listeners.some((e) => e.type === "psanim-audio" && e.detail.state === "waiting"));
+  const feed = fakeFeed();
+  w.feed = feed;
+  w.audioHeld = false;
+  w.onVisibility();          // visible: held
+  assert.equal(feed.held, 1);
+  document.visibilityState = "hidden";
+  w.onVisibility();
+  assert.equal(feed.held, 0, "a hidden tab lets the feed go");
+  document.visibilityState = "visible";
+  w.onVisibility();
+  assert.equal(feed.held, 1);
+  let subscribed = 0;
+  feed.onStatus = () => { subscribed++; return () => { subscribed--; }; };
+  w.unstatus = feed.onStatus();
+  w.isConnected = false;
+  w.disconnectedCallback();
+  assert.equal(feed.held, 0, "removed, it lets the feed go");
+  assert.equal(subscribed, 0, "and stops listening to its state");
+  w.isConnected = true;
+  w.connectedCallback();
+  assert.equal(feed.held, 1, "put back, it holds it again");
+  assert.equal(subscribed, 1);
+  w.disconnectedCallback();
+});
