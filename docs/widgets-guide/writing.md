@@ -216,10 +216,13 @@ in the clone).
 An audio visualizer is a widget on the `audio` feed: the same program in
 the menu bar (small) and in its panel (large), following whatever plays.
 The visualizers live in `widgets/visualizers/` in the clone, outside any
-host, so the Mac app and a page can both reach them. There is no
-registry: a visualizer is a file in the folder, and `play-visualizer.sh
---list` and the tests find them by listing it (a host's config names the
-file it runs). `bars.ps` is the first one and the one to copy.
+host, so the Mac app and a page can both reach them. A visualizer is a
+file in the folder, and `play-visualizer.sh --list` and the tests find them
+by listing it (a host's config names the file it runs). Each is also
+compiled into psanim (`VISUALIZERS` in `crates/psanim/src/catalog.rs`), so
+a movie can place one as a component by name, `/neon /viz-neon component`,
+in every host: add a new one there too (a test fails until you do).
+`bars.ps` is the first one and the one to copy.
 
 ```sh
 ./play-visualizer.sh --list                  # the visualizers there are
@@ -241,6 +244,8 @@ The clone has no music in it: bring a song of your own.
 `orrery.ps` (the sixteen bands as sixteen planets, bass inside and slow, treble outside and fast, with a comet on each beat) is the one to read for one position per band: a planet's angle is a fixed start, a drift on the shared running clock (`/audio.level 1 0 audiophase`) and `audiophase` of its own band (`/audio.band.k 0 s audiophase`), so every orbit speeds up with its own band; its trail is the same phases a half second earlier (`audiophaseat`), a comet's age is the running clock now less its beat's (`n audiobeattime`), and every phase is read at one time, `now` while the music plays and `quietsince` plus the quiet hold once it stops, so a band that stays above the quiet level in a quiet cannot keep the frame awake or jump the picture.
 
 `waterfall.ps` (a spectrogram falling down the screen) is the one to read for a wall of cells, rows born on a fixed 1/12 s lattice, the loudest reading in each row, drawn as one rectangle a cell and skipping the dark ones (its header has the cost), and for a rest picture that is not a pop: `QuietFor` is set a little over the wall's length, so the wall is already dark when `audioquiet` turns true.
+
+`showcase.ps` places all the others, first together in a grid of five by four, then one at a time full screen, each named, with a different transition into each, then the grid again, for ever. It is the one to read for placing visualizers as components (`/viz-` names, and `instance` with /Params for one that needs a parameter), for a reel inside a looping component (a host on the audio feed runs its clock past the end, so the show loops by itself), and for a seamless round: it ends as the dissolve back to the built grid does, and only the first round, which the movie knows from its own clock, shows the cast arriving. It is the one visualizer that does not sleep in silence: it changes scene on its own clock. It places each with `/At now sc.now sub /After /run`, so every visualizer runs on the movie's own clock and hears the sound at the moment the host plays it, as its own file would. The grid draws all nineteen every frame: a median of 17.7 ms a frame at the panel's 360 wide and 62 ms at 1920 wide, against 33 ms for the neon solo at 1920 (`psanim bench` over the fixture, 4 to 7 s and 10 to 13 s, one thread, on an Apple M4).
 
 `fire.ps` (the Doom fire: heat rising from a floor fed by the spectrum, torn into tongues, flaring on each beat) is the one to read for a simulation done without `step`: a cell shows the floor's held bands as they were a moment ago (`heldbetween`: one grid of the past, gated and held), as long ago as the noise there says, less its height times that noise, the noise carried up by `audiophase`; and for a field of 1800 cells drawn as one indexed `image`, its grid chosen by `psanim bench` (its header has the sweep).
 

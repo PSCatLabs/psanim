@@ -2069,7 +2069,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     //                          innermost clock (held at 0 before its start
     //                          under /Before /hold) and /hide, /live,
     //                          /loop (past its end, to wrap) or /hold (past
-    //                          its end, held). Kept as a read (see
+    //                          its end, held); /After /run stays /live past
+    //                          its end. Kept as a read (see
     //                          `Ctx::place_phase`).
     reg(interp, ctx, ".placephase", |i, ctx| {
         use crate::reads::{PlaceEnd, PlacePhase, Placing};
@@ -2093,6 +2094,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 PlaceEnd::Loop
             } else if is(&after, "hold") {
                 PlaceEnd::Hold
+            } else if is(&after, "run") {
+                PlaceEnd::Run
             } else {
                 PlaceEnd::Hide
             },

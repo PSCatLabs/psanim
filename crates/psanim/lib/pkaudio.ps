@@ -38,6 +38,8 @@
 % an analyzed file), those are the beats.
 
 % The rules: one set, so every visualizer gates, beats and sleeps alike.
+% A component that changes them changes its own copy (.mine), so a movie
+% placing several visualizers runs each by the rules its own file set.
 /.aurules <<
   /Gate 0.08        % levels at or below this rest (bands and level)
   /BeatLevel 0.3    % with no tempo: the least audio.level at an onset for a beat
@@ -51,6 +53,7 @@
 
 % dict audiorules -
 %   Change any of the rules: << /Gate 0.1 >> audiorules. Call it in setup.
+%   Inside a component it changes that component's rules only.
 %   An unknown key, a value that is not a number, a negative one, a
 %   /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an
 %   error.
@@ -74,7 +77,7 @@
     1 index /BandEven eq 1 index 1 gt and {
       pop pop (audiorules: /BandEven wants 0 to 1) raise
     } if
-    .aurules 3 1 roll put
+    /.aurules .mine 3 1 roll put
   } forall
 } bind def
 

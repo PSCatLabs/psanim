@@ -123,6 +123,9 @@ pub(crate) enum PlaceEnd {
     Hide,
     Hold,
     Loop,
+    /// Past its end, drawn at its time as it runs on, as a live host runs
+    /// a movie's clock past its duration.
+    Run,
 }
 
 /// Where a placed instance is at a moment (`place`'s own rule, and the
@@ -158,6 +161,7 @@ impl Placing {
                 PlaceEnd::Loop => phase = PlacePhase::Looped,
                 PlaceEnd::Hold => phase = PlacePhase::Held,
                 PlaceEnd::Hide => live = false,
+                PlaceEnd::Run => {}
             }
         }
         (t, if live { phase } else { PlacePhase::Hidden })
