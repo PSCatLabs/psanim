@@ -31,7 +31,7 @@
 compact 1 eq {
   /sc.reel [ 0 1 18 { /k exch def [hold [cast k get << >> /place cvx] cvx] } for ] def   % plain cuts
   /sc.show << /Size [40 20] /Duration sc.reel reelduration /Loop true
-              /Setup { cast { dup vizname << /Params << /Compact 1 >> >> instance } forall }
+              /Setup { cast { dup vizname << /Params << /Compact 1 /Text (neon) >> >> instance } forall }   % (only neon reads /Text)
               /Scene { sc.reel reel } >> component
   << /Size [40 20] /Duration sc.reel reelduration /Loop true /FPS 30 /Background /transparent
      /Title (Audio visualizer) >> animation
