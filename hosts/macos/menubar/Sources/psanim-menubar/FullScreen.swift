@@ -93,6 +93,9 @@ final class FullScreen: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
     var onImage: ((MovieError?) -> Void)?
 
+    /// The height of the first load, which learns the movie's shape.
+    private static let probeHeight = 120
+
     /// Above the menu bar and the Dock while the app is active; an ordinary
     /// window while another app is, so it never traps the keyboard.
     private static let frontLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 1)
@@ -103,8 +106,10 @@ final class FullScreen: NSObject, NSWindowDelegate {
         let frame = screen.frame
         window = FullScreenWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         view = FullScreenView(frame: CGRect(origin: .zero, size: frame.size))
-        let r = FullScreenGeometry.renderSize(screen: frame.size, scale: screen.backingScaleFactor, aspect: nil, native: native)
-        surface = Surface(kind: .fullscreen, widget: config, host: host, heightPx: r.height)
+        // The movie's shape is not known yet: a first load at a small height
+        // learns it (a wide movie at the screen's height could be past the
+        // engine's limit on a side), then `loaded` opens it at the fitted size.
+        surface = Surface(kind: .fullscreen, widget: config, host: host, heightPx: FullScreen.probeHeight)
         budget = FrameBudget(fps: config.fps ?? 30)
         super.init()
         window.owner = self
@@ -180,8 +185,7 @@ final class FullScreen: NSObject, NSWindowDelegate {
         let a = meta.aspect.map { CGFloat($0) }
         guard a != aspect else { return }
         aspect = a
-        // The first load is by the screen's height: opened again only if the
-        // shape makes the width the limit.
+        // The first load was a small one: opened again at the fitted size.
         let r = renderSize()
         if abs(r.width - meta.pixelWidth) > 1 || abs(r.height - meta.pixelHeight) > 1 { applySize() }
     }
