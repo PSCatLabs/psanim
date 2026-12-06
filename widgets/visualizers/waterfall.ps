@@ -32,9 +32,10 @@
 % the panel's growing top row reads the band at that moment.
 %
 % The rows are the recorded past, so nothing is kept in state. The wall is
-% 2 s long and QuietFor is set to match: when audioquiet turns true, the
-% whole wall is already quiet, and the rest picture (dark) is the same
-% picture, not a pop.
+% 2 s long, and the oldest sample on it is up to 2.05 s old (the wall and
+% the 0.05 s the newest row ends before now), so QuietFor is set to 2.2 s:
+% when audioquiet turns true, the whole wall is already quiet, and the rest
+% picture (dark) is the same picture, not a pop.
 %
 % Cost: rows x columns cells, each a rectangle, and a cell too dim to show is
 % not drawn. `psanim bench` over the fixture, Apple M4, median a frame (bars
@@ -61,9 +62,9 @@ compact 1 eq
   { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.01 0.03 0.03] /Title (Audio visualizer: waterfall) >> animation }
 ifelse
 /pkaudio use
-% The wall is 2 s of rows (24 at 12 a second): quiet for that long and
-% every row on it is dark.
-<< /Gate gate /QuietFor 2.0 >> audiorules
+% The wall shows up to 2.05 s of the past (24 rows at 12 a second, and the
+% read lag): quiet for a little longer than that and every row on it is dark.
+<< /Gate gate /QuietFor 2.2 >> audiorules
 
 /wfrate 12 def                         % rows a second
 /wfsub 2 def                           % readings a row spans, less one (3 readings per row)
