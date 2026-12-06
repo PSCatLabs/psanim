@@ -7,12 +7,16 @@
 % shot, to the left of the board; a fuller gauge carries it further
 % round the arc). Hold until the gauge is full and it fires a steady
 % stream at full power until you let go. Balls whip up the rail, over
-% the arc and down through the pins. The two side pockets pay 10 balls, the start pocket under the
-% display pays 3 and spins the three reels (up to four spins held);
-% three of a kind is the jackpot: lights chase round the cabinet, sparks
-% fly and Payout balls pour into the tray. The counter is the balls in
-% hand: Start of them, one spent on each launch. At 0, with nothing in
-% play, a press buys Start more.
+% the arc and down through the brass nails: a fan of arcs over the display,
+% canopies over the windmills, gates at the pockets. The two side pockets pay
+% 10 balls, the start pocket under the display pays 3 and spins the three
+% reels (up to four spins held); three of a kind is the jackpot: the reels
+% turn gold, lights chase round the cabinet for nine seconds, three rounds of
+% sparks fly, and Payout balls stream out of the start pocket. Every ball won
+% flies from its pocket to the spout and drops into the tray, and the counter
+% takes it as it lands. The counter is the balls in hand: Start of them, one
+% spent on each launch; the tray shows up to 180 of them. At 0, with nothing
+% in play, a press buys Start more.
 %
 % Inputs: the `click` event and the `mousedown` signal (desktop widgets
 % on the Mac and a page's <psanim-widget>; the Mac menu bar's panel gets
@@ -27,9 +31,10 @@
 % the next press.
 %
 % /Compact 1: the menu bar's view, a small machine and the ball count in
-% white (a template image), 52x20, with no simulation.
+% white (a template image): a ball dropping through a fan of pins, 52x20,
+% with no simulation.
 /Compact 0 param /compact exch def
-/Seed 4 param cvi /seed exch def          % the reels' seed
+/Seed 68 param cvi /seed exch def          % the reels' seed
 /Start 100 param cvi /start exch def      % balls in hand at the start, and a refill
 /Interval 0.25 param /interval exch def  % seconds between balls of a held stream
 /Odds 10 param /odds exch def          % one spin in this many is a jackpot
@@ -55,13 +60,9 @@ ifelse
 
 compact 1 eq {
   /scene {
-    1 setgray 1.2 setlinewidth
-    1 setlinejoin
-    newpath 2.5 1 moveto 2.5 11.5 lineto 9 11.5 6.5 180 0 arcn 15.5 1 lineto closepath stroke  % the cabinet
-    2.5 4.5 moveto 15.5 4.5 lineto stroke                % the tray's edge
-    [[6 12] [9 14.5] [12 12] [7.5 9] [10.5 9]] { aload pop 0.85 0 360 arc fill } forall
-    [[5.5 2.7] [7.5 2.7] [9.5 2.7]] { aload pop 0.9 0 360 arc fill } forall   % balls in the tray
-    13.2 2.8 1.3 0 360 arc fill                          % the knob
+    1 setgray                                            % a ball dropping through a fan of pins
+    [[3 17.5] [9 17.5] [15 17.5] [6 12.5] [12 12.5]] { aload pop 1.05 0 360 arc fill } forall
+    9 5 4.2 0 360 arc fill
     /Helvetica-Bold 13 selectfont
     19 5 moveto balls 6 string cvs show
   } def
@@ -79,21 +80,32 @@ compact 1 eq {
   y_ x_ bf 14 add lt or
   x_ 88 gt x_ 212 lt and y_ 218 gt and y_ 334 lt and or         % the display
   x_ 126 gt x_ 174 lt and y_ 186 gt and y_ 232 lt and or        % the start pocket
-  x_ 66 sub abs 17 lt y_ 160 gt and y_ 198 lt and or            % the side pockets
-  x_ 234 sub abs 17 lt y_ 160 gt and y_ 198 lt and or
-  x_ 62 sub dup mul y_ 250 sub dup mul add 324 lt or            % the windmills
-  x_ 238 sub dup mul y_ 250 sub dup mul add 324 lt or
+  x_ 66 sub abs 23 lt y_ 160 gt and y_ 198 lt and or            % the side pockets
+  x_ 234 sub abs 27 lt y_ 160 gt and y_ 198 lt and or
+  x_ 62 sub dup mul y_ 250 sub dup mul add 961 lt or            % the windmills and canopies
+  x_ 238 sub dup mul y_ 250 sub dup mul add 961 lt or
   x_ 112 sub dup mul y_ 196 sub dup mul add 196 lt or           % the bumpers
   x_ 188 sub dup mul y_ 196 sub dup mul add 196 lt or
 } def
 /pins [
-  0 1 15 { /k exch def                                    % a staggered lattice, 16 by 15
+  0 1 8 { /k exch def                                     % the lower field: a staggered lattice
     /y_ k 15 mul 146 add def
     k 2 mod 8 mul 40 add 16 266 { /xx exch def
       xx y_ inzone not { [xx y_ 2] } if
     } for
   } for
-  [150 228 2]                                            % the start pocket's nail
+  0 1 3 { /k exch def                                     % over the display: a fan of arcs
+    /r_ 104 k 14 mul sub def /st 860 r_ div def
+    k 2 mod st 0.5 mul mul 2 add st 178.1 { /a exch def
+      /xx a cos r_ mul cx add def /y_ a sin r_ mul cy add def
+      xx y_ inzone not y_ 286 gt and { [xx y_ 2] } if
+    } for
+  } for
+  [62 238] { /hx exch def                                 % a canopy over each windmill
+    40 25 140 { /a exch def [a cos 26 mul hx add a sin 26 mul 250 add 2] } for } forall
+  [150 228 2]                                            % the start pocket's nail,
+  [135 221 2] [165 221 2]                                % and the gate either side
+  [50 192 2] [82 192 2] [218 192 2] [250 192 2]          % the side pockets' gates
 ] def
 /npins pins length def
 /mills [ [62 250] [238 250] ] def                         % windmill hubs: pins npins and npins+1
@@ -117,9 +129,9 @@ compact 1 eq {
           /Radius 3.5 /Restitution 0.55 /Friction 0.06 /MaxBalls 160 /HitSpeed 30 >> worldnew def
 
 % ---------------------------------------------------------------- the tray
-/cap 140 def                                              % balls the tray shows at most
-/tray << /Walls [[18 76 18 16 178 16 178 76] [146 90 186 98]] /Bounds [0 0 300 140] /Radius 3.5 /Restitution 0.3
-         /Friction 0.03 /MaxBalls 200 >> worldnew def
+/cap 180 def                                              % balls the tray shows at most
+/tray << /Walls [[18 76 18 16 178 16 178 76] [186 98 176 82]] /Bounds [0 0 300 140] /Radius 3.5 /Restitution 0.3
+         /Friction 0.0 /MaxBalls 240 >> worldnew def
 0 1 4 { /k exch def                                       % packed at rest, from the feeder's side
   0 1 21 k 2 mod sub { /j exch def
     tray worldcount balls cap min lt {
@@ -129,13 +141,17 @@ compact 1 eq {
 % ---------------------------------------------------------------- state, kept by step
 /clicks 0 def /lastshot -99 def /pressT -99 def /shots 0 def /shotT -99 def
 /holding false def /level 0 def /streamed false def      % the knob: held, and its gauge (0 to 1)
-/owed 0 def                                               % balls still to pour into the tray
+/owed 0 def                                               % balls bought, still to pour from the spout
+/pend [] def                                              % balls won, waiting to leave their pocket: x y pairs
+/flights [] def                                           % balls won on their way to the tray: [t0 x y]
+/ft 0.5 def                                               % how long one takes
+/pay { /oy_ exch def /ox_ exch def { /pend [pend aload pop ox_ oy_] def } repeat } def   % n x y -> queued
 /holds 0 def /nspins 0 def /spinS -99 def /spinning false def /resolved true def
 /sym [3 5 1] def /prev [3 5 1] def /stops [0 0 0] def /reach false def /win false def
 /lastbusy 0 def
 /trayT 0 def                                              % when a ball last went into or out of the tray
 /jackJ -99 def /jackon false def                          % the jackpot's lights and sparks run
-/shoton false def                                         % the hammer's flash
+/shoton false def                                         % the hammer strikes and swings back
 /millA [0 0] def /millW [0 0] def                         % windmill angles and speeds
 
 /fire {                                                   % power (0 to 1) -> a ball up the rail, if one can go
@@ -148,7 +164,8 @@ compact 1 eq {
       p_ 62 mul 754 add [seed shots 3] hash01 0.5 sub 0.02 mul 1 add mul worldadd
     0 ge { /balls balls 1 sub def /shots shots 1 add def /lastshot frame def /shotT now def /shoton true def } if
   } {
-    balls 0 eq board worldcount 0 eq and owed 0 eq and { /owed start def } if   % out of balls: buy more
+    balls 0 eq board worldcount 0 eq and owed 0 eq and pend length 0 eq and flights length 0 eq and
+      { /owed start def } if                              % out of balls: buy more
   } ifelse
 } def
 
@@ -192,7 +209,7 @@ compact 1 eq {
   } if
   % ---- idle (nothing in play, poured, spun, lit or rolling): skip the rest, so
   % catching up on a long quiet stretch costs almost nothing
-  board worldcount 0 gt owed 0 gt or spinning or holds 0 gt or jackon or shoton or md or holding or
+  board worldcount 0 gt owed 0 gt or pend length 0 gt or flights length 0 gt or spinning or holds 0 gt or jackon or shoton or md or holding or
   millW 0 get 0 ne or millW 1 get 0 ne or now trayT sub 3 lt or tray worldcount balls cap min ne or
   { /lastbusy now def } if
   now lastbusy sub 1 lt {                                 % a second more, for the flashes to fade
@@ -201,8 +218,9 @@ compact 1 eq {
   board {
     /eb exch def /ei exch def /ek exch def
     ek /pocket eq {
-      ei 0 eq { /owed owed 3 add def holds 4 lt { /holds holds 1 add def } if } if
-      ei 1 eq ei 2 eq or { /owed owed 10 add def } if
+      ei 0 eq { 3 150 198 pay holds 4 lt { /holds holds 1 add def } if } if
+      ei 1 eq { 10 66 170 pay } if
+      ei 2 eq { 10 234 170 pay } if
       ei 4 eq { /balls balls 1 add def } if               % a foul ball comes back
     } if
     ek /pin eq ei npins ge and ei npins 2 add lt and {    % a windmill struck: it spins up
@@ -222,22 +240,30 @@ compact 1 eq {
     /ts now spinS sub def
     resolved not ts stops 2 get ge and {
       /resolved true def
-      win { /jackJ now def /jackon true def /owed owed payout add def } if
+      win { /jackJ now def /jackon true def payout 150 198 pay } if
     } if
-    ts stops 2 get win { 4.5 } { 0.7 } ifelse add ge { /spinning false def } if
+    ts stops 2 get win { 7 } { 0.7 } ifelse add ge { /spinning false def } if
   } {
     holds 0 gt { startspin } if
   } ifelse
-  jackon { now jackJ sub 6 gt { /jackon false def } if } if
-  shoton { now shotT sub 0.1 gt { /shoton false def } if } if
-  % ---- payouts pour into the counter, and the tray follows it
-  % every ball paid comes down the chute, even into a full tray (the feeder
-  % then takes as many from the far end, so the heap flows towards it)
-  /pour { tray 170 [frame 5] hash01 6 mul add 104 [frame 6] hash01 200 mul 40 add neg -20 worldadd pop /trayT now def } def
+  jackon { now jackJ sub 9 gt { /jackon false def } if } if
+  shoton { now shotT sub 0.4 gt { /shoton false def } if } if   % the hammer's swing back
+  % ---- payouts: a ball won leaves its pocket, flies to the spout and drops
+  % into the tray, and the counter takes it as it lands. Every ball paid comes
+  % down the spout, even into a full tray (the feeder then takes as many from
+  % the far end, so the heap flows towards it)
+  /pour { tray 168 [frame 5] hash01 4 mul add 80 [frame 6] hash01 380 mul 20 add neg -20 worldadd pop /trayT now def } def
+  pend length 0 gt frame 2 mod 0 eq and {
+    /flights [flights aload pop [now pend 0 get pend 1 get]] def
+    /pend pend 2 pend length 2 sub getinterval def } if
+  /landed 0 def
+  /flights [ flights { dup 0 get now exch sub ft ge { pop /landed landed 1 add def } if } forall ] def
+  landed { /balls balls 1 add def pour } repeat
   /want balls cap min def
   owed 0 gt frame 2 mod 0 eq and { /owed owed 1 sub def /balls balls 1 add def pour }
     { tray worldcount want lt frame 2 mod 1 eq and { pour } if } ifelse
-  tray worldcount want 6 add gt balls cap lt or owed 0 eq or tray worldcount want gt and {
+  tray worldcount want 6 add gt balls cap lt or owed 0 eq pend length 0 eq and flights length 0 eq and or
+    tray worldcount want gt and {
     /best -1 def /bk 1e9 def                              % the feeder takes from the bottom of the far end
     tray /Balls get { dup 1 get 18 sub 3 mul 1 index 0 get add dup bk lt
       { /bk exch def 4 get /best exch def } { pop pop } ifelse } forall
@@ -289,16 +315,24 @@ compact 1 eq {
           { 1 index exch 2 getinterval aload pop lineto } for pop stroke } forall
 } def
 
+/nail {                                                   % x y -> a brass nail head, lit from the top left
+  /ny_ exch def /nx_ exch def
+  0.36 0.25 0.1 setrgbcolor nx_ ny_ 2.3 0 360 arc fill
+  0.86 0.66 0.3 setrgbcolor nx_ 0.25 sub ny_ 0.25 add 1.75 0 360 arc fill
+  1 0.95 0.75 setrgbcolor nx_ 0.7 sub ny_ 0.7 add 0.6 0 360 arc fill
+} def
+
 /drawpins {
   0 1 npins 1 sub { /i exch def
     /ag board i worldpinage def
     pins i get aload pop pop /y_ exch def /x_ exch def
-    ag 0.12 lt {                                          % struck: a white-hot nail in a thin ring
-      1 0.9 0.55 setrgbcolor 0.7 setlinewidth newpath x_ y_ 4.2 0 360 arc stroke
-      1 1 0.92 setrgbcolor x_ y_ 2.2 0 360 arc fill
-    } {
-      0.78 0.68 0.45 setrgbcolor x_ y_ 2 0 360 arc fill
-    } ifelse
+    ag 0.3 lt {                                           % struck: an amber glow that fades
+      /g_ 1 ag 0.3 div sub def
+      1 0.6 0.15 setrgbcolor 0.35 setalpha x_ y_ g_ 4.5 mul 2.3 add 0 360 arc fill   % shrinking as it fades
+      1 0.8 0.3 setrgbcolor 0.75 setalpha x_ y_ g_ 2 mul 2.3 add 0 360 arc fill 1 setalpha
+    } if
+    x_ y_ nail
+    ag 0.3 lt { 1 0.8 0.35 setrgbcolor 1 ag 0.3 div sub setalpha x_ y_ 1.6 0 360 arc fill 1 setalpha } if
   } for
   0 1 1 { /m exch def                                     % windmills
     gsave mills m get aload pop translate millA m get rotate
@@ -322,8 +356,8 @@ compact 1 eq {
     closepath lit { fill } { 0.25 setalpha fill 1 setalpha } ifelse
     2 setlinewidth newpath x_ 10 sub y_ 16 add moveto x_ 7 sub y_ lineto x_ 7 add y_ lineto
     x_ 10 add y_ 16 add lineto stroke
-    /Helvetica-Bold 6 selectfont 1 setgray
-    p 0 eq { (START) } { (10) } ifelse dup stringwidth pop 2 div x_ exch sub y_ 3 add moveto show
+    1 setgray p 0 eq { /Helvetica-Bold 6.5 selectfont (START) } { /Helvetica-Bold 9 selectfont (10) } ifelse
+    dup stringwidth pop 2 div x_ exch sub y_ 3 add moveto show
   } forall
   % the drain
   0.02 0.02 0.05 setrgbcolor 124 109 52 8 3 rr fill
@@ -332,12 +366,12 @@ compact 1 eq {
 /drawreels {
   gsave 0 16 translate
   0.02 0.03 0.06 setrgbcolor 102 234 96 52 4 rr fill
-  /jack jackon { now jackJ sub 4.5 lt } { false } ifelse def
+  /jack jackon { now jackJ sub 7 lt } { false } ifelse def
   /ts spinning { now spinS sub } { 99 } ifelse def
   0 1 2 { /k exch def
     /wx k 31 mul 106 add def
     gsave newpath wx 238 26 44 rectclip
-    0.92 0.93 0.97 setrgbcolor wx 238 26 44 rectfill
+    jack ts stops 2 get ge and { 1 0.92 0.62 } { 0.92 0.93 0.97 } ifelse setrgbcolor wx 238 26 44 rectfill
     ts stops k get lt
       { /p prev k get  sym k get prev k get sub 7 add 7 mod 14 add  ts stops k get div reelease mul add def }
       { /p sym k get ts stops k get sub dup 0.3 lt { 6 mul 180 mul sin 0.12 mul 1 ts stops k get sub 0.3 div sub mul } { pop 0 } ifelse add def } ifelse
@@ -363,11 +397,6 @@ compact 1 eq {
     0.02 0.03 0.06 setrgbcolor 112 292 76 18 4 rr fill
     ts 5 mul cvi 2 mod 0 eq { 0.4 0.85 1 } { 1 1 1 } ifelse setrgbcolor 1 setlinewidth 112 292 76 18 4 rr stroke
     /Helvetica-Bold 13 selectfont (REACH!) dup stringwidth pop 2 div 150 exch sub 296.5 moveto show } if
-  jack ts stops 2 get ge and {
-    0.02 0.03 0.06 setrgbcolor 92 300 116 26 6 rr fill
-    1 0.8 0.25 setrgbcolor 1.5 setlinewidth 92 300 116 26 6 rr stroke
-    /Helvetica-Bold 19 selectfont
-    (JACKPOT) dup stringwidth pop 2 div 150 exch sub 306 moveto show } if
   grestore
 } def
 
@@ -380,11 +409,13 @@ compact 1 eq {
       i ph sub 800 add 8 mod dup 3 lt
         { 3 div 0.8 mul hue exch 0.2 add 1 sethsbcolor lamps i get aload pop 4.6 0 360 arc fill
           1 1 0.9 setrgbcolor lamps i get aload pop 2 0 360 arc fill }
-        { pop 0.3 0.22 0.12 setrgbcolor lamps i get aload pop 3.2 0 360 arc fill } ifelse } for
+        { pop 0.16 0.07 0.12 setrgbcolor lamps i get aload pop 3.4 0 360 arc fill
+          0.35 0.12 0.22 setrgbcolor lamps i get aload pop 2.5 0 360 arc fill } ifelse } for
   } {
-    0 1 lamps length 1 sub { /i exch def
-      0.6 0.45 0.2 setrgbcolor lamps i get aload pop 3.2 0 360 arc fill
-      0.85 0.7 0.4 setrgbcolor lamps i get aload pop 1.2 0 360 arc fill } for
+    0 1 lamps length 1 sub { /i exch def                  % unlit bulbs: rose glass in a dark socket
+      0.16 0.07 0.12 setrgbcolor lamps i get aload pop 3.4 0 360 arc fill
+      0.5 0.17 0.3 setrgbcolor lamps i get aload pop 2.5 0 360 arc fill
+      0.85 0.5 0.65 setrgbcolor lamps i get aload pop exch 0.8 sub exch 0.8 add 0.8 0 360 arc fill } for
   } ifelse
 } def
 
@@ -403,23 +434,34 @@ compact 1 eq {
     } if
     x_ y_ drawball
   } forall
+  flights {                                               % won balls, from their pocket to the spout
+    aload pop /oy_ exch def /ox_ exch def now exch sub ft div 0 max 1 min /u exch def
+    /u u u mul 0.6 mul u 0.4 mul add def                  % falling, faster as it goes
+    /v 1 u sub def
+    /x_ v v mul ox_ mul 2 u v mul mul ox_ mul add u u mul 180 mul add def
+    /y_ v v mul oy_ mul 2 u v mul mul 112 mul add u u mul 88 mul add def
+    1 0.8 0.3 setrgbcolor 0.3 setalpha x_ y_ 5.5 0 360 arc fill 1 setalpha
+    x_ y_ drawball
+  } forall
 } def
 
 /drawparticles {
-  jackon {
-    /jt now jackJ sub 0.6 sub def                         % after the line has shown for a moment
+  jackon {                                                % bursts: start, x, y, rx, ry, sparks
+    [ [0.6 150 290 48 30 70] [3.2 62 250 14 14 36] [3.2 238 250 14 14 36] [5.8 150 290 48 30 70] ] {
+    aload pop /n_ exch def /ry_ exch def /rx_ exch def /oy_ exch def /ox_ exch def /t0_ exch def
+    /jt now jackJ sub t0_ sub def
     jt 0 ge jt 2.6 lt and {
     gsave newpath cx cy R 0 180 arc 284 114 lineto 16 114 lineto closepath clip newpath   % the glass
-    0 1 69 { /i exch def
-      /a [seed i 11] hash01 360 mul def /v [seed i 12] hash01 230 mul 90 add def
-      /x_ a cos dup 48 mul exch v mul jt mul add 150 add def      % from the reels' edge outward
-      /y_ a sin dup 30 mul exch v mul 120 add jt mul add 290 add 260 jt dup mul mul sub def
-      [seed i 13] hash01 1 jt 2.6 div sub 0.9 mul 0.1 add 1 sethsbcolor
+    0 1 n_ 1 sub { /i exch def
+      /a [seed i t0_ ox_ 11] hash01 360 mul def /v [seed i t0_ ox_ 12] hash01 230 mul 90 add def
+      /x_ a cos dup rx_ mul exch v mul jt mul add ox_ add def      % from the feature's edge outward
+      /y_ a sin dup ry_ mul exch v mul 120 add jt mul add oy_ add 260 jt dup mul mul sub def
+      [seed i t0_ ox_ 13] hash01 1 jt 2.6 div sub 0.9 mul 0.1 add 1 sethsbcolor
       gsave x_ y_ translate jt 400 mul i 37 mul add rotate 1 jt 2.6 div sub 0.4 exp dup scale   % shrinking away
       i 3 mod 0 eq { -2.5 -2.5 5 5 rectfill } { 0 0 2.2 0 360 arc fill } ifelse grestore
     } for
     grestore
-  } if } if
+  } if } forall } if
 } def
 
 /drawpanel {
@@ -428,10 +470,10 @@ compact 1 eq {
   tray { pop drawball } worldballs
   0.75 0.78 0.85 setrgbcolor 1.5 setlinewidth
   newpath 18 78 moveto 18 16 lineto 178 16 lineto 178 78 lineto stroke
-  0.93 0.72 0.30 setrgbcolor 3 setlinewidth newpath 146 88 moveto 186 96 lineto stroke   % the spout
+  0.93 0.72 0.30 setrgbcolor 3 setlinewidth newpath 188 100 moveto 176 82 lineto stroke   % the spout
   % the counter
   0.02 0.02 0.04 setrgbcolor 190 80 92 22 4 rr fill
-  /Helvetica-Bold 7 selectfont 0.93 0.72 0.30 setrgbcolor 195 88 moveto (BALLS) show
+  /Helvetica-Bold 9 selectfont 0.93 0.72 0.30 setrgbcolor 195 87 moveto (BALLS) show
   /Courier-Bold 18 selectfont
   balls 0 eq { 1 0.3 0.3 } { 1 0.75 0.25 } ifelse setrgbcolor
   balls 7 string cvs dup stringwidth pop 277 exch sub 85 moveto show
@@ -447,15 +489,31 @@ compact 1 eq {
   gsave 240 48 translate 60 pw 120 mul sub rotate
     0.15 0.16 0.26 setrgbcolor -3 0 6 15 rectfill
     holding { 1 0.45 0.3 } { 0.8 0.3 0.25 } ifelse setrgbcolor 0 13 3.5 0 360 arc fill grestore
-  /Helvetica-Bold 7 selectfont
-  balls 0 eq board worldcount 0 eq and owed 0 eq and
+  /Helvetica-Bold 9 selectfont
+  balls 0 eq board worldcount 0 eq and owed 0 eq and pend length 0 eq and flights length 0 eq and
     { 1 0.4 0.4 setrgbcolor (PRESS TO REFILL) } { 0.7 0.7 0.8 setrgbcolor (HOLD TO FIRE) } ifelse
-  dup stringwidth pop 2 div 240 exch sub 12 moveto show
-  /Helvetica-Bold 8 selectfont 0.93 0.72 0.30 setrgbcolor
-  (STARFALL) dup stringwidth pop 2 div 98 exch sub 90 moveto show
-  % the hammer at the rail's foot flashes as it fires
-  shoton
-    { 1 0.8 0.4 setrgbcolor 17 113 10 4 rectfill } if
+  dup stringwidth pop 2 div 240 exch sub 11 moveto show
+  % the header: the board's name, or the jackpot's banner while the line shows
+  jackon { now jackJ sub 7 lt } { false } ifelse {
+    /jt now jackJ sub def
+    jt 5 mul cvi 2 mod 0 eq { 1 0.8 0.25 } { 1 0.45 0.35 } ifelse setrgbcolor
+    1.5 setlinewidth 20 82 118 21 5 rr stroke
+    /Helvetica-Bold 17 selectfont jt 2.5 mul cvi 2 mod 0 eq { 1 0.85 0.3 } { 1 1 1 } ifelse setrgbcolor
+    (JACKPOT) dup stringwidth pop 2 div 79 exch sub 86.5 moveto show
+  } {
+    /Helvetica-Bold 11 selectfont 0.93 0.72 0.30 setrgbcolor
+    (STARFALL) dup stringwidth pop 2 div 79 exch sub 89 moveto show
+  } ifelse
+  % the hammer at the rail's foot: cocked back while the knob turns, then it
+  % snaps up into the ball and swings back
+  /ha holding { level 28 mul } { shoton {                 % (reading the clock only while it moves)
+    now shotT sub dup 0.05 lt { pop -14 } { 0.05 sub 0.35 div 1 min 1 exch sub dup mul -14 mul } ifelse } { 0 } ifelse } ifelse def
+  gsave 40 109 translate ha rotate
+    0.45 0.48 0.6 setrgbcolor 2.5 setlinewidth 0 0 moveto -15 0 lineto stroke
+    shoton { now shotT sub 0.1 lt } { false } ifelse { 1 0.8 0.4 } { 0.93 0.72 0.30 } ifelse setrgbcolor
+    -21 -2.5 7 6 1.5 rr fill
+    0.93 0.72 0.30 setrgbcolor 0 0 2.2 0 360 arc fill
+  grestore
 } def
 
 /scene {

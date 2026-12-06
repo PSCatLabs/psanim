@@ -72,7 +72,7 @@ fn the_session_launches_catches_and_hits_the_jackpot() {
     );
     assert!(end[0] > 150.0, "and paid out: {end:?}");
     assert_eq!(end[3], 0.0, "the board is clear at the end");
-    assert_eq!(end[4], 140.0, "the tray shows at most 140 balls");
+    assert_eq!(end[4], end[0].min(180.0), "the tray shows the balls, up to 180");
 }
 
 #[test]
@@ -87,8 +87,8 @@ fn a_session_replays_exactly_and_the_settled_board_is_still() {
         "the same session, the same jackpot frame"
     );
     let mut m = load(&[], session(), "");
-    let a = m.render_at(27.0).unwrap().premultiplied.to_vec();
-    let b = m.render_at(29.0).unwrap().premultiplied.to_vec();
+    let a = m.render_at(30.0).unwrap().premultiplied.to_vec();
+    let b = m.render_at(32.0).unwrap().premultiplied.to_vec();
     assert!(a == b, "nothing moves once play has stopped");
 }
 
@@ -141,19 +141,19 @@ fn the_board_at_rest_sleeps_and_a_press_wakes_it() {
         0,
         "the tray settles, a ball flies"
     );
-    drive(&mut host, &mut every, &mut shown, 2.0 + 1.0 / 30.0, 27.0);
-    let rest = drive(&mut host, &mut every, &mut shown, 27.0 + 1.0 / 30.0, 32.0);
+    drive(&mut host, &mut every, &mut shown, 2.0 + 1.0 / 30.0, 30.0);
+    let rest = drive(&mut host, &mut every, &mut shown, 30.0 + 1.0 / 30.0, 35.0);
     assert_eq!(
         rest, 150,
-        "every frame of 27-32 s sleeps once play has stopped"
+        "every frame of 30-35 s sleeps once play has stopped"
     );
-    host.push_event("click", 32.05);
-    every.push_event("click", 32.05);
-    assert!(!host.unchanged_at(32.1), "a press wakes it");
-    let flying = drive(&mut host, &mut every, &mut shown, 32.1, 33.0);
+    host.push_event("click", 35.05);
+    every.push_event("click", 35.05);
+    assert!(!host.unchanged_at(35.1), "a press wakes it");
+    let flying = drive(&mut host, &mut every, &mut shown, 35.1, 36.0);
     assert!(flying < 5, "the ball flies: {flying} frames slept");
-    drive(&mut host, &mut every, &mut shown, 33.0 + 1.0 / 30.0, 40.0);
-    let again = drive(&mut host, &mut every, &mut shown, 40.0 + 1.0 / 30.0, 42.0);
+    drive(&mut host, &mut every, &mut shown, 36.0 + 1.0 / 30.0, 45.0);
+    let again = drive(&mut host, &mut every, &mut shown, 45.0 + 1.0 / 30.0, 47.0);
     assert_eq!(again, 60, "and it sleeps again");
 }
 
