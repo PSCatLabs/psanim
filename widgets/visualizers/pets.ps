@@ -173,7 +173,9 @@ ifelse
     % the first beat after a silence wakes them, with a start
     wake 1 lt { restpose exch wake blendpose } if
     % the sound dying: settle toward sleep
-    settle 0 gt { restpose settle /cubic-inout ease blendpose } if
+    settle 0 gt {
+      restpose settle form 3 eq { 2.5 mul 1 min } if /cubic-inout ease blendpose
+    } if
   } ifelse
 } def
 
@@ -375,7 +377,7 @@ ifelse
     age 1.8 ge { exit } if
     tk pheard {
       /bi nb k sub def
-      /pi bi hash01 6 mul floor cvi def
+      /pi bi 4 mul bi 6 idiv add 6 mod def
       form 2 eq bi 2 mod 0 eq and {
         /nx pi 2 idiv 120 mul 60 add def
         /kind 2 def
@@ -413,18 +415,20 @@ ifelse
   form 3 eq quiet not and {
     /hy floory pp0 /Hop get cy add 0.1 sub S mul add def
     % let go as they settle, before their arms come down
-    1 settle 3 mul sub 0 max wake dup mul dup mul mul setalpha
+    % reaching from each hand: let go as they settle, joined as they wake
+    /lu 1 settle 4 mul sub 0 max wake dup mul mul 0.3 sub 0.7 div def
     0.3 S mul setlinewidth 1 setlinecap
     0 1 5 { /i exch def
       /xa i 60 mul 30 add sh add def
       [0 -360] { /dx exch def
         species i get /Body get 0.9 scale3 setrgbcolor
-        xa dx add 22 add hy moveto 8 0 rlineto stroke
-        species i 1 add 6 mod get /Body get 0.9 scale3 setrgbcolor
-        xa dx add 30 add hy moveto 8 0 rlineto stroke
+        lu 0 gt {
+          xa dx add 22 add hy moveto 8 lu mul 0 rlineto stroke
+          species i 1 add 6 mod get /Body get 0.9 scale3 setrgbcolor
+          xa dx add 38 add hy moveto -8 lu mul 0 rlineto stroke
+        } if
       } forall
     } for
-    1 setalpha
   } if
 } def
 
@@ -443,13 +447,13 @@ ifelse
     x 332 gt { x 360 sub pose i drawpet } if
     x 28 lt { x 360 add pose i drawpet } if
     % a z once the eyes have shut, coming in as they drop off
-    /za quiet { 0.85 } { settle 0.6 sub 2.5 mul 0 max 0.85 mul } ifelse def
+    /za quiet { 1 } { settle 0.6 sub 2.5 mul 0 max } ifelse def
     za 0 gt {
       shine aload pop setrgbcolor za setalpha
-      /Helvetica-Bold findfont 9 scalefont setfont
-      x 14 add 106 moveto (z) show
-      /Helvetica-Bold findfont 6 scalefont setfont
-      x 21 add 114 moveto (z) show
+      /Helvetica-Bold findfont 12 scalefont setfont
+      x 12 add 104 moveto (z) show
+      /Helvetica-Bold findfont 8 scalefont setfont
+      x 22 add 115 moveto (z) show
       1 setalpha
     } if
   } for
