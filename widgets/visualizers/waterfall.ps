@@ -64,7 +64,7 @@ ifelse
 /pkaudio use
 % The wall shows up to 2.05 s of the past (24 rows at 12 a second, and the
 % read lag): quiet for a little longer than that and every row on it is dark.
-<< /Gate gate /QuietFor 2.2 >> audiorules
+<< /Gate gate /QuietFor 2.2 /BandEven 0.3 >> audiorules   % lifts a little of the way to even (bandgains)
 
 /wfrate 12 def                         % rows a second
 /wfsub 2 def                           % readings a row spans, less one (3 readings per row)
@@ -175,14 +175,15 @@ ifelse
 
 % The loudest of the readings from index a to b of band k, gated.
 /wfpeak {
-  /wfb exch def /wfa exch def wfrd exch get /wfs exch def
+  /wfb exch def /wfa exch def /wfk exch def wfrd wfk get /wfs exch def
   0  wfa 1 wfb { wfs exch get max } for
-  wfloud
+  wfg wfk get liftlevel wfgain mul 1 min
 } def
 
 % [16 levels] of row r (1 is the oldest, wfn the newest)
 /wfrowvals {
   /wfr exch def
+  /wfg wfbands wfj wfn sub wfr add wfrate div bandgainsat def      % the lifts as they were when the row ended
   [ 0 1 wfbands 1 sub { wfr 1 sub wfsub mul wfr wfsub mul wfpeak } for ]
 } def
 
@@ -204,10 +205,12 @@ ifelse
   % The row now being made: the newest reading of each band against the
   % grid's last, as tall as the wall has slid.
   wffrac 0 gt wfj 0 ge and {
+    /wfg wfbands bandgains def
     [ 0 1 wfbands 1 sub {
         /wfk exch def
         wfrd wfk get dup length 1 sub get
-        wfnames wfk get wflag signalago max wfloud
+        wfnames wfk get wflag signalago max
+        wfg wfk get liftlevel wfgain mul 1 min
       } for ]
     wfytop wffrac wfrowh mul sub  wffrac wfrowh mul  wfrow
   } if
