@@ -262,7 +262,7 @@ fn recorded_level(s: &Signals) -> Option<&Track> {
 /// silence). Only readings at or before `t`, so a beat is decided as early
 /// live as offline: heard once one such reading is in, not heard once the
 /// readings reach `t` with none, and `None` (wait) before. With no recorded
-/// level there is no telling, so every beat is heard.
+/// level, or none yet at `t`, there is no telling, so the beat is heard.
 fn heard(level: Option<&Track>, t: f64, w: f64, quiet: f64) -> Option<bool> {
     let Some(track) = level else {
         return Some(true);
@@ -270,7 +270,8 @@ fn heard(level: Option<&Track>, t: f64, w: f64, quiet: f64) -> Option<bool> {
     let r = &track.samples;
     let from = r.partition_point(|x| x.0 <= t - w).saturating_sub(1);
     let to = r.partition_point(|x| x.0 <= t);
-    if r[from..to].iter().any(|x| x.1 > quiet) {
+    // Before the level's first reading there is no telling either.
+    if to == 0 || r[from..to].iter().any(|x| x.1 > quiet) {
         return Some(true);
     }
     (r[r.len() - 1].0 >= t).then_some(false)

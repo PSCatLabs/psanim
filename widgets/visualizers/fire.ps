@@ -62,7 +62,9 @@
 % visualizers keep to; 72 x 36 is finer but close to it. At --scale 2
 % the panel takes 3.1 ms (the image is drawn at twice the size). The menu
 % bar's 20 x 8 cells take 0.6 ms (0.7). At 30 fps the panel is about 7%
-% of a core. Silence is still, and the engine sleeps through it.
+% of a core. Silence is still, and the engine sleeps through it. Since the
+% past is read with pkaudio's heldbetween (#330), a frame costs about
+% 0.15 ms more: the panel 2.3 ms (2.5), the menu bar 0.6 ms (0.8).
 %
 % /Compact 1 (the menu bar): a low row of white flames on nothing, heat as
 %   opacity, 20 columns of 8 rows, 16 pixels high.
