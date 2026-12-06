@@ -53,7 +53,7 @@ private func size(_ w: CGFloat, _ h: CGFloat, scale: CGFloat = 1, aspect: CGFloa
 }
 
 @Test func frameBudgetStepsOnASlowMedian() {
-    var b = FrameBudget(fps: 30, window: 5)
+    var b = FrameBudget(fps: 30, window: 5, warmup: 0)
     #expect(b.budgetMs == 25)
     func notes(_ ms: [Double]) -> [Bool] { ms.map { b.note($0) } }
     // Fast frames, with one slow one, never step.
@@ -66,4 +66,17 @@ private func size(_ w: CGFloat, _ h: CGFloat, scale: CGFloat = 1, aspect: CGFloa
     #expect(notes([40, 40, 40, 40]) == [false, false, false, false])
     b.reset()
     #expect(notes([40, 40, 40, 40]) == [false, false, false, false])
+}
+
+@Test func frameBudgetSkipsTheFirstFramesOfASize() {
+    var b = FrameBudget(fps: 30, window: 3, warmup: 2)
+    func notes(_ ms: [Double]) -> [Bool] { ms.map { b.note($0) } }
+    // Two slow frames are the warm-up; the next three are fast.
+    #expect(notes([200, 200, 5, 5, 5]) == [false, false, false, false, false])
+    // Two slow frames make the median of three slow; after the step the
+    // warm-up starts again.
+    #expect(notes([40, 40]) == [false, true])
+    #expect(notes([90, 90, 5, 5, 5]) == Array(repeating: false, count: 5))
+    // A lower frame rate has a larger budget.
+    #expect(FrameBudget(fps: 15).budgetMs == 50)
 }

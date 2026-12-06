@@ -53,34 +53,46 @@ public enum FullScreenGeometry {
 
 /// Decides when a full-screen surface's frames take too long for its frame
 /// rate: the median render time of the last `window` frames drawn at one
-/// size is over `budgetMs`. The sizes only go down, so a busy moment does
-/// not make the picture hunt between sizes.
+/// size is over `budgetMs`. The first `warmup` frames after a new size are
+/// not counted (the first frames of a newly opened movie are slower). The
+/// sizes only go down, so a busy moment does not make the picture hunt
+/// between sizes.
 public struct FrameBudget {
     public let budgetMs: Double
     public let window: Int
+    public let warmup: Int
     private var times: [Double] = []
+    private var skipped = 0
 
     /// `fps`: the frames a second the surface draws at most; the budget is
     /// three quarters of a frame, leaving room for the hand-over.
-    public init(fps: Double, window: Int = 20) {
+    public init(fps: Double, window: Int = 30, warmup: Int = 10) {
         budgetMs = 750 / max(1, fps)
         self.window = window
+        self.warmup = warmup
     }
 
     /// One frame drawn, in milliseconds of rendering. True when the last
     /// `window` frames' median is over the budget (the record then starts
     /// again, for the next size).
     public mutating func note(_ ms: Double) -> Bool {
+        if skipped < warmup {
+            skipped += 1
+            return false
+        }
         times.append(ms)
         if times.count > window { times.removeFirst(times.count - window) }
         guard times.count == window else { return false }
         let sorted = times.sorted()
         let median = window % 2 == 1 ? sorted[window / 2] : (sorted[window / 2 - 1] + sorted[window / 2]) / 2
         guard median > budgetMs else { return false }
-        times = []
+        reset()
         return true
     }
 
-    /// A new size or a new movie: forget the times.
-    public mutating func reset() { times = [] }
+    /// A new size or a new movie: forget the times, and warm up again.
+    public mutating func reset() {
+        times = []
+        skipped = 0
+    }
 }

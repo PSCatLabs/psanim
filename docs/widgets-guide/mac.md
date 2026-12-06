@@ -255,9 +255,9 @@ back when you move it.
 - **Escape** closes it, as does **Exit Full Screen** in the same menus.
 - Switching to another app (Command-Tab) leaves it behind your windows,
   as an ordinary window, until you click it or come back.
-- The widget's menu-bar item, desktop window and panel keep running
-  beside it. A sound feed is shared by all of them: a song is played
-  once, the microphone opened once.
+- The widget's menu-bar item and desktop window keep running beside it,
+  and its panel can be open too. A sound feed is shared by all of them: a
+  song is played once, the microphone opened once.
 
 ## Starting at login
 
@@ -395,7 +395,8 @@ misbehave:
 
 - **Full screen on an unlocked screen.** Its frames were drawn and timed
   with the screen locked, so the window itself, the black bars, Escape,
-  the pointer hiding, Command-Tab and the menu items were not seen. A
+  the pointer hiding, Command-Tab and the menu items were not seen, nor
+  the panel open beside it (only the menu-bar view ran beside it). A
   second display and a Retina display were not tried either.
 
 - **The live microphone.** The audio visualizer has been run from sound

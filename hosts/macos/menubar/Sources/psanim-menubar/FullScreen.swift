@@ -146,6 +146,14 @@ final class FullScreen: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         pointerMoved()
+        // Activation is a request: if it was not granted, the window is an
+        // ordinary one (Escape would go to the app in front), until a click
+        // on it makes the app active.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, !closed, !NSApp.isActive else { return }
+            window.level = .normal
+            log("psanim-menubar: \(surface.widget.name): the app was not made active; the full-screen window is an ordinary window until clicked")
+        }
     }
 
     /// Where the picture is in the view: the movie's shape, fitted.
@@ -167,6 +175,8 @@ final class FullScreen: NSObject, NSWindowDelegate {
     }
 
     private func loaded(_ meta: MovieMeta) {
+        // The pacer's rate: the config's `fps`, never above the movie's /FPS.
+        budget = FrameBudget(fps: surface.pacer?.fps ?? 30)
         let a = meta.aspect.map { CGFloat($0) }
         guard a != aspect else { return }
         aspect = a
@@ -238,7 +248,8 @@ final class FullScreen: NSObject, NSWindowDelegate {
         let vis = window.occlusionState.contains(.visible) ? "visible" : "occluded"
         let f = window.frame
         let r = renderSize()
-        return "fullscreen[\(vis) \(Int(f.width))x\(Int(f.height))pt rendering \(r.width)x\(r.height)px\(step > 0 ? " step \(step)" : "")]"
+        let focus = (NSApp.isActive ? "active" : "inactive") + (window.isKeyWindow ? " key" : "")
+        return "fullscreen[\(vis) \(focus) \(Int(f.width))x\(Int(f.height))pt rendering \(r.width)x\(r.height)px\(step > 0 ? " step \(step)" : "")]"
     }
 
     func close() {

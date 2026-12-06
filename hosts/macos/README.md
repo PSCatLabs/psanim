@@ -524,15 +524,18 @@ each); or `--full-screen NAME [--screen N]` at launch.
   widget's tick with the same signals, recorded readings and audio rows.
   So the feeds (an audio file or the microphone) are opened once and
   shared with the menu-bar item, the panel and a desktop window, which
-  all keep running. While it is open the display link lives on its view,
-  so frames keep step with the display it is on.
+  all keep running (only the menu-bar view was run beside it). While it
+  is open and not covered, the display link lives on its view, so frames
+  keep step with the display it is on.
 - **Size.** The picture keeps the movie's shape inside the window
   (`contentsGravity` `resizeAspect`, letterboxed on black). It is
   rendered at the fitted size in the screen's pixels, at most 2880 by
   1440 pixels' worth (`FullScreenGeometry.maxPixelCount`; a 5K display
   starts there and the layer scales up) and 4096 a side. If the median
-  render time of 20 frames drawn at one size is over three quarters of a
-  frame (25 ms at 30 fps), it is opened again at three quarters of the
+  render time of 30 frames drawn at one size (after the first 10, which
+  a newly opened movie draws more slowly) is over three quarters of a
+  frame at the widget's rate (25 ms at 30 fps; `fps`, never above the
+  movie's `/FPS`), it is opened again at three quarters of the
   size on each side, down to 360 pixels on the short side, and the app
   says so on stderr. Sizes only go down while the window is open, so a
   loud passage does not make the picture hunt; it starts afresh at the
@@ -990,7 +993,10 @@ Xcode; Swift Testing ships with them), one external display at scale
   macOS counts the window as covered: its frames were drawn and timed
   through `--timer`, but the window, the letterbox, Escape, the pointer
   hiding, the level change on Command-Tab, the menu items and the
-  display link on its view were not seen. One display, at scale 1: a
+  display link on its view were not seen. Nor was whether
+  `NSApp.activate()` is granted when it is opened from Terminal at
+  launch: if not, the window drops to the normal level and says so on
+  stderr, and `--stats` shows `inactive` in its part. One display, at scale 1: a
   second display (`--screen`, **Full Screen On**), a Retina display and a
   display unplugged while it is open were not tried.
 - Desktop widgets (#203): see "What was run" for what was seen. A

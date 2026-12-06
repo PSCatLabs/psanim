@@ -784,7 +784,8 @@ menu or its panel, or `--full-screen NAME [--screen N]` at launch
 (`./play-visualizer.sh -f` for a visualizer). It is one more surface of
 the widget, on its own movie handle with the panel's parameters, fed
 from the widget's feeds, so an audio feed is opened once and shared with
-the menu bar, the panel and a desktop window, which keep running. The
+the menu bar, the panel and a desktop window, which keep running (only
+the menu bar was run beside it). The
 picture keeps the movie's shape, letterboxed on black. Escape closes it;
 the pointer hides after two seconds still; when another app becomes
 active the window drops to the normal level. `hosts/macos/README.md`
@@ -813,8 +814,8 @@ run, the others two); the seven others took 3.4 to 11.7 ms in one run.
 Several cannot hold 30 frames a second at full size, so the host chooses
 the size: the fitted size in the screen's pixels, at most 2880 by 1440
 pixels' worth (a 5K display starts there too) and 4096 a side, and
-whenever the median render time of 20 frames is over three quarters of a
-frame (25 ms at 30 fps), three quarters of that on each side, down to 360
+whenever the median render time of 30 frames (after the first 10 at a
+size) is over three quarters of a frame (25 ms at 30 fps), three quarters of that on each side, down to 360
 pixels on the short side. Core Animation scales the picture up to the
 window. Sizes only go down while the window is open, and the app says
 each step on stderr. `--full-screen-native` turns this off, for
@@ -858,8 +859,7 @@ synthwave at 2880 by 1440 32.1 against 32.0. That is with the window
 in sRGB, the frames' colour space. Before that, Core Animation converted
 each frame to the display's colour space on the main thread as it was
 set, 4 to 11 ms a frame at 2880 by 1440 in some runs (a `sample` showed
-`CA::Render::copy_image` and a vImage colour conversion), which a status
-item's small pictures never made visible. Under the lock nothing was
+`CA::Render::copy_image` and a vImage colour conversion). Under the lock nothing was
 composited, so what the window server spends showing the frames, and
 whether the display link keeps 30 fps on the full-screen view, were not
 measured.

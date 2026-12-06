@@ -140,13 +140,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         step()
     }
 
-    /// The view for the display link: an open full-screen window's (its
-    /// frames are the ones to keep in step with its display), else the
-    /// first menu-bar item's (it follows the screen the menu bar is on),
-    /// else the first desktop window that can be seen, else the first one
-    /// not hidden.
+    /// The view for the display link: an open full-screen window that is
+    /// not covered (its frames are the ones to keep in step with its
+    /// display), else the first menu-bar item's (it follows the screen the
+    /// menu bar is on), else the first desktop window that can be seen,
+    /// else the first one not hidden.
     private func linkHome() -> NSView? {
-        if let f = widgets.lazy.compactMap({ $0.fullScreen }).first { return f.view }
+        if let f = widgets.lazy.compactMap({ $0.fullScreen }).first(where: { $0.window.occlusionState.contains(.visible) }) {
+            return f.view
+        }
         if let b = widgets.lazy.compactMap({ $0.item?.button }).first { return b }
         let desks = widgets.compactMap(\.desk).filter { !$0.hidden }
         return (desks.first { $0.window.occlusionState.contains(.visible) } ?? desks.first)?.view
