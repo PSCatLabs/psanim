@@ -7,10 +7,12 @@
 % sleep through frames that would not change.
 %
 %   dict audiorules                    set the rules below, in setup
+%   /key audiorule -> v                read one of them back
 %   v gatelevel -> v'                  0 at or below the gate, then up to 1
 %   /name steps dt heldsignal -> v     instant rise, timed fall, gated
 %   k steps dt bandheld -> v           the same for band k
 %   n steps dt bandsheld -> [v ...]    the same for bands 0 to n-1
+%   /name t0 t1 n hold heldbetween -> [v ...]   gated, held readings on a grid of times
 %   n bandgains -> [g ...]             how much to lift each of bands 0 to n-1
 %   n t bandgainsat -> [g ...]         the same at time t, no later than now
 %   v g liftlevel -> v'                v lifted by g, at most 1, then gated
@@ -27,7 +29,8 @@
 %   /name base k audiophase -> phase   the integral of base + k * the signal
 %   /name base k t audiophaseat -> phase   the same at time t, no later than now
 %
-% The beats follow the music's tempo, found from the recorded bands; while
+% The beats follow the music's tempo, found from the recorded bands, and
+% one placed where audio.level is not above /QuietLevel is left out; while
 % no tempo is followed, a beat is an onset on an accent (its level clears
 % /BeatLevel and rises over the second before) at least /BeatGap seconds
 % after the last (src/listen.rs has the rule and why a beat once counted
@@ -75,6 +78,17 @@
   } forall
 } bind def
 
+% /key audiorule v
+%   The rule's value now: /Gate audiorule is 0.08 unless audiorules
+%   changed it. For a visualizer that inlines a rule in a hot loop.
+/audiorule {
+  .aurules 1 index known not {
+    (audiorule: ) exch 64 string cvs strcat
+    ( is not a rule; the rules are /Gate /BeatLevel /BeatGap /QuietLevel /QuietFor /BandLift /BandEven /BandFall) strcat raise
+  } if
+  .aurules exch get
+} bind def
+
 % v gatelevel v'
 %   0 at or below /Gate, then linear up to 1 at 1.
 /gatelevel {
@@ -117,6 +131,35 @@
   end
 } bind def
 
+% /name t0 t1 n hold heldbetween [v ...]
+%   The readings of signal name at n times evenly from t0 to t1 (the
+%   grid signalbetween reads, oldest first), each gated (gatelevel) and
+%   held: the largest of it and the value before, that one falling to 1/e
+%   over hold seconds (a hold of 0 or less: no hold). A reading at a time
+%   before 0, before the movie began, is 0. Fixed times read the past, so
+%   a quiet frame may ask, and it is one input read whatever n is: for a
+%   history drawn a row at a time, its rows at times that step with the
+%   clock (t0 and t1 multiples of the step), so they do not shimmer.
+%   The first values have nothing before them to hold: start t0 a few
+%   holds early and leave those out.
+/heldbetween {
+  8 dict begin
+    /.auh exch def /.aun exch def /.au1 exch def /.au0 exch def /.aunm exch def
+    /.audt .aun 1 gt { .au1 .au0 sub .aun 1 sub div } { 0 } ifelse def
+    /.aufall .auh 0 gt { 2.718281828459045 .audt .auh div neg exp } { 0 } ifelse def
+    /.auv 0 def /.aui 0 def
+    .aunm .au0 .au1 .aun signalbetween
+    [ exch {
+        % the time read, as signalbetween works it out (a hair below 0,
+        % from rounding, is 0)
+        .aun 1 gt { .au1 .au0 sub .aui mul .aun 1 sub div .au0 add } { .au1 } ifelse
+        -1.0e-9 lt { pop 0 } { gatelevel } ifelse
+        .auv .aufall mul max dup /.auv exch def
+        /.aui .aui 1 add def
+      } forall ]
+  end
+} bind def
+
 % n bandgains [g ...]
 %   For each of bands 0 to n-1 (1 to 64), how much to lift its readings so
 %   that what it has reached lately meets what the loudest band has: 1 for
@@ -150,18 +193,18 @@
 
 % audiobeats n
 %   How many beats there have been.
-/audiobeats { .aurules /BeatLevel get .aurules /BeatGap get .audiobeats } bind def
+/audiobeats { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiobeats } bind def
 
 % sinceaudiobeat seconds
 %   Seconds since the last beat; a million before the first.
-/sinceaudiobeat { .aurules /BeatLevel get .aurules /BeatGap get .sinceaudiobeat } bind def
+/sinceaudiobeat { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .sinceaudiobeat } bind def
 
 % d beatpulse u
 %   1 at a beat, falling straight to 0 over d seconds, and 0 until the next:
 %   steady between beats, so a frame that reads it can sleep (a frame that
 %   reads sinceaudiobeat cannot).
 /beatpulse {
-  .aurules /BeatLevel get .aurules /BeatGap get 3 -1 roll .beatpulse
+  .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get 4 -1 roll .beatpulse
 } bind def
 
 % d onsetpulse u
@@ -191,14 +234,15 @@
 
 % audiotempo bpm
 %   The tempo the beats follow, in beats a minute; 0 while they follow none
-%   (a beat from an accent, a producer's beats, or two periods with no beat).
-/audiotempo { .aurules /BeatLevel get .aurules /BeatGap get .audiotempo } bind def
+%   (a beat from an accent, or two periods with no beat). A producer's
+%   beats (audio.beat) have the median of their last four intervals.
+/audiotempo { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiotempo } bind def
 
 % audiobeatphase u
 %   How far through the beat now is: 0 at a beat, rising to 1 when the next
 %   is due (held at 1 if it is late); 0 while no tempo is followed. Changes
 %   every frame, as sinceaudiobeat does.
-/audiobeatphase { .aurules /BeatLevel get .aurules /BeatGap get .audiobeatphase } bind def
+/audiobeatphase { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiobeatphase } bind def
 
 % n audiobeattime t
 %   The movie time of the nth most recent beat, 0 the newest; minus a
@@ -208,7 +252,7 @@
   dup type /integertype ne {
     pop (audiobeattime takes a whole number, 0 or more: 0 audiobeattime) raise
   } if
-  .aurules /BeatLevel get .aurules /BeatGap get .audiobeattime
+  .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiobeattime
 } bind def
 
 % /name base k audiophase phase

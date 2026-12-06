@@ -238,7 +238,7 @@ The clone has no music in it: bring a song of your own.
 
 `waterfall.ps` (a spectrogram falling down the screen) is the one to read for a wall of cells, rows born on a fixed 1/12 s lattice, the loudest reading in each row, drawn as one rectangle a cell and skipping the dark ones (its header has the cost), and for a rest picture that is not a pop: `QuietFor` is set a little over the wall's length, so the wall is already dark when `audioquiet` turns true.
 
-`fire.ps` (the Doom fire: heat rising from a floor fed by the spectrum, torn into tongues, flaring on each beat) is the one to read for a simulation done without `step`: a cell shows the floor's held bands as they were a moment ago (one `signalbetween` grid of the past), as long ago as the noise there says, less its height times that noise, the noise carried up by `audiophase`; and for a field of 1800 cells drawn as one indexed `image`, its grid chosen by `psanim bench` (its header has the sweep).
+`fire.ps` (the Doom fire: heat rising from a floor fed by the spectrum, torn into tongues, flaring on each beat) is the one to read for a simulation done without `step`: a cell shows the floor's held bands as they were a moment ago (`heldbetween`: one grid of the past, gated and held), as long ago as the noise there says, less its height times that noise, the noise carried up by `audiophase`; and for a field of 1800 cells drawn as one indexed `image`, its grid chosen by `psanim bench` (its header has the sweep).
 
 **What a visualizer reads.** The audio contract's names
 ([Audio signals](../audio.md)): `audio.band.0` to `audio.band.15`,
@@ -265,6 +265,7 @@ differently:
 |---|---|
 | `k 4 0.04 bandheld` | band k, rising at once and falling over 0.16 s, gated; `16 4 0.04 bandsheld` for the bank |
 | `/audio.level 4 0.04 heldsignal` | the same for any signal |
+| `/audio.band.3 t0 t1 n 0.3 heldbetween` | the band on a grid of n past times, gated and held (falling to 1/e over 0.3 s): a history in one read |
 | `v gatelevel` | 0 at or below the gate, so a quiet room shows still bars |
 | `16 bandgains`, `16 t bandgainsat` | how much to lift each band so the quiet ones (the treble, on most music) move; `v g liftlevel` lifts a raw reading, then gates it |
 | `audiobeats`, `sinceaudiobeat` | beats so far, seconds since the last |
@@ -276,17 +277,18 @@ differently:
 | `n audiobeattime` | the time of the nth most recent beat, 0 the newest |
 | `/audio.level 0.4 1 audiophase` | the integral of 0.4 + 1 × the level: a position whose speed follows the music |
 | `/audio.level 0.4 1 t audiophaseat` | the same as it was at time t |
-| `<< /Gate 0.1 >> audiorules` | change the rules, in setup |
+| `<< /Gate 0.1 >> audiorules` | change the rules, in setup; `/Gate audiorule` reads one back |
 
 A live feed has onsets, not beats: on a piano rag nearly every note is
 an onset. pkaudio's beats follow the music's tempo, found from the
 recorded bands: about 3 s into the music, a beat every period, kept in
-line with the strongest flux and the bass (on Maple Leaf Rag, 122 a
+line with the strongest flux and the bass, and none where nothing sounds, so the beat the tempo would place just after the music stops is not counted (on Maple Leaf Rag, 122 a
 minute; librosa, as a reference, puts its tempo at 117.5 and its beats a
 median 0.49 s apart, 123 a minute). Until then, and in music with no steady pulse,
 a beat is an onset on an accent (`audio.level` at least 0.3 and rising
 over the second before) at least 0.28 s after the last. A file the
-analyzer read gives real beats (`audio.beat`), and then those are used.
+analyzer read gives real beats (`audio.beat`), and then those are used,
+their tempo the median of their last four intervals.
 All of the words read only the recorded past and the time, so a
 visualizer needs no state, and it looks the same live as from a CSV.
 
@@ -349,7 +351,7 @@ while no tempo is followed (the first seconds, music with no steady
 pulse), so keep a fallback. The catalog's Twiddle, listening (`/Beat
 /audio`), takes each step as long as the tempo's beat.
 
-`pets.ps` (twiddle's troupe of six cartoon animals) is the one to read for a cast drawn with pkfigure's rig, a formation for each pattern of 16 beats (`16 audiopattern`), and a beat that counts only if there was sound at it: the tempo tracker can place one just after the music stops, so it reads the level at each beat's fixed time (`signalbetween`, which a quiet frame may read) and steps only to the newest heard one.
+`pets.ps` (twiddle's troupe of six cartoon animals) is the one to read for a cast drawn with pkfigure's rig, a formation for each pattern of 16 beats (`16 audiopattern`), and a step on each beat read from `n audiobeattime`, which a quiet frame may read.
 
 `scope.ps` (an oscilloscope) is the one to read for drawing the waveform banks: `/audio.wave.l 128 signalbank` and `.r`, already triggered by the producer, a gain that follows a peak hold of `audio.level` (the banks have no past to read), a bloom under the trace instead of a persistent fade (which could not sleep), and `/audio.wave.l.0 hassignal` for a host that gives none.
 

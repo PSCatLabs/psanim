@@ -954,6 +954,12 @@ Load with `/pkaudio use`.
 
 Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat while no tempo is followed), /BeatGap (0.28 s between such beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`), /BandLift (4: the most `bandgains` lifts a band), /BandEven (1: how far toward even `bandgains` goes, 0 to 1) and /BandFall (0.05: how far a band's peak falls a second while the sound is heard). Call it in setup. An unknown key, a value that is not a number, a negative one, a /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an error.
 
+### `audiorule`
+
+`/key  audiorule  v`
+
+One of pkaudio's rules (`audiorules`) as it stands: `/Gate audiorule` is 0.08 unless a movie changed it. For a visualizer that inlines a rule in a loop too hot for the word that uses it, so it still follows `audiorules`. An unknown key is an error.
+
 ### `gatelevel`
 
 `v  gatelevel  v'`
@@ -978,6 +984,12 @@ The largest of `steps` readings of signal name taken dt seconds apart back from 
 
 `bandheld` for bands 0 to n-1, as an array, lowest first: `16 4 0.04 bandsheld`. The contract's producers give 16 bands unless asked for more (docs/audio.md).
 
+### `heldbetween`
+
+`/name t0 t1 n hold  heldbetween  [ v ... ]`
+
+The readings of signal name at n times evenly from t0 to t1 (`signalbetween`'s grid, oldest first), each gated (`gatelevel`) and held: the largest of it and the value before, which falls to 1/e over hold seconds (0: no hold). A reading before time 0 (before the movie began) is 0. One input read whatever n is, and fixed times, so a quiet frame may ask: for a history drawn a row at a time, read on times that step with the clock (t0 and t1 multiples of the step) so the rows do not shimmer, and start t0 a few holds early, as the first values have nothing to hold. `/audio.band.3 t 1.25 sub t 38 0.3 heldbetween`.
+
 ### `bandgains`
 
 `n  bandgains  [ g ... ]`
@@ -1000,7 +1012,7 @@ v times g, at most 1, then gated (`gatelevel`): a raw band reading and its gain 
 
 `-  audiobeats  n`
 
-How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass. While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before, at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).
+How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass, and none where nothing sounds (no `audio.level` reading above /QuietLevel just before it: the music stopped). While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before, at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).
 
 ### `sinceaudiobeat`
 
@@ -1042,13 +1054,13 @@ The movie time `audio.level` was last above /QuietLevel (`audiorules`): now whil
 
 `-  audiotempo  bpm`
 
-The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, a producer's `audio.beat`, or two periods since the last beat). Steady between beats.
+The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, or two periods since the last beat). For a producer's `audio.beat`, the median of its last four intervals, from the third beat on. Steady between beats.
 
 ### `audiobeatphase`
 
 `-  audiobeatphase  u`
 
-How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.
+How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0; a producer's `audio.beat` has one from its third beat). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.
 
 ### `audiobeattime`
 

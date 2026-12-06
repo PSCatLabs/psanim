@@ -17,7 +17,7 @@
 %                  0.6 to 1.4 times its height in rows back (30 rows a
 %                  second), the amount set by the noise there. So a burst
 %                  of heat climbs the fire as ragged tongues, not as a
-%                  front. The past is read on a fixed grid (signalbetween,
+%                  front. The past is read on a fixed grid (heldbetween,
 %                  one probe a band), so it does not shimmer.
 %   the cooling    a cell loses heat as it climbs: its height times the
 %                  noise there (Doom's random cooling). A floor at 1 dies
@@ -62,7 +62,9 @@
 % visualizers keep to; 72 x 36 is finer but close to it. At --scale 2
 % the panel takes 3.1 ms (the image is drawn at twice the size). The menu
 % bar's 20 x 8 cells take 0.6 ms (0.7). At 30 fps the panel is about 7%
-% of a core. Silence is still, and the engine sleeps through it.
+% of a core. Silence is still, and the engine sleeps through it. Since the
+% past is read with pkaudio's heldbetween (#330), a frame costs about
+% 0.15 ms more: the panel 2.3 ms (2.5), the menu bar 0.6 ms (0.8).
 %
 % /Compact 1 (the menu bar): a low row of white flames on nothing, heat as
 %   opacity, 20 columns of 8 rows, 16 pixels high.
@@ -132,16 +134,12 @@ ifelse
 % The ember bed's heat, a row up from the floor: a glow there, in silence too.
 /fbed [ 0 1 fR 1 sub { fR 0.25 mul div 1 exch sub 0 max 0.5 mul } for ] def
 
-% pkaudio's gate, inlined, as a frame holds 16 x (fM + fwarm) readings:
-% read back from gatelevel (0.5 gatelevel is (0.5 - gate) / (1 - gate)),
-% so it follows audiorules
-/fgy 0.5 gatelevel def
-/fgate 0.5 fgy sub 1 fgy sub div def /fgsc 1 1 fgate sub div def
-/fhold 1 fRate div 0.3 div neg 2.71828 exch exp def   % a held band falls to 1/e over 0.3 s
 /fnames [ 0 1 15 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
 
 % The floor's past: frows, one array of 16 heats a row (row 0 the newest,
 % fRate rows a second); flevel, the level's share; fpulse, the bed's flash.
+% The past is read with heldbetween, fwarm readings early so the oldest
+% row's hold has a past.
 /fquietrows {
   /fz [ 16 { 0 } repeat ] def
   /frows [ fM { fz } repeat ] def
@@ -150,30 +148,22 @@ ifelse
 /freadrows {
   signaltime fLag sub fRate mul floor cvi /fj exch def
   /fn fM fwarm add def
+  % each band's readings, gated and held (falling to 1/e over 0.3 s), oldest first
   /frd [ 0 1 15 {
-      fnames exch get  fj fn sub 1 add fRate div  fj fRate div  fn  signalbetween
+      fnames exch get  fj fn sub 1 add fRate div  fj fRate div  fn  0.3 heldbetween
     } for ] def
   /fbts [ 0 1 2 { audiobeattime } for ] def
-  /fhd [ 16 { 0 } repeat ] def
   /frows fM array def
-  0 1 fn 1 sub {                                   % oldest first, so the holds fall forward
+  fn fM sub 1 fn 1 sub {                           % the rows a cell may read
     /fi exch def
     /ft fj fn sub 1 add fi add fRate div def       % this reading's time
-    /fhd [ 0 1 15 {
+    % the beats' flare: 0.7 of heat on the whole floor, fading over 0.15 s
+    /ffl 0 fbts { ft exch sub 0.15 div dup 0 ge 1 index 1 lt and { 1 exch sub add } { pop } ifelse } forall 0.7 mul def
+    /fhe [ frd { fi get 0.6 exp } forall ] def
+    frows fn 1 sub fi sub [ 0 1 15 {
         /fk exch def
-        % before the movie began is cold (an earlier time reads as the first reading)
-        ft 0 lt { 0 } { frd fk get fi get fgate sub fgsc mul 0 max } ifelse
-        fhd fk get fhold mul  max
-      } for ] def
-    fn 1 sub fi sub dup fM lt {
-      % the beats' flare: 0.7 of heat on the whole floor, fading over 0.15 s
-      /ffl 0 fbts { ft exch sub 0.15 div dup 0 ge 1 index 1 lt and { 1 exch sub add } { pop } ifelse } forall 0.7 mul def
-      /fhe [ fhd { 0.6 exp } forall ] def
-      frows exch [ 0 1 15 {
-          /fk exch def
-          fhe fk get  fhe fk 1 sub 0 max get 0.7 mul max  fhe fk 1 add 15 min get 0.7 mul max  ffl add
-        } for ] put
-    } { pop } ifelse
+        fhe fk get  fhe fk 1 sub 0 max get 0.7 mul max  fhe fk 1 add 15 min get 0.7 mul max  ffl add
+      } for ] put
   } for
   /flevel /audio.level 4 0.04 heldsignal gatelevel 0.25 mul def
   /fpulse 0.2 beatpulse def

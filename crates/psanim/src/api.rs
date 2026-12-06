@@ -1990,6 +1990,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "pkaudio",
+        "audiorule",
+        "/key  audiorule  v",
+        "One of pkaudio's rules (`audiorules`) as it stands: `/Gate audiorule` is 0.08 unless a movie changed it. For a visualizer that inlines a rule in a loop too hot for the word that uses it, so it still follows `audiorules`. An unknown key is an error.",
+    ),
+    e(
+        "pkaudio",
         "gatelevel",
         "v  gatelevel  v'",
         "A level through the gate: 0 at or below /Gate (`audiorules`), then straight up to 1 at 1, so a quiet room shows still bars, not jitter. `/audio.level signal gatelevel`.",
@@ -2014,6 +2020,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "pkaudio",
+        "heldbetween",
+        "/name t0 t1 n hold  heldbetween  [ v ... ]",
+        "The readings of signal name at n times evenly from t0 to t1 (`signalbetween`'s grid, oldest first), each gated (`gatelevel`) and held: the largest of it and the value before, which falls to 1/e over hold seconds (0: no hold). A reading before time 0 (before the movie began) is 0. One input read whatever n is, and fixed times, so a quiet frame may ask: for a history drawn a row at a time, read on times that step with the clock (t0 and t1 multiples of the step) so the rows do not shimmer, and start t0 a few holds early, as the first values have nothing to hold. `/audio.band.3 t 1.25 sub t 38 0.3 heldbetween`.",
+    ),
+    e(
+        "pkaudio",
         "bandgains",
         "n  bandgains  [ g ... ]",
         "For each of bands 0 to n-1 (1 to 64), how much to lift its readings so that what it has reached lately meets what the loudest band has: 1 for the loudest band, up to /BandLift (4) for one far below it, 1 for every band before any has sounded; with /BandEven below 1 (0 to 1) only part of the way, the gain raised to it, so 0.5 keeps some of the music's tilt. On most music the treble is far quieter than the middle and rarely clears /Gate; lifted, it moves. What a band has reached lately is its peak, which rises at once to each reading and falls /BandFall (0.05) a second while the sound is heard and stands still while it is quiet (`audioquiet`'s rule), so a quiet frame can sleep, and a passage quiet in every band stays quiet. Multiply a raw reading by its band's gain before gating it: `liftlevel`. One input read, O(1) a frame, the same live and offline. Opt-in: a visualizer that does not call it is unchanged. `16 bandgains /g exch def  /audio.band.12 signal g 12 get liftlevel`.",
@@ -2034,7 +2046,7 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiobeats",
         "-  audiobeats  n",
-        "How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass. While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before, at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).",
+        "How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass, and none where nothing sounds (no `audio.level` reading above /QuietLevel just before it: the music stopped). While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before, at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).",
     ),
     e(
         "pkaudio",
@@ -2076,13 +2088,13 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiotempo",
         "-  audiotempo  bpm",
-        "The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, a producer's `audio.beat`, or two periods since the last beat). Steady between beats.",
+        "The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, or two periods since the last beat). For a producer's `audio.beat`, the median of its last four intervals, from the third beat on. Steady between beats.",
     ),
     e(
         "pkaudio",
         "audiobeatphase",
         "-  audiobeatphase  u",
-        "How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.",
+        "How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0; a producer's `audio.beat` has one from its third beat). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.",
     ),
     e(
         "pkaudio",
