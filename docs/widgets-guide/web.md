@@ -26,13 +26,17 @@ The page needs six files from psanim, served from one folder beside it:
 `widget.js`, `widget-core.js`, `widget-worker.js`, `drivers.js`,
 `psanim.js` and `psanim.wasm`. The `.js` files are in the clone's `web/`
 folder; `psanim.wasm` (the engine, about 16 MB, 7 MB compressed) is
-built from the clone:
+built from the clone. A widget that listens to sound (below, "7.
+Sound") needs three more beside them: `audio-feed.js`,
+`audio-analysis.js` and `audio-worklet.js`; a page without sound never
+loads them.
 
 ```sh
 cd ~/psanim
 rustup target add wasm32-unknown-unknown     # once
 scripts/build_wasm.sh                        # writes web/psanim.wasm
 cp web/widget.js web/widget-core.js web/widget-worker.js web/drivers.js web/psanim.js web/psanim.wasm ~/my-site/
+cp web/audio-feed.js web/audio-analysis.js web/audio-worklet.js ~/my-site/   # for sound
 ```
 
 The page must be served over HTTP, not opened as a file: browsers do not
@@ -140,6 +144,54 @@ clicked.
 
 `fps` caps how many frames a second it draws (lower is cheaper).
 
+### 7. Sound
+
+A widget can listen, and its program reads what it hears as the audio
+contract's signals ([Audio signals](../audio.md)): the level, sixteen
+bands, onsets and the waveform. The visualizers in
+`widgets/visualizers/` run unchanged in a page this way:
+
+```html
+<psanim-widget src="bars.ps" audio="mic"></psanim-widget>
+<psanim-widget src="scope.ps" audio="file:song.mp3"></psanim-widget>
+<audio id="song" src="song.mp3" controls></audio>
+<psanim-widget src="twiddle.ps" audio="#song"></psanim-widget>
+```
+
+- `audio="mic"` listens to the microphone (the browser asks first; the
+  page must be on `https` or `localhost`). Echo cancelling, noise
+  suppression and automatic gain are turned off, so the levels are the
+  room's.
+- `audio="file:URL"` plays a sound file and listens to it. The element
+  it plays is `widget.audioElement`, to pause, seek or loop it. A file
+  from another site must be served with CORS, or it is heard as silence.
+- `audio="#id"` listens to the page's own `<audio>` or `<video>`
+  element with that id; the page plays it. Once a widget has listened to
+  an element, the element's sound goes through the widget's audio
+  context, and still to the speakers.
+
+Browsers start sound only after a click, so the widget shows "Click to
+listen" (or "Click to play") until it is clicked or a key is pressed on
+it. A page with its own button calls `widget.listen()` from the button's
+click instead; `widget.listen(source)` takes `"mic"`, `"file:URL"`, an
+element, a `MediaStream` or a Web Audio node, and `widget.stopListening()`
+stops. The note is the widget's `listen` part, so a page can restyle or
+hide it (`psanim-widget::part(listen) { display: none }`).
+
+While the widget is scrolled out of sight, its tab is hidden, or it is
+removed, it stops listening: the microphone is let go and its own file
+pauses (a page's element is not paused, only no longer heard). It starts
+again when it comes back. Two widgets on the same source share one
+analysis.
+
+A widget that listens always runs (its `time` is `run`), because each
+reading is stamped with the moment it was heard: past the program's
+duration its clock goes on. Until the first sound arrives, and if the
+microphone is refused, `/audio.level hassignal` is false, which the
+visualizers draw as "no audio feed". In silence the readings are all 0
+and the waveform stays flat, so a program that reads nothing else
+sleeps, as any widget does on a steady input.
+
 ## Every attribute
 
 | Attribute | What it does |
@@ -153,6 +205,8 @@ clicked.
 | `wasm` | The URL of `psanim.wasm`, if it is not beside `widget.js`. |
 | `thread` | `worker` (the default where the browser can): the widget draws in a Worker of its own, so a slow picture never holds up the page. `main`: on the page's own thread. |
 | `timeout` | Milliseconds opening the program or drawing one frame may take in a Worker before the widget stops it and shows an error (default 5000). |
+| `audio` | Listen: `mic`, `file:URL` or `#id` (above, "7. Sound"). |
+| `bands` | How many bands a listening widget hears in (default 16, at most 64). |
 
 ## Events from the widget
 
@@ -161,6 +215,7 @@ clicked.
 | `psanim-load` | What the program declares: its size, length, frames a second. |
 | `psanim-error` | The error, as the engine reports it, with `printed`: what the program printed before it failed. |
 | `psanim-print` | `{ text, phase, time }`: what the program printed with `print`, `=` or `==`. `phase` is `"setup"` while it opens, then `"frame"`, with the movie time; a frame the engine skipped prints nothing. |
+| `psanim-audio` | `{ state, message }` for a widget that listens: `waiting` (for a click), `starting`, `listening`, `denied` (the microphone was refused), `error` (with why), `stopped`. |
 
 ```js
 const w = document.querySelector("psanim-widget");
@@ -194,5 +249,60 @@ resuming; a slow frame stopped at its `timeout` while the page stayed
 smooth; clicks reaching the program; printed text arriving as
 `psanim-print`. The player also passed a smaller set in Playwright's
 build of WebKit, the engine behind Safari. **Not run: Firefox, Safari
-itself, a phone, a hidden tab, and a page left open for hours.** The
-microphone is not available to widgets in a page yet.
+itself, a phone, a hidden tab, and a page left open for hours.**
+
+**Sound (#198)** was run in Chrome 158 only, on a Mac (Apple silicon),
+driven by Playwright, at the context's rate of 48 kHz:
+
+- The audio contract's fixture (the sweep, the clicks, the notes and the
+  stereo waveform files) played through Web Audio in real time and heard
+  by the feed (`web/test/audio-fixture.html`): every check of
+  [the fixture's table](../audio.md#the-fixture) passes, and every row
+  is within 0.0002 of the reference producer's, with the onsets on the
+  same rows. The same checks run in Node on the analysis alone, in
+  `cargo test` (`web/test/audio.test.mjs`).
+- All eighteen visualizers in `widgets/visualizers/` opened from their
+  files and drew while a generated 40 s test song played (`file:`), in a
+  Worker, each at its 30 frames a second (120 frames in 4 s). Each
+  frame's drawing time in the widget's Worker, the mean over those 4 s,
+  for a widget 720 pixels wide (a device pixel ratio of 1):
+
+  | Visualizer | ms a frame |
+  |---|---|
+  | bars | 0.7 |
+  | fire | 5.4 |
+  | goniometer | 2.4 |
+  | harmonograph | 7.4 |
+  | ink | 4.0 |
+  | lasers | 8.4 |
+  | murmuration | 4.0 |
+  | neon | 11.6 |
+  | orrery | 6.6 |
+  | pets | 2.4 |
+  | ridgelines | 10.3 |
+  | scope | 4.5 |
+  | spectrum | 7.1 |
+  | starfield | 7.4 |
+  | synthwave | 12.7 |
+  | tunnel | 2.1 |
+  | twiddle | 8.1 |
+  | waterfall | 3.5 |
+
+  bars, scope and twiddle were also run for 12 s each (0.75, 4.5 and
+  8.0 ms a frame on average, at most 1.5, 5.6 and 11.0 ms), and looked
+  at. The analysis itself costs the page's own thread 10 to 12 ms per
+  second of sound (about 1%). The visualizers are written at 30 frames
+  a second and a widget draws at most at its program's rate, so there
+  is no 60 fps number.
+- In silence (the last seconds of the song, played to its end) bars,
+  scope and twiddle slept through every frame (90 of 90 in 3 s).
+- The microphone refused (a browser context with no permission): the
+  widget says so, `psanim-audio` gives `denied`, and bars rests on "no
+  audio feed", sleeping. An `#id` element of the page was heard too. A
+  removed widget, and one scrolled out of sight, paused its file and
+  let its feed go; the removed one, put back, played and listened again.
+
+**Not run for sound:** a real microphone (only the refused one), a
+hidden tab (only in the Node tests' fake page), Firefox,
+Safari, a phone, a rate other than 48 kHz in the browser (44.1 kHz is
+covered in Node), and a feed left running for hours.

@@ -646,7 +646,8 @@ def copy_assets():
     # Pictures the guide pages show (Markdown images under docs/img/widgets/).
     shutil.copytree(ROOT / "docs/img/widgets", SITE / "img/widgets", dirs_exist_ok=True)
     shutil.copy(ROOT / "scripts/site/source-viewer.js", SITE / "source-viewer.js")
-    for f in ["psanim.js", "player.js", "drivers.js", "widget.js", "widget-core.js", "widget-worker.js"]:
+    for f in ["psanim.js", "player.js", "drivers.js", "widget.js", "widget-core.js", "widget-worker.js",
+              "audio-feed.js", "audio-analysis.js", "audio-worklet.js"]:
         shutil.copy(ROOT / "web" / f, SITE / f)
     # The widgets demo is a page of web/ as written; on the site it gets the favicon too,
     # unless it already links an icon of its own.

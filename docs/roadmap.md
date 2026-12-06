@@ -26,8 +26,10 @@ What psanim does not do today, stated plainly, and what would come next.
   browser player does not play it yet (#197). Signals can carry an audio
   analysis made elsewhere, in the names and scales of the audio contract
   (`docs/audio.md`: a level, sixteen bands read with `signalbank`,
-  onsets and beats as event tracks), but psanim does not analyse sound
-  itself yet (#192), and no live host feeds a microphone yet (#176, #198).
+  onsets and beats as event tracks), but the command line does not
+  analyse a sound file itself yet (#192). The live feeds, the macOS
+  host's (#176) and a browser widget's (#198), are held to the contract's
+  fixture; neither has been run with a real microphone yet.
 - Stateful and persistent movies render on one thread, in order, and
   seeking back replays from a checkpoint.
 - `trimpath` and friends flatten curves to polylines (about 1.5 pixels

@@ -183,29 +183,30 @@ impl Probe {
         }
     }
 
-    fn name(&self) -> &str {
+    /// The inputs the read depends on: each name, and whether it is an
+    /// event track. Each of pkaudio's beat words reads the onsets, the
+    /// producer's beats, the bands (the tempo) and the level (an accent, a
+    /// beat heard); `bandgains` the bands and the level.
+    fn names(&self) -> Vec<(&str, bool)> {
         match self {
             Probe::Signal(n)
             | Probe::Ago(n, _)
             | Probe::Series(n, _, _)
             | Probe::Between(n, _, _, _)
-            | Probe::Since(n)
-            | Probe::Count(n)
             | Probe::Has(n)
             | Probe::Bank(n, _)
-            | Probe::Phase(n, _, _) => n,
-            Probe::Beat(..) => audio::ONSET,
-            Probe::OnsetPulse(_) => audio::ONSET,
-            Probe::Quiet(..) | Probe::QuietSince(_) => audio::LEVEL,
-            Probe::Gains(..) => audio::BAND,
+            | Probe::Phase(n, _, _) => vec![(n, false)],
+            Probe::Since(n) | Probe::Count(n) => vec![(n, true)],
+            Probe::Beat(..) => vec![
+                (audio::ONSET, true),
+                (audio::BEAT, true),
+                (audio::BAND, false),
+                (audio::LEVEL, false),
+            ],
+            Probe::OnsetPulse(_) => vec![(audio::ONSET, true)],
+            Probe::Quiet(..) | Probe::QuietSince(_) => vec![(audio::LEVEL, false)],
+            Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
         }
-    }
-
-    fn is_event(&self) -> bool {
-        matches!(
-            self,
-            Probe::Since(_) | Probe::Count(_) | Probe::Beat(..) | Probe::OnsetPulse(_)
-        )
     }
 }
 
@@ -407,13 +408,11 @@ impl Drawn {
         let mut signals = Vec::new();
         let mut events = Vec::new();
         for e in &self.log.entries {
-            let list = if e.probe.is_event() {
-                &mut events
-            } else {
-                &mut signals
-            };
-            if !list.iter().any(|n: &String| n == e.probe.name()) {
-                list.push(e.probe.name().to_string());
+            for (name, event) in e.probe.names() {
+                let list = if event { &mut events } else { &mut signals };
+                if !list.iter().any(|n: &String| n == name) {
+                    list.push(name.to_string());
+                }
             }
         }
         signals.sort();

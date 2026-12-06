@@ -250,7 +250,9 @@ fn the_beats_of_the_music_are_its_kicks() {
         "the quiet passage keeps its kicks: {}",
         count(1)
     );
-    assert!(count(2) <= 1, "silence: {}", count(2));
+    // None in the silence: not even the one the tempo would place just
+    // after the music stops (#330).
+    assert_eq!(count(2), 0, "silence");
     assert!(count(3) >= 6, "{}", count(3));
     // The quiet passage's hats are onsets too.
     assert!(onsets.iter().any(|t| in_section(*t, 1) && !on_beat(*t)));
@@ -331,6 +333,31 @@ fn analyzed_beats_are_the_beats() {
     s.events.insert("audio.beat".into(), vec![1.0, 3.0]);
     let mut m = probe_movie(s, "audiobeats = sinceaudiobeat = 2 audiopattern =");
     assert_eq!(read(&mut m, 3.5), vec![2.0, 0.5, 1.0]);
+    // Their tempo, from the third beat (#330).
+    let mut s = fixture();
+    s.events
+        .insert("audio.beat".into(), vec![1.0, 1.5, 2.0, 2.5]);
+    let mut m = probe_movie(s, "audiotempo = audiobeatphase =");
+    assert_eq!(read(&mut m, 1.75), vec![0.0, 0.0]);
+    assert_eq!(read(&mut m, 2.75), vec![120.0, 0.5]);
+    assert_eq!(read(&mut m, 3.6), vec![0.0, 0.0], "two periods with none");
+}
+
+/// A frame that reads the beats lists every input they depend on (#330):
+/// the onsets, the producer's beats, the bands and the level.
+#[test]
+fn the_beats_read_summary_names_their_inputs() {
+    let mut m = probe_movie(fixture(), "0.2 beatpulse pop");
+    m.render_at(10.0).unwrap();
+    let r = m.last_frame_reads().unwrap();
+    assert_eq!(r.events, vec!["audio.beat", "audio.onset"]);
+    assert_eq!(r.signals, vec!["audio.band", "audio.level"]);
+    let mut m = probe_movie(fixture(), "16 bandgains pop");
+    m.render_at(10.0).unwrap();
+    assert_eq!(
+        m.last_frame_reads().unwrap().signals,
+        vec!["audio.band", "audio.level"]
+    );
 }
 
 /// Silence is quiet after a second and a half; the music and the quiet
@@ -379,6 +406,53 @@ fn held_bands_rise_at_once_and_fall_in_time() {
     let v = read(&mut m, 1.08);
     assert!((v[0] - half).abs() < 1e-6, "{v:?}");
     assert_eq!(read(&mut m, 1.2)[0], 0.0, "fallen after 0.16 s");
+}
+
+/// heldbetween (#330): a grid of past readings, gated, each held and
+/// falling to 1/e over the hold; before the movie began, 0. audiorule
+/// reads a rule back.
+#[test]
+fn held_between_holds_a_grid_of_the_past() {
+    let mut s = Signals::default();
+    s.tracks.insert(
+        "audio.band.3".into(),
+        psanim::signals::Track {
+            samples: vec![
+                (0.0, 1.0),
+                (0.01, 0.0),
+                (0.99, 0.0),
+                (1.0, 1.0),
+                (1.01, 0.0),
+            ],
+            ..Default::default()
+        },
+    );
+    let mut m = probe_movie(
+        s,
+        "/audio.band.3 0.98 1.06 5 0.04 heldbetween { = } forall \
+         /audio.band.3 -0.02 0 2 0 heldbetween { = } forall \
+         /Gate audiorule = << /Gate 0.2 >> audiorules /Gate audiorule = << /Gate 0.08 >> audiorules",
+    );
+    let v = read(&mut m, 2.0);
+    let fall = (-0.5f64).exp();
+    let want = [
+        0.0,
+        1.0,
+        fall,
+        fall * fall,
+        fall * fall * fall,
+        0.0,
+        1.0,
+        0.08,
+        0.2,
+    ];
+    assert_eq!(v.len(), want.len(), "{v:?}");
+    for (g, w) in v.iter().zip(want) {
+        assert!((g - w).abs() < 1e-9, "{v:?}");
+    }
+    let mut bad = probe_movie(Signals::default(), "/Gat audiorule");
+    let err = bad.render_at(1.0).expect_err("no such rule");
+    assert!(err.to_string().contains("not a rule"), "{err}");
 }
 
 /// The lifts (#328): the loudest band 1, none past /BandLift, a quiet

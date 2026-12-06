@@ -6,7 +6,6 @@
 % microphone or a file:
 %   audio.band.0 ... audio.band.15   each band's level, 0 to 1, lowest first
 %   audio.level                      the whole sound's level
-%   audio.onset                      an event where a sound starts
 % The producer does not smooth; pkaudio does, from the recorded past: a bar
 % rises at once and falls over 0.16 s (`4 0.04 bandheld`), and the panel's
 % caps fall over 0.6 s (`6 0.1 bandheld`). Levels below /Gate rest at the
@@ -15,7 +14,11 @@
 %
 % /Compact 1 (the menu bar): sixteen thin bars in white, for a template image.
 % /Compact 0 (the panel): coloured bars with falling caps, the level under
-%   them and a light that flashes on each onset.
+%   them and a light that flashes on each beat
+%   (`beatpulse`: Maple Leaf Rag has an onset about six times a second, a
+%   beat two, so the light follows the pulse and does not flicker). Reading
+%   beats costs the panel 0.28 ms a frame against 0.17 ms for onsets (psanim
+%   bench over the fixture, Apple M4, median of three).
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 compact 1 eq
@@ -48,7 +51,7 @@ ifelse
     } for
     0.35 setgray x0 18 316 4 rectfill
     0.85 setgray x0 18 live { /audio.level signal gatelevel } { 0 } ifelse 316 mul 4 rectfill
-    live { 0.2 onsetpulse } { 0 } ifelse 0.8 mul 0.2 add setgray
+    live { 0.2 beatpulse } { 0 } ifelse 0.8 mul 0.2 add setgray
     345 168 5 0 360 arc fill
     live not {
       /Helvetica findfont 11 selectfont 0.6 setgray

@@ -106,7 +106,8 @@ when it arrives and by what motion.
 - **Audio visualizers** (`widgets/visualizers/`): widgets that follow
   sound, outside any host, on the shared words of `/pkaudio use`
   ([writing one](docs/widgets-guide/writing.md#writing-a-visualizer));
-  `./play-visualizer.sh -v NAME SONG` plays a song with one on the Mac.
+  `./play-visualizer.sh -v NAME SONG` plays a song with one on the Mac
+  (`-f`: full screen).
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and

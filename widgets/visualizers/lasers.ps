@@ -14,7 +14,9 @@
 %   every 8 beats the rig changes: a fan from the floor, two fans crossing
 %     from the corners, rain from the ceiling, a starburst.
 % The sweep and the beam count follow the level and the bands, and the
-% beats add the flash and the change of rig. In silence (audioquiet) the beams are out and
+% beats add the flash and the change of rig. When the sound stops the beams
+% hold, then fade out over the wind-down (the last 1.2 s before audioquiet
+% turns true), as synthwave's and the tunnel's do. In silence (audioquiet) the beams are out and
 % the haze is clear; that frame reads nothing that changes with time, so a
 % live host sleeps through it.
 %
@@ -97,7 +99,17 @@ ifelse
       5 { add } repeat 6 div 1.3 mul 1 min def
     /kick 0.18 beatpulse def
     /pat 8 audiopattern 4 mod def
-    /inten e 7 mul 1 min def                      % beams fade out with the sound
+    % The wind-down. Once the level has been at or below pkaudio's quiet
+    % level, the beams hold the brightness they had when the sound left
+    % (the level at quietsince, not the fallen one: a sound can stop in
+    % less than a tenth of a second) and, after a third of a second's grace
+    % for a dip, fade over the rest of /QuietFor (1.5 s), so they are out by
+    % the very frame audioquiet turns true: no cut to black. A dip shorter
+    % than the grace leaves them as they were.
+    /el now quietsince sub 0 max def                        % seconds quiet so far
+    /wind 1 el 0.3 sub 1.2 div sub 0 max 1 min def
+    /wind wind dup mul 3 wind 2 mul sub mul def             % eased at both ends
+    /inten e  /audio.level el signalago  max  7 mul 1 min wind mul def
     /amp 0.2 0.8 e 1.4 mul 1 min mul add def     % how far they swing
     /nf 3 bass 7 mul add def                      % how many beams
     % The sweep's phase: a second of it at a middling level (0.6) is a

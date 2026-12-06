@@ -8,8 +8,9 @@
 //! **The live beat rule** (#315). A live feed has onsets, not beats, and on
 //! a piano rag nearly every note is an onset. Where the producer gives
 //! beats itself (`audio.beat`, from an analyzed file) those are the beats.
-//! Otherwise the beats follow the music's tempo, found from the recorded
-//! bands (`audio.band.0` ...):
+//! Their tempo is the median of their last four intervals. Otherwise the
+//! beats follow the music's tempo, found from the recorded bands
+//! (`audio.band.0` ...):
 //!
 //! - **Flux.** Every 10 ms on the movie's clock, the mean over the bands of
 //!   how much each band's level rose in those 10 ms; and the bass's rise,
@@ -28,6 +29,11 @@
 //!   rubato passage), a last half second whose flux is below a quarter of
 //!   the window's (the music stopped), or four beats in a row with no
 //!   flux near them stop the following until the tempo is found again.
+//!   A beat with no `audio.level` reading above the rule's quiet level
+//!   (pkaudio's /QuietLevel) in the 0.15 of a period up to it is not
+//!   counted (#330): the music stopped, and the tempo, which needs half a
+//!   second to notice, would place one in the silence. The following goes
+//!   on from it as from a beat counted.
 //! - **Between.** While not following, an onset (`audio.onset`) is a beat
 //!   when the level within 30 ms of it reaches the rule's level and is at
 //!   least 0.05 above its mean over the second before (an accent, not
@@ -40,7 +46,8 @@
 //! A beat is decided only from readings at or before the movie's time and
 //! already recorded: a beat while following is placed from the readings
 //! up to 0.15 of a period after the beat before, and counted once the
-//! clock reaches it; an onset waits for the level 30 ms after it. A host
+//! clock reaches it and a level reading heard it (left out once the level
+//! readings reach it unheard); an onset waits for the level 30 ms after it. A host
 //! that records in time order never changes a reading once given, so a
 //! beat once counted stays counted, live as offline. The scan remembers
 //! where it stopped and the beats it found, so each frame costs only what
@@ -64,6 +71,9 @@ pub(crate) struct BeatRule {
     pub level: f64,
     /// The fewest seconds between two beats.
     pub gap: f64,
+    /// A beat placed by the tempo with no `audio.level` reading above
+    /// this near it (the music stopped) is not counted.
+    pub quiet: f64,
 }
 
 /// The beats up to a moment: how many, the time of the last, and the
@@ -244,6 +254,27 @@ impl PartialEq for ScanMemo {
 /// a host sets).
 fn recorded_level(s: &Signals) -> Option<&Track> {
     s.tracks.get(audio::LEVEL).filter(|t| recorded(t))
+}
+
+/// Whether there was sound at a beat placed at `t`: an `audio.level`
+/// reading above `quiet` in the `w` seconds up to it (the one in force when
+/// they begin included, so a coarse grid of readings is not taken for
+/// silence). Only readings at or before `t`, so a beat is decided as early
+/// live as offline: heard once one such reading is in, not heard once the
+/// readings reach `t` with none, and `None` (wait) before. With no recorded
+/// level, or none yet at `t`, there is no telling, so the beat is heard.
+fn heard(level: Option<&Track>, t: f64, w: f64, quiet: f64) -> Option<bool> {
+    let Some(track) = level else {
+        return Some(true);
+    };
+    let r = &track.samples;
+    let from = r.partition_point(|x| x.0 <= t - w).saturating_sub(1);
+    let to = r.partition_point(|x| x.0 <= t);
+    // Before the level's first reading there is no telling either.
+    if to == 0 || r[from..to].iter().any(|x| x.1 > quiet) {
+        return Some(true);
+    }
+    (r[r.len() - 1].0 >= t).then_some(false)
 }
 
 impl Scan {
@@ -522,7 +553,12 @@ impl Scan {
                     if next > g {
                         return;
                     }
-                    self.count(next, period, next);
+                    match heard(level, next, NUDGE_SPAN * period, self.rule.quiet) {
+                        None => return,
+                        Some(true) => self.count(next, period, next),
+                        // The music stopped: the tempo goes on, uncounted.
+                        Some(false) => {}
+                    }
                     self.mode = Mode::Placing {
                         period,
                         last: next,
@@ -594,9 +630,35 @@ pub(crate) fn beats(s: &Signals, rule: BeatRule, g: f64) -> Beats {
         |count, last| Beats {
             count,
             last,
-            period: None,
+            period: producer_period(s, g),
         },
     )
+}
+
+/// How many of the producer's latest beat intervals its tempo is the
+/// median of, and the fewest it needs.
+const PRODUCER_INTERVALS: usize = 4;
+const PRODUCER_LEAST: usize = 2;
+
+/// The tempo's period of the producer's beats (`audio.beat`) at `g`: the
+/// median of the last four intervals between them (from at least two),
+/// so one beat early or late does not move it.
+fn producer_period(s: &Signals, g: f64) -> Option<f64> {
+    let times = s.events.get(audio::BEAT)?;
+    let to = times.partition_point(|e| *e <= g);
+    let from = to.saturating_sub(PRODUCER_INTERVALS + 1);
+    let mut gaps: Vec<f64> = times[from..to].windows(2).map(|w| w[1] - w[0]).collect();
+    if gaps.len() < PRODUCER_LEAST {
+        return None;
+    }
+    gaps.sort_by(f64::total_cmp);
+    let n = gaps.len();
+    let p = if n % 2 == 1 {
+        gaps[n / 2]
+    } else {
+        0.5 * (gaps[n / 2 - 1] + gaps[n / 2])
+    };
+    (p > 0.0).then_some(p)
 }
 
 /// The time of the `n`th most recent beat counted by movie time `g` (0
@@ -1117,6 +1179,7 @@ mod tests {
     const RULE: BeatRule = BeatRule {
         level: 0.3,
         gap: 0.28,
+        quiet: 0.1,
     };
 
     /// Kicks every 0.5 s, loud, with hats a quarter-beat after each.
@@ -1193,6 +1256,26 @@ mod tests {
         s.push_event(audio::BEAT, 2.0);
         assert_eq!(beats(&s, RULE, 2.5).count, 2);
         assert_eq!(beats(&s, RULE, 2.5).last, Some(2.0));
+        // Two beats give one interval: no tempo yet.
+        assert_eq!(tempo(&beats(&s, RULE, 2.5), 2.5), None);
+    }
+
+    /// #330: the producer's beats have a tempo, the median of their last
+    /// four intervals, while the last came within two periods.
+    #[test]
+    fn analyzed_beats_have_a_tempo() {
+        let mut s = Signals::default();
+        for t in [1.0, 1.5, 2.0, 2.52, 3.0, 3.5] {
+            s.push_event(audio::BEAT, t);
+        }
+        let (bpm, through) = tempo(&beats(&s, RULE, 3.75), 3.75).unwrap();
+        assert!((bpm - 120.0).abs() < 1e-9, "{bpm}");
+        assert!((through - 0.5).abs() < 1e-9, "{through}");
+        // Read at an earlier time, from the beats up to it.
+        assert!(tempo(&beats(&s, RULE, 2.1), 2.1).is_some());
+        assert_eq!(tempo(&beats(&s, RULE, 1.6), 1.6), None);
+        // Two periods with no beat: none followed.
+        assert_eq!(tempo(&beats(&s, RULE, 4.6), 4.6), None);
     }
 
     #[test]
@@ -1210,6 +1293,7 @@ mod tests {
         let other = BeatRule {
             level: 0.3,
             gap: 0.2,
+            quiet: 0.1,
         };
         assert_eq!(beats(&s, other, 19.9).count, 80);
     }
@@ -1280,9 +1364,38 @@ mod tests {
                 "a beat at {t} is {off} off the pulse"
             );
         }
-        // In the silence after, the beats stop.
+        // In the silence after, the beats stop: none is counted where
+        // nothing sounds, though the tempo is followed a while longer.
         let later = beats(&s, RULE, 30.0);
-        assert!(later.count - b.count <= 2, "{later:?}");
+        assert_eq!(later.count, b.count, "{later:?}");
+    }
+
+    /// #330: the tempo goes on a little after the music stops, and the
+    /// beat it would place in the silence is not counted.
+    #[test]
+    fn no_beat_is_counted_where_nothing_sounds() {
+        let mut s = Signals::default();
+        pulse_bands(&mut s, 120.0, 0.5, 10.03, 16.0);
+        beats(&s, RULE, 16.0);
+        let found: Vec<f64> = {
+            let m = s.scan_memo.0.lock().unwrap();
+            m.as_ref().unwrap().beats.iter().map(|b| b.0).collect()
+        };
+        assert!(found.len() > 10, "{found:?}");
+        let level = s.tracks.get(audio::LEVEL).unwrap();
+        for t in &found {
+            assert!(level.at(*t) > 0.1, "a beat at {t} in the silence");
+        }
+        // Every beat the tempo places is judged: a /QuietLevel above
+        // anything the music reaches leaves none.
+        let deaf = BeatRule { quiet: 0.9, ..RULE };
+        let fresh = s.clone();
+        assert_eq!(beats(&fresh, deaf, 16.0).count, 0);
+        // With no level recorded there is no telling: the beats count.
+        let mut bands_only = Signals::default();
+        pulse_bands(&mut bands_only, 120.0, 0.5, 10.03, 16.0);
+        bands_only.tracks.remove(audio::LEVEL);
+        assert!(beats(&bands_only, RULE, 16.0).count >= found.len());
     }
 
     #[test]
@@ -1297,7 +1410,7 @@ mod tests {
         // Live: the readings arrive 50 ms late, and a frame every 1/30 s
         // asks.
         let mut live = Signals::default();
-        let mut f = 0;
+        let (mut f, mut counted) = (0, 0);
         loop {
             let g = f as f64 / 30.0;
             if g > 16.0 {
@@ -1316,7 +1429,9 @@ mod tests {
                     }
                 }
             }
-            beats(&live, RULE, g);
+            let n = beats(&live, RULE, g).count;
+            assert!(n >= counted, "the count went down at {g}");
+            counted = n;
             f += 1;
         }
         let m = live.scan_memo.0.lock().unwrap();

@@ -43,10 +43,12 @@
 % times each, 352 reads for the two epochs.
 %
 % Not like the issue's first sentence: a beat does not start a new figure
-% that fades over the old. Beats on sustained music are rare and late (#315
-% will improve them), a kick every 0.5 s would fade a new figure in over
-% itself without a gap, and a beat's own fade would double the figures
-% on screen. A beat flashes the ink and re-inks the decay, as above.
+% that fades over the old. A kick every 0.5 s would fade a new figure in over
+% itself without a gap, and a beat's own fade would double the figures on
+% screen. A beat flashes the ink and re-inks the decay, as above. (Beats are
+% reliable on real music now, #315; starting an epoch on every 4th beat was
+% tried against the clock's second in a blind review (#329) and split it,
+% one review to one, so the epochs stay on the clock.)
 %
 % Silence (audioquiet) lays the pendulums down: a small dim 3:2 figure at a
 % fixed phase, drawn from nothing that changes with time, so a live host

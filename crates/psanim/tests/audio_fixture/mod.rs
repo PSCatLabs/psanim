@@ -672,3 +672,58 @@ impl Analysis {
         out
     }
 }
+
+// --- The files for producers in other languages ---
+
+/// The waveform fixture for other producers: the music's first 4 s in
+/// stereo, as its 16-bit WAV holds it (so a producer decoding the file
+/// finds the reference's zero crossings, not ones a rounding moved).
+pub fn wave_sound() -> (Vec<f32>, Vec<f32>) {
+    let (l, r) = music_stereo(RATE);
+    let n = 4 * RATE as usize;
+    (quantized(&l[..n]), quantized(&r[..n]))
+}
+
+/// The reference banks of [`wave_sound`] every 0.09 s (not a fraction of
+/// the beat, so some land just after a kick): `end` (the sample the
+/// history ends before), then the left bank and the right.
+pub fn wave_csv(l: &[f32], r: &[f32]) -> String {
+    let mut out = String::from("end");
+    for p in ["l", "r"] {
+        for k in 0..audio::WAVE_POINTS {
+            out.push_str(&format!(",{p}{k}"));
+        }
+    }
+    out.push('\n');
+    for i in 0..=44 {
+        let end = i * RATE as usize * 9 / 100;
+        let (bl, br) = wave_bank(l, r, RATE, end);
+        out.push_str(&end.to_string());
+        for v in bl.iter().chain(&br) {
+            out.push_str(&format!(",{v:.6}"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Write the fixture's files into `dir` for producers in other languages
+/// (`docs/audio.md`, "The fixture"): `sweep`, `clicks` and `notes` as WAV
+/// files with the reference producer's CSVs, and `wave.wav` with
+/// `wave.csv`. The macOS host's tests and the browser's
+/// (`web/test/audio.test.mjs`, run by `tests/web.rs`) read them.
+pub fn write_files(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    for (name, samples) in [
+        ("sweep", sweep(RATE)),
+        ("clicks", clicks(RATE)),
+        ("notes", notes(RATE)),
+    ] {
+        std::fs::write(dir.join(format!("{name}.wav")), wav(&samples, RATE)).unwrap();
+        let a = analyze(&samples, RATE, 16, Window::Hann, 4096);
+        std::fs::write(dir.join(format!("{name}.csv")), a.csv()).unwrap();
+    }
+    let (l, r) = wave_sound();
+    std::fs::write(dir.join("wave.wav"), wav_stereo(&l, &r, RATE)).unwrap();
+    std::fs::write(dir.join("wave.csv"), wave_csv(&l, &r)).unwrap();
+}

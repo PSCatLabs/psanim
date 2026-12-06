@@ -255,31 +255,7 @@ fn a_sixteen_bar_movie_shows_the_sweep_moving_left_to_right() {
     let a = fx::analyze(&fx::sweep(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
     let csv = a.csv();
     if let Some(dir) = std::env::var_os("PSANIM_AUDIO_FIXTURE") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("sweep.csv"), &csv).unwrap();
-        std::fs::write(
-            dir.join("sweep.wav"),
-            fx::wav(&fx::sweep(fx::RATE), fx::RATE),
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("clicks.wav"),
-            fx::wav(&fx::clicks(fx::RATE), fx::RATE),
-        )
-        .unwrap();
-        let c = fx::analyze(&fx::clicks(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
-        std::fs::write(dir.join("clicks.csv"), c.csv()).unwrap();
-        std::fs::write(
-            dir.join("notes.wav"),
-            fx::wav(&fx::notes(fx::RATE), fx::RATE),
-        )
-        .unwrap();
-        let n = fx::analyze(&fx::notes(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
-        std::fs::write(dir.join("notes.csv"), n.csv()).unwrap();
-        let (l, r) = wave_sound();
-        std::fs::write(dir.join("wave.wav"), fx::wav_stereo(&l, &r, fx::RATE)).unwrap();
-        std::fs::write(dir.join("wave.csv"), wave_csv(&l, &r)).unwrap();
+        fx::write_files(std::path::Path::new(&dir));
     }
     let signals = Signals::from_csv(&csv).unwrap();
     assert_eq!(signals.value(audio::BANDS, 9.0), Some(16.0));
@@ -329,38 +305,6 @@ fn a_window_coarser_than_the_lowest_band_cannot_meet_the_contract() {
 }
 
 // --- Waveforms (#289) ---
-
-/// The waveform fixture for other producers: the music's first 4 s in
-/// stereo, as its 16-bit WAV holds it (so a producer decoding the file
-/// finds the reference's zero crossings, not ones a rounding moved).
-fn wave_sound() -> (Vec<f32>, Vec<f32>) {
-    let (l, r) = fx::music_stereo(fx::RATE);
-    let n = 4 * fx::RATE as usize;
-    (fx::quantized(&l[..n]), fx::quantized(&r[..n]))
-}
-
-/// The reference banks of [`wave_sound`] every 0.09 s (not a fraction of
-/// the beat, so some land just after a kick): `end` (the sample the
-/// history ends before), then the left bank and the right.
-fn wave_csv(l: &[f32], r: &[f32]) -> String {
-    let mut out = String::from("end");
-    for p in ["l", "r"] {
-        for k in 0..audio::WAVE_POINTS {
-            out.push_str(&format!(",{p}{k}"));
-        }
-    }
-    out.push('\n');
-    for i in 0..=44 {
-        let end = i * fx::RATE as usize * 9 / 100;
-        let (bl, br) = fx::wave_bank(l, r, fx::RATE, end);
-        out.push_str(&end.to_string());
-        for v in bl.iter().chain(&br) {
-            out.push_str(&format!(",{v:.6}"));
-        }
-        out.push('\n');
-    }
-    out
-}
 
 /// A steady sine, at both common rates: the bank starts at a rising zero
 /// crossing (it is the sine from phase 0, within a sample), and banks taken
