@@ -315,6 +315,8 @@ stripes on a lattice of it: evenly spaced, rushing in as it grows.
 
 `tunnel.ps` (rings rushing down a tunnel) is the one to read for things that are launched and then fly: a ring is launched every 0.2 of the tunnel's travel (`audiophase`) and at each of the last beats (`n audiobeattime`, the travel then from `audiophaseat`), and its depth is how far the tunnel has travelled since, with no state kept.
 
+`starfield.ps` (flying through stars) is the one to read for a kick that adds to a position instead of flashing: each beat's lurch is a settled ease in the travel (`audiophase` plus the beat count times the lurch, less what each recent `n audiobeattime` has yet to give), so the ship surges on the beat, stays ahead and is never pulled back, and a streak is the distance the speed covers in 0.03 s.
+
 **In time with the beat.** `audiotempo` and `audiobeatphase` give the
 tempo the beats follow and how far through the beat now is: a sway or a
 step can move in time between beats, not only jump on them. They are 0
