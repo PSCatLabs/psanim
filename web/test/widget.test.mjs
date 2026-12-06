@@ -176,3 +176,21 @@ test("changing `scale` reopens the movie at the new size, but not while a new sr
   assert.equal(worker.opens.at(-1).scale, 5, "at the new scale");
   w.disconnectedCallback();
 });
+
+test("a scale change after a src fetch was superseded by a source still reopens (#308)", async () => {
+  const { w, worker } = await widget(1);
+  let finish;
+  env.fetches.set("late.ps", () => new Promise((r) => { finish = () => r({ ok: true, text: async () => "% late" }); }));
+  w.setAttribute("src", "late.ps");
+  w.source = "% a newer program";          // supersedes the fetch
+  await settle();
+  const before = worker.opens.length;
+  w.setAttribute("scale", "4");
+  await settle();
+  assert.equal(worker.opens.length, before + 1, "the scale change opens the current movie");
+  assert.equal(worker.opens.at(-1).scale, 4);
+  finish();
+  await settle();
+  assert.equal(worker.opens.length, before + 1, "and the late fetch does not open its program");
+  w.disconnectedCallback();
+});

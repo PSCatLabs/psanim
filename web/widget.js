@@ -369,6 +369,7 @@ export class PsAnimWidget extends HTMLElement {
       }
     } else if (name === "entry" && value) {
       ++this._request;
+      this.fetching = null;   // a src still on its way is superseded
       this._entry = value;
       this._source = null;
       this.#open();
@@ -388,6 +389,7 @@ export class PsAnimWidget extends HTMLElement {
 
   set source(text) {
     ++this._request; // supersedes any src fetch still in flight
+    this.fetching = null;
     this._source = text;
     this._entry = null;
     this.#open();

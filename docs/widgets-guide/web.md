@@ -246,34 +246,37 @@ involved):
 
 | Visualizer | uncapped 1920x960 | uncapped 2880x1440 | page, ratio 1 | page, ratio 2 |
 |---|---|---|---|---|
-| bars | 3.5 ms, 30 fps | 6.2 ms, 30 fps | 1920x960, 3.9 ms, 30 fps | 2880x1440, 5.9 ms, 30 fps |
-| fire | 20.9 ms, 30 fps | 40.4 ms, 20 fps | 1440x720, 14.3 ms, 30 fps (1 step) | 2009x1005, 24.2 ms, 30 fps (1 step) |
-| goniometer | 7.6 ms, 30 fps | 11.2 ms, 30 fps | 1920x960, 7.6 ms, 30 fps | 2880x1440, 11.6 ms, 30 fps |
-| harmonograph | 23.1 ms, 28 fps | 40 ms, 19 fps | 1440x720, 14.4 ms, 30 fps (1 step) | 1215x608, 13 ms, 30 fps (3 steps) |
-| ink | 24 ms, 30 fps | 44.1 ms, 20 fps | 1440x720, 15.8 ms, 30 fps (1 step) | 1620x810, 19.5 ms, 30 fps (2 steps) |
-| lasers | 26.7 ms, 26 fps | 50.8 ms, 15 fps | 1440x720, 14.7 ms, 30 fps (1 step) | 1043x521, 13 ms, 30 fps (3 steps) |
-| murmuration | 9.5 ms, 30 fps | 14.2 ms, 30 fps | 1920x960, 9.7 ms, 30 fps | 2880x1440, 14.4 ms, 30 fps |
-| neon | 56.6 ms, 14 fps | 103.2 ms, 8 fps | 949x474, 16 ms, 30 fps (2 steps) | 795x397, 14.3 ms, 29 fps (3 steps) |
-| orrery | 20.4 ms, 30 fps | 33.8 ms, 20 fps | 1920x960, 20.2 ms, 30 fps | 1575x788, 16.1 ms, 30 fps (2 steps) |
-| pets | 7.7 ms, 30 fps | 12.2 ms, 30 fps | 1920x960, 7.8 ms, 30 fps | 2880x1440, 12.2 ms, 30 fps |
-| ridgelines | 33.8 ms, 20 fps | 58.5 ms, 15 fps | 1080x540, 17.2 ms, 30 fps (2 steps) | 921x460, 15 ms, 30 fps (3 steps) |
-| scope | 19 ms, 30 fps | 28.8 ms, 25 fps | 1920x960, 19.6 ms, 30 fps | 1620x810, 17.3 ms, 30 fps (2 steps) |
-| spectrum | 24.2 ms, 30 fps | 44.6 ms, 18 fps | 1920x960, 24.3 ms, 30 fps | 1398x699, 19.6 ms, 30 fps (2 steps) |
-| starfield | 44.5 ms, 20 fps | 96.2 ms, 9 fps | 1356x678, 23.2 ms, 30 fps (1 step) | 1080x540, 15.1 ms, 30 fps (2 steps) |
-| synthwave | 71.1 ms, 12 fps | 152.8 ms, 6 fps | 777x388, 14.2 ms, 30 fps (2 steps) | 1024x512, 23.6 ms, 30 fps (2 steps) |
-| tunnel | 7.1 ms, 30 fps | 11.1 ms, 30 fps | 1920x960, 7.3 ms, 30 fps | 2880x1440, 12 ms, 30 fps |
-| twiddle | 49.9 ms, 15 fps | 106.6 ms, 9 fps | 942x471, 22.5 ms, 30 fps (2 steps) | 1080x540, 17 ms, 30 fps (2 steps) |
-| waterfall | 10.7 ms, 30 fps | 14.4 ms, 30 fps | 1920x960, 11.8 ms, 30 fps | 2880x1440, 15.1 ms, 30 fps |
+| bars | 3.5 ms, 30 fps | 6.2 ms, 30 fps | 1920x960, 3.4 ms, 30 fps | 2880x1440, 5.6 ms, 30 fps |
+| fire | 20.9 ms, 30 fps | 40.4 ms, 20 fps | 1920x960, 20.8 ms, 30 fps | 2124x1062, 23.6 ms, 30 fps (1 step) |
+| fractal | 21.3 ms, 30 fps | 40.7 ms, 20 fps | 1920x960, 21.7 ms, 30 fps | 1583x791, 16.4 ms, 30 fps (2 steps) |
+| goniometer | 7.6 ms, 30 fps | 11.2 ms, 30 fps | 1920x960, 7.1 ms, 30 fps | 2880x1440, 10.7 ms, 30 fps |
+| harmonograph | 23.1 ms, 28 fps | 40 ms, 19 fps | 1440x720, 13.7 ms, 30 fps (1 step) | 1215x608, 12.5 ms, 30 fps (3 steps) |
+| ink | 24 ms, 30 fps | 44.1 ms, 20 fps | 1920x960, 23.2 ms, 30 fps | 1620x810, 18.3 ms, 30 fps (2 steps) |
+| lasers | 26.7 ms, 26 fps | 50.8 ms, 15 fps | 1080x540, 16.3 ms, 30 fps (2 steps) | 1527x764, 16.7 ms, 30 fps (2 steps) |
+| murmuration | 9.5 ms, 30 fps | 14.2 ms, 30 fps | 1920x960, 9.6 ms, 30 fps | 2880x1440, 13.5 ms, 30 fps |
+| neon | 56.6 ms, 14 fps | 103.2 ms, 8 fps | 960x480, 16 ms, 30 fps (2 steps) | 810x405, 16.6 ms, 30 fps (3 steps) |
+| orrery | 20.4 ms, 30 fps | 33.8 ms, 20 fps | 1920x960, 19.9 ms, 30 fps | 2034x1017, 21 ms, 30 fps (1 step) |
+| pets | 7.7 ms, 30 fps | 12.2 ms, 30 fps | 1920x960, 7.6 ms, 30 fps | 2880x1440, 11.5 ms, 30 fps |
+| ridgelines | 33.8 ms, 20 fps | 58.5 ms, 15 fps | 1440x720, 23.6 ms, 30 fps (1 step) | 1326x663, 22.2 ms, 30 fps (2 steps) |
+| scope | 19 ms, 30 fps | 28.8 ms, 25 fps | 1920x960, 17.8 ms, 30 fps | 2160x1080, 20.7 ms, 29 fps (1 step) |
+| spectrum | 24.2 ms, 30 fps | 44.6 ms, 18 fps | 1920x960, 24.2 ms, 30 fps | 1978x989, 24.5 ms, 30 fps (1 step) |
+| starfield | 44.5 ms, 20 fps | 96.2 ms, 9 fps | 1348x674, 22.6 ms, 30 fps (1 step) | 1080x540, 14.9 ms, 30 fps (2 steps) |
+| synthwave | 71.1 ms, 12 fps | 152.8 ms, 6 fps | 1062x531, 24.5 ms, 30 fps (1 step) | 1044x522, 23.5 ms, 30 fps (2 steps) |
+| tunnel | 7.1 ms, 30 fps | 11.1 ms, 30 fps | 1920x960, 7.1 ms, 30 fps | 2880x1440, 11 ms, 30 fps |
+| twiddle | 49.9 ms, 15 fps | 106.6 ms, 9 fps | 1266x633, 22.2 ms, 30 fps (1 step) | 1080x540, 16.2 ms, 30 fps (2 steps) |
+| waterfall | 10.7 ms, 30 fps | 14.4 ms, 30 fps | 1920x960, 10.7 ms, 30 fps | 2880x1440, 13.9 ms, 30 fps |
 
 Frames a second in the table are those handled in 8 s after the size
-settled. The machine was not idle: other builds were running (load
-average 7 to 38 on 10 cores during the last two columns, 2 to 6
-during the first two), so each run lands at a different size, by one step
-either way. Synthwave's last cell is a second run: the first ended at
-22 fps, still stepping, on a load of 38. Ink and others whose cost
-changes as they play (ink's blooms pile up over some seconds) are judged
-again every 30 frames, so a size can change later than the table shows.
-The Mac host's numbers are in [Full screen](mac.md#full-screen).
+settled, in a fresh page per visualizer (a window first, then the full
+screen). The machine was shared: the load average was 2 to 6 for the
+uncapped columns and 4 to 7 for the others, on 10 cores. A busy machine
+makes the page settle smaller: an earlier run of the same page at a load
+of 13 to 38 chose 777 by 388 for synthwave at ratio 1 and 795 by 397 for
+neon at ratio 2, and one cell of it ended at 22 fps, still stepping, on a
+load of 38. Ink and the others whose cost changes as they play (ink's
+blooms pile up over some seconds) are judged again every 30 frames, so a
+size can change later than the table shows. The Mac host's numbers are in
+[Full screen](mac.md#full-screen).
 
 **Fit and fill.** The visualizers are written for a 2:1 picture (360 by 180
 units), and the page keeps that shape, letterboxed: 60 pixel bars on a
@@ -409,8 +412,8 @@ repository):
   fails with error 4 and the page says why; nothing is heard). A missing
   file says the same. The microphone button was run against Chrome's fake
   audio device (`--use-fake-device-for-media-stream`), not a real
-  microphone: the widget listened, the song paused, and a song after it
-  played again.
+  microphone: the widget listened, the song paused, and Play (or the
+  audio element's own play button) afterwards heard the song again.
 - Changing visualizer with the arrow keys (wrapping at both ends), the
   picker and the buttons while the song played: the song kept playing
   (its time went on) and the feed kept listening. Space plays and pauses.
@@ -419,7 +422,8 @@ repository):
   the visualizer in it; a synthetic Escape key left it (through the page's
   own handler: the browser's own Escape was not exercised, nor a real
   window on a real display, nor the pointer hiding).
-- The frame times above, at 1920 by 1080 at pixel ratios 1 and 2.
+- The frame times above, for all nineteen visualizers, at 1920 by 1080 at
+  pixel ratios 1 and 2.
 
 **Not run for the page:** Firefox, Safari, a phone, a real microphone,
 a visible window on a display (headless Chrome draws no display), a

@@ -241,16 +241,15 @@ w.addEventListener("psanim-error", (e) => { msg.textContent = `The visualizer fa
 // --- sound ---
 function say(text) { msg.textContent = text; }
 
-async function startSong(url, label) {
+/** Hear the song element: its sound analysed, and playing. In a click's handler. */
+async function listenToSong(label) {
   started = true;
   source = "file";
-  songLabel = label;
+  if (label) songLabel = label;
   $("mic").setAttribute("aria-pressed", "false");
   say("");
-  song.crossOrigin = "anonymous";             // before src: a song needs CORS to be heard
-  song.src = url;
-  if (w.getAttribute("audio") !== "#song") w.setAttribute("audio", "#song");
   hint.textContent = "";
+  if (w.getAttribute("audio") !== "#song") w.setAttribute("audio", "#song");
   try {
     // Both in this click: the browser starts sound only from a gesture.
     const listening = w.listen();
@@ -264,6 +263,15 @@ async function startSong(url, label) {
     }, 50);
   }
 }
+
+function startSong(url, label) {
+  song.crossOrigin = "anonymous";             // before src: a song needs CORS to be heard
+  song.src = url;
+  return listenToSong(label);
+}
+
+// The element's own controls played it while the microphone had the widget: hear the song.
+song.addEventListener("play", () => { if (source !== "file" && song.getAttribute("src")) listenToSong(); });
 
 song.addEventListener("error", () => {
   if (!song.getAttribute("src")) return;
@@ -284,7 +292,7 @@ $("file").addEventListener("change", () => {
 $("play").addEventListener("click", () => {
   const url = $("url").value.trim();
   if (url) startSong(url, url);
-  else if (song.getAttribute("src")) { w.listen().catch((e) => say(e.message)); song.play().catch((e) => say(e.message)); }
+  else if (song.getAttribute("src")) listenToSong();                  // the song again, after the microphone or a pause
   else say("Choose a song file, or give a URL.");
 });
 $("url").addEventListener("keydown", (e) => { if (e.key === "Enter") $("play").click(); });
