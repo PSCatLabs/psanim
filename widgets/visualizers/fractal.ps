@@ -29,7 +29,8 @@
 % Two more departures, for one sample a cell at this size: at the edge of
 % the set, where the escape count jumps from point to point (noise), the
 % slowest escapers glow white; and the bands far out are not clamped, so
-% the rings reach the corners instead of a flat field.
+% the rings reach the corners instead of a flat field, fading toward the
+% background there so the set leads.
 %
 % The escape-time loop runs once for every cell, 16,200 of them on the
 % panel, up to 40 times each: far too much for the interpreter (a 90x45
@@ -148,14 +149,17 @@ ifelse
   /fu exch fstops mul def
   /fk fu floor cvi fstops 1 sub min def
   /ff fu fk sub def
-  /fv fin 0 eq fnu 1.5 le and { 0.5 } { 1 } ifelse fdim mul def   % far from the set: softer
+  % far from the set the rings fade toward the background, so the set
+  % leads: 0.15 strength in the corners, rising as the square to full by an
+  % escape count of 4
+  /fv fin 0 eq { fnu 4 div 0 max 1 min dup mul 0.85 mul 0.15 add } { 1 } ifelse def
   /fk fk 3 mul def
   % at the edge of the set the count jumps from point to point: noise at
   % one sample a cell, so the slowest escapers glow white instead
   /fw fin 0 eq { fnu 3.5 sub 6 div 0 max 1 min } { 0 } ifelse def
-  fpal fk get 1 ff sub mul fpal fk 3 add get ff mul add 1 fw sub mul fw add fv mul
-  fpal fk 1 add get 1 ff sub mul fpal fk 4 add get ff mul add 1 fw sub mul fw add fv mul
-  fpal fk 2 add get 1 ff sub mul fpal fk 5 add get ff mul add 1 fw sub mul fw add fv mul
+  fpal fk get 1 ff sub mul fpal fk 3 add get ff mul add 1 fw sub mul fw add 0.06 sub fv mul 0.06 add fdim mul
+  fpal fk 1 add get 1 ff sub mul fpal fk 4 add get ff mul add 1 fw sub mul fw add fv mul fdim mul
+  fpal fk 2 add get 1 ff sub mul fpal fk 5 add get ff mul add 1 fw sub mul fw add 0.17 sub fv mul 0.17 add fdim mul
 } bind def
 
 % i j fmini alpha     a menu-bar point's opacity: the set's inside banded by
