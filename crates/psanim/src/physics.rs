@@ -123,7 +123,14 @@ impl Pocket {
     /// (Liang and Barsky's clip): a ball fast enough to step over a thin
     /// pocket in one piece still enters it. A move of no length is the
     /// test of the point.
+    #[cfg(test)]
     fn crossed(&self, a: (f64, f64), b: (f64, f64)) -> bool {
+        self.entry(a, b).is_some()
+    }
+
+    /// How far along the move from `a` to `b` (0 to 1) it first touches
+    /// the box, if it does: 0 when `a` is in it.
+    fn entry(&self, a: (f64, f64), b: (f64, f64)) -> Option<f64> {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
         for (pk, qk) in [
@@ -134,24 +141,24 @@ impl Pocket {
         ] {
             if pk == 0.0 {
                 if qk < 0.0 {
-                    return false;
+                    return None;
                 }
             } else {
                 let r = qk / pk;
                 if pk < 0.0 {
                     if r > t1 {
-                        return false;
+                        return None;
                     }
                     t0 = t0.max(r);
                 } else {
                     if r < t0 {
-                        return false;
+                        return None;
                     }
                     t1 = t1.min(r);
                 }
             }
         }
-        true
+        Some(t0)
     }
 
     /// Whether the point is in the box, edges included.
@@ -784,26 +791,41 @@ fn fixed_step<E>(
             let mut gone = None;
             if b.rest < r.sleep_time {
                 out.work += 2 * st.pockets.len() as u64;
-                // A sensor counts a ball that enters it: one that was
-                // outside when the piece began.
+                // Along the move, in the order it meets them: the first
+                // pocket that takes the ball (ties: the lower index), and
+                // the sensors it enters up to then, each counted if the
+                // ball was outside it when the piece began.
+                let (a, z) = (from[k], (b.x, b.y));
+                let mut taken: Option<(f64, usize)> = None;
                 for (p, pocket) in st.pockets.iter().enumerate() {
-                    if pocket.pass
-                        && pocket.crossed(from[k], (b.x, b.y))
-                        && !pocket.holds(from[k].0, from[k].1)
+                    if !pocket.pass
+                        && let Some(t) = pocket.entry(a, z)
+                        && taken.is_none_or(|(first, _)| t < first)
                     {
-                        out.events.push(Event {
-                            kind: Kind::Pocket,
-                            index: p as i64,
-                            ball: b.id,
-                            time,
-                        });
+                        taken = Some((t, p));
                     }
                 }
-                if let Some(p) = st
-                    .pockets
-                    .iter()
-                    .position(|p| !p.pass && p.crossed(from[k], (b.x, b.y)))
-                {
+                let until = taken.map_or(f64::INFINITY, |(t, _)| t);
+                let mut sensed: Vec<(f64, usize)> = Vec::new();
+                for (p, pocket) in st.pockets.iter().enumerate() {
+                    if pocket.pass
+                        && let Some(t) = pocket.entry(a, z)
+                        && t <= until
+                        && !pocket.holds(a.0, a.1)
+                    {
+                        sensed.push((t, p));
+                    }
+                }
+                sensed.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+                for (_, p) in sensed {
+                    out.events.push(Event {
+                        kind: Kind::Pocket,
+                        index: p as i64,
+                        ball: b.id,
+                        time,
+                    });
+                }
+                if let Some((_, p)) = taken {
                     gone = Some((Kind::Pocket, p as i64));
                 } else if let Some([x, y, w, hh]) = r.bounds
                     && !(b.x >= x && b.x <= x + w && b.y >= y && b.y <= y + hh)

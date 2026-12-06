@@ -294,6 +294,27 @@ fn a_fast_ball_through_a_thin_sensor_is_counted_once() {
     assert_eq!(out, ["1", "1"]);
 }
 
+/// Pockets are met in the order the move reaches them (Codex, #359): a
+/// drain above a sensor takes the ball before the sensor can count it,
+/// and of two drains crossed in one piece the first reached takes it.
+#[test]
+fn pockets_crossed_in_one_piece_are_met_in_order() {
+    let out = world_movie(
+        "/w << /Gravity [0 0] /Pockets [[0 50.3 100 0.2] [0 49.5 100 0.2 /pass]] >> worldnew def
+         w 50 51 0 -1000 worldadd pop
+         /v << /Gravity [0 0] /Pockets [[0 49.2 100 0.1] [0 49.8 100 0.1]] >> worldnew def
+         v 50 51 0 -1000 worldadd pop
+         /u << /Gravity [0 0] /Pockets [[0 49.2 100 0.1] [0 49.8 100 0.1 /pass]] >> worldnew def
+         u 50 51 0 -1000 worldadd pop
+         /step { w dt worldstep v dt worldstep u dt worldstep } def",
+        "w 0 worldpocketcount == w 1 worldpocketcount ==
+         v 0 worldpocketcount == v 1 worldpocketcount ==
+         u 0 worldpocketcount == u 1 worldpocketcount ==",
+        0.2,
+    );
+    assert_eq!(out, ["1", "0", "0", "1", "1", "1"]);
+}
+
 /// A sensor counts a ball that falls through it and lets it go on; a ball
 /// that comes to rest inside one is counted once, not every step.
 #[test]
