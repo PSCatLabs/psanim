@@ -263,9 +263,16 @@ the clock (`signaltime`), so every frame would be drawn.
 ```
 
 gives `audio.level`, the bank `audio.band.0` ... `audio.band.15`
-(`/audio.band 16 signalbank`), `audio.bands` (16, a constant) and the
-event track `audio.onset`. A widget has at most one audio feed. It is
-always recorded, so the widget runs (`time` becomes `run`).
+(`/audio.band 16 signalbank`), `audio.bands` (16, a constant), the
+event track `audio.onset`, and the waveform banks `audio.wave.l.0` ...
+`audio.wave.l.127` and `audio.wave.r.*` (#289; `/audio.wave.l 128
+signalbank`). A widget has at most one audio feed. It is
+always recorded, so the widget runs (`time` becomes `run`); the waveform
+banks are set, not recorded: before each frame a surface draws, from the
+newest stereo frames the feed keeps (two windows, 2048 frames at 48 kHz),
+triggered and averaged by the contract's rule (`AudioWave` in
+`Sources/PsanimHostCore/Audio.swift`, vDSP). They are absent until the
+first sound comes.
 
 - **From the microphone** (no `file`): the default input device, through
   `AVAudioEngine` and an `AVAudioSinkNode`, which hands over each device
@@ -278,14 +285,17 @@ always recorded, so the widget runs (`time` becomes `run`).
   `menubar/Info.plist`). Refused, the feed says so in the panel and on
   stderr, and the movie's `/audio.level hassignal` stays false. Choosing
   another input, or plugging in headphones, restarts the feed on the new
-  device.
+  device. The analysis hears the mean of all the device's channels; the
+  waveform banks are its first two (a mono input gives the same on both
+  sides).
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
   anything `AVAudioFile` reads (tried: 16-bit and 32-bit float WAV, AIFF,
-  AAC in M4A), mixed to mono, at most its first 6 minutes (kept in memory, 69 MB at 48 kHz, so
-  the audio thread never reads the disk). It is played through the default output
+  AAC in M4A), its first two channels, at most its first 6 minutes (kept in memory, 138 MB
+  for a stereo file at 48 kHz and 69 MB for a mono one, so
+  the audio thread never reads the disk). It is played in stereo through the default output
   (`"play": false` mutes it) from an `AVAudioSourceNode`, and the samples
-  played are the samples analyzed, so the bars keep time with what is
-  heard. It loops unless `"loop": false`, after which it is silence.
+  played are the samples analyzed (the channels' mean) and drawn by the
+  waveform banks, so the bars keep time with what is heard. It loops unless `"loop": false`, after which it is silence.
 
 The analysis (`Sources/PsanimHostCore/Audio.swift`) is the reference
 producer's (`crates/psanim/tests/audio_fixture`): a Hann window of 4096
@@ -770,6 +780,33 @@ Xcode; Swift Testing ships with them), one external display at scale
   an Apple M4. The panel now sleeps in silence after sound too: its onset
   light reads `onsetpulse`, steady at 0 between onsets, where
   `sinceevent` changed every frame.
+
+- **The waveform banks** (#289), on an Apple M4 with the screen locked.
+  `swift test`, 4 more tests, 110 in all: the banks of the fixture's
+  `wave.wav` (the music fixture's first 4 s in stereo, decoded with
+  AVAudioFile) against the reference producer's `wave.csv` (45 banks,
+  largest difference 0.00001, so every trigger on the same sample), a
+  steady 220 Hz sine standing still at 44.1 and 48 kHz, silence and
+  sound below the floor reading exactly 0, and the stereo ring's order
+  across its wrap. `--render-once --at 20` of a throwaway scope and
+  goniometer reading the banks, from `maple-leaf-rag.m4a` (AAC, 44.1
+  kHz, stereo): a trace starting at a rising crossing, peak 0.15. The
+  app itself with `--timer --stats`, both views as menu-bar surfaces,
+  muted file feeds looping: `bars.ps` on the sweep drew 30 frames and
+  took 100 audio rows a second, as before; the throwaway scope on the
+  song drew 30 frames a second and slept only its first 7 frames,
+  before the first sound came and while the banks were absent. The
+  microphone was not opened.
+
+  **Cost per frame**, the release host's library calls, in a throwaway
+  build timing 3000 frames of each, three runs of three surfaces: making
+  the banks (the ring copied under a lock, the trigger, vDSP's
+  averaging) 0.9 to 2.0 µs; the two `psanim_set_signal_bank` calls of 128
+  values each, 41 to 74 µs. So 30 frames a second cost about 1.3 to 2.3
+  ms of CPU a second for each surface drawn, 0.1 to 0.2 percent of a
+  core, against the 13 to 30 percent the visualizer's frames cost
+  (#176 above). Every widget with an audio feed pays it, whether or not
+  its movie reads the banks; a frame that sleeps still sets them.
 
 - **The per-frame image path** (#273), on macOS 27.2.1, one 3440 by
   1440 display at scale 1, the machine shared and loaded (load average

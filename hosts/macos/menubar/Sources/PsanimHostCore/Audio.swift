@@ -25,6 +25,16 @@ public enum AudioContract {
     /// The widest bin a producer may use: a 4096-sample window's at 48 kHz,
     /// narrower than the lowest of 16 bands (40 to 58 Hz).
     public static let widestBinHz = 48_000.0 / 4096.0
+    /// The points in each waveform bank (`audio.wave.l`, `audio.wave.r`).
+    public static let wavePoints = 128
+    /// A waveform window whose loudest sample is below this reads 0.
+    public static let waveFloor = 0.001
+
+    /// The samples averaged into each waveform point: the rate over 6000,
+    /// rounded (8 at 48 kHz, 7 at 44.1 kHz), so a bank spans about 21 ms.
+    public static func waveStep(rate: Double) -> Int {
+        max(1, Int((rate / 6000).rounded()))
+    }
 
     /// A level from an amplitude (that of a sine with the same power; 1 is
     /// full scale): 0 at the floor and below, 1 at full scale, linear in dB.
@@ -237,6 +247,104 @@ final class DFTSetup: @unchecked Sendable {
     }
 }
 
+// MARK: waveforms
+
+/// The two waveform banks: `values[k]` is `prefix.wave.l.k` (left) or
+/// `prefix.wave.r.k` (right), -1 to 1.
+public struct AudioWaveBanks: Equatable, Sendable {
+    public var left: [Double]
+    public var right: [Double]
+}
+
+/// The waveform banks of the newest sound (docs/audio.md, "Waveforms"),
+/// the reference producer's rule (`wave_bank` in the Rust fixture).
+public enum AudioWave {
+    /// The history the banks are made from: two windows, in frames.
+    public static func historyFrames(rate: Double) -> Int {
+        2 * AudioContract.wavePoints * AudioContract.waveStep(rate: rate)
+    }
+
+    /// The banks of a history, oldest sample first: the last
+    /// `historyFrames` frames of `left` and `right` (zeros before them if
+    /// they are shorter). The window starts at the latest rising zero
+    /// crossing of `l + r` that leaves a whole window after it, else it is
+    /// the newest; each point is the mean of `waveStep` samples (vDSP); a
+    /// window quieter than the floor on both channels reads 0.
+    public static func banks(left: ArraySlice<Float>, right: ArraySlice<Float>, rate: Double) -> AudioWaveBanks {
+        let step = AudioContract.waveStep(rate: rate)
+        let n = AudioContract.wavePoints * step
+        let l = padded(left, 2 * n), r = padded(right, 2 * n)
+        var start = n
+        var i = n
+        while i >= 1 {
+            if l[i - 1] + r[i - 1] < 0 && l[i] + r[i] >= 0 { start = i; break }
+            i -= 1
+        }
+        var peakL: Float = 0, peakR: Float = 0
+        l.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + start, 1, &peakL, vDSP_Length(n)) }
+        r.withUnsafeBufferPointer { vDSP_maxmgv($0.baseAddress! + start, 1, &peakR, vDSP_Length(n)) }
+        let points = AudioContract.wavePoints
+        guard Double(max(peakL, peakR)) >= AudioContract.waveFloor else {
+            let zero = [Double](repeating: 0, count: points)
+            return AudioWaveBanks(left: zero, right: zero)
+        }
+        let filter = [Float](repeating: 1 / Float(step), count: step)
+        func bank(_ x: [Float]) -> [Double] {
+            var out = [Float](repeating: 0, count: points)
+            x.withUnsafeBufferPointer {
+                vDSP_desamp($0.baseAddress! + start, vDSP_Stride(step), filter, &out,
+                            vDSP_Length(points), vDSP_Length(step))
+            }
+            return out.map(Double.init)
+        }
+        return AudioWaveBanks(left: bank(l), right: bank(r))
+    }
+
+    private static func padded(_ x: ArraySlice<Float>, _ n: Int) -> [Float] {
+        if x.count >= n { return Array(x.suffix(n)) }
+        return [Float](repeating: 0, count: n - x.count) + x
+    }
+}
+
+/// The newest frames of a stereo stream, for the waveform banks: a ring
+/// allocated once, so the audio thread appends without allocating.
+public struct WaveTail: Sendable {
+    public let frames: Int
+    private var left: [Float]
+    private var right: [Float]
+    /// Where the next frame goes.
+    private var head = 0
+    /// Frames appended since the ring was made.
+    public private(set) var written = 0
+
+    public init(frames: Int) {
+        self.frames = max(1, frames)
+        // Two buffers, not one shared: a shared one would be copied on the
+        // audio thread at the first write.
+        left = [Float](repeating: 0, count: self.frames)
+        right = [Float](repeating: 0, count: self.frames)
+    }
+
+    /// Append `count` frames: sample `i` of the left is `l[i * lStride]`,
+    /// of the right `r[i * rStride]`.
+    public mutating func append(l: UnsafePointer<Float>, lStride: Int, r: UnsafePointer<Float>, rStride: Int,
+                                count: Int)
+    {
+        for i in 0..<count {
+            left[head] = l[i * lStride]
+            right[head] = r[i * rStride]
+            head += 1
+            if head == frames { head = 0 }
+        }
+        written += count
+    }
+
+    /// The ring's frames, oldest first (zeros before the first written).
+    public func history() -> (left: [Float], right: [Float]) {
+        (Array(left[head...] + left[..<head]), Array(right[head...] + right[..<head]))
+    }
+}
+
 // MARK: time
 
 /// Sample indices to times on the widget's clock. Anchored once per run of
@@ -356,37 +464,53 @@ public enum AudioFile {
     /// audio thread without touching the disk.
     public static let maxSeconds = 360.0
 
-    /// A sound file as mono samples (channels averaged) and its rate, read
-    /// with AVAudioFile (WAV, AIFF, CAF, MP3, AAC/M4A, FLAC...) a second at
-    /// a time, up to `maxSeconds`.
+    /// A sound file as mono samples (its two channels averaged) and its
+    /// rate: `readChannels`, mixed.
     public static func read(_ url: URL, maxSeconds: Double = AudioFile.maxSeconds) throws -> (samples: [Float], rate: Double) {
+        let f = try readChannels(url, maxSeconds: maxSeconds)
+        return (mono(f.left, f.right), f.rate)
+    }
+
+    /// The mono mix the analyzer hears: the mean of the two channels.
+    public static func mono(_ left: [Float], _ right: [Float]) -> [Float] {
+        var out = [Float](repeating: 0, count: min(left.count, right.count))
+        var half: Float = 0.5
+        vDSP_vasm(left, 1, right, 1, &half, &out, 1, vDSP_Length(out.count))
+        return out
+    }
+
+    /// A sound file as left and right samples and its rate, read with
+    /// AVAudioFile (WAV, AIFF, CAF, MP3, AAC/M4A, FLAC...) a second at a
+    /// time, up to `maxSeconds`. A mono file's right is its left (the same
+    /// storage); a file of more channels gives its first two.
+    public static func readChannels(_ url: URL, maxSeconds: Double = AudioFile.maxSeconds) throws
+        -> (left: [Float], right: [Float], rate: Double)
+    {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         let rate = format.sampleRate
         let channels = Int(format.channelCount)
         let total = Int(min(Double(file.length), maxSeconds * rate))
-        guard total > 0 else { return ([], rate) }
+        guard total > 0 else { return ([], [], rate) }
         let chunk = AVAudioFrameCount(max(1, Int(rate)))
         guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else {
             throw FeedError("cannot make a buffer for \(url.lastPathComponent)")
         }
-        var out = [Float]()
-        out.reserveCapacity(total)
-        let k = 1 / Float(max(1, channels))
-        while out.count < total {
-            try file.read(into: buf, frameCount: AVAudioFrameCount(min(Int(chunk), total - out.count)))
+        let stereo = channels > 1
+        var left = [Float](), right = [Float]()
+        left.reserveCapacity(total)
+        if stereo { right.reserveCapacity(total) }
+        while left.count < total {
+            try file.read(into: buf, frameCount: AVAudioFrameCount(min(Int(chunk), total - left.count)))
             let n = Int(buf.frameLength)
             if n == 0 { break }
             guard let data = buf.floatChannelData else {
                 throw FeedError("\(url.lastPathComponent): not float samples")
             }
-            for i in 0..<n {
-                var x: Float = 0
-                for c in 0..<channels { x += data[c][i] }
-                out.append(channels > 1 ? x * k : x)
-            }
+            left.append(contentsOf: UnsafeBufferPointer(start: data[0], count: n))
+            if stereo { right.append(contentsOf: UnsafeBufferPointer(start: data[1], count: n)) }
         }
-        return (out, rate)
+        return (left, stereo ? right : left, rate)
     }
 
     /// The whole of `samples` through a fresh analyzer, as a file: rows to

@@ -77,6 +77,8 @@ enum RenderOnce {
                                 movie.recordSignal(audio.prefix + ".level", at: pacer.movieTime(r.t), r.level)
                             }
                             for t in audio.onsets { movie.event(audio.prefix + ".onset", at: pacer.movieTime(t)) }
+                            movie.setSignalBank(audio.prefix + ".wave.l", audio.wave.left)
+                            movie.setSignalBank(audio.prefix + ".wave.r", audio.wave.right)
                         }
                         if let latest = log.latestTime { movie.setSignal("sampletime", pacer.movieTime(latest)) }
                         for (k, v) in frameSig { movie.setSignal(k, v) }
@@ -137,12 +139,13 @@ enum RenderOnce {
 
     /// The widget's audio feed from a file, analyzed from the file's start
     /// to `until` seconds as the app would have heard it by then (the rows
-    /// whose windows are complete; a file that loops goes round). Nil for
+    /// whose windows are complete; a file that loops goes round), and the
+    /// waveform banks of the sound just before `until`. Nil for
     /// no audio feed, a microphone or a file that cannot be read (which
     /// sets `failed`: the widget fails unless it expects an error).
     static func analyzeAudio(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double],
                              failed: inout Bool)
-        -> (prefix: String, rows: [(t: Double, level: Double, bands: [Double])], onsets: [Double])?
+        -> (prefix: String, rows: [(t: Double, level: Double, bands: [Double])], onsets: [Double], wave: AudioWaveBanks)?
     {
         guard let (name, feed) = config.audioFeed(w) else { return nil }
         held["\(name).bands"] = Double(feed.bands)
@@ -150,24 +153,31 @@ enum RenderOnce {
             print("  \(w.name): audio \(name): the microphone is not opened by --render-once")
             return nil
         }
-        let file: (samples: [Float], rate: Double)
+        let file: (left: [Float], right: [Float], rate: Double)
         do {
-            file = try AudioFile.read(url, maxSeconds: min(AudioFile.maxSeconds, until + 1))
+            file = try AudioFile.readChannels(url, maxSeconds: min(AudioFile.maxSeconds, until + 1))
         } catch {
             print("  \(w.name): audio \(name): cannot read \(url.path): \(error.localizedDescription)")
             failed = true
             return nil
         }
-        let player = FilePlayer(samples: file.samples, loop: feed.loop)
-        var heard = [Float](repeating: 0, count: max(0, Int(until * file.rate)))
-        heard.withUnsafeMutableBufferPointer { if let p = $0.baseAddress { player.fill(p, frames: $0.count) } }
+        let player = FilePlayer(left: file.left, right: file.right, loop: feed.loop)
+        var heardL = [Float](repeating: 0, count: max(0, Int(until * file.rate)))
+        var heardR = heardL
+        heardL.withUnsafeMutableBufferPointer { l in
+            heardR.withUnsafeMutableBufferPointer { r in
+                if let pl = l.baseAddress, let pr = r.baseAddress { player.fill(pl, pr, frames: l.count) }
+            }
+        }
         var a = AudioAnalyzer(rate: file.rate, bands: feed.bands)
-        let out = a.push(heard)
+        let out = a.push(AudioFile.mono(heardL, heardR))
+        let wave = AudioWave.banks(left: heardL[...], right: heardR[...], rate: file.rate)
         let rows = out.rows.map { (t: Double($0.centre) / file.rate, level: $0.level, bands: $0.bands) }
         let onsets = out.onsets.map { Double($0) / file.rate }
         let last = rows.last.map { "level \(formatNumber(($0.level * 100).rounded() / 100)) at \(formatNumber(($0.t * 100).rounded() / 100)) s" } ?? "no row yet"
-        print("  \(w.name): audio \(name): \(url.lastPathComponent), \(rows.count) rows, \(onsets.count) onsets, \(last)")
-        return (name, rows, onsets)
+        let peak = (wave.left + wave.right).map(abs).max() ?? 0
+        print("  \(w.name): audio \(name): \(url.lastPathComponent), \(rows.count) rows, \(onsets.count) onsets, \(last), waveform peak \(formatNumber((peak * 100).rounded() / 100))")
+        return (name, rows, onsets, wave)
     }
 
     /// Sample the widget's `system` feeds every `every` seconds from 0 to

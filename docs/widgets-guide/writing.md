@@ -234,7 +234,11 @@ The clone has no music in it: bring a song of your own.
 ([Audio signals](../audio.md)): `audio.band.0` to `audio.band.15`,
 `audio.level` and the onsets on `audio.onset`, and nothing else, so one
 file runs from the microphone, from a file the app plays, and from a
-`--signals` CSV.
+`--signals` CSV. A visualizer that draws the sound itself (a scope, a
+goniometer) also reads the optional waveform banks, `/audio.wave.l 128
+signalbank` and `/audio.wave.r 128 signalbank`, and says when
+`/audio.wave.l.0 hassignal` is false that its host gives none
+([Waveforms](../audio.md#waveforms)).
 
 **The two sizes.** A visualizer takes `/Compact 0 param`. With 1 it is
 the menu bar's view: `/Size [40 20]`, a transparent background, drawn

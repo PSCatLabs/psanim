@@ -151,6 +151,13 @@ final class Movie {
         values.withUnsafeBufferPointer { _ = psanim_record_signal_bank(h, prefix, t, $0.baseAddress, $0.count) }
     }
 
+    /// Set the bank `prefix` to constants: `values[k]` becomes `prefix.k`
+    /// (the waveform banks, set before each frame).
+    func setSignalBank(_ prefix: String, _ values: [Double]) {
+        guard let h = handle, !prefix.contains("\0") else { return }
+        values.withUnsafeBufferPointer { _ = psanim_set_signal_bank(h, prefix, $0.baseAddress, $0.count) }
+    }
+
     /// An event on the track `name` at movie time `t` (`/name sinceevent`).
     func event(_ name: String, at t: Double) {
         guard let h = handle, !name.contains("\0") else { return }

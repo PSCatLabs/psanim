@@ -682,7 +682,8 @@ the config format and what was run. In short:
   and IOKit every second, not by running a command. Or sound (`audio`,
   issue #176): the microphone or a sound file, analyzed into the audio
   contract's signals (`audio.level`, `audio.band.0`..`15`, `audio.onset`;
-  [audio.md](audio.md)) and recorded 100 times a second. Text is turned into
+  [audio.md](audio.md)) and recorded 100 times a second, with the
+  waveform banks `audio.wave.l` and `audio.wave.r` set before each frame. Text is turned into
   numbers by a `map`, since signals are numbers. A feed can be recorded:
   each reading is given to the movie with its time
   (`psanim_record_signal`), so `signalago` and `signalbetween` read the

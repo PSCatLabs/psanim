@@ -153,6 +153,13 @@ const CHORDS: [[f64; 3]; 4] = [
 /// sustained pad and lead it found 4 onsets in 38 s; with this mix it finds
 /// each kick and each hat.
 pub fn music(rate: u32) -> Vec<f32> {
+    music_stereo(rate).0
+}
+
+/// The music in stereo, left and right: the left is [`music`]; the right
+/// is twiddle's (the same kick and pad, the lead at half the left's, the
+/// hat inverted at half), so the two differ where a goniometer can see it.
+pub fn music_stereo(rate: u32) -> (Vec<f32>, Vec<f32>) {
     let end = MUSIC_SECTIONS[MUSIC_SECTIONS.len() - 1].2;
     let n = (end * rate as f64) as usize;
     let tau = std::f64::consts::TAU;
@@ -171,7 +178,7 @@ pub fn music(rate: u32) -> Vec<f32> {
             let h = noise();
             let gain = match MUSIC_SECTIONS.iter().find(|s| t >= s.1 && t < s.2) {
                 Some(("quiet", _, _)) => QUIET_GAIN,
-                Some(("silence", _, _)) => return 0.0,
+                Some(("silence", _, _)) => return (0.0, 0.0),
                 _ => 1.0,
             };
             let beat = (t * MUSIC_BPM / 60.0).fract();
@@ -184,30 +191,58 @@ pub fn music(rate: u32) -> Vec<f32> {
             let off = (t * MUSIC_BPM / 60.0 + 0.5).fract();
             let hat = (-off * 40.0).exp() * h * 0.5;
             let left = 0.6 * kick + pad + lead * 1.2 + hat;
-            (gain * left).clamp(-1.0, 1.0) as f32
+            let right = 0.6 * kick + pad + lead * 0.6 - hat * 0.5;
+            (
+                (gain * left).clamp(-1.0, 1.0) as f32,
+                (gain * right).clamp(-1.0, 1.0) as f32,
+            )
         })
-        .collect()
+        .unzip()
 }
+
+/// Every how many of the analysis's rows (10 ms apart) the music's CSV
+/// gives the waveform banks: every 0.27 s, about 4 a second, to keep the
+/// file small. Between two such rows `signal` blends the two windows.
+/// Not 0.25 or 0.3 s: those meet the beat (0.5 s) at two or five places,
+/// all of them between hits, where the music is quiet; 0.27 s meets it at
+/// fifty, some just after a kick.
+pub const MUSIC_WAVE_EVERY: usize = 27;
 
 /// The music's signals as a `--signals` CSV in the contract's names, kept
 /// small for the repository: the reference producer's analysis (a Hann
-/// window of 4096 samples at 48 kHz, 16 bands) at every third row, about
-/// 33 rows a second, values to three places, and each onset on a row of
-/// its own at its own time (its other cells empty, so it is not rounded
-/// to a row). `widgets/visualizers/fixture/music.csv` is this, written by
+/// window of 4096 samples at 48 kHz, 16 bands) of the left channel at
+/// every third row, about 33 rows a second, values to three places, and
+/// each onset on a row of its own at its own time (its other cells empty,
+/// so it is not rounded to a row). The waveform banks of both channels
+/// ([`wave_bank`]) come after the onset column, on every
+/// [`MUSIC_WAVE_EVERY`]th row, so the other rows end at the onset cell.
+/// `widgets/visualizers/fixture/music.csv` is this, written by
 /// `scripts/gen_music_fixture.sh`.
 pub fn music_csv() -> String {
-    let a = analyze(&music(RATE), RATE, audio::DEFAULT_BANDS, Window::Hann, 4096);
+    let (left, right) = music_stereo(RATE);
+    let a = analyze(&left, RATE, audio::DEFAULT_BANDS, Window::Hann, 4096);
     let n = audio::DEFAULT_BANDS;
     let mut out = String::from(
         "# psanim visualizer fixture (#288): synthetic music, 0-22 s music, 22-28 s 24 dB down, 28-34 s silence, 34-38 s music.\n\
+         # Level and bands are the left channel's; the waveform banks (#289) are both channels', every 0.27 s.\n\
          # Written by scripts/gen_music_fixture.sh from crates/psanim/tests/audio_fixture/mod.rs; do not edit.\n",
     );
     out.push_str("t,audio.level,audio.bands");
     for k in 0..n {
         out.push_str(&format!(",audio.band.{k}"));
     }
-    out.push_str(",audio.onset!\n");
+    out.push_str(",audio.onset!");
+    for prefix in [audio::WAVE_LEFT, audio::WAVE_RIGHT] {
+        for k in 0..audio::WAVE_POINTS {
+            out.push_str(&format!(",{prefix}.{k}"));
+        }
+    }
+    out.push('\n');
+    // Three places, and 0 for anything that rounds to it.
+    let place = |v: f64| match format!("{v:.3}") {
+        z if z == "0.000" || z == "-0.000" => "0".to_string(),
+        s => s,
+    };
     let mut onsets = a.onsets.iter().peekable();
     let blanks = ",".repeat(n + 2);
     for (i, r) in a.rows.iter().enumerate().filter(|(i, _)| i % 3 == 0) {
@@ -220,11 +255,89 @@ pub fn music_csv() -> String {
             out.push_str(&format!(",{b:.3}"));
         }
         let hit = onsets.next_if(|&&o| (o - r.t).abs() < 1e-9).is_some();
-        out.push_str(if hit { ",x\n" } else { ",\n" });
+        out.push_str(if hit { ",x" } else { "," });
+        if i % MUSIC_WAVE_EVERY == 0 {
+            let end = (r.t * RATE as f64).round() as usize;
+            let (l, rr) = wave_bank(&left, &right, RATE, end);
+            for v in l.iter().chain(&rr) {
+                out.push(',');
+                out.push_str(&place(*v));
+            }
+        }
+        out.push('\n');
     }
     for o in onsets {
         out.push_str(&format!("{o:.2}{blanks},x\n"));
     }
+    out
+}
+
+// --- Waveforms (#289) ---
+
+/// A waveform bank of a steady sine: successive banks agree within this
+/// (the trigger may move by a sample).
+pub const WAVE_STEADY_TOLERANCE: f64 = 0.03;
+
+/// The reference producer's waveform banks, left and right, of the sound
+/// before sample `end` (`docs/audio.md`, "Waveforms"): the newest two
+/// windows of `WAVE_POINTS * wave_step(rate)` samples (zeros before the
+/// sound) are searched for the latest rising zero crossing of the mid
+/// signal, `l + r` (a sample below 0, then one at or above it) that leaves
+/// a whole window after it; the window starts there, or is the newest
+/// window when there is none. Each point is the mean of `wave_step`
+/// samples. A window whose loudest sample on either channel is below
+/// [`audio::WAVE_FLOOR`] reads exactly 0.
+pub fn wave_bank(left: &[f32], right: &[f32], rate: u32, end: usize) -> (Vec<f64>, Vec<f64>) {
+    let step = audio::wave_step(rate as f64);
+    let n = audio::WAVE_POINTS * step;
+    let first = end as i64 - 2 * n as i64;
+    let at = |x: &[f32], i: usize| -> f64 {
+        let j = first + i as i64;
+        if j < 0 || j as usize >= x.len() {
+            0.0
+        } else {
+            x[j as usize] as f64
+        }
+    };
+    let mid = |i: usize| at(left, i) + at(right, i);
+    let start = (1..=n)
+        .rev()
+        .find(|&i| mid(i - 1) < 0.0 && mid(i) >= 0.0)
+        .unwrap_or(n);
+    let peak = (start..start + n)
+        .map(|i| at(left, i).abs().max(at(right, i).abs()))
+        .fold(0.0, f64::max);
+    let bank = |x: &[f32]| -> Vec<f64> {
+        (0..audio::WAVE_POINTS)
+            .map(|k| {
+                if peak < audio::WAVE_FLOOR {
+                    return 0.0;
+                }
+                let i = start + k * step;
+                (i..i + step).map(|j| at(x, j)).sum::<f64>() / step as f64
+            })
+            .collect()
+    };
+    (bank(left), bank(right))
+}
+
+/// `samples` as a 16-bit WAV holds them: rounded to the nearest of 32767
+/// steps a side.
+pub fn quantized(samples: &[f32]) -> Vec<f32> {
+    samples
+        .iter()
+        .map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() / 32767.0)
+        .collect()
+}
+
+/// A stereo 16-bit PCM WAV file of `left` and `right` (the same length).
+pub fn wav_stereo(left: &[f32], right: &[f32], rate: u32) -> Vec<u8> {
+    let frames: Vec<f32> = left.iter().zip(right).flat_map(|(l, r)| [*l, *r]).collect();
+    let mut out = wav(&frames, rate);
+    // The header as for stereo: two channels, twice the bytes a second.
+    out[22..24].copy_from_slice(&2u16.to_le_bytes());
+    out[28..32].copy_from_slice(&(rate * 4).to_le_bytes());
+    out[32..34].copy_from_slice(&4u16.to_le_bytes());
     out
 }
 

@@ -31,6 +31,34 @@ pub const ONSET: &str = "audio.onset";
 /// analyzer gives it (it needs the whole file); `/audio.beat sinceevent`.
 pub const BEAT: &str = "audio.beat";
 
+/// The left channel's waveform, an optional bank: `/audio.wave.l 128
+/// signalbank`, [`WAVE_POINTS`] samples from -1 to 1, oldest first. A
+/// producer sets it (it does not record it) before each frame.
+pub const WAVE_LEFT: &str = "audio.wave.l";
+
+/// The right channel's waveform, as [`WAVE_LEFT`]; the same as the left
+/// from a mono source.
+pub const WAVE_RIGHT: &str = "audio.wave.r";
+
+/// The points in each waveform bank.
+pub const WAVE_POINTS: usize = 128;
+
+/// The samples a producer at `rate` averages into each waveform point:
+/// 8 at 48 kHz, 7 at 44.1 kHz, so the bank spans about 21 ms whatever the
+/// rate. The window is `WAVE_POINTS * wave_step(rate)` samples.
+///
+/// ```
+/// use psanim::audio::wave_step;
+/// assert_eq!((wave_step(48_000.0), wave_step(44_100.0), wave_step(96_000.0)), (8, 7, 16));
+/// ```
+pub fn wave_step(rate: f64) -> usize {
+    ((rate / 6000.0).round() as usize).max(1)
+}
+
+/// A waveform window whose loudest sample, on either channel, is below
+/// this (the floor, -60 dB) is silence: the banks read exactly 0.
+pub const WAVE_FLOOR: f64 = 0.001;
+
 /// The quietest sound above silence, in decibels relative to a full-scale
 /// sine: anything at or below it reads 0.
 pub const FLOOR_DB: f64 = -60.0;
