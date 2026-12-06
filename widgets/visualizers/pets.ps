@@ -28,6 +28,10 @@
 %
 % Reads (docs/audio.md): audio.level, audio.band.0-15, and pkaudio's beats.
 %
+% Cost (psanim bench over the fixture, Apple M4, median a frame): panel
+% 1.0 ms, compact 0.15 ms, inside the 33 ms of the declared 30 fps. The
+% timing is of the engine, not inside the macOS host.
+%
 % /Compact 1 (the menu bar): the kitty's head in white, the face cut out:
 %   it bobs on each beat, tilts in time, grins on a loud one; asleep, a z.
 % /Compact 0 (the panel): the troupe on a lit floor. 360 wide like every
@@ -64,7 +68,7 @@ ifelse
     /nb audiobeats def
     /skip 4 def
     0 1 3 { dup audiobeattime pheard { /skip exch def exit } { pop } ifelse } for
-    /nbe nb skip sub 0 max def
+    /nbe skip 4 lt { nb skip sub } { nb } ifelse 0 max def
     /tb0 skip 4 lt { skip audiobeattime } { -1.0e6 } ifelse def
     /tb1 skip 4 lt { skip 1 add audiobeattime } { -1.0e6 } ifelse def
   } { /nbe 0 def /tb0 -1.0e6 def /tb1 -1.0e6 def } ifelse
@@ -83,6 +87,15 @@ ifelse
     /sway tp 0 gt { audiobeatphase 360 mul sin /audio.level 4 0.04 heldsignal 0 gt { 1 } { 0 } ifelse mul } { 0 } ifelse def
     % the sound dying: 0 while it plays, 1 when pkaudio calls it quiet
     /settle now quietsince sub pqfor div 0 max 1 min def
+    % waking: 0 to 1 over 0.35 s from a beat that follows two seconds
+    % without one heard (or the first), 1 otherwise
+    /wake tb0 tb1 sub 2 gt tb0 -1.0e5 gt and { since 0.35 div 0 max 1 min /cubic-out ease } { 1 } ifelse def
+    % and the sound coming back before a beat does: how much of the last
+    % 0.35 s had sound, once no beat has been heard for two seconds
+    since 2 gt {
+      0 /audio.level now 0.35 sub now 6 signalbetween { pqlevel gt { 1 add } if } forall 6 div
+      /cubic-out ease wake min /wake exch def
+    } if
   } if
 } def
 
@@ -135,7 +148,7 @@ ifelse
     } if
     step dup length 4 add dict copy
     % hops scaled to the beat's loudness: a soft beat is a small bounce
-    dup /Hop get loud 0.5 div 1 min 0.3 max mul /Hop exch pset
+    dup /Hop get loud 0.5 div 1 min 0.3 max mul 1.6 mul /Hop exch pset
     form 2 eq {
       % partners: the left one mirrors the right, both lean in, and on
       % every other beat their inner hands meet
@@ -157,6 +170,8 @@ ifelse
     % no heard beat for two beats (or none yet): stand at ease, awake
     since bl 2 mul gt { idlepose since bl 2 mul sub bl div 1 min blendpose } if
     dup /Eyes get /open eq pi petblink and { /Eyes /blink pset } if
+    % the first beat after a silence wakes them, with a start
+    wake 1 lt { restpose exch wake blendpose } if
     % the sound dying: settle toward sleep
     settle 0 gt { restpose settle /cubic-inout ease blendpose } if
   } ifelse
@@ -173,7 +188,7 @@ ifelse
   << /Body [1 0.86 0.3] /W 0.94 /H 0.9 /Acc [1 0.55 0.18] >>       % chick
 ] def
 /pink [1 0.56 0.66] def
-/ink [0.14 0.08 0.06] def
+/petink [0.14 0.08 0.06] def
 /shine [1 0.97 0.92] def
 /cy 1.45 def            % the body's centre above the ground
 /S 16 def               % px a unit (the body's half width)
@@ -232,18 +247,18 @@ ifelse
   /eyx sp 3 eq { 0.42 } { 0.36 } ifelse def
   [-1 1] { /sg exch def
     /st Eyes /wink eq { sg 0 lt { /grin } { /open } ifelse } { Eyes } ifelse def
-    eyx sg mul eyy 0.15 << /State st /Look Look /Ink ink /Shine shine >> eye
+    eyx sg mul eyy 0.15 << /State st /Look Look /Ink petink /Shine shine >> eye
   } forall
   % cheeks
   pink aload pop setrgbcolor
   -0.62 -0.16 0.14 0.08 oval fill  0.62 -0.16 0.14 0.08 oval fill
   sp 2 eq sp 4 eq or {   % puppy and bear: a muzzle and a nose
     body 0.45 tint setrgbcolor 0 -0.24 0.34 0.23 oval fill
-    ink aload pop setrgbcolor 0 -0.1 0.1 0.065 oval fill
+    petink aload pop setrgbcolor 0 -0.1 0.1 0.065 oval fill
   } if
   sp 0 eq {   % kitty: a nose and whiskers
     pink aload pop setrgbcolor newpath -0.07 -0.04 moveto 0.07 -0.04 lineto 0 -0.12 lineto closepath fill
-    ink aload pop setrgbcolor 0.035 setlinewidth
+    petink aload pop setrgbcolor 0.035 setlinewidth
     [-1 1] { /sg exch def
       0.66 sg mul -0.02 moveto 1.12 sg mul 0.06 lineto stroke
       0.66 sg mul -0.1 moveto 1.12 sg mul -0.16 lineto stroke
@@ -258,7 +273,7 @@ ifelse
   } {
     /my sp 2 eq sp 4 eq or { -0.3 } { -0.16 } ifelse def
     0 my Eyes /sleep eq { 0.09 } { 0.12 Mouth 0.05 mul add } ifelse
-    << /Open Mouth /Ink ink /Tongue pink >> mouth
+    << /Open Mouth /Ink petink /Tongue pink >> mouth
   } ifelse
   sp 0 eq {   % kitty: a flower by its ear
     gsave 0.66 1.12 translate
@@ -324,7 +339,7 @@ ifelse
 
 % ---- the floor, the air --------------------------------------------------
 % 16 columns of tiles in two rows, each lit by its band
-/floor {
+/dancefloor {
   0.12 0.09 0.17 setrgbcolor 0 0 360 floory 3 sub rectfill
   /lits quiet { [ 16 { 0 } repeat ] } { 16 4 0.06 bandsheld } ifelse def
   0 1 15 { /c exch def
@@ -361,14 +376,14 @@ ifelse
     tk pheard {
       /bi nb k sub def
       /pi bi hash01 6 mul floor cvi def
-      form 2 eq {
+      form 2 eq bi 2 mod 0 eq and {
         /nx pi 2 idiv 120 mul 60 add def
         /kind 2 def
       } {
         /nx pi 60 mul 30 add pshift add dup 360 ge { 360 sub } if bi 7 add hash01 16 mul 8 sub add def
         /kind bi 2 mod def
       } ifelse
-      nx age 300 mul sin 4 mul add  112 age 34 mul add  kind  1 age 1.8 div dup mul sub  rising
+      nx age 300 mul sin 4 mul add  112 age 28 mul add  kind  1 age 1.8 div dup mul sub  rising
     } if
   } for
   1 setalpha
@@ -398,7 +413,7 @@ ifelse
   form 3 eq quiet not and {
     /hy floory pp0 /Hop get cy add 0.1 sub S mul add def
     % let go as they settle, before their arms come down
-    1 settle 3 mul sub 0 max setalpha
+    1 settle 3 mul sub 0 max wake dup mul dup mul mul setalpha
     0.3 S mul setlinewidth 1 setlinecap
     0 1 5 { /i exch def
       /xa i 60 mul 30 add sh add def
@@ -414,7 +429,7 @@ ifelse
 } def
 
 /panel {
-  floor
+  dancefloor
   quiet not { sparkles notes } if
   /sh pshift def
   /cl pclose def
@@ -427,8 +442,10 @@ ifelse
     x pose i drawpet
     x 332 gt { x 360 sub pose i drawpet } if
     x 28 lt { x 360 add pose i drawpet } if
-    quiet {
-      shine aload pop setrgbcolor 0.85 setalpha
+    % a z once the eyes have shut, coming in as they drop off
+    /za quiet { 0.85 } { settle 0.6 sub 2.5 mul 0 max 0.85 mul } ifelse def
+    za 0 gt {
+      shine aload pop setrgbcolor za setalpha
       /Helvetica-Bold findfont 9 scalefont setfont
       x 14 add 106 moveto (z) show
       /Helvetica-Bold findfont 6 scalefont setfont
@@ -457,9 +474,9 @@ ifelse
 } def
 /compactscene {
   1 setgray
-  /beat quiet { 0 } { 0.3 beatpulse } ifelse def
+  /bob quiet skip 0 ne or { 0 } { 0.3 beatpulse } ifelse def
   /tilt quiet { 0 } { sway 7 mul } ifelse def
-  gsave 20 7.5 beat 1.6 mul add translate tilt rotate
+  gsave 20 6.6 bob 1.2 mul add translate tilt rotate
     newpath
     0 0 8.6 7.0 ovalpath
     % ears
@@ -470,7 +487,7 @@ ifelse
       -5 0.9 moveto -1.6 0.9 lineto -1.6 -0.3 lineto -5 -0.3 lineto closepath
       1.6 0.9 moveto 5 0.9 lineto 5 -0.3 lineto 1.6 -0.3 lineto closepath
     } {
-      beat 0.6 gt loud 0.5 ge and {
+      bob 0.6 gt loud 0.5 ge and {
         % a grin on a loud beat: ^ ^
         [-3.2 3.2] { /ex exch def
           ex 2.2 sub -0.4 moveto ex 2.2 lineto ex 2.2 add -0.4 lineto
