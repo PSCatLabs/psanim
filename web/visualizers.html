@@ -252,7 +252,8 @@ function finishJudging(now, counted) {
   // A step of three quarters a side, or more when the picture is far too slow
   // (the cost goes about with the pixels): never below half a side.
   const next = Math.floor(px * Math.max(0.5, Math.min(STEP, Math.sqrt((0.65 * budget) / Math.max(ms, 1)))));
-  if (px <= MIN_WIDTH) return;               // nothing left to give up
+  // Nothing left to give up: keep judging, slowly, so that a cap can rise once the cost drops.
+  if (px <= MIN_WIDTH) return restartJudging(Math.round((w.meta.fps || 30) * REST));
   capWidth.set(name, Math.max(MIN_WIDTH, next));
   steps.set(name, (steps.get(name) ?? 0) + 1);
   console.info(`${name}: ${px} px wide, render ${ms.toFixed(1)} ms, ${delivered.toFixed(1)} fps; drawing at ${capWidth.get(name)} px`);
