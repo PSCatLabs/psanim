@@ -193,7 +193,7 @@ function applyFit() {
 let fitTimer = 0;
 new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(applyFit, 120); }).observe(stage);
 
-// --- judging the speed: after each open, skip WARMUP frames, then time WINDOW, and again and again
+// --- judging the speed: after each open, skip WARMUP frames, then time WINDOW, and again (less often once settled)
 // (a visualizer can get dearer as it goes: ink's blooms pile up over some seconds) ---
 let judge = null;
 function restartJudging(skip = WARMUP) { judge = { skip, frames: [], t0: 0, n0: 0, hidden: false, done: false }; }
@@ -266,9 +266,8 @@ function raiseCap(name, px, ms, budget) {
   const full = fitPx(), next = Math.ceil(cap / STEP);
   const to = Math.min(next, full);
   if (to <= px || ms * (to / px) ** 2 > budget * HEADROOM) return false;   // cost goes about with the pixels
-  if (next >= full) capWidth.delete(name); else capWidth.set(name, next);
-  const st = (steps.get(name) ?? 1) - 1;
-  if (st > 0) steps.set(name, st); else steps.delete(name);
+  if (next >= full) { capWidth.delete(name); steps.delete(name); }   // back at the full size
+  else { capWidth.set(name, next); steps.set(name, Math.max(1, (steps.get(name) ?? 1) - 1)); }
   raised.add(name);
   console.info(`${name}: ${px} px wide, render ${ms.toFixed(1)} ms; quiet, drawing at ${capWidth.get(name) ?? Math.floor(full)} px`);
   applyFit();
