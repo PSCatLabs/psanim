@@ -8,10 +8,12 @@
 % (docs/audio.md), so it runs from a --signals CSV, the microphone or a file.
 %
 %   each letter      follows a band of its own, the letters spread over the
-%                    spectrum (the first on band 1, the last on band 13: the
-%                    bands above are empty on most music). The band, held (bandsheld), sets how bright
-%                    the tube burns and how far its light reaches over the
-%                    wall; the treble bands read small, so they are boosted.
+%                    spectrum (the first on band 1, the last on band 12: the
+%                    bands above are empty on most music). The band, held
+%                    for 0.16 s like bandheld and lifted by pkaudio's
+%                    bandgains (#328: the treble reads small), sets how
+%                    bright the tube burns and how far its light reaches
+%                    over the wall.
 %   the beat         the whole sign flares on each beat (beatpulse, not
 %                    onsetpulse, which flickers on a busy song): every tube
 %                    brighter, and its light reaching further.
@@ -28,12 +30,13 @@
 %                    while the treble is loud, so the host sleeps through
 %                    the quiet.
 %
-% Cost (`psanim bench`, Apple M4, best of several runs, a loaded machine):
-% the panel 2.4 ms a frame over the fixture and 2.4 to 2.6 ms over a
-% recording of Maple Leaf Rag; the menu bar 0.15 and 0.25 ms. Of the panel's,
-% the tubes are about 0.9 ms, the glow on the wall 0.85 (eight discs a tube;
-% twelve cost 1.1, and a shading in an added group, the first try, 4), the
-% bricks 0.3. The timing is of the engine, not of the macOS host.
+% Cost (`psanim bench`, Apple M4, best of six runs on a machine with a load
+% of 8 to 15): the panel 2.1 ms a frame over the fixture and 2.3 ms over a
+% recording of Maple Leaf Rag; the menu bar 0.1 and 0.2 ms. Of the panel's
+% 2.3, the tubes are about 0.85, the glow on the wall 0.7 (eight discs a
+% tube; twelve cost 1.1, and a shading in an added group, the first try, 4),
+% the bricks 0.3, and the reads and the vignette the rest. The timing is of
+% the engine, not of the macOS host.
 %
 % /Text (twiddle) param: the word. Letters (either case), digits and
 %   . , - ! ? ' are drawn; any other character is a gap. A long word is
@@ -181,6 +184,7 @@ compact 0 eq {
   /live /audio.level hassignal def
   /on live { audioquiet not } { false } ifelse def
   /bd on compact 0 eq and { 16 4 0.04 bandsheld } { [ 16 { 0 } repeat ] } ifelse def
+  /gains on compact 0 eq and { 16 bandgains } { [ 16 { 1 } repeat ] } ifelse def
   /lv on { /audio.level 4 0.04 heldsignal } { 0 } ifelse def
   /pulse on { 0.2 beatpulse } { 0 } ifelse def
   % The treble: the mean of bands 10 to 13 (above 2 kHz). A tube buzzes when
@@ -232,8 +236,13 @@ compact 0 eq {
   compact 1 eq {
     /tb 0.35 lv 1.4 mul 1 min 0.65 mul add pulse 0.3 mul add 1 min def
   } {
-    /tk nt 1 gt { tn 12 mul nt 1 sub div round cvi 1 add } { 4 } ifelse def
-    /tv bd tk get 1 tk 0.12 mul add mul 1 min 0.65 exp def          % the upper bands read small
+    /tk nt 1 gt { tn 11 mul nt 1 sub div round cvi 1 add } { 4 } ifelse def
+    % the band's held reading (the largest of four, 0.04 s apart, each weighed
+    % down by its age), lifted by its gain: the upper bands read small
+    /tv on {
+      0 0 1 3 { /hj exch def tnames tk get hj 0.04 mul signalago 1 hj 4 div sub mul max } for
+      gains tk get liftlevel 0.65 exp
+    } { 0 } ifelse def
     /tb 0.1 tv 0.8 mul add pulse 0.4 mul add
         tn hum eq { 0.5 max } if
         tn btube eq { bflick mul } if
