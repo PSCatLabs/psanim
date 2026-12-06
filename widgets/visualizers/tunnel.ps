@@ -27,7 +27,7 @@
 %   light at the far end on each beat.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame): panel
-% 0.9 ms, compact 0.3 ms, well inside the 33 ms of the declared 30 fps. It is
+% 1.0 ms, compact 0.4 ms, well inside the 33 ms of the declared 30 fps. It is
 % the history read and summed on every frame that moves; a quiet frame reads
 % only audioquiet and the beat count, so the host sleeps. The timing is of
 % the engine; it was not timed inside the macOS host.
@@ -50,11 +50,12 @@ ifelse
 /tnrmin compact 1 eq { 1.8 } { 3 } ifelse def   % smaller than this is not worth drawing
 /tnrmax width height add 0.6 mul def    % bigger than this is past the screen
 
-% Energy and bass, 0 to 1, from a level and from a band.
-/tnenergy { 0.4 sub 0.5 div 0 max 1 min dup mul } def
-/tnbass { 0.1 sub 0.5 div 0 max 1 min } def
-% 1 where there is sound to move the tunnel, 0 in silence: it stops dead.
-/tnon { 0.08 sub 0.06 div 0 max 1 min } def
+% Energy and bass, 0 to 1, from a level and from a band; nothing at or below
+% the gate. 1 where there is sound to move the tunnel (0 below the gate,
+% so silence stops it dead).
+/tnenergy { dup gate gt { 0.4 sub 0.5 div 0 max 1 min dup mul } { pop 0 } ifelse } def
+/tnbass { dup gate gt { 0.1 sub 0.5 div 0 max 1 min } { pop 0 } ifelse } def
+/tnon { gate sub 0.06 div 0 max 1 min } def
 
 % z lit twist sway  ring  -     (twist and sway in radians; z is the depth)
 %   one ring: a polygon whose size is 1/z, off the centre by the sway
@@ -103,7 +104,7 @@ ifelse
 
 % The tunnel in motion.
 /tnmoving {
-  /tnfade /audio.level 15 0.1 heldsignal 4 mul 1 min def   % rings go dark as the sound dies
+  /tnfade tnheld 4 mul 1 min def        % rings go dark as the sound dies
   /t signaltime def
   /k1 t tnstep div floor cvi def
   /k0 k1 tnreach sub 0 max def
@@ -180,7 +181,9 @@ ifelse
 /scene {
   /live /audio.level hassignal def
   /tnsides0 tnsides 16 audiopattern 4 mod get def
-  live audioquiet not and { tnmoving } { tnrest } ifelse
+  % at rest with no feed, in silence, or while every level is below the gate
+  /tnheld live { /audio.level 15 0.1 heldsignal } { 0 } ifelse def
+  live  audioquiet not and  tnheld 0 gt and { tnmoving } { tnrest } ifelse
   compact 0 eq {
     % a light at the far end of the tunnel on each beat
     0.15 beatpulse dup 0 gt {
