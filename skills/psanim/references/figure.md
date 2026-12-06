@@ -19,6 +19,11 @@ one antenna with a pink bobble. He keeps his own rules:
   (loudness 0.75 or more), winks now and then, and sings a beat late: to
   a tempo his mouth opens to the beat before; to a track it follows the
   level from his second beat on.
+  With `/Beat /audio` he listens to the audio feed (docs/audio.md, through
+  pkaudio), as twiddle's buddy mode does: awake while there is sound, a
+  step on each beat and one 0.9 s after the last while the sound goes on,
+  a mouth that sings with the voice's bands, and asleep once pkaudio calls
+  it quiet (`widgets/visualizers/twiddle.ps`).
 - **With no music he sleeps**, with a z, and the picture is still. This
   covers `/Tempo 0`, an event track with no events, and the time before
   `/From` or two beats after `/Until`. When the music stops he settles,

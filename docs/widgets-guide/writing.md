@@ -277,6 +277,7 @@ The tests check that every visualizer in the folder sleeps through the
 fixture's silence, in both sizes. A frame that reads more than 4096
 inputs never sleeps, and each held read is `steps` of them: sixteen
 bars and sixteen caps at `4 0.04` and `6 0.1` are 160.
+Placing a component reads the clock (its time runs from the movie's), so a visualizer that places one, as `twiddle.ps` places the catalog's Twiddle, says `duration steadyfor` in its quiet frames, once nothing it draws moves.
 
 **Onsets are sparse in sustained sound.** A producer reports an onset
 where the level jumps 18 dB above the quietest of the 50 ms before it:

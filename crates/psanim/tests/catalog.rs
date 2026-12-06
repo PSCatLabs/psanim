@@ -290,6 +290,34 @@ fn twiddle_dances_only_to_music_and_sleeps_still_without_it() {
 }
 
 #[test]
+fn twiddle_listening_to_the_audio_feed_dances_while_there_is_sound() {
+    // The visualizers' fixture: music to 22 s, 24 dB down to 28 s, silence
+    // to 34 s, then music again.
+    let csv = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../widgets/visualizers/fixture/music.csv"
+    ))
+    .unwrap();
+    let src = "<< /Size [200 200] /Duration 38 /FPS 10 /Background [0 0 0] >> animation
+         /tw /twiddle << /Params << /Beat /audio /Level /audio.level >> >> instance
+         /scene { /tw << >> place } def";
+    let opts = Options {
+        signals: psanim::Signals::from_csv(&csv).unwrap(),
+        ..Options::default()
+    };
+    let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(frame_at(&mut m, 10.0), frame_at(&mut m, 10.2));
+    // Softly, below the beat level, he still dances.
+    assert_ne!(frame_at(&mut m, 25.0), frame_at(&mut m, 25.3));
+    // In the silence he is asleep, and the picture is still.
+    let asleep = frame_at(&mut m, 30.5);
+    assert_eq!(asleep, frame_at(&mut m, 33.5));
+    assert_ne!(asleep, frame_at(&mut m, 25.0));
+    // And the music wakes him.
+    assert_ne!(frame_at(&mut m, 36.0), frame_at(&mut m, 36.2));
+}
+
+#[test]
 fn twiddle_on_a_splash_waves_but_never_hops() {
     let mut m = twiddle("/State /wave", None);
     // His feet stay on the ground: the lowest painted row never changes.

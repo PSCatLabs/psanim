@@ -633,7 +633,7 @@ Twiddle, the twiddle project's mascot: a round clay-orange staticling who dances
 | Param | Default | Meaning |
 |---|---|---|
 | /Accents | `[1 0.5 0.8 0.5]` | loudness of beat after beat, cycled (a bar, or a whole song), times /Level |
-| /Beat | `/none` | an event track to dance to instead of the tempo (/beat, via --signals) |
+| /Beat | `/none` | an event track to dance to instead of the tempo (/beat, via --signals); /audio: the audio feed's beats (pkaudio) |
 | /From | `0` | seconds into his clock when the tempo's music starts (asleep before) |
 | /Level | `0.9` | loudness 0..1, or a signal name to read it from (/level) |
 | /Period | `0.5` | with /Beat: about how long a beat is, in seconds |
