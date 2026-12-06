@@ -186,6 +186,7 @@ is too low: an entrance is three tweens, a diagram is arithmetic. The
 | `pkink` | tapered strokes, `revealalong`, `around`, gradients | [ink.md](references/ink.md) |
 | `pkfigure` | a rig for characters that dance: `dancepose` from a beat, `squashed`, `limb`, `eye`, `mouth`, `spring` | [figure.md](references/figure.md) |
 | `pkpixel` | a pixel font for dot-matrix work: `7 pixelfont`, then `pixelcols` and `pixeltext` give a character's or a line's dot columns as bit masks; the LED matrix, LED sign and dot-matrix printer entries share it. `/Phosphor pixelface` loads one of PSCat's pixel faces (terminal, printer, LED) | [type.md](references/type.md#pixel-faces-terminals-printers-led-signs), [vocabulary-libraries.md](references/vocabulary-libraries.md) |
+| `pkaudio` | what audio visualizers share: `k 4 0.04 bandheld` (a band that rises at once and falls in time), `audiobeats` and `beatpulse` (the live beat rule: onsets loud enough and far enough apart), `audioquiet`, `8 audiopattern`. Visualizers live in `widgets/visualizers/` (docs/widgets-guide/writing.md, "Writing a visualizer") | [vocabulary-libraries.md](references/vocabulary-libraries.md) |
 
 The way of working they assume: **draw each thing at rest, in a box, in
 theme colours; then say when it arrives and by what motion.** Start from

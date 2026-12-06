@@ -294,7 +294,8 @@ smallest power of two whose bins are no wider than 11.7 Hz) centred on a
 row every 10 ms, each FFT bin's power shared between the bands by how
 much of its width falls in each (vDSP's DFT, in double precision), and
 onsets from 10 ms frames at least 50 ms apart. It does not smooth over
-time: the contract leaves that to the movie, and `visualizer.ps` does.
+time: the contract leaves that to the movie, and the visualizers'
+shared library, pkaudio, does.
 Each row is recorded at the time its window's centre was captured (or
 will be heard), from the device's host time stamp, counted on in samples
 so the times never go back. A movie reading `signal` now sees the
@@ -314,13 +315,20 @@ headless run).
 
 ## The audio visualizer
 
-`widgets/visualizer.ps` reads the audio contract's names and nothing
-else, so it runs unchanged from a `--signals` CSV (`psanim sheet
-widgets/visualizer.ps --signals sweep.csv`), the microphone or a file.
+The visualizers live outside this host, in `widgets/visualizers/` at the
+top of the repository, so any host can reach them; `bars.ps` is the one
+the example configs run. Each reads the audio contract's names and
+nothing else, so it runs unchanged from a `--signals` CSV (`psanim sheet
+widgets/visualizers/bars.ps --signals sweep.csv`), the microphone or a
+file. `./play-visualizer.sh -v NAME SONG` at the top of the repository
+plays a song with one of them (`--list` names them), and
+[Writing a visualizer](../../docs/widgets-guide/writing.md#writing-a-visualizer)
+says how to make another.
 With `/Compact 1` (the menu bar, a template image, 40 by 20 points) it
 draws sixteen thin bars; in the panel (360 by 180) sixteen coloured bars
 with caps that fall more slowly, the level under them and a light that
-flashes on each onset. It smooths from the recorded past (`signalago`):
+flashes on each onset. It smooths from the recorded past (pkaudio's
+`bandheld`, built on `signalago`):
 a bar rises at once and falls over 0.16 s, a cap over 0.6 s. Levels at
 or below `/Gate` (0.08, about 55 dB below a full-scale sine) rest at
 the bottom, so a quiet room shows still bars rather than jitter, and in
@@ -733,7 +741,8 @@ Xcode; Swift Testing ships with them), one external display at scale
   with `afconvert` to AAC in M4A, AIFF and 32-bit float stereo WAV at
   44.1 kHz, through `--render-once --at 4.6`: 9 onsets from each, as
   from the WAV; at `--at 0.3` the panel's onset light is lit. `psanim
-  check` and `psanim sheet` of `visualizer.ps` with the sweep's and the
+  check` and `psanim sheet` of `visualizer.ps` (now
+  `widgets/visualizers/bars.ps`) with the sweep's and the
   clicks' CSVs, both views: one bar at a time crossing the sweep, a
   spread of bars and the onset light on each click, falling back within
   0.15 s.

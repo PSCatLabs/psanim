@@ -214,7 +214,7 @@ desktop at once.
   "widgets": [
     {
       "name": "visualizer",
-      "source": "~/psanim/hosts/macos/widgets/visualizer.ps",
+      "source": "~/psanim/widgets/visualizers/bars.ps",
       "fps": 30,
       "menubar": { "template": true, "params": { "Compact": 1 } },
       "panel": { "height": 180 },

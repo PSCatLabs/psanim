@@ -1,0 +1,342 @@
+//! The visualizers (#288): the fixture they are checked against
+//! (`widgets/visualizers/fixture/music.csv`, synthetic music in the audio
+//! contract's names), what pkaudio's words find in it, that they find the
+//! same live as offline, and that every visualizer in `widgets/visualizers/`
+//! sleeps through silence. `psanim check` of each, compact and panel, is in
+//! the command line's tests (`crates/psanim-cli/tests/visualizers.rs`).
+
+mod audio_fixture;
+
+use std::path::{Path, PathBuf};
+
+use audio_fixture as fx;
+use psanim::{Movie, Options, Param, Signals};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Where the fixture is kept.
+fn fixture_path() -> PathBuf {
+    root().join("widgets/visualizers/fixture/music.csv")
+}
+
+fn fixture() -> Signals {
+    Signals::from_csv(&std::fs::read_to_string(fixture_path()).unwrap()).unwrap()
+}
+
+/// Every visualizer in the folder.
+fn visualizers() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(root().join("widgets/visualizers"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ps"))
+        .collect();
+    v.sort();
+    assert!(!v.is_empty(), "no visualizers in widgets/visualizers");
+    v
+}
+
+/// Writes the fixture: `scripts/gen_music_fixture.sh` runs this.
+#[test]
+#[ignore = "writes widgets/visualizers/fixture/music.csv; run by scripts/gen_music_fixture.sh"]
+fn write_music_fixture() {
+    std::fs::write(fixture_path(), fx::music_csv()).unwrap();
+}
+
+/// The committed fixture is what the generator writes, to within the
+/// rounding a different maths library could cause.
+#[test]
+fn the_fixture_is_what_its_generator_writes() {
+    let made = Signals::from_csv(&fx::music_csv()).unwrap();
+    let kept = fixture();
+    assert_eq!(
+        made.events, kept.events,
+        "onsets differ: run scripts/gen_music_fixture.sh"
+    );
+    assert_eq!(made.tracks.len(), kept.tracks.len());
+    assert_eq!(kept.tracks.len(), 18, "level, bands and 16 bands");
+    for (name, track) in &made.tracks {
+        let other = &kept.tracks[name];
+        assert_eq!(track.samples.len(), other.samples.len(), "{name}");
+        for (a, b) in track.samples.iter().zip(&other.samples) {
+            assert!(
+                a.0 == b.0 && (a.1 - b.1).abs() <= 0.002,
+                "{name} at {}: {} against {}: run scripts/gen_music_fixture.sh",
+                a.0,
+                a.1,
+                b.1
+            );
+        }
+    }
+    let end = fx::MUSIC_SECTIONS[3].2;
+    assert!(kept.tracks["audio.level"].samples.last().unwrap().0 >= end - 0.05);
+}
+
+/// A movie whose scene prints what `expr` gives.
+fn probe_movie(signals: Signals, expr: &str) -> Movie {
+    let src = format!(
+        "<< /Size [8 8] /Duration 40 /FPS 30 >> animation /pkaudio use
+         /scene {{ {expr} }} def"
+    );
+    let opts = Options {
+        signals,
+        ..Options::default()
+    };
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The numbers `m` prints at time `t`.
+fn read(m: &mut Movie, t: f64) -> Vec<f64> {
+    m.take_output();
+    m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+    m.take_output()
+        .split_whitespace()
+        .map(|w| match w {
+            "true" => 1.0,
+            "false" => 0.0,
+            _ => w.parse().unwrap(),
+        })
+        .collect()
+}
+
+const COUNT_SINCE: &str = "audiobeats = sinceaudiobeat =";
+
+/// The beats the words find, frame by frame: the times they land at, from
+/// `audiobeats` and `sinceaudiobeat`.
+fn beat_times(m: &mut Movie, frames: impl Iterator<Item = f64>) -> Vec<f64> {
+    let mut times = Vec::new();
+    let mut last = 0.0;
+    for t in frames {
+        let r = read(m, t);
+        assert!(r[0] >= last, "the count went down at {t}: {} after {last}", r[0]);
+        if r[0] > last {
+            assert_eq!(r[0], last + 1.0, "two beats in one frame at {t}");
+            times.push(t - r[1]);
+            last = r[0];
+        }
+    }
+    times
+}
+
+/// The fixture's frames at 30 fps.
+fn frames() -> impl Iterator<Item = f64> {
+    (0..(38 * 30)).map(|f| f as f64 / 30.0)
+}
+
+fn on_beat(t: f64) -> bool {
+    ((t * 2.0) - (t * 2.0).round()).abs() < 0.02
+}
+
+fn in_section(t: f64, k: usize) -> bool {
+    t >= fx::MUSIC_SECTIONS[k].1 && t < fx::MUSIC_SECTIONS[k].2
+}
+
+/// On the fixture's music the beats are the kicks: the hats a quarter-beat
+/// after each are onsets too, but come within the gap; in the quiet
+/// passage they are also below the level. Silence has none.
+#[test]
+fn the_beats_of_the_music_are_its_kicks() {
+    let s = fixture();
+    let onsets = s.events["audio.onset"].clone();
+    // The fixture has hats among its onsets, so the rule has work to do.
+    assert!(
+        onsets.iter().filter(|t| !on_beat(**t)).count() >= 40,
+        "{onsets:?}"
+    );
+    let mut m = probe_movie(s, COUNT_SINCE);
+    let beats = beat_times(&mut m, frames());
+    for &b in &beats {
+        assert!(on_beat(b), "a beat off the kick at {b}");
+        assert!(
+            onsets.iter().any(|o| (o - b).abs() < 1e-6),
+            "{b} is not an onset"
+        );
+    }
+    let count = |k: usize| beats.iter().filter(|b| in_section(**b, k)).count();
+    assert_eq!(count(0), 44, "every kick of 22 s at 120 bpm");
+    assert!(
+        count(1) >= 10,
+        "the quiet passage keeps its kicks: {}",
+        count(1)
+    );
+    assert_eq!(count(2), 0, "silence");
+    assert_eq!(count(3), 8);
+    // The quiet passage's hats are onsets the level turns away.
+    assert!(onsets.iter().any(|t| in_section(*t, 1) && !on_beat(*t)));
+}
+
+/// Fed as a live host feeds it (each reading recorded when it arrives,
+/// some 45 ms after the moment it describes; each onset when it is
+/// heard), the words find the beats the CSV gives and never take one back.
+#[test]
+fn live_beats_are_the_offline_beats() {
+    let s = fixture();
+    let offline = beat_times(&mut probe_movie(s.clone(), COUNT_SINCE), frames());
+    let mut m = probe_movie(Signals::default(), COUNT_SINCE);
+    let level = &s.tracks["audio.level"].samples;
+    let bands: Vec<&Vec<(f64, f64)>> = (0..16)
+        .map(|k| &s.tracks[&format!("audio.band.{k}")].samples)
+        .collect();
+    let onsets = &s.events["audio.onset"];
+    let (mut r, mut o) = (0, 0);
+    let lag = 0.045;
+    let mut live = Vec::new();
+    let mut last = 0.0;
+    for t in frames() {
+        while r < level.len() && level[r].0 + lag <= t {
+            m.record_signal("audio.level", level[r].0, level[r].1);
+            let row: Vec<f64> = bands.iter().map(|b| b[r].1).collect();
+            m.record_signal_bank("audio.band", level[r].0, &row);
+            r += 1;
+        }
+        while o < onsets.len() && onsets[o] <= t {
+            m.push_event("audio.onset", onsets[o]);
+            o += 1;
+        }
+        let v = read(&mut m, t);
+        assert!(v[0] >= last, "live, the count went down at {t}");
+        if v[0] > last {
+            live.push(t - v[1]);
+            last = v[0];
+        }
+    }
+    assert_eq!(live.len(), offline.len());
+    for (a, b) in live.iter().zip(&offline) {
+        assert!((a - b).abs() < 1e-6, "live {a}, offline {b}");
+    }
+}
+
+/// A feed longer than the readings a level keeps: once the oldest are let
+/// go, the count still never goes down.
+#[test]
+fn the_count_never_goes_down_when_readings_are_let_go() {
+    let mut m = probe_movie(Signals::default(), "audiobeats =");
+    let cap = Signals::MAX_RECORDED;
+    let mut last = 0.0;
+    let mut k = 0usize;
+    // Readings every 10 ms, loud and soft by turns of a second; an onset
+    // every 0.25 s, so half pass the level and half of those the gap.
+    while k < cap + cap / 4 {
+        for _ in 0..2000 {
+            let t = k as f64 * 0.01;
+            let loud = (t as u64) % 2 == 0;
+            m.record_signal("audio.level", t, if loud { 0.8 } else { 0.1 });
+            if k % 25 == 0 {
+                m.push_event("audio.onset", t);
+            }
+            k += 1;
+        }
+        let v = read(&mut m, k as f64 * 0.01)[0];
+        assert!(v >= last, "{v} after {last} at reading {k}");
+        last = v;
+    }
+    assert!(last > 1000.0, "{last}");
+}
+
+/// Analyzed beats (`audio.beat`) win over the live rule.
+#[test]
+fn analyzed_beats_are_the_beats() {
+    let mut s = fixture();
+    s.events.insert("audio.beat".into(), vec![1.0, 3.0]);
+    let mut m = probe_movie(s, "audiobeats = sinceaudiobeat = 2 audiopattern =");
+    assert_eq!(read(&mut m, 3.5), vec![2.0, 0.5, 1.0]);
+}
+
+/// Silence is quiet after a second and a half; the music and the quiet
+/// passage are not; nothing at all is quiet. The pulses rest at 0.
+#[test]
+fn quiet_is_silence_held() {
+    let expr = "audioquiet = 0.2 beatpulse = 0.2 onsetpulse = 8 audiopattern =";
+    let mut m = probe_movie(fixture(), expr);
+    assert_eq!(read(&mut m, 10.0)[0], 0.0);
+    assert_eq!(read(&mut m, 25.0)[0], 0.0, "the quiet passage is not silence");
+    assert_eq!(read(&mut m, 28.5)[0], 0.0, "not yet");
+    let v = read(&mut m, 30.0);
+    assert_eq!(&v[..3], &[1.0, 0.0, 0.0]);
+    assert!(v[3] >= 6.0, "{v:?}");
+    assert_eq!(read(&mut m, 34.5)[0], 0.0);
+    // A beat's pulse: a kick at 10 s, read 0.1 s later.
+    assert!((read(&mut m, 10.1)[1] - 0.5).abs() < 0.05);
+    let mut none = probe_movie(Signals::default(), expr);
+    assert_eq!(read(&mut none, 1.0), vec![1.0, 0.0, 0.0, 0.0]);
+}
+
+/// The held words: an instant rise, a straight fall, the gate.
+#[test]
+fn held_bands_rise_at_once_and_fall_in_time() {
+    let mut s = Signals::default();
+    s.tracks.insert(
+        "audio.band.3".into(),
+        psanim::signals::Track {
+            samples: vec![(0.0, 0.0), (0.99, 0.0), (1.0, 1.0), (1.01, 0.0)],
+            ..Default::default()
+        },
+    );
+    let mut m = probe_movie(
+        s,
+        "3 4 0.04 bandheld = 16 4 0.04 bandsheld 3 get = 0.04 gatelevel =",
+    );
+    assert_eq!(read(&mut m, 1.0), vec![1.0, 1.0, 0.0]);
+    // 0.08 s later: the reading 0.08 s ago weighs half, through the gate.
+    let half = (0.5 - 0.08) / (1.0 - 0.08);
+    let v = read(&mut m, 1.08);
+    assert!((v[0] - half).abs() < 1e-6, "{v:?}");
+    assert_eq!(read(&mut m, 1.2)[0], 0.0, "fallen after 0.16 s");
+}
+
+/// Mistakes in the rules are errors that say what is wrong.
+#[test]
+fn bad_rules_are_explained() {
+    for (rules, want) in [
+        ("<< /Gat 0.1 >>", "not a rule"),
+        ("<< /Gate (x) >>", "wants a number"),
+        ("[ ]", "takes a dictionary"),
+    ] {
+        let src = format!(
+            "<< /Size [8 8] >> animation /pkaudio use {rules} audiorules /scene {{ }} def"
+        );
+        let err = Movie::load(&src, &Options::default())
+            .map(|_| ())
+            .expect_err(rules);
+        assert!(err.to_string().contains(want), "{rules}: {err}");
+    }
+}
+
+fn load_visualizer(path: &Path, compact: bool, signals: Signals) -> Movie {
+    let mut opts = Options {
+        signals,
+        ..Options::default()
+    };
+    opts.params.insert(
+        "Compact".into(),
+        Param::Number(if compact { 1.0 } else { 0.0 }),
+    );
+    let src = std::fs::read_to_string(path).unwrap();
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Every visualizer, compact and panel, has the two sizes the hosts give
+/// it and sleeps through silence: a frame in the fixture's silence would
+/// draw the same a second later, so a live host draws nothing until the
+/// sound comes back (`Movie::unchanged_at`).
+#[test]
+fn every_visualizer_sleeps_through_silence() {
+    for path in visualizers() {
+        for compact in [true, false] {
+            let name = format!("{} (compact {compact})", path.display());
+            let mut m = load_visualizer(&path, compact, fixture());
+            let size = (m.meta().width, m.meta().height);
+            let want = if compact { (40, 20) } else { (360, 180) };
+            assert_eq!(size, want, "{name}");
+            m.render_at(31.0).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(
+                m.unchanged_at(32.0),
+                "{name} does not sleep in silence: it reads {:?}",
+                m.last_frame_reads()
+            );
+            m.render_at(10.0).unwrap();
+            assert!(!m.unchanged_at(10.5), "{name} sleeps through music");
+        }
+    }
+}

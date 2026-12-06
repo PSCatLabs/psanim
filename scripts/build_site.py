@@ -195,7 +195,7 @@ BY_SOURCE["web/widgets.html"] = "widgets.html"   # the live demo, copied to the 
 # The library chapters are a visual cookbook: every runnable example in
 # them is rendered and shown, looping, under its code.
 COOKBOOK = {"stage.md", "type.md", "explain.md", "ink.md", "storytelling.md"}
-LIBRARIES = "pkstage pkmotion pktype pkdiagram pkcode pkchart pkink pkfigure pkpixel".split()
+LIBRARIES = "pkstage pkmotion pktype pkdiagram pkcode pkchart pkink pkfigure pkpixel pkaudio".split()
 
 def with_films(text, stem):
     """Insert a marker after each runnable fence and render its film."""

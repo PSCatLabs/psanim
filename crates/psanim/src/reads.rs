@@ -34,7 +34,9 @@
 use std::cell::{Cell, RefCell};
 
 use crate::ctx::last_step_at;
+use crate::audio;
 use crate::engine::{Meta, Mode};
+use crate::listen::{self, BeatRule};
 use crate::signals::Signals;
 
 /// The most input reads one frame keeps. A frame past it is never called
@@ -61,6 +63,25 @@ pub(crate) enum Probe {
     Has(String),
     /// `/prefix n signalbank`: `prefix.0` to `prefix.(n-1)` at the moment.
     Bank(String, usize),
+    /// pkaudio's beats under a rule (`audiobeats`, `sinceaudiobeat`,
+    /// `beatpulse`): what of them the word gives.
+    Beat(BeatRule, BeatRead),
+    /// pkaudio's `onsetpulse`: a light on each onset fading over d seconds.
+    OnsetPulse(f64),
+    /// pkaudio's `audioquiet`: gate and hold.
+    Quiet(f64, f64),
+}
+
+/// What a pkaudio beat word reads of the beats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BeatRead {
+    /// How many so far.
+    Count,
+    /// Seconds since the last (a million when none).
+    Since,
+    /// A light that is 1 on a beat and fades to 0 over these seconds:
+    /// steady at 0 between beats, so a frame that reads it can sleep.
+    Pulse(f64),
 }
 
 /// What a probe answered.
@@ -115,6 +136,19 @@ impl Probe {
             Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
             Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
             Probe::Bank(prefix, n) => Answer::Reals(signals.bank(prefix, g, *n)),
+            Probe::Beat(rule, read) => {
+                let b = listen::beats(signals, *rule, g);
+                let since = b.last.map(|t| (g - t).max(0.0));
+                match read {
+                    BeatRead::Count => Answer::Int(b.count as i64),
+                    BeatRead::Since => Answer::Real(since.unwrap_or(1.0e6)),
+                    BeatRead::Pulse(d) => Answer::Real(listen::pulse(since, *d)),
+                }
+            }
+            Probe::OnsetPulse(d) => {
+                Answer::Real(listen::pulse(signals.last_event(audio::ONSET, g).0, *d))
+            }
+            Probe::Quiet(gate, hold) => Answer::Bool(listen::quiet(signals, *gate, *hold, g)),
         }
     }
 
@@ -128,11 +162,17 @@ impl Probe {
             | Probe::Count(n)
             | Probe::Has(n)
             | Probe::Bank(n, _) => n,
+            Probe::Beat(..) => audio::ONSET,
+            Probe::OnsetPulse(_) => audio::ONSET,
+            Probe::Quiet(..) => audio::LEVEL,
         }
     }
 
     fn is_event(&self) -> bool {
-        matches!(self, Probe::Since(_) | Probe::Count(_))
+        matches!(
+            self,
+            Probe::Since(_) | Probe::Count(_) | Probe::Beat(..) | Probe::OnsetPulse(_)
+        )
     }
 }
 

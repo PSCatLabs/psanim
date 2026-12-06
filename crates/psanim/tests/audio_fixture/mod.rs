@@ -113,6 +113,114 @@ pub fn tone(rate: u32, hz: f64, amplitude: f64, seconds: f64) -> Vec<f32> {
         .collect()
 }
 
+// --- Music, for visualizers (#288) ---
+
+/// Where the music's sections start and end, in seconds: music, the same
+/// music 24 dB down, digital silence, then the music again (so a
+/// visualizer is seen waking from silence).
+pub const MUSIC_SECTIONS: [(&str, f64, f64); 4] = [
+    ("music", 0.0, 22.0),
+    ("quiet", 22.0, 28.0),
+    ("silence", 28.0, 34.0),
+    ("music", 34.0, 38.0),
+];
+
+/// The music's tempo: a kick on every beat.
+pub const MUSIC_BPM: f64 = 120.0;
+
+/// The quiet passage's gain: 24 dB down.
+pub const QUIET_GAIN: f64 = 0.063;
+
+/// The chords, one every two bars (4 s at 120 bpm), in hertz.
+const CHORDS: [[f64; 3]; 4] = [
+    [110.0, 138.6, 164.8],
+    [98.0, 123.5, 146.8],
+    [87.3, 110.0, 130.8],
+    [82.4, 103.8, 123.5],
+];
+
+/// Something with a pulse, at `rate`, [`MUSIC_SECTIONS`] long: a port of
+/// twiddle's `viz/signals.py` `Music` (its left channel): a kick on every
+/// beat at 120 bpm, a three-note pad that changes chord every two bars, a
+/// lead two octaves above the chord's top note swelling every four
+/// seconds, and a hat of noise on each off-beat. The noise comes from a
+/// fixed generator, so the sound is the same on every run.
+pub fn music(rate: u32) -> Vec<f32> {
+    let end = MUSIC_SECTIONS[MUSIC_SECTIONS.len() - 1].2;
+    let n = (end * rate as f64) as usize;
+    let tau = std::f64::consts::TAU;
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut noise = move || {
+        // xorshift64*, mapped to -1..1.
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        let x = seed.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11;
+        x as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    };
+    (0..n)
+        .map(|i| {
+            let t = i as f64 / rate as f64;
+            let h = noise();
+            let gain = match MUSIC_SECTIONS.iter().find(|s| t >= s.1 && t < s.2) {
+                Some(("quiet", _, _)) => QUIET_GAIN,
+                Some(("silence", _, _)) => return 0.0,
+                _ => 1.0,
+            };
+            let beat = (t * MUSIC_BPM / 60.0).fract();
+            let kick =
+                (-beat * 18.0).exp() * (tau * (50.0 + 90.0 * (-beat * 30.0).exp()) * t).sin();
+            let chord = CHORDS[(t / 4.0) as usize % CHORDS.len()];
+            let pad: f64 = chord.iter().map(|f| (tau * f * t).sin()).sum::<f64>() * 0.01;
+            let lead =
+                0.012 * (tau * chord[2] * 4.0 * t).sin() * (0.5 + 0.5 * (tau * 0.25 * t).sin());
+            let off = (t * MUSIC_BPM / 60.0 + 0.5).fract();
+            let hat = (-off * 40.0).exp() * h * 0.5;
+            let left = 0.6 * kick + pad + lead * 1.2 + hat;
+            (gain * left).clamp(-1.0, 1.0) as f32
+        })
+        .collect()
+}
+
+/// The music's signals as a `--signals` CSV in the contract's names, kept
+/// small for the repository: the reference producer's analysis (a Hann
+/// window of 4096 samples at 48 kHz, 16 bands) at every third row, about
+/// 33 rows a second, values to three places, and each onset on a row of
+/// its own at its own time (its other cells empty, so it is not rounded
+/// to a row). `widgets/visualizers/fixture/music.csv` is this, written by
+/// `scripts/gen_music_fixture.sh`.
+pub fn music_csv() -> String {
+    let a = analyze(&music(RATE), RATE, audio::DEFAULT_BANDS, Window::Hann, 4096);
+    let n = audio::DEFAULT_BANDS;
+    let mut out = String::from(
+        "# psanim visualizer fixture (#288): synthetic music, 0-22 s music, 22-28 s 24 dB down, 28-34 s silence, 34-38 s music.\n\
+         # Written by scripts/gen_music_fixture.sh from crates/psanim/tests/audio_fixture/mod.rs; do not edit.\n",
+    );
+    out.push_str("t,audio.level,audio.bands");
+    for k in 0..n {
+        out.push_str(&format!(",audio.band.{k}"));
+    }
+    out.push_str(",audio.onset!\n");
+    let mut onsets = a.onsets.iter().peekable();
+    let blanks = ",".repeat(n + 2);
+    for (i, r) in a.rows.iter().enumerate().filter(|(i, _)| i % 3 == 0) {
+        while let Some(&o) = onsets.next_if(|&&o| o < r.t - 1e-9) {
+            out.push_str(&format!("{o:.2}{blanks},x\n"));
+        }
+        out.push_str(&format!("{:.2},{:.3}", r.t, r.level));
+        out.push_str(&if i == 0 { format!(",{n}") } else { ",".into() });
+        for b in &r.bands {
+            out.push_str(&format!(",{b:.3}"));
+        }
+        let hit = onsets.next_if(|&&o| (o - r.t).abs() < 1e-9).is_some();
+        out.push_str(if hit { ",x\n" } else { ",\n" });
+    }
+    for o in onsets {
+        out.push_str(&format!("{o:.2}{blanks},x\n"));
+    }
+    out
+}
+
 /// A mono 16-bit PCM WAV file of `samples`.
 pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
     let data = samples.len() as u32 * 2;

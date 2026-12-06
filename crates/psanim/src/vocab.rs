@@ -11,10 +11,12 @@ use pscat::{Interp, PsError};
 
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
-    OpResult, Shared, begin_layer, ease_named, fail, flat_path, put_spare, refuse_unclosed_inside,
-    reg, with_canvas_pixels,
+    OpResult, Shared, begin_layer, ease_named, fail, flat_path, push_answer, put_spare,
+    refuse_unclosed_inside, reg, with_canvas_pixels,
 };
+use crate::listen::BeatRule;
 use crate::raster::{self, Placement};
+use crate::reads::{BeatRead, Probe};
 use crate::{code, pathmath};
 
 /// The libraries `use` can load: name, source, one line on what it is for.
@@ -63,6 +65,11 @@ pub const LIBRARIES: &[(&str, &str, &str)] = &[
         "pkpixel",
         include_str!("../lib/pkpixel.ps"),
         "a pixel font for LED signs and dot-matrix printers: 5, 7 and 9 rows, characters and lines as dot columns",
+    ),
+    (
+        "pkaudio",
+        include_str!("../lib/pkaudio.ps"),
+        "what audio visualizers share: bands that rise at once and fall in time, the live beat rule, silence, patterns of beats",
     ),
 ];
 
@@ -728,6 +735,42 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             side.2 += 1;
         }
         Ok(())
+    });
+
+    // --- pkaudio: the beat and silence rules (src/listen.rs) ---------------
+    // level gap .audiobeats n | level gap .sinceaudiobeat s |
+    // level gap d .beatpulse u | d .onsetpulse u | gate hold .audioquiet bool
+    fn rule(i: &mut Interp) -> Result<BeatRule, PsError> {
+        let gap = i.pop_f64()?;
+        let level = i.pop_f64()?;
+        Ok(BeatRule { level, gap })
+    }
+    reg(interp, ctx, ".audiobeats", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Count));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".sinceaudiobeat", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Since));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".beatpulse", |i, ctx| {
+        let d = i.pop_f64()?;
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Pulse(d)));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".onsetpulse", |i, ctx| {
+        let d = i.pop_f64()?;
+        let v = ctx.borrow().ask(Probe::OnsetPulse(d));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audioquiet", |i, ctx| {
+        let hold = i.pop_f64()?;
+        let gate = i.pop_f64()?;
+        let v = ctx.borrow().ask(Probe::Quiet(gate, hold));
+        push_answer(i, v)
     });
 
     // --- viewports ----------------------------------------------------------

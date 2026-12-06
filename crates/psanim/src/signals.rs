@@ -75,6 +75,9 @@ pub struct Signals {
     /// Events a live host pushed past [`Signals::MAX_EVENTS`] and that were
     /// let go, by track: still counted by [`Signals::last_event`].
     pub dropped: BTreeMap<String, Dropped>,
+    /// Where the last count of audio beats stopped (pkaudio's live beat
+    /// rule), so the next one goes on from there.
+    pub(crate) scan_memo: crate::listen::ScanMemo,
 }
 
 /// The oldest events of a live event track, no longer kept one by one.

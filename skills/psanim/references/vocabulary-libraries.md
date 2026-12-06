@@ -944,3 +944,73 @@ The columns of a line: each character's columns side by side with one blank colu
 
 The columns of a picture drawn as an array of row strings, # for a lit dot and anything else dark, top row first. Rows may differ in length; the width is the first row's.
 
+## pkaudio: what audio visualizers share (bands, beats, silence)
+
+Load with `/pkaudio use`.
+
+### `audiorules`
+
+`dict  audiorules  -`
+
+Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat), /BeatGap (0.28 s between beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`). Call it in setup. An unknown key, or a value that is not a number, is an error.
+
+### `gatelevel`
+
+`v  gatelevel  v'`
+
+A level through the gate: 0 at or below /Gate (`audiorules`), then straight up to 1 at 1, so a quiet room shows still bars, not jitter. `/audio.level signal gatelevel`.
+
+### `heldsignal`
+
+`/name steps dt  heldsignal  v`
+
+The largest of `steps` readings of signal name taken dt seconds apart back from now, each weighed down by its age (the newest by nothing, the oldest by (steps-1)/steps), then gated (`gatelevel`): a level that rises at once and falls in a straight line over steps*dt seconds. Read from the recorded past (`signalago`), so it needs no state and a live frame in silence can sleep. `/audio.level 4 0.04 heldsignal` falls over 0.16 s.
+
+### `bandheld`
+
+`k steps dt  bandheld  v`
+
+`heldsignal` for audio band k (`audio.band.k`, k from 0 to 63, lowest first): `k 4 0.04 bandheld` for a bar, `k 6 0.1 bandheld` for a cap that falls over 0.6 s.
+
+### `bandsheld`
+
+`n steps dt  bandsheld  [ v ... ]`
+
+`bandheld` for bands 0 to n-1, as an array, lowest first: `16 4 0.04 bandsheld`. The contract's producers give 16 bands unless asked for more (docs/audio.md).
+
+### `audiobeats`
+
+`-  audiobeats  n`
+
+How many beats there have been. A live feed has onsets, not beats (on a piano rag every note is an onset), so a beat is an onset (`audio.onset`) whose `audio.level` at its time is at least /BeatLevel and that comes at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. An onset counts once a level reading at or after it has arrived, so live a beat lands up to one reading late; a beat once counted stays counted, live as offline.
+
+### `sinceaudiobeat`
+
+`-  sinceaudiobeat  seconds`
+
+Seconds since the last beat (`audiobeats` says what a beat is); a million before the first. It changes every frame, so a frame that reads it never sleeps: for a flash, use `beatpulse`.
+
+### `beatpulse`
+
+`d  beatpulse  u`
+
+1 at a beat (`audiobeats`), falling straight to 0 over d seconds, then 0 until the next: a flash or a kick in size. Steady at 0 between beats, so a live frame in silence can sleep, which one that reads `sinceaudiobeat` cannot.
+
+### `onsetpulse`
+
+`d  onsetpulse  u`
+
+1 at each onset (`audio.onset`: every sound that starts), falling straight to 0 over d seconds, then 0 until the next. Steady at 0 between onsets, so a frame that reads it can sleep.
+
+### `audiopattern`
+
+`n  audiopattern  i`
+
+Which pattern of n beats this is: 0 during the first n beats (`audiobeats`), then 1, and so on. For a visualizer that changes formation every 8 or 16 beats: `8 audiopattern 3 mod`.
+
+### `audioquiet`
+
+`-  audioquiet  bool`
+
+True when no `audio.level` reading has been above /QuietLevel for the last /QuietFor seconds (`audiorules`; 0.1 and 1.5 s), or there is no level at all: the moment every visualizer goes to sleep. Draw a resting picture then, from steady reads only (the held bands, `beatpulse`, `onsetpulse`; not `sinceaudiobeat` or `now`), and a live host draws nothing until the sound comes back.
+
