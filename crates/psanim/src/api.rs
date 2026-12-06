@@ -2129,7 +2129,7 @@ pub const API: &[ApiEntry] = &[
         "pkphysics",
         "worldnew",
         "dict  worldnew  w",
-        "A world of balls, made once in setup and kept by the movie (`/board << ... >> worldnew def`): a plain dictionary, so the engine's checkpoints keep it and a seek replays it. Fixed parts: /Pins [[x y r] ...] (a fourth number, [x y r kick], makes a bumper that throws a ball off at that much more speed), /Walls [[x0 y0 x1 y1 ...] ...] (each a line through two points or more: walls, rails, a curve from `worldarc`), /Pockets [[x y w h] ...] (a ball whose centre enters one is taken out and counted), /Bounds [x y w h] (a ball whose centre leaves it is taken out, as lost). Rules, with their defaults: /Gravity [0 -980], /Radius 5 (every ball's), /Restitution 0.5 (0 to 1), /Friction 0.1, /Step 1/240 (the fixed step, seconds), /MaxBalls 256, /HitSpeed 40 (the least approach speed that is a hit), /SleepSpeed 12 and /SleepTime 0.4 (a ball that slow and touching something that long is asleep: it holds still and others rest on it), /WakeSpeed 80 (a sleeping ball struck harder wakes). Canvas units and seconds throughout. An unknown key or a malformed entry is an error. Read-only keys of w: /Pins /Walls /Pockets as given, /Radius, /Time (seconds the world has run), /Balls (records [x y vx vy id rest]).",
+        "A world of balls, made once in setup and kept by the movie (`/board << ... >> worldnew def`): a plain dictionary, so the engine's checkpoints keep it and a seek replays it. Fixed parts: /Pins [[x y r] ...] (a fourth number, [x y r kick], makes a bumper that throws a ball off at that much more speed), /Walls [[x0 y0 x1 y1 ...] ...] (each a line through two points or more: walls, rails, a curve from `worldarc`), /Pockets [[x y w h] ...] (a ball whose centre enters one, or whose move crosses it, is taken out and counted; [x y w h /pass] is a sensor, which counts each ball that enters and lets it go on), /Bounds [x y w h] (a ball whose centre leaves it is taken out, as lost). Rules, with their defaults: /Gravity [0 -980], /Radius 5 (every ball's), /Restitution 0.5 (0 to 1), /Friction 0.1, /Step 1/240 (the fixed step, seconds), /MaxBalls 256, /HitSpeed 40 (the least approach speed that is a hit), /SleepSpeed 12 and /SleepTime 0.4 (a ball that slow and touching something that long is asleep: it holds still and others rest on it), /WakeSpeed 80 (a sleeping ball struck harder wakes). Canvas units and seconds throughout. An unknown key or a malformed entry is an error. Read-only keys of w: /Pins /Walls /Pockets as given, /Radius, /Time (seconds the world has run), /Balls (records [x y vx vy id rest]).",
     ),
     e(
         "pkphysics",
@@ -2153,7 +2153,7 @@ pub const API: &[ApiEntry] = &[
         "pkphysics",
         "worldevents",
         "w proc  worldevents  -",
-        "Run proc for each thing the last `worldstep` saw, in order, with `kind index ball` on the stack: /pin (index: the pin, in /Pins order; a hit at /HitSpeed or more), /pocket (the pocket; the ball is gone) or /lost (index -1; the ball left /Bounds). In `step`, right after `worldstep`, to count, pay out or fire a jackpot. The scene runs less often than `step`, so for drawing read `worldpinage` and `worldpocketcount`, which keep every step's.",
+        "Run proc for each thing the last `worldstep` saw, in order, with `kind index ball` on the stack: /pin (index: the pin, in /Pins order; a hit at /HitSpeed or more), /pocket (the pocket; the ball is gone, or for a sensor went through) or /lost (index -1; the ball left /Bounds). In `step`, right after `worldstep`, to count, pay out or fire a jackpot. The scene runs less often than `step`, so for drawing read `worldpinage` and `worldpocketcount`, which keep every step's.",
     ),
     e(
         "pkphysics",
@@ -2183,7 +2183,19 @@ pub const API: &[ApiEntry] = &[
         "pkphysics",
         "worldpocketcount",
         "w i  worldpocketcount  n",
-        "How many balls have dropped into pocket i.",
+        "How many balls have dropped into pocket i, or for a sensor ([x y w h /pass]) how many times a ball has entered it.",
+    ),
+    e(
+        "pkphysics",
+        "worldremove",
+        "w id  worldremove  bool",
+        "Take ball id out of the world: true if it was there. The other balls wake, so what it held up falls. No event, and no count changes; ids are still never reused, and a full world takes a ball again. In `step` (a change the scene makes is rolled back).",
+    ),
+    e(
+        "pkphysics",
+        "worldpocketclear",
+        "w i  worldpocketclear  n",
+        "Take out every ball whose centre is in pocket i's box, and leave how many: empty a tray by giving it a sensor pocket ([x y w h /pass]) and clearing that. The other balls wake. No event, and no count changes. In `step`.",
     ),
     e(
         "pkphysics",

@@ -113,6 +113,51 @@ pub struct Pocket {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// A sensor (`[x y w h /pass]`): it counts a ball that enters and lets
+    /// it go on.
+    pub pass: bool,
+}
+
+impl Pocket {
+    /// Whether the move from `a` to `b` touches the box, edges included
+    /// (Liang and Barsky's clip): a ball fast enough to step over a thin
+    /// pocket in one piece still enters it. A move of no length is the
+    /// test of the point.
+    fn crossed(&self, a: (f64, f64), b: (f64, f64)) -> bool {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+        for (pk, qk) in [
+            (-dx, a.0 - self.x),
+            (dx, self.x + self.w - a.0),
+            (-dy, a.1 - self.y),
+            (dy, self.y + self.h - a.1),
+        ] {
+            if pk == 0.0 {
+                if qk < 0.0 {
+                    return false;
+                }
+            } else {
+                let r = qk / pk;
+                if pk < 0.0 {
+                    if r > t1 {
+                        return false;
+                    }
+                    t0 = t0.max(r);
+                } else {
+                    if r < t0 {
+                        return false;
+                    }
+                    t1 = t1.min(r);
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether the point is in the box, edges included.
+    fn holds(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
 }
 
 /// A uniform grid over the pins and walls, each listed in every cell its
@@ -366,17 +411,28 @@ impl Statics {
         if let Some(v) = spec.get("Pockets") {
             for (k, p) in list(v, "/Pockets")?.iter().enumerate() {
                 let what = format!("/Pockets entry {k}");
-                match numbers(p, &what)?.as_slice() {
+                let bad = || {
+                    format!(
+                        "{what} is a box [x y w h] with some width and height, or [x y w h /pass] for one that counts a ball and lets it through"
+                    )
+                };
+                let (bx, pass) = match p.as_array() {
+                    Some([a @ .., Value::Name(n)]) if n == "pass" => {
+                        (Value::Array(a.to_vec()), true)
+                    }
+                    Some([.., Value::Name(_)]) => return Err(bad()),
+                    _ => (p.clone(), false),
+                };
+                match numbers(&bx, &what)?.as_slice() {
                     [x, y, w, h] if *w > 0.0 && *h > 0.0 => pockets.push(Pocket {
                         x: *x,
                         y: *y,
                         w: *w,
                         h: *h,
+                        pass,
                     }),
                     _ => {
-                        return Err(format!(
-                            "{what} is a box [x y w h] with some width and height"
-                        ));
+                        return Err(bad());
                     }
                 }
             }
@@ -427,6 +483,7 @@ impl Statics {
         h.u(self.pockets.len() as u64);
         for p in &self.pockets {
             [p.x, p.y, p.w, p.h].iter().for_each(|x| h.f(*x));
+            h.u(p.pass as u64);
         }
         h.0
     }
@@ -727,10 +784,25 @@ fn fixed_step<E>(
             let mut gone = None;
             if b.rest < r.sleep_time {
                 out.work += st.pockets.len() as u64;
+                // A sensor counts a ball that enters it: one that was
+                // outside when the piece began.
+                for (p, pocket) in st.pockets.iter().enumerate() {
+                    if pocket.pass
+                        && pocket.crossed(from[k], (b.x, b.y))
+                        && !pocket.holds(from[k].0, from[k].1)
+                    {
+                        out.events.push(Event {
+                            kind: Kind::Pocket,
+                            index: p as i64,
+                            ball: b.id,
+                            time,
+                        });
+                    }
+                }
                 if let Some(p) = st
                     .pockets
                     .iter()
-                    .position(|p| b.x >= p.x && b.x <= p.x + p.w && b.y >= p.y && b.y <= p.y + p.h)
+                    .position(|p| !p.pass && p.crossed(from[k], (b.x, b.y)))
                 {
                     gone = Some((Kind::Pocket, p as i64));
                 } else if let Some([x, y, w, hh]) = r.bounds
@@ -1042,6 +1114,19 @@ fn ball_contacts(
     }
 }
 
+/// Take out the balls `gone` picks, keeping the rest in order, and wake
+/// the rest if any went: what a removed ball held up must fall. How many
+/// went.
+fn remove_where(balls: &mut Vec<Ball>, gone: impl Fn(&Ball) -> bool) -> usize {
+    let before = balls.len();
+    balls.retain(|b| !gone(b));
+    let n = before - balls.len();
+    if n > 0 {
+        balls.iter_mut().for_each(|b| b.rest = 0.0);
+    }
+    n
+}
+
 /// Read a world's balls from their records, `[x y vx vy id rest]` each.
 pub fn balls_from(v: &Value) -> Result<Vec<Ball>, String> {
     let items = v
@@ -1226,6 +1311,58 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_value(&events_value(&out.events))
     });
 
+    // id balls ballid .worldremove balls removed
+    reg(interp, ctx, ".worldremove", |i, ctx| {
+        let Some(id) = i.pop_value()?.as_i64() else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                "worldremove: a ball's id is an integer",
+            );
+        };
+        let balls = i.pop_value()?;
+        statics_for(ctx, &i.pop_value()?)?;
+        let mut balls = match balls_from(&balls) {
+            Ok(b) => b,
+            Err(msg) => return fail(ctx, PsError::Typecheck, msg),
+        };
+        i.check_limits(balls.len() as u64 / TESTS_PER_STEP + 1)?;
+        let n = remove_where(&mut balls, |b| b.id == id);
+        i.push_value(&balls_value(&balls))?;
+        i.push_bool(n > 0);
+        Ok(())
+    });
+
+    // id balls pocket .worldclear balls n
+    reg(interp, ctx, ".worldclear", |i, ctx| {
+        let k = i.pop_value()?.as_i64();
+        let balls = i.pop_value()?;
+        let st = statics_for(ctx, &i.pop_value()?)?;
+        let Some(p) = k
+            .and_then(|k| usize::try_from(k).ok())
+            .and_then(|k| st.pockets.get(k))
+        else {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                format!(
+                    "worldpocketclear: no pocket {}: the world has {} (0 to n-1, in /Pockets order)",
+                    k.map_or("of that kind".to_string(), |k| k.to_string()),
+                    st.pockets.len()
+                ),
+            );
+        };
+        let mut balls = match balls_from(&balls) {
+            Ok(b) => b,
+            Err(msg) => return fail(ctx, PsError::Typecheck, msg),
+        };
+        i.check_limits(balls.len() as u64 / TESTS_PER_STEP + 1)?;
+        let n = remove_where(&mut balls, |b| p.holds(b.x, b.y));
+        i.push_value(&balls_value(&balls))?;
+        i.push_int(n as i64);
+        Ok(())
+    });
+
     // id balls next x y vx vy .worldadd balls next id
     reg(interp, ctx, ".worldadd", |i, ctx| {
         let vy = pop_number(i, ctx, "worldadd: vy")?;
@@ -1383,6 +1520,38 @@ mod tests {
         }
         let target = balls.iter().find(|b| b.id == 0).unwrap();
         assert!(target.x > 60.0, "{target:?}");
+    }
+
+    #[test]
+    fn a_move_crosses_a_pocket_whatever_its_direction() {
+        let p = Pocket {
+            x: 0.0,
+            y: 49.0,
+            w: 100.0,
+            h: 1.0,
+            pass: false,
+        };
+        assert!(
+            p.crossed((50.0, 51.0), (50.0, 47.0)),
+            "straight down, over it"
+        );
+        assert!(p.crossed((-10.0, 49.5), (110.0, 49.5)), "straight across");
+        assert!(p.crossed((50.0, 49.5), (50.0, 49.5)), "no move, inside");
+        assert!(
+            p.crossed((50.0, 50.0), (50.0, 50.0)),
+            "no move, on the edge"
+        );
+        assert!(!p.crossed((50.0, 51.0), (50.0, 51.0)), "no move, outside");
+        assert!(!p.crossed((-10.0, 51.0), (110.0, 51.0)), "across, above");
+        assert!(!p.crossed((101.0, 60.0), (101.0, 40.0)), "down, beside");
+        assert!(
+            p.crossed((-5.0, 55.0), (5.0, 45.0)),
+            "a diagonal over the corner"
+        );
+        assert!(
+            !p.crossed((-5.0, 45.0), (-1.0, 49.0)),
+            "a diagonal short of it"
+        );
     }
 
     #[test]

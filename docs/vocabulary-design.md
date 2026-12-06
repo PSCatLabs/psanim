@@ -137,7 +137,7 @@ for the common case.
 | `pkfigure` | `squashed`, `limb`, `eye`, `mouth`, `spring`, `dancepose`, `restpose`, `blendpose` | pkstage |
 | `pkpixel` | `pixelfont`, `pixelcols`, `pixeltext`, `pixelpicture` | none |
 | `pkaudio` | `bandheld`, `audiobeats`, `beatpulse`, `audioquiet`, `audiopattern`, `audiophase` | native beat and silence rules |
-| `pkphysics` | `worldnew`, `worldadd`, `worldstep`, `worldballs`, `worldevents`, `worldpinage`, `worldpocketcount`, `worldarc` | native step |
+| `pkphysics` | `worldnew`, `worldadd`, `worldstep`, `worldballs`, `worldevents`, `worldpinage`, `worldpocketcount`, `worldremove`, `worldpocketclear`, `worldarc` | native step and removal |
 
 Libraries are PostScript source compiled into the binary and loaded with
 `/pkmotion use`. They are opt-in so that a movie's namespace holds only
@@ -491,5 +491,10 @@ a handle in PostScript that a rollback can leave pointing at the wrong
 state); a ball per dictionary (allocation, and an invitation to `begin`
 one); stacking all 200 Galton balls physically in their bins (the
 example counts them into pockets and draws the stacks, which is exact and
-cheap). Not yet built: spinning balls, a radius per ball, moving pins or
-flippers, pockets that count without taking the ball.
+cheap). Added for #357: sensor pockets (`[x y w h /pass]`), which count an entry
+and let the ball go on, in the same index space as pockets so the same
+words read them; pocket entry tested along each piece's move, so a fast
+ball cannot step over a thin pocket; and `worldremove` and
+`worldpocketclear`, native like the step, which wake the remaining balls
+so nothing is left resting on a ball that is gone. Not yet built:
+spinning balls, a radius per ball, moving pins or flippers.

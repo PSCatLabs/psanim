@@ -42,7 +42,7 @@ fn the_step_prints_the_golden_bits() {
         std::fs::write(&golden, &got).unwrap();
     }
     let want = std::fs::read_to_string(&golden).unwrap();
-    assert!(got.lines().count() == 8 && got.len() > 2000, "{got}");
+    assert!(got.lines().count() == 9 && got.len() > 2000, "{got}");
     assert_eq!(
         got, want,
         "the step's results changed; if that was meant, run with PSANIM_UPDATE_GOLDEN=1 and say why in the commit"
@@ -252,4 +252,120 @@ fn a_bad_world_is_refused_with_a_reason() {
             .unwrap_or_else(|| panic!("{spec} was accepted"));
         assert!(err.to_string().contains(says), "{spec}: {err}");
     }
+}
+
+/// What a movie of a world prints at `t`: `setup` is PostScript after
+/// `/pkphysics use`, which must make `w` and `step`, and `scene` prints.
+fn world_movie(setup: &str, scene: &str, t: f64) -> Vec<String> {
+    let src = format!(
+        "%!PS\n<< /Size [200 200] /Duration 6 /FPS 30 /StepRate 60 >> animation\n/pkphysics use\n{setup}\n/scene {{ {scene} }} def\n"
+    );
+    printed(&mut load(&src), t)
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Codex's case on #354: a pocket 1 unit deep and a ball fast enough to
+/// step over it in one piece. The move is tested, not only where it ends.
+#[test]
+fn a_fast_ball_does_not_step_over_a_thin_pocket() {
+    let out = world_movie(
+        "/w << /Gravity [0 0] /Pockets [[0 49 100 1]] >> worldnew def
+         w 50 51 0 -1000 worldadd pop
+         /step { w dt worldstep } def",
+        "w worldcount == w 0 worldpocketcount ==",
+        0.5,
+    );
+    assert_eq!(out, ["0", "1"]);
+}
+
+/// A sensor counts a ball that falls through it and lets it go on; a ball
+/// that comes to rest inside one is counted once, not every step.
+#[test]
+fn a_sensor_counts_each_entry_and_lets_the_ball_go_on() {
+    let out = world_movie(
+        "/w << /Walls [[0 0 200 0]] /Pockets [[40 100 40 10 /pass] [120 0 40 30 /pass]] >> worldnew def
+         w 60 190 0 0 worldadd pop  w 140 60 0 0 worldadd pop
+         /events 0 def
+         /step { w dt worldstep  w { pop pop pop /events events 1 add def } worldevents } def",
+        "w worldcount == w worldmoving == w 0 worldpocketcount == w 1 worldpocketcount == events ==
+         w /Balls get { 1 get 5.5 lt } forall and ==",
+        3.0,
+    );
+    assert_eq!(
+        out,
+        ["2", "0", "1", "1", "2", "true"],
+        "both balls on the floor"
+    );
+}
+
+#[test]
+fn a_removed_ball_is_gone_its_neighbours_wake_and_its_id_is_not_reused() {
+    let out = world_movie(
+        "/w << /Walls [[90 100 90 0 110 0 110 100]] /Radius 5 /MaxBalls 3 >> worldnew def
+         [ w 100 10 0 0 worldadd w 100 25 0 0 worldadd w 100 40 0 0 worldadd w 100 60 0 0 worldadd ] /ids exch def
+         /out [] def
+         /step {
+           frame 120 eq {                                     % all asleep, stacked: take the bottom one
+             /out [ w worldmoving  w 0 worldremove  w 0 worldremove  w worldcount
+                    w 100 80 0 0 worldadd ] def
+           } if
+           frame 121 eq { /out [ out aload pop w worldmoving ] def } if
+           w dt worldstep
+         } def",
+        "ids == out == w worldcount == w worldmoving ==",
+        3.5,
+    );
+    // Ids 0 1 2 then -1 (full); at 2 s: 0 moving, removed, not again, 2
+    // left, a new ball gets id 3; the next tick all three are awake; by
+    // 3.5 s they have fallen and slept again.
+    assert_eq!(out, ["[0 1 2 -1]", "[0 true false 2 3 3]", "3", "0"]);
+}
+
+#[test]
+fn a_tray_is_emptied_through_its_sensor() {
+    let out = world_movie(
+        "/w << /Walls [[40 60 40 0 160 0 160 60]] /Pockets [[40 0 120 40 /pass]] >> worldnew def
+         /cleared -1 def
+         /step {
+           frame 3 mod 0 eq frame 60 lt and { w 100 frame 7 mul 11 mod 5 sub add 55 0 0 worldadd pop } if
+           frame 180 eq { /cleared w 0 worldpocketclear def } if
+           w dt worldstep
+         } def",
+        "w 0 worldpocketcount == cleared == w worldcount ==",
+        3.5,
+    );
+    assert_eq!(out[0], "20", "each ball entered the sensor once: {out:?}");
+    assert_eq!(out[1..], ["20", "0"], "{out:?}");
+}
+
+/// Two worlds that differ only in /pass are two worlds, not one cached.
+#[test]
+fn a_sensor_and_a_pocket_are_different_worlds() {
+    let out = world_movie(
+        "/a << /Gravity [0 0] /Pockets [[0 40 100 20]] >> worldnew def
+         /b << /Gravity [0 0] /Pockets [[0 40 100 20 /pass]] >> worldnew def
+         a 50 70 0 -200 worldadd pop  b 50 70 0 -200 worldadd pop
+         /step { a dt worldstep b dt worldstep } def",
+        "a worldcount == b worldcount == a /Id get b /Id get ne ==",
+        1.0,
+    );
+    assert_eq!(out, ["0", "1", "true"]);
+}
+
+#[test]
+fn removing_from_a_pocket_that_is_not_there_is_refused() {
+    let src = "%!PS\n<< /Size [100 100] /Duration 1 >> animation /pkphysics use
+/w << /Pockets [[0 0 10 10]] >> worldnew def w 1 worldpocketclear pop /scene { } def";
+    let err = Movie::load(src, &Options::default())
+        .err()
+        .expect("accepted");
+    assert!(err.to_string().contains("no pocket 1"), "{err}");
+    let src = "%!PS\n<< /Size [100 100] /Duration 1 >> animation /pkphysics use
+<< /Pockets [[0 0 10 10 /through]] >> worldnew pop /scene { } def";
+    let err = Movie::load(src, &Options::default())
+        .err()
+        .expect("accepted");
+    assert!(err.to_string().contains("/pass"), "{err}");
 }
