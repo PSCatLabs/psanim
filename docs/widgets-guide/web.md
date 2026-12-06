@@ -263,45 +263,46 @@ driven by Playwright, at the context's rate of 48 kHz:
   `cargo test` (`web/test/audio.test.mjs`).
 - All eighteen visualizers in `widgets/visualizers/` opened from their
   files and drew while a generated 40 s test song played (`file:`), in a
-  Worker at their 30 frames a second. Each frame's drawing time, in the
-  widget's Worker (mean over about 4 s, a 720-pixel-wide widget):
+  Worker, each at its 30 frames a second (120 frames in 4 s). Each
+  frame's drawing time in the widget's Worker, the mean over those 4 s,
+  for a widget 720 pixels wide (a device pixel ratio of 1):
 
   | Visualizer | ms a frame |
   |---|---|
   | bars | 0.7 |
   | fire | 5.4 |
   | goniometer | 2.4 |
-  | harmonograph | 7.3 |
+  | harmonograph | 7.4 |
   | ink | 4.0 |
-  | lasers | 8.3 |
+  | lasers | 8.4 |
   | murmuration | 4.0 |
-  | neon | 11.4 |
-  | orrery | 6.4 |
-  | pets | 2.5 |
-  | ridgelines | 10.1 |
+  | neon | 11.6 |
+  | orrery | 6.6 |
+  | pets | 2.4 |
+  | ridgelines | 10.3 |
   | scope | 4.5 |
-  | spectrum | 7.3 |
+  | spectrum | 7.1 |
   | starfield | 7.4 |
-  | synthwave | 13.0 |
+  | synthwave | 12.7 |
   | tunnel | 2.1 |
-  | twiddle | 8.0 |
-  | waterfall | 3.6 |
+  | twiddle | 8.1 |
+  | waterfall | 3.5 |
 
-  bars, scope and twiddle were also run for 12 s each (0.8, 4.5 and
-  8.0 ms a frame, at most 2.1, 6.3 and 9.4 ms), and looked at. The
-  analysis itself costs the page's own thread about 11 to 14 ms per
+  bars, scope and twiddle were also run for 12 s each (0.75, 4.5 and
+  8.0 ms a frame on average, at most 1.5, 5.6 and 11.0 ms), and looked
+  at. The analysis itself costs the page's own thread 10 to 12 ms per
   second of sound (about 1%). The visualizers are written at 30 frames
   a second and a widget draws at most at its program's rate, so there
   is no 60 fps number.
-- In silence (the end of the song) scope and twiddle slept through every
-  frame; bars kept drawing (90 frames in 3 s), though the same feed
-  gave it the same zeros. Why bars does not sleep is not found yet.
+- In silence (the last seconds of the song, played to its end) bars,
+  scope and twiddle slept through every frame (90 of 90 in 3 s).
 - The microphone refused (a browser context with no permission): the
   widget says so, `psanim-audio` gives `denied`, and bars rests on "no
   audio feed", sleeping. An `#id` element of the page was heard too. A
   removed widget, and one scrolled out of sight, paused its file and
-  let its feed go, and started again on coming back.
+  let its feed go; the removed one, put back, played and listened again.
 
-**Not run for sound:** a real microphone (only the refused one), Firefox,
+**Not run for sound:** a real microphone (only the refused one), a
+hidden tab (only in the Node tests' fake page), Firefox,
 Safari, a phone, a rate other than 48 kHz in the browser (44.1 kHz is
 covered in Node), and a feed left running for hours.

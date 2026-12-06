@@ -191,6 +191,9 @@ export class PsAnimWidget extends HTMLElement {
     // Refused or failed before (a file the browser would not play without
     // a click): this click tries again.
     else if (this.feed && (this.feed.state === "denied" || this.feed.state === "error") && this.audioHeld) this.feed.acquire(this);
+    // Still starting: a listen() outside a gesture waits for the context to
+    // be allowed to run, which this click allows.
+    else if (this.feed?.state === "starting") this.feed.ctx?.resume().catch(() => {});
   }
 
   /** What the `audio` attribute names: "mic", "file:URL", or the page's

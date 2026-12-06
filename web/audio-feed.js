@@ -159,10 +159,11 @@ export class AudioFeed {
       const ctx = (this.ctx ??= audioContext());
       const resumed = ctx.state === "running" ? null : ctx.resume();
       let node;
+      let made = null; // a node this start made, which only it may disconnect
+      let stream = null; // the microphone's stream this start opened
       const src = this.source;
       if (src === "mic") {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error("this browser gives no microphone here (it needs https or localhost)");
-        let stream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -178,7 +179,7 @@ export class AudioFeed {
         }
         if (stale()) { stream.getTracks().forEach((t) => t.stop()); return; }
         this.stream = stream;
-        node = this.micNode = ctx.createMediaStreamSource(stream);
+        node = made = this.micNode = ctx.createMediaStreamSource(stream);
       } else if (typeof src === "string" && src.startsWith("file:")) {
         if (!this.element) {
           const el = (this.element = new Audio());
@@ -193,7 +194,7 @@ export class AudioFeed {
       } else if (typeof HTMLMediaElement !== "undefined" && src instanceof HTMLMediaElement) {
         node = elementSource(ctx, src);
       } else if (typeof MediaStream !== "undefined" && src instanceof MediaStream) {
-        node = this.micNode = ctx.createMediaStreamSource(src);
+        node = made = this.micNode = ctx.createMediaStreamSource(src);
       } else if (typeof AudioNode !== "undefined" && src instanceof AudioNode) {
         node = src;
       } else {
@@ -201,7 +202,14 @@ export class AudioFeed {
       }
       await tapModule(ctx);
       if (resumed) await resumed;
-      if (stale()) return this.#disconnect(node);
+      if (stale()) {
+        // Stopped (or started again) while this one waited. An element's
+        // source node stays as it is: it is the element's way to the
+        // speakers, for good.
+        made?.disconnect();
+        stream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const tap = new AudioWorkletNode(ctx, "psanim-tap", {
         numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
         channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers",
@@ -222,10 +230,6 @@ export class AudioFeed {
       this.#teardown();
       this.#status("error", String(e?.message ?? e));
     }
-  }
-
-  #disconnect(node) {
-    if (node && node !== this.source) try { node.disconnect(); } catch { /* already */ }
   }
 
   #chunk(chunk) {
