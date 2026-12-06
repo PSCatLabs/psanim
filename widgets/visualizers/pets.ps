@@ -397,6 +397,8 @@ ifelse
 /links {
   form 3 eq quiet not and {
     /hy floory pp0 /Hop get cy add 0.1 sub S mul add def
+    % let go as they settle, before their arms come down
+    1 settle 3 mul sub 0 max setalpha
     0.3 S mul setlinewidth 1 setlinecap
     0 1 5 { /i exch def
       /xa i 60 mul 30 add sh add def
@@ -407,6 +409,7 @@ ifelse
         xa dx add 30 add hy moveto 8 0 rlineto stroke
       } forall
     } for
+    1 setalpha
   } if
 } def
 

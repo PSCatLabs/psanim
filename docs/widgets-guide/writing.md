@@ -324,6 +324,8 @@ while no tempo is followed (the first seconds, music with no steady
 pulse), so keep a fallback. The catalog's Twiddle, listening (`/Beat
 /audio`), takes each step as long as the tempo's beat.
 
+`pets.ps` (twiddle's troupe of six cartoon animals) is the one to read for a cast drawn with pkfigure's rig, a formation for each pattern of 16 beats (`16 audiopattern`), and a beat that counts only if there was sound at it: the tempo tracker can place one just after the music stops, so it reads the level at each beat's fixed time (`signalbetween`, which a quiet frame may read) and steps only to the newest heard one.
+
 `scope.ps` (an oscilloscope) is the one to read for drawing the waveform banks: `/audio.wave.l 128 signalbank` and `.r`, already triggered by the producer, a gain that follows a peak hold of `audio.level` (the banks have no past to read), a bloom under the trace instead of a persistent fade (which could not sleep), and `/audio.wave.l.0 hassignal` for a host that gives none.
 
 `ridgelines.ps` (the spectrum's recent past as stacked ridges, each one moment's sixteen bands) is the one to read for drawing the past: a grid of times read with `signalbetween` (16 reads a frame, one a band), so each ridge keeps its shape and only slides, `signalseries` for the resting frames, and a nearer shape hiding what is behind it (a fill in the panel, a clip in the transparent menu bar).
