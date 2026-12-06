@@ -217,9 +217,9 @@ compact 1 eq {
   /tn quiet { quietsince QuietFor add } { now } ifelse def
   /Trn /audio.level 1 0 tn audiophaseat def
   /Trt /audio.level 1 0 tn 0.5 sub audiophaseat def
-  /bd live { 16 4 0.04 bandsheld } { [ 16 { 0 } repeat ] } ifelse def
+  /bd live quiet not and { 16 4 0.04 bandsheld } { [ 16 { 0 } repeat ] } ifelse def
   /okick live quiet not and { 0.18 beatpulse } { 0 } ifelse def
-  /lv live { /audio.level 4 0.04 heldsignal 0.1 sub 0.6 div 0 max 1 min } { 0 } ifelse def
+  /lv live quiet not and { /audio.level 4 0.04 heldsignal 0.1 sub 0.6 div 0 max 1 min } { 0 } ifelse def
   % Every planet's angle, now and half a second before.
   /th [ 0 1 np 1 sub {
     /pi exch def /pb bandof pi get def
