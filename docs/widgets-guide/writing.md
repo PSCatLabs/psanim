@@ -216,9 +216,10 @@ in the clone).
 An audio visualizer is a widget on the `audio` feed: the same program in
 the menu bar (small) and in its panel (large), following whatever plays.
 The visualizers live in `widgets/visualizers/` in the clone, outside any
-host, so the Mac app and a page can both reach them. A host finds them by
-listing the folder; there is no registry. `bars.ps` is the first one and
-the one to copy.
+host, so the Mac app and a page can both reach them. There is no
+registry: a visualizer is a file in the folder, and `play-visualizer.sh
+--list` and the tests find them by listing it (a host's config names the
+file it runs). `bars.ps` is the first one and the one to copy.
 
 ```sh
 ./play-visualizer.sh --list                  # the visualizers there are
@@ -271,7 +272,17 @@ silence must let it: read steady things only (the held bands, which rest
 at 0; `beatpulse` and `onsetpulse`, which rest at 0 between flashes),
 not `sinceaudiobeat`, `sinceevent` or `now`, which change every frame.
 The tests check that every visualizer in the folder sleeps through the
-fixture's silence, in both sizes.
+fixture's silence, in both sizes. A frame that reads more than 4096
+inputs never sleeps, and each held read is `steps` of them: sixteen
+bars and sixteen caps at `4 0.04` and `6 0.1` are 160.
+
+**Onsets are sparse in sustained sound.** A producer reports an onset
+where the level jumps 18 dB above the quietest of the 50 ms before it:
+a kick over a quiet pad, a hat, a piano note after a rest. Over a loud
+sustained pad few sounds clear that, so a visualizer must look right
+with few onsets and long gaps between beats. `/BeatLevel` 0.3 was tuned
+on the fixture's synthetic music; real songs may want another value
+(`audiorules`).
 
 A small visualizer, whole:
 

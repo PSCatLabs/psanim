@@ -37,7 +37,8 @@ current state lives"). Never commit a status or handoff note.
   libraries disagree, or if a PSCat library already uses a name.
 - **The pk libraries** are PostScript in `crates/psanim/lib/`, compiled
   into the binary and loaded by a movie with `/pkmotion use`; their
-  native halves are in `src/vocab.rs`, `src/motion.rs`, `src/code.rs`.
+  native halves are in `src/vocab.rs`, `src/motion.rs`, `src/code.rs`,
+  `src/listen.rs` (pkaudio's beat and silence rules).
   `docs/vocabulary-design.md` says why they are shaped as they are.
   Library words that run a caller's procedure must not leave a
   dictionary open around it.

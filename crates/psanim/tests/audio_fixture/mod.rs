@@ -145,6 +145,13 @@ const CHORDS: [[f64; 3]; 4] = [
 /// lead two octaves above the chord's top note swelling every four
 /// seconds, and a hat of noise on each off-beat. The noise comes from a
 /// fixed generator, so the sound is the same on every run.
+///
+/// Not twiddle's mix: the pad (0.08 a note there) is 0.01 here, the lead
+/// 0.012 (0.1 there), and the hat louder and longer (0.5, decaying at 40
+/// a beat, against 0.15 at 60). The producers' onset rule wants a frame
+/// 18 dB above the quietest of the 50 ms before it, and over twiddle's
+/// sustained pad and lead it found 4 onsets in 38 s; with this mix it finds
+/// each kick and each hat.
 pub fn music(rate: u32) -> Vec<f32> {
     let end = MUSIC_SECTIONS[MUSIC_SECTIONS.len() - 1].2;
     let n = (end * rate as f64) as usize;

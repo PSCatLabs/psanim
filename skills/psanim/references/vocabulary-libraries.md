@@ -982,7 +982,7 @@ The largest of `steps` readings of signal name taken dt seconds apart back from 
 
 `-  audiobeats  n`
 
-How many beats there have been. A live feed has onsets, not beats (on a piano rag every note is an onset), so a beat is an onset (`audio.onset`) whose `audio.level` at its time is at least /BeatLevel and that comes at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. An onset counts once a level reading at or after it has arrived, so live a beat lands up to one reading late; a beat once counted stays counted, live as offline.
+How many beats there have been. A live feed has onsets, not beats (on a piano rag every note is an onset), so a beat is an onset (`audio.onset`) whose `audio.level` at its time is at least /BeatLevel and that comes at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. An onset counts once a level reading at or after it has arrived, so live a beat lands up to one reading late; from the feed's first level reading on, a beat once counted stays counted, live as offline.
 
 ### `sinceaudiobeat`
 

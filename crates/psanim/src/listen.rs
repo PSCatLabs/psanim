@@ -17,7 +17,10 @@
 //! reading. Until then it, and every onset after it, waits. A decision
 //! uses only the readings either side of the onset's time, which a host
 //! that records in time order never changes, so a beat once counted stays
-//! counted, live as offline. Two cases where readings go:
+//! counted, live as offline, from the feed's first level reading on: an
+//! onset heard before any level has arrived passes the threshold for now,
+//! and is judged again if a reading at or before its time then lands.
+//! Two cases where readings go:
 //!
 //! - **Readings let go** (a feed longer than [`Signals::MAX_RECORDED`]
 //!   readings): an onset older than the oldest reading kept is counted as

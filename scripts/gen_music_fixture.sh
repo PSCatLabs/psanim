@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Regenerate the visualizers' fixture, widgets/visualizers/fixture/music.csv:
-# synthetic music (a port of twiddle's viz/signals.py Music: a kick at
-# 120 bpm, chords every two bars, off-beat hats), the same 24 dB down,
+# synthetic music (after twiddle's viz/signals.py Music: a kick at
+# 120 bpm, chords every two bars, off-beat hats; remixed with a quieter pad
+# and lead and a louder hat, so the producers' onset rule finds the kicks
+# and hats: `music` says why), the same 24 dB down,
 # silence, and the music again, analyzed by the audio contract's reference
 # producer (crates/psanim/tests/audio_fixture/mod.rs, `music` and
 # `music_csv`). The test `the_fixture_is_what_its_generator_writes` fails

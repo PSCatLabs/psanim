@@ -762,6 +762,14 @@ Xcode; Swift Testing ships with them), one external display at scale
   40 pixels and 0.22 ms at 720 by 360, so most of the cost is the host's
   per frame (the image made and set), not the movie or the analysis. A
   silent file: 1014 of 1016 frames slept, 0.61 s of CPU in 30 s.
+  Rewritten on pkaudio as `widgets/visualizers/bars.ps` (#288), it draws
+  the same pixels (every frame of the music fixture, the sweep and the
+  clicks, both views, byte for byte against `visualizer.ps` on the
+  binary built from main) at the same cost: medians of 0.05 to 0.07 ms at 80 by 40
+  and 0.21 to 0.22 ms at 720 by 360, three runs of each interleaved on
+  an Apple M4. The panel now sleeps in silence after sound too: its onset
+  light reads `onsetpulse`, steady at 0 between onsets, where
+  `sinceevent` changed every frame.
 
 - **The per-frame image path** (#273), on macOS 27.2.1, one 3440 by
   1440 display at scale 1, the machine shared and loaded (load average
