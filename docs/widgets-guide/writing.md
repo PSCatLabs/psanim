@@ -305,6 +305,8 @@ live and from a CSV, stops when `audioquiet`, and sleeps in silence.
 
 `scope.ps` (an oscilloscope) is the one to read for drawing the waveform banks: `/audio.wave.l 128 signalbank` and `.r`, already triggered by the producer, a gain that follows a peak hold of `audio.level` (the banks have no past to read), a bloom under the trace instead of a persistent fade (which could not sleep), and `/audio.wave.l.0 hassignal` for a host that gives none.
 
+`ridgelines.ps` (the spectrum's recent past as stacked ridges, each one moment's sixteen bands) is the one to read for drawing the past: a grid of times read with `signalbetween` (16 reads a frame, one a band), so each ridge keeps its shape and only slides, `signalseries` for the resting frames, and a nearer shape hiding what is behind it (a fill in the panel, a clip in the transparent menu bar).
+
 A small visualizer, whole:
 
 ```postscript

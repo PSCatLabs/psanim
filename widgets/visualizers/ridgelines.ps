@@ -1,0 +1,245 @@
+%!PS
+% ridgelines: the spectrum's recent past as stacked ridges. Each ridge is
+% one moment's sixteen bands, smoothed into a curve; the newest stands at
+% the front and the rest recede behind it, each older ridge a little higher
+% up and a little narrower, so the sound flows away like a range of hills.
+% Each ridge is filled in the background's colour (a faint tint of its
+% own) before its crest is stroked, so a nearer ridge hides what is behind
+% it. The technique is the gallery film `ridgelines`'s (a stack of closed
+% shapes drawn back to front); the look is not an album cover's: bass at the
+% left, treble at the right, a navy night, crests going from amber in front
+% through teal to indigo at the back, in a serif italic.
+%
+% It reads only the audio contract's names (docs/audio.md), so it runs from
+% a --signals CSV, the microphone or a file:
+%   audio.band.0 ... audio.band.15   the ridge's heights, gated (gatelevel)
+%   audio.level                      to know whether there is a feed
+%   audio.onset                      a brief brightening of the front ridges
+% and holds nothing: every frame is drawn from the recorded past.
+%
+% The history is `signalbetween` on a grid, not `signalseries`. A series'
+% readings move with `now`, so each ridge would be re-sampled from the
+% sound every frame and shimmer; here a ridge is the sound at one grid
+% time (every 0.1 s, 0.4 s in the menu bar) and keeps its shape for life,
+% and only its place changes, sliding smoothly with the clock. Sixteen
+% `signalbetween` reads a frame, one a band: a read is one input however
+% many readings it returns (the sleep limit is 4096 inputs a frame). Each
+% ridge is the largest of the three readings around its time (a third of
+% the grid apart), so a click between two ridges still shows in one, and
+% the newest ridge is 0.06 s old, the least a live reading can be late by.
+%
+% Silence: once `audioquiet` the ridges stop sliding and are drawn from
+% `signalseries` at fixed places, so the recent past drains away as it
+% leaves (no jump when the grid stops) and then rests flat. That frame
+% reads no clock, and once the whole history is quiet it reads the same
+% every frame, so the host sleeps. No feed at all: the ridges lie flat and
+% a note says so.
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
+% it as a noise reference: 0.17 ms panel, 0.06 ms compact): the panel 2.5 ms,
+% about half of it the program's own arithmetic (24 ridges of 18 points) and
+% half the paint (24 fills and strokes); compact 0.31 ms. Well inside the 33 ms
+% of the declared 30 fps, about 8% of a core while music plays. Silence sleeps.
+%
+% /Compact 1 (the menu bar): five ridges in white. The background is
+% transparent, so a ridge cannot hide those behind it with a fill; the
+% ridges are drawn front to back, and each one is clipped out of what comes
+% after it.
+% /Compact 0 (the panel): 24 ridges in colour.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: ridgelines) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.035 0.04 0.09] /Title (Audio visualizer: ridgelines) >> animation }
+ifelse
+/pkaudio use
+<< /Gate gate >> audiorules
+
+/rlbg [0.035 0.04 0.09] def            % the panel's background
+
+% ---- the shape of the range ----
+% rln ridges deep, one every rldt seconds; the newest at the front (slot 0),
+% the slot of a ridge going up by one for each rldt it is older.
+% base0/base1: the baseline of the front and the back ridge; amp0/amp1: how
+% high a band of 1 stands in each; hw0/hw1: half the width of each.
+compact 1 eq {
+  /rln 5 def /rldt 0.4 def
+  /rlbase0 2.5 def /rlbase1 11 def /rlamp0 8 def /rlamp1 6 def
+  /rlhw0 19 def /rlhw1 13 def /rlcx 20 def
+} {
+  /rln 24 def /rldt 0.1 def
+  /rlbase0 15 def /rlbase1 104 def /rlamp0 84 def /rlamp1 42 def
+  /rlhw0 166 def /rlhw1 106 def /rlcx 180 def
+} ifelse
+/rllag 0.06 def                        % a live reading can be this late
+/rlsub 3 def                           % readings a ridge takes the largest of
+
+% Where each of the 18 points of a ridge stands across it (0 to 1: the two
+% ends at rest, then the 16 bands), and how much of its height each keeps:
+% the hills fall away to the ends.
+/rlxf [ 0 1 17 { 17 div } for ] def
+/rlenv [ 0 1 17 { rlxf exch get 180 mul sin 0.6 exp } for ] def
+/rlnames [ 0 1 15 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
+/rlpx 18 array def
+/rlpy 18 array def
+
+% ---- the history ----
+% -> [ ridge0 ... ridgeN ]    each ridge the 16 gated bands
+%   Ridge i is the sound at grid time (kk - i) rldt, kk the newest grid index
+%   not later than now less the lag. Sets rlfrac, how far past that time the
+%   clock is (0 to 1 grid steps), which slides every ridge.
+/rlgrid {
+  signaltime rllag sub rldt div dup floor cvi /rlkk exch def
+  rlkk sub /rlfrac exch def
+  /rlh rldt rlsub div def
+  /rlt0 rlkk rln sub rldt mul rlh sub def
+  /rlt1 rlkk rldt mul rlh add def          % 3 rln + 3 readings, rlh apart: ridge i's own at 3 (rln - i) + 1
+  /rlcols [ rlnames { /rlnm exch def rlnm rlt0 rlt1 rln rlsub mul rlsub add signalbetween } forall ] def
+  [ 0 1 rln {
+      /rli exch def
+      /rlc rln rli sub rlsub mul 1 add def          % the reading at the ridge's own time
+      [ 0 1 15 {
+          /rlk exch def
+          /rlcol rlcols rlk get def
+          rlcol rlc 1 sub get rlcol rlc get max rlcol rlc 1 add get max gatelevel
+        } for ]
+    } for ]
+} def
+
+% -> the same shape from signalseries: the last rln rldt seconds, one
+% reading a ridge, the newest first. Nothing in it moves with the clock but
+% what the sound did. Sets rlfrac 0.
+/rlseries {
+  /rlfrac 0 def
+  /rlcols [ rlnames { rldt rln mul rln 1 add signalseries } forall ] def
+  [ 0 1 rln {
+      /rli exch def
+      [ 0 1 15 { rlcols exch get rln rli sub get gatelevel } for ]
+    } for ]
+} def
+
+% All flat, for no feed.
+/rlflat { [ 0 1 rln { pop [ 16 { 0 } repeat ] } for ] } def
+
+% ---- a ridge ----
+% The 18 points of ridge values v at slot s: sets rlpx, rlpy, rlyb, rlu.
+/rlpoints {
+  /rlv exch def /rls exch def
+  /rlu rls rln div def
+  /rlborn rls 0.6 div 1 min def                  % a new ridge fades in over its first slots
+  /rlyb rlbase0 rlbase1 rlbase0 sub rlu mul add def
+  /rlhw rlhw0 rlhw1 rlhw0 sub rlu mul add def
+  /rlamp rlamp0 rlamp1 rlamp0 sub rlu mul add def
+  0 1 17 {
+    /rlj exch def
+    rlpx rlj rlcx rlhw sub rlhw 2 mul rlxf rlj get mul add put
+    rlpy rlj
+      rlj 0 eq rlj 17 eq or { rlyb } {
+        rlyb rlv rlj 1 sub get 1.15 exp rlamp mul rlenv rlj get mul add
+      } ifelse
+    put
+  } for
+} def
+
+% The crest as a path: Catmull-Rom through the 18 points, as Beziers, never
+% dipping below the baseline.
+/rlcrest {
+  rlpx 0 get rlpy 0 get moveto
+  0 1 16 {
+    /rli1 exch def
+    /rli0 rli1 1 sub 0 max def  /rli2 rli1 1 add def  /rli3 rli1 2 add 17 min def
+    rlpx rli1 get  rlpx rli2 get rlpx rli0 get sub 6 div add
+    rlpy rli1 get  rlpy rli2 get rlpy rli0 get sub 6 div add  rlyb max
+    rlpx rli2 get  rlpx rli3 get rlpx rli1 get sub 6 div sub
+    rlpy rli2 get  rlpy rli3 get rlpy rli1 get sub 6 div sub  rlyb max
+    rlpx rli2 get rlpy rli2 get curveto
+  } for
+} def
+
+% The panel's colours by depth u (0 front, 1 back): crests amber, then teal,
+% then indigo; the hills are a faint tint of their crest over the background,
+% and the whole thing fades into the night with distance.
+/rlamber [1.0 0.80 0.38] def
+/rlteal [0.22 0.78 0.70] def
+/rlindigo [0.30 0.32 0.68] def
+/rlcrestcolor {                        % u -> [r g b]
+  dup 0.5 lt
+    { 2 mul rlamber rlteal between }
+    { 0.5 sub 2 mul rlteal rlindigo between }
+  ifelse
+} def
+
+% The panel's ridge: slot s, values v, brightened by f (0 to 1).
+/rlpanel {
+  /rlf exch def
+  rlpoints
+  /rlcc rlu 1.5 exp 0.55 mul  rlu rlcrestcolor  rlbg  between def     % the crest, fogged
+  /rlfill 0.05 rlbg rlcc between def                                 % the hill: the night, tinted
+  rlf 0.5 mul 1 rlu sub mul  rlcc  [ 1 1 1 ]  between /rlcc exch def  % lit by an onset
+  rlcrest
+  gsave
+    rlpx 17 get -2 lineto rlpx 0 get -2 lineto closepath
+    rlfill aload pop setrgbcolor rlborn setalpha fill
+  grestore
+  % The farthest slot lets go of the picture.
+  1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlborn mul setalpha
+  rlcc aload pop setrgbcolor
+  1.5 rlu 0.8 mul sub setlinewidth
+  1 setlinejoin
+  stroke
+  1 setalpha
+} def
+
+% The menu bar's ridge: white, clipped out of what comes after.
+/rlmini {
+  rlpoints
+  rlcrest
+  gsave
+    1 setgray
+    1 rlu 0.88 sub 0 max 0.12 div 1 min sub 1 rlu 0.6 mul sub mul rlborn mul setalpha
+    0.9 setlinewidth 1 setlinejoin
+    stroke
+  grestore
+  rlpx 17 get -2 lineto rlpx 0 get -2 lineto closepath
+  0 -1 moveto 40 0 rlineto 0 22 rlineto -40 0 rlineto closepath
+  eoclip newpath
+} def
+
+% ---- a note ----
+/rlnote {
+  /Palatino-Italic findfont 11 selectfont
+  0.52 0.45 0.68 sethsbcolor 0.9 setalpha
+  14 164 moveto show
+  1 setalpha
+} def
+
+/scene {
+  /rllive /audio.level hassignal def
+  rllive {
+    audioquiet { rlseries } { rlgrid } ifelse
+  } {
+    /rlfrac 0 def rlflat
+  } ifelse
+  /rlrs exch def
+  compact 1 eq {
+    gsave
+      % front to back, each ridge clipped out of the ones behind it
+      0 1 rln {
+        /rlri exch def
+        rlri rlfrac add dup rln le {
+          rlrs rlri get rlmini
+        } { pop } ifelse
+      } for
+    grestore
+  } {
+    0.22 onsetpulse /rlpulse exch def
+    rln -1 0 {
+      /rlri exch def
+      rlri rlfrac add dup rln le {
+        rlrs rlri get rlpulse rlpanel
+      } { pop } ifelse
+    } for
+    rllive { audioquiet { (ridgelines: quiet) } { (ridgelines) } ifelse } { (no audio feed) } ifelse
+    rlnote
+  } ifelse
+} def
