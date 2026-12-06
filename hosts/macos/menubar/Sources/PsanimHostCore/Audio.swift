@@ -319,8 +319,10 @@ public struct WaveTail: Sendable {
 
     public init(frames: Int) {
         self.frames = max(1, frames)
+        // Two buffers, not one shared: a shared one would be copied on the
+        // audio thread at the first write.
         left = [Float](repeating: 0, count: self.frames)
-        right = left
+        right = [Float](repeating: 0, count: self.frames)
     }
 
     /// Append `count` frames: sample `i` of the left is `l[i * lStride]`,

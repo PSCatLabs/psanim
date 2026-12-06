@@ -39,10 +39,10 @@ final class SampleQueue: Sendable {
         state = OSAllocatedUnfairLock(initialState: s)
     }
 
-    /// On the audio thread: `frames` samples of the list's first two
-    /// channels (in one interleaved buffer or two), averaged for the
-    /// analyzer and kept as they are for the waveform banks; a mono
-    /// buffer is both.
+    /// On the audio thread: `frames` samples of each of the list's buffers,
+    /// every channel averaged for the analyzer (an interleaved buffer's
+    /// too), and the first two channels kept as they are for the waveform
+    /// banks (a mono buffer is both).
     func write(_ list: UnsafeMutableAudioBufferListPointer, frames: Int, time: Double) {
         // The first two channels, each a base pointer and a stride (no
         // array: the audio thread does not allocate).
@@ -64,9 +64,22 @@ final class SampleQueue: Sendable {
             if s.stamp == nil { s.stamp = (s.written, time) }
             let start = s.pending.count
             s.pending.append(contentsOf: repeatElement(0, count: frames))
+            var channels = 0
+            for buf in list {
+                guard let data = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                let stride = max(1, Int(buf.mNumberChannels))
+                let m = min(frames, Int(buf.mDataByteSize) / (4 * stride))
+                for c in 0..<stride {
+                    for i in 0..<m { s.pending[start + i] += data[i * stride + c] }
+                }
+                channels += stride
+            }
+            if channels > 1 {
+                let k = 1 / Float(channels)
+                for i in start..<(start + frames) { s.pending[i] *= k }
+            }
             if let (l, ls) = left {
                 let (r, rs) = right ?? (l, ls)
-                for i in 0..<n { s.pending[start + i] = (l[i * ls] + r[i * rs]) * 0.5 }
                 s.tail?.append(l: l, lStride: ls, r: r, rStride: rs, count: n)
             }
             s.written += frames

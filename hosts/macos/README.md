@@ -285,9 +285,9 @@ first sound comes.
   `menubar/Info.plist`). Refused, the feed says so in the panel and on
   stderr, and the movie's `/audio.level hassignal` stays false. Choosing
   another input, or plugging in headphones, restarts the feed on the new
-  device. The analysis hears the mean of the device's first two
-  channels; the waveform banks are those two (a mono input gives the
-  same on both sides).
+  device. The analysis hears the mean of all the device's channels; the
+  waveform banks are its first two (a mono input gives the same on both
+  sides).
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
   anything `AVAudioFile` reads (tried: 16-bit and 32-bit float WAV, AIFF,
   AAC in M4A), its first two channels, at most its first 6 minutes (kept in memory, 138 MB
@@ -790,9 +790,13 @@ Xcode; Swift Testing ships with them), one external display at scale
   sound below the floor reading exactly 0, and the stereo ring's order
   across its wrap. `--render-once --at 20` of a throwaway scope and
   goniometer reading the banks, from `maple-leaf-rag.m4a` (AAC, 44.1
-  kHz): a trace starting at a rising crossing, peak 0.15. The app's own
-  path (the stereo source node, the ring the audio thread fills) was not
-  run: the screen was locked, and the host draws nothing then.
+  kHz, stereo): a trace starting at a rising crossing, peak 0.15. The
+  app itself with `--timer --stats`, both views as menu-bar surfaces,
+  muted file feeds looping: `bars.ps` on the sweep drew 30 frames and
+  took 100 audio rows a second, as before; the throwaway scope on the
+  song drew 30 frames a second and slept only its first 7 frames,
+  before the first sound came and while the banks were absent. The
+  microphone was not opened.
 
   **Cost per frame**, the release host's library calls, in a throwaway
   build timing 3000 frames of each, three runs of three surfaces: making
