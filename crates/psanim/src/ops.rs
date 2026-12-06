@@ -2063,6 +2063,44 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         drop(c);
         push_scope(ctx, TimeScope::window(t, dur))
     });
+    // at speed dur before after .placephase t phase
+    //                          `place`'s rule: the instance's time on the
+    //                          innermost clock (held at 0 before its start
+    //                          under /Before /hold) and /hide, /live,
+    //                          /loop (past its end, to wrap) or /hold (past
+    //                          its end, held). Kept as a read (see
+    //                          `Ctx::place_phase`).
+    reg(interp, ctx, ".placephase", |i, ctx| {
+        use crate::reads::{PlaceEnd, PlacePhase, Placing};
+        let is = |v: &Value, n: &str| matches!(v, Value::Name(x) if x == n);
+        let after = i.pop_value()?;
+        let before = i.pop_value()?;
+        let dur = i.pop_f64()?;
+        let speed = i.pop_f64()?;
+        let at = i.pop_f64()?;
+        let placing = Placing {
+            at,
+            speed,
+            dur,
+            hold_before: is(&before, "hold"),
+            after: if is(&after, "loop") {
+                PlaceEnd::Loop
+            } else if is(&after, "hold") {
+                PlaceEnd::Hold
+            } else {
+                PlaceEnd::Hide
+            },
+        };
+        let (t, phase) = ctx.borrow().place_phase(placing);
+        i.push_real(t);
+        i.push_name(match phase {
+            PlacePhase::Hidden => "hide",
+            PlacePhase::Live => "live",
+            PlacePhase::Looped => "loop",
+            PlacePhase::Held => "hold",
+        });
+        Ok(())
+    });
     // dur seed .compset -     the component's declaration has been read:
     //                         set its length and seed.
     reg(interp, ctx, ".compset", |i, ctx| {

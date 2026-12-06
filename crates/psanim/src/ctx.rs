@@ -466,6 +466,23 @@ impl Ctx {
         self.reads.promise_steady(if top { d } else { 0.0 });
     }
 
+    /// `place`: the instance's time and phase as the innermost clock gives
+    /// them. At the top of the movie's own scene that clock is the movie's,
+    /// so what is kept is only whether the instance is drawn (a probe): its
+    /// time is the component's own clock, and the component's reads of it
+    /// count. Anywhere else (inside a time scope or another component) it
+    /// is a read of the clock.
+    pub fn place_phase(&self, placing: crate::reads::Placing) -> (f64, crate::reads::PlacePhase) {
+        if self.scopes.len() <= 1 && self.comps.is_empty() {
+            let now = self.top_scope().t;
+            self.reads
+                .ask(crate::reads::Probe::Place(placing), &self.signals, now);
+            placing.phase(now)
+        } else {
+            placing.phase(self.scope().t)
+        }
+    }
+
     /// What the program reads of the host's inputs: `probe`'s answer at
     /// the moment, kept so a later frame can tell whether it would read
     /// the same. Signals are read on the movie's own clock.

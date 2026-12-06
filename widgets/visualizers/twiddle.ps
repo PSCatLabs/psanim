@@ -9,8 +9,8 @@
 %
 % His rule holds: nothing looks like a reaction to music unless it is one.
 % When the sound stops he settles and sleeps where he stands, with a z, the
-% set goes dark, and once pkaudio calls it quiet (audioquiet) the picture is
-% still and promises so (steadyfor), so a live host sleeps.
+% set goes dark, and once pkaudio calls it quiet (audioquiet) the picture
+% reads no clock, his included, so a live host sleeps.
 %
 % /Compact 1 (the menu bar): his head, antenna and bobble in white, for a
 %   template image, the face cut out of it: the head bobs on each beat, the
@@ -197,9 +197,5 @@ compact 0 eq {
     kitchen
     radio
     /tw << /Box [206 21 150 150] >> place
-    % Placing him reads the clock (his own clock runs from the movie's),
-    % but asleep in the quiet he draws the same at any time: say so, so a
-    % live host sleeps until the sound comes back.
-    quiet { duration steadyfor } if
   } ifelse
 } def
