@@ -161,6 +161,8 @@ without jitter. A ball struck harder than `/WakeSpeed` wakes. A resting
 ball rolls: nothing holds it on a slope, and rolling slows it to rest on
 a floor in a second or two.
 
+A live board at rest can sleep: `stepsettled` (modes.md, "Sleeping at rest").
+
 ## Cost, checkpoints and determinism
 
 - Measured on an Apple M4 (load average 4 to 5), 50 live balls on 150

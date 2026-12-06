@@ -862,6 +862,12 @@ Whether the host gave a signal of that name: to draw a "no data" state instead o
 
 A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).
 
+### `stepsettled`
+
+`-  stepsettled  -`
+
+In a simulation's `step`: a promise to a live host that the ticks after this one change nothing the scene shows, as long as the signals and events this tick read answer the same (a physics world whose balls all rest, nothing left to spawn, no glow still fading). The host can then sleep through the frames (`Movie::unchanged_at`) instead of drawing every one, and wakes when an input the tick read changes (read `/click eventcount` in every tick, not only some) or the scene's own reads do. Nothing is skipped: the frame drawn on waking runs every tick up to its time. The engine believes it only after two frames drawn under it at different ticks came out the same picture, so a step that promises while it still moves keeps drawing; past that it trusts the program: promise only while the next ticks would change nothing shown. Say it again each tick it holds. Outside a stateful movie's step it does nothing; it changes nothing offline.
+
 ## Viewports and libraries
 
 ### `within`

@@ -35,6 +35,19 @@
 //! times and their result stays, so a frame at the same number of ticks
 //! runs none of them again. Only the drawing of the frame itself counts.
 //!
+//! One exception (#358): a stateful movie's step can promise with
+//! `stepsettled` that the ticks after it change nothing the scene shows
+//! while what that tick read of the inputs answers the same (a physics
+//! world at rest). Then the reads of the tick the frame shows are kept,
+//! and a frame at a later tick is unchanged when they answer as before at
+//! the time of every tick since (an input that moved and came back between
+//! two frames was read by a tick in between) and the drawing's own reads
+//! do. The engine honours
+//! the promise only once two frames drawn under it at different ticks
+//! came out pixel for pixel the same, so a step that promises while its
+//! picture still moves does not sleep. Nothing is skipped when it wakes:
+//! the frame drawn then runs every tick up to its time.
+//!
 //! [`Ctx`]: crate::ctx::Ctx
 
 use std::cell::{Cell, RefCell};
@@ -432,6 +445,9 @@ pub(crate) struct Drawn {
     pub time: f64,
     pub ticks: Option<u64>,
     pub log: Log,
+    /// The tick it shows promised that later ticks change nothing shown
+    /// (`stepsettled`), and the engine believes it: what that tick read.
+    pub settled: Option<Log>,
 }
 
 /// The ticks a stateful or persistent movie's frame at `time` shows (the
@@ -445,15 +461,71 @@ pub(crate) fn ticks_at(meta: &Meta, time: f64) -> Option<u64> {
     }
 }
 
+/// The time of tick `tick` (the engine's own rule, in `Movie::tick`).
+pub(crate) fn tick_time(meta: &Meta, tick: u64) -> f64 {
+    tick as f64 * (1.0 / meta.tick_rate)
+}
+
+impl Log {
+    /// Whether a frame with these reads can be unchanged at another time:
+    /// it kept every read, and read no clock or promised `steadyfor`.
+    pub fn may_hold(&self) -> bool {
+        self.complete && (!self.time || self.steady.is_some())
+    }
+
+    /// How many input reads it kept.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether every input read, asked again at `time` (each blur sample
+    /// at its own offset), answers as it did. Within a promise (`steady`)
+    /// the seconds since an event do not matter; a new event does.
+    pub fn answers_same(&self, signals: &Signals, time: f64, steady: bool) -> bool {
+        self.entries.iter().all(|e| {
+            let g = time + e.offset;
+            match (&e.probe, e.count) {
+                (Probe::Since(name), Some((at, n))) if steady => {
+                    let (now_at, now_n) = signals.last_event_at(name, g);
+                    now_n == n && now_at.map(f64::to_bits) == at
+                }
+                _ => e.probe.ask(signals, g).fingerprint() == e.answer,
+            }
+        })
+    }
+}
+
 impl Drawn {
     /// Whether a frame at `time`, with `signals` as they are now, would read
-    /// exactly what this one read, and so draw the same picture.
-    pub fn unchanged_at(&self, meta: &Meta, signals: &Signals, time: f64) -> bool {
+    /// exactly what this one read, and so draw the same picture. At a later
+    /// tick of a settled step, `ticks_same(log, then, now)` says whether
+    /// every tick from `then` to `now - 1` would read what the settled tick
+    /// (`then - 1`) read: an input that moved and came back between two
+    /// frames was read by a tick in between.
+    pub fn unchanged_at(
+        &self,
+        meta: &Meta,
+        signals: &Signals,
+        time: f64,
+        ticks_same: impl FnOnce(&Log, u64, u64) -> bool,
+    ) -> bool {
         if !self.log.complete {
             return false;
         }
-        if ticks_at(meta, time) != self.ticks {
-            return false;
+        let ticks = ticks_at(meta, time);
+        if ticks != self.ticks {
+            // Later ticks of a settled step change nothing shown while what
+            // its tick read answers the same at every later tick's time.
+            let (Some(now), Some(then), Some(settled)) = (ticks, self.ticks, &self.settled) else {
+                return false;
+            };
+            if now < then
+                || time < self.time
+                || !settled.complete
+                || !ticks_same(settled, then, now)
+            {
+                return false;
+            }
         }
         // A promise covers later times only, up to its end: a loop's new
         // round (an earlier time) draws again.
@@ -464,18 +536,7 @@ impl Drawn {
         if self.log.time && time.to_bits() != self.time.to_bits() && !steady {
             return false;
         }
-        self.log.entries.iter().all(|e| {
-            let g = time + e.offset;
-            match (&e.probe, e.count) {
-                // Within the promise the seconds since an event do not
-                // matter; a new event does.
-                (Probe::Since(name), Some((at, n))) if steady => {
-                    let (now_at, now_n) = signals.last_event_at(name, g);
-                    now_n == n && now_at.map(f64::to_bits) == at
-                }
-                _ => e.probe.ask(signals, g).fingerprint() == e.answer,
-            }
-        })
+        self.log.answers_same(signals, time, steady)
     }
 
     pub fn summary(&self) -> FrameReads {
