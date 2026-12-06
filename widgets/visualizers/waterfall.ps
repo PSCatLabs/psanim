@@ -169,11 +169,14 @@ ifelse
   ] def
 } def
 
+% A reading as heat: gated, then spread (wfgain) and held at 1.
+/wfloud { gatelevel wfgain mul 1 min } bind def
+
 % The loudest of the readings from index a to b of band k, gated.
 /wfpeak {
   /wfb exch def /wfa exch def wfrd exch get /wfs exch def
   0  wfa 1 wfb { wfs exch get max } for
-  gatelevel
+  wfloud
 } def
 
 % [16 levels] of row r (1 is the oldest, wfn the newest)
@@ -203,7 +206,7 @@ ifelse
     [ 0 1 wfbands 1 sub {
         /wfk exch def
         wfrd wfk get dup length 1 sub get
-        wfnames wfk get wflag signalago max gatelevel
+        wfnames wfk get wflag signalago max wfloud
       } for ]
     wfytop wffrac wfrowh mul sub  wffrac wfrowh mul  wfrow
   } if
