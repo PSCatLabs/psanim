@@ -397,6 +397,7 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   reads of the clock. Reading the clock is coarse on purpose: a scene
   that opens a time scope reads it even if nothing in the scope would
   change, and draws every frame, as before.
+- **Placing a component** in the movie's own scene keeps only whether the instance is drawn (before its `/At`, past its end), not the clock: its own reads count, so a still instance sleeps (inside a time scope or another component, placing reads the clock).
 - **The inputs.** `signal`, `signalago`, `signalat`, `signalseries`,
   `signalbetween`, `hassignal`, `sinceevent` and `eventcount` are each
   kept with the answer they gave (a series as a hash), up to 4096 reads

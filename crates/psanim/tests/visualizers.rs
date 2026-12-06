@@ -526,12 +526,19 @@ fn every_visualizer_sleeps_through_silence() {
             let size = (m.meta().width, m.meta().height);
             let want = if compact { (40, 20) } else { (360, 180) };
             assert_eq!(size, want, "{name}");
-            m.render_at(31.0).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let asleep = m
+                .render_at(31.0)
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+                .premultiplied
+                .to_vec();
             assert!(
                 m.unchanged_at(32.0),
                 "{name} does not sleep in silence: it reads {:?}",
                 m.last_frame_reads()
             );
+            // And it is right to: the picture a second later is the same.
+            let later = m.render_at(32.0).unwrap().premultiplied.to_vec();
+            assert!(asleep == later, "{name} slept, but its picture moved");
             m.render_at(10.0).unwrap();
             assert!(!m.unchanged_at(10.5), "{name} sleeps through music");
         }

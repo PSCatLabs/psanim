@@ -14,7 +14,7 @@
 %   every 16 beats the form changes: a plain Julia set, a six-fold
 %                  kaleidoscope of it, a cubic (three-lobed) set, an
 %                  eight-fold kaleidoscope of that
-%   silence        (audioquiet) everything stops where it is and dims: a
+%   silence        (audioquiet) everything eases to a stop where it is and dims: a
 %                  still picture, and the host sleeps
 %
 % Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), 9-11 (the
@@ -66,6 +66,32 @@ compact 1 eq
 ifelse
 /pkaudio use
 << /Gate gate >> audiorules
+
+% /name base k t windphaseat phase     audiophaseat with its stop eased (#345)
+%   audiophase stops dead when audioquiet turns true. From the moment the
+%   sound fell quiet (quietsince) to then, this phase goes on at the speed
+%   it had and slows to a stop, arriving at the very place audiophase stops:
+%   it covers the same ground, a third faster at first (u + u^2 - u^3, u the
+%   share of the quiet hold gone). While the sound plays, and for a time
+%   before the quiet began, it is audiophaseat. A dip that ends within the
+%   hold leaves at most a quarter of its own travel to catch up. It reads
+%   steady things once the quiet has come (give it a t that is steady then).
+/windphaseat {
+  6 dict begin
+    /wpt exch def /wpk exch def /wpb exch def /wpn exch def
+    wpn wpb wpk wpt audiophaseat
+    wpt quietsince sub /QuietFor audiorule div 0 max 1 min
+    dup 0 gt {
+      /wpu exch def
+      wpn wpb wpk quietsince audiophaseat /wpa exch def
+      wpa sub 1 wpu 1 wpu sub mul add mul wpa add
+    } { pop } ifelse
+  end
+} def
+% /name base k windphase phase         the same, now (or, once quiet, when it began plus the hold)
+/windphase {
+  audioquiet { quietsince /QuietFor audiorule add } { now } ifelse windphaseat
+} def
 
 % The grid: y runs -1 to 1 over its height, x as far as the width takes it.
 /fgw compact 1 eq { 40 } { 180 } ifelse def
@@ -243,22 +269,22 @@ ifelse
     % rest is no jump (this reads the clock, but only while the frame is
     % awake anyway)
     /ffade 1 now quietsince sub 1.5 div 0 max 1 min sub def
-    /audio.level 0.03 0.3 audiophase 1.2 add
-    /audio.level 0.06 0.35 audiophase
-    /audio.level 0.1 0.3 audiophase
+    /audio.level 0.03 0.3 windphase 1.2 add
+    /audio.level 0.06 0.35 windphase
+    /audio.level 0.1 0.3 windphase
     0.5 beatpulse dup mul ffade mul
     0 6 0.1 bandheld 1 6 0.1 bandheld max 2 6 0.1 bandheld max ffade mul
     9 6 0.1 bandheld 10 6 0.1 bandheld max 11 6 0.1 bandheld max ffade mul
-    /audio.level 0.15 1.2 audiophase fbeats 0.12 mul add
+    /audio.level 0.15 1.2 windphase fbeats 0.12 mul add
     0.45 0.55 ffade mul add
   } {
     % at rest: where the music left it, dimmed (with no feed, where it starts)
     live {
-      /audio.level 0.03 0.3 audiophase 1.2 add
-      /audio.level 0.06 0.35 audiophase
-      /audio.level 0.1 0.3 audiophase
+      /audio.level 0.03 0.3 windphase 1.2 add
+      /audio.level 0.06 0.35 windphase
+      /audio.level 0.1 0.3 windphase
       0 0 0
-      /audio.level 0.15 1.2 audiophase fbeats 0.12 mul add
+      /audio.level 0.15 1.2 windphase fbeats 0.12 mul add
     } { 1.2 0 0 0 0 0 0 } ifelse
     0.45
   } ifelse

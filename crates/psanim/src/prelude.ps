@@ -878,18 +878,16 @@ end
   12 dict begin
     /pl-o exch def /pl-r exch .compget def
     /pl-d pl-r /dur get def
-    /pl-t now pl-o /At 0 .dget sub pl-o /Speed 1 .dget mul def
-    /pl-live true def
-    pl-t 0 lt {
-      pl-o /Before /hide .dget /hold eq { /pl-t 0 def } { /pl-live false def } ifelse
-    } if
-    pl-t pl-d ge {
-      pl-o /After pl-r /loop get { /loop } { /hide } ifelse .dget
-      dup /loop eq { pop /pl-t pl-t pl-d fmod def }
-      % hold a hair before the end, inside the last frame: a time of exactly
-      % the duration is outside every half-open window (`during`, reels)
-      { /hold eq { /pl-t pl-d dup abs 1e-9 mul 1e-6 add sub def } { /pl-live false def } ifelse } ifelse
-    } if
+    % its time and whether it is drawn (.placephase: `now` and the options,
+    % kept as a read so a still instance lets the frame sleep)
+    pl-o /At 0 .dget pl-o /Speed 1 .dget pl-d pl-o /Before /hide .dget
+    pl-o /After pl-r /loop get { /loop } { /hide } ifelse .dget .placephase
+    /pl-ph exch def /pl-t exch def
+    /pl-live pl-ph /hide ne def
+    pl-ph /loop eq { /pl-t pl-t pl-d fmod def } if
+    % hold a hair before the end, inside the last frame: a time of exactly
+    % the duration is outside every half-open window (`during`, reels)
+    pl-ph /hold eq { /pl-t pl-d dup abs 1e-9 mul 1e-6 add sub def } if
     pl-live {
       pl-o /Box [0 0 width height] .dget
       pl-r /size get aload pop
