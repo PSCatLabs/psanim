@@ -423,6 +423,11 @@ repository):
   the visualizer in it; a synthetic Escape key left it (through the page's
   own handler: the browser's own Escape was not exercised, nor a real
   window on a real display, nor the pointer hiding).
+- The speed judging: a page whose main thread was blocked for 1.2 s, six
+  times, kept its size where it had shrunk the picture before the guard
+  against stalls; with Workers switched off (`OffscreenCanvas` deleted,
+  so the widget draws on the page's thread) neon still stepped down and
+  settled. A real hidden tab was not run (headless Chrome has none).
 - The frame times above, for all nineteen visualizers, at 1920 by 1080 at
   pixel ratios 1 and 2.
 
