@@ -330,6 +330,8 @@ pulse), so keep a fallback. The catalog's Twiddle, listening (`/Beat
 
 `harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch of a second, from the mean of the second before it, so the choice is a pure function of the epoch's number and the new figure fades in over the old for half a second.
 
+`murmuration.ps` (a starling flock that tightens on the bass, swirls with the energy and bursts on strong beats) is the one to read for many things moving as one with no state and no `step`: each bird has a fixed place in the flock, a noise field of that place and the flock's travel (`audiophase`) folds it, and a beat louder than the second before it throws the flock outward for half a second.
+
 `spectrum.ps` (cava-style bars with gravity, held peak caps and a reflection) is the one to read for motion that is a function of a band's recent past: a bar's parabolic fall and a cap's hold and fall are the largest of the readings less a penalty for their age, read on a grid of times fixed on the clock so a held peak stands still, with no state kept.
 
 A small visualizer, whole:
