@@ -2,6 +2,7 @@
 // a CGImage, a template version for the menu bar, the error glyph, and
 // PNG files for --render-once.
 import CoreGraphics
+import Accelerate
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -15,6 +16,33 @@ enum Images {
 
     static func image(_ f: Frame) -> CGImage? {
         image(width: f.width, height: f.height, pixels: f.pixels)
+    }
+
+    /// CoreGraphics' native order, premultiplied BGRA (alpha first,
+    /// little-endian), which Core Animation takes without converting: for
+    /// the full-screen window, where converting 16 MB a frame on the main
+    /// thread cost about 5 ms (issue #309).
+    static let bgraInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue)
+        .union(.byteOrder32Little)
+
+    static func nativeImage(_ f: Frame) -> CGImage? {
+        var out = Data(count: f.pixels.count)
+        let ok = f.pixels.withUnsafeBytes { (src: UnsafeRawBufferPointer) -> Bool in
+            out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) -> Bool in
+                var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src.baseAddress), height: vImagePixelCount(f.height),
+                                      width: vImagePixelCount(f.width), rowBytes: f.width * 4)
+                var d = vImage_Buffer(data: dst.baseAddress, height: vImagePixelCount(f.height),
+                                      width: vImagePixelCount(f.width), rowBytes: f.width * 4)
+                // RGBA bytes to BGRA bytes.
+                let map: [UInt8] = [2, 1, 0, 3]
+                return vImagePermuteChannels_ARGB8888(&s, &d, map, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+            }
+        }
+        guard ok, let provider = CGDataProvider(data: out as CFData) else { return nil }
+        return CGImage(
+            width: f.width, height: f.height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: f.width * 4, space: rgb, bitmapInfo: bgraInfo, provider: provider,
+            decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
     static func image(width: Int, height: Int, pixels: Data) -> CGImage? {

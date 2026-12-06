@@ -75,9 +75,12 @@ The panel has a Quit button. Other flags:
 |---|---|
 | `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). Exits 1 if a widget failed without `"expect_error": true`, or if an image could not be written. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
 | `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
-| `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped. |
-| `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. |
+| `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped, and per surface `ms R/I/M`: the mean milliseconds per frame drawn in that second spent in the movie's render, making the `CGImage`, and on the main thread. |
+| `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. A full-screen window is drawn even while macOS counts it as covered (as it does under the lock), so its frames can be timed there. |
 | `--open-panel NAME` | Diagnostics. Opens that widget's panel at launch, as a click would. |
+| `--full-screen NAME` | Opens that widget full screen at launch ("Full screen" below). |
+| `--screen N` | With `--full-screen`: on the Nth display in `NSScreen.screens` (1, the default, is the display with the menu bar). |
+| `--full-screen-native` | Diagnostics. Renders full screen at the window's whole pixel size (at most 4096 a side), never lowered for slow frames. |
 | `--positions FILE` | Where desktop widgets' positions, sizes and locks are kept (default `~/Library/Application Support/psanim/desktop-widgets.json`). For trying a config without moving the widgets you use. |
 
 ## The config file
@@ -494,6 +497,54 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   sleep, display sleep, lock and a session switch. A window that other
   windows cover entirely (`occlusionState`) is not drawn. A window moved
   to a display of another scale is opened again at that scale's pixels.
+
+## Full screen
+
+Issue #309. Any widget can be shown full screen: **Full Screen** in the
+menu-bar item's right-click menu, in a desktop widget's menu, or the
+button in its panel, on the screen the pointer is on (a desktop widget's
+menu: its own screen; with several displays, **Full Screen On** names
+each); or `--full-screen NAME [--screen N]` at launch.
+`./play-visualizer.sh -f` runs a visualizer that way.
+
+- **The window** is a borderless `NSWindow` the size of the screen's
+  whole frame, black, opaque, one level above the menu bar while the app
+  is active, so it covers the menu bar and the Dock. The app is an
+  accessory app, so opening it activates the app (`NSApp.activate()`)
+  and makes the window key, which is what lets Escape reach it. When
+  another app becomes active the window drops to the normal level
+  (behind that app's windows) and comes back up when the app is active
+  again, so it never holds the screen against the user. Escape (or
+  **Exit Full Screen**) closes it; so does its display going away. The
+  pointer hides after two seconds still
+  (`NSCursor.setHiddenUntilMouseMoves`, which AppKit undoes when it
+  moves).
+- **One more surface.** It is a surface of the widget, like the panel:
+  its own movie handle and queue, the panel's parameters, ticked from the
+  widget's tick with the same signals, recorded readings and audio rows.
+  So the feeds (an audio file or the microphone) are opened once and
+  shared with the menu-bar item, the panel and a desktop window, which
+  all keep running. While it is open the display link lives on its view,
+  so frames keep step with the display it is on.
+- **Size.** The picture keeps the movie's shape inside the window
+  (`contentsGravity` `resizeAspect`, letterboxed on black). It is
+  rendered at the fitted size in the screen's pixels, at most 2880 by
+  1440 pixels' worth (`FullScreenGeometry.maxPixelCount`; a 5K display
+  starts there and the layer scales up) and 4096 a side. If the median
+  render time of 20 frames drawn at one size is over three quarters of a
+  frame (25 ms at 30 fps), it is opened again at three quarters of the
+  size on each side, down to 360 pixels on the short side, and the app
+  says so on stderr. Sizes only go down while the window is open, so a
+  loud passage does not make the picture hunt; it starts afresh at the
+  next opening. A reopened movie gets the last 300 readings again, so a
+  visualizer drawn from the recorded past carries on; one that keeps
+  state (fire, ink, murmuration) starts its simulation again.
+- **Pixels.** Its frames are handed to Core Animation as premultiplied
+  BGRA (CoreGraphics' native order), permuted on the surface's queue
+  with vImage (about 0.8 ms at 2880 by 1440). Handed over in the
+  library's RGBA, as the other surfaces do, setting each 16 MB picture
+  took about 5 ms of the main thread; in BGRA it takes under 0.1 ms. The
+  measurements are in `docs/widgets.md` ("Full screen").
 
 ## How it works
 
@@ -932,6 +983,13 @@ Xcode; Swift Testing ships with them), one external display at scale
   crash in native code would take the host down. Untrusted widgets
   belong in a separate process (an XPC service), not built.
 - The config is read once at launch; edit it and restart.
+- **Full screen** (#309) was run only with the screen locked, where
+  macOS counts the window as covered: its frames were drawn and timed
+  through `--timer`, but the window, the letterbox, Escape, the pointer
+  hiding, the level change on Command-Tab, the menu items and the
+  display link on its view were not seen. One display, at scale 1: a
+  second display (`--screen`, **Full Screen On**), a Retina display and a
+  display unplugged while it is open were not tried.
 - Desktop widgets (#203): see "What was run" for what was seen. A
   window over two displays is drawn at the scale of the display that has
   most of it.

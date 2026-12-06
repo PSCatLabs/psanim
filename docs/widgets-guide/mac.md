@@ -225,6 +225,40 @@ item of its own in the menu bar, an eye with a line through it, whose
 menu has **Show Hidden Widgets** and **Quit psanim**. So there is always a
 way back.
 
+## Full screen
+
+Any widget can fill a screen, which suits the audio visualizers best: a
+song playing, the bars or the synthwave road over the whole display.
+
+- **From a menu**: **Full Screen** in a menu-bar item's right-click menu
+  or a desktop widget's, or the **Full Screen** button in a panel. It
+  opens on the screen the pointer is on (from a desktop widget's menu,
+  on that widget's screen). With more than one display, **Full Screen
+  On** lists them.
+- **From Terminal**: `--full-screen NAME`, with the widget's `name` from
+  your config, opens it at launch, on the display with the menu bar; add
+  `--screen 2` for another display. For a song:
+
+  ```sh
+  ./play-visualizer.sh -f -v synthwave ~/Music/song.m4a
+  ```
+
+The window has no frame and covers the menu bar and the Dock. The widget
+keeps its shape, with black bars at the sides (or at the top and bottom)
+where the screen's shape differs. It is drawn at the screen's own pixel
+size, up to 2880 by 1440 pixels (a larger display scales that up). A
+widget whose frames are slower to draw than its frame rate allows is
+drawn smaller and scaled up to fill the screen; the app prints the size
+it chose. The pointer hides after two seconds without moving, and comes
+back when you move it.
+
+- **Escape** closes it, as does **Exit Full Screen** in the same menus.
+- Switching to another app (Command-Tab) leaves it behind your windows,
+  as an ordinary window, until you click it or come back.
+- The widget's menu-bar item, desktop window and panel keep running
+  beside it. A sound feed is shared by all of them: a song is played
+  once, the microphone opened once.
+
 ## Starting at login
 
 The app is a single program, not an `.app` you can add under Login
@@ -358,6 +392,11 @@ misbehave:
   dragging, resizing, the right-click menus, the panel opening, and the
   eye item that appears when every widget is hidden were not seen in
   them.
+
+- **Full screen on an unlocked screen.** Its frames were drawn and timed
+  with the screen locked, so the window itself, the black bars, Escape,
+  the pointer hiding, Command-Tab and the menu items were not seen. A
+  second display and a Retina display were not tried either.
 
 - **The live microphone.** The audio visualizer has been run from sound
   files, but nobody has yet allowed the microphone and watched the bars

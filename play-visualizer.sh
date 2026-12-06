@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# play-visualizer.sh [-v NAME] SONG: play a song aloud with a psanim audio
-# visualizer following it, in the menu bar and in its open panel (macOS).
+# play-visualizer.sh [-v NAME] [-f] SONG: play a song aloud with a psanim
+# audio visualizer following it, in the menu bar and in its open panel, or
+# full screen (macOS).
 #
 #   ./play-visualizer.sh ~/Music/x.m4a              # the bars
 #   ./play-visualizer.sh -v bars ~/Music/x.m4a      # a visualizer by name
+#   ./play-visualizer.sh -f -v neon ~/Music/x.m4a   # full screen; Escape closes it
 #   ./play-visualizer.sh --list                     # the visualizers there are
 #
 # SONG is any file AVAudioFile reads: m4a, wav, aiff, mp3 (first 6 minutes).
@@ -15,13 +17,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 DIR="$ROOT/widgets/visualizers"
 NAME=bars
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit "${1:-2}"; }
+FULL=0
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit "${1:-2}"; }
 list() { for f in "$DIR"/*.ps; do basename "$f" .ps; done; }
 
 SONG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -v) [[ $# -ge 2 ]] || usage; NAME="$2"; shift 2 ;;
+    -f) FULL=1; shift ;;
     --list) list; exit 0 ;;
     -h|--help) usage 0 ;;
     -*) echo "play-visualizer: unknown option $1" >&2; usage ;;
@@ -64,5 +68,10 @@ cat >"$CONFIG" <<JSON
 }
 JSON
 
-echo "Playing $(basename "$SONG") with $NAME; the panel opens under the menu-bar view. Ctrl-C to stop."
-"$HOST" "$CONFIG" --open-panel visualizer
+if [[ $FULL == 1 ]]; then
+  echo "Playing $(basename "$SONG") with $NAME full screen; Escape closes the window, Ctrl-C stops the song."
+  "$HOST" "$CONFIG" --full-screen visualizer
+else
+  echo "Playing $(basename "$SONG") with $NAME; the panel opens under the menu-bar view. Ctrl-C to stop."
+  "$HOST" "$CONFIG" --open-panel visualizer
+fi
