@@ -1,0 +1,174 @@
+%!PS
+% murmuration: a starling flock that breathes with the music. The flock
+% folds and swirls faster as the energy rises, pulls tight on the bass, and
+% on a strong beat bursts outward, then pulls back together. In silence it
+% drifts slowly to a stop: a still frame, and the host sleeps.
+%
+% Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), and
+% pkaudio's beats.
+%
+% A movie is a pure function of its time and the recorded past, so the
+% flock keeps no state and does not use `step` (the gallery's murmuration
+% film simulates its birds with `step`; a widget must look the same live as
+% from a CSV, and must come to rest in silence). Each bird has a fixed place
+% in the flock (hash01), and everything that moves it is a function of the
+% flock's travel, ph (pkaudio's audiophase: the integral of 0.25 + 1.4 x the
+% level, which stops in the quiet):
+%   folds    a gradient noise field (gnoise3) of the bird's place and ph
+%            pushes it about; birds near each other move together, so the
+%            flock ripples and folds instead of jittering
+%   swirl    the whole flock turns, stretches and wanders over the sky on
+%            slower noise of ph; with ph, faster when the music is loud
+%   tighten  the flock's size shrinks with the held bass
+%   burst    each of the last beats (n audiobeattime) throws the flock
+%            outward and it pulls back within half a second; a beat louder
+%            than the second before it (a chord, a drop) throws it far, an
+%            ordinary beat only ruffles it
+% In silence (audioquiet) ph has stopped and the bass rests at 0, the bursts
+% are long over and are not read, so the frame reads nothing that changes.
+%
+% /Compact 1 (the menu bar): a dozen white dots.
+% /Compact 0 (the panel): 380 dark birds in three depths against a dusk sky,
+%   over a line of reeds.
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame; this Mac
+% was busy): panel 1.75 ms (1.9 ms over a recording of Maple Leaf Rag),
+% compact 0.14 ms, inside the 33 ms of the declared 30 fps. Most of the
+% panel's is the 380 birds' two noise reads each. The timing is of the
+% engine; it was not timed inside the macOS host.
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: murmuration) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.10 0.12 0.24] /Title (Audio visualizer: murmuration) >> animation }
+ifelse
+/pkaudio use
+
+/W width def /H height def
+compact 1 eq {
+  /mnN 12 def                   % birds
+  /mnR 5.5 def                  % the flock's radius, in pixels, at rest
+  /mnWx 10 def /mnWy 3.5 def    % how far the centre wanders
+  /mnDot 1.6 def
+} {
+  /mnN 380 def
+  /mnR 44 def
+  /mnWx 95 def /mnWy 26 def
+  /mnDot 2.1 def
+} ifelse
+/mnBase 0.25 def /mnK 1.4 def   % travel a second: 0.25 + 1.4 x the level
+/mnFold 0.32 def                % how far the noise field pushes a bird (flock radii)
+/mnTight 0.45 def               % full bass shrinks the flock by this much
+/mnBurst 1.3 def                % how far a full burst throws the flock (flock radii)
+/mnTau 0.09 def /mnLife 0.5 def % a burst peaks after mnTau s and is gone by mnLife s
+
+% Each bird's place in the flock: [x y kick layer], x and y in flock radii
+% on a soft ellipse, denser in the middle; kick is how far a burst throws
+% it (some birds scatter wider than others); layer 0 is the farthest.
+/mnbirds [
+  0 1 mnN 1 sub {
+    /i exch def
+    /u [ i 1 ] hash01 0.7 exp def
+    /a [ i 2 ] hash01 360 mul def
+    [ a cos u mul 1.5 mul  a sin u mul 0.75 mul
+      [ i 3 ] hash01 0.8 mul 0.6 add
+      [ i 4 ] hash01 3 mul floor cvi 2 min ]
+  } for
+] def
+
+% Panel scenery, made once: sky bands from zenith to horizon, and reeds.
+/mnsky [ [0.10 0.12 0.24] [0.20 0.20 0.36] [0.42 0.32 0.46] [0.72 0.46 0.46] [0.93 0.66 0.48] ] def
+/mnreeds [
+  0 1 89 { /i exch def
+    [ i 4 mul [ i 9 ] hash01 3 mul add  [ i 10 ] hash01 dup mul 14 mul 3 add ]
+  } for
+] def
+/mnskydraw {
+  0 1 47 { /j exch def
+    /u j 47 div def                     % 0 at the top
+    /f u 4 mul def /k f floor cvi 3 min def
+    f k sub mnsky k get mnsky k 1 add get between aload pop setrgbcolor
+    0 H 1 u sub mul H 48 div 1 add sub W H 48 div 1 add rectfill
+  } for
+  0.06 0.05 0.09 setrgbcolor
+  0 0 W 8 rectfill
+  0.8 setlinewidth
+  mnreeds { aload pop /rh exch def /rx exch def
+    rx 8 moveto rx 1.5 add 8 rh add lineto
+  } forall stroke
+} def
+
+% The burst: the sum over the last beats of each one's strength times its
+% envelope at its age, 0 once the newest is mnLife old. Read only while
+% there is sound.
+/mnburst {
+  /tn now def
+  0
+  0 1 5 {
+    audiobeattime /tb exch def
+    tb -1.0e5 lt { exit } if
+    /age tn tb sub def
+    age mnLife ge { exit } if
+    age 0 gt {
+      % strength: the level just after the beat against the second before
+      /lb 0 /audio.level tb tb 0.08 add tn min 3 signalbetween { max } forall def
+      /lr 0 /audio.level tb 1 sub tb 0.1 sub 6 signalbetween { add } forall 6 div def
+      /s lb lr 0.9 mul sub 0.2 div 0 max 1 min 0.75 mul 0.25 add def
+      /x age mnTau div def
+      /fade 1 age mnLife div sub dup mul def
+      s x mul 2.718282 1 x sub exp mul fade mul add
+    } if
+  } for
+  1.5 min
+} def
+
+/scene {
+  /live /audio.level hassignal def
+  /quiet audioquiet def
+  live {
+    /ph /audio.level mnBase mnK audiophase def
+    /bass 0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max def
+    /bg quiet { 0 } { mnburst } ifelse def
+  } {
+    /ph 0 def /bass 0 def /bg 0 def
+  } ifelse
+  % the flock as a whole: centre, turn, stretch, size
+  /cx W 2 div mnWx ph 0.11 mul 3.1 0.7 gnoise3 mul add def
+  /cy H 0.56 mul mnWy 7.3 ph 0.13 mul 1.9 gnoise3 mul add def
+  /rot 55 2.2 ph 0.09 mul 4.4 gnoise3 mul def
+  /cr rot cos def /sr rot sin def
+  /sx 1 0.35 5.5 ph 0.17 mul 8.1 gnoise3 mul add def /sy 1 sx div def
+  /R mnR 1 mnTight bass mul sub mul def
+  /fz ph 0.45 mul def
+  compact 0 eq { mnskydraw } if
+  % every bird's position, collected per layer as rectangles
+  0 1 2 { /L exch def
+    [
+      mnbirds {
+        aload pop /ly exch def /kk exch def /oy exch def /ox exch def
+        ly L eq {
+          /lx ox mnFold ox 0.9 mul oy 0.9 mul fz gnoise3 mul add sx mul def
+          % the flock's thickness varies along it (pinches read dark) and
+          % its spine bends: a sheet seen edge-on as it folds
+          /lyy oy 0.62 0.55 ox 0.8 mul 4.2 fz 0.7 mul gnoise3 mul add mul
+            mnFold ox 0.9 mul 17 add oy 0.9 mul 9 add fz gnoise3 mul add
+            0.6 ox 0.6 mul 23.5 fz 0.6 mul gnoise3 mul add sy mul def
+          /e 1 bg mnBurst mul kk mul add R mul def
+          /d mnDot L 0.25 mul 0.75 add mul def
+          lx cr mul lyy sr mul sub e mul cx add d 2 div sub
+          lx sr mul lyy cr mul add e mul cy add d 2 div sub
+          d d 0.8 mul
+        } if
+      } forall
+    ]
+    compact 1 eq {
+      1 setgray 1 setalpha
+    } {
+      0.04 0.035 0.07 setrgbcolor 0.6 L 0.18 mul add setalpha
+    } ifelse
+    dup length 0 gt { rectfill } { pop } ifelse
+  } for
+  compact 0 eq live not and {
+    /Helvetica findfont 11 selectfont 1 setalpha 0.85 setgray
+    12 164 moveto (no audio feed) show
+  } if
+} def
