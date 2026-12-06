@@ -30,7 +30,10 @@
 % Each ridge's bands are lifted by pkaudio's bandgains as they were at its
 % time (#328, one more read a ridge), all the way toward even, so the upper
 % bands stand as tall as the middle; a blind review on Maple Leaf Rag and
-% the fixture preferred it to half the way and to none.
+% the fixture preferred it to half the way and to none. Where the lift reaches
+% an empty band (the rag has nothing above 5 kHz) it is tapered over the last
+% four bands (rltaper), so the ridge slopes into the empty bands and does not
+% stop at a cliff.
 %
 % Silence: once `audioquiet` the ridges stop sliding and are drawn from
 % `signalseries` at fixed places, so the recent past drains away as it
@@ -46,7 +49,8 @@
 % (#328) 2.85 ms and 0.34 ms, against 2.56 and 0.31 without, the same run. Well inside the 33 ms
 % of the declared 30 fps, about 8% of a core while music plays. Silence sleeps.
 %
-% /Compact 1 (the menu bar): five ridges in white. The background is
+% /Compact 1 (the menu bar): four ridges in white, half a second apart, each lower
+% than the last in the panel's way, so that 20 pixels do not tangle. The background is
 % transparent, so a ridge cannot hide those behind it with a fill; the
 % ridges are drawn front to back, and each one is clipped out of what comes
 % after it.
@@ -103,7 +107,7 @@ compact 1 eq {
   [ 0 1 rln {
       /rli exch def
       /rlc rln rli sub rlsub mul 1 add def          % the reading at the ridge's own time
-      /rlg 16 rlkk rli sub rldt mul bandgainsat def  % the lifts as they were then
+      /rlg 16 rlkk rli sub rldt mul bandgainsat rltaper def  % the lifts as they were then, tapered into an empty band
       [ 0 1 15 {
           /rlk exch def
           /rlcol rlcols rlk get def
@@ -118,10 +122,31 @@ compact 1 eq {
 /rlseries {
   /rlfrac 0 def
   /rlcols [ rlnames { rldt rln mul rln 1 add signalseries } forall ] def
-  /rlg 16 bandgains def                    % still in the quiet
+  /rlg 16 bandgains rltaper def            % still in the quiet
   [ 0 1 rln {
       /rli exch def
       [ 0 1 15 { dup rlcols exch get rln rli sub get exch rlg exch get liftlevel } for ]
+    } for ]
+} def
+
+% gains -> gains'
+%   The lift tapered into an empty band. A band whose gain is at pkaudio's
+%   cap (/BandLift 4: it reads four times quieter than the loudest even
+%   when lifted) is empty, as the treble is on a recording with nothing
+%   above 5 kHz; lifting the last live bands right up to the edge leaves a
+%   cliff where the ridge meets it. So the lift (the gain's excess over 1)
+%   is kept in full four bands from the edge, and goes down, band by band,
+%   to none in the empty ones.
+/rlcap 4 def
+/rltaper {
+  /rltg exch def
+  /rle 16 def
+  15 -1 0 { /rlk exch def rltg rlk get rlcap 0.005 sub ge { /rle rlk def } { exit } ifelse } for
+  [ 0 1 15 {
+      /rlk exch def
+      rltg rlk get 1 sub
+      rlk rle ge { 0 } { rle rlk sub dup 4 ge { pop 1 } { 1 sub [ 0.15 0.4 0.7 0.9 ] exch get } ifelse } ifelse
+      mul 1 add
     } for ]
 } def
 
