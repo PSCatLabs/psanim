@@ -192,6 +192,102 @@ visualizers draw as "no audio feed". In silence the readings are all 0
 and the waveform stays flat, so a program that reads nothing else
 sleeps, as any widget does on a steady input.
 
+### 8. Visualizers, full screen
+
+[`web/visualizers.html`](../../web/visualizers.html) (on the docs site,
+`visualizers.html`) shows each of the visualizers in `widgets/visualizers/`
+in a widget, with a picker, and fills the screen on a button. It is a
+page built only from what this guide describes, so it is also an example:
+
+- **The sound.** A file picker or a URL starts a song in the page's own
+  `<audio id="song" crossorigin="anonymous">`, from the click's handler
+  (`song.play()` and `widget.listen()` both), and the widget is
+  `<psanim-widget audio="#song">`. Swapping the visualizer opens another
+  program in the same widget, so the song never stops. The **Microphone**
+  button sets `audio="mic"` and calls `widget.listen()` from its click. A
+  song from another site must send CORS headers: without them the element
+  fails to load (the page says so), it is not heard as silence.
+- **Full screen.** The Fullscreen API on the widget's wrapper
+  (`stage.requestFullscreen()`); the wrapper is black, so a 2:1 picture on
+  a 16:9 screen has bars above and below it (60 pixels each on 1920 by
+  1080). Escape leaves it (a browser does that itself, and the page
+  handles the key too where one passes it on); the arrow keys
+  change the visualizer, in full screen too, and Space plays and pauses.
+- **The size it is drawn at.** A widget with no `scale` is drawn at 2
+  pixels a unit at most (720 pixels wide for a visualizer), so the page
+  sets `scale` to the pixels the picture covers (its CSS width times the
+  device pixel ratio, at most 2), no more than 2880 by 1440 pixels in all
+  or 4096 on a side, and the browser scales it up to the element. The
+  browser's engine is several times slower than the Mac host's, and a
+  visualizer's cost grows with its pixels, so many cannot keep 30 frames a
+  second at full size. The page times the widget's frames (`frameMs`,
+  and the frames drawn in a second), over 30 frames at a time after the
+  10 that follow each open, and when the median is over three quarters of
+  a frame (25 ms at 30 fps), or the frames arrive short of 30 a second
+  while they cost half a frame or more, it draws that visualizer at three
+  quarters of a side (less, down to half, when it is far too slow) by
+  setting `scale` again, which reopens the movie. It only goes down, and
+  remembers it for that visualizer. The line under the picture says the
+  size it chose. The macOS host does the same
+  ([Full screen](mac.md#full-screen)).
+
+Changing `scale` reopens the movie at the new size (and not while a new
+`src` is being fetched, which opens at the new `scale` when it arrives),
+so a page can set `src` and `scale` together.
+
+**Frame times at full screen.** Chrome 158, driven by Playwright, on an
+Apple M4 with a generated song playing, in a Worker. Uncapped is the
+widget's own drawing time for the median frame at 1920 by 960 pixels (a
+full screen of 1920 by 1080 at a pixel ratio of 1) and at 2880 by 1440 (a
+pixel ratio of 2 is capped to that), each visualizer alone on a fresh
+page; then what the page settled on, in each case, after the window and
+the full screen were opened (headless Chrome, so no display was
+involved):
+
+| Visualizer | uncapped 1920x960 | uncapped 2880x1440 | page, ratio 1 | page, ratio 2 |
+|---|---|---|---|---|
+| bars | 3.5 ms, 30 fps | 6.2 ms, 30 fps | 1920x960, 3.4 ms, 30 fps | 2880x1440, 5.6 ms, 30 fps |
+| fire | 20.9 ms, 30 fps | 40.4 ms, 20 fps | 1920x960, 20.8 ms, 30 fps | 2124x1062, 23.6 ms, 30 fps (1 step) |
+| fractal | 21.3 ms, 30 fps | 40.7 ms, 20 fps | 1920x960, 21.7 ms, 30 fps | 1583x791, 16.4 ms, 30 fps (2 steps) |
+| goniometer | 7.6 ms, 30 fps | 11.2 ms, 30 fps | 1920x960, 7.1 ms, 30 fps | 2880x1440, 10.7 ms, 30 fps |
+| harmonograph | 23.1 ms, 28 fps | 40 ms, 19 fps | 1440x720, 13.7 ms, 30 fps (1 step) | 1215x608, 12.5 ms, 30 fps (3 steps) |
+| ink | 24 ms, 30 fps | 44.1 ms, 20 fps | 1920x960, 23.2 ms, 30 fps | 1620x810, 18.3 ms, 30 fps (2 steps) |
+| lasers | 25 ms, 27 fps | 46.2 ms, 17 fps | 1080x540, 19.2 ms, 29.5 fps (2 steps) | 1477x739, 15.9 ms, 30 fps (2 steps) |
+| murmuration | 9.5 ms, 30 fps | 14.2 ms, 30 fps | 1920x960, 9.6 ms, 30 fps | 2880x1440, 13.5 ms, 30 fps |
+| neon | 56.6 ms, 14 fps | 103.2 ms, 8 fps | 960x480, 16 ms, 30 fps (2 steps) | 810x405, 16.6 ms, 30 fps (3 steps) |
+| orrery | 20.4 ms, 30 fps | 33.8 ms, 20 fps | 1920x960, 19.9 ms, 30 fps | 2034x1017, 21 ms, 30 fps (1 step) |
+| pets | 7.7 ms, 30 fps | 12.2 ms, 30 fps | 1920x960, 7.6 ms, 30 fps | 2880x1440, 11.5 ms, 30 fps |
+| ridgelines | 33.8 ms, 20 fps | 58.5 ms, 15 fps | 1440x720, 23.6 ms, 30 fps (1 step) | 1326x663, 22.2 ms, 30 fps (2 steps) |
+| scope | 19 ms, 30 fps | 28.8 ms, 25 fps | 1920x960, 17.8 ms, 30 fps | 2160x1080, 20.7 ms, 29 fps (1 step) |
+| spectrum | 24.2 ms, 30 fps | 44.6 ms, 18 fps | 1920x960, 24.2 ms, 30 fps | 1978x989, 24.5 ms, 30 fps (1 step) |
+| starfield | 44.5 ms, 20 fps | 96.2 ms, 9 fps | 1348x674, 22.6 ms, 30 fps (1 step) | 1080x540, 14.9 ms, 30 fps (2 steps) |
+| synthwave | 71.1 ms, 12 fps | 152.8 ms, 6 fps | 1062x531, 24.5 ms, 30 fps (1 step) | 1044x522, 23.5 ms, 30 fps (2 steps) |
+| tunnel | 7 ms, 30 fps | 11 ms, 30 fps | 1920x960, 7.5 ms, 30 fps | 2880x1440, 12.3 ms, 30 fps |
+| twiddle | 49.9 ms, 15 fps | 106.6 ms, 9 fps | 1266x633, 22.2 ms, 30 fps (1 step) | 1080x540, 16.2 ms, 30 fps (2 steps) |
+| waterfall | 10.7 ms, 30 fps | 14.4 ms, 30 fps | 1920x960, 10.7 ms, 30 fps | 2880x1440, 13.9 ms, 30 fps |
+
+Lasers and tunnel were measured again after #349 changed them; the
+others are the files as they were at #298. Frames a second in the table
+are those handled in 8 s after the size settled, in a fresh page per visualizer (a window first, then the full
+screen). The machine was shared: the load average was 2 to 6 for the
+uncapped columns and 4 to 7 for the others, on 10 cores. A busy machine
+makes the page settle smaller: an earlier run of the same page at a load
+of 13 to 38 chose 777 by 388 for synthwave at ratio 1 and 795 by 397 for
+neon at ratio 2, and one cell of it ended at 22 fps, still stepping, on a
+load of 38. Ink and the others whose cost changes as they play (ink's
+blooms pile up over some seconds) are judged again every 30 frames, so a
+size can change later than the table shows. The Mac host's numbers are in
+[Full screen](mac.md#full-screen).
+
+**Fit and fill.** The visualizers are written for a 2:1 picture (360 by 180
+units), and the page keeps that shape, letterboxed: 60 pixel bars on a
+1920 by 1080 screen, 90 on 1440 by 900, 280 at each side of a 3440 by 1440
+one. None was changed to fill the screen: a program's shape is its own
+`/Size`, and a widget has no way to ask a program for another. A visualizer
+that should fill would have to take its size as a setting and the widget
+would have to pass the element's shape. That is a follow-up, not done
+here.
+
 ## Every attribute
 
 | Attribute | What it does |
@@ -201,7 +297,7 @@ sleeps, as any widget does on a steady input.
 | `params` | Settings, as a JSON object. Changing it reopens the widget. |
 | `time` | `loop`, `hold` or `run` (above). |
 | `fps` | The most frames a second to draw (default: the program's own). |
-| `scale` | Pixels per unit of the program's canvas, instead of fitting the element's width. |
+| `scale` | Pixels per unit of the program's canvas, instead of fitting the element's width (without it, at most 2 pixels a unit). Changing it reopens the movie at the new size, so a page can draw a widget it shows large at fewer pixels than it covers ([the visualizers page](#8-visualizers-full-screen) does). |
 | `wasm` | The URL of `psanim.wasm`, if it is not beside `widget.js`. |
 | `thread` | `worker` (the default where the browser can): the widget draws in a Worker of its own, so a slow picture never holds up the page. `main`: on the page's own thread. |
 | `timeout` | Milliseconds opening the program or drawing one frame may take in a Worker before the widget stops it and shows an error (default 5000). |
@@ -306,3 +402,36 @@ driven by Playwright, at the context's rate of 48 kHz:
 hidden tab (only in the Node tests' fake page), Firefox,
 Safari, a phone, a rate other than 48 kHz in the browser (44.1 kHz is
 covered in Node), and a feed left running for hours.
+
+**The visualizers page (#308)** was run in Chrome 158 only (headless, driven
+by Playwright), on a Mac (Apple silicon), served from the built site's
+files, with a generated 90 s test song (a WAV; no song is in the
+repository):
+
+- The file picker, a URL on the same site, a URL on another origin with
+  CORS (heard: its mean level 0.7), and one without CORS (the element
+  fails with error 4 and the page says why; nothing is heard). A missing
+  file says the same. The microphone button was run against Chrome's fake
+  audio device (`--use-fake-device-for-media-stream`), not a real
+  microphone: the widget listened, the song paused, and Play (or the
+  audio element's own play button) afterwards heard the song again.
+- Changing visualizer with the arrow keys (wrapping at both ends), the
+  picker and the buttons while the song played: the song kept playing
+  (its time went on) and the feed kept listening. Space plays and pauses.
+- Full screen: `requestFullscreen()` on the wrapper took the page's 1920 by
+  1080 and the picture was 1920 by 960, centred; the arrow keys changed
+  the visualizer in it; a synthetic Escape key left it (through the page's
+  own handler: the browser's own Escape was not exercised, nor a real
+  window on a real display, nor the pointer hiding).
+- The speed judging: a page whose main thread was blocked for 1.2 s, six
+  times, kept its size where it had shrunk the picture before the guard
+  against stalls; with Workers switched off (`OffscreenCanvas` deleted,
+  so the widget draws on the page's thread) neon still stepped down and
+  settled. A real hidden tab was not run (headless Chrome has none).
+- The frame times above, for all nineteen visualizers, at 1920 by 1080 at
+  pixel ratios 1 and 2.
+
+**Not run for the page:** Firefox, Safari, a phone, a real microphone,
+a visible window on a display (headless Chrome draws no display), a
+cross-site song on an `https` page with real CORS headers (only a second
+origin on localhost), and a song played for longer than a few minutes.
