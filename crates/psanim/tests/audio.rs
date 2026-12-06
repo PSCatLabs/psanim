@@ -326,7 +326,11 @@ fn a_steady_sine_stands_still_in_the_waveform_banks() {
                 "{rate}: point {k} is {a}, the sine from 0 is {b}"
             );
         }
-        for end in [rate as usize * 6 / 10, rate as usize * 7 / 10 + 13, rate as usize - 1] {
+        for end in [
+            rate as usize * 6 / 10,
+            rate as usize * 7 / 10 + 13,
+            rate as usize - 1,
+        ] {
             let (other, _) = fx::wave_bank(&s, &s, rate, end);
             for (a, b) in first.iter().zip(&other) {
                 assert!((a - b).abs() < fx::WAVE_STEADY_TOLERANCE, "{rate} at {end}");
@@ -359,10 +363,16 @@ fn silence_reads_zero_in_the_waveform_banks() {
     let zero = vec![0.0; audio::WAVE_POINTS];
     for amp in [0.0, 0.0009] {
         let s = fx::tone(48_000, 1000.0, amp, 0.2);
-        assert_eq!(fx::wave_bank(&s, &s, 48_000, 9000), (zero.clone(), zero.clone()));
+        assert_eq!(
+            fx::wave_bank(&s, &s, 48_000, 9000),
+            (zero.clone(), zero.clone())
+        );
     }
     let s = fx::tone(48_000, 1000.0, 0.5, 0.2);
-    assert_eq!(fx::wave_bank(&s, &s, 48_000, 0), (zero.clone(), zero.clone()));
+    assert_eq!(
+        fx::wave_bank(&s, &s, 48_000, 0),
+        (zero.clone(), zero.clone())
+    );
     let (l, _) = fx::wave_bank(&s, &s, 48_000, 9000);
     assert!(l.iter().any(|v| v.abs() > 0.1));
 }

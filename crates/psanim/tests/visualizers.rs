@@ -102,7 +102,10 @@ fn the_fixture_has_waveform_banks() {
     };
     let (music, quiet) = (loudest(0), loudest(1));
     assert!(music > 0.3, "{music}");
-    assert!(quiet < music / 4.0 && quiet > 0.0, "{quiet} against {music}");
+    assert!(
+        quiet < music / 4.0 && quiet > 0.0,
+        "{quiet} against {music}"
+    );
     assert_eq!(loudest(2), 0.0);
     assert_ne!(
         bank(psanim::audio::WAVE_LEFT, 10.2),
