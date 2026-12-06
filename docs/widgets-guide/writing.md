@@ -311,6 +311,8 @@ live and from a CSV, stops when `audioquiet`, and sleeps in silence.
 
 `harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch of a second, from the mean of the second before it, so the choice is a pure function of the epoch's number and the new figure fades in over the old for half a second.
 
+`spectrum.ps` (cava-style bars with gravity, held peak caps and a reflection) is the one to read for motion that is a function of a band's recent past: a bar's parabolic fall and a cap's hold and fall are the largest of the readings less a penalty for their age, read on a grid of times fixed on the clock so a held peak stands still, with no state kept.
+
 A small visualizer, whole:
 
 ```postscript
