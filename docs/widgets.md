@@ -413,6 +413,21 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   (the `step`, a persistent movie's painting) is not kept: they ran at
   their own times and a frame at the same tick runs none of them again,
   so only the frame's own drawing is asked (#211).
+- **A settled simulation** (#358). A stateful movie's step that knows
+  the ticks after it change nothing shown (a physics world whose balls
+  all rest) says `stepsettled`. The reads of the tick a frame shows are
+  then kept, and a frame at a later tick is unchanged when they answer
+  as before at that tick's time and the drawing's own reads do: the board
+  at rest sleeps, and a click the step reads (`/click eventcount` in
+  every tick) wakes it. The engine believes the promise only after two
+  frames drawn under it at different ticks came out the same picture, so
+  a step that promises while its picture moves keeps drawing. Nothing is
+  skipped: the frame that wakes runs every tick up to its time, those the
+  host slept through on the inputs it slept on (a held signal set since
+  then is read only by the ticks after it). A test
+  (`crates/psanim/tests/settle.rs`) drives a host that draws only when
+  the engine says the frame changed against a movie that draws every
+  frame, and checks the pixels match at every frame.
 
 Anything unknown is a change: no frame drawn yet, a failed frame, a
 poisoned movie, a frame that read more than 4096 inputs. Motion blur is

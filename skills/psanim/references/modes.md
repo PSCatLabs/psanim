@@ -50,6 +50,13 @@ whatever *it* changes is rolled back as usual.
 - `rand` inside `step` is seeded per tick, so a replay repeats exactly.
 - Seeking backward replays ticks from the nearest checkpoint (the engine
   takes one every two seconds of movie). Frames render on one thread.
+  Past `/Duration` (a live widget under `run`) it keeps only the newest
+  few, so a host open for hours holds a bounded number.
+- **Sleeping at rest** (a live widget). A frame of a simulation is drawn
+  at every tick, since its state may have moved. When the step knows the
+  ticks after it change nothing shown, it says `stepsettled`, each tick
+  that holds: the host then sleeps until an input that tick read changes.
+  Read the inputs that should wake it in every tick, not only some.
 - No motion blur.
 - **Iteration cost.** Every CLI invocation starts from tick 0, so `psanim
   frame --at 20` simulates twenty seconds before it draws, and a sheet of

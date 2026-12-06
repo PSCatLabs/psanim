@@ -132,6 +132,12 @@ without jitter. A ball struck harder than `/WakeSpeed` wakes. A resting
 ball rolls: nothing holds it on a slope, and rolling slows it to rest on
 a floor in a second or two.
 
+In a live widget, let a board at rest sleep: end `step` with
+`added total ge board worldmoving 0 eq and { stepsettled } if` (every
+ball added, none awake, and no pin glow still fading if the scene draws
+one), and read the click that adds a ball in every tick. See modes.md,
+"Sleeping at rest".
+
 ## Cost, checkpoints and determinism
 
 - Measured on an Apple M4 (load average 4 to 5), 50 live balls on 150

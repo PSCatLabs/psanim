@@ -2353,6 +2353,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         ctx.borrow().promise_steady(d);
         Ok(())
     });
+    // - stepsettled -   in step: later ticks change nothing shown (sleep).
+    reg(interp, ctx, "stepsettled", |_, ctx| {
+        let mut c = ctx.borrow_mut();
+        if c.running == Running::Step {
+            c.step_settled = true;
+        }
+        Ok(())
+    });
     reg(interp, ctx, "eventcount", |i, ctx| {
         let name = i.pop_name()?;
         let v = ctx.borrow().ask(Probe::Count(name));

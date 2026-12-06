@@ -147,6 +147,9 @@ pub(crate) struct Ctx {
     pub signals: Signals,
     /// What the moment being drawn has read of the clock and the inputs.
     pub reads: crate::reads::Reads,
+    /// The step running promised `stepsettled` (#358). The engine clears
+    /// it before each tick.
+    pub step_settled: bool,
     /// Names `param` was asked for and the defaults given, for `info`.
     pub params_seen: BTreeMap<String, String>,
     /// Reels `reelduration` measured while the program's top level ran, with
@@ -316,6 +319,7 @@ impl Ctx {
             params: BTreeMap::new(),
             signals: Signals::default(),
             reads: crate::reads::Reads::default(),
+            step_settled: false,
             params_seen: BTreeMap::new(),
             comps: Vec::new(),
             particles: Vec::new(),
