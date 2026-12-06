@@ -1,0 +1,177 @@
+%!PS
+% tunnel: a warp tunnel of rings rushing at you (ported from twiddle's
+% l_tunnel). The energy sets the speed; the tunnel curves and sways with the
+% bass; every kick launches a bright ring from the far end; every 16 beats
+% the rings change shape (square, hexagon, triangle, circle); the rings
+% twist as they come, faster when it is loud. In silence the tunnel stops
+% dead: a still picture, and the host sleeps.
+%
+% Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), audio.onset
+% through pkaudio's beat count.
+%
+% A movie is a pure function of its time and the recorded past, so the rings
+% keep no state. A ring is launched at a moment on a fixed grid (every 0.15 s)
+% or at a kick, and its depth, its twist and its sway are the integrals of
+% the energy, the energy and the bass since its launch: each frame reads the
+% last 12 s of level and bass once (signalbetween, on a grid aligned to
+% the movie's clock so nothing shimmers) and sums them. The kicks are found
+% in that same history: a level that rises 0.25 (15 dB) in one reading and
+% clears pkaudio's beat rules (/BeatLevel, /BeatGap). pkaudio's beat count
+% itself (`16 audiopattern`) changes the shape, since every ring changes at
+% once.
+%
+% /Compact 1 (the menu bar): thin white rings, shaded by opacity.
+% /Compact 0 (the panel): ice-blue rings on dark, kicks in near-white.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: tunnel) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.02 0.03 0.06] /Title (Audio visualizer: tunnel) >> animation }
+ifelse
+/pkaudio use
+<< /Gate gate >> audiorules
+
+/tnfar 4.5 def          % where rings are launched, and the nearest they are drawn
+/tnstep 0.1 def         % the grid the history is read on, seconds
+/tnreach 120 def        % slots of history read: 12 s, longer than a ring lives
+/tnevery compact 1 eq { 6 } { 2 } ifelse def   % a ring every this many slots, kicks aside
+/tnrise 0.28 def        % a kick: the level rises this much in a reading
+/tnsides [ 4 6 3 0 ] def                % 0 is a circle
+/tnr0 width height min 0.3 mul def      % radius of a ring at depth 1
+/tnrmin compact 1 eq { 1.8 } { 3 } ifelse def   % smaller than this is not worth drawing
+/tnrmax width height add 0.6 mul def    % bigger than this is past the screen
+
+% Energy and bass, 0 to 1, from a level and from a band.
+/tnenergy { 0.4 sub 0.5 div 0 max 1 min dup mul } def
+/tnbass { 0.1 sub 0.5 div 0 max 1 min } def
+% 1 where there is sound to move the tunnel, 0 in silence: it stops dead.
+/tnon { 0.08 sub 0.06 div 0 max 1 min } def
+
+% z lit twist sway  ring  -     (twist and sway in radians; z is the depth)
+%   one ring: a polygon whose size is 1/z, off the centre by the sway
+%   (more the farther it is), brighter the nearer it is, and kicks brighter.
+/ring {
+  /rsw exch def /rtw exch def /rlit exch def /rz exch def
+  /rr tnr0 rz div def
+  rr tnrmin lt rr tnrmax gt or not {
+    /rf rz tnfar div def
+    /rcx width 2 div  width 0.12 mul  rsw 0.9 rz mul add 57.2958 mul sin  mul rf mul add def
+    /rcy height 2 div height 0.1 mul  0.8 rsw mul 0.7 rz mul add 57.2958 mul cos  mul rf mul add def
+    /rnear 0.9 rz div 1 min def
+    /rv 0.1 0.55 rnear mul add 0.7 rlit mul rnear sqrt mul add 1 min tnfade mul def
+    compact 1 eq {
+      1 setgray rv 0.7 mul 0.3 add setalpha 1 setlinewidth
+    } {
+      0.56 0.62 0.55 rlit mul sub rv sethsbcolor 1 0.9 rlit mul add setlinewidth
+    } ifelse
+    newpath
+    tnsides0 0 eq {
+      rcx rcy rr 0 360 arc
+    } {
+      /rrot rtw 0.35 rz mul add 57.2958 mul def
+      0 1 tnsides0 1 sub {
+        /rj exch def
+        rrot rj 360 tnsides0 div mul add dup cos rr mul rcx add exch sin rr mul rcy add
+        rj 0 eq { moveto } { lineto } ifelse
+      } for
+      closepath
+    } ifelse
+    stroke
+  } if
+} def
+
+% The tunnel at rest: ten rings evenly spaced, a still picture.
+/tnrest {
+  /tnfade 0.5 def
+  0 1 9 { 0.7 exch 0.4 mul add 0 0 0 ring } for
+} def
+
+% The tunnel in motion.
+/tnmoving {
+  /tnfade /audio.level 15 0.1 heldsignal 4 mul 1 min def   % rings go dark as the sound dies
+  /t signaltime def
+  /k1 t tnstep div floor cvi def
+  /k0 k1 tnreach sub 0 max def
+  /ie k1 k0 sub def                     % the index of the last whole slot
+  /n ie 1 add 2 max def
+  /t0 k0 tnstep mul def
+  /t1 k0 n add 1 sub tnstep mul def
+  /lv /audio.level  t0 t1 n signalbetween def
+  /b0 /audio.band.0 t0 t1 n signalbetween def
+  /b1 /audio.band.1 t0 t1 n signalbetween def
+  /b2 /audio.band.2 t0 t1 n signalbetween def
+  /lbeat .aurules /BeatLevel get def
+  /gbeat .aurules /BeatGap get tnstep div ceiling def     % in slots
+  % One pass over the history: the running integrals (trapezoids) of the
+  % sound's presence, of the energy and of the bass at each slot, and the
+  % kicks: a rise of tnrise over the quieter of the two readings before,
+  % at a level that clears pkaudio's rule, a gap after the last.
+  /cn n array def /ce n array def /cb n array def /bt n array def
+  /pn lv 0 get tnon def  /pe lv 0 get tnenergy def
+  /pb b0 0 get b1 0 get max b2 0 get max tnbass def
+  cn 0 0 put ce 0 0 put cb 0 0 put bt 0 false put
+  /lastk -100 def
+  /hs tnstep 2 div def
+  1 1 n 1 sub {
+    /j exch def
+    /l lv j get def
+    /qn l tnon def  /qe l tnenergy def
+    /qb b0 j get b1 j get max b2 j get max tnbass def
+    cn j  cn j 1 sub get  pn qn add hs mul add put
+    ce j  ce j 1 sub get  pe qe add hs mul add put
+    cb j  cb j 1 sub get  pb qb add hs mul add put
+    /pn qn def /pe qe def /pb qb def
+    l lbeat ge  l lv j 1 sub get lv j 2 sub 0 max get min sub tnrise ge and
+    j lastk sub gbeat ge and
+      { bt j true put /lastk j def } { bt j false put } ifelse
+  } for
+  % pkaudio's own newest beat is a kick too, whatever the level did (a
+  % song's onsets are not always a jump in level): its ring is lit, and
+  % the ones found just before or after it are the same beat.
+  /jb t sinceaudiobeat sub tnstep div round cvi k0 sub def
+  jb 0 ge jb ie le and {
+    jb 2 sub 0 max 1 jb 2 add ie min { bt exch false put } for
+    bt jb true put
+  } if
+  % Up to now, from the last whole slot: the partial step.
+  /part t k1 tnstep mul sub 2 div def
+  /cend ce ie get  lv ie get tnenergy /audio.level signal tnenergy add part mul add def
+  /nend cn ie get  lv ie get tnon /audio.level signal tnon add part mul add def
+  /bend cb ie get  b0 ie get b1 ie get max b2 ie get max tnbass
+    /audio.band.0 signal /audio.band.1 signal max /audio.band.2 signal max tnbass add part mul add def
+  % The newest ring is the farthest: draw the farthest first.
+  k1 -1 k0 {
+    /m exch def
+    /mj m k0 sub def
+    mj ie le {
+      /lit bt mj get def
+      m tnevery mod 0 eq lit or lv mj get tnon 0.5 gt and {
+        % depth: 0.6 a second of sound, and 3.5 for the energy
+        tnfar 0.6 nend cn mj get sub mul 3.5 cend ce mj get sub mul add sub
+        dup 0.05 gt {
+          lit { 1 } { lv mj get tnenergy 0.4 mul } ifelse
+          0.2 t mul 1.2 cend ce mj get sub mul add
+          0.3 t mul 1.5 bend cb mj get sub mul add
+          ring
+        } { pop } ifelse
+      } if
+    } if
+  } for
+} def
+
+/scene {
+  /live /audio.level hassignal def
+  /tnsides0 tnsides 16 audiopattern 4 mod get def
+  live audioquiet not and { tnmoving } { tnrest } ifelse
+  compact 0 eq {
+    % a light at the far end of the tunnel on each beat
+    0.15 beatpulse dup 0 gt {
+      0.7 0.25 1 sethsbcolor 0.9 mul 0.05 add setalpha
+      width 2 div height 2 div 4 0 360 arc fill
+    } { pop } ifelse
+    live not {
+      /Helvetica findfont 11 selectfont 1 setalpha 0.6 setgray
+      12 164 moveto (no audio feed) show
+    } if
+  } if
+} def
