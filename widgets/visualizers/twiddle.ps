@@ -53,7 +53,7 @@ compact 0 eq {
 /kitchen {
   % the set's lamp light on the wall: a soft disc, wall-coloured at its rim
   glow 0 gt {
-    /lamp [ 0 1 2 { /j exch def wall j get [1 0.62 0.3] j get wall j get sub glow 0.45 mul mul add } for ] def
+    /lamp [ 0 1 2 { /j exch def wall j get [1 0.62 0.3] j get wall j get sub glow 0.6 mul mul add } for ] def
     << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [142 94 0 142 94 100] /Extend [false false]
        /Function << /FunctionType 2 /Domain [0 1] /N 1 /C0 lamp /C1 wall >> >> shfill
   } if
@@ -119,7 +119,7 @@ compact 0 eq {
     /age sinceaudiobeat def
     age 1.5 lt {
       gsave
-        1 age 1.5 div sub glow mul setalpha
+        1 age 1.5 div sub glow mul breath 3 mul 1 min mul setalpha   % gone when the sound is
         audiobeats 2 mod 0 eq { 1 0.56 0.66 } { 1 0.92 0.84 } ifelse setrgbcolor
         /nx 42 audiobeats hash01 20 mul 10 sub add age 63 mul sin age 7 mul mul add def
         /ny 62 age 30 mul add def
@@ -151,7 +151,7 @@ compact 0 eq {
   1 setgray
   /beat quiet { 0 } { 0.3 beatpulse } ifelse def
   % a grin on a big kick, every other beat, as in the panel
-  /grin beat 0.6 gt { audiobeats 2 mod 1 eq /audio.level sinceaudiobeat signalago 0.75 ge and } { false } ifelse def
+  /grin beat 0.6 gt { audiobeats 2 mod 0 eq /audio.level sinceaudiobeat signalago 0.75 ge and } { false } ifelse def
   % the sound has gone and he is dropping off: eyes half shut
   /drowsy quiet not held 0 eq and def
   % bob: up on a beat, back down over 0.3 s
