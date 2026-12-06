@@ -475,9 +475,12 @@ particles this is a simulation, and it lives where simulations live, in a
 - **Contacts are tuned for what the boards need.** A contact that only
   grazes a wall does not bounce, so a ball runs round an arc of segments
   without hopping; a ball pushed across a wall's line in a piece (squeezed
-  between a pin and the wall) goes back to the side it came from, and the
-  walls are resolved once more after the balls, so nothing ends a step
-  inside one; a step is cut so that no ball moves more than half its
+  between a pin and the wall) goes back to the side it came from, the
+  walls are resolved once more after the balls, and last a centre whose
+  move in a piece crosses a wall, ends included, is put back where the
+  piece began, so however hard a deep heap presses (a test pours 600
+  balls under triple gravity) no ball gets through a floor or out at a
+  corner; a step is cut so that no ball moves more than half its
   radius a piece. Friction acts in collisions; a resting ball rolls (a
   drag, no static hold), so it rolls off the top of a pin and comes to
   rest on a floor.

@@ -675,12 +675,19 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
                 if b.rest >= r.sleep_time {
                     continue;
                 }
-                if statics_contacts(st, b, from[k], &feel, pass == 0, out) {
+                if statics_contacts(st, b, from[k], &feel, out) {
                     touched[k] = true;
                 }
             }
             if pass < PASSES {
                 ball_contacts(st, balls, &mut order, &mut touched, &feel, out);
+            }
+        }
+        // However hard a heap pushed, no centre crosses a wall in a piece:
+        // one that did goes back to where the piece began.
+        for (k, b) in balls.iter_mut().enumerate() {
+            if b.rest < r.sleep_time && hold_back(st, b, from[k], out) {
+                touched[k] = true;
             }
         }
         // Pockets and bounds take balls out.
@@ -739,6 +746,58 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
     }
 }
 
+/// If the move of `b`'s centre from `from` crosses a wall (its ends
+/// included, so a joint is no gap), put the ball back at `from` and take
+/// away its speed into that wall. `from` is on the right side of every
+/// wall, so no centre ever reaches the wrong side.
+fn hold_back(st: &Statics, b: &mut Ball, from: (f64, f64), out: &mut Outcome) -> bool {
+    if (b.x, b.y) == from {
+        return false;
+    }
+    let cells = [st.grid.cell_of(b.x, b.y), st.grid.cell_of(from.0, from.1)];
+    let (mx, my) = (b.x - from.0, b.y - from.1);
+    for cell in cells.into_iter().flatten() {
+        for &item in &st.grid.cells[cell] {
+            let Some(s) = (item as usize)
+                .checked_sub(st.pins.len())
+                .map(|k| &st.segs[k])
+            else {
+                continue;
+            };
+            out.work += 1;
+            let (dx, dy) = (s.bx - s.ax, s.by - s.ay);
+            let side0 = dx * (from.1 - s.ay) - dy * (from.0 - s.ax);
+            let side1 = dx * (b.y - s.ay) - dy * (b.x - s.ax);
+            if side0 == 0.0 || side0 * side1 > 0.0 {
+                continue;
+            }
+            let ea = mx * (s.ay - from.1) - my * (s.ax - from.0);
+            let eb = mx * (s.by - from.1) - my * (s.bx - from.0);
+            if ea * eb > 0.0 {
+                continue;
+            }
+            b.x = from.0;
+            b.y = from.1;
+            let len = (dx * dx + dy * dy).sqrt();
+            if len > 0.0 {
+                // The wall's normal towards `from`'s side.
+                let (nx, ny) = if side0 > 0.0 {
+                    (-dy / len, dx / len)
+                } else {
+                    (dy / len, -dx / len)
+                };
+                let vn = b.vx * nx + b.vy * ny;
+                if vn < 0.0 {
+                    b.vx -= nx * vn;
+                    b.vy -= ny * vn;
+                }
+            }
+            return true;
+        }
+    }
+    false
+}
+
 /// What every contact in a piece shares.
 #[derive(Clone, Copy)]
 struct Feel {
@@ -758,7 +817,6 @@ fn statics_contacts(
     b: &mut Ball,
     from: (f64, f64),
     feel: &Feel,
-    report: bool,
     out: &mut Outcome,
 ) -> bool {
     let Feel {
@@ -831,14 +889,12 @@ fn statics_contacts(
             let kick = st.pins[k].kick;
             b.vx += nx * kick;
             b.vy += ny * kick;
-            if report {
-                out.events.push(Event {
-                    kind: Kind::Pin,
-                    index: k as i64,
-                    ball: b.id,
-                    time,
-                });
-            }
+            out.events.push(Event {
+                kind: Kind::Pin,
+                index: k as i64,
+                ball: b.id,
+                time,
+            });
         }
     }
     touched
@@ -1217,6 +1273,58 @@ mod tests {
         assert!((b.y - 5.0).abs() < 0.5, "resting on the floor: {b:?}");
         assert!(b.rest >= st.rules.sleep_time, "asleep: {b:?}");
         assert!((t - 4.0).abs() < 1e-9, "four seconds of world time: {t}");
+    }
+
+    /// Hundreds of small balls poured into a box under strong gravity, with
+    /// and without pins along the floor: the heap presses its bottom balls
+    /// into the floor and the corners far harder than one ball's weight.
+    /// Before `hold_back`, thousands of ball positions here ended below the
+    /// floor or out through a corner.
+    #[test]
+    fn a_deep_heap_pressed_into_a_box_stays_inside() {
+        for (gravity, radius, n, pins) in [(-3000.0, 2.0, 600, false), (-6000.0, 3.0, 400, true)] {
+            let mut entries = vec![
+                (
+                    "Walls",
+                    Value::Array(vec![nums(&[
+                        0.0, 300.0, 0.0, 0.0, 100.0, 0.0, 100.0, 300.0,
+                    ])]),
+                ),
+                ("Radius", Value::Real(radius)),
+                ("Gravity", nums(&[0.0, gravity])),
+            ];
+            if pins {
+                let row = (0..20).map(|k| nums(&[5.0 + 5.0 * k as f64, 1.0 + radius * 1.2, 1.0]));
+                entries.push(("Pins", Value::Array(row.collect())));
+            }
+            let st = Statics::from_spec(&spec(entries)).unwrap();
+            let mut balls = Vec::new();
+            let (mut lag, mut t) = (0.0, 0.0);
+            let mut seed: u64 = 7;
+            for k in 0..6 * 120 {
+                if k < n {
+                    seed = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    let u = (seed >> 11) as f64 / (1u64 << 53) as f64;
+                    balls.push(ball(
+                        5.0 + u * 90.0,
+                        290.0,
+                        (u - 0.5) * 400.0,
+                        0.0,
+                        k as i64,
+                    ));
+                }
+                step(&st, &mut balls, &mut lag, &mut t, 1.0 / 120.0);
+                for b in &balls {
+                    // Above the walls' tops a ball may fly anywhere.
+                    assert!(
+                        b.y >= 300.0 || (b.y > 0.0 && b.x > 0.0 && b.x < 100.0),
+                        "{gravity}: {b:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

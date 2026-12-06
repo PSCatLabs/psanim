@@ -46,8 +46,8 @@ replays it, and a frame cannot change it.
   a **bumper**: a hit throws the ball off at that much more speed.
 - `/Walls [[x0 y0 x1 y1 ...] ...]`: lines through two points or more:
   walls, floors, rails, and curves from `worldarc`. A wall is a thin line,
-  solid from both sides; nothing passes through one, however fast, or
-  however hard other balls push.
+  solid from both sides; no ball's centre passes through one, however
+  fast, however hard a heap presses, and not at the joint of two.
 - `/Pockets [[x y w h] ...]`: a ball whose centre enters one is taken out
   and counted (`worldpocketcount`, `worldpocketage`, a `/pocket` event).
 - `/Bounds [x y w h]`: a ball whose centre leaves it is taken out (a
