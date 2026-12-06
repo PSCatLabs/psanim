@@ -15,8 +15,12 @@
 // kept for the last 10 s so a movie opened later (a resize) is given the
 // recent past too.
 //
-// Feeds are shared: two widgets on one source share one feed, one
-// analysis. It runs while any widget wants it.
+// Feeds are shared: two widgets on one source and band count share one feed,
+// one analysis. It runs while any widget wants it. A file is shared further:
+// widgets on one "file:URL" with different band counts have a feed each (the
+// analysis depends on the band count) but one <audio> element, one source
+// node and so one decode; the song plays once and pauses when the last of
+// them lets go.
 
 import { AudioAnalyzer, WaveTail, waveBanks, waveHistoryFrames, DEFAULT_BANDS } from "./audio-analysis.js";
 
@@ -54,6 +58,27 @@ function elementSource(ctx, el) {
     elementSources.set(el, node);
   }
   return node;
+}
+
+/** The file `url` ("file:" taken off) as one <audio> element per context,
+ * with the feeds holding it: the element plays while any holds it. Keyed by
+ * the resolved URL, so "song.mp3" and "./song.mp3" are one file. */
+const fileSources = new WeakMap(); // context -> url -> { element, holders }
+
+function fileSource(ctx, url) {
+  let byUrl = fileSources.get(ctx);
+  if (!byUrl) fileSources.set(ctx, (byUrl = new Map()));
+  let key = url;
+  try { key = new URL(url, globalThis.document?.baseURI).href; } catch { /* a bare name outside a page */ }
+  let file = byUrl.get(key);
+  if (!file) {
+    const element = new Audio();
+    element.crossOrigin = "anonymous";
+    element.preload = "auto";
+    element.src = url;
+    byUrl.set(key, (file = { element, holders: new Set() }));
+  }
+  return file;
 }
 
 /** Context frames to times on the page's clock, anchored once a stream and
@@ -117,7 +142,8 @@ export class AudioFeed {
     this.onsets = [];          // [{ seq, t, index, frame }]
     this.seq = 0;
     this.lastRowT = -Infinity;
-    this.element = null;       // the feed's own <audio>, for "file:URL"
+    this.element = null;       // the file's <audio> (shared by its feeds), for "file:URL"
+    this.file = null;          // the shared file this feed holds while it runs
     this.run = 0;              // which start is current
     this.analysisMs = 0;       // time spent analysing, for the frame report
     this.samples = 0;
@@ -204,12 +230,11 @@ export class AudioFeed {
         this.stream = stream;
         node = made = this.micNode = ctx.createMediaStreamSource(stream);
       } else if (typeof src === "string" && src.startsWith("file:")) {
-        if (!this.element) {
-          const el = (this.element = new Audio());
-          el.crossOrigin = "anonymous";
-          el.preload = "auto";
-          el.src = src.slice(5);
-        }
+        // One element for the file whatever the band count: a feed on
+        // another count shares it, and the file plays once.
+        this.file = fileSource(ctx, src.slice(5));
+        this.file.holders.add(this);
+        this.element = this.file.element;
         node = elementSource(ctx, this.element);
         play = this.element; // once the tap hears it, so no sound goes by unheard
       } else if (typeof HTMLMediaElement !== "undefined" && src instanceof HTMLMediaElement) {
@@ -321,7 +346,12 @@ export class AudioFeed {
     this.node = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
-    this.element?.pause();
+    // The file's element pauses with its last holder, not with each feed.
+    if (this.file) {
+      this.file.holders.delete(this);
+      if (!this.file.holders.size) this.file.element.pause();
+      this.file = null;
+    }
     this.analyzer = null;
   }
 

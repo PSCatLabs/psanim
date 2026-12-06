@@ -180,3 +180,96 @@ test("the fixture: the waveform banks agree with the reference producer", { skip
   assert.deepEqual(c.fails, []);
   console.log(`waveform fixture: ${c.measured.banks} banks, largest difference ${c.measured.worst}`);
 });
+
+// --- Feeds on one file ---
+
+/** Just enough of Web Audio and <audio> for audio-feed.js to run on: counts
+ * the elements and source nodes made and the plays and pauses, and lets a
+ * test post chunks from a feed's tap as the audio thread would. */
+function fakeWebAudio() {
+  const log = { audios: [], sources: 0, taps: [], plays: 0, pauses: 0 };
+  class Audio {
+    constructor() { this.paused = true; log.audios.push(this); }
+    play() { log.plays++; this.paused = false; return Promise.resolve(); }
+    pause() { log.pauses++; this.paused = true; }
+  }
+  class Node { connect() {} disconnect() {} }
+  class AudioWorkletNode extends Node {
+    constructor() { super(); this.port = { onmessage: null, postMessage() {} }; log.taps.push(this); }
+  }
+  const ctx = {
+    state: "running", sampleRate: 48000, currentTime: 0, destination: new Node(),
+    audioWorklet: { addModule: () => Promise.resolve() },
+    resume: () => Promise.resolve(),
+    createMediaElementSource: (el) => {
+      assert.ok(!el.captured, "an element is captured once");
+      el.captured = true;
+      log.sources++;
+      return new Node();
+    },
+  };
+  return { log, ctx, install: () => Object.assign(globalThis, { Audio, AudioWorkletNode, document: { baseURI: "http://localhost/page/" } }) };
+}
+
+test("two band counts on one file share its element, its decode and its play (#346)", async () => {
+  const fake = fakeWebAudio();
+  fake.install();
+  try {
+    const { feedFor } = await import("../audio-feed.js");
+    const url = "file:song-346.mp3";
+    const wide = feedFor(url, { bands: 16, context: fake.ctx });
+    const narrow = feedFor(url, { bands: 8, context: fake.ctx });
+    const again = feedFor(url, { bands: 8, context: fake.ctx });
+    assert.notEqual(wide, narrow, "analysis is per band count");
+    assert.equal(again, narrow, "the same band count shares the feed");
+    wide.acquire("a");
+    narrow.acquire("b");
+    again.acquire("c");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(wide.state, "listening");
+    assert.equal(narrow.state, "listening");
+    assert.equal(fake.log.audios.length, 1, "one <audio> element");
+    assert.equal(fake.log.sources, 1, "the element is captured once");
+    assert.equal(wide.element, narrow.element, "widget.audioElement is the same element");
+    assert.equal(fake.log.taps.length, 2, "a tap and an analysis for each band count");
+    // The same sound through both: 100 ms of a tone in a chunk, band rows per count.
+    const chunk = () => {
+      const left = tone(48000, 440, 0.3, 0.1);
+      return { frame: 0, left, right: left };
+    };
+    for (const tap of fake.log.taps) tap.port.onmessage({ data: chunk() });
+    assert.ok(wide.rows.length > 0 && narrow.rows.length > 0);
+    assert.equal(wide.rows[0].bands.length, 16);
+    assert.equal(narrow.rows[0].bands.length, 8);
+    assert.equal(wide.rows[0].level, narrow.rows[0].level, "the same level");
+    // It plays until the last holder lets go, and no longer.
+    wide.release("a");
+    assert.equal(fake.log.audios[0].paused, false, "still held by the other band count");
+    narrow.release("b");
+    assert.equal(fake.log.audios[0].paused, false, "a feed's other widget still holds it");
+    narrow.release("c");
+    assert.equal(fake.log.audios[0].paused, true, "the last to leave pauses it");
+    // Back again: the same element, played from where it was.
+    narrow.acquire("c");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(fake.log.audios.length, 1);
+    assert.equal(fake.log.audios[0].paused, false);
+    assert.equal(fake.log.sources, 1);
+    narrow.release("c");
+    // Another way of writing the file is the same file; another file is not.
+    const other = feedFor("file:./song-346.mp3", { bands: 4, context: fake.ctx });
+    const different = feedFor("file:other-346.mp3", { bands: 16, context: fake.ctx });
+    other.acquire("d");
+    different.acquire("e");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(other.element, wide.element);
+    assert.notEqual(different.element, wide.element);
+    assert.equal(fake.log.audios.length, 2);
+    other.release("d");
+    different.release("e");
+  } finally {
+    delete globalThis.Audio;
+    delete globalThis.AudioWorkletNode;
+    delete globalThis.document;
+  }
+});
