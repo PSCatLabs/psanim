@@ -27,7 +27,8 @@
 %   /name base k audiophase -> phase   the integral of base + k * the signal
 %   /name base k t audiophaseat -> phase   the same at time t, no later than now
 %
-% The beats follow the music's tempo, found from the recorded bands; while
+% The beats follow the music's tempo, found from the recorded bands, and
+% one placed where audio.level is not above /QuietLevel is left out; while
 % no tempo is followed, a beat is an onset on an accent (its level clears
 % /BeatLevel and rises over the second before) at least /BeatGap seconds
 % after the last (src/listen.rs has the rule and why a beat once counted
@@ -150,18 +151,18 @@
 
 % audiobeats n
 %   How many beats there have been.
-/audiobeats { .aurules /BeatLevel get .aurules /BeatGap get .audiobeats } bind def
+/audiobeats { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiobeats } bind def
 
 % sinceaudiobeat seconds
 %   Seconds since the last beat; a million before the first.
-/sinceaudiobeat { .aurules /BeatLevel get .aurules /BeatGap get .sinceaudiobeat } bind def
+/sinceaudiobeat { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .sinceaudiobeat } bind def
 
 % d beatpulse u
 %   1 at a beat, falling straight to 0 over d seconds, and 0 until the next:
 %   steady between beats, so a frame that reads it can sleep (a frame that
 %   reads sinceaudiobeat cannot).
 /beatpulse {
-  .aurules /BeatLevel get .aurules /BeatGap get 3 -1 roll .beatpulse
+  .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get 4 -1 roll .beatpulse
 } bind def
 
 % d onsetpulse u
@@ -192,13 +193,13 @@
 % audiotempo bpm
 %   The tempo the beats follow, in beats a minute; 0 while they follow none
 %   (a beat from an accent, a producer's beats, or two periods with no beat).
-/audiotempo { .aurules /BeatLevel get .aurules /BeatGap get .audiotempo } bind def
+/audiotempo { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiotempo } bind def
 
 % audiobeatphase u
 %   How far through the beat now is: 0 at a beat, rising to 1 when the next
 %   is due (held at 1 if it is late); 0 while no tempo is followed. Changes
 %   every frame, as sinceaudiobeat does.
-/audiobeatphase { .aurules /BeatLevel get .aurules /BeatGap get .audiobeatphase } bind def
+/audiobeatphase { .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiobeatphase } bind def
 
 % n audiobeattime t
 %   The movie time of the nth most recent beat, 0 the newest; minus a
@@ -208,7 +209,7 @@
   dup type /integertype ne {
     pop (audiobeattime takes a whole number, 0 or more: 0 audiobeattime) raise
   } if
-  .aurules /BeatLevel get .aurules /BeatGap get .audiobeattime
+  .aurules /BeatLevel get .aurules /BeatGap get .aurules /QuietLevel get .audiobeattime
 } bind def
 
 % /name base k audiophase phase

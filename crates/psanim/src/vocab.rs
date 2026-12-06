@@ -738,12 +738,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
 
     // --- pkaudio: the beat and silence rules (src/listen.rs) ---------------
-    // level gap .audiobeats n | level gap .sinceaudiobeat s |
-    // level gap d .beatpulse u | d .onsetpulse u | gate hold .audioquiet bool
+    // level gap quiet .audiobeats n | level gap quiet .sinceaudiobeat s |
+    // level gap quiet d .beatpulse u | d .onsetpulse u | gate hold .audioquiet bool
     fn rule(i: &mut Interp) -> Result<BeatRule, PsError> {
+        let quiet = i.pop_f64()?;
         let gap = i.pop_f64()?;
         let level = i.pop_f64()?;
-        Ok(BeatRule { level, gap })
+        Ok(BeatRule { level, gap, quiet })
     }
     reg(interp, ctx, ".audiobeats", |i, ctx| {
         let r = rule(i)?;
@@ -766,8 +767,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::OnsetPulse(d));
         push_answer(i, v)
     });
-    // level gap .audiotempo bpm | level gap .audiobeatphase u |
-    // n level gap .audiobeattime t
+    // level gap quiet .audiotempo bpm | level gap quiet .audiobeatphase u |
+    // n level gap quiet .audiobeattime t
     reg(interp, ctx, ".audiotempo", |i, ctx| {
         let r = rule(i)?;
         let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Tempo));

@@ -28,6 +28,11 @@
 //!   rubato passage), a last half second whose flux is below a quarter of
 //!   the window's (the music stopped), or four beats in a row with no
 //!   flux near them stop the following until the tempo is found again.
+//!   A beat with no `audio.level` reading above the rule's quiet level
+//!   (pkaudio's /QuietLevel) in the 0.15 of a period up to it is not
+//!   counted (#330): the music stopped, and the tempo, which needs half a
+//!   second to notice, would place one in the silence. The following goes
+//!   on from it as from a beat counted.
 //! - **Between.** While not following, an onset (`audio.onset`) is a beat
 //!   when the level within 30 ms of it reaches the rule's level and is at
 //!   least 0.05 above its mean over the second before (an accent, not
@@ -40,7 +45,8 @@
 //! A beat is decided only from readings at or before the movie's time and
 //! already recorded: a beat while following is placed from the readings
 //! up to 0.15 of a period after the beat before, and counted once the
-//! clock reaches it; an onset waits for the level 30 ms after it. A host
+//! clock reaches it and a level reading heard it (left out once the level
+//! readings reach it unheard); an onset waits for the level 30 ms after it. A host
 //! that records in time order never changes a reading once given, so a
 //! beat once counted stays counted, live as offline. The scan remembers
 //! where it stopped and the beats it found, so each frame costs only what
@@ -64,6 +70,9 @@ pub(crate) struct BeatRule {
     pub level: f64,
     /// The fewest seconds between two beats.
     pub gap: f64,
+    /// A beat placed by the tempo with no `audio.level` reading above
+    /// this near it (the music stopped) is not counted.
+    pub quiet: f64,
 }
 
 /// The beats up to a moment: how many, the time of the last, and the
@@ -244,6 +253,26 @@ impl PartialEq for ScanMemo {
 /// a host sets).
 fn recorded_level(s: &Signals) -> Option<&Track> {
     s.tracks.get(audio::LEVEL).filter(|t| recorded(t))
+}
+
+/// Whether there was sound at a beat placed at `t`: an `audio.level`
+/// reading above `quiet` in the `w` seconds up to it (the one in force when
+/// they begin included, so a coarse grid of readings is not taken for
+/// silence). Only readings at or before `t`, so a beat is decided as early
+/// live as offline: heard once one such reading is in, not heard once the
+/// readings reach `t` with none, and `None` (wait) before. With no recorded
+/// level there is no telling, so every beat is heard.
+fn heard(level: Option<&Track>, t: f64, w: f64, quiet: f64) -> Option<bool> {
+    let Some(track) = level else {
+        return Some(true);
+    };
+    let r = &track.samples;
+    let from = r.partition_point(|x| x.0 <= t - w).saturating_sub(1);
+    let to = r.partition_point(|x| x.0 <= t);
+    if r[from..to].iter().any(|x| x.1 > quiet) {
+        return Some(true);
+    }
+    (r[r.len() - 1].0 >= t).then_some(false)
 }
 
 impl Scan {
@@ -522,7 +551,12 @@ impl Scan {
                     if next > g {
                         return;
                     }
-                    self.count(next, period, next);
+                    match heard(level, next, NUDGE_SPAN * period, self.rule.quiet) {
+                        None => return,
+                        Some(true) => self.count(next, period, next),
+                        // The music stopped: the tempo goes on, uncounted.
+                        Some(false) => {}
+                    }
                     self.mode = Mode::Placing {
                         period,
                         last: next,
@@ -1117,6 +1151,7 @@ mod tests {
     const RULE: BeatRule = BeatRule {
         level: 0.3,
         gap: 0.28,
+        quiet: 0.1,
     };
 
     /// Kicks every 0.5 s, loud, with hats a quarter-beat after each.
@@ -1210,6 +1245,7 @@ mod tests {
         let other = BeatRule {
             level: 0.3,
             gap: 0.2,
+            quiet: 0.1,
         };
         assert_eq!(beats(&s, other, 19.9).count, 80);
     }
@@ -1280,9 +1316,38 @@ mod tests {
                 "a beat at {t} is {off} off the pulse"
             );
         }
-        // In the silence after, the beats stop.
+        // In the silence after, the beats stop: none is counted where
+        // nothing sounds, though the tempo is followed a while longer.
         let later = beats(&s, RULE, 30.0);
-        assert!(later.count - b.count <= 2, "{later:?}");
+        assert_eq!(later.count, b.count, "{later:?}");
+    }
+
+    /// #330: the tempo goes on a little after the music stops, and the
+    /// beat it would place in the silence is not counted.
+    #[test]
+    fn no_beat_is_counted_where_nothing_sounds() {
+        let mut s = Signals::default();
+        pulse_bands(&mut s, 120.0, 0.5, 10.03, 16.0);
+        beats(&s, RULE, 16.0);
+        let found: Vec<f64> = {
+            let m = s.scan_memo.0.lock().unwrap();
+            m.as_ref().unwrap().beats.iter().map(|b| b.0).collect()
+        };
+        assert!(found.len() > 10, "{found:?}");
+        let level = s.tracks.get(audio::LEVEL).unwrap();
+        for t in &found {
+            assert!(level.at(*t) > 0.1, "a beat at {t} in the silence");
+        }
+        // Every beat the tempo places is judged: a /QuietLevel above
+        // anything the music reaches leaves none.
+        let deaf = BeatRule { quiet: 0.9, ..RULE };
+        let fresh = s.clone();
+        assert_eq!(beats(&fresh, deaf, 16.0).count, 0);
+        // With no level recorded there is no telling: the beats count.
+        let mut bands_only = Signals::default();
+        pulse_bands(&mut bands_only, 120.0, 0.5, 10.03, 16.0);
+        bands_only.tracks.remove(audio::LEVEL);
+        assert!(beats(&bands_only, RULE, 16.0).count >= found.len());
     }
 
     #[test]
@@ -1297,7 +1362,7 @@ mod tests {
         // Live: the readings arrive 50 ms late, and a frame every 1/30 s
         // asks.
         let mut live = Signals::default();
-        let mut f = 0;
+        let (mut f, mut counted) = (0, 0);
         loop {
             let g = f as f64 / 30.0;
             if g > 16.0 {
@@ -1316,7 +1381,9 @@ mod tests {
                     }
                 }
             }
-            beats(&live, RULE, g);
+            let n = beats(&live, RULE, g).count;
+            assert!(n >= counted, "the count went down at {g}");
+            counted = n;
             f += 1;
         }
         let m = live.scan_memo.0.lock().unwrap();
