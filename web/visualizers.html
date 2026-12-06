@@ -276,6 +276,7 @@ song.addEventListener("play", () => { if (source !== "file" && song.getAttribute
 
 song.addEventListener("error", () => {
   if (!song.getAttribute("src")) return;
+  loadedUrl = "";                             // Play with the same URL tries it again
   const c = song.error?.code;
   say(`The song did not load${c === 4 ? " (it is not there, the browser cannot play it, or the server sent no CORS headers: a song from another site needs them)" : ""}.`);
   hint.textContent = "Choose a song, or use the microphone";
@@ -324,7 +325,12 @@ w.addEventListener("psanim-audio", (e) => {
   const { state, message } = e.detail;
   if (state === "denied" || state === "error") {
     say(state === "denied" ? `The microphone was refused${message ? `: ${message}` : ""}.` : `Sound failed: ${message}`);
-    if (source === "mic") $("mic").setAttribute("aria-pressed", "false");
+    if (source === "mic") {                   // not listening to it: the next press tries again, a click on the picture does not ask
+      source = "none";
+      $("mic").setAttribute("aria-pressed", "false");
+      w.setAttribute("audio", "#song");
+      hint.textContent = "Choose a song, or use the microphone";
+    }
   }
 });
 
