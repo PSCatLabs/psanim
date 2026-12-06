@@ -112,6 +112,11 @@ final class FullScreen: NSObject, NSWindowDelegate {
         window.contentView = view
         window.isOpaque = true
         window.backgroundColor = .black
+        // The frames are sRGB: in a window that is sRGB too, Core Animation
+        // hands them to the compositor as they are, rather than converting
+        // each one to the display's colour space on the main thread (5 to
+        // 10 ms a frame at 2880 by 1440, seen in a sample).
+        window.colorSpace = .sRGB
         window.hasShadow = false
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false

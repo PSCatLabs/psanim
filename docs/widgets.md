@@ -775,3 +775,91 @@ not the catalog's `status` entry by name: `status` takes its signal names
 as an array, which a host cannot pass, and shows the value as a number.
 It draws with the same pkchart words and thresholds (one lamp in the menu
 bar; in the panel a card with the lamp and the state in words).
+
+### Full screen (issue #309)
+
+Any widget can be shown in a borderless window the size of one screen:
+**Full Screen** in its menu-bar item's or desktop window's right-click
+menu or its panel, or `--full-screen NAME [--screen N]` at launch
+(`./play-visualizer.sh -f` for a visualizer). It is one more surface of
+the widget, on its own movie handle with the panel's parameters, fed
+from the widget's feeds, so an audio feed is opened once and shared with
+the menu bar, the panel and a desktop window, which keep running. The
+picture keeps the movie's shape, letterboxed on black. Escape closes it;
+the pointer hides after two seconds still; when another app becomes
+active the window drops to the normal level. `hosts/macos/README.md`
+("Full screen") has the details and
+[the guide](widgets-guide/mac.md#full-screen) the user's view.
+
+**The size it is drawn at.** The visualizers were written for a 360 by
+180 panel, and their cost grows with the pixels. `psanim bench` (one
+thread, over the fixture `widgets/visualizers/fixture/music.csv`, median
+ms a frame, this Mac loaded, load average 8 to 28) at 360 by 180 and at
+2880 by 1440, the fitted size of a 2:1 visualizer on this 3440 by 1440
+display (ranges are two runs):
+
+| Visualizer | 360x180 | 1440x720 | 2880x1440 |
+|---|---|---|---|
+| bars | 0.16 | 0.40 | 0.9 to 2.8 |
+| spectrum | 3.3 | 7.5 | 11.5 to 18 |
+| fire | 2.5 | 14.5 | 19 to 25 |
+| ridgelines | 3.3 | 11.5 | 21.5 to 29 |
+| synthwave | 1.7 | 17.3 | 48 to 64 |
+| neon | 2.4 | 19 | 41 to 193 |
+
+At 2880 by 1440 twiddle was past 30 ms in both runs, and ink, lasers,
+starfield and orrery in one of the two (the first two columns are one
+run, the others two); the seven others took 3.4 to 11.7 ms in one run.
+Several cannot hold 30 frames a second at full size, so the host chooses
+the size: the fitted size in the screen's pixels, at most 2880 by 1440
+pixels' worth (a 5K display starts there too) and 4096 a side, and
+whenever the median render time of 20 frames is over three quarters of a
+frame (25 ms at 30 fps), three quarters of that on each side, down to 360
+pixels on the short side. Core Animation scales the picture up to the
+window. Sizes only go down while the window is open, and the app says
+each step on stderr. `--full-screen-native` turns this off, for
+measuring.
+
+**Measured in the host** (Apple M4, macOS 27.2.1, one 3440 by 1440
+display at scale 1, not Retina; load average 3 to 7). Each run: the
+visualizer's widget in the menu bar (40 by 20, template) and full screen,
+reading Maple Leaf Rag from a file with `"play": false`, `--timer
+--stats` with the screen locked, CPU from `ps -o time` from 10 s to 40 s
+after launch, ms from `--stats` (median of the 30 one-second means). The
+screen was locked, so macOS counted the window as covered and drew
+nothing of it: `--timer` makes the full-screen surface render anyway.
+These are the costs of rendering a frame and handing it to Core
+Animation, not of compositing it on a display.
+
+| Visualizer | Size (auto) | Render ms | Full-screen fps | CPU | Native 2880x1440: render ms, fps, CPU |
+|---|---|---|---|---|---|
+| bars | 2880x1440 | 2.3 | 30 | 28% | 2.3, 30, 27% |
+| spectrum | 2880x1440 | 13.5 | 30 | 68% | 12.9, 30, 64% |
+| fire | 2880x1440 | 20.7 | 30 | 85% | 20.6, 30, 84% |
+| ridgelines | 2160x1080 (1 step) | 17.3 | 30 | 76% | 26.9, 29.6, 106% |
+| synthwave | 2160x1080 (1 step) | 19.9 | 30 | 82% | 32.0, 27.9, 112% |
+| neon | 1215x607 (3 steps) | 9.6 | 30 | 49% | 39.5, 14.8, 79% |
+
+CPU is the whole process's share of one core, menu-bar view, audio
+analysis and all; the same widget without the full-screen window used 18
+to 24%. Neon, the most expensive, cannot hold 30 fps at 2880 by 1440 (15
+fps); with the steps it holds 30 at 1215 by 607, scaled up about 2.4
+times. Making the `CGImage` costs nothing measurable (no copy), and the
+main thread's part (comparing with the last frame, setting the layer)
+was 0.06 to 0.5 ms a frame.
+
+**Not a status item.** #273 found each picture set on a status item
+costs 7 to 12 ms of CPU, almost all in AppKit's replicant. An ordinary
+window has none of that. Subtracting the run of the same widget without
+the full-screen window, a full-screen picture costs about its render
+time and no more: bars 2.3 ms of CPU a picture (6.8% of a core over 30
+a second) against 2.3 ms of render, spectrum 13.3 against 12.9,
+synthwave at 2880 by 1440 32.1 against 32.0. That is with the window
+in sRGB, the frames' colour space. Before that, Core Animation converted
+each frame to the display's colour space on the main thread as it was
+set, 4 to 11 ms a frame at 2880 by 1440 in some runs (a `sample` showed
+`CA::Render::copy_image` and a vImage colour conversion), which a status
+item's small pictures never made visible. Under the lock nothing was
+composited, so what the window server spends showing the frames, and
+whether the display link keeps 30 fps on the full-screen view, were not
+measured.

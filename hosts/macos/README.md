@@ -539,12 +539,15 @@ each); or `--full-screen NAME [--screen N]` at launch.
   next opening. A reopened movie gets the last 300 readings again, so a
   visualizer drawn from the recorded past carries on; one that keeps
   state (fire, ink, murmuration) starts its simulation again.
-- **Pixels.** Its frames are handed to Core Animation as premultiplied
-  BGRA (CoreGraphics' native order), permuted on the surface's queue
-  with vImage (about 0.8 ms at 2880 by 1440). Handed over in the
-  library's RGBA, as the other surfaces do, setting each 16 MB picture
-  took about 5 ms of the main thread; in BGRA it takes under 0.1 ms. The
-  measurements are in `docs/widgets.md` ("Full screen").
+- **Colour space.** The window's colour space is sRGB, the frames'.
+  Without that, setting each picture made Core Animation convert it to
+  the display's colour space on the main thread before the commit
+  (`CA::Render::copy_image`, `CGColorTransformConvertUsingCMSConverter`
+  in a `sample`): 4 to 11 ms a frame at 2880 by 1440, in some runs and
+  not others. In an sRGB window it takes about 0.1 ms. Handing the frames
+  over in CoreGraphics' native byte order (BGRA) instead was tried and
+  only added a 1.4 ms swizzle. The measurements are in `docs/widgets.md`
+  ("Full screen").
 
 ## How it works
 
