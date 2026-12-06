@@ -519,7 +519,12 @@ fn load_visualizer(path: &Path, compact: bool, signals: Signals) -> Movie {
 /// sound comes back (`Movie::unchanged_at`).
 #[test]
 fn every_visualizer_sleeps_through_silence() {
-    for path in visualizers() {
+    // The showcase changes scene on its own clock, so it never sleeps; it
+    // only places the others, which do.
+    for path in visualizers()
+        .into_iter()
+        .filter(|p| !p.ends_with("showcase.ps"))
+    {
         for compact in [true, false] {
             let name = format!("{} (compact {compact})", path.display());
             let mut m = load_visualizer(&path, compact, fixture());
@@ -543,4 +548,44 @@ fn every_visualizer_sleeps_through_silence() {
             assert!(!m.unchanged_at(10.5), "{name} sleeps through music");
         }
     }
+}
+
+/// Every visualizer but the showcase is compiled in (`psanim::catalog::VISUALIZERS`)
+/// as the file says, so the showcase, and any movie, can place it by name
+/// (`/viz-NAME`) in a host that reads no files.
+#[test]
+fn every_visualizer_is_compiled_in_and_places_by_name() {
+    let mut files: Vec<(String, String)> = visualizers()
+        .iter()
+        .filter(|p| !p.ends_with("showcase.ps"))
+        .map(|p| {
+            (
+                p.file_stem().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(p).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    let mut table: Vec<(String, String)> = psanim::catalog::VISUALIZERS
+        .iter()
+        .map(|(n, s)| (n.to_string(), s.to_string()))
+        .collect();
+    table.sort();
+    assert_eq!(
+        files.iter().map(|f| &f.0).collect::<Vec<_>>(),
+        table.iter().map(|f| &f.0).collect::<Vec<_>>(),
+        "add the visualizer to VISUALIZERS in crates/psanim/src/catalog.rs"
+    );
+    assert!(
+        files == table,
+        "a compiled-in visualizer differs from its file"
+    );
+    let src = "<< /Size [360 180] /Duration 2 /FPS 10 >> animation\n\
+        /n /viz-neon component\n\
+        /scene { /n << /Box [0 0 360 180] >> place } def\n";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let f = m.render_at(1.0).unwrap();
+    assert!(f.premultiplied.chunks(4).any(|p| p[3] > 0), "it draws");
+    assert!(psanim::catalog::source("viz-showcase").is_none());
+    assert!(psanim::catalog::source("viz-nothing").is_none());
 }

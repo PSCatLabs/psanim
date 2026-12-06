@@ -1,0 +1,123 @@
+%!PS
+% showcase: every visualizer at once, then each in turn (#365). It opens on
+% the whole cast in a grid, five across and four down, every tile a live
+% visualizer of the same sound, the tiles arriving one by one; then each
+% visualizer has the screen to itself for a while, named in the corner, with
+% a different transition into each; then the grid again, for ever.
+%
+% It places the others as components by name (`/neon /viz-neon component`:
+% the visualizers are compiled into psanim, crates/psanim/src/catalog.rs), so
+% it runs wherever they do, the browser and the Mac's hosts included, and
+% shows each one as its own file draws it. It reads the audio contract
+% through them (docs/audio.md): a `--signals` CSV, the microphone, a song.
+%
+% The grid draws all nineteen every frame, so it costs about their sum: see
+% docs/widgets-guide/writing.md, "Writing a visualizer", for the numbers.
+%
+% /Compact 1 (the menu bar): each visualizer's own compact view in turn,
+%   white for a template image, a plain cut every /Hold seconds.
+/Compact 0 param /compact exch def
+/Hold 8 param /hold exch def          % seconds each visualizer has the screen
+/Grid 14 param /gridhold exch def     % seconds the opening grid holds
+
+% The cast, in the order they appear: calm and busy, warm and cool, taking turns.
+/cast [ /neon /bars /starfield /fire /scope /pets /tunnel /spectrum /orrery /lasers
+        /ridgelines /twiddle /harmonograph /waterfall /murmuration /synthwave
+        /goniometer /ink /fractal ] def
+/vizname { 20 string cvs /s_ exch def s_ length 4 add string /r_ exch def
+           r_ 0 (viz-) putinterval r_ 4 s_ putinterval r_ cvn } def   % /neon -> /viz-neon
+
+compact 1 eq {
+  /sc.reel [ 0 1 18 { /k exch def [hold [cast k get << >> /place cvx] cvx] } for ] def   % plain cuts
+  /sc.show << /Size [40 20] /Duration sc.reel reelduration /Loop true
+              /Setup { cast { dup vizname << /Params << /Compact 1 >> >> instance } forall }
+              /Scene { sc.reel reel } >> component
+  << /Size [40 20] /Duration sc.reel reelduration /Loop true /FPS 30 /Background /transparent
+     /Title (Audio visualizer) >> animation
+  /scene { /sc.show << >> place } def
+} {
+
+
+/transcycle [ /dissolve /wipe-left /iris /push-left /zoom /wipe-up /dip /push-right
+              /wipe-down /wipe-right ] def
+
+% ---------------------------------------------------------------- the grid
+/sc.cols 5 def /sc.rows 4 def /sc.gw 720 sc.cols div def /sc.gh 360 sc.rows div def   % 144 x 90 a cell
+/sc.tile {                                                 % k -> the cell of cast member k (k 19 is the title)
+  /k_ exch def
+  k_ sc.cols mod sc.gw mul  sc.rows 1 sub k_ sc.cols idiv sub sc.gh mul
+} def
+/sc.label {                                                % (text) x y size -> centred caption with a shadow
+  /sz exch def /ly exch def /lx exch def
+  /Helvetica-Bold sz selectfont
+  dup stringwidth pop 2 div lx exch sub /lx exch def
+  0 0 0 setrgbcolor 0.6 setalpha lx 0.7 add ly 0.7 sub moveto dup show 1 setalpha
+  1 1 1 setrgbcolor lx ly moveto show
+} def
+/sc.grid {
+  0.03 0.03 0.05 setrgbcolor 0 0 720 360 rectfill
+  0 1 19 { /k exch def
+    k sc.tile /cy exch def /cx exch def
+    /sc.arrive k 0.12 mul 0.2 add def                     % the cast arrives one by one
+    /u now sc.arrive sub 0.35 div 0 max 1 min def
+    u 0 gt {
+      gsave
+      cx sc.gw 2 div add cy sc.gh 2 div add translate
+      u 1 lt { u 1 u sub 1.7 mul 1 add mul dup scale } if  % a small overshoot as it lands
+      sc.gw 2 div neg sc.gh 2 div neg translate
+      k 19 lt {
+        /m cast k get def
+        newpath 3 3 sc.gw 6 sub sc.gh 6 sub rectclip
+        m << /Box [3 3 sc.gw 6 sub sc.gh 6 sub] >> place
+        initclip
+        0.18 0.19 0.25 setrgbcolor 1.5 setlinewidth 3 3 sc.gw 6 sub sc.gh 6 sub rectstroke
+        m 20 string cvs sc.gw 2 div 8 9 sc.label
+      } {
+        0.09 0.1 0.15 setrgbcolor 3 3 sc.gw 6 sub sc.gh 6 sub rectfill
+        1 0.79 0.3 setrgbcolor /Helvetica-Bold 15 selectfont
+        (psanim) dup stringwidth pop 2 div sc.gw 2 div exch sub 50 moveto show
+        0.75 0.78 0.85 setrgbcolor /Helvetica 10 selectfont
+        (19 visualizers) dup stringwidth pop 2 div sc.gw 2 div exch sub 33 moveto show
+        (one sound) dup stringwidth pop 2 div sc.gw 2 div exch sub 20 moveto show
+      } ifelse
+      grestore
+    } if
+  } for
+} def
+
+% ---------------------------------------------------------------- one at a time
+/sc.solo {                                                 % k -> cast member k, full screen, named
+  /k exch def /m cast k get def
+  0 0 0 setrgbcolor 0 0 720 360 rectfill
+  m << /Box [0 0 720 360] >> place
+  /a now 0.6 sub 0.5 div 0 max 1 min hold 1.4 sub now sub 0.5 div 0 max 1 min min def   % the name fades in, then out
+  a 0 gt {
+    /Helvetica-Bold 18 selectfont m 20 string cvs stringwidth pop /nw exch def
+    0 0 0 setrgbcolor 0.5 a mul setalpha 14 14 nw 62 add 32 rectfill
+    a setalpha 1 0.79 0.3 setrgbcolor 24 23 moveto m 20 string cvs show
+    0.75 0.78 0.85 setrgbcolor /Helvetica 10 selectfont
+    ( ) show k 1 add 3 string cvs show ( / 19) show
+    1 setalpha
+  } if
+} def
+
+/sc.reel [
+  [gridhold { sc.grid }] [1.2 /zoom]
+  0 1 18 { /k exch def
+    [hold k /sc.solo cvx 2 array astore cvx]
+    k 18 lt { [1 transcycle k transcycle length mod get] } if   % the last cuts back to the grid,
+  } for                                                  % so the loop has no seam
+  [gridhold { sc.grid }]                                 % back to the grid: the loop's seam is a plain repeat
+] def
+
+/sc.round sc.reel reelduration gridhold sub def        % one round: the grid's repeat is the next round's start
+% The round is a component that loops, so a live host, whose clock runs on
+% past the end (an audio feed makes it `run`), sees round after round.
+/sc.show << /Size [720 360] /Duration sc.round /Loop true
+            /Setup { cast { dup vizname component } forall }   % one instance each, set up once
+            /Scene { sc.reel reel } >> component
+<< /Size [360 180] /Duration sc.round /Loop true /FPS 30 /Background [0 0 0]
+   /Title (Audio visualizer) >> animation                % a visualizer's size; the show is drawn at twice it
+/scene { /sc.show << /Box [0 0 360 180] >> place } def
+
+} ifelse
