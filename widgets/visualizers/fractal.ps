@@ -23,7 +23,7 @@
 % A frame keeps no state. c's travel, the turn and the colour flow are
 % pkaudio's audiophase (the integral of a speed that follows the level,
 % which stops in a quiet); the beat count adds the colour kicks and picks
-% the form (16 audiopattern); the zoom's punch is beatpulse. twiddle also
+% the form (a pattern of 16 beats; in a quiet, the count when it began); the zoom's punch is beatpulse. twiddle also
 % turns the rotation round every 32 beats; that needs the angle it had
 % reached, which a frame does not know, so here the picture turns one way.
 %
@@ -163,7 +163,7 @@ ifelse
 /fset {
   /fdim exch def /fph exch def /ftreble exch def /fbass exch def
   /fkick exch def /fbreathe exch def /fturn exch def /ftheta exch def
-  /fpf fforms fform 0 ge { fform 3 min } { 16 audiopattern 4 mod } ifelse get def
+  /fpf fforms fform 0 ge { fform 3 min } { fbeats 16 idiv 4 mod } ifelse get def
   /fp fpf 0 get def /ffo fpf 1 get def
   /fzoom 1.3 1 fbreathe 57.2958 mul sin 0.2 mul add mul 1 fkick 0.25 mul add div def
   /fa fturn 57.2958 mul cos fzoom mul def
@@ -203,6 +203,16 @@ ifelse
   } ifelse
 } def
 
+% fbeats n     the beats so far; in a quiet, those up to when it began
+%   (a producer's beats can go on in silence: they must not move the rest)
+/fbeats {
+  audiobeats
+  quiet {
+    /fq0 quietsince 1.5 add def
+    0 1 63 { audiobeattime fq0 gt { 1 sub } { exit } ifelse } for
+  } if
+} def
+
 /scene {
   /live /audio.level hassignal def
   /quiet audioquiet def
@@ -213,7 +223,7 @@ ifelse
     0.5 beatpulse dup mul
     0 6 0.1 bandheld 1 6 0.1 bandheld max 2 6 0.1 bandheld max
     9 6 0.1 bandheld 10 6 0.1 bandheld max 11 6 0.1 bandheld max 3 mul 1 min
-    /audio.level 0.15 1.2 audiophase audiobeats 0.12 mul add
+    /audio.level 0.15 1.2 audiophase fbeats 0.12 mul add
     1
   } {
     % at rest: where the music left it, dimmed (with no feed, where it starts)
@@ -222,7 +232,7 @@ ifelse
       /audio.level 0.06 0.35 audiophase
       /audio.level 0.1 0.3 audiophase
       0 0 0
-      /audio.level 0.15 1.2 audiophase audiobeats 0.12 mul add
+      /audio.level 0.15 1.2 audiophase fbeats 0.12 mul add
     } { 1.2 0 0 0 0 0 0 } ifelse
     0.45
   } ifelse
