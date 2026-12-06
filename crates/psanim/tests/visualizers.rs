@@ -415,6 +415,7 @@ fn bad_rules_are_explained() {
         ("<< /QuietFor -1 >>", "wants 0 or more"),
         ("<< /Gate 1 >>", "below 1"),
         ("<< /BandLift 0.5 >>", "/BandLift wants 1 or more"),
+        ("<< /BandEven 2 >>", "/BandEven wants 0 to 1"),
     ] {
         let src =
             format!("<< /Size [8 8] >> animation /pkaudio use {rules} audiorules /scene {{ }} def");

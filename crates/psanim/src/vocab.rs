@@ -827,14 +827,15 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::QuietSince(gate));
         push_answer(i, v)
     });
-    // n fall lift gate hold .bandgains [g ...] |
-    // n t fall lift gate hold .bandgainsat [g ...]
-    fn gains_rule(i: &mut Interp) -> Result<(PeakRule, f64), PsError> {
+    // n fall lift even gate hold .bandgains [g ...] |
+    // n t fall lift even gate hold .bandgainsat [g ...]
+    fn gains_rule(i: &mut Interp) -> Result<(PeakRule, f64, f64), PsError> {
         let hold = i.pop_f64()?;
         let gate = i.pop_f64()?;
+        let even = i.pop_f64()?;
         let lift = i.pop_f64()?;
         let fall = i.pop_f64()?;
-        Ok((PeakRule { fall, gate, hold }, lift))
+        Ok((PeakRule { fall, gate, hold }, lift, even))
     }
     fn gains_count(i: &mut Interp, ctx: &Shared) -> Result<usize, PsError> {
         let n = i.pop_int()?;
@@ -845,16 +846,16 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(n as usize)
     }
     reg(interp, ctx, ".bandgains", |i, ctx| {
-        let (rule, lift) = gains_rule(i)?;
+        let (rule, lift, even) = gains_rule(i)?;
         let n = gains_count(i, ctx)?;
-        let v = ctx.borrow().ask(Probe::Gains(n, rule, lift, None));
+        let v = ctx.borrow().ask(Probe::Gains(n, rule, lift, even, None));
         push_answer(i, v)
     });
     reg(interp, ctx, ".bandgainsat", |i, ctx| {
-        let (rule, lift) = gains_rule(i)?;
+        let (rule, lift, even) = gains_rule(i)?;
         let t = i.pop_f64()?;
         let n = gains_count(i, ctx)?;
-        let v = ctx.borrow().ask(Probe::Gains(n, rule, lift, Some(t)));
+        let v = ctx.borrow().ask(Probe::Gains(n, rule, lift, even, Some(t)));
         push_answer(i, v)
     });
     reg(interp, ctx, ".audioquiet", |i, ctx| {

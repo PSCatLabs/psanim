@@ -42,19 +42,21 @@
   /QuietLevel 0.1   % audio.level at or below this is quiet ...
   /QuietFor 1.5     % ... once it has been so for this many seconds
   /BandLift 4       % bandgains: the most a band is lifted (1 or more)
+  /BandEven 1       % bandgains: how far toward even (0 to 1)
   /BandFall 0.05    % bandgains: how far a band's peak falls a second, while heard
 >> def
 
 % dict audiorules -
 %   Change any of the rules: << /Gate 0.1 >> audiorules. Call it in setup.
 %   An unknown key, a value that is not a number, a negative one, a
-%   /Gate of 1 or more or a /BandLift below 1 is an error.
+%   /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an
+%   error.
 /audiorules {
   dup type /dicttype ne { (audiorules takes a dictionary: << /Gate 0.1 >> audiorules) raise } if
   {
     .aurules 2 index known not {
       pop (audiorules: ) exch 64 string cvs strcat
-      ( is not a rule; the rules are /Gate /BeatLevel /BeatGap /QuietLevel /QuietFor /BandLift /BandFall) strcat raise
+      ( is not a rule; the rules are /Gate /BeatLevel /BeatGap /QuietLevel /QuietFor /BandLift /BandEven /BandFall) strcat raise
     } if
     dup type dup /integertype ne exch /realtype ne and {
       pop (audiorules: /) exch 64 string cvs strcat ( wants a number) strcat raise
@@ -65,6 +67,9 @@
     } if
     1 index /BandLift eq 1 index 1 lt and {
       pop pop (audiorules: /BandLift wants 1 or more) raise
+    } if
+    1 index /BandEven eq 1 index 1 gt and {
+      pop pop (audiorules: /BandEven wants 0 to 1) raise
     } if
     .aurules 3 1 roll put
   } forall
@@ -116,7 +121,8 @@
 %   For each of bands 0 to n-1 (1 to 64), how much to lift its readings so
 %   that what it has reached lately meets what the loudest band has: 1 for
 %   the loudest, at most /BandLift for a band far below it (1 for every
-%   band before any has sounded). What a band has reached lately is its
+%   band before any has sounded). /BandEven below 1 goes only part of the
+%   way: the gain raised to it, so 0.5 keeps some of the music's tilt. What a band has reached lately is its
 %   peak: up at once to each reading, falling /BandFall a second while the
 %   sound is heard, still while it is quiet (audioquiet's rule), so a quiet
 %   frame can sleep. A passage that is quiet everywhere stays quiet; a band
@@ -124,7 +130,7 @@
 %   them. Multiply a raw reading by its gain, then gate it: liftlevel.
 %   O(1) a frame, one input read, and the same live and offline.
 /bandgains {
-  .aurules /BandFall get .aurules /BandLift get
+  .aurules /BandFall get .aurules /BandLift get .aurules /BandEven get
   .aurules /QuietLevel get .aurules /QuietFor get .bandgains
 } bind def
 
@@ -133,7 +139,7 @@
 %   for a reading of the past, so a loud note now does not change how a row
 %   drawn a second ago looks.
 /bandgainsat {
-  .aurules /BandFall get .aurules /BandLift get
+  .aurules /BandFall get .aurules /BandLift get .aurules /BandEven get
   .aurules /QuietLevel get .aurules /QuietFor get .bandgainsat
 } bind def
 

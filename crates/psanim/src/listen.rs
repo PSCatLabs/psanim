@@ -870,9 +870,8 @@ pub(crate) struct PeakRule {
 }
 
 impl PeakRule {
-    fn key(&self, name: &str) -> (String, [u64; 3]) {
-        let bits = [self.fall, self.gate, self.hold].map(f64::to_bits);
-        (name.to_string(), bits)
+    fn key(&self) -> [u64; 3] {
+        [self.fall, self.gate, self.hold].map(f64::to_bits)
     }
 }
 
@@ -938,16 +937,16 @@ struct PeakRun {
 }
 
 /// How many past peaks a [`PeakRun`] keeps (about 20 s of 10 ms rows; the
-/// oldest half go past it), and the most runs remembered at once (64 bands
-/// under two rules); past it they start again.
+/// oldest half go past it), and the most rules remembered at once; past it
+/// they start again.
 const PEAK_PAST: usize = 2048;
-const PEAK_RUNS: usize = 128;
+const PEAK_RULES: usize = 8;
 
-/// The remembered band peaks, by band and rule. Copies of a [`Signals`]
-/// start without them, and two sets of signals compare equal whatever they
-/// remember.
+/// The remembered band peaks: for each rule, a run for each band. Copies of
+/// a [`Signals`] start without them, and two sets of signals compare equal
+/// whatever they remember.
 #[derive(Debug, Default)]
-pub struct PeakMemo(Mutex<HashMap<(String, [u64; 3]), PeakRun>>);
+pub struct PeakMemo(Mutex<HashMap<[u64; 3], Vec<Option<PeakRun>>>>);
 
 impl Clone for PeakMemo {
     fn clone(&self) -> Self {
@@ -962,8 +961,8 @@ impl PartialEq for PeakMemo {
 }
 
 impl PeakMemo {
-    /// Forget the peaks of `name` (its readings changed), or every peak
-    /// when the level's readings changed.
+    /// Forget the peaks of `name` if it is a band (its readings changed),
+    /// or every peak when it is the level.
     pub(crate) fn forget(&mut self, name: &str) {
         let m = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
         if m.is_empty() {
@@ -971,45 +970,46 @@ impl PeakMemo {
         }
         if name == audio::LEVEL {
             m.clear();
-        } else if name.starts_with("audio.band.") {
-            m.retain(|k, _| k.0 != name);
+        } else if let Some(k) = name
+            .strip_prefix("audio.band.")
+            .and_then(|k| k.parse::<usize>().ok())
+        {
+            for runs in m.values_mut() {
+                if let Some(run) = runs.get_mut(k) {
+                    *run = None;
+                }
+            }
         }
     }
 }
 
-/// The peak of band `name` at movie time `g` under `rule`: a function of
-/// the band's and the level's readings at or before `g` only. The memory
-/// goes on only through band readings the level has caught up with (one of
-/// its readings at or after them), so a live host recording a row's bands
-/// just before its level is answered as a file is. 0 with no readings.
-fn band_peak(s: &Signals, name: &str, rule: PeakRule, g: f64) -> f64 {
-    let Some(track) = s.tracks.get(name) else {
-        return 0.0;
-    };
-    let r = &track.samples;
-    let (level, caught) = match s.tracks.get(audio::LEVEL) {
-        Some(l) if recorded(l) => (
-            Level::Recorded(&l.samples),
-            l.samples.last().map_or(f64::NEG_INFINITY, |x| x.0),
-        ),
-        Some(l) => (Level::Held(l.at(g) > rule.gate), f64::INFINITY),
-        None => (Level::Absent, f64::INFINITY),
-    };
-    let mut memo = s.peak_memo.0.lock().unwrap_or_else(|e| e.into_inner());
-    if memo.len() >= PEAK_RUNS && !memo.contains_key(&rule.key(name)) {
-        memo.clear();
-    }
-    let run = memo.entry(rule.key(name)).or_insert_with(|| PeakRun {
-        now: Peak::START,
-        past: VecDeque::new(),
-    });
+/// The names of the bands `bandgains` reads, made once.
+fn band_names() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| (0..64).map(|k| bank_name(audio::BAND, k)).collect())
+}
+
+/// The peak of a band, whose readings are `r`, at movie time `g` under
+/// `rule`, going on from `run`: a function of the band's and the level's
+/// readings at or before `g` only. The run goes on only through band
+/// readings the level has caught up with (`caught`, the time of its newest
+/// reading), so a live host recording a row's bands just before its level
+/// is answered as a file is. 0 with no readings.
+fn band_peak(
+    r: &[(f64, f64)],
+    run: &mut PeakRun,
+    level: Level,
+    caught: f64,
+    rule: &PeakRule,
+    g: f64,
+) -> f64 {
     let upto = r.partition_point(|x| x.0 <= g);
     if g >= run.now.at {
         let commit = upto.min(r.partition_point(|x| x.0 <= caught));
         let mut i = r.partition_point(|x| x.0 <= run.now.at);
         while i < commit {
             let (t, v) = r[i];
-            run.now.through(t, v, level, &rule);
+            run.now.through(t, v, level, rule);
             if run.past.len() >= PEAK_PAST {
                 run.past.drain(..PEAK_PAST / 2);
             }
@@ -1018,7 +1018,7 @@ fn band_peak(s: &Signals, name: &str, rule: PeakRule, g: f64) -> f64 {
         }
         let mut p = run.now;
         for &(t, v) in &r[i.min(upto)..upto] {
-            p.through(t, v, level, &rule);
+            p.through(t, v, level, rule);
         }
         return p.peak;
     }
@@ -1029,29 +1029,70 @@ fn band_peak(s: &Signals, name: &str, rule: PeakRule, g: f64) -> f64 {
     // Earlier than any peak remembered: from the first reading kept.
     let mut p = Peak::START;
     for &(t, v) in &r[..upto] {
-        p.through(t, v, level, &rule);
+        p.through(t, v, level, rule);
     }
     p.peak
 }
 
+/// The peaks of bands 0 to n-1 (at most 64) at movie time `g` under `rule`.
+fn band_peaks(s: &Signals, n: usize, rule: PeakRule, g: f64) -> Vec<f64> {
+    let (level, caught) = match s.tracks.get(audio::LEVEL) {
+        Some(l) if recorded(l) => (
+            Level::Recorded(&l.samples),
+            l.samples.last().map_or(f64::NEG_INFINITY, |x| x.0),
+        ),
+        Some(l) => (Level::Held(l.at(g) > rule.gate), f64::INFINITY),
+        None => (Level::Absent, f64::INFINITY),
+    };
+    let mut memo = s.peak_memo.0.lock().unwrap_or_else(|e| e.into_inner());
+    if memo.len() >= PEAK_RULES && !memo.contains_key(&rule.key()) {
+        memo.clear();
+    }
+    let runs = memo.entry(rule.key()).or_default();
+    if runs.len() < n {
+        runs.resize_with(n, || None);
+    }
+    band_names()[..n.min(64)]
+        .iter()
+        .zip(runs.iter_mut())
+        .map(|(name, run)| {
+            let Some(track) = s.tracks.get(name) else {
+                return 0.0;
+            };
+            let run = run.get_or_insert_with(|| PeakRun {
+                now: Peak::START,
+                past: VecDeque::new(),
+            });
+            band_peak(&track.samples, run, level, caught, &rule, g)
+        })
+        .collect()
+}
+
 /// `bandgains`: for each of bands 0 to n-1 at movie time `g`, how much to
-/// lift its readings for its peak to meet the loudest band's peak, at most
-/// `lift` (taken as at least 1). Every gain is 1 before any band sounds.
-pub(crate) fn band_gains(s: &Signals, n: usize, rule: PeakRule, lift: f64, g: f64) -> Vec<f64> {
-    let peaks: Vec<f64> = (0..n)
-        .map(|k| band_peak(s, &bank_name(audio::BAND, k), rule, g))
-        .collect();
+/// lift its readings toward its peak meeting the loudest band's peak: the
+/// ratio of the two, at most `lift` (taken as at least 1), raised to `even`
+/// (0 to 1: 1 the whole way, 0.5 half of it in decibels' terms, 0 none).
+/// Every gain is 1 before any band sounds.
+pub(crate) fn band_gains(
+    s: &Signals,
+    n: usize,
+    rule: PeakRule,
+    lift: f64,
+    even: f64,
+    g: f64,
+) -> Vec<f64> {
+    let peaks = band_peaks(s, n, rule, g);
     let top = peaks.iter().copied().fold(0.0, f64::max);
-    let lift = lift.max(1.0);
+    let (lift, even) = (lift.max(1.0), even.clamp(0.0, 1.0));
     peaks
         .iter()
         .map(|&p| {
             if top <= 0.0 {
                 1.0
             } else if p * lift <= top {
-                lift
+                lift.powf(even)
             } else {
-                top / p
+                (top / p).powf(even)
             }
         })
         .collect()
@@ -1578,7 +1619,7 @@ mod tests {
     fn a_peak_rises_at_once_and_falls_only_while_heard() {
         let mut s = Signals::default();
         two_bands(&mut s, 5.0, 10.0);
-        let peak = |g: f64| band_peak(&s, "audio.band.0", PEAKS, g);
+        let peak = |g: f64| band_peaks(&s, 1, PEAKS, g)[0];
         assert_eq!(peak(-1.0), 0.0);
         assert_eq!(peak(0.0), 0.8);
         assert!((peak(3.0) - 0.6).abs() < 1e-9, "{}", peak(3.0));
@@ -1586,15 +1627,15 @@ mod tests {
         assert!((peak(6.5) - 0.25).abs() < 0.011, "{}", peak(6.5));
         assert_eq!(peak(7.0), peak(10.0));
         // The gains: band 0 is the loudest; band 2 never sounded.
-        let g = band_gains(&s, 3, PEAKS, 4.0, 0.5);
+        let g = band_gains(&s, 3, PEAKS, 4.0, 1.0, 0.5);
         assert_eq!(g[0], 1.0);
         assert!((g[1] - 4.0).abs() < 1e-9, "{g:?}");
         assert_eq!(g[2], 4.0);
-        let g = band_gains(&s, 3, PEAKS, 4.0, 9.0);
+        let g = band_gains(&s, 3, PEAKS, 4.0, 1.0, 9.0);
         assert_eq!(g[0], 1.0);
         assert!((g[1] - peak(9.0) / 0.2).abs() < 1e-9, "{g:?}");
         assert!(
-            band_gains(&Signals::default(), 3, PEAKS, 4.0, 1.0)
+            band_gains(&Signals::default(), 3, PEAKS, 4.0, 1.0, 1.0)
                 .iter()
                 .all(|g| *g == 1.0)
         );
@@ -1602,7 +1643,7 @@ mod tests {
         let mut none = Signals::default();
         none.record(&bank_name(audio::BAND, 0), 0.0, 0.5);
         none.record(&bank_name(audio::BAND, 0), 9.0, 0.1);
-        assert_eq!(band_peak(&none, "audio.band.0", PEAKS, 9.0), 0.5);
+        assert_eq!(band_peaks(&none, 1, PEAKS, 9.0), vec![0.5]);
     }
 
     #[test]
@@ -1613,8 +1654,8 @@ mod tests {
         times.extend((0..160).rev().map(|k| k as f64 * 0.05));
         for &g in &times {
             let fresh = whole.clone();
-            let a = band_gains(&whole, 3, PEAKS, 4.0, g);
-            assert_eq!(a, band_gains(&fresh, 3, PEAKS, 4.0, g), "at {g}");
+            let a = band_gains(&whole, 3, PEAKS, 4.0, 1.0, g);
+            assert_eq!(a, band_gains(&fresh, 3, PEAKS, 4.0, 1.0, g), "at {g}");
         }
         // Live: rows arrive 50 ms late, and a frame may land between a
         // row's bands and its level. Each frame answers as the whole file.
@@ -1633,9 +1674,9 @@ mod tests {
                     live.record(audio::LEVEL, t, if t <= 4.0 { 0.6 } else { 0.0 });
                 } else {
                     // A frame between this row's bands and its level.
-                    let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, t);
+                    let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, 1.0, t);
                     assert_eq!(
-                        band_gains(&live, 3, PEAKS, 4.0, g),
+                        band_gains(&live, 3, PEAKS, 4.0, 1.0, g),
                         want,
                         "frame {f}, row {t}"
                     );
@@ -1644,8 +1685,8 @@ mod tests {
                 row += 1;
             }
             let last = (row as f64 - 1.0) * 0.01;
-            let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, last);
-            assert_eq!(band_gains(&live, 3, PEAKS, 4.0, g), want, "frame {f}");
+            let want = band_gains(&whole.clone(), 3, PEAKS, 4.0, 1.0, last);
+            assert_eq!(band_gains(&live, 3, PEAKS, 4.0, 1.0, g), want, "frame {f}");
         }
     }
 }

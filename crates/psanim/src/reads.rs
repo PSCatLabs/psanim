@@ -75,9 +75,10 @@ pub(crate) enum Probe {
     Phase(String, PhaseRule, Option<f64>),
     /// pkaudio's `quietsince`: the gate.
     QuietSince(f64),
-    /// pkaudio's `bandgains`: n bands, their peaks' rule and the most
-    /// lift, now or (`bandgainsat`) at a movie time, no later than now.
-    Gains(usize, PeakRule, f64, Option<f64>),
+    /// pkaudio's `bandgains`: n bands, their peaks' rule, the most lift
+    /// and how even, now or (`bandgainsat`) at a movie time, no later than
+    /// now.
+    Gains(usize, PeakRule, f64, f64, Option<f64>),
 }
 
 /// What a pkaudio beat word reads of the beats.
@@ -175,9 +176,9 @@ impl Probe {
             Probe::QuietSince(gate) => {
                 Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
             }
-            Probe::Gains(n, rule, lift, at) => {
+            Probe::Gains(n, rule, lift, even, at) => {
                 let t = at.map_or(g, |t| t.min(g));
-                Answer::Reals(listen::band_gains(signals, *n, *rule, *lift, t))
+                Answer::Reals(listen::band_gains(signals, *n, *rule, *lift, *even, t))
             }
         }
     }
