@@ -31,6 +31,7 @@
 /Interval 0.25 param /interval exch def  % seconds between balls of a held stream
 /Odds 10 param /odds exch def          % one spin in this many is a jackpot
 /Payout 60 param cvi /payout exch def     % balls a jackpot pours out
+/Auto 0 param /auto exch def          % 1: the knob is held for ever (a demo, and for timing a host)
 
 compact 1 eq
   { << /Size [52 20] /Duration 60 /FPS 30 /Background /transparent /Title (Pachinko) >> animation }
@@ -128,6 +129,7 @@ compact 1 eq {
 /owed 0 def                                               % balls still to pour into the tray
 /holds 0 def /nspins 0 def /spinS -99 def /spinning false def /resolved true def
 /sym [3 5 1] def /prev [3 5 1] def /stops [0 0 0] def /reach false def /win false def
+/lastbusy 0 def
 /jackJ -99 def /jackon false def                          % the jackpot's lights and sparks run
 /shoton false def                                         % the hammer's flash
 /millA [0 0] def /millW [0 0] def                         % windmill angles and speeds
@@ -171,12 +173,18 @@ compact 1 eq {
 
 /step {
   % ---- input: a press fires at once; a held press turns the knob and streams
-  /md /mousedown hassignal { /mousedown signal 0.5 gt } { false } ifelse def
+  /md /mousedown hassignal { /mousedown signal 0.5 gt } { false } ifelse auto 1 eq or def
   /click eventcount dup clicks gt { /clicks exch def /pressT now def fire } { pop } ifelse
   md now pressT sub 0.3 gt and {
     /phase phase dt 1.6 div add def
     frame lastshot sub interval steprate mul round ge { fire } if
   } if
+  % ---- idle (nothing in play, poured, spun, lit or rolling): skip the rest, so
+  % catching up on a long quiet stretch costs almost nothing
+  board worldcount 0 gt owed 0 gt or spinning or holds 0 gt or jackon or shoton or md or
+  millW 0 get 0 ne or millW 1 get 0 ne or tray worldmoving 0 gt or tray worldcount balls cap min ne or
+  { /lastbusy now def } if
+  now lastbusy sub 1 lt {                                 % a second more, for the flashes to fade
   % ---- the world
   board dt worldstep
   board {
@@ -223,10 +231,11 @@ compact 1 eq {
     best 0 ge { tray best worldremove pop } if
   } if
   tray dt worldstep
+  } if
 } def
 
 % ---------------------------------------------------------------- drawing
-/lamps [ 10 10 170 { /a exch def [ a cos 141 mul cx add a sin 141 mul cy add ] } for
+/lamps [ [10 20 60 120 130 140 150 160 170] { /a exch def [ a cos 141 mul cx add a sin 141 mul cy add ] } forall
          130 28 270 { /y_ exch def [9 y_] [291 y_] } for ] def
 /symcol [ [0.35 0.8 1] [0.4 0.95 0.45] [1 0.6 0.2] [0.85 0.45 1] [1 0.85 0.25] [0.3 0.9 0.85] [1 0.25 0.3] ] def
 /reelease { 1 exch sub dup dup mul mul 1 exch sub } def       % u -> the reel's deceleration
