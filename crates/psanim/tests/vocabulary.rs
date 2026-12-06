@@ -264,7 +264,7 @@ fn each_library_alone_can_run_its_own_words() {
         ),
         (
             "pkphysics",
-            "<< /Pins [[4 4 1]] /Pockets [[0 -9 8 2]] >> worldnew dup 4 6 0 0 worldadd pop dup 0.5 worldstep dup { pop pop pop } worldevents dup { pop pop pop } worldballs dup worldcount pop dup worldmoving pop dup 0 worldpinage pop dup 0 worldpocketage pop 0 worldpocketcount pop 0 0 1 0 90 4 worldarc pop",
+            "<< /Pins [[4 4 1]] /Pockets [[0 -9 8 2]] >> worldnew dup 4 6 0 0 worldadd pop dup 0.5 worldstep dup { pop pop pop } worldevents dup { pop pop pop } worldballs dup worldcount pop dup worldmoving pop dup 0 worldpinage pop dup 0 worldpocketage pop dup 0 worldpocketcount pop dup 0 worldremove pop 0 worldpocketclear pop 0 0 1 0 90 4 worldarc pop",
         ),
     ];
     assert_eq!(uses.len(), psanim::LIBRARIES.len());

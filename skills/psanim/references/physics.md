@@ -50,8 +50,17 @@ replays it, and a frame cannot change it.
   fast, however hard a heap presses, and not at the joint of two.
 - `/Pockets [[x y w h] ...]`: a ball whose centre enters one is taken out
   and counted (`worldpocketcount`, `worldpocketage`, a `/pocket` event).
-  The test is where the ball is, so make a pocket at least the ball's
-  radius deep: a very fast ball can step over a thinner one.
+  The ball's move is tested, not only where it ends, so a fast ball does
+  not step over a thin pocket.
+- `[x y w h /pass]` in `/Pockets` is a **sensor**: it counts a ball that
+  enters it (a `/pocket` event, the count and the age) and lets the ball
+  go on: a start pocket the ball falls through, a gate, a tray's floor. It
+  counts entries: a ball that comes to rest inside counts once, but one
+  that bounces out and back in counts again (the event's ball id tells
+  them apart if a payout must not). So a tray sensor's count is not how
+  many balls are in the tray: `worldpocketclear` says how many it took.
+  `w /Pockets get` still holds the `/pass`: draw a sensor's box with
+  `0 4 getinterval aload pop rectfill`.
 - `/Bounds [x y w h]`: a ball whose centre leaves it is taken out (a
   `/lost` event). Without bounds, a ball that falls off the board falls
   for ever (and costs a little each step): give bounds or a drain pocket.
@@ -86,13 +95,13 @@ The scene reads the world; it never needs to remember anything:
 |---|---|
 | `w proc worldballs` | runs proc with `x y id` for each ball |
 | `w i worldpinage` | seconds since pin i was last hit: a flash, a ring, a spinner's kick |
-| `w i worldpocketcount`, `w i worldpocketage` | balls a pocket has taken, and how long since the last |
+| `w i worldpocketcount`, `w i worldpocketage` | balls a pocket has taken (a sensor: entries), and how long since the last |
 | `w worldcount`, `w worldmoving` | balls in the world, and those still moving |
 | `w /Balls get` | every ball as `[x y vx vy id rest]`, for a streak or a shadow |
 
 `w proc worldevents` runs proc with `kind index ball` for each thing the
 **last** `worldstep` saw: `/pin` (the pin's index), `/pocket` (the
-pocket's) or `/lost`. Use it in `step`, right after `worldstep`, for
+pocket's: the ball is gone, or for a sensor it went through) or `/lost`. Use it in `step`, right after `worldstep`, for
 anything that must count every event: a score, a payout, a jackpot. The
 scene runs less often than `step` (two ticks a frame at `/StepRate 60`,
 30 fps), so it would miss some; for drawing, read the ages and counts,
@@ -123,6 +132,26 @@ A widget's inputs reach `step` as they reach the scene ([modes.md](modes.md),
   ticks fires the same balls. A held signal a live host sets (`mousedown`)
   has no past: a replay reads its present value. Live widgets render
   forward, so this matters only when a looping widget wraps.
+
+## Removing balls
+
+- `w id worldremove bool` takes ball id out (true if it was there).
+- `w i worldpocketclear n` takes out every ball whose centre is in pocket
+  i's box and leaves how many: give a tray a sensor over its floor and
+  clear that to empty it.
+
+The other balls wake, so what a removed ball held up falls. Neither makes
+an event or changes a count; ids are still never reused, and a full world
+takes balls again. Call them in `step`: the scene's changes are rolled
+back.
+
+```postscript partial
+/tray << /Walls [[40 60 40 0 160 0 160 60]] /Pockets [[40 0 120 40 /pass]] >> worldnew def
+/step {
+  /click eventcount dup clicks gt { /clicks exch def tray 0 worldpocketclear pop } { pop } ifelse
+  tray dt worldstep
+} def
+```
 
 ## Trays, resting and waking
 
@@ -155,7 +184,7 @@ A live board at rest can sleep: `stepsettled` (modes.md, "Sleeping at rest").
 
 One radius per world; balls do not spin; the pins, walls and pockets do
 not move once the world is made. A sleeping ball stays where it is if
-what held it goes. A ball dropped exactly onto the top of a pin can come
+the ball under it drops into a pocket (removing a ball wakes the rest). A ball dropped exactly onto the top of a pin can come
 to rest there: give drops a little jitter, as the examples do. A world
 holds at most `/MaxBalls` balls (up to 4096), and a movie makes at most
 64 different worlds: make each one once, in setup.
