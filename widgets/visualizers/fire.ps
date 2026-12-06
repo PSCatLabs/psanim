@@ -56,10 +56,11 @@
 %   60 x 30 (6 px cells)   2.2 ms (2.3)    <- the panel
 %   72 x 36 (5 px cells)   2.8 ms (2.9)
 %   90 x 45 (4 px cells)   3.8 ms (3.9)
-% About 0.8 ms of each is reading and holding the floor's past (16
-% probes of 37 to 51 readings); the rest is about 0.8 microseconds a cell. 60 x
-% 30 keeps the cells whole pixels and the frame under the 3 ms the
-% visualizers keep to; 40 x 20 was plainly blocks, not flames. The menu
+% About 0.8 ms of each is fixed (reading and holding the floor's past,
+% and the image); the rest is about 0.8 microseconds a cell. 60 x 30
+% keeps the cells whole pixels and the frame under the 3 ms the
+% visualizers keep to; 72 x 36 is finer but close to it. At --scale 2
+% the panel takes 3.1 ms (the image is drawn at twice the size). The menu
 % bar's 20 x 8 cells take 0.6 ms (0.7). At 30 fps the panel is about 7%
 % of a core. Silence is still, and the engine sleeps through it.
 %
@@ -131,7 +132,11 @@ ifelse
 % The ember bed's heat, a row up from the floor: a glow there, in silence too.
 /fbed [ 0 1 fR 1 sub { fR 0.25 mul div 1 exch sub 0 max 0.5 mul } for ] def
 
-/fgate 0.08 def /fgsc 1 1 fgate sub div def    % pkaudio's gate, inlined: a frame reads 16 x fM readings
+% pkaudio's gate, inlined, as a frame holds 16 x (fM + fwarm) readings:
+% read back from gatelevel (0.5 gatelevel is (0.5 - gate) / (1 - gate)),
+% so it follows audiorules
+/fgy 0.5 gatelevel def
+/fgate 0.5 fgy sub 1 fgy sub div def /fgsc 1 1 fgate sub div def
 /fhold 1 fRate div 0.3 div neg 2.71828 exch exp def   % a held band falls to 1/e over 0.3 s
 /fnames [ 0 1 15 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
 
