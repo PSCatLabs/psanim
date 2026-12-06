@@ -41,7 +41,10 @@ fn read(m: &mut Movie, t: f64) -> Vec<f64> {
     m.take_output();
     m.render_at(t).unwrap_or_else(|e| panic!("at {t}: {e}"));
     let out = m.take_output();
-    let line = out.lines().last().unwrap_or_else(|| panic!("nothing printed at {t}"));
+    let line = out
+        .lines()
+        .last()
+        .unwrap_or_else(|| panic!("nothing printed at {t}"));
     line.split_whitespace()
         .skip(1)
         .step_by(2)
@@ -53,13 +56,20 @@ fn read(m: &mut Movie, t: f64) -> Vec<f64> {
 fn the_session_launches_catches_and_hits_the_jackpot() {
     let mut m = load(&[], session(), PROBE);
     let start = read(&mut m, 0.5);
-    assert_eq!(start, vec![100.0, 0.0, -99.0, 0.0, 100.0], "the opening state");
+    assert_eq!(
+        start,
+        vec![100.0, 0.0, -99.0, 0.0, 100.0],
+        "the opening state"
+    );
     let launched = read(&mut m, 1.2);
     assert_eq!(launched[0], 99.0, "a press spends a ball");
     assert_eq!(launched[3], 1.0, "and puts it in play");
     let end = read(&mut m, 29.5);
     assert!(end[1] >= 2.0, "the start pocket spun the reels: {end:?}");
-    assert!(end[2] > 13.0 && end[2] < 20.0, "the jackpot came in the stream: {end:?}");
+    assert!(
+        end[2] > 13.0 && end[2] < 20.0,
+        "the jackpot came in the stream: {end:?}"
+    );
     assert!(end[0] > 150.0, "and paid out: {end:?}");
     assert_eq!(end[3], 0.0, "the board is clear at the end");
     assert_eq!(end[4], 100.0, "the tray shows at most 100 balls");
@@ -71,7 +81,11 @@ fn a_session_replays_exactly_and_the_settled_board_is_still() {
         let mut m = load(&[], session(), "");
         m.render_at(t).unwrap().premultiplied.to_vec()
     };
-    assert_eq!(frame(16.0), frame(16.0), "the same session, the same jackpot frame");
+    assert_eq!(
+        frame(16.0),
+        frame(16.0),
+        "the same session, the same jackpot frame"
+    );
     let mut m = load(&[], session(), "");
     let a = m.render_at(27.0).unwrap().premultiplied.to_vec();
     let b = m.render_at(29.0).unwrap().premultiplied.to_vec();
@@ -93,4 +107,52 @@ fn the_compact_view_is_a_still_picture_of_the_count() {
     assert!(f.premultiplied.chunks(4).any(|p| p[3] > 0), "it draws");
     let a = f.premultiplied.to_vec();
     assert_eq!(a, m.render_at(30.0).unwrap().premultiplied.to_vec());
+}
+
+/// Drive `host` as a live host does (drawing only the frames the engine
+/// says would change) beside `every`, which draws them all, at 30 fps from
+/// `from` to `to` seconds: every skipped frame must be the picture `every`
+/// draws then. Returns how many frames slept.
+fn drive(host: &mut Movie, every: &mut Movie, shown: &mut Vec<u8>, from: f64, to: f64) -> usize {
+    let mut slept = 0;
+    let mut f = (from * 30.0).round() as u64;
+    while f as f64 / 30.0 <= to {
+        let t = f as f64 / 30.0;
+        let truth = every.render_at(t).unwrap().premultiplied.to_vec();
+        if host.unchanged_at(t) {
+            slept += 1;
+            assert!(*shown == truth, "slept at {t:.3}s, but the picture moved");
+        } else {
+            *shown = host.render_at(t).unwrap().premultiplied.to_vec();
+            assert!(*shown == truth, "the host drew another picture at {t:.3}s");
+        }
+        f += 1;
+    }
+    slept
+}
+
+#[test]
+fn the_board_at_rest_sleeps_and_a_press_wakes_it() {
+    let mut host = load(&[], session(), "");
+    let mut every = load(&[], session(), "");
+    let mut shown = Vec::new();
+    assert_eq!(
+        drive(&mut host, &mut every, &mut shown, 0.0, 2.0),
+        0,
+        "the tray settles, a ball flies"
+    );
+    drive(&mut host, &mut every, &mut shown, 2.0 + 1.0 / 30.0, 27.0);
+    let rest = drive(&mut host, &mut every, &mut shown, 27.0 + 1.0 / 30.0, 32.0);
+    assert_eq!(
+        rest, 150,
+        "every frame of 27-32 s sleeps once play has stopped"
+    );
+    host.push_event("click", 32.05);
+    every.push_event("click", 32.05);
+    assert!(!host.unchanged_at(32.1), "a press wakes it");
+    let flying = drive(&mut host, &mut every, &mut shown, 32.1, 33.0);
+    assert!(flying < 5, "the ball flies: {flying} frames slept");
+    drive(&mut host, &mut every, &mut shown, 33.0 + 1.0 / 30.0, 40.0);
+    let again = drive(&mut host, &mut every, &mut shown, 40.0 + 1.0 / 30.0, 42.0);
+    assert_eq!(again, 60, "and it sleeps again");
 }

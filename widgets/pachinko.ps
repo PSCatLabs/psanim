@@ -21,7 +21,9 @@
 %
 % The reels are a function of Seed, the spin's number and the ball count
 % when it starts, so a session replays exactly. With nothing in play and
-% no reels or lights running the picture reads no time: a still board.
+% no reels or lights running the picture reads no time: a still board, and
+% a second later the step says `stepsettled`, so a live host sleeps until
+% the next press.
 %
 % /Compact 1: the menu bar's view, a small machine and the ball count in
 % white (a template image), 52x20, with no simulation.
@@ -231,7 +233,9 @@ compact 1 eq {
     best 0 ge { tray best worldremove pop } if
   } if
   tray dt worldstep
-  } if
+  } {
+    stepsettled                                           % at rest: a live host sleeps until a press
+  } ifelse
 } def
 
 % ---------------------------------------------------------------- drawing
