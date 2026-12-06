@@ -236,6 +236,8 @@ The clone has no music in it: bring a song of your own.
 
 `waterfall.ps` (a spectrogram falling down the screen) is the one to read for a wall of cells, rows born on a fixed 1/12 s lattice, the loudest reading in each row, drawn as one rectangle a cell and skipping the dark ones (its header has the cost), and for a rest picture that is not a pop: `QuietFor` is set a little over the wall's length, so the wall is already dark when `audioquiet` turns true.
 
+`fire.ps` (the Doom fire: heat rising from a floor fed by the spectrum, torn into tongues, flaring on each beat) is the one to read for a simulation done without `step`: a cell shows the floor's held bands as they were a moment ago (one `signalbetween` grid of the past), as long ago as the noise there says, less its height times that noise, the noise carried up by `audiophase`; and for a field of 1800 cells drawn as one indexed `image`, its grid chosen by `psanim bench` (its header has the sweep).
+
 **What a visualizer reads.** The audio contract's names
 ([Audio signals](../audio.md)): `audio.band.0` to `audio.band.15`,
 `audio.level` and the onsets on `audio.onset`, and nothing else, so one
