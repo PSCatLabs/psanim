@@ -93,8 +93,8 @@ compact 1 eq {
   rlkk sub /rlfrac exch def
   /rlh rldt rlsub div def
   /rlt0 rlkk rln sub rldt mul rlh sub def
-  /rlt1 rlkk rldt mul rlh add def
-  /rlcols [ rlnames { /rlnm exch def rlnm rlt0 rlt1 rln 1 add rlsub mul rlsub add signalbetween } forall ] def
+  /rlt1 rlkk rldt mul rlh add def          % 3 rln + 3 readings, rlh apart: ridge i's own at 3 (rln - i) + 1
+  /rlcols [ rlnames { /rlnm exch def rlnm rlt0 rlt1 rln rlsub mul rlsub add signalbetween } forall ] def
   [ 0 1 rln {
       /rli exch def
       /rlc rln rli sub rlsub mul 1 add def          % the reading at the ridge's own time
@@ -126,6 +126,7 @@ compact 1 eq {
 /rlpoints {
   /rlv exch def /rls exch def
   /rlu rls rln div def
+  /rlborn rls 0.6 div 1 min def                  % a new ridge fades in over its first slots
   /rlyb rlbase0 rlbase1 rlbase0 sub rlu mul add def
   /rlhw rlhw0 rlhw1 rlhw0 sub rlu mul add def
   /rlamp rlamp0 rlamp1 rlamp0 sub rlu mul add def
@@ -178,10 +179,10 @@ compact 1 eq {
   rlcrest
   gsave
     rlpx 17 get -2 lineto rlpx 0 get -2 lineto closepath
-    rlfill aload pop setrgbcolor fill
+    rlfill aload pop setrgbcolor rlborn setalpha fill
   grestore
   % The farthest slot lets go of the picture.
-  1 rlu 0.88 sub 0 max 0.12 div 1 min sub setalpha
+  1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlborn mul setalpha
   rlcc aload pop setrgbcolor
   1.5 rlu 0.8 mul sub setlinewidth
   1 setlinejoin
@@ -195,7 +196,7 @@ compact 1 eq {
   rlcrest
   gsave
     1 setgray
-    1 rlu 0.88 sub 0 max 0.12 div 1 min sub 1 rlu 0.6 mul sub mul setalpha
+    1 rlu 0.88 sub 0 max 0.12 div 1 min sub 1 rlu 0.6 mul sub mul rlborn mul setalpha
     0.9 setlinewidth 1 setlinejoin
     stroke
   grestore
