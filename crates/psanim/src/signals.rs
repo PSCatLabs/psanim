@@ -76,7 +76,10 @@ pub struct Signals {
     /// let go, by track: still counted by [`Signals::last_event`].
     pub dropped: BTreeMap<String, Dropped>,
     /// Where the last count of audio beats stopped (pkaudio's live beat
-    /// rule), so the next one goes on from there.
+    /// rule), so the next one goes on from there. The methods that can
+    /// change a reading it decided on forget it; code that edits `tracks`
+    /// or `events` directly after a frame has been drawn must not rely on it
+    /// (a copy, `clone`, starts without one).
     pub(crate) scan_memo: crate::listen::ScanMemo,
 }
 
@@ -108,6 +111,9 @@ pub fn bank_name(prefix: &str, k: usize) -> String {
 impl Signals {
     /// Set `name` to a constant: what a live host does before each frame.
     pub fn set(&mut self, name: &str, value: f64) {
+        if name == crate::audio::LEVEL {
+            self.scan_memo = Default::default();
+        }
         self.tracks.insert(name.to_string(), Track::constant(value));
     }
 
@@ -122,6 +128,17 @@ impl Signals {
     }
 
     fn record_capped(&mut self, name: &str, t: f64, value: f64, cap: usize) {
+        // A level reading at or before the newest one changes readings the
+        // beat scan may have decided on: it starts again.
+        if name == crate::audio::LEVEL
+            && self
+                .tracks
+                .get(name)
+                .and_then(|tr| tr.samples.last())
+                .is_some_and(|s| s.0 >= t)
+        {
+            self.scan_memo = Default::default();
+        }
         let track = match self.tracks.get_mut(name) {
             Some(track) => track,
             None => self.tracks.entry(name.to_string()).or_default(),
@@ -326,6 +343,7 @@ impl Signals {
 
     /// Merge `other` into this set; its entries replace same-named ones.
     pub fn extend(&mut self, other: Signals) {
+        self.scan_memo = Default::default();
         self.tracks.extend(other.tracks);
         for name in other.events.keys().chain(other.dropped.keys()) {
             self.dropped.remove(name);

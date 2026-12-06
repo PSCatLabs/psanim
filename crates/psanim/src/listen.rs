@@ -280,6 +280,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reading_recorded_again_is_judged_again() {
+        let mut s = Signals::default();
+        s.record(audio::LEVEL, 0.0, 0.8);
+        s.record(audio::LEVEL, 1.0, 0.8);
+        s.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&s, RULE, 1.0).count, 1);
+        // The same moment recorded again, quiet: the onset is not a beat.
+        s.record(audio::LEVEL, 1.0, 0.0);
+        assert_eq!(beats(&s, RULE, 1.0).count, 0);
+        let mut other = Signals::default();
+        other.record(audio::LEVEL, 0.0, 0.8);
+        other.record(audio::LEVEL, 1.0, 0.8);
+        s.extend(other);
+        assert_eq!(beats(&s, RULE, 1.0).count, 1);
+    }
+
+    #[test]
     fn quiet_means_nothing_above_the_gate_for_the_hold() {
         let mut s = Signals::default();
         assert!(quiet(&s, 0.1, 1.5, 0.0), "no feed is quiet");
