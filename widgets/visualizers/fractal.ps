@@ -121,7 +121,8 @@ ifelse
   fout 1 eq {
     % the smooth escape count, banded on a log scale
     /fnu fn fm ln 2 div 1.0e-6 max ln fp ln div sub def
-    /fh fnu 0 max 1 add ln 2 ln div ffreq mul def
+    % (below 0, far out, it goes on straight, so the rings reach the corners)
+    /fh fnu 0 ge { fnu 1 add ln } { fnu } ifelse 2 ln div ffreq mul def
   } {
     % inside: the angle and distance it approaches the fixed point from
     /fdr fzr fxr sub def /fdi fzi fxi sub def
@@ -143,9 +144,12 @@ ifelse
   /ff fu fk sub def
   /fv fin 0 eq fnu 1.5 le and { 0.5 } { 1 } ifelse fdim mul def   % far from the set: softer
   /fk fk 3 mul def
-  fpal fk get 1 ff sub mul fpal fk 3 add get ff mul add fv mul
-  fpal fk 1 add get 1 ff sub mul fpal fk 4 add get ff mul add fv mul
-  fpal fk 2 add get 1 ff sub mul fpal fk 5 add get ff mul add fv mul
+  % at the edge of the set the count jumps from point to point: noise at
+  % one sample a cell, so the slowest escapers glow white instead
+  /fw fin 0 eq { fnu 3.5 sub 6 div 0 max 1 min } { 0 } ifelse def
+  fpal fk get 1 ff sub mul fpal fk 3 add get ff mul add 1 fw sub mul fw add fv mul
+  fpal fk 1 add get 1 ff sub mul fpal fk 4 add get ff mul add 1 fw sub mul fw add fv mul
+  fpal fk 2 add get 1 ff sub mul fpal fk 5 add get ff mul add 1 fw sub mul fw add fv mul
 } bind def
 
 % i j fmini alpha     a menu-bar point's opacity: the set's inside banded by
@@ -154,7 +158,7 @@ ifelse
 /fmini {
   fcell
   /fnu exch def /fin exch def /fh exch def
-  fin 1 eq { fh 0.3 mul 0.7 add } { fnu 1.5 sub 5 div 0 max 1 min fh 0.6 mul 0.4 add mul } ifelse
+  fin 1 eq { fh 0.3 mul 0.7 add } { fnu 1.5 sub 5 div 0 max 1 min  fnu 3.5 sub 6 div 0 max 1 min dup 1 exch sub fh 0.6 mul 0.4 add mul add  mul } ifelse
   fdim mul
 } bind def
 
