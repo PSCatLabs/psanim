@@ -232,6 +232,8 @@ The clone has no music in it: bring a song of your own.
 
 `lasers.ps` (a club laser show: beams sweep with the groove, flash on each beat and change rig every 8 beats) is a second one to read, for a trail of afterimages drawn at earlier moments of the clock instead of kept in state.
 
+`waterfall.ps` (a spectrogram falling down the screen) is the one to read for a wall of cells, rows born on a fixed 1/12 s lattice, the loudest reading in each row, drawn as one rectangle a cell and skipping the dark ones (its header has the cost), and for a rest picture that is not a pop: `QuietFor` is set a little over the wall's length, so the wall is already dark when `audioquiet` turns true.
+
 **What a visualizer reads.** The audio contract's names
 ([Audio signals](../audio.md)): `audio.band.0` to `audio.band.15`,
 `audio.level` and the onsets on `audio.onset`, and nothing else, so one
