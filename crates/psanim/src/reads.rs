@@ -17,6 +17,12 @@
 //!   the frame would see anything different: `/build signal` on a held value
 //!   answers the same at any time, `/click eventcount` until a click lands,
 //!   `/cpu 1 signalago` on a recorded track not once time moves.
+//! - **Placing a component.** At the top of the movie's scene, `place`
+//!   keeps only whether the instance is drawn at all (before its `/At`,
+//!   past its end): a probe like the others. Its time is the component's
+//!   own clock, and the component's reads of that clock are what count, so
+//!   a still instance lets the frame sleep. Inside a time scope or another
+//!   component, placing is a read of the clock.
 //!
 //! A frame that read no clock (or promised with `steadyfor` that its
 //! picture holds for a while, and is asked within it) and whose probes all
@@ -81,6 +87,68 @@ pub(crate) enum Probe {
     /// and how even, now or (`bandgainsat`) at a movie time, no later than
     /// now.
     Gains(usize, PeakRule, f64, f64, Option<f64>),
+    /// `place` at the top of the movie's scene: whether the instance is
+    /// drawn at all (its time is its own to read, and reading it counts).
+    Place(Placing),
+}
+
+/// What decides whether `place` draws an instance at the moment: its
+/// `/At`, `/Speed`, length, `/Before` and `/After`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Placing {
+    pub at: f64,
+    pub speed: f64,
+    pub dur: f64,
+    /// `/Before /hold` (anything else hides).
+    pub hold_before: bool,
+    pub after: PlaceEnd,
+}
+
+/// `place`'s `/After`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PlaceEnd {
+    Hide,
+    Hold,
+    Loop,
+}
+
+/// Where a placed instance is at a moment (`place`'s own rule, and the
+/// one its probe asks again).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PlacePhase {
+    /// Not drawn.
+    Hidden,
+    /// Drawn at the time as it is.
+    Live,
+    /// Past its end, looping: drawn at the time wrapped into its length.
+    Looped,
+    /// Past its end, held on its last frame.
+    Held,
+}
+
+impl Placing {
+    /// The instance's time when the placing scope's clock reads `now`
+    /// (held at 0 before its start under `/Before /hold`), and its phase.
+    pub(crate) fn phase(&self, now: f64) -> (f64, PlacePhase) {
+        let mut t = (now - self.at) * self.speed;
+        let mut live = true;
+        if t < 0.0 {
+            if self.hold_before {
+                t = 0.0;
+            } else {
+                live = false;
+            }
+        }
+        let mut phase = PlacePhase::Live;
+        if t >= self.dur {
+            match self.after {
+                PlaceEnd::Loop => phase = PlacePhase::Looped,
+                PlaceEnd::Hold => phase = PlacePhase::Held,
+                PlaceEnd::Hide => live = false,
+            }
+        }
+        (t, if live { phase } else { PlacePhase::Hidden })
+    }
 }
 
 /// What a pkaudio beat word reads of the beats.
@@ -183,6 +251,7 @@ impl Probe {
                 let t = at.map_or(g, |t| t.min(g));
                 Answer::Reals(listen::band_gains(signals, *n, *rule, *lift, *even, t))
             }
+            Probe::Place(p) => Answer::Bool(p.phase(g).1 != PlacePhase::Hidden),
         }
     }
 
@@ -210,6 +279,7 @@ impl Probe {
             Probe::OnsetPulse(_) => vec![(audio::ONSET, true)],
             Probe::Quiet(..) | Probe::QuietSince(_) => vec![(audio::LEVEL, false)],
             Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
+            Probe::Place(_) => Vec::new(),
         }
     }
 }

@@ -304,7 +304,7 @@ The tests check that every visualizer in the folder sleeps through the
 fixture's silence, in both sizes. A frame that reads more than 4096
 inputs never sleeps, and each held read is `steps` of them: sixteen
 bars and sixteen caps at `4 0.04` and `6 0.1` are 160.
-Placing a component reads the clock (its time runs from the movie's), so a visualizer that places one, as `twiddle.ps` places the catalog's Twiddle, says `duration steadyfor` in its quiet frames, once nothing it draws moves.
+Placing a component in the movie's own scene is not a read of the clock: the component's own reads count, so one at rest, as `twiddle.ps`'s Twiddle is asleep, lets the frame sleep, waking when it appears or goes (its `/At`, its end; placed inside a time scope or another component, it reads the clock).
 
 **The treble is quiet.** On most music the upper bands are far below the
 middle ones: on Maple Leaf Rag, in the reference producer's analysis, the

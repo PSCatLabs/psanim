@@ -286,7 +286,7 @@ fn a_steady_promise_wakes_when_the_last_event_is_replaced() {
 #[test]
 fn a_component_reads_its_own_clock() {
     // A still component: placing it is checked against the pixels, whatever
-    // the engine answers (placing reads the clock to put it on its own).
+    // the engine answers.
     let mut m = load(
         "<< /Size [32 16] /Duration 4 /FPS 10 >> animation
          /dot << /Size [10 10] /Duration 2 /Scene { 0 0 10 10 rectfill } >> component
@@ -303,6 +303,170 @@ fn a_component_reads_its_own_clock() {
         "the component reads its clock"
     );
     assert!(reads(&m).time);
+}
+
+/// #319: placing a still instance in the movie's own scene is not a read
+/// of the clock: it sleeps, looped or held, and wakes only when it appears
+/// or goes (its /At, its end).
+#[test]
+fn a_still_instance_sleeps_until_it_appears_or_goes() {
+    let movie = |opts: &str| {
+        load(&format!(
+            "<< /Size [32 16] /Duration 8 /FPS 10 >> animation
+             /dot << /Size [10 10] /Duration 2 {opts} /Scene {{ 0 0 10 10 rectfill }} >> component
+             /scene {{ /dot << /Box [0 0 16 16] >> place }} def"
+        ))
+    };
+    // Looped, or held past its end: still at any time.
+    for opts in ["/Loop true", ""] {
+        let mut m = movie(opts);
+        if opts.is_empty() {
+            m = load(
+                "<< /Size [32 16] /Duration 8 /FPS 10 >> animation
+                 /dot << /Size [10 10] /Duration 2 /Scene { 0 0 10 10 rectfill } >> component
+                 /scene { /dot << /Box [0 0 16 16] /After /hold >> place } def",
+            );
+        }
+        for (t0, t1) in [(0.5, 1.5), (1.5, 2.5), (0.5, 7.5), (7.5, 0.1)] {
+            assert!(check(&mut m, t0, t1, |_| {}), "{opts}: {t0} to {t1}");
+        }
+        let r = reads(&m);
+        assert!(!r.time && r.complete, "{opts}: {r:?}");
+    }
+    // Hidden after its end (the default): asleep within it and after it,
+    // awake across it, either way.
+    let mut m = movie("");
+    assert!(check(&mut m, 0.5, 1.5, |_| {}));
+    assert!(!check(&mut m, 1.5, 2.5, |_| {}), "it goes at its end");
+    assert!(check(&mut m, 2.5, 7.0, |_| {}));
+    assert!(!check(&mut m, 7.0, 0.5, |_| {}), "back at the start");
+    // Starting later: hidden until /At, unless held at its first frame.
+    let mut m = load(
+        "<< /Size [32 16] /Duration 8 /FPS 10 >> animation
+         /dot << /Size [10 10] /Duration 2 /Scene { 0 0 10 10 rectfill } >> component
+         /scene { /dot << /Box [0 0 16 16] /At 3 >> place } def",
+    );
+    assert!(check(&mut m, 0.5, 2.5, |_| {}));
+    assert!(!check(&mut m, 2.5, 3.5, |_| {}), "it appears at /At");
+    assert!(!check(&mut m, 4.5, 5.5, |_| {}), "and goes at its end");
+    let mut m = load(
+        "<< /Size [32 16] /Duration 8 /FPS 10 >> animation
+         /dot << /Size [10 10] /Duration 2 /Scene { 0 0 10 10 rectfill } >> component
+         /scene { /dot << /Box [0 0 16 16] /At 3 /Before /hold /Speed 2 >> place } def",
+    );
+    assert!(check(&mut m, 0.5, 3.5, |_| {}));
+    assert!(
+        !check(&mut m, 3.5, 4.5, |_| {}),
+        "it goes at its end, twice as fast"
+    );
+    // Options given as strings (from `param`) count as the names.
+    let mut m = load(
+        "<< /Size [32 16] /Duration 8 /FPS 10 >> animation
+         /dot << /Size [10 10] /Duration 2 /Scene { 0 0 10 10 rectfill } >> component
+         /scene { /dot << /Box [0 0 16 16] /At 3 /Before (hold) /After (hold) >> place } def",
+    );
+    assert!(check(&mut m, 0.5, 7.5, |_| {}), "held before and after");
+    assert!(!reads(&m).time);
+}
+
+/// #319: an instance whose drawing depends on its own time never sleeps
+/// wrongly, whichever clock word it reads, looped or not, with motion blur,
+/// placed inside a time scope or inside another component.
+#[test]
+fn an_animated_instance_never_sleeps_wrongly() {
+    for word in [
+        "now",
+        "progress",
+        "globaltime",
+        "frame",
+        "stepnow",
+        "0 0.5 1.5 { pop 5 } during",
+    ] {
+        for (decl, place) in [
+            ("/FPS 10", "/a << /Box [0 0 16 16] >> place"),
+            (
+                "/FPS 10",
+                "/a << /Box [0 0 16 16] /At 0.2 /Before /hold /After /hold >> place",
+            ),
+            (
+                "/FPS 10 /MotionBlur 3 /Shutter 0.5",
+                "/a << /Box [0 0 16 16] >> place",
+            ),
+            ("/FPS 10", "0 10 { /a << /Box [0 0 16 16] >> place } during"),
+            ("/FPS 10", "/outer << /Box [0 0 16 16] >> place"),
+        ] {
+            let src = format!(
+                "<< /Size [32 16] /Duration 8 {decl} >> animation
+                 /a << /Size [10 10] /Duration 2 /Loop true
+                       /Scene {{ {word} 7 mul 10 fmod 0 3 3 rectfill }} >> component
+                 /outer << /Size [16 16] /Duration 8
+                       /Setup {{ /a << /Size [10 10] /Duration 2 /Loop true
+                         /Scene {{ {word} 7 mul 10 fmod 0 3 3 rectfill }} >> component }}
+                       /Scene {{ /a << >> place }} >> component
+                 /scene {{ {place} }} def"
+            );
+            let mut m = load(&src);
+            for (t0, t1) in [(0.3, 0.7), (0.7, 1.1), (1.1, 2.9), (2.9, 0.3)] {
+                assert!(
+                    !check(&mut m, t0, t1, |_| {}),
+                    "{word} / {decl} / {place}: slept from {t0} to {t1}"
+                );
+            }
+            assert!(reads(&m).time, "{word} / {place}");
+        }
+    }
+}
+
+/// #319: a still instance placed inside another component, or inside a
+/// time scope, is judged as reading the clock (only the movie's own scene
+/// knows its clock), but never wrongly.
+#[test]
+fn a_nested_placement_reads_the_clock() {
+    for scene in [
+        "/outer << /Box [0 0 16 16] >> place",
+        "0 10 { /dot << /Box [0 0 16 16] >> place } during",
+    ] {
+        let mut m = load(&format!(
+            "<< /Size [32 16] /Duration 8 /FPS 10 >> animation
+             /dot << /Size [10 10] /Duration 2 /Loop true /Scene {{ 0 0 10 10 rectfill }} >> component
+             /outer << /Size [16 16] /Duration 8 /Loop true
+                   /Setup {{ /dot << /Size [10 10] /Duration 2 /Loop true /Scene {{ 0 0 10 10 rectfill }} >> component }}
+                   /Scene {{ /dot << >> place }} >> component
+             /scene {{ {scene} }} def"
+        ));
+        assert!(!check(&mut m, 0.5, 1.5, |_| {}), "{scene}");
+        assert!(reads(&m).time, "{scene}");
+    }
+}
+
+/// #319: every catalog entry, placed in a movie (not loaded as one), its
+/// times straddling its length and its /At: whenever the engine says a
+/// frame is unchanged, it is.
+#[test]
+fn every_catalog_entry_placed_is_drawn_whenever_it_would_change() {
+    for (name, _) in psanim::CATALOG {
+        for opts in ["", "/At 1 /After /hold", "/Speed 3"] {
+            let src = format!(
+                "<< /Size [160 90] /Duration 40 /FPS 10 >> animation
+                 /e /{name} component
+                 /scene {{ /e << {opts} >> place }} def"
+            );
+            let mut m = Movie::load(
+                &src,
+                &Options {
+                    scale: psanim::Scale::Factor(0.5),
+                    ..Options::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut t = 0.0;
+            for k in 0..10 {
+                let t1 = 0.4 + f64::from(k) * 3.7;
+                check(&mut m, t, t1, |m| m.set_signal("clock", 3600.0 + t1));
+                t = t1;
+            }
+        }
+    }
 }
 
 /// #230: a held widget past its end is asked at its fps, at the same movie
