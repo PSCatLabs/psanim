@@ -46,6 +46,14 @@ page](widgets-guide/web.md) and [Writing your own](widgets-guide/writing.md).
   hover and clicks, the catalog's eyes following the pointer anywhere on
   the page (a menu of their styles), three spinners, and a build-status pipeline driven by a
   signal the page sets from JavaScript.
+- **The visualizers page** (#308), `web/visualizers.html`: the audio
+  visualizers of `widgets/visualizers/` in a browser, full screen if you
+  like, from a song the visitor picks (or the microphone); the docs site
+  serves it as `visualizers.html`
+  ([the guide](widgets-guide/web.md#8-visualizers-full-screen)). The
+  widget's `scale` attribute reopens the movie when it changes (for this
+  page, which draws a visualizer at the size it fills, and smaller when
+  the computer cannot keep up).
 - **A native static library for desktop hosts** (`crates/psanim-ffi`,
   issue #160): the browser engine's operations behind a C ABI
   (`crates/psanim-ffi/include/psanim.h`), by handle, so a process holds

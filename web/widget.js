@@ -23,7 +23,10 @@
 //              run   seconds since open, past the declared duration (for a
 //                    movie written to be open-ended)
 //   fps      the most frames a second to draw (default: the movie's /FPS)
-//   scale    pixels per canvas unit (default: fit the element's width)
+//   scale    pixels per canvas unit (default: fit the element's width, at
+//            most 2). Changing it reopens the movie at the new size, so a
+//            page can cap the render size of a widget it shows large
+//            (web/visualizers.html does)
 //   wasm     URL of psanim.wasm (default: beside this file)
 //   thread   worker  render in a Worker of its own, off the page's main
 //                    thread (the default where the browser has
@@ -119,7 +122,7 @@ canvas { display: block; width: 100%; height: auto; }
 `;
 
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params", "audio"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale"];
 
   constructor() {
     super();
@@ -353,6 +356,7 @@ export class PsAnimWidget extends HTMLElement {
       // A later src or entry supersedes this fetch: only the newest request
       // may open its movie, whatever order the responses arrive in.
       const request = ++this._request;
+      this.fetching = request;
       try {
         const r = await fetch(value);
         if (!r.ok) throw new Error(`cannot fetch ${value}: ${r.status}`);
@@ -360,6 +364,8 @@ export class PsAnimWidget extends HTMLElement {
         if (request === this._request) this.source = text;  // (the setter moves _request on)
       } catch (e) {
         if (request === this._request) this.#fail(e);
+      } finally {
+        if (this.fetching === request) this.fetching = null;
       }
     } else if (name === "entry" && value) {
       ++this._request;
@@ -367,6 +373,10 @@ export class PsAnimWidget extends HTMLElement {
       this._source = null;
       this.#open();
     } else if (name === "params" && (this._source || this._entry)) {
+      this.#open();
+    } else if (name === "scale" && (this._source || this._entry) && !this.fetching) {
+      // Not while a new src is being fetched: it opens at this scale when it
+      // arrives, and the old program need not be opened at it first.
       this.#open();
     }
   }

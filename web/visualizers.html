@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>psanim audio visualizers</title>
+<!--
+  The audio visualizers of widgets/visualizers/ in a browser, full screen if
+  you like: pick one, give it a song (a file, a URL) or the microphone.
+  A page of the docs site (scripts/build_site.py writes visualizers/index.json
+  and copies the programs beside it; it does not work from web/ as it is).
+  How it is built: docs/widgets-guide/web.md, "Visualizers, full screen".
+  The song is this page's own <audio id="song">, so changing the visualizer
+  never stops it; the widget listens to it (audio="#song").
+-->
+<style>
+  :root { color-scheme: dark; --bg: #0b0d12; --panel: #12151c; --ink: #e8e6df; --dim: #9aa3b5; --accent: #ffc94d; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 ui-sans-serif, system-ui, sans-serif; }
+  main { max-width: 1160px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.lede { color: var(--dim); margin: 0 0 16px; max-width: 75ch; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 12px; }
+  .bar label { color: var(--dim); font-size: 13px; }
+  button, select, input[type=text] { font: inherit; color: var(--ink); background: #232836; border: 1px solid #2f3546; border-radius: 5px; padding: 5px 12px; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled), select:hover { border-color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  input[type=text] { width: 22ch; padding: 5px 8px; }
+  input[type=file] { max-width: 24ch; color: var(--dim); font-size: 13px; }
+  #stage { position: relative; display: flex; align-items: center; justify-content: center; width: 100%;
+           background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: var(--aspect, 2); max-height: 76vh; margin: 0 auto; }
+  #stage:fullscreen { aspect-ratio: auto; max-height: none; border-radius: 0; width: 100vw; height: 100vh; }
+  #stage:fullscreen.idle { cursor: none; }
+  psanim-widget { flex: none; }
+  psanim-widget::part(listen) { display: none; }
+  #hint, #toast { position: absolute; left: 0; right: 0; margin: 0; text-align: center; pointer-events: none; font: 14px/1.4 system-ui, sans-serif; line-height: 1.4; }
+  #hint { top: 50%; transform: translateY(-50%); color: #fff; text-shadow: 0 1px 6px #000; }
+  #hint:empty { display: none; }
+  #toast { bottom: 18px; color: #fff; text-shadow: 0 1px 6px #000, 0 0 2px #000; opacity: 0; transition: opacity 0.4s; }
+  #toast.on { opacity: 1; }
+  #toast b { font-size: 20px; }
+  #toast span { color: #cfd5e3; font-size: 13px; }
+  #info { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--dim); margin: 8px 0 0; min-height: 3em; white-space: pre-wrap; }
+  #msg { color: #ffb3a8; min-height: 1.4em; margin: 6px 0 0; font-size: 14px; }
+  audio { height: 32px; width: min(100%, 420px); vertical-align: middle; }
+  .notes { color: var(--dim); font-size: 13.5px; max-width: 80ch; margin-top: 18px; }
+  .notes p { margin: 0 0 8px; }
+  code { font: 13px ui-monospace, Menlo, monospace; color: var(--accent); }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid #2f3546; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #1a1e29; }
+</style>
+</head>
+<body>
+<main>
+  <p style="margin:0 0 6px;font-size:13px"><a href="index.html" style="color:var(--accent)">psanim</a> &middot;
+    <a href="widgets/web.html" style="color:var(--accent)">Widgets in a web page</a> (how this page is made)</p>
+  <h1>Audio visualizers</h1>
+  <p class="lede">Each of psanim's audio visualizers, drawn live in your browser from a song or the microphone.
+    Pick one, give it sound, and press Full screen.</p>
+
+  <div class="bar">
+    <label>Visualizer <select id="pick" aria-label="Visualizer"></select></label>
+    <button id="prev" title="Previous visualizer (left arrow)">&larr;</button>
+    <button id="next" title="Next visualizer (right arrow)">&rarr;</button>
+    <button id="full" title="Full screen (Escape leaves)">Full screen</button>
+  </div>
+  <div class="bar">
+    <label>Song <input id="file" type="file" accept="audio/*,video/*" aria-label="Song file"></label>
+    <label>or URL <input id="url" type="text" placeholder="https://.../song.mp3" aria-label="Song URL"></label>
+    <button id="play">Play</button>
+    <button id="mic" aria-pressed="false" title="Listen to the microphone (the browser asks first)">Microphone</button>
+    <audio id="song" controls crossorigin="anonymous" loop></audio>
+  </div>
+
+  <div id="stage">
+    <psanim-widget id="w" audio="#song"></psanim-widget>
+    <p id="hint">Choose a song, or use the microphone</p>
+    <p id="toast"></p>
+  </div>
+  <div id="msg" role="status"></div>
+  <div id="info"></div>
+
+  <div class="notes">
+    <p>Keys: <kbd>&larr;</kbd> <kbd>&rarr;</kbd> (or <kbd>&uarr;</kbd> <kbd>&darr;</kbd>) change the visualizer,
+      <kbd>Space</kbd> plays and pauses, <kbd>F</kbd> toggles full screen, <kbd>Esc</kbd> leaves it.</p>
+    <p>A song from another site must be served with CORS headers, or it fails to load here. The microphone needs
+      <code>https</code> or <code>localhost</code>. Nothing is uploaded: the sound is analysed in your browser.</p>
+    <p>Each visualizer is drawn at the size it fills, up to 2880 by 1440 pixels, and if your computer takes more
+      than three quarters of a frame to draw one, the page draws it smaller (and scales it up) until it keeps up.
+      The line under the picture says what it chose.</p>
+    <p id="tested">Tested in Chrome only, on macOS. Other browsers, other systems and the live microphone are not
+      tested (<a href="widgets/web.html" style="color:var(--accent)">what was run</a>).</p>
+  </div>
+</main>
+
+<script type="module">
+import "./widget.js";
+
+const $ = (id) => document.getElementById(id);
+const w = $("w"), song = $("song"), stage = $("stage");
+const pick = $("pick"), msg = $("msg"), info = $("info"), hint = $("hint"), toast = $("toast");
+
+// How big a visualizer is drawn, in pixels: what it fills, at most this many
+// in all and this long a side (the macOS host's limits), and when a computer
+// is too slow for that, smaller, remembered for the visualizer.
+const MAX_PIXELS = 2880 * 1440, MAX_SIDE = 4096, MIN_WIDTH = 360, STEP = 0.75;   // STEP: the most a step takes off a side
+const WARMUP = 10, WINDOW = 30;       // frames: skipped after each open, then judged
+
+let names = [];
+let current = -1;
+const capWidth = new Map();           // name -> the widest it is drawn, after a step down
+const steps = new Map();              // name -> how many times it stepped down
+let started = false;                  // sound has been asked for (a gesture happened)
+let source = "none";                  // none, file, mic
+let songLabel = "";
+
+const fullscreenElement = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
+
+// --- the list ---
+async function loadList() {
+  try {
+    const r = await fetch("visualizers/index.json");
+    if (!r.ok) throw new Error(`visualizers/index.json: ${r.status}`);
+    names = await r.json();
+  } catch (e) {
+    msg.textContent = `No list of visualizers (${e.message}). This page is part of the docs site: build it with scripts/build_site.py.`;
+    return;
+  }
+  for (const n of names) pick.add(new Option(n, n));
+  const q = new URLSearchParams(location.search);
+  if (q.get("song")) $("url").value = q.get("song");
+  show(Math.max(0, names.indexOf(q.get("v") ?? location.hash.slice(1))));
+}
+
+function show(i, announce = false) {
+  if (!names.length) return;
+  current = (i + names.length) % names.length;
+  const name = names[current];
+  pick.value = name;
+  history.replaceState(null, "", `#${name}`);
+  // The src first, then the size: a new program is fetched and opened once,
+  // at the size already chosen for it (widget.js: `scale` waits for a fetch).
+  w.setAttribute("src", `visualizers/${name}.ps`);
+  const want = wantedScale(name);
+  if (want) w.setAttribute("scale", String(want));
+  if (announce) flash(name);
+  restartJudging();
+}
+
+// --- the size ---
+function fitBox() {
+  // The picture's shape (2:1 for the visualizers), as large as the stage allows.
+  const ar = w.meta ? w.meta.width / w.meta.height : 2;
+  stage.style.setProperty("--aspect", String(ar));
+  const sw = stage.clientWidth, sh = stage.clientHeight;
+  const cssW = Math.max(1, Math.min(sw, sh * ar));
+  return { ar, cssW, cssH: cssW / ar };
+}
+
+/** Pixels per unit of the movie's width for `name`, or 0 before its width is known. */
+function wantedScale(name, unitsWide = w.meta?.width ?? 360, ar = w.meta ? w.meta.width / w.meta.height : 2) {
+  const { cssW } = fitBox();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let px = cssW * dpr;
+  px = Math.min(px, MAX_SIDE, Math.sqrt(MAX_PIXELS * ar));
+  const cap = capWidth.get(name);
+  if (cap) px = Math.min(px, cap);
+  return Math.round((px / unitsWide) * 1000) / 1000;
+}
+
+function applyFit() {
+  if (!w.meta) return;
+  const { cssW } = fitBox();
+  w.style.width = `${Math.floor(cssW)}px`;
+  const want = wantedScale(names[current]);
+  const have = Number(w.getAttribute("scale")) || w.scale;
+  if (!(want > 0)) return;
+  if (!have || Math.abs(want - have) / have > 0.05) w.setAttribute("scale", String(want));
+}
+
+let fitTimer = 0;
+new ResizeObserver(() => { clearTimeout(fitTimer); fitTimer = setTimeout(applyFit, 120); }).observe(stage);
+
+// --- judging the speed: after each open, skip WARMUP frames, then time WINDOW, and again and again
+// (a visualizer can get dearer as it goes: ink's blooms pile up over some seconds) ---
+let judge = null;
+function restartJudging(skip = WARMUP) { judge = { skip, frames: [], t0: 0, n0: 0, hidden: false, done: false }; }
+const recent = [];                    // the last frames' render ms, for the display
+let lastDrawn = 0, lastCounted = 0, rateT = performance.now(), rate = 0;
+
+(function sample(now) {
+  requestAnimationFrame(sample);
+  if (document.visibilityState !== "visible" || !w.visible) { if (judge) judge.hidden = true; return; }
+  const drawn = w.framesDrawn, counted = drawn + w.framesSlept;
+  if (drawn !== lastDrawn) {
+    lastDrawn = drawn;
+    recent.push(w.frameMs); if (recent.length > 60) recent.shift();
+    if (judge && !judge.done) {
+      if (judge.skip > 0) judge.skip--; else judge.frames.push(w.frameMs);
+    }
+  }
+  // Frames a second the widget handled (drawn or known to repeat), over a second.
+  if (now - rateT >= 1000) { rate = ((counted - lastCounted) * 1000) / (now - rateT); lastCounted = counted; rateT = now; }
+  if (judge && !judge.done && judge.skip <= 0) {
+    if (!judge.t0) { judge.t0 = now; judge.n0 = counted; }
+    if (counted - judge.n0 >= WINDOW && w.meta) finishJudging(now, counted);
+  }
+})(performance.now());
+
+function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; }
+
+function finishJudging(now, counted) {
+  const j = judge;
+  j.done = true;
+  if (j.hidden || !w.meta) return restartJudging();   // a tab that was hidden says nothing
+  const budget = 1000 / (w.meta.fps || 30);
+  const ms = median(j.frames);
+  const delivered = ((counted - j.n0) * 1000) / (now - j.t0);
+  const wantFps = Math.min(w.meta.fps || 30, 60);
+  // Too dear a frame, or frames arriving short of the rate while they cost something:
+  // not a stall that cheap frames would also have had.
+  const slow = ms > budget * 0.75 || (delivered < wantFps * 0.93 && ms > budget * 0.5);
+  if (!slow) return restartJudging(0);
+  const name = names[current], px = w.meta.pixel_width;
+  // A step of three quarters a side, or more when the picture is far too slow
+  // (the cost goes about with the pixels): never below half a side.
+  const next = Math.floor(px * Math.max(0.5, Math.min(STEP, Math.sqrt((0.65 * budget) / Math.max(ms, 1)))));
+  if (px <= MIN_WIDTH) return;               // nothing left to give up
+  capWidth.set(name, Math.max(MIN_WIDTH, next));
+  steps.set(name, (steps.get(name) ?? 0) + 1);
+  console.info(`${name}: ${px} px wide, render ${ms.toFixed(1)} ms, ${delivered.toFixed(1)} fps; drawing at ${capWidth.get(name)} px`);
+  applyFit();
+}
+
+w.addEventListener("psanim-load", () => {
+  applyFit();
+  restartJudging();
+});
+w.addEventListener("psanim-error", (e) => { msg.textContent = `The visualizer failed: ${e.detail.message}`; });
+
+// --- sound ---
+function say(text) { msg.textContent = text; }
+
+async function startSong(url, label) {
+  started = true;
+  source = "file";
+  songLabel = label;
+  $("mic").setAttribute("aria-pressed", "false");
+  say("");
+  song.crossOrigin = "anonymous";             // before src: a song needs CORS to be heard
+  song.src = url;
+  if (w.getAttribute("audio") !== "#song") w.setAttribute("audio", "#song");
+  hint.textContent = "";
+  try {
+    // Both in this click: the browser starts sound only from a gesture.
+    const listening = w.listen();
+    await song.play();
+    await listening;
+  } catch (e) {
+    // A song that would not load says why in its own error handler (below).
+    setTimeout(() => {
+      if (!song.error) say(`Could not play it: ${e.message}`);
+      hint.textContent = "Choose a song, or use the microphone";
+    }, 50);
+  }
+}
+
+song.addEventListener("error", () => {
+  if (!song.getAttribute("src")) return;
+  const c = song.error?.code;
+  say(`The song did not load${c === 4 ? " (it is not there, the browser cannot play it, or the server sent no CORS headers: a song from another site needs them)" : ""}.`);
+  hint.textContent = "Choose a song, or use the microphone";
+});
+
+$("file").addEventListener("change", () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  if (song.dataset.blob) URL.revokeObjectURL(song.dataset.blob);
+  const url = URL.createObjectURL(f);
+  song.dataset.blob = url;
+  startSong(url, f.name);
+});
+
+$("play").addEventListener("click", () => {
+  const url = $("url").value.trim();
+  if (url) startSong(url, url);
+  else if (song.getAttribute("src")) { w.listen().catch((e) => say(e.message)); song.play().catch((e) => say(e.message)); }
+  else say("Choose a song file, or give a URL.");
+});
+$("url").addEventListener("keydown", (e) => { if (e.key === "Enter") $("play").click(); });
+
+$("mic").addEventListener("click", async () => {
+  started = true;
+  if (source === "mic") {                     // a second press lets the microphone go
+    w.stopListening();
+    source = "none";
+    $("mic").setAttribute("aria-pressed", "false");
+    hint.textContent = "Choose a song, or use the microphone";
+    return;
+  }
+  song.pause();
+  source = "mic";
+  songLabel = "microphone";
+  say("");
+  hint.textContent = "";
+  w.setAttribute("audio", "mic");
+  $("mic").setAttribute("aria-pressed", "true");
+  try { await w.listen(); } catch (e) { say(`The microphone: ${e.message}`); }
+});
+
+w.addEventListener("psanim-audio", (e) => {
+  const { state, message } = e.detail;
+  if (state === "denied" || state === "error") {
+    say(state === "denied" ? `The microphone was refused${message ? `: ${message}` : ""}.` : `Sound failed: ${message}`);
+    if (source === "mic") $("mic").setAttribute("aria-pressed", "false");
+  }
+});
+
+// --- the controls ---
+pick.addEventListener("change", () => show(names.indexOf(pick.value), true));
+$("prev").addEventListener("click", () => show(current - 1, true));
+$("next").addEventListener("click", () => show(current + 1, true));
+
+function toggleFull() {
+  if (fullscreenElement()) (document.exitFullscreen ?? document.webkitExitFullscreen).call(document);
+  else (stage.requestFullscreen ?? stage.webkitRequestFullscreen).call(stage).catch?.((e) => say(`Full screen was refused: ${e.message}`));
+}
+if (!(stage.requestFullscreen || stage.webkitRequestFullscreen)) $("full").disabled = true;
+$("full").addEventListener("click", toggleFull);
+for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(ev, () => {
+  $("full").textContent = fullscreenElement() ? "Leave full screen" : "Full screen";
+  applyFit();
+  flash(names[current]);
+});
+
+function flash(name) {
+  toast.innerHTML = `<b>${name}</b><br><span>${current + 1} of ${names.length} &middot; &larr; &rarr; change &middot; space pauses &middot; Esc leaves full screen</span>`;
+  toast.classList.add("on");
+  clearTimeout(flash.t);
+  flash.t = setTimeout(() => toast.classList.remove("on"), 2500);
+}
+
+// The pointer hides after two seconds in full screen, and the toast shows with it.
+let idle = 0;
+stage.addEventListener("pointermove", () => {
+  stage.classList.remove("idle");
+  clearTimeout(idle);
+  if (fullscreenElement()) idle = setTimeout(() => stage.classList.add("idle"), 2000);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // Escape leaves full screen on its own in a browser; this is for one that passes the key on.
+  if (e.key === "Escape" && fullscreenElement()) { (document.exitFullscreen ?? document.webkitExitFullscreen).call(document); return; }
+  const t = e.target, tag = t?.tagName;
+  const typing = (tag === "INPUT" && t.type !== "file" && t.type !== "button") || tag === "TEXTAREA" || tag === "SELECT";
+  if (typing) return;
+  switch (e.key) {
+    case "ArrowRight": case "ArrowDown": if (tag === "AUDIO") return; e.preventDefault(); show(current + 1, true); break;
+    case "ArrowLeft": case "ArrowUp": if (tag === "AUDIO") return; e.preventDefault(); show(current - 1, true); break;
+    case "f": case "F": e.preventDefault(); toggleFull(); break;
+    case " ":
+      if (tag === "BUTTON" || tag === "AUDIO" || tag === "INPUT") return;
+      e.preventDefault();
+      if (song.getAttribute("src") && source === "file") (song.paused ? song.play() : song.pause());
+      break;
+    default:
+  }
+});
+
+// What the display line says, twice a second.
+setInterval(() => {
+  if (!w.meta) { info.textContent = names.length ? "opening..." : ""; return; }
+  const m = w.meta, { cssW, cssH } = fitBox();
+  const st = steps.get(names[current]);
+  const sorted = [...recent].sort((a, b) => a - b);
+  const med = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+  info.textContent =
+    `${names[current]}: drawn at ${m.pixel_width} x ${m.pixel_height} px for a ${Math.round(cssW)} x ${Math.round(cssH)} CSS px picture (pixel ratio ${window.devicePixelRatio || 1}${st ? `, stepped down ${st}x to keep up` : ""})\n` +
+    `render ${med.toFixed(1)} ms a frame (median of the last ${sorted.length}), ${rate.toFixed(0)} of ${m.fps} frames a second` +
+    (source === "none" ? "" : `, listening to ${source === "mic" ? "the microphone" : songLabel} (${w.feed?.state ?? "..."})`);
+}, 500);
+
+// For tests and for measuring.
+window.viz = {
+  widget: w, song, steps, capWidth,
+  state: () => ({ name: names[current], px: w.meta && [w.meta.pixel_width, w.meta.pixel_height], scale: w.scale, drawn: w.framesDrawn,
+                  slept: w.framesSlept, fps: rate, ms: median(recent), feed: w.feed?.state, rows: w.feed?.seq, started,
+                  fullscreen: !!fullscreenElement(), paused: song.paused, time: song.currentTime }),
+};
+
+loadList();
+</script>
+</body>
+</html>

@@ -191,6 +191,7 @@ BY_SOURCE["skills/psanim/references/vocabulary.md"] = "reference.html"
 BY_SOURCE["skills/psanim/references/vocabulary-libraries.md"] = "reference.html"
 BY_SOURCE["docs/gallery.md"] = "gallery.html"
 BY_SOURCE["web/widgets.html"] = "widgets.html"   # the live demo, copied to the site's root
+BY_SOURCE["web/visualizers.html"] = "visualizers.html"   # the visualizers page, likewise
 
 # The library chapters are a visual cookbook: every runnable example in
 # them is rendered and shown, looping, under its code.
@@ -649,16 +650,24 @@ def copy_assets():
     for f in ["psanim.js", "player.js", "drivers.js", "widget.js", "widget-core.js", "widget-worker.js",
               "audio-feed.js", "audio-analysis.js", "audio-worklet.js"]:
         shutil.copy(ROOT / "web" / f, SITE / f)
-    # The widgets demo is a page of web/ as written; on the site it gets the favicon too,
-    # unless it already links an icon of its own.
-    demo = (ROOT / "web/widgets.html").read_text()
-    if not re.search(r'<link[^>]*\brel=["\']?(shortcut )?icon\b', demo, re.I):
-        if "</head>" in demo:
-            demo = demo.replace("</head>", '<link rel="icon" href="img/favicon.ico" sizes="32x32">\n'
-                                '<link rel="icon" href="img/favicon-32.png" type="image/png">\n</head>', 1)
-        else:
-            print("  (web/widgets.html has no </head>: copied without the favicon)")
-    (SITE / "widgets.html").write_text(demo)
+    # The widgets demo and the visualizers page are pages of web/ as written;
+    # on the site they get the favicon too, unless they already link an icon of their own.
+    for page in ["widgets.html", "visualizers.html"]:
+        demo = (ROOT / "web" / page).read_text()
+        if not re.search(r'<link[^>]*\brel=["\']?(shortcut )?icon\b', demo, re.I):
+            if "</head>" in demo:
+                demo = demo.replace("</head>", '<link rel="icon" href="img/favicon.ico" sizes="32x32">\n'
+                                    '<link rel="icon" href="img/favicon-32.png" type="image/png">\n</head>', 1)
+            else:
+                print(f"  (web/{page} has no </head>: copied without the favicon)")
+        (SITE / page).write_text(demo)
+    # The visualizers the page lists: the programs of widgets/visualizers/ and their list.
+    viz = SITE / "visualizers"
+    viz.mkdir(exist_ok=True)
+    names = sorted(f.stem for f in (ROOT / "widgets/visualizers").glob("*.ps"))
+    for n in names:
+        shutil.copy(ROOT / f"widgets/visualizers/{n}.ps", viz / f"{n}.ps")
+    (viz / "index.json").write_text(json.dumps(names))
     wasm = ROOT / "web/psanim.wasm"
     if wasm.exists():
         shutil.copy(wasm, SITE / "psanim.wasm")

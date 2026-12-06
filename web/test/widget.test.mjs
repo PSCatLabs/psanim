@@ -151,3 +151,28 @@ test("an audio widget waits for a gesture, and lets its feed go when hidden or r
   assert.equal(subscribed, 1);
   w.disconnectedCallback();
 });
+
+test("changing `scale` reopens the movie at the new size, but not while a new src is being fetched (#308)", async () => {
+  const { w, worker } = await widget(1);
+  const opened = () => worker.opens.length;
+  const before = opened();
+  w.setAttribute("scale", "3");
+  await settle();
+  assert.equal(opened(), before + 1, "a new scale opens the movie again");
+  assert.equal(worker.opens.at(-1).scale, 3, "at that scale");
+  w.setAttribute("scale", "3");
+  await settle();
+  assert.equal(opened(), before + 1, "the same scale does not");
+  // A new program on its way: it opens once, at the new scale, and the old one is not opened at it first.
+  let finish;
+  env.fetches.set("next.ps", () => new Promise((r) => { finish = () => r({ ok: true, text: async () => "% next" }); }));
+  w.setAttribute("src", "next.ps");
+  w.setAttribute("scale", "5");
+  await settle();
+  assert.equal(opened(), before + 1, "no open while the src is fetched");
+  finish();
+  await settle();
+  assert.equal(opened(), before + 2, "one open when it arrives");
+  assert.equal(worker.opens.at(-1).scale, 5, "at the new scale");
+  w.disconnectedCallback();
+});
