@@ -188,9 +188,15 @@ function restartJudging(skip = WARMUP) { judge = { skip, frames: [], t0: 0, n0: 
 const recent = [];                    // the last frames' render ms, for the display
 let lastDrawn = 0, lastCounted = 0, rateT = performance.now(), rate = 0;
 
+let lastTick = 0;
 (function sample(now) {
   requestAnimationFrame(sample);
+  // A tab that was hidden (animation frames stop) or a page that stalled says nothing about the
+  // visualizer's cost: the window being timed is thrown away.
+  const gap = now - lastTick > 250;
+  lastTick = now;
   if (document.visibilityState !== "visible" || !w.visible) { if (judge) judge.hidden = true; return; }
+  if (gap && judge && !judge.done) restartJudging();
   const drawn = w.framesDrawn, counted = drawn + w.framesSlept;
   if (drawn !== lastDrawn) {
     lastDrawn = drawn;
@@ -231,6 +237,8 @@ function finishJudging(now, counted) {
   console.info(`${name}: ${px} px wide, render ${ms.toFixed(1)} ms, ${delivered.toFixed(1)} fps; drawing at ${capWidth.get(name)} px`);
   applyFit();
 }
+
+document.addEventListener("visibilitychange", () => { if (judge && !judge.done) restartJudging(); });
 
 w.addEventListener("psanim-load", () => {
   applyFit();
