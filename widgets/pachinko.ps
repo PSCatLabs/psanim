@@ -119,7 +119,7 @@ compact 1 eq {
 % ---------------------------------------------------------------- the tray
 /cap 140 def                                              % balls the tray shows at most
 /tray << /Walls [[18 76 18 16 178 16 178 76] [146 90 186 98]] /Bounds [0 0 300 140] /Radius 3.5 /Restitution 0.3
-         /Friction 0.03 /SleepSpeed 9 /MaxBalls 200 >> worldnew def
+         /Friction 0.03 /MaxBalls 200 >> worldnew def
 0 1 4 { /k exch def                                       % packed at rest, from the feeder's side
   0 1 21 k 2 mod sub { /j exch def
     tray worldcount balls cap min lt {
@@ -410,7 +410,7 @@ compact 1 eq {
       /x_ a cos dup 48 mul exch v mul jt mul add 150 add def      % from the reels' edge outward
       /y_ a sin dup 30 mul exch v mul 120 add jt mul add 290 add 260 jt dup mul mul sub def
       [seed i 13] hash01 1 jt 2.6 div sub 0.9 mul 0.1 add 1 sethsbcolor
-      gsave x_ y_ translate jt 400 mul i 37 mul add rotate
+      gsave x_ y_ translate jt 400 mul i 37 mul add rotate 1 jt 2.6 div sub 0.4 exp dup scale   % shrinking away
       i 3 mod 0 eq { -2.5 -2.5 5 5 rectfill } { 0 0 2.2 0 360 arc fill } ifelse grestore
     } for
     grestore

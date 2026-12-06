@@ -156,3 +156,21 @@ fn the_board_at_rest_sleeps_and_a_press_wakes_it() {
     let again = drive(&mut host, &mut every, &mut shown, 40.0 + 1.0 / 30.0, 42.0);
     assert_eq!(again, 60, "and it sleeps again");
 }
+
+#[test]
+fn the_opening_board_sleeps_once_the_tray_has_settled() {
+    // As a page opens it: no signals yet but the clock and the pointer.
+    let mut host = load(&[], Signals::default(), "");
+    let mut every = load(&[], Signals::default(), "");
+    let mut shown = Vec::new();
+    for m in [&mut host, &mut every] {
+        m.set_signal("clock", 1000.0);
+        m.set_signal("mousedown", 0.0);
+    }
+    drive(&mut host, &mut every, &mut shown, 0.0, 3.0);
+    let rest = drive(&mut host, &mut every, &mut shown, 3.0 + 1.0 / 30.0, 6.0);
+    assert_eq!(
+        rest, 90,
+        "the packed tray falls asleep and the board with it"
+    );
+}
