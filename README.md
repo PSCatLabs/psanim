@@ -103,11 +103,15 @@ when it arrives and by what motion.
   in Swift over that library, fed by the clock, shell commands and HTTP
   JSON endpoints from a config file ([README](hosts/macos/README.md)),
   and, as a preview, on the desktop or floating above other windows.
+- **Audio visualizers** (`widgets/visualizers/`): widgets that follow
+  sound, outside any host, on the shared words of `/pkaudio use`
+  ([writing one](docs/widgets-guide/writing.md#writing-a-visualizer));
+  `./play-visualizer.sh -v NAME SONG` plays a song with one on the Mac.
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and
   animated diffs, charts that move between datasets, brush marks. About
-  150 more words in nine libraries, written in PostScript.
+  160 more words in ten libraries, written in PostScript.
   [Design](docs/vocabulary-design.md), [evaluation](docs/vocabulary-evaluation.md).
 - **A gallery** (`gallery/`): forty-five films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
 - **An agent skill** (`skills/psanim/`) and a documentation site built

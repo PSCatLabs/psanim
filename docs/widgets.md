@@ -761,11 +761,13 @@ share as a number (a template image); in the panel, cards for the CPU
 and each core, memory, the network and the battery, drawn with the
 pkchart words the catalog's `stat` and `gauge` are made of.
 
-The **audio visualizer** (`hosts/macos/widgets/visualizer.ps`) is the
+The **audio visualizer** (`widgets/visualizers/bars.ps`) is the
 widget on the `audio` feed: sixteen bars in the menu bar, and in the panel
 coloured bars with falling caps, the level and an onset light. It reads
 only the audio contract's names, so it runs unchanged from a `--signals`
-CSV.
+CSV. The visualizers live in `widgets/visualizers/`, outside any host,
+and share the words of the pkaudio library
+([Writing a visualizer](widgets-guide/writing.md#writing-a-visualizer)).
 
 The **build light** is a program file (`hosts/macos/widgets/build-light.ps`),
 not the catalog's `status` entry by name: `status` takes its signal names

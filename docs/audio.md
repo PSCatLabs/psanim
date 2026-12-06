@@ -227,6 +227,12 @@ at an even pace:
 } def
 ```
 
+The widget hosts' visualizers are in `widgets/visualizers/`, written on
+the pkaudio library's shared words (bands that rise at once and fall in
+time, the live beat rule, silence), and checked against a fixture of
+synthetic music in these names, `widgets/visualizers/fixture/music.csv`:
+[Writing a visualizer](widgets-guide/writing.md#writing-a-visualizer).
+
 ## What was run
 
 The tests above: the contract's numbers, the fixture against the

@@ -2,7 +2,7 @@
   "widgets": [
     {
       "name": "visualizer",
-      "source": "../widgets/visualizer.ps",
+      "source": "../../../widgets/visualizers/bars.ps",
       "fps": 30,
       "menubar": { "template": true, "params": { "Compact": 1 } },
       "panel": { "height": 180 },

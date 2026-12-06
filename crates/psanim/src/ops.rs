@@ -244,7 +244,7 @@ fn pop_key(i: &mut Interp, ctx: &Shared, usage: &str) -> Result<f64, PsError> {
 /// The most signals one `signalbank` reads.
 const MAX_BANK: i64 = 1024;
 
-fn push_answer(i: &mut Interp, answer: Answer) -> OpResult {
+pub(crate) fn push_answer(i: &mut Interp, answer: Answer) -> OpResult {
     match answer {
         Answer::Real(v) => i.push_real(v),
         Answer::Int(n) => i.push_int(n),

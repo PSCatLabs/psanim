@@ -211,6 +211,130 @@ web page can pass but the Mac app cannot yet: on the Mac, use a program
 file such as the build light (`hosts/macos/widgets/build-light.ps`
 in the clone).
 
+## Writing a visualizer
+
+An audio visualizer is a widget on the `audio` feed: the same program in
+the menu bar (small) and in its panel (large), following whatever plays.
+The visualizers live in `widgets/visualizers/` in the clone, outside any
+host, so the Mac app and a page can both reach them. There is no
+registry: a visualizer is a file in the folder, and `play-visualizer.sh
+--list` and the tests find them by listing it (a host's config names the
+file it runs). `bars.ps` is the first one and the one to copy.
+
+```sh
+./play-visualizer.sh --list                  # the visualizers there are
+./play-visualizer.sh -v bars ~/Music/x.m4a   # play a song with one (macOS)
+```
+
+The clone has no music in it: bring a song of your own.
+
+**What a visualizer reads.** The audio contract's names
+([Audio signals](../audio.md)): `audio.band.0` to `audio.band.15`,
+`audio.level` and the onsets on `audio.onset`, and nothing else, so one
+file runs from the microphone, from a file the app plays, and from a
+`--signals` CSV.
+
+**The two sizes.** A visualizer takes `/Compact 0 param`. With 1 it is
+the menu bar's view: `/Size [40 20]`, a transparent background, drawn
+in white only (the menu bar shows it as a template image, recoloured for
+light and dark menus). With 0 it is the panel: `/Size [360 180]` on a
+background of its own. The tests hold every file in the folder to these
+sizes.
+
+**The shared words.** Load `/pkaudio use` after `animation`. Its words
+are what every visualizer would otherwise write again, each a little
+differently:
+
+| Word | What it gives |
+|---|---|
+| `k 4 0.04 bandheld` | band k, rising at once and falling over 0.16 s, gated; `16 4 0.04 bandsheld` for the bank |
+| `/audio.level 4 0.04 heldsignal` | the same for any signal |
+| `v gatelevel` | 0 at or below the gate, so a quiet room shows still bars |
+| `audiobeats`, `sinceaudiobeat` | beats so far, seconds since the last |
+| `0.2 beatpulse`, `0.2 onsetpulse` | a flash on each beat or onset, fading over 0.2 s |
+| `8 audiopattern` | which pattern of 8 beats this is: change formation when it changes |
+| `audioquiet` | true once the sound has been quiet for 1.5 s |
+| `<< /Gate 0.1 >> audiorules` | change the rules, in setup |
+
+A live feed has onsets, not beats: on a piano rag every note is an
+onset. pkaudio's beat is an onset loud enough (`audio.level` at least
+0.3) and at least 0.28 s after the last beat; a file the analyzer read
+gives real beats (`audio.beat`), and then those are used. All of the
+words read only the recorded past and the time, so a visualizer needs
+no state, and it looks the same live as from a CSV. Live, a beat is
+counted once the level reading at its time has arrived, about one
+reading after the onset.
+
+**Silence.** When `audioquiet` turns true, draw a resting picture. The
+host sleeps through frames that would come out the same as the last
+(see [Widgets: design](../widgets.md)), and a visualizer at rest in
+silence must let it: read steady things only (the held bands, which rest
+at 0; `beatpulse` and `onsetpulse`, which rest at 0 between flashes),
+not `sinceaudiobeat`, `sinceevent` or `now`, which change every frame.
+The tests check that every visualizer in the folder sleeps through the
+fixture's silence, in both sizes. A frame that reads more than 4096
+inputs never sleeps, and each held read is `steps` of them: sixteen
+bars and sixteen caps at `4 0.04` and `6 0.1` are 160.
+
+**Onsets are sparse in sustained sound.** A producer reports an onset
+where the level jumps 18 dB above the quietest of the 50 ms before it:
+a kick over a quiet pad, a hat, a piano note after a rest. Over a loud
+sustained pad few sounds clear that, so a visualizer must look right
+with few onsets and long gaps between beats. `/BeatLevel` 0.3 was tuned
+on the fixture's synthetic music; real songs may want another value
+(`audiorules`).
+
+A small visualizer, whole:
+
+```postscript
+%!PS
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /Background /transparent >> animation }
+  { << /Size [360 180] /Duration 60 /Background [0.05 0.05 0.08] >> animation }
+ifelse
+/pkaudio use
+/scene {
+  /bands 16 4 0.04 bandsheld def
+  /pulse 0.15 beatpulse def
+  compact 1 eq { 1 setgray } { 0.3 0.8 0.3 pulse mul add 0.9 sethsbcolor } ifelse
+  /w width 16 div def
+  0 1 15 { /k exch def
+    w k mul 0 w 0.8 mul bands k get height mul 1 max rectfill
+  } for
+  audioquiet compact 0 eq and {
+    /Helvetica findfont 11 selectfont 0.5 setgray 12 160 moveto (quiet) show
+  } if
+} def
+```
+
+**Checking one.** The folder has a fixture, `fixture/music.csv`: 22 s of
+synthetic music (a kick on every beat at 120 bpm, a chord every two
+bars, a hat on each off-beat), 6 s of it 24 dB down, 6 s of silence and
+4 s of music again. `scripts/gen_music_fixture.sh` writes it. Check a
+visualizer over it in both sizes, and look at it:
+
+```sh
+psanim check widgets/visualizers/bars.ps --signals widgets/visualizers/fixture/music.csv --param Compact=0 --to 38
+psanim check widgets/visualizers/bars.ps --signals widgets/visualizers/fixture/music.csv --param Compact=1 --to 38
+scripts/visualizer_sheets.sh bars    # out/visualizers/bars-panel.png and bars-compact.png
+```
+
+`cargo test` runs the same check for every file in the folder, and the
+sleep test above.
+
+**Frame time.** A menu-bar widget draws up to 30 frames a second while
+music plays, so measure:
+
+```sh
+psanim bench widgets/visualizers/bars.ps --signals widgets/visualizers/fixture/music.csv --param Compact=0 --to 38
+```
+
+`bars.ps` takes a median 0.17 ms a frame for the panel (on an Apple
+M4). Most of a widget's cost on the Mac is the app's, per frame (the
+image made and shown), not the program's, so keep the program well
+under a millisecond and let silence sleep.
+
 ## Going further
 
 - [Writing an animation](../authoring.md): the tutorial for psanim

@@ -1,0 +1,132 @@
+%!PS
+% pkaudio: the words every audio visualizer shares (#288). It reads the
+% audio contract's signals (docs/audio.md: audio.level, audio.band.0 ...,
+% audio.onset, audio.beat) and draws nothing. Every word is a pure function
+% of the recorded past and the movie time, so a visualizer that uses them
+% runs the same live and from a --signals CSV, and a live host can still
+% sleep through frames that would not change.
+%
+%   dict audiorules                    set the rules below, in setup
+%   v gatelevel -> v'                  0 at or below the gate, then up to 1
+%   /name steps dt heldsignal -> v     instant rise, timed fall, gated
+%   k steps dt bandheld -> v           the same for band k
+%   n steps dt bandsheld -> [v ...]    the same for bands 0 to n-1
+%   audiobeats -> n                    beats so far
+%   sinceaudiobeat -> seconds          since the last beat
+%   d beatpulse -> u                   1 on a beat, fading to 0 over d s
+%   d onsetpulse -> u                  1 on an onset, fading to 0 over d s
+%   n audiopattern -> i                which pattern of n beats this is
+%   audioquiet -> bool                 has the sound been quiet a while?
+%
+% A beat is an onset whose level clears /BeatLevel and that comes at least
+% /BeatGap seconds after the last beat (src/listen.rs has the rule and why
+% a beat once counted stays counted). Where the producer gives beats
+% itself (audio.beat, from an analyzed file), those are the beats.
+
+% The rules: one set, so every visualizer gates, beats and sleeps alike.
+/.aurules <<
+  /Gate 0.08        % levels at or below this rest (bands and level)
+  /BeatLevel 0.3    % the least audio.level at an onset for a beat
+  /BeatGap 0.28     % the fewest seconds between beats
+  /QuietLevel 0.1   % audio.level at or below this is quiet ...
+  /QuietFor 1.5     % ... once it has been so for this many seconds
+>> def
+
+% dict audiorules -
+%   Change any of the rules: << /Gate 0.1 >> audiorules. Call it in setup.
+%   An unknown key, a value that is not a number, a negative one, or a
+%   /Gate of 1 or more is an error.
+/audiorules {
+  dup type /dicttype ne { (audiorules takes a dictionary: << /Gate 0.1 >> audiorules) raise } if
+  {
+    .aurules 2 index known not {
+      pop (audiorules: ) exch 64 string cvs strcat
+      ( is not a rule; the rules are /Gate /BeatLevel /BeatGap /QuietLevel /QuietFor) strcat raise
+    } if
+    dup type dup /integertype ne exch /realtype ne and {
+      pop (audiorules: /) exch 64 string cvs strcat ( wants a number) strcat raise
+    } if
+    dup 0 lt 2 index /Gate eq 2 index 1 ge and or {
+      pop dup /Gate eq { ( wants 0 or more and below 1) } { ( wants 0 or more) } ifelse
+      exch (audiorules: /) exch 64 string cvs strcat exch strcat raise
+    } if
+    .aurules 3 1 roll put
+  } forall
+} bind def
+
+% v gatelevel v'
+%   0 at or below /Gate, then linear up to 1 at 1.
+/gatelevel {
+  .aurules /Gate get dup 3 1 roll sub 1 3 -1 roll sub div 0 max
+} bind def
+
+% /name steps dt heldsignal v
+%   The largest of steps readings of signal name, dt seconds apart back
+%   from now, each weighed down by its age: an instant rise and a straight
+%   fall over steps*dt seconds. Then gated (gatelevel).
+/heldsignal {
+  4 dict begin
+    /.audt exch def /.auk exch def /.aun exch def
+    0 0 1 .auk 1 sub {
+      /.auj exch def
+      .aun .auj .audt mul signalago 1 .auj .auk div sub mul max
+    } for
+  end
+  gatelevel
+} bind def
+
+% Names of the bands, made once.
+/.aubands [ 0 1 63 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
+
+% k steps dt bandheld v
+%   heldsignal for band k (audio.band.k), k from 0 to 63.
+/bandheld {
+  3 -1 roll dup dup 0 lt exch 63 gt or {
+    pop (bandheld: the band must be 0 to 63) raise
+  } if
+  .aubands exch get 3 1 roll heldsignal
+} bind def
+
+% n steps dt bandsheld [v ...]
+%   bandheld for bands 0 to n-1, lowest first.
+/bandsheld {
+  3 dict begin
+    /.audt exch def /.auk exch def /.aun exch def
+    [ 0 1 .aun 1 sub { .auk .audt bandheld } for ]
+  end
+} bind def
+
+% audiobeats n
+%   How many beats there have been.
+/audiobeats { .aurules /BeatLevel get .aurules /BeatGap get .audiobeats } bind def
+
+% sinceaudiobeat seconds
+%   Seconds since the last beat; a million before the first.
+/sinceaudiobeat { .aurules /BeatLevel get .aurules /BeatGap get .sinceaudiobeat } bind def
+
+% d beatpulse u
+%   1 at a beat, falling straight to 0 over d seconds, and 0 until the next:
+%   steady between beats, so a frame that reads it can sleep (a frame that
+%   reads sinceaudiobeat cannot).
+/beatpulse {
+  .aurules /BeatLevel get .aurules /BeatGap get 3 -1 roll .beatpulse
+} bind def
+
+% d onsetpulse u
+%   The same for each onset (audio.onset): every sound that starts.
+/onsetpulse { .onsetpulse } bind def
+
+% n audiopattern i
+%   Which pattern of n beats this is: 0 for the first n beats, then 1 ...
+/audiopattern {
+  dup type /integertype ne 1 index 1 lt or {
+    pop (audiopattern takes a whole number of beats, 1 or more: 8 audiopattern) raise
+  } if
+  audiobeats exch idiv
+} bind def
+
+% audioquiet bool
+%   True when no audio.level reading has been above /QuietLevel for the
+%   last /QuietFor seconds, or there is no audio feed: the moment every
+%   visualizer goes to sleep.
+/audioquiet { .aurules /QuietLevel get .aurules /QuietFor get .audioquiet } bind def

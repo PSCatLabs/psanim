@@ -1,0 +1,58 @@
+%!PS
+% bars: sixteen bars, the sound the host's `audio` feed hears. The first
+% visualizer, and the one to copy (docs/widgets-guide/writing.md, "Writing
+% a visualizer"). It reads the audio contract's signals (docs/audio.md)
+% through pkaudio, so it runs unchanged from a `--signals` CSV, the macOS
+% microphone or a file:
+%   audio.band.0 ... audio.band.15   each band's level, 0 to 1, lowest first
+%   audio.level                      the whole sound's level
+%   audio.onset                      an event where a sound starts
+% The producer does not smooth; pkaudio does, from the recorded past: a bar
+% rises at once and falls over 0.16 s (`4 0.04 bandheld`), and the panel's
+% caps fall over 0.6 s (`6 0.1 bandheld`). Levels below /Gate rest at the
+% bottom, so a quiet room shows still bars, not jitter. Before any sound has
+% come (no feed), the bars rest and the panel says so.
+%
+% /Compact 1 (the menu bar): sixteen thin bars in white, for a template image.
+% /Compact 0 (the panel): coloured bars with falling caps, the level under
+%   them and a light that flashes on each onset.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.05 0.05 0.08] /Title (Audio visualizer) >> animation }
+ifelse
+/pkaudio use
+<< /Gate gate >> audiorules
+
+/n 16 def
+/scene {
+  /live /audio.level hassignal def
+  compact 1 eq {
+    1 setgray
+    0 1 n 1 sub {
+      /k exch def
+      /v live { k 4 0.04 bandheld } { 0 } ifelse def
+      k 2.5 mul 0.25 add 1 2 v 18 mul 1 max rectfill
+    } for
+  } {
+    /bw 16 def /gap 4 def /x0 22 def /y0 34 def /hmax 124 def
+    0 1 n 1 sub {
+      /k exch def
+      /v live { k 4 0.04 bandheld } { 0 } ifelse def
+      /cap live { k 6 0.1 bandheld } { 0 } ifelse def
+      k n 1 sub div 0.7 mul 0.65 0.95 sethsbcolor
+      x0 k bw gap add mul add y0 bw v hmax mul 2 max rectfill
+      0.9 setgray
+      x0 k bw gap add mul add y0 cap hmax mul add 2 add bw 2 rectfill
+    } for
+    0.35 setgray x0 18 316 4 rectfill
+    0.85 setgray x0 18 live { /audio.level signal gatelevel } { 0 } ifelse 316 mul 4 rectfill
+    live { 0.2 onsetpulse } { 0 } ifelse 0.8 mul 0.2 add setgray
+    345 168 5 0 360 arc fill
+    live not {
+      /Helvetica findfont 11 selectfont 0.6 setgray
+      x0 164 moveto (no audio feed) show
+    } if
+  } ifelse
+} def

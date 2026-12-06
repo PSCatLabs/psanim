@@ -258,6 +258,10 @@ fn each_library_alone_can_run_its_own_words() {
             "pkpixel",
             "7 pixelfont dup 65 pixelcols pop (Hi) pixeltext pop [ (#.) (.#) ] pixelpicture pop 5 pixelfont 9 pixelfont pop pop",
         ),
+        (
+            "pkaudio",
+            "<< /Gate 0.1 >> audiorules 0.5 gatelevel /audio.level 4 0.04 heldsignal 0 4 0.04 bandheld 16 4 0.04 bandsheld audiobeats sinceaudiobeat 0.2 beatpulse 0.2 onsetpulse 8 audiopattern audioquiet pop pop pop pop pop pop pop pop pop pop",
+        ),
     ];
     assert_eq!(uses.len(), psanim::LIBRARIES.len());
     for (lib, body) in uses {
