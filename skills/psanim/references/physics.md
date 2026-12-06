@@ -50,6 +50,8 @@ replays it, and a frame cannot change it.
   fast, however hard a heap presses, and not at the joint of two.
 - `/Pockets [[x y w h] ...]`: a ball whose centre enters one is taken out
   and counted (`worldpocketcount`, `worldpocketage`, a `/pocket` event).
+  The test is where the ball is, so make a pocket at least the ball's
+  radius deep: a very fast ball can step over a thinner one.
 - `/Bounds [x y w h]`: a ball whose centre leaves it is taken out (a
   `/lost` event). Without bounds, a ball that falls off the board falls
   for ever (and costs a little each step): give bounds or a drain pocket.

@@ -225,6 +225,10 @@ fn a_bad_world_is_refused_with_a_reason() {
         ("<< /Gravity 3 >>", "/Gravity"),
         ("<< /Restitution 2 >>", "kick"),
         ("<< /Pinz [] >>", "worldnew has no /Pinz"),
+        (
+            "<< /Pins [ 0 1 4095 { pop [0 0 10000] } for ] >>",
+            "overlap too much",
+        ),
     ] {
         let src = format!(
             "%!PS\n<< /Size [100 100] /Duration 1 >> animation /pkphysics use {spec} worldnew pop /scene {{ }} def"

@@ -36,6 +36,10 @@ const MAX_PIECES: usize = 64;
 const PASSES: usize = 2;
 /// The most balls, pins, walls or pockets a world may have.
 pub const MAX_BODIES: usize = 4096;
+/// The most entries the grid over a world's pins and walls may hold, about
+/// 4 MB: pins and walls that overlap over and over (thousands of huge
+/// coincident pins) are refused before the grid is built.
+pub const MAX_GRID_ENTRIES: usize = 1 << 20;
 /// What a ball record holds: x y vx vy id rest.
 pub const BALL_FIELDS: usize = 6;
 /// How fast a rolling ball slows, a second: from 100 to 12 canvas units a
@@ -377,7 +381,7 @@ impl Statics {
                 }
             }
         }
-        let grid = build_grid(&pins, &segs, rules.radius);
+        let grid = build_grid(&pins, &segs, rules.radius)?;
         let mut s = Statics {
             rules,
             pins,
@@ -454,7 +458,7 @@ impl Fnv {
     }
 }
 
-fn build_grid(pins: &[Pin], segs: &[Seg], radius: f64) -> Grid {
+fn build_grid(pins: &[Pin], segs: &[Seg], radius: f64) -> Result<Grid, String> {
     // Each body's box, grown by a ball's radius.
     let mut boxes: Vec<[f64; 4]> = Vec::with_capacity(pins.len() + segs.len());
     for p in pins {
@@ -470,7 +474,7 @@ fn build_grid(pins: &[Pin], segs: &[Seg], radius: f64) -> Grid {
         ]);
     }
     if boxes.is_empty() {
-        return Grid::default();
+        return Ok(Grid::default());
     }
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
@@ -485,8 +489,20 @@ fn build_grid(pins: &[Pin], segs: &[Seg], radius: f64) -> Grid {
     let cell = (radius * 8.0).max(span / 256.0);
     let cols = (((hi[0] - lo[0]) / cell).floor() as usize + 1).min(257);
     let rows = (((hi[1] - lo[1]) / cell).floor() as usize + 1).min(257);
-    let mut cells = vec![Vec::new(); cols * rows];
     let clamp = |v: f64, n: usize| (v.floor().max(0.0) as usize).min(n - 1);
+    // Count before allocating: each body's cells, at most.
+    let mut entries = 0usize;
+    for b in &boxes {
+        let w = clamp((b[2] - lo[0]) / cell, cols) - clamp((b[0] - lo[0]) / cell, cols) + 1;
+        let h = clamp((b[3] - lo[1]) / cell, rows) - clamp((b[1] - lo[1]) / cell, rows) + 1;
+        entries += w * h;
+    }
+    if entries > MAX_GRID_ENTRIES {
+        return Err(format!(
+            "worldnew: the pins and walls overlap too much to index ({entries} cell entries, at most {MAX_GRID_ENTRIES}): make the pins smaller or fewer"
+        ));
+    }
+    let mut cells = vec![Vec::new(); cols * rows];
     for (k, b) in boxes.iter().enumerate() {
         let c0 = clamp((b[0] - lo[0]) / cell, cols);
         let c1 = clamp((b[2] - lo[0]) / cell, cols);
@@ -511,14 +527,14 @@ fn build_grid(pins: &[Pin], segs: &[Seg], radius: f64) -> Grid {
             }
         }
     }
-    Grid {
+    Ok(Grid {
         x0: lo[0],
         y0: lo[1],
         cell,
         cols,
         rows,
         cells,
-    }
+    })
 }
 
 /// The point of `s` nearest (x, y), and the squared distance to it.
@@ -1118,7 +1134,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             Ok(s) => s,
             Err(msg) => return fail(ctx, PsError::Rangecheck, msg),
         };
-        i.check_limits((st.pins.len() + st.segs.len()) as u64 / 16 + 1)?;
+        let entries: usize = st.grid.cells.iter().map(Vec::len).sum();
+        i.check_limits((st.pins.len() + st.segs.len() + entries) as u64 / 16 + 1)?;
         let id = {
             let mut c = ctx.borrow_mut();
             match c.worlds.iter().position(|w| w.same(&st)) {
