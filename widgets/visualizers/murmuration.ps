@@ -23,7 +23,7 @@
 %   burst    each of the last beats (n audiobeattime) throws the flock
 %            outward and it pulls back within half a second; a beat louder
 %            than the second before it (a chord, a drop) throws it far, an
-%            ordinary beat only ruffles it
+%            ordinary beat only ruffles it, and all less in a soft passage
 % In silence (audioquiet) ph has stopped and the bass rests at 0, the bursts
 % are long over and are not read, so the frame reads nothing that changes.
 %
@@ -113,6 +113,8 @@ compact 1 eq {
       /lb 0 /audio.level tb tb 0.08 add tn min 3 signalbetween { max } forall def
       /lr 0 /audio.level tb 1 sub tb 0.1 sub 6 signalbetween { add } forall 6 div def
       /s lb lr 0.9 mul sub 0.2 div 0 max 1 min 0.75 mul 0.25 add def
+      % ... and softer in a soft passage
+      /s s lb 0.2 sub 0.45 div 0 max 1 min mul def
       /x age mnTau div def
       /fade 1 age mnLife div sub dup mul def
       s x mul 2.718282 1 x sub exp mul fade mul add
