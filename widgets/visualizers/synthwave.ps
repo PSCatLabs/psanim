@@ -6,8 +6,9 @@
 % a file.
 %
 %   the grid       its speed is the energy: every line travels in at
-%                  1.5 + 3 * level units a second, and each beat jolts the
-%                  whole grid forward and brightens it
+%                  1.5 + 3 * level^2 units a second (level gated, 0 to 1),
+%                  and each beat jolts the whole grid forward and brightens
+%                  it
 %   the sun        swells on the beat; its stripes drift down at a speed
 %                  that follows the energy too
 %   the mountains  the 16 bands, mirrored, bass in the middle (panel)
@@ -27,6 +28,17 @@
 %
 % /Compact 1 (the menu bar): the sun and the grid in white, on nothing.
 % /Compact 0 (the panel): the whole picture.
+%
+% Cost, `psanim bench` over the fixture on an Apple M4 (the best of several
+% runs; this Mac was busy): panel 1.2 ms a frame (bars.ps 0.17 ms), compact
+% 0.07 ms. Most of the panel's is the paint: the sky, floor and sun fills,
+% and the strokes of the grid. At 30 fps that is about 4% of a core; the
+% macOS host's menu-bar view drew all 30 frames a second from a real song.
+% Silence is still, and the engine sleeps through it.
+%
+% A known limit: the grid and stripes creep for the 1.5 s before audioquiet
+% turns true, then settle to a regular rest picture (a shift of under one
+% line spacing). Joining them seamlessly needs the time the quiet began.
 /Compact 0 param /compact exch def
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Synthwave) >> animation }
@@ -78,8 +90,9 @@ compact 1 eq {
 % ---------------------------------------------------------------- history
 % Sets the running sum of the gated level on the grid of times:
 %   tnow        the movie's clock          i0 i1   first and last grid index
-%   ecum[i]     the sum from grid index i0 to i0+i
-%   elast, etot the gated level at the last grid time; the sum up to now
+%   ecum[i]     the sum of the energy (the gated level, squared) from grid
+%               index i0 to i0+i
+%   elast, etot the energy at the last grid time; the sum up to now
 /history {
   signaltime /tnow exch def
   tnow lag sub gdt div floor cvi /i1 exch def
@@ -99,7 +112,7 @@ compact 1 eq {
   /etot ecum evn 1 sub get elast tnow i1 gdt mul sub mul add def
 } def
 
-% b efrom -> the sum of the gated level from time b (a multiple of dt) to now
+% b efrom -> the sum of the energy from time b (a multiple of gdt) to now
 /efrom {
   dup i1 gdt mul ge
     { tnow exch sub elast mul }
