@@ -94,6 +94,13 @@ appear in the menu bar, and the clock also appears on the desktop. Click
 an item to open its panel. To stop the app, click Quit in any panel, or
 press Control-C in the Terminal window.
 
+A game to play: `hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/pachinko.json`
+floats a pachinko machine (`widgets/pachinko.ps`) above your windows.
+Press it to fire a ball, hold it to turn the knob and stream them, and
+Command-drag to move it. Only the desktop window takes presses: the menu
+bar shows a small machine with its own count (a separate copy, so it does
+not follow the game), and its panel does not take clicks.
+
 ## Your own widgets.json
 
 The app reads `~/.config/psanim/widgets.json` when it is started with no
