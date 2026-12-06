@@ -359,6 +359,14 @@ fn a_still_instance_sleeps_until_it_appears_or_goes() {
         !check(&mut m, 3.5, 4.5, |_| {}),
         "it goes at its end, twice as fast"
     );
+    // Options given as strings (from `param`) count as the names.
+    let mut m = load(
+        "<< /Size [32 16] /Duration 8 /FPS 10 >> animation
+         /dot << /Size [10 10] /Duration 2 /Scene { 0 0 10 10 rectfill } >> component
+         /scene { /dot << /Box [0 0 16 16] /At 3 /Before (hold) /After (hold) >> place } def",
+    );
+    assert!(check(&mut m, 0.5, 7.5, |_| {}), "held before and after");
+    assert!(!reads(&m).time);
 }
 
 /// #319: an instance whose drawing depends on its own time never sleeps

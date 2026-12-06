@@ -2072,7 +2072,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     //                          `Ctx::place_phase`).
     reg(interp, ctx, ".placephase", |i, ctx| {
         use crate::reads::{PlaceEnd, PlacePhase, Placing};
-        let is = |v: &Value, n: &str| matches!(v, Value::Name(x) if x == n);
+        // A string with the same text counts, as `eq` has it: /After (hold).
+        let is = |v: &Value, n: &str| match v {
+            Value::Name(x) => x == n,
+            Value::String(x) => x == n.as_bytes(),
+            _ => false,
+        };
         let after = i.pop_value()?;
         let before = i.pop_value()?;
         let dur = i.pop_f64()?;
