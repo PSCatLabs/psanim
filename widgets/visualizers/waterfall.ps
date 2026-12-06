@@ -1,0 +1,226 @@
+%!PS
+% waterfall: a spectrogram falling down the screen. The newest spectrum is
+% the top row; low frequencies are on the left, loudness is heat, in an
+% aurora palette (ported from twiddle's d_waterfall.py;
+% docs/widgets-guide/writing.md, "Writing a visualizer"). It reads only the
+% audio contract's names (docs/audio.md): audio.band.0 ... 15 and
+% audio.level, so it runs from a --signals CSV, the microphone or a file.
+%
+%   the rows       fall at a steady 12 a second whatever the frame rate, as
+%                  in the original. A row is the loudest each band was in
+%                  its 1/12 s (three readings of it, which is the original's
+%                  "what happened between two rows is kept as its loudest"),
+%                  gated (pkaudio's gatelevel, so a quiet room is dark) and
+%                  spread 1.25 times, since real music seldom reaches the top of
+%                  the scale and the palette's hot end would never show.
+%   the picture    24 rows (2 s) of 16 bands, shown as 32 columns that blend
+%                  the bands (the original stretches its bands over the
+%                  width). The panel scrolls smoothly: the top row grows
+%                  from the newest reading as the others slide; the menu
+%                  bar's rows are one pixel, so it steps a whole row at a
+%                  time to keep them crisp.
+%   silence        (audioquiet) the wall is dark and still. That frame reads
+%                  no clock, so the host sleeps through it. No feed at all:
+%                  the same, and "no audio feed".
+%
+% Not like the issue's wording: the rows are not read with signalseries,
+% whose readings slide with now and would shimmer. Row j is the stretch of
+% time from (j-1)/12 to j/12, read once from a fixed grid by signalbetween
+% (one probe a band: 16 a frame, far below the 4096 that stop sleep), so a
+% finished row never changes and a live feed draws what a CSV draws. The
+% newest row ends 0.05 s before now (a live reading can be that late);
+% the panel's growing top row reads the band at that moment.
+%
+% The rows are the recorded past, so nothing is kept in state. The wall is
+% 2 s long and QuietFor is set to match: when audioquiet turns true, the
+% whole wall is already quiet, and the rest picture (dark) is the same
+% picture, not a pop.
+%
+% Cost: rows x columns cells, each a rectangle, and a cell too dim to show is
+% not drawn. `psanim bench` over the fixture, Apple M4, median a frame (bars
+% beside it as a noise reference: 0.17 ms panel, 0.05 ms compact): the panel
+% 1.8 ms (p95 1.9), compact 0.7 ms. Of the panel's, about 0.85 ms is the
+% 800 rectangle fills, 0.5 the cells' own bookkeeping and 0.5 the reads and
+% the row maxima (16 probes a frame). Coarsened to 16 columns (one a band)
+% the panel took 1.2 ms but the blocks were plainly bands, not a spectrum, so
+% it keeps 32. In the macOS host, built from this branch, the menu-bar view
+% drew its 30 frames a second from a real song (`maple-leaf-rag.m4a`,
+% analysed from the file, `--timer --stats`; about 40% of them unchanged in
+% pixels, as the rows step 12 times a second, and so not presented). The
+% panel was not timed open in the host. At 30 fps the panel is about 5% of
+% a core.
+%
+% /Compact 1 (the menu bar): 20 rows of 20 columns in white on nothing,
+%   loudness as opacity. A faint line at the top where rows enter, at rest.
+% /Compact 0 (the panel): 24 rows of 32 columns in the aurora palette,
+%   with "now" at the top and the bass and treble named below.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: waterfall) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.01 0.03 0.03] /Title (Audio visualizer: waterfall) >> animation }
+ifelse
+/pkaudio use
+% The wall is 2 s of rows (24 at 12 a second): quiet for that long and
+% every row on it is dark.
+<< /Gate gate /QuietFor 2.0 >> audiorules
+
+/wfrate 12 def                         % rows a second
+/wfsub 2 def                           % readings a row spans, less one (3 readings per row)
+/wflag 0.05 def                        % a live reading can be this late
+/wfbands 16 def
+/wfgain 1.25 def                        % real music rarely reaches the top of the scale: spread it
+
+% The wall: rows, columns, the left and the top and the bottom of it, a
+% row's and a column's size. wfquant 1: the scroll steps a whole row.
+compact 1 eq
+  { /wfn 20 def /wfcols 20 def /wfx0 0 def /wfytop 20 def /wfybot 0 def
+    /wfrowh 1 def /wfcolw 2 def /wfquant 1 def /wfov 0 def }
+  { /wfn 24 def /wfcols 32 def /wfx0 20 def /wfytop 168 def /wfybot 12 def
+    /wfrowh 6.5 def /wfcolw 10 def /wfquant 0 def /wfov 0.6 def }
+ifelse
+
+% The aurora palette (twiddle's), as a table of colours from dark to hot.
+/wfstops [ [0 0.102 0.078] [0 0.337 0.247] [0 0.722 0.58]
+           [0.333 0.937 0.769] [0.635 0.608 0.996] [0.992 0.475 0.659] ] def
+/wfsteps 48 def
+/wflut [
+  0 1 wfsteps 1 sub {
+    wfsteps 1 sub div 5 mul dup floor cvi dup 5 ge { pop 4 } if /wfi exch def
+    wfi sub /wfu exch def
+    wfstops wfi get aload pop /wfb0 exch def /wfg0 exch def /wfr0 exch def
+    wfstops wfi 1 add get aload pop /wfb1 exch def /wfg1 exch def /wfr1 exch def
+    [ wfr0 wfr1 wfr0 sub wfu mul add  wfg0 wfg1 wfg0 sub wfu mul add  wfb0 wfb1 wfb0 sub wfu mul add ]
+  } for
+] def
+
+% The names of the bands, and for each column the two bands it blends and
+% how much of the second: a column's centre in band units.
+/wfnames [ 0 1 wfbands 1 sub { (audio.band.) exch 2 string cvs strcat cvn } for ] def
+/wflo wfcols array def  /wfhi wfcols array def  /wfw wfcols array def
+0 1 wfcols 1 sub {
+  /wfc exch def
+  wfc 0.5 add wfbands mul wfcols div 0.5 sub 0 max wfbands 1 sub min
+  dup floor cvi dup wflo exch wfc exch put
+  wfhi wfc 3 -1 roll 1 add wfbands 1 sub min put
+  dup floor sub wfw wfc 3 -1 roll put
+} for
+
+% The cells' places, made once: a column's left edge and the weight of its
+% first band (1 less the second's), and how much a level is worth in steps
+% of the palette (a level of 1 is the last step; 0 and the first step are
+% too dim to draw).
+/wfxs [ 0 1 wfcols 1 sub { wfcolw mul wfx0 add } for ] def
+/wfw1 [ 0 1 wfcols 1 sub { wfw exch get 1 exch sub } for ] def
+/wfcw wfcolw wfov add def
+/wfscale wfsteps 1 sub def
+
+% [16 gated levels] y h wfrow -
+%   One row of the wall, bottom edge y and height h, from the left: each
+%   column the blend of its two bands, in its colour (the panel) or its
+%   opacity (the menu bar). Each cell reaches a little into the next, so
+%   no seam shows where cells meet between pixels. The two kinds of wall
+%   have a procedure each, so no cell asks which it is.
+/wfpaint-panel { wflut exch get aload pop setrgbcolor } bind def
+/wfpaint-bar { 0.8 mul wfscale div 0.2 add 1 setgray setalpha } bind def
+/wfpaint compact 1 eq { /wfpaint-bar load } { /wfpaint-panel load } ifelse def
+/wfrow {
+  /wfh exch def /wfy exch def /wfvals exch def
+  0 1 wfcols 1 sub {
+    /wfc exch def
+    wfvals wflo wfc get get  wfw1 wfc get mul
+    wfvals wfhi wfc get get  wfw wfc get mul add
+    wfscale mul 0.5 add cvi /wfk exch def
+    wfk 0 gt {
+      wfk wfpaint
+      wfxs wfc get  wfy  wfcw  wfh  rectfill
+    } if
+  } for
+} bind def
+
+% The wall at rest: nothing falls.
+/wfrest {
+  compact 1 eq
+    { 1 setgray 0.3 setalpha 3 19 34 1 rectfill 1 setalpha }
+    { wflut 0 get aload pop setrgbcolor wfx0 wfybot wfcols wfcolw mul wfytop wfybot sub rectfill }
+  ifelse
+} def
+
+% The frame around the panel's wall: its labels.
+/wflabels {
+  /Helvetica findfont 7 selectfont  0.45 0.6 0.55 setrgbcolor
+  wfx0 wfytop 3 add moveto (now) show
+  wfx0 3 moveto (bass) show
+  wfx0 wfcols wfcolw mul add (treble) stringwidth pop sub 3 moveto (treble) show
+} def
+
+% The bands the wall's rows are made of: for every band the readings on the
+% fixed grid from row 1's start to the newest row's end. Sets wfrd (an
+% array of them) and wfj (the newest row's number).
+/wfread {
+  signaltime wflag sub wfrate mul /wfpos exch def
+  wfpos floor cvi /wfj exch def
+  wfquant 1 eq { /wffrac 0 def } { /wffrac wfpos wfj sub def } ifelse
+  /wfrd [
+    0 1 wfbands 1 sub {
+      wfnames exch get
+      wfj wfn sub wfrate div  wfj wfrate div  wfn wfsub mul 1 add  signalbetween
+    } for
+  ] def
+} def
+
+% The loudest of the readings from index a to b of band k, gated.
+/wfpeak {
+  /wfb exch def /wfa exch def wfrd exch get /wfs exch def
+  0  wfa 1 wfb { wfs exch get max } for
+  gatelevel
+} def
+
+% [16 levels] of row r (1 is the oldest, wfn the newest)
+/wfrowvals {
+  /wfr exch def
+  [ 0 1 wfbands 1 sub { wfr 1 sub wfsub mul wfr wfsub mul wfpeak } for ]
+} def
+
+/wfdraw {
+  wfread
+  % Rows from the oldest up; row r's top is below the wall's top by the
+  % rows newer than it and the fraction the wall has slid.
+  % A row that ends before the movie began is empty (earlier than any
+  % reading, which would read as the first one, repeated).
+  1 1 wfn {
+    /wfq exch def
+    wfj wfn sub wfq add 0 gt {
+      wfq wfrowvals
+      wfytop  wfn wfq sub wffrac add wfrowh mul  sub  /wft exch def
+      wft wfrowh sub wfybot max /wfy exch def
+      wfy  wft wfy sub wfov add  wfytop wfy sub min  wfrow
+    } if
+  } for
+  % The row now being made: the newest reading of each band against the
+  % grid's last, as tall as the wall has slid.
+  wffrac 0 gt wfj 0 ge and {
+    [ 0 1 wfbands 1 sub {
+        /wfk exch def
+        wfrd wfk get dup length 1 sub get
+        wfnames wfk get wflag signalago max gatelevel
+      } for ]
+    wfytop wffrac wfrowh mul sub  wffrac wfrowh mul  wfrow
+  } if
+} def
+
+/scene {
+  audioquiet {
+    wfrest
+    compact 0 eq {
+      wflabels
+      /audio.level hassignal not {
+        /Helvetica findfont 11 selectfont 0.6 setgray
+        wfx0 wfcols wfcolw mul 2 div add (no audio feed) stringwidth pop 2 div sub 94 moveto (no audio feed) show
+      } if
+    } if
+  } {
+    compact 0 eq { wfrest wflabels } if
+    wfdraw
+  } ifelse
+} def

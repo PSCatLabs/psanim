@@ -307,6 +307,8 @@ live and from a CSV, stops when `audioquiet`, and sleeps in silence.
 
 `ridgelines.ps` (the spectrum's recent past as stacked ridges, each one moment's sixteen bands) is the one to read for drawing the past: a grid of times read with `signalbetween` (16 reads a frame, one a band), so each ridge keeps its shape and only slides, `signalseries` for the resting frames, and a nearer shape hiding what is behind it (a fill in the panel, a clip in the transparent menu bar).
 
+`waterfall.ps` (a spectrogram falling down the screen) is the one to read for drawing a stretch of the recorded past: rows born on a fixed 1/12 s lattice and read with one `signalbetween` per band (not `signalseries`, whose readings slide with `now` and shimmer), a wall short enough that `QuietFor` covers it, so the rest picture is not a pop.
+
 A small visualizer, whole:
 
 ```postscript
