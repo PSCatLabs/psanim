@@ -29,11 +29,7 @@
 % (one probe a band: 16 a frame, far below the 4096 that stop sleep), so a
 % finished row never changes and a live feed draws what a CSV draws. The
 % newest row ends 0.05 s before now (a live reading can be that late);
-% the panel's growing top row reads the band at that moment. Each row is
-% lifted by pkaudio's bandgains as they were at its end (#328, one read a
-% row), half the way toward even (/BandEven 0.5), so the treble lights; a
-% blind review on Maple Leaf Rag and the fixture preferred it to none and to
-% all the way (a wall of one colour).
+% the panel's growing top row reads the band at that moment.
 %
 % The rows are the recorded past, so nothing is kept in state. The wall is
 % 2 s long, and the oldest sample on it is up to 2.05 s old (the wall and
@@ -46,8 +42,7 @@
 % beside it as a noise reference: 0.17 ms panel, 0.05 ms compact): the panel
 % 1.8 ms (p95 1.9), compact 0.7 ms. Of the panel's, about 0.85 ms is the
 % 800 rectangle fills, 0.5 the cells' own bookkeeping and 0.5 the reads and
-% the row maxima (16 probes a frame). With the lifts (#328) 1.89 ms and
-% 0.81 ms, against 1.82 and 0.72 without, the same run. Coarsened to 16 columns (one a band)
+% the row maxima (16 probes a frame). Coarsened to 16 columns (one a band)
 % the panel took 1.2 ms but the blocks were plainly bands, not a spectrum, so
 % it keeps 32. In the macOS host, built from this branch, the menu-bar view
 % drew its 30 frames a second from a real song (`maple-leaf-rag.m4a`,
@@ -69,7 +64,7 @@ ifelse
 /pkaudio use
 % The wall shows up to 2.05 s of the past (24 rows at 12 a second, and the
 % read lag): quiet for a little longer than that and every row on it is dark.
-<< /Gate gate /QuietFor 2.2 /BandEven 0.5 >> audiorules   % bandgains lifts the quiet bands half the way
+<< /Gate gate /QuietFor 2.2 >> audiorules
 
 /wfrate 12 def                         % rows a second
 /wfsub 2 def                           % readings a row spans, less one (3 readings per row)
@@ -176,23 +171,18 @@ ifelse
 } def
 
 % A reading as heat: gated, then spread (wfgain) and held at 1.
-% v g -> heat: lifted by g (pkaudio's bandgains) and gated, then spread
-% (wfgain) and held at 1.
-/wfloud { liftlevel wfgain mul 1 min } bind def
+/wfloud { gatelevel wfgain mul 1 min } bind def
 
-% The loudest of the readings from index a to b of band k, lifted by the
-% row's gains (wfg) and gated.
+% The loudest of the readings from index a to b of band k, gated.
 /wfpeak {
-  /wfb exch def /wfa exch def dup /wfkk exch def wfrd exch get /wfs exch def
+  /wfb exch def /wfa exch def wfrd exch get /wfs exch def
   0  wfa 1 wfb { wfs exch get max } for
-  wfg wfkk get wfloud
+  wfloud
 } def
 
-% [16 levels] of row r (1 is the oldest, wfn the newest), with the lifts
-% as they were at the row's end
+% [16 levels] of row r (1 is the oldest, wfn the newest)
 /wfrowvals {
   /wfr exch def
-  /wfg wfbands wfj wfn sub wfr add wfrate div bandgainsat def
   [ 0 1 wfbands 1 sub { wfr 1 sub wfsub mul wfr wfsub mul wfpeak } for ]
 } def
 
@@ -214,11 +204,10 @@ ifelse
   % The row now being made: the newest reading of each band against the
   % grid's last, as tall as the wall has slid.
   wffrac 0 gt wfj 0 ge and {
-    /wfg wfbands bandgains def
     [ 0 1 wfbands 1 sub {
         /wfk exch def
         wfrd wfk get dup length 1 sub get
-        wfnames wfk get wflag signalago max wfg wfk get wfloud
+        wfnames wfk get wflag signalago max wfloud
       } for ]
     wfytop wffrac wfrowh mul sub  wffrac wfrowh mul  wfrow
   } if
