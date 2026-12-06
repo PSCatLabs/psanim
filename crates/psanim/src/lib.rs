@@ -63,6 +63,7 @@ mod ops;
 mod paint;
 mod param;
 mod particles;
+pub mod physics;
 pub mod pathmath;
 pub mod plane;
 pub mod playlist;

@@ -168,6 +168,10 @@ pub(crate) struct Ctx {
     /// States `cellsteps` has computed, kept across frames: the answer is
     /// a function of the operands alone, the cache only saves the work.
     pub cells: crate::ca::Cache,
+    /// The fixed parts of the worlds `worldnew` made, found again by their
+    /// contents; they never change, so a rollback cannot leave one stale.
+    /// A world's moving state is the program's (`crate::physics`).
+    pub worlds: Vec<std::rc::Rc<crate::physics::Statics>>,
     /// The particles of each open `particles` call, innermost last.
     pub particles: Vec<crate::particles::ParticleSet>,
     /// Planes opened by `onplane`, innermost last: where the plane is, and
@@ -318,6 +322,7 @@ impl Ctx {
             gust_work: 0.0,
             cell_work: 0.0,
             cells: crate::ca::Cache::default(),
+            worlds: Vec::new(),
             planes: Vec::new(),
             story_ids: 0,
             beat_sides: Vec::new(),

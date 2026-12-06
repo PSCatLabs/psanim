@@ -71,6 +71,11 @@ pub const LIBRARIES: &[(&str, &str, &str)] = &[
         include_str!("../lib/pkaudio.ps"),
         "what audio visualizers share: bands that rise at once and fall in time, the live beat rule, silence, patterns of beats",
     ),
+    (
+        "pkphysics",
+        include_str!("../lib/pkphysics.ps"),
+        "balls that fall, bounce off pins and walls, rest and drop into pockets: a native step, worlds kept in `step` state",
+    ),
 ];
 
 /// PSCat's pixel faces as pkpixel names them, with the file that defines
