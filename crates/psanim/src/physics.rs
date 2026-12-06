@@ -613,14 +613,19 @@ pub fn advance<E>(
     };
     for _ in 0..steps {
         *time += h;
-        let before = out.work;
-        fixed_step(st, balls, *time, &mut out);
-        charge(out.work - before)?;
+        fixed_step(st, balls, *time, &mut out, &mut charge)?;
     }
     Ok(out)
 }
 
-fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome) {
+/// One fixed step, cut into pieces; `charge` is told of each piece's work.
+fn fixed_step<E>(
+    st: &Statics,
+    balls: &mut Vec<Ball>,
+    time: f64,
+    out: &mut Outcome,
+    charge: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<(), E> {
     let r = &st.rules;
     let h = r.step;
     // Cut the step so no ball moves more than half its radius a piece.
@@ -650,6 +655,7 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
     let mut touched = vec![false; balls.len()];
     let mut from: Vec<(f64, f64)> = Vec::with_capacity(balls.len());
     for _ in 0..pieces {
+        let before = out.work;
         from.clear();
         from.extend(balls.iter().map(|b| (b.x, b.y)));
         for b in balls.iter_mut() {
@@ -696,6 +702,7 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
             let b = &balls[k];
             let mut gone = None;
             if b.rest < r.sleep_time {
+                out.work += st.pockets.len() as u64;
                 if let Some(p) = st
                     .pockets
                     .iter()
@@ -743,7 +750,9 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
                 b.rest = 0.0;
             }
         }
+        charge(out.work - before)?;
     }
+    Ok(())
 }
 
 /// If the move of `b`'s centre from `from` crosses a wall (its ends
@@ -928,12 +937,12 @@ fn ball_contacts(
             if balls[j].x - balls[i].x >= reach {
                 break;
             }
-            let wi = if balls[i].rest >= r.sleep_time {
+            let mut wi = if balls[i].rest >= r.sleep_time {
                 0.0
             } else {
                 1.0
             };
-            let wj = if balls[j].rest >= r.sleep_time {
+            let mut wj = if balls[j].rest >= r.sleep_time {
                 0.0
             } else {
                 1.0
@@ -955,6 +964,19 @@ fn ball_contacts(
             } else {
                 (0.0, 1.0)
             };
+            // A sleeping ball struck hard wakes before the impact is
+            // shared, so it takes its part of the blow.
+            let approach = (balls[i].vx - balls[j].vx) * nx + (balls[i].vy - balls[j].vy) * ny;
+            if approach >= r.wake_speed {
+                if wi == 0.0 {
+                    balls[i].rest = 0.0;
+                    wi = 1.0;
+                }
+                if wj == 0.0 {
+                    balls[j].rest = 0.0;
+                    wj = 1.0;
+                }
+            }
             let pen = reach - d;
             let wsum = wi + wj;
             balls[i].x -= nx * pen * wi / wsum;
@@ -991,15 +1013,6 @@ fn ball_contacts(
                 balls[i].vy += ty / vt * jt * wi;
                 balls[j].vx -= tx / vt * jt * wj;
                 balls[j].vy -= ty / vt * jt * wj;
-            }
-            // A sleeping ball struck hard wakes (it moves from the next piece).
-            if impact >= r.wake_speed {
-                if wi == 0.0 {
-                    balls[i].rest = 0.0;
-                }
-                if wj == 0.0 {
-                    balls[j].rest = 0.0;
-                }
             }
         }
     }
@@ -1325,6 +1338,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A ball struck hard while asleep takes its part of the blow (Codex,
+    /// PR #354: before, it woke with no speed and stayed put).
+    #[test]
+    fn a_sleeping_ball_struck_hard_is_knocked_away() {
+        let st = Statics::from_spec(&spec(vec![(
+            "Walls",
+            Value::Array(vec![nums(&[0.0, 0.0, 200.0, 0.0])]),
+        )]))
+        .unwrap();
+        let mut target = ball(50.0, 5.0, 0.0, 0.0, 0);
+        target.rest = st.rules.sleep_time;
+        let mut balls = vec![target, ball(30.0, 5.0, 200.0, 0.0, 1)];
+        let (mut lag, mut t) = (0.0, 0.0);
+        for _ in 0..6 {
+            step(&st, &mut balls, &mut lag, &mut t, 1.0 / 30.0);
+        }
+        let target = balls.iter().find(|b| b.id == 0).unwrap();
+        assert!(target.x > 60.0, "{target:?}");
     }
 
     #[test]
