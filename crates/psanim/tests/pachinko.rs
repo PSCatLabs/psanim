@@ -72,7 +72,7 @@ fn the_session_launches_catches_and_hits_the_jackpot() {
     );
     assert!(end[0] > 150.0, "and paid out: {end:?}");
     assert_eq!(end[3], 0.0, "the board is clear at the end");
-    assert_eq!(end[4], 100.0, "the tray shows at most 100 balls");
+    assert_eq!(end[4], 140.0, "the tray shows at most 140 balls");
 }
 
 #[test]
