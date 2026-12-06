@@ -84,6 +84,9 @@ pub struct Signals {
     /// The `audiophase` integrals so far, so the next frame goes on from
     /// them; forgotten for a signal whose readings change as `scan_memo`'s.
     pub(crate) phase_memo: crate::listen::PhaseMemo,
+    /// The `bandgains` band peaks so far; forgotten for a band whose
+    /// readings change, and all of them when the level's do.
+    pub(crate) peak_memo: crate::listen::PeakMemo,
 }
 
 /// The oldest events of a live event track, no longer kept one by one.
@@ -118,6 +121,7 @@ impl Signals {
             self.scan_memo = Default::default();
         }
         self.phase_memo.forget(name);
+        self.peak_memo.forget(name);
         self.tracks.insert(name.to_string(), Track::constant(value));
     }
 
@@ -144,6 +148,11 @@ impl Signals {
                 self.scan_memo = Default::default();
             }
             self.phase_memo.forget(name);
+            self.peak_memo.forget(name);
+        } else if name == crate::audio::LEVEL && !self.tracks.contains_key(name) {
+            // The band peaks went on with no level, so none fell: judged
+            // again now that there is one.
+            self.peak_memo.forget(name);
         }
         let track = match self.tracks.get_mut(name) {
             Some(track) => track,
@@ -358,6 +367,7 @@ impl Signals {
     pub fn extend(&mut self, other: Signals) {
         self.scan_memo = Default::default();
         self.phase_memo = Default::default();
+        self.peak_memo = Default::default();
         self.tracks.extend(other.tracks);
         for name in other.events.keys().chain(other.dropped.keys()) {
             self.dropped.remove(name);

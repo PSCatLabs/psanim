@@ -34,8 +34,15 @@
 % not the clock (signaltime, which the grid below is anchored to), so a live
 % host sleeps through it. A frame reads each
 % of 16 bands about 105 times (the bar and the cap share the readings), 1680
-% in the panel (830 in the menu bar), under the 4096 at which a frame never
-% sleeps.
+% in the panel (830 in the menu bar), and the band lifts once for each time
+% on the grid (about 105 more, 53 in the menu bar), under the 4096 at which a
+% frame never sleeps.
+%
+% The lifts (#328): each reading is lifted by pkaudio's bandgains as they
+% were at its time, half the way toward even (/BandEven 0.5), so the upper
+% bands, far quieter than the middle on most music, move, and the shape of
+% the spectrum stays. A blind review on Maple Leaf Rag and the fixture
+% preferred half the way to none and to all the way (a flat-topped wall).
 %
 % Why a file and not a /Style of bars.ps: the bars' fall, the caps' hold
 % and the reflection are a different model (bars.ps falls straight in 0.16
@@ -44,7 +51,8 @@
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
 % it as a noise reference: 0.17 ms panel, 0.06 to 0.13 ms compact): the panel
-% 2.4 ms (p95 2.6), compact 0.9 ms, most of it the band readings. Well inside the 33 ms of the
+% 2.4 ms (p95 2.6), compact 0.9 ms, most of it the band readings; with the
+% lifts (#328) 2.85 ms and 1.14 ms, against 2.25 and 0.84 without, the same run. Well inside the 33 ms of the
 % declared 30 fps, which the macOS host held for the menu-bar view of a real
 % song (analysed from a file, not played aloud; 30 frames drawn a second,
 % `--timer --stats`). The panel was not timed open in the host.
@@ -55,7 +63,7 @@ compact 1 eq
   { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.05 0.05 0.08] /Title (Audio visualizer: spectrum) >> animation }
 ifelse
 /pkaudio use
-<< /Gate gate /QuietFor 2.1 >> audiorules    % quiet for longer than a cap takes to fall: no jump to rest
+<< /Gate gate /QuietFor 2.1 /BandEven 0.5 >> audiorules    % quiet for longer than a cap takes to fall: no jump to rest; lifts half the way (bandgains)
 
 /spn 16 def
 /spnames [ 0 1 spn 1 sub { (audio.band.) exch 2 string cvs strcat cvn } for ] def
@@ -82,12 +90,14 @@ ifelse
 % less its age's penalty, with the reading of now (age 0) too, so a bar never
 % lags a rise.
 /spband {
+  dup /spbk exch def
   spnames exch get /spname exch def
-  spname 0 signalago gatelevel dup /spbv exch def /spcv exch def
-  spnow spcwin sub spstep div floor cvi 1 spnow spstep div floor cvi {
-    spstep mul /spt exch def
+  spname 0 signalago spgnow spbk get liftlevel dup /spbv exch def /spcv exch def
+  spj0 1 spj1 {
+    dup spstep mul /spt exch def
+    spj0 sub spgs exch get spbk get /spgk exch def
     spnow spt sub 0 max /spa exch def
-    spname spa signalago gatelevel /spr exch def
+    spname spa signalago spgk liftlevel /spr exch def
     spa spbwin lt { spr spa dup mul spbg mul sub spbv max /spbv exch def } if
     spr spa sphold sub 0 max spcfall mul sub spcv max /spcv exch def
   } for
@@ -190,7 +200,15 @@ ifelse
   /live /audio.level hassignal def
   /spquiet audioquiet def
   /spon live spquiet not and def          % the clock is read only while there is sound
-  spon { /spnow signaltime def } if
+  spon {
+    /spnow signaltime def
+    % The lifts (pkaudio's bandgains): for each reading on the grid, as
+    % they were at its time, so a held cap keeps its height.
+    /spj0 spnow spcwin sub spstep div floor cvi def
+    /spj1 spnow spstep div floor cvi def
+    /spgnow spn bandgains def
+    /spgs [ spj0 1 spj1 { spn exch spstep mul bandgainsat } for ] def
+  } if
   /spb spn array def /spc spn array def
   0 1 spn 1 sub {
     /spk exch def

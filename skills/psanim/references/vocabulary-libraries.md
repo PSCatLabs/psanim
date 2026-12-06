@@ -952,7 +952,7 @@ Load with `/pkaudio use`.
 
 `dict  audiorules  -`
 
-Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat while no tempo is followed), /BeatGap (0.28 s between such beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`). Call it in setup. An unknown key, a value that is not a number, a negative one, or a /Gate of 1 or more is an error.
+Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat while no tempo is followed), /BeatGap (0.28 s between such beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`), /BandLift (4: the most `bandgains` lifts a band), /BandEven (1: how far toward even `bandgains` goes, 0 to 1) and /BandFall (0.05: how far a band's peak falls a second while the sound is heard). Call it in setup. An unknown key, a value that is not a number, a negative one, a /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an error.
 
 ### `gatelevel`
 
@@ -977,6 +977,24 @@ The largest of `steps` readings of signal name taken dt seconds apart back from 
 `n steps dt  bandsheld  [ v ... ]`
 
 `bandheld` for bands 0 to n-1, as an array, lowest first: `16 4 0.04 bandsheld`. The contract's producers give 16 bands unless asked for more (docs/audio.md).
+
+### `bandgains`
+
+`n  bandgains  [ g ... ]`
+
+For each of bands 0 to n-1 (1 to 64), how much to lift its readings so that what it has reached lately meets what the loudest band has: 1 for the loudest band, up to /BandLift (4) for one far below it, 1 for every band before any has sounded; with /BandEven below 1 (0 to 1) only part of the way, the gain raised to it, so 0.5 keeps some of the music's tilt. On most music the treble is far quieter than the middle and rarely clears /Gate; lifted, it moves. What a band has reached lately is its peak, which rises at once to each reading and falls /BandFall (0.05) a second while the sound is heard and stands still while it is quiet (`audioquiet`'s rule), so a quiet frame can sleep, and a passage quiet in every band stays quiet. Multiply a raw reading by its band's gain before gating it: `liftlevel`. One input read, O(1) a frame, the same live and offline. Opt-in: a visualizer that does not call it is unchanged. `16 bandgains /g exch def  /audio.band.12 signal g 12 get liftlevel`.
+
+### `bandgainsat`
+
+`n t  bandgainsat  [ g ... ]`
+
+`bandgains` as they were at movie time t (now, if t is later): the gains for a reading of the past, so a loud note now does not change a history row drawn from a second ago. For a t in the past it is steady.
+
+### `liftlevel`
+
+`v g  liftlevel  v'`
+
+v times g, at most 1, then gated (`gatelevel`): a raw band reading and its gain from `bandgains`, lifted before the gate so a quiet band can clear it. `/audio.band.12 signal 16 bandgains 12 get liftlevel`.
 
 ### `audiobeats`
 

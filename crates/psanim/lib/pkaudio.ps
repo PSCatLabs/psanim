@@ -11,6 +11,9 @@
 %   /name steps dt heldsignal -> v     instant rise, timed fall, gated
 %   k steps dt bandheld -> v           the same for band k
 %   n steps dt bandsheld -> [v ...]    the same for bands 0 to n-1
+%   n bandgains -> [g ...]             how much to lift each of bands 0 to n-1
+%   n t bandgainsat -> [g ...]         the same at time t, no later than now
+%   v g liftlevel -> v'                v lifted by g, at most 1, then gated
 %   audiobeats -> n                    beats so far
 %   sinceaudiobeat -> seconds          since the last beat
 %   d beatpulse -> u                   1 on a beat, fading to 0 over d s
@@ -38,18 +41,22 @@
   /BeatGap 0.28     % with no tempo: the fewest seconds between beats
   /QuietLevel 0.1   % audio.level at or below this is quiet ...
   /QuietFor 1.5     % ... once it has been so for this many seconds
+  /BandLift 4       % bandgains: the most a band is lifted (1 or more)
+  /BandEven 1       % bandgains: how far toward even (0 to 1)
+  /BandFall 0.05    % bandgains: how far a band's peak falls a second, while heard
 >> def
 
 % dict audiorules -
 %   Change any of the rules: << /Gate 0.1 >> audiorules. Call it in setup.
-%   An unknown key, a value that is not a number, a negative one, or a
-%   /Gate of 1 or more is an error.
+%   An unknown key, a value that is not a number, a negative one, a
+%   /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an
+%   error.
 /audiorules {
   dup type /dicttype ne { (audiorules takes a dictionary: << /Gate 0.1 >> audiorules) raise } if
   {
     .aurules 2 index known not {
       pop (audiorules: ) exch 64 string cvs strcat
-      ( is not a rule; the rules are /Gate /BeatLevel /BeatGap /QuietLevel /QuietFor) strcat raise
+      ( is not a rule; the rules are /Gate /BeatLevel /BeatGap /QuietLevel /QuietFor /BandLift /BandEven /BandFall) strcat raise
     } if
     dup type dup /integertype ne exch /realtype ne and {
       pop (audiorules: /) exch 64 string cvs strcat ( wants a number) strcat raise
@@ -57,6 +64,12 @@
     dup 0 lt 2 index /Gate eq 2 index 1 ge and or {
       pop dup /Gate eq { ( wants 0 or more and below 1) } { ( wants 0 or more) } ifelse
       exch (audiorules: /) exch 64 string cvs strcat exch strcat raise
+    } if
+    1 index /BandLift eq 1 index 1 lt and {
+      pop pop (audiorules: /BandLift wants 1 or more) raise
+    } if
+    1 index /BandEven eq 1 index 1 gt and {
+      pop pop (audiorules: /BandEven wants 0 to 1) raise
     } if
     .aurules 3 1 roll put
   } forall
@@ -103,6 +116,37 @@
     [ 0 1 .aun 1 sub { .auk .audt bandheld } for ]
   end
 } bind def
+
+% n bandgains [g ...]
+%   For each of bands 0 to n-1 (1 to 64), how much to lift its readings so
+%   that what it has reached lately meets what the loudest band has: 1 for
+%   the loudest, at most /BandLift for a band far below it (1 for every
+%   band before any has sounded). /BandEven below 1 goes only part of the
+%   way: the gain raised to it, so 0.5 keeps some of the music's tilt. What a band has reached lately is its
+%   peak: up at once to each reading, falling /BandFall a second while the
+%   sound is heard, still while it is quiet (audioquiet's rule), so a quiet
+%   frame can sleep. A passage that is quiet everywhere stays quiet; a band
+%   quiet beside the others (the treble, on most music) is brought up to
+%   them. Multiply a raw reading by its gain, then gate it: liftlevel.
+%   O(1) a frame, one input read, and the same live and offline.
+/bandgains {
+  .aurules /BandFall get .aurules /BandLift get .aurules /BandEven get
+  .aurules /QuietLevel get .aurules /QuietFor get .bandgains
+} bind def
+
+% n t bandgainsat [g ...]
+%   bandgains as they were at movie time t (now, if t is later): the gains
+%   for a reading of the past, so a loud note now does not change how a row
+%   drawn a second ago looks.
+/bandgainsat {
+  .aurules /BandFall get .aurules /BandLift get .aurules /BandEven get
+  .aurules /QuietLevel get .aurules /QuietFor get .bandgainsat
+} bind def
+
+% v g liftlevel v'
+%   v times g, at most 1, then gated (gatelevel): a raw band reading and its
+%   gain from bandgains, in the order that lets a lifted band clear /Gate.
+/liftlevel { mul 1 min gatelevel } bind def
 
 % audiobeats n
 %   How many beats there have been.

@@ -262,6 +262,7 @@ differently:
 | `k 4 0.04 bandheld` | band k, rising at once and falling over 0.16 s, gated; `16 4 0.04 bandsheld` for the bank |
 | `/audio.level 4 0.04 heldsignal` | the same for any signal |
 | `v gatelevel` | 0 at or below the gate, so a quiet room shows still bars |
+| `16 bandgains`, `16 t bandgainsat` | how much to lift each band so the quiet ones (the treble, on most music) move; `v g liftlevel` lifts a raw reading, then gates it |
 | `audiobeats`, `sinceaudiobeat` | beats so far, seconds since the last |
 | `0.2 beatpulse`, `0.2 onsetpulse` | a flash on each beat or onset, fading over 0.2 s |
 | `8 audiopattern` | which pattern of 8 beats this is: change formation when it changes |
@@ -296,6 +297,24 @@ fixture's silence, in both sizes. A frame that reads more than 4096
 inputs never sleeps, and each held read is `steps` of them: sixteen
 bars and sixteen caps at `4 0.04` and `6 0.1` are 160.
 Placing a component reads the clock (its time runs from the movie's), so a visualizer that places one, as `twiddle.ps` places the catalog's Twiddle, says `duration steadyfor` in its quiet frames, once nothing it draws moves.
+
+**The treble is quiet.** On most music the upper bands are far below the
+middle ones: on Maple Leaf Rag, in the reference producer's analysis, the
+band from 3.6 to 5.2 kHz reads about 0.04 when the middle reads 0.5, and
+the three bands above it read 0 nearly always (almost nothing there
+clears −60 dB). Gated at
+0.08, the right of a spectrum rests flat. `16 bandgains` gives, for each
+band, how much to lift it so that its recent peak meets the loudest
+band's: 1 for the loudest, at most /BandLift (4) for one far below it.
+A band's peak rises at once and falls /BandFall (0.05) a second while
+the sound is heard, and stands still in the quiet, so a quiet frame can
+still sleep, and a passage quiet in every band stays quiet. Multiply a
+raw reading by its gain before the gate (`v g liftlevel`), and for a
+reading of the past use the gains of its time (`16 t bandgainsat`), so a
+loud note now does not change a row drawn a second ago. /BandEven 0.5
+goes half the way, keeping some of the music's tilt. A band that reads 0
+stays 0: no lift can show what is not there. It is opt-in: a visualizer
+that does not call it is unchanged.
 
 **Onsets are many in real music.** A producer reports an onset where
 the spectrum's bands rise more than they have lately been rising

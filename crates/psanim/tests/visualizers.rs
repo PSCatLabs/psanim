@@ -381,6 +381,30 @@ fn held_bands_rise_at_once_and_fall_in_time() {
     assert_eq!(read(&mut m, 1.2)[0], 0.0, "fallen after 0.16 s");
 }
 
+/// The lifts (#328): the loudest band 1, none past /BandLift, a quiet
+/// band lifted to clear the gate, and still through silence, so a frame
+/// that reads them sleeps; a frame in the music does not.
+#[test]
+fn band_gains_lift_the_quiet_bands_and_sleep_in_silence() {
+    let expr = "16 bandgains { = } forall 16 10 bandgainsat 0 get = 0.05 4 liftlevel =";
+    let mut m = probe_movie(fixture(), expr);
+    let v = read(&mut m, 10.0);
+    assert_eq!(v.len(), 18);
+    let gains = &v[..16];
+    assert!(gains.iter().all(|g| (1.0..=4.0).contains(g)), "{gains:?}");
+    assert!(gains.contains(&1.0), "{gains:?}");
+    assert_eq!(v[16], gains[0], "at now, bandgainsat is bandgains");
+    // 0.05 is under the gate; lifted four times it clears it.
+    assert!((v[17] - (0.2 - 0.08) / 0.92).abs() < 1e-9, "{v:?}");
+    m.render_at(31.0).unwrap();
+    assert!(m.unchanged_at(33.5), "{:?}", m.last_frame_reads());
+    m.render_at(10.0).unwrap();
+    assert!(!m.unchanged_at(10.5));
+    let mut bad = probe_movie(fixture(), "0 bandgains");
+    let err = bad.render_at(1.0).expect_err("0 bands");
+    assert!(err.to_string().contains("1 to 64"), "{err}");
+}
+
 /// Mistakes in the rules are errors that say what is wrong.
 #[test]
 fn bad_rules_are_explained() {
@@ -390,6 +414,8 @@ fn bad_rules_are_explained() {
         ("[ ]", "takes a dictionary"),
         ("<< /QuietFor -1 >>", "wants 0 or more"),
         ("<< /Gate 1 >>", "below 1"),
+        ("<< /BandLift 0.5 >>", "/BandLift wants 1 or more"),
+        ("<< /BandEven 2 >>", "/BandEven wants 0 to 1"),
     ] {
         let src =
             format!("<< /Size [8 8] >> animation /pkaudio use {rules} audiorules /scene {{ }} def");

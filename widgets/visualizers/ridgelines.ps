@@ -27,6 +27,10 @@
 % ridge is the largest of the three readings around its time (a third of
 % the grid apart), so a click between two ridges still shows in one, and
 % the newest ridge is 0.06 s old, the least a live reading can be late by.
+% Each ridge's bands are lifted by pkaudio's bandgains as they were at its
+% time (#328, one more read a ridge), all the way toward even, so the upper
+% bands stand as tall as the middle; a blind review on Maple Leaf Rag and
+% the fixture preferred it to half the way and to none.
 %
 % Silence: once `audioquiet` the ridges stop sliding and are drawn from
 % `signalseries` at fixed places, so the recent past drains away as it
@@ -38,7 +42,8 @@
 % Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
 % it as a noise reference: 0.17 ms panel, 0.06 ms compact): the panel 2.5 ms,
 % about half of it the program's own arithmetic (24 ridges of 18 points) and
-% half the paint (24 fills and strokes); compact 0.31 ms. Well inside the 33 ms
+% half the paint (24 fills and strokes); compact 0.31 ms. With the lifts
+% (#328) 2.85 ms and 0.34 ms, against 2.56 and 0.31 without, the same run. Well inside the 33 ms
 % of the declared 30 fps, about 8% of a core while music plays. Silence sleeps.
 %
 % /Compact 1 (the menu bar): five ridges in white. The background is
@@ -98,10 +103,11 @@ compact 1 eq {
   [ 0 1 rln {
       /rli exch def
       /rlc rln rli sub rlsub mul 1 add def          % the reading at the ridge's own time
+      /rlg 16 rlkk rli sub rldt mul bandgainsat def  % the lifts as they were then
       [ 0 1 15 {
           /rlk exch def
           /rlcol rlcols rlk get def
-          rlcol rlc 1 sub get rlcol rlc get max rlcol rlc 1 add get max gatelevel
+          rlcol rlc 1 sub get rlcol rlc get max rlcol rlc 1 add get max rlg rlk get liftlevel
         } for ]
     } for ]
 } def
@@ -112,9 +118,10 @@ compact 1 eq {
 /rlseries {
   /rlfrac 0 def
   /rlcols [ rlnames { rldt rln mul rln 1 add signalseries } forall ] def
+  /rlg 16 bandgains def                    % still in the quiet
   [ 0 1 rln {
       /rli exch def
-      [ 0 1 15 { rlcols exch get rln rli sub get gatelevel } for ]
+      [ 0 1 15 { dup rlcols exch get rln rli sub get exch rlg exch get liftlevel } for ]
     } for ]
 } def
 
