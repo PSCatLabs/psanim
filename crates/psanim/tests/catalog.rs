@@ -318,6 +318,30 @@ fn twiddle_listening_to_the_audio_feed_dances_while_there_is_sound() {
 }
 
 #[test]
+fn twiddle_listening_keeps_dancing_to_sound_that_has_no_beat() {
+    // A steady sound and no onset at all: he steps on his own, never frozen.
+    let mut csv = String::from("t,audio.level\n");
+    for k in 0..=120 {
+        csv += &format!("{:.2},0.5\n", k as f64 * 0.05);
+    }
+    let src = "<< /Size [200 200] /Duration 6 /FPS 10 /Background [0 0 0] >> animation
+         /tw /twiddle << /Params << /Beat /audio /Level /audio.level >> >> instance
+         /scene { /tw << >> place } def";
+    let opts = Options {
+        signals: psanim::Signals::from_csv(&csv).unwrap(),
+        ..Options::default()
+    };
+    let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{e}"));
+    for t in [2.0, 4.0, 5.0] {
+        assert_ne!(
+            frame_at(&mut m, t),
+            frame_at(&mut m, t + 0.3),
+            "frozen at {t}"
+        );
+    }
+}
+
+#[test]
 fn twiddle_on_a_splash_waves_but_never_hops() {
     let mut m = twiddle("/State /wave", None);
     // His feet stay on the ground: the lowest painted row never changes.

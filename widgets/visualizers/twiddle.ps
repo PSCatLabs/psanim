@@ -153,7 +153,7 @@ compact 0 eq {
   % a grin on a big kick, every other beat, as in the panel
   /grin beat 0.6 gt { audiobeats 2 mod 0 eq /audio.level sinceaudiobeat signalago 0.75 ge and } { false } ifelse def
   % the sound has gone and he is dropping off: eyes half shut
-  /drowsy quiet not held 0 eq and def
+  /drowsy quiet { false } { /audio.level 8 0.05 heldsignal 0 eq } ifelse def
   % bob: up on a beat, back down over 0.3 s
   /hop beat 1.2 mul def
   % the bobble: swings with the sound while it plays, rests in silence

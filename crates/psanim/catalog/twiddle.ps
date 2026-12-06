@@ -78,7 +78,8 @@ tw-track /audio eq { /pkaudio use } if
     /nb -1 def /since 1.0e6 def /loud 0 def /sing 0 def /awake false def
   } {
     /nb audiobeats def
-    /since sinceaudiobeat def
+    % before the first beat, his steps count from the start of the movie's clock
+    /since nb 0 eq { globaltime } { sinceaudiobeat } ifelse def
     % the steps between beats: the latest that came while there was sound
     since tw-gap gt {
       /tw-k since tw-gap div floor cvi def
