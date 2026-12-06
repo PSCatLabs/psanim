@@ -63,12 +63,6 @@ ifelse
     } { pop } ifelse
   end
 } def
-% windspeed f    how fast windphase is going, against the speed it had: 1, falling
-%   to 0 over the quiet hold (1 + 2u - 3u^2, the slope of u + u^2 - u^3).
-/windspeed {
-  now quietsince sub /QuietFor audiorule div 0 max 1 min
-  dup dup mul 3 mul exch 2 mul 1 add exch sub
-} def
 % /name base k windphase phase         the same, now (or, once quiet, when it began plus the hold)
 /windphase {
   audioquiet { quietsince /QuietFor audiorule add } { now } ifelse windphaseat
@@ -177,11 +171,12 @@ ifelse
     } for
     /sfT sfT sfgive sfkick mul sub def
     /sfspd sfbase sfk /audio.level signal mul add sfsurge 2 mul sfkick mul sfsettle div add def
-    /sfspd sfspd windspeed mul def              % the streaks shorten as windphase slows (#345)
     /sfpulse 0.2 beatpulse def
     /sfbright 0.7 /audio.level signal gatelevel 0.4 mul add sfpulse 0.3 mul add def
-    % brightness goes to the rest picture's (0.55) over the quiet hold
+    % the streaks shorten and the brightness goes to the rest picture's (0.55)
+    % over the quiet hold, so audioquiet turns true on no jump
     /sfx now quietsince sub /QuietFor audiorule div 0 max 1 min def
+    /sfspd sfspd 1 sfx dup mul sub mul def
     /sfbright sfbright 0.55 sub 1 sfx dup mul 3 sfx 2 mul sub mul sub mul 0.55 add def
   } ifelse
   compact 0 eq {

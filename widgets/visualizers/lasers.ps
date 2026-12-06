@@ -189,7 +189,7 @@ ifelse
         inten 0.9 mul setalpha 1 setlinewidth
         20 -1 a0 drawline
       } for
-      1 setgray 19 0 2 1 rectfill
+      1 setgray inten setalpha 19 0 2 1 rectfill 1 setalpha     % the lamp goes out with the beams
     } {
       /L 420 def
       % a wash of light on each beat
