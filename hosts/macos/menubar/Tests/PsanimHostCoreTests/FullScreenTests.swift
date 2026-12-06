@@ -55,17 +55,15 @@ private func size(_ w: CGFloat, _ h: CGFloat, scale: CGFloat = 1, aspect: CGFloa
 @Test func frameBudgetStepsOnASlowMedian() {
     var b = FrameBudget(fps: 30, window: 5)
     #expect(b.budgetMs == 25)
+    func notes(_ ms: [Double]) -> [Bool] { ms.map { b.note($0) } }
     // Fast frames, with one slow one, never step.
-    for ms in [3.0, 4, 90, 3, 5, 4, 3] { #expect(!b.note(ms)) }
+    #expect(notes([3, 4, 90, 3, 5, 4, 3]) == Array(repeating: false, count: 7))
     // A slow median steps as soon as most of the window is slow (the last
     // five are 3, 5, 4, 3 then 40, 40, 40), then the record starts over.
-    #expect(!b.note(40))
-    #expect(!b.note(40))
-    #expect(b.note(40))
-    for _ in 0..<4 { #expect(!b.note(40)) }
-    #expect(b.note(40))
+    #expect(notes([40, 40, 40]) == [false, false, true])
+    #expect(notes([40, 40, 40, 40, 40]) == [false, false, false, false, true])
     // A new size forgets the times.
-    for _ in 0..<4 { #expect(!b.note(40)) }
+    #expect(notes([40, 40, 40, 40]) == [false, false, false, false])
     b.reset()
-    for _ in 0..<4 { #expect(!b.note(40)) }
+    #expect(notes([40, 40, 40, 40]) == [false, false, false, false])
 }
