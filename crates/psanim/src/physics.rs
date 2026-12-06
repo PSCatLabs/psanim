@@ -491,11 +491,19 @@ fn build_grid(pins: &[Pin], segs: &[Seg], radius: f64) -> Result<Grid, String> {
     let rows = (((hi[1] - lo[1]) / cell).floor() as usize + 1).min(257);
     let clamp = |v: f64, n: usize| (v.floor().max(0.0) as usize).min(n - 1);
     // Count before allocating: each body's cells, at most.
+    // A wall keeps only the cells whose centres are within
+    // `0.7072 cell + radius` (under 0.84 cells, as `cell >= 8 radius`) of
+    // its line: a band under 1.7 cells wide, so at most 4 cells for each
+    // column and row it spans.
     let mut entries = 0usize;
-    for b in &boxes {
+    for (k, b) in boxes.iter().enumerate() {
         let w = clamp((b[2] - lo[0]) / cell, cols) - clamp((b[0] - lo[0]) / cell, cols) + 1;
         let h = clamp((b[3] - lo[1]) / cell, rows) - clamp((b[1] - lo[1]) / cell, rows) + 1;
-        entries += w * h;
+        entries += if k < pins.len() {
+            w * h
+        } else {
+            (w * h).min(4 * (w + h) + 4)
+        };
     }
     if entries > MAX_GRID_ENTRIES {
         return Err(format!(

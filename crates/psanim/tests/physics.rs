@@ -217,6 +217,20 @@ fn worldarc_gives_the_points_of_an_arc() {
     assert_eq!(m.take_output(), "[10.0 0.0 7.071 7.071 0.0 10.0]\n");
 }
 
+/// Long diagonal walls index only the cells near their lines, so many of
+/// them are well within the grid's limit (Codex, PR #354).
+#[test]
+fn many_long_diagonal_walls_make_a_world() {
+    let src = "%!PS
+<< /Size [100 100] /Duration 1 >> animation /pkphysics use
+/w << /Walls [ 0 1 99 { 10 mul dup 0 exch 2000 exch 2000 add 4 array astore } for ] /Radius 2 >> worldnew def
+w worldcount ==
+/scene { } def
+";
+    let mut m = load(src);
+    assert_eq!(m.take_output(), "0\n");
+}
+
 #[test]
 fn a_bad_world_is_refused_with_a_reason() {
     for (spec, says) in [
