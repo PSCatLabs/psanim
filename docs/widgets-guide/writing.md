@@ -232,6 +232,8 @@ The clone has no music in it: bring a song of your own.
 
 `lasers.ps` (a club laser show: beams sweep with the groove, flash on each beat and change rig every 8 beats) is a second one to read, for a trail of afterimages drawn at earlier moments of the clock instead of kept in state.
 
+`waterfall.ps` (a spectrogram falling down the screen) is the one to read for a wall of cells, rows born on a fixed 1/12 s lattice, the loudest reading in each row, drawn as one rectangle a cell and skipping the dark ones (its header has the cost), and for a rest picture that is not a pop: `QuietFor` is set a little over the wall's length, so the wall is already dark when `audioquiet` turns true.
+
 **What a visualizer reads.** The audio contract's names
 ([Audio signals](../audio.md)): `audio.band.0` to `audio.band.15`,
 `audio.level` and the onsets on `audio.onset`, and nothing else, so one
@@ -307,7 +309,7 @@ live and from a CSV, stops when `audioquiet`, and sleeps in silence.
 
 `ridgelines.ps` (the spectrum's recent past as stacked ridges, each one moment's sixteen bands) is the one to read for drawing the past: a grid of times read with `signalbetween` (16 reads a frame, one a band), so each ridge keeps its shape and only slides, `signalseries` for the resting frames, and a nearer shape hiding what is behind it (a fill in the panel, a clip in the transparent menu bar).
 
-`waterfall.ps` (a spectrogram falling down the screen) is the one to read for a wall of cells, rows born on a fixed 1/12 s lattice, the loudest reading in each row, drawn as one rectangle a cell and skipping the dark ones (its header has the cost), and for a rest picture that is not a pop: `QuietFor` is set a little over the wall's length, so the wall is already dark when `audioquiet` turns true.
+`harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch of a second, from the mean of the second before it, so the choice is a pure function of the epoch's number and the new figure fades in over the old for half a second.
 
 A small visualizer, whole:
 
