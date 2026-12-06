@@ -1,4 +1,5 @@
-// One place a widget is drawn (the menu bar, or its panel): a movie
+// One place a widget is drawn (the menu bar, its panel, a desktop window
+// or the full-screen window): a movie
 // handle on a serial queue of its own, a pacer that decides when to draw,
 // and the error state. Everything here but the queue's work runs on the
 // main thread.
@@ -8,7 +9,7 @@ import PsanimHostCore
 import QuartzCore
 
 enum SurfaceKind: String {
-    case menubar, panel, desktop
+    case menubar, panel, desktop, fullscreen
 }
 
 /// What the program is: a catalog entry, or a file's text.
@@ -71,6 +72,12 @@ final class Surface {
     private(set) var framesSlept = 0
     /// Frames rendered whose pixels equalled the last ones.
     private(set) var framesUnchanged = 0
+    /// Milliseconds spent on the frames drawn since the last `takeTimes`:
+    /// in the movie's render, making the `CGImage` (on the queue), and on
+    /// the main thread (comparing the pixels and showing the picture).
+    private var times = (frames: 0, render: 0.0, image: 0.0, main: 0.0)
+    /// Each frame drawn, with its render time in milliseconds.
+    var onRenderTime: ((Double) -> Void)?
 
     /// A new picture (or the error glyph, with the error) for the main thread.
     var onImage: ((CGImage, Frame?, MovieError?) -> Void)?
@@ -91,6 +98,7 @@ final class Surface {
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
     /// The parameters this surface loads with.
+    /// The full-screen view starts as the panel's, as the desktop one does.
     var params: [String: String] { kind == .desktop ? widget.desktopParams : widget.params(for: surfaceConfig) }
 
     init(kind: SurfaceKind, widget: WidgetConfig, host: HostConfig, heightPx: Int) {
@@ -300,11 +308,17 @@ final class Surface {
             var result: Result<(Frame, CGImage), MovieError>
             var poisoned = false
             var reads: FrameReadSummary?
+            var renderMs = 0.0, imageMs = 0.0
             do {
+                let t0 = CACurrentMediaTime()
                 var f = try movie.render(at: at)
+                let t1 = CACurrentMediaTime()
+                renderMs = (t1 - t0) * 1000
                 if wantReads { reads = FrameReadSummary(json: movie.frameReads()) }
                 if template { f.pixels = Images.templatePixels(f) }
-                if let img = Images.image(f) {
+                let img = Images.image(f)
+                imageMs = (CACurrentMediaTime() - t1) * 1000
+                if let img {
                     result = .success((f, img))
                 } else {
                     result = .failure(MovieError(kind: "image", message: "could not make an image"))
@@ -320,10 +334,18 @@ final class Surface {
                 self.inflight = false
                 switch result {
                 case .success(let (frame, img)):
+                    let m0 = CACurrentMediaTime()
                     self.streak.succeeded()
                     self.lastError = nil
                     self.framesDrawn += 1
                     if wantReads { self.onReads?(reads) }
+                    defer {
+                        self.times.frames += 1
+                        self.times.render += renderMs
+                        self.times.image += imageMs
+                        self.times.main += (CACurrentMediaTime() - m0) * 1000
+                        self.onRenderTime?(renderMs)
+                    }
                     // The same picture again: leave the image alone, so
                     // nothing is redrawn and nothing can flicker.
                     if frame.pixels == self.lastPixels {
@@ -343,6 +365,16 @@ final class Surface {
                 }
             }
         }
+    }
+
+    /// The mean milliseconds per frame drawn since the last call (render,
+    /// image, main thread), or nil if none was drawn; for `--stats`.
+    func takeTimes() -> (render: Double, image: Double, main: Double)? {
+        let t = times
+        times = (0, 0, 0, 0)
+        guard t.frames > 0 else { return nil }
+        let n = Double(t.frames)
+        return (t.render / n, t.image / n, t.main / n)
     }
 
     func close() {
