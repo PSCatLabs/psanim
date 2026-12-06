@@ -41,10 +41,15 @@
 %   psychedelic palette.
 % /Form -1 (the default) picks the form from the beats; 0 to 3 holds one.
 %
-% Cost, `psanim bench` over the fixture on an Apple M4 (the median a frame):
-% panel 1.6 ms with the kernel on one thread (the wasm build's case), 0.8 ms
-% on every core; the eight-fold cubic form, the heaviest, 2.3 ms on one
-% thread. Compact 0.4 ms. It was not timed inside the macOS host.
+% Cost, `psanim bench` over the fixture's music on an Apple M4 that was busy
+% (the median a frame): panel 2.5 ms with the kernel on one thread (as on
+% wasm, where PSCat runs kernels on one), 1.1 ms on every core; each form
+% held alone (/Form) 2.3 to 2.8 ms on one thread. Compact 0.6 ms (bars.ps:
+% panel 0.19 ms). So it keeps /FPS 30. In the macOS host, from Maple Leaf
+% Rag, the menu-bar view drew every frame at 30 a second, none skipped, for
+% about 1 ms of CPU a frame more than bars.ps; the panel was not timed in
+% the host (it was occluded on the test machine). Silence is still, and
+% the host sleeps through it.
 /Compact 0 param /compact exch def
 /Form -1 param cvi /fform exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
