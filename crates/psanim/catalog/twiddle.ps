@@ -127,8 +127,9 @@ tw-track /audio eq { /pkaudio use } if
     } ifelse
   } ifelse
   } ifelse
-  % No beat yet, or none for two beats: the music has stopped.
-  /awake nb 0 ge since bl 2 mul lt and def
+  % No beat yet, or none for two beats: the music has stopped. (Listening,
+  % tw-audio has said whether he is awake.)
+  tw-track /audio ne { /awake nb 0 ge since bl 2 mul lt and def } if
 } def
 
 % ---- poses ---------------------------------------------------------------
