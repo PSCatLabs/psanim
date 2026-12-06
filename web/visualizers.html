@@ -264,6 +264,7 @@ async function listenToSong(label) {
   }
 }
 
+let loadedUrl = "";                   // the URL the song element was given by the URL field, if it was
 function startSong(url, label) {
   song.crossOrigin = "anonymous";             // before src: a song needs CORS to be heard
   song.src = url;
@@ -286,12 +287,14 @@ $("file").addEventListener("change", () => {
   if (song.dataset.blob) URL.revokeObjectURL(song.dataset.blob);
   const url = URL.createObjectURL(f);
   song.dataset.blob = url;
+  $("url").value = "";                        // Play must not bring an old URL back
+  loadedUrl = "";
   startSong(url, f.name);
 });
 
 $("play").addEventListener("click", () => {
   const url = $("url").value.trim();
-  if (url) startSong(url, url);
+  if (url && url !== loadedUrl) { loadedUrl = url; startSong(url, url); }   // a new URL; the same one resumes
   else if (song.getAttribute("src")) listenToSong();                  // the song again, after the microphone or a pause
   else say("Choose a song file, or give a URL.");
 });
@@ -301,6 +304,7 @@ $("mic").addEventListener("click", async () => {
   started = true;
   if (source === "mic") {                     // a second press lets the microphone go
     w.stopListening();
+    w.setAttribute("audio", "#song");         // not "mic": a click on the picture must not open the microphone again
     source = "none";
     $("mic").setAttribute("aria-pressed", "false");
     hint.textContent = "Choose a song, or use the microphone";
