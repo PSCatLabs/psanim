@@ -1,0 +1,235 @@
+%!PS
+% harmonograph: the figure two pendulums draw. One pendulum swings the pen
+% across, the other up and down, each losing a little of its swing a turn
+% (docs/widgets-guide/writing.md, "Writing a visualizer"). New in psanim: the
+% twiddle collection has no such mode.
+%   the ratio   the two loudest bands of the last second set how many times
+%               the one pendulum swings to the other's one, snapped to a
+%               small ratio so the pen comes back where it began and the
+%               figure reads as a clean loop: the gap between the bands, in
+%               bands, is 2: 4:3, 3: 3:2, 4: 5:3, 5: 2:1, 6: 5:2, wider: 3:1
+%               (a wide gap is a high ratio, as a wide interval is);
+%   the swing   follows the level (a held reading, so it does not jitter);
+%   the decay   a beat re-inks the figure: the turns shrink slowly at once
+%               (many loops, dense), then faster as the beat recedes (over
+%               2.5 s), and a loud passage keeps them slow;
+%   the drift   the figure's phase turns slowly with the clock and is kicked
+%               by the bass, so it keeps turning through a figure's life, as
+%               a wire figure turned in the hand.
+%
+% Keeping the ratio from flickering. The instantaneous top two bands swap on
+% four ticks in five (every 0.25 s over the band readings of a recording of
+% Maple Leaf Rag, analysed offline), so the choice is never read from an
+% instant. Time is cut into epochs of one second, and the choice of an epoch
+% is a pure function of its number (a frame has no memory): the mean of every
+% band over the second before the epoch began, smoothed across three bands,
+% its loudest band, and the loudest band at least two away from it (a peak
+% spills into its neighbours, which would always be the "second", and always
+% give the same ratio). The epoch is also the hold: a ratio lives at least a
+% second. When an epoch's choice differs from the last one's, the new figure
+% fades in over the old for the first half second of the epoch (both are
+% drawn, never more than two figures). On that recording the choice changed
+% in 22% of epochs, and the song is a single hump of a spectrum, so it
+% mostly holds 4:3; the fixture's chords and hats change it more. The choice
+% reads 16 bands at 11 times, 352 reads for the epoch and its predecessor,
+% only while the new figure fades in.
+%
+% Not like the issue's first sentence: a beat does not start a new figure
+% that fades over the old. Beats on sustained music are rare and late (#315
+% will improve them), a kick every 0.5 s would fade a new figure in over
+% itself without a gap, and a beat's own fade would double the figures
+% on screen. A beat flashes the ink and re-inks the decay, as above.
+%
+% Silence (audioquiet) lays the pendulums down: a small dim 3:2 figure at a
+% fixed phase, drawn from nothing that changes with time, so a live host
+% sleeps through it. It is not the figure the music left (that one is mid
+% turn), so the figure jumps to the rest one once, 1.5 s after the sound
+% stopped, when it has already shrunk to its smallest and dimmest. A host
+% with no feed shows the same, and says so in the panel.
+%
+% Reads (docs/audio.md): audio.band.0 to audio.band.15 (the ratio, the
+% bass), audio.level (the swing), pkaudio's beatpulse (the decay, the flash).
+%
+% /Compact 1 (the menu bar): white lines, two turns, no halo.
+% /Compact 0 (the panel): cream ink with an amber halo, three turns that
+%   brighten inward, and the ratio in the corner.
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
+% it as a noise reference: 0.18 ms panel): the panel 0.8 ms (1.7 to 3.8 ms at
+% the 95th percentile, in a fade, when two figures are drawn), compact 0.15 ms.
+% Silence is one small figure and sleeps. Not timed open in the host.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: harmonograph) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.03 0.025 0.04] /Title (Audio visualizer: harmonograph) >> animation }
+ifelse
+/pkaudio use
+<< /Gate gate >> audiorules
+
+% The ratios by the gap between the two bands, 2 to 7 bands: [pendulum across, pendulum up].
+/hgratios [ [4 3] [3 2] [5 3] [2 1] [5 2] [3 1] ] def
+/hgdefault 1 def                       % the ratio (3:2) of a gap that is not there: one tone, a quiet moment
+/hgE 1 def                             % seconds of an epoch: how long a choice is held
+/hgW 1 def                             % seconds of band history a choice reads
+/hgN 11 def                            % readings of it (0.1 s apart)
+/hgfade 0.5 def                        % seconds a new figure takes to fade in over the old
+/hglag 0.08 def                        % a live reading can be this late: an epoch's window ends before it
+
+compact 1 eq
+  { /hgcx 20 def /hgcy 10 def /hgax 17.5 def /hgay 8.5 def /hgturns 1 def /hgppc 14 def /hgdk 0.6 def }
+  { /hgcx 180 def /hgcy 90 def /hgax 150 def /hgay 74 def /hgturns 3 def /hgppc 24 def /hgdk 1 def }
+ifelse
+
+% The names of the bands, made once.
+/hgnames [ 0 1 15 { (audio.band.) exch 3 string cvs strcat cvn } for ] def
+
+% e hgchoose i
+%   The ratio (an index into hgratios) epoch e chooses: a pure function of e
+%   and the recorded bands. Epoch 0 and before have no second of history.
+/hgmean 16 array def
+/hgsm 16 array def
+/hgchoose {
+  /hge exch def
+  hge 1 lt { hgdefault } {
+    /hgt1 hge hgE mul def
+    /hgt0 hgt1 hgW sub def
+    0 1 15 {
+      /hgk exch def
+      hgmean hgk
+        hgnames hgk get hgt0 hgt1 hgN signalbetween  0 exch { add } forall  hgN div
+      put
+    } for
+    % smoothed over three bands, the edges held
+    0 1 15 {
+      /hgk exch def
+      hgsm hgk
+        hgmean hgk 1 sub 0 max get 0.25 mul
+        hgmean hgk get 0.5 mul add
+        hgmean hgk 1 add 15 min get 0.25 mul add
+      put
+    } for
+    % the loudest band, and the loudest at least two away from it
+    /hgk1 0 def
+    1 1 15 { dup hgsm exch get hgsm hgk1 get gt { /hgk1 exch def } { pop } ifelse } for
+    /hgk2 -1 def  /hgv2 -1 def
+    0 1 15 {
+      /hgk exch def
+      hgk hgk1 sub abs 2 ge  hgsm hgk get hgv2 gt  and { /hgk2 hgk def /hgv2 hgsm hgk get def } if
+    } for
+    hgv2 gate gt
+      { hgk2 hgk1 sub abs 2 max 7 min 2 sub }
+      { hgdefault }
+    ifelse
+  } ifelse
+} def
+
+% The path of turn hgc of the figure: hgst points, from the turn's first to its last.
+/hgturnpath {
+  newpath
+  0 1 hgst {
+    /hgj exch def
+    /hgu hgc hgst mul hgj add hgdeg mul def                % degrees along the pen's way
+    /hgr hgamp  2.718282 hgu hgd neg mul 0.0174533 mul exp  mul def   % the swing left at u
+    hgcx hgax hgr mul hgp hgu mul hgph add sin mul add
+    hgcy hgay hgr mul hgq hgu mul sin mul add
+    hgj 0 eq { moveto } { lineto } ifelse
+  } for
+} def
+
+% p q alpha hgfigure
+%   One harmonograph figure at the global swing hgamp, decay hgd (a radian) and
+%   phase hgph (degrees): x = sin(p u + phase) and y = sin(q u), each times
+%   e^(-d u), over hgturns turns. Each turn is stroked on its own, so that
+%   the inner ones are brighter (the panel; the menu bar's are even).
+/hgfigure {
+  /hgal exch def /hgq exch def /hgp exch def
+  hgal 0.02 ge {
+    /hgst hgppc hgp hgq max mul def                        % points a turn
+    /hgdeg 360 hgst div def                                % degrees a point
+    /hgtn hgturns compact 0 eq hgp hgq max 3 gt and { 1 sub } if def   % a busy figure gets a turn less
+    1 setlinejoin 1 setlinecap
+    0 1 hgtn 1 sub {
+      /hgc exch def
+      hgturnpath
+      hgal  0.55 hgc hgtn 1 sub 1 max div 0.45 mul add  mul /hgca exch def   % this turn's alpha
+      compact 1 eq { /hgca hgal 0.8 hgflash 0.2 mul add mul def } if
+      compact 1 eq {
+        1 setgray
+        1.1 setlinewidth
+        hgca setalpha stroke
+      } {
+        1 0.62 0.25 setrgbcolor                            % the halo, amber
+        gsave 3 setlinewidth hgca 0.14 mul setalpha stroke grestore
+        1 0.93 0.76 setrgbcolor                            % the ink, cream
+        0.8 hgflash 0.9 mul add setlinewidth
+        hgca setalpha stroke
+      } ifelse
+    } for
+    1 setalpha
+  } if
+} def
+
+% The ratio, in the corner.
+/hgnote {
+  /Helvetica findfont 10 selectfont 1 0.8 0.5 setrgbcolor 0.7 setalpha
+  10 6 moveto show
+  1 setalpha
+} def
+
+% i -> the text of ratio i: "3 : 2"
+/hgtext {
+  hgratios exch get aload pop  exch 4 string cvs ( : ) strcat exch 4 string cvs strcat
+} def
+
+/hgrest {
+  % The pendulums laid down: a small dim figure at a fixed phase. Nothing here moves.
+  /hgamp 0.3 def /hgd 0.08 hgdk mul def /hgph 40 def /hgflash 0 def
+  hgratios hgdefault get aload pop 0.5
+  hgfigure
+} def
+
+% /name n dt hgmean3 v
+%   The mean of n readings of a signal, dt seconds apart back from now, gated: a
+%   level that rises and falls over n*dt seconds, where a held one rises at once.
+%   A kick every half second would pump the figure's size and shape (held), or
+%   swell and ease it (mean).
+/hgmean3 {
+  3 dict begin
+    /hgdt exch def /hgn exch def /hgsig exch def
+    0 0 1 hgn 1 sub { hgdt mul hgsig exch signalago add } for
+    hgn div
+  end
+  gatelevel
+} def
+
+/scene {
+  audioquiet {
+    hgrest
+    compact 0 eq {
+      /audio.level hassignal { hgdefault hgtext } { (no audio feed) } ifelse hgnote
+    } if
+  } {
+    /hgs /audio.level 5 0.1 hgmean3 def                         % the level over the last 0.4 s: 0 to 1
+    /hgslow /audio.level 8 0.25 hgmean3 def                    % and over the last 2 s
+    /hgbass 0  0 1 2 { hgnames exch get 5 0.1 hgmean3 max } for  def   % the bass, over the last 0.4 s
+    signaltime /hgnow exch def
+    /hgflash 0.15 beatpulse def                               % ink flares on a beat
+    /hgamp 0.22 hgs 1.4 mul 1 min 0.7 exp 0.78 mul add def     % the swing: some at the quietest, all at a loud one
+    /hgd  0.08 0.05  compact 1 eq { 0 } { 2.5 beatpulse 0.6 mul } ifelse hgslow 0.6 mul max  mul sub  hgdk mul def   % the decay a radian
+    /hgph hgnow 28.6 mul hgbass 60 mul add def                % the phase, degrees: the clock and the bass
+    % The epoch: its choice, and the last one's while the new fades in
+    hgnow hglag sub hgE div floor cvi /hgep exch def
+    hgnow hglag sub hgep hgE mul sub hgfade div 1 min 0 max /hgw exch def    % 0 to 1 over the fade
+    hgep hgchoose /hgi1 exch def
+    hgw 1 lt { hgep 1 sub hgchoose } { hgi1 } ifelse /hgi0 exch def
+    hgi0 hgi1 eq { /hgw 1 def } if
+    % smoothstep: the fade eases at both ends
+    /hgw hgw dup mul 3 hgw 2 mul sub mul def
+    hgw 1 lt { hgratios hgi0 get aload pop 1 hgw sub } { 0 0 0 } ifelse
+    hgfigure
+    hgratios hgi1 get aload pop hgw
+    hgfigure
+    compact 0 eq { hgi1 hgtext hgnote } if
+  } ifelse
+} def
