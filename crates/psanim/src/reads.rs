@@ -40,7 +40,9 @@
 //! while what that tick read of the inputs answers the same (a physics
 //! world at rest). Then the reads of the tick the frame shows are kept,
 //! and a frame at a later tick is unchanged when they answer as before at
-//! that tick's time and the drawing's own reads do. The engine honours
+//! the time of every tick since (an input that moved and came back between
+//! two frames was read by a tick in between) and the drawing's own reads
+//! do. The engine honours
 //! the promise only once two frames drawn under it at different ticks
 //! came out pixel for pixel the same, so a step that promises while its
 //! picture still moves does not sleep. Nothing is skipped when it wakes:
@@ -471,10 +473,15 @@ impl Log {
         self.complete && (!self.time || self.steady.is_some())
     }
 
+    /// How many input reads it kept.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     /// Whether every input read, asked again at `time` (each blur sample
     /// at its own offset), answers as it did. Within a promise (`steady`)
     /// the seconds since an event do not matter; a new event does.
-    fn answers_same(&self, signals: &Signals, time: f64, steady: bool) -> bool {
+    pub fn answers_same(&self, signals: &Signals, time: f64, steady: bool) -> bool {
         self.entries.iter().all(|e| {
             let g = time + e.offset;
             match (&e.probe, e.count) {
@@ -490,22 +497,32 @@ impl Log {
 
 impl Drawn {
     /// Whether a frame at `time`, with `signals` as they are now, would read
-    /// exactly what this one read, and so draw the same picture.
-    pub fn unchanged_at(&self, meta: &Meta, signals: &Signals, time: f64) -> bool {
+    /// exactly what this one read, and so draw the same picture. At a later
+    /// tick of a settled step, `ticks_same(log, then, now)` says whether
+    /// every tick from `then` to `now - 1` would read what the settled tick
+    /// (`then - 1`) read: an input that moved and came back between two
+    /// frames was read by a tick in between.
+    pub fn unchanged_at(
+        &self,
+        meta: &Meta,
+        signals: &Signals,
+        time: f64,
+        ticks_same: impl FnOnce(&Log, u64, u64) -> bool,
+    ) -> bool {
         if !self.log.complete {
             return false;
         }
         let ticks = ticks_at(meta, time);
         if ticks != self.ticks {
             // Later ticks of a settled step change nothing shown while what
-            // its tick read answers the same at the last tick's time.
+            // its tick read answers the same at every later tick's time.
             let (Some(now), Some(then), Some(settled)) = (ticks, self.ticks, &self.settled) else {
                 return false;
             };
             if now < then
                 || time < self.time
                 || !settled.complete
-                || !settled.answers_same(signals, tick_time(meta, now - 1), true)
+                || !ticks_same(settled, then, now)
             {
                 return false;
             }

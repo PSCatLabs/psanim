@@ -417,7 +417,8 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   the ticks after it change nothing shown (a physics world whose balls
   all rest) says `stepsettled`. The reads of the tick a frame shows are
   then kept, and a frame at a later tick is unchanged when they answer
-  as before at that tick's time and the drawing's own reads do: the board
+  as before at the time of every tick since (each tick asked once) and
+  the drawing's own reads do: the board
   at rest sleeps, and a click the step reads (`/click eventcount` in
   every tick) wakes it. The engine believes the promise only after two
   frames drawn under it at different ticks came out the same picture, so

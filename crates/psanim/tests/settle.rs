@@ -208,3 +208,26 @@ fn a_wake_cut_short_runs_the_slept_ticks_on_the_slept_inputs_when_tried_again() 
     assert!(shown == pixels(&mut every, t), "the retried wake");
     drive(&mut host, &mut every, &mut shown, t + 1.0 / 30.0, 63.0);
 }
+
+#[test]
+fn an_input_that_moves_and_comes_back_between_two_frames_is_seen() {
+    // 60 ticks a second, 30 frames: a recorded pulse at one tick between
+    // two frames latches the light. Asking only the last tick before a
+    // frame would miss it.
+    let src = "<< /Size [16 16] /Duration 2 /FPS 30 /StepRate 60 >> animation
+               /lit 0 def
+               /step { /trigger signal 0 gt { /lit 1 def } if stepsettled } def
+               /scene { lit setgray 0 0 16 16 rectfill } def";
+    let mut host = load(src);
+    let mut every = load(src);
+    let tick = 200.0 * (1.0 / 60.0);
+    for m in [&mut host, &mut every] {
+        m.record_signal("trigger", 0.0, 0.0);
+        m.record_signal("trigger", tick - 0.005, 0.0);
+        m.record_signal("trigger", tick, 1.0);
+        m.record_signal("trigger", tick + 0.005, 0.0);
+    }
+    let mut shown = Vec::new();
+    let slept = drive(&mut host, &mut every, &mut shown, 0.0, 6.0);
+    assert!(slept > 150, "it sleeps before and after the pulse: {slept}");
+}

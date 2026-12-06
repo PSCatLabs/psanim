@@ -375,13 +375,8 @@ pub struct Movie {
     /// hash of its pixels. A promise is believed once two such frames at
     /// different ticks are the same picture.
     settled_seen: Option<(u64, u64)>,
-    /// The inputs as they were when the last frame was drawn under a
-    /// believed `stepsettled`, and the latest time [`Movie::unchanged_at`]
-    /// slept through on it: the frame that wakes runs the ticks up to that
-    /// time on those inputs, as a host drawing every frame would have, and
-    /// only the ones after it on the inputs as they are now.
-    asleep: Option<crate::signals::Signals>,
-    asleep_through: Cell<Option<f64>>,
+    /// A sleep on a settled step since the last frame drawn.
+    asleep: RefCell<Asleep>,
     accum: Accumulator,
     blurred: Vec<u8>,
     frame_limits: Limits,
@@ -956,8 +951,7 @@ impl Movie {
             tick_settled: None,
             frame_settled: None,
             settled_seen: None,
-            asleep: None,
-            asleep_through: Cell::new(None),
+            asleep: RefCell::new(Asleep::default()),
             accum: Accumulator::default(),
             blurred: Vec::new(),
             frame_limits: options.budget.frame,
@@ -1219,10 +1213,37 @@ impl Movie {
         let Some(drawn) = &self.last_drawn else {
             return false;
         };
-        let same = drawn.unchanged_at(&self.meta, &self.ctx.borrow().signals, time);
+        let ctx = self.ctx.borrow();
+        let signals = &ctx.signals;
+        let mut asleep = self.asleep.borrow_mut();
+        let same = drawn.unchanged_at(&self.meta, signals, time, |log, then, now| {
+            // Ticks already asked, on the same inputs, are not asked again.
+            let from = match asleep.verified {
+                Some((v, inputs)) if inputs == self.inputs && v >= then => v,
+                _ => then,
+            };
+            let asks = now
+                .saturating_sub(from)
+                .saturating_mul(log.len().max(1) as u64);
+            if asks > SETTLED_ASKS {
+                return false;
+            }
+            let same = (from..now)
+                .all(|k| log.answers_same(signals, reads::tick_time(&self.meta, k), true));
+            if same {
+                asleep.verified = Some((now.max(from), self.inputs));
+            }
+            same
+        });
         if same && drawn.settled.is_some() {
-            let through = self.asleep_through.get().map_or(time, |t| t.max(time));
-            self.asleep_through.set(Some(through));
+            asleep.through = Some(asleep.through.map_or(time, |t| t.max(time)));
+            if asleep
+                .inputs
+                .as_ref()
+                .is_none_or(|(_, n)| *n != self.inputs)
+            {
+                asleep.inputs = Some((signals.clone(), self.inputs));
+            }
         }
         same
     }
@@ -1274,14 +1295,17 @@ impl Movie {
     /// cut short (by the host's stop flag, say) leaves the ticks in doubt,
     /// and the next try rolls back and runs them on those inputs again.
     fn wake(&mut self, time: f64) -> Result<(), Error> {
-        let (Some(through), Some(inputs)) = (self.asleep_through.get(), &self.asleep) else {
-            return Ok(());
+        let (slept, inputs) = {
+            let asleep = self.asleep.borrow();
+            let (Some(through), Some((inputs, _))) = (asleep.through, &asleep.inputs) else {
+                return Ok(());
+            };
+            let slept = last_step_at(through.min(time), self.meta.tick_rate).max(0) as u64;
+            if slept <= self.cursor && !self.stale {
+                return Ok(());
+            }
+            (slept, inputs.clone())
         };
-        let slept = last_step_at(through.min(time), self.meta.tick_rate).max(0) as u64;
-        if slept <= self.cursor && !self.stale {
-            return Ok(());
-        }
-        let inputs = inputs.clone();
         let now = std::mem::replace(&mut self.ctx.borrow_mut().signals, inputs);
         let sought = self.seek(slept);
         self.ctx.borrow_mut().signals = now;
@@ -1320,8 +1344,7 @@ impl Movie {
             let ticks = reads::ticks_at(&self.meta, time);
             let log = self.ctx.borrow().reads.take();
             let settled = self.believe_settled(ticks, &log);
-            self.asleep = settled.is_some().then(|| self.ctx.borrow().signals.clone());
-            self.asleep_through.set(None);
+            *self.asleep.borrow_mut() = Asleep::default();
             self.last_drawn = Some(reads::Drawn {
                 time,
                 ticks,
@@ -2009,6 +2032,27 @@ impl Movie {
 /// The checkpoints past the declared duration a movie keeps (the newest),
 /// about two seconds apart.
 const CHECKPOINTS_PAST_DURATION: usize = 4;
+
+/// The most input reads [`Movie::unchanged_at`] asks again in one call to
+/// prove the ticks since a settled frame read the same; past it the frame
+/// is drawn (which runs those ticks anyway) and the sleep starts over.
+const SETTLED_ASKS: u64 = 65_536;
+
+/// A live host sleeping on a settled step (#358), since the last frame
+/// drawn.
+#[derive(Default)]
+struct Asleep {
+    /// Every tick before this many ticks applied was asked again and read
+    /// what the settled tick read, on the inputs as they were at that
+    /// count of the host's input changes.
+    verified: Option<(u64, u64)>,
+    /// The latest time [`Movie::unchanged_at`] slept through.
+    through: Option<f64>,
+    /// The inputs then, and that count. The frame that wakes runs the ticks
+    /// up to `through` on them, as a host drawing every frame would have,
+    /// and only the ones after it on the inputs as they are now.
+    inputs: Option<(crate::signals::Signals, u64)>,
+}
 
 /// Register the operators and apply the host's policy to a new interpreter.
 fn configure(interp: &mut Interp, ctx: &Rc<RefCell<Ctx>>, options: &Options) -> Result<(), Error> {
