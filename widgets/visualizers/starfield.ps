@@ -1,0 +1,161 @@
+%!PS
+% starfield: flying through stars (ported from twiddle's f_starfield). The
+% music's energy sets the warp speed, each beat kicks it, and the streaks
+% lengthen with the speed. In silence the ship stops dead: a still field of
+% dots, and the host sleeps.
+%
+% Reads (docs/audio.md): audio.level and pkaudio's beats (from the bands and
+% onsets).
+%
+% A movie is a pure function of its time and the recorded past, so no star
+% keeps a position. Each star has a fixed bearing and a place in a cycle of
+% depths; the ship's travel is the energy integrated over time (pkaudio's
+% audiophase: fast when the music is loud, slow when it is soft, stopped in
+% a quiet), and a star's depth is where the travel puts it in its cycle. It
+% is drawn from where it was a moment ago (further off by the speed times
+% 0.03 s of depth) to where it is, so a fast ship draws long streaks, and
+% a speck at rest.
+% A beat adds a kick to the travel: each beat's lurch is 0.09 of travel,
+% settled over 0.3 s with its speed greatest at the beat. The kicks' sum is
+% the beat count (audiobeats) times 0.09, less what each recent beat has
+% yet to give (audiobeattime), so the ship surges on a beat, stays ahead,
+% and nothing is ever pulled back. pkaudio's beat count (`16 audiopattern`)
+% changes the stars' colour in the panel.
+%
+% /Compact 1 (the menu bar): eighteen white streaks, shaded by how near
+%   they are, on nothing.
+% /Compact 0 (the panel): a hundred and forty stars in ice blue, then
+%   amber, rose and green every 16 beats, over a dim glow the energy
+%   lights; each beat flashes them and the heart of the field.
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame): panel
+% 1.0 ms, compact 0.15 ms, well inside the 33 ms of the declared 30 fps. A quiet frame
+% reads only audiophase, audioquiet and the beat count, so the host
+% sleeps. The timing is of the engine; it was not timed inside the macOS
+% host.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: starfield) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.01 0.012 0.03] /Title (Audio visualizer: starfield) >> animation }
+ifelse
+/pkaudio use
+<< /Gate gate >> audiorules
+
+/W width def /H height def
+/sfn compact 1 eq { 18 } { 140 } ifelse def     % stars
+/sfzk compact 1 eq { 0.4 } { 0.3 } ifelse def  % where a star at depth 1 is, as a fraction of the way out
+/sfzmin sfzk 6.5 div def    % the nearest depth: a star there is past the edge, so a wrap is unseen
+/sfbase 0.1 def /sfk 1.1 def  % travel a second: 0.1 + 1.1 x the level
+/sfkick 0.09 def            % a beat's lurch, in travel
+/sfsettle 0.3 def           % and the seconds it takes
+/sftau 0.03 def             % a streak is this many seconds of flight long
+/sfpal [ [0.58 0.28] [0.09 0.4] [0.93 0.35] [0.38 0.3] ] def   % hue and saturation, by pattern
+
+% The stars, made once: [x y off size tint]. x and y are the bearing, on a
+% circle at least a quarter of the way out (so at the nearest depth a star
+% is far past the edge); off spreads them over the cycle.
+/sfstars [
+  0 1 sfn 1 sub {
+    /si exch def
+    [ si 1 ] hash01 360 mul /sa exch def
+    [ si 2 ] hash01 sqrt 0.75 mul 0.25 add /sm exch def
+    [ sm sa cos mul  sm sa sin mul
+      si [ si 3 ] hash01 0.9 mul add sfn div
+      [ si 4 ] hash01  [ si 5 ] hash01 ]
+  } for
+] def
+
+% One star: x y off size tint, with the travel in sfT and what the beats
+% and the speed give in sfspd (the streak's length), sfpulse, sfbright.
+/sfstar {
+  /sfs exch def sfs 3 get /ssz exch def sfs 4 get /stn exch def
+  sfT sfs 2 get add dup floor sub /sf exch def        % how far through its cycle: 0 far to 1 past
+  1 sf 1 sfzmin sub mul sub /sz exch def              % its depth
+  sfzk sz div W 2 div mul sfs 0 get mul /sdx exch def % where it is, off the centre
+  sfzk sz div H 2 div mul sfs 1 get mul /sdy exch def
+  sdx abs sdy abs max 0.7 add /sr exch def
+  % where it was: further off, by the speed times a moment, and at least a speck
+  sz sfspd sftau mul 1 sfzmin sub mul add sz 1 0.7 sr div add mul max 1 min /szt exch def
+  sz szt div /srat exch def                           % the tail is this much nearer the centre
+  sdx srat mul abs W 2 div le sdy srat mul abs H 2 div le and {
+    1 sz sub 0.8 exp /snear exch def
+    sf 0.08 div 1 min snear 0.6 mul 0.4 add mul sfbright mul 1 min /sa exch def
+    compact 1 eq {
+      1 setgray  sa 0.15 add 1 min setalpha  0.5 0.4 snear mul add setlinewidth
+    } {
+      sfpal sfpi get aload pop /ssat exch def /shue exch def
+      shue stn 0.08 mul add 0.08 sub
+      dup 0 lt { 1 add } if dup 1 ge { 1 sub } if
+      ssat 1 sfpulse 0.5 mul sub mul  1 sethsbcolor
+      sa setalpha  0.8 ssz 1.2 mul snear mul add sfpulse 0.5 mul add setlinewidth
+    } ifelse
+    newpath
+    W 2 div sdx srat mul add H 2 div sdy srat mul add moveto
+    W 2 div sdx add H 2 div sdy add lineto
+    stroke
+  } if
+} def
+
+/sfdraw {
+  1 setlinecap
+  sfstars { sfstar } forall
+  0 setlinecap
+  1 setalpha
+} def
+
+% x0 y0 r0 x1 y1 r1 c0 c1 radial -> a shading from c0 inside to c1 outside
+/radial {
+  /rc1 exch def /rc0 exch def 6 array astore /rco exch def
+  << /ShadingType 3 /ColorSpace /DeviceRGB /Coords rco
+     /Function << /FunctionType 2 /Domain [0 1] /C0 rc0 /C1 rc1 /N 1 >>
+     /Extend [ true true ] >>
+} def
+
+% A dim glow at the heart of the field, lit by the energy and by each beat.
+/panelglow {
+  /sfgl /audio.level 4 0.04 heldsignal 0.5 mul sfpulse 0.5 mul add def
+  sfpal sfpi get 0 get 1 0.5 sethsbcolor   % (the glow takes the palette's hue)
+  currentrgbcolor /gb exch def /gg exch def /gr exch def
+  gsave
+    newpath 0 0 W H rectclip
+    W 2 div H 2 div 0  W 2 div H 2 div W 0.6 mul
+      [ 0.01 gr 0.12 mul sfgl mul add  0.012 gg 0.12 mul sfgl mul add  0.03 gb 0.12 mul sfgl mul add ]
+      [ 0.01 0.012 0.03 ]
+    radial shfill
+  grestore
+} def
+
+/scene {
+  /live /audio.level hassignal def
+  audioquiet /sfq exch def
+  /sfpi compact 0 eq { 16 audiopattern 4 mod } { 0 } ifelse def
+  /sfph /audio.level sfbase sfk audiophase def
+  /sfT sfph audiobeats sfkick mul add def
+  sfq {
+    /sfspd 0 def  /sfpulse 0 def  /sfbright 0.55 def
+  } {
+    % each recent beat has yet to give (1 - u)^2 of its lurch, and its speed is 2 (1 - u) / sfsettle
+    /sfgive 0 def  /sfsurge 0 def
+    0 1 9 {
+      audiobeattime now exch sub sfsettle div 0 max /su exch def
+      su 1 ge { exit } if
+      /sfgive sfgive 1 su sub dup mul add def
+      /sfsurge sfsurge 1 su sub add def
+    } for
+    /sfT sfT sfgive sfkick mul sub def
+    /sfspd sfbase sfk /audio.level signal mul add sfsurge 2 mul sfkick mul sfsettle div add def
+    /sfpulse 0.2 beatpulse def
+    /sfbright 0.7 /audio.level signal gatelevel 0.4 mul add sfpulse 0.3 mul add def
+  } ifelse
+  compact 0 eq {
+    live { panelglow } if
+  } if
+  sfdraw
+  compact 0 eq {
+    live not {
+      /Helvetica findfont 11 selectfont 1 setalpha 0.6 setgray
+      12 164 moveto (no audio feed) show
+    } if
+  } if
+} def
