@@ -876,29 +876,31 @@ impl PeakRule {
 }
 
 /// A band's peak just after its reading at `at` (none yet: before the
-/// first), and the last `audio.level` reading above the gate at or before
-/// `at` (when the sound was last heard).
+/// first), and until when the sound counts as heard, from the `audio.level`
+/// readings at or before `at`.
 #[derive(Clone, Copy, Debug)]
 struct Peak {
     at: f64,
     peak: f64,
-    loud: f64,
+    heard_until: f64,
 }
 
 impl Peak {
     const START: Peak = Peak {
         at: f64::NEG_INFINITY,
         peak: 0.0,
-        loud: f64::NEG_INFINITY,
+        heard_until: f64::NEG_INFINITY,
     };
 
     /// Go on through the band's reading `(t, v)`: fall over the heard part
     /// of the time since the last reading (heard from the level readings at
     /// or before that reading), rise to `v`, then take in the level
-    /// readings up to `t`.
+    /// readings up to `t`. A level reading above the gate is heard for the
+    /// hold after it, and at least until the next reading is due (the gap
+    /// to the reading before it), so a hold of 0 still hears steady sound.
     fn through(&mut self, t: f64, v: f64, level: Level, rule: &PeakRule) {
         if self.at > f64::NEG_INFINITY {
-            let heard = t.min(self.loud + rule.hold.max(0.0));
+            let heard = t.min(self.heard_until);
             let fall = rule.fall.max(0.0) * (heard - self.at).max(0.0);
             self.peak = (self.peak - fall).max(0.0);
         }
@@ -907,11 +909,12 @@ impl Peak {
             Level::Recorded(r) => {
                 let to = r.partition_point(|x| x.0 <= t);
                 let from = r.partition_point(|x| x.0 <= self.at).min(to);
-                if let Some(x) = r[from..to].iter().rev().find(|x| x.1 > rule.gate) {
-                    self.loud = x.0;
+                if let Some(j) = (from..to).rev().find(|&j| r[j].1 > rule.gate) {
+                    let gap = j.checked_sub(1).map_or(0.0, |i| r[j].0 - r[i].0);
+                    self.heard_until = r[j].0 + rule.hold.max(gap).max(0.0);
                 }
             }
-            Level::Held(true) => self.loud = f64::INFINITY,
+            Level::Held(true) => self.heard_until = f64::INFINITY,
             Level::Held(false) | Level::Absent => {}
         }
         self.at = t;
@@ -1639,6 +1642,11 @@ mod tests {
                 .iter()
                 .all(|g| *g == 1.0)
         );
+        // A hold of 0 still hears steady sound: each loud reading until the next.
+        let no_hold = PeakRule { hold: 0.0, ..PEAKS };
+        let p = band_peaks(&s, 1, no_hold, 3.0)[0];
+        assert!((p - 0.6).abs() < 1e-9, "{p}");
+        assert!((band_peaks(&s, 1, no_hold, 9.0)[0] - (0.8 - 0.1 * 4.01)).abs() < 0.011);
         // No level at all: nothing is heard, so a peak never falls.
         let mut none = Signals::default();
         none.record(&bank_name(audio::BAND, 0), 0.0, 0.5);
