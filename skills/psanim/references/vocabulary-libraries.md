@@ -952,7 +952,7 @@ Load with `/pkaudio use`.
 
 `dict  audiorules  -`
 
-Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat), /BeatGap (0.28 s between beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`). Call it in setup. An unknown key, a value that is not a number, a negative one, or a /Gate of 1 or more is an error.
+Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat while no tempo is followed), /BeatGap (0.28 s between such beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`). Call it in setup. An unknown key, a value that is not a number, a negative one, or a /Gate of 1 or more is an error.
 
 ### `gatelevel`
 
@@ -982,7 +982,7 @@ The largest of `steps` readings of signal name taken dt seconds apart back from 
 
 `-  audiobeats  n`
 
-How many beats there have been. A live feed has onsets, not beats (on a piano rag every note is an onset), so a beat is an onset (`audio.onset`) whose `audio.level` at its time is at least /BeatLevel and that comes at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. An onset counts once a level reading at or after it has arrived, so live a beat lands up to one reading late; from the feed's first level reading on, a beat once counted stays counted, live as offline.
+How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass. While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before, at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).
 
 ### `sinceaudiobeat`
 

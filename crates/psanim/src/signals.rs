@@ -111,7 +111,7 @@ pub fn bank_name(prefix: &str, k: usize) -> String {
 impl Signals {
     /// Set `name` to a constant: what a live host does before each frame.
     pub fn set(&mut self, name: &str, value: f64) {
-        if name == crate::audio::LEVEL {
+        if name == crate::audio::LEVEL || name.starts_with("audio.band.") {
             self.scan_memo = Default::default();
         }
         self.tracks.insert(name.to_string(), Track::constant(value));
@@ -128,9 +128,9 @@ impl Signals {
     }
 
     fn record_capped(&mut self, name: &str, t: f64, value: f64, cap: usize) {
-        // A level reading at or before the newest one changes readings the
-        // beat scan may have decided on: it starts again.
-        if name == crate::audio::LEVEL
+        // A level or band reading at or before the newest one changes
+        // readings the beat scan may have decided on: it starts again.
+        if (name == crate::audio::LEVEL || name.starts_with("audio.band."))
             && self
                 .tracks
                 .get(name)
@@ -268,6 +268,10 @@ impl Signals {
             None => self.events.entry(name.to_string()).or_default(),
         };
         let at = times.partition_point(|e| *e <= t);
+        // An onset before the newest may change a beat the scan decided.
+        if at < times.len() && name == crate::audio::ONSET {
+            self.scan_memo = Default::default();
+        }
         times.insert(at, t);
         let cut: Vec<f64> = prune(times, Self::MAX_EVENTS).collect();
         if let Some(&last) = cut.last() {
@@ -280,6 +284,9 @@ impl Signals {
     /// Forget every event of the track `name` (a live host whose clock
     /// starts over, as a looping widget's does).
     pub fn clear_events(&mut self, name: &str) {
+        if name == crate::audio::ONSET {
+            self.scan_memo = Default::default();
+        }
         self.events.remove(name);
         self.dropped.remove(name);
     }

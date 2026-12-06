@@ -38,6 +38,7 @@ private let bandSeparation = 0.2
 private let dwellTolerance = 0.25
 private let onsetTolerance = 0.02
 private let clickTimes = (0..<16).map { 0.25 + Double($0) * 0.5 }
+private let noteTimes = (0..<32).map { 0.255 + Double($0) * 0.3 }
 
 private func sweepHz(_ t: Double) -> Double {
     AudioContract.bandLowHz * pow(AudioContract.bandHighHz / AudioContract.bandLowHz, t / sweepSeconds)
@@ -186,7 +187,8 @@ private func stereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Data {
     one.rows += rest.rows
     one.onsets += rest.onsets
     #expect(stream(s, rate: 48_000) == one)
-    #expect(one.onsets.count == 2)
+    // Each tone's start, and the click where the first is cut off.
+    #expect(one.onsets.map { Double($0) / 48_000 } == [0, 0.7, 0.89])
 }
 
 // MARK: the fixture files
@@ -226,11 +228,20 @@ private func stereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Data {
     #expect(between?.level == 0)
 }
 
+/// Sustained notes (#315): each note over the ringing of the ones before
+/// is one onset, though the level hardly moves.
+@Test func eachSustainedNoteIsOneOnset() throws {
+    let (samples, rate) = try AudioFile.read(try fixture("notes.wav"))
+    let got = stream(samples, rate: rate).onsets.map { Double($0) / rate }
+    #expect(got.count == noteTimes.count, "\(got)")
+    for (g, w) in zip(got, noteTimes) { #expect(abs(g - w) <= onsetTolerance, "onset at \(g) for the note at \(w)") }
+}
+
 /// The reference producer's CSV (Hann 4096, the same rules): every row and
 /// onset agrees. The WAV is 16-bit, the reference read the samples before
 /// they were rounded, so values may differ in the last digits.
 @Test func theAnalysisAgreesWithTheReferenceProducer() throws {
-    for name in ["sweep", "clicks"] {
+    for name in ["sweep", "clicks", "notes"] {
         let (samples, rate) = try AudioFile.read(try fixture("\(name).wav"))
         let out = stream(samples, rate: rate)
         let csv = try String(contentsOf: try fixture("\(name).csv"), encoding: .utf8)

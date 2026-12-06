@@ -7,8 +7,8 @@
 // The rules are the reference producer's (crates/psanim/tests/audio_fixture):
 // a Hann window centred on each row, zeros before the sound starts, each
 // FFT bin's power shared between the bands by how much of its width falls
-// in each, and onsets from 10 ms frames. No smoothing over time: the
-// contract leaves that to the movie.
+// in each, and onsets from the spectral flux of 10 ms frames (#315). No
+// smoothing over time: the contract leaves that to the movie.
 import Accelerate
 import AVFoundation
 import Foundation
@@ -22,6 +22,13 @@ public enum AudioContract {
     public static let maxBands = 64
     public static let rowsPerSecond = 100.0
     public static let minOnsetGap = 0.05
+    /// The onset rule (docs/audio.md, "Onsets"; `psanim::audio`): the
+    /// bands its flux is taken over, and its adaptive threshold.
+    public static let onsetBands = 24
+    public static let onsetFloor = 0.012
+    public static let onsetRatio = 0.7
+    public static let onsetMeanFrames = 50
+    public static let onsetHoldFrames = 6
     /// The widest bin a producer may use: a 4096-sample window's at 48 kHz,
     /// narrower than the lowest of 16 bands (40 to 58 Hz).
     public static let widestBinHz = 48_000.0 / 4096.0
@@ -59,6 +66,31 @@ public enum AudioContract {
         return min(k, n - 1)
     }
 
+    /// The onset rule's window at `rate`: the smallest power of two at
+    /// least `rate / 24` samples, about 43 ms (2048 at 44.1 and 48 kHz).
+    public static func onsetWindow(rate: Double) -> Int {
+        let want = max(1, Int((rate / 24).rounded(.up)))
+        var n = 1
+        while n < want { n *= 2 }
+        return n
+    }
+
+    /// Which DFT bins each band sums, and with what share of the bin's
+    /// power: bin b covers (b - 1/2) to (b + 1/2) bin widths, shared by
+    /// how much of that width falls in each band.
+    public static func bandBins(edges: [Double], binHz: Double, size: Int) -> [[(Int, Double)]] {
+        (0..<(edges.count - 1)).map { k in
+            let lo = edges[k] / binHz, hi = edges[k + 1] / binHz
+            let first = max(1, Int((lo - 0.5).rounded(.down)))
+            let last = min(size / 2 - 1, Int((hi + 0.5).rounded(.up)))
+            guard first <= last else { return [] }
+            return (first...last).compactMap { b in
+                let overlap = min(Double(b) + 0.5, hi) - max(Double(b) - 0.5, lo)
+                return overlap > 0 ? (b, overlap) : nil
+            }
+        }
+    }
+
     /// The window a producer at `rate` uses: the smallest power of two whose
     /// bins are no wider than `widestBinHz` (4096 at 44.1 and 48 kHz, 8192
     /// at 96 kHz, 2048 at 16 or 24 kHz).
@@ -78,7 +110,8 @@ public struct AudioRow: Equatable, Sendable {
 }
 
 /// What a stretch of sound gave: rows, and onsets as the sample index
-/// their 10 ms frame starts at.
+/// their 10 ms frame starts at. An onset is given one frame after its own
+/// (the rule compares it with the next frame's flux).
 public struct AudioOutput: Equatable, Sendable {
     public var rows: [AudioRow] = []
     public var onsets: [Int] = []
@@ -104,13 +137,22 @@ public struct AudioAnalyzer {
     private var bufferStart: Int
     /// The next row to give.
     private var nextRow = 0
-    // Onsets: 10 ms frames from stream index 0.
+    // Onsets: 10 ms frames from stream index 0, each the flux of a Hann
+    // window of `onsetSize` samples ending at the frame's end.
     private let frame: Int
-    private var frameSum = 0.0
     private var frameFill = 0
     private var frameIndex = 0
-    private var recentLevels: [Double] = []
+    private let onsetSize: Int
+    private let onsetWeights: [Double]
+    private let onsetSumW2: Double
+    private let onsetBins: [[(Int, Double)]]
+    private let onsetDFT: DFTSetup
+    private var onsetBefore: [Double]
+    /// The flux of the newest frames, the last of them not yet decided.
+    private var fluxes: [Double] = []
     private var lastOnset: Double?
+    // The onset DFT's scratch, kept between frames.
+    private var fre: [Double], fim: [Double], fore: [Double], foim: [Double]
     // The DFT's scratch, kept between rows.
     private var re: [Double], im: [Double], ore: [Double], oim: [Double]
 
@@ -121,19 +163,20 @@ public struct AudioAnalyzer {
         let n = size
         weights = (0..<n).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n)) }
         sumW2 = weights.reduce(0) { $0 + $1 * $1 }
-        let edges = AudioContract.bandEdges(bandCount)
-        let binHz = rate / Double(n)
-        bins = (0..<bandCount).map { k in
-            let lo = edges[k] / binHz, hi = edges[k + 1] / binHz
-            let first = max(1, Int((lo - 0.5).rounded(.down)))
-            let last = min(n / 2 - 1, Int((hi + 0.5).rounded(.up)))
-            guard first <= last else { return [] }
-            return (first...last).compactMap { b in
-                let overlap = min(Double(b) + 0.5, hi) - max(Double(b) - 0.5, lo)
-                return overlap > 0 ? (b, overlap) : nil
-            }
-        }
+        bins = AudioContract.bandBins(edges: AudioContract.bandEdges(bandCount), binHz: rate / Double(n), size: n)
         dft = DFTSetup(size: n)
+        let m = AudioContract.onsetWindow(rate: rate)
+        onsetSize = m
+        onsetWeights = (0..<m).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(m)) }
+        onsetSumW2 = onsetWeights.reduce(0) { $0 + $1 * $1 }
+        onsetBins = AudioContract.bandBins(edges: AudioContract.bandEdges(AudioContract.onsetBands),
+                                           binHz: rate / Double(m), size: m)
+        onsetDFT = DFTSetup(size: m)
+        onsetBefore = [Double](repeating: 0, count: AudioContract.onsetBands)
+        fre = [Double](repeating: 0, count: m)
+        fim = fre
+        fore = fre
+        foim = fre
         re = [Double](repeating: 0, count: n)
         im = re
         ore = re
@@ -157,7 +200,6 @@ public struct AudioAnalyzer {
         for s in samples {
             let x = Double(s)
             buffer.append(x)
-            frameSum += x * x
             frameFill += 1
             if frameFill == frame { endFrame(into: &out) }
         }
@@ -175,23 +217,65 @@ public struct AudioAnalyzer {
         if need > 0 { buffer.append(contentsOf: repeatElement(0, count: need)) }
         rows(into: &out)
         if frameFill > 0 { endFrame(into: &out) }   // the last, shorter frame
+        decide(next: 0, into: &out)                 // nothing after the last
         return out
     }
 
+    /// The sample at stream index `i`: 0 before the sound or past what
+    /// the buffer holds.
+    private func sample(_ i: Int) -> Double {
+        let j = i - bufferStart
+        return j >= 0 && j < buffer.count ? buffer[j] : 0
+    }
+
+    /// A frame ended: its flux, the mean over the onset bands of each
+    /// band's rise since the frame before; then the frame before it is
+    /// decided, now that the flux after it is known.
     private mutating func endFrame(into out: inout AudioOutput) {
-        let level = AudioContract.scale((2 * frameSum / Double(frameFill)).squareRoot())
-        let before = recentLevels.reduce(frameIndex < 5 ? 0.0 : 1.0) { min($0, $1) }
-        let start = frameIndex * frame
+        let m = onsetSize
+        let end = (frameIndex + 1) * frame
+        for j in 0..<m {
+            fre[j] = sample(end - m + j) * onsetWeights[j]
+            fim[j] = 0
+        }
+        onsetDFT.forward(&fre, &fim, &fore, &foim)
+        let norm = Double(m) * onsetSumW2
+        var rise = 0.0
+        for (k, bs) in onsetBins.enumerated() {
+            var p = 0.0
+            for (b, w) in bs { p += w * (fore[b] * fore[b] + foim[b] * foim[b]) }
+            let v = AudioContract.scale(2 * (p / norm).squareRoot())
+            rise += max(0, v - onsetBefore[k])
+            onsetBefore[k] = v
+        }
+        let flux = rise / Double(AudioContract.onsetBands)
+        decide(next: flux, into: &out)
+        fluxes.append(flux)
+        let keep = AudioContract.onsetMeanFrames + 1
+        if fluxes.count > 2 * keep { fluxes.removeFirst(fluxes.count - keep) }
+        frameIndex += 1
+        frameFill = 0
+    }
+
+    /// Decide the newest frame not yet decided (the last of `fluxes`, frame
+    /// `frameIndex - 1`) given the flux of the frame after it: an onset
+    /// when its flux clears the floor plus the ratio times the mean of the
+    /// frames before it, is at least each of the held frames before it and
+    /// more than `next`, and comes the gap after the last onset.
+    private mutating func decide(next: Double, into out: inout AudioOutput) {
+        guard let f = fluxes.last, frameIndex >= 1 else { return }
+        let c = fluxes.count - 1
+        let before = fluxes[max(0, c - AudioContract.onsetMeanFrames)..<c]
+        let mean = before.reduce(0, +) / Double(AudioContract.onsetMeanFrames)
+        let held = fluxes[max(0, c - AudioContract.onsetHoldFrames)..<c].allSatisfy { f >= $0 }
+        let start = (frameIndex - 1) * frame
         let t = Double(start) / rate
-        if level - before > 0.3, lastOnset.map({ t - $0 >= AudioContract.minOnsetGap - 1e-9 }) ?? true {
+        if f >= AudioContract.onsetFloor + AudioContract.onsetRatio * mean, held, f > next,
+           lastOnset.map({ t - $0 >= AudioContract.minOnsetGap - 1e-9 }) ?? true
+        {
             out.onsets.append(start)
             lastOnset = t
         }
-        recentLevels.append(level)
-        if recentLevels.count > 5 { recentLevels.removeFirst() }
-        frameIndex += 1
-        frameSum = 0
-        frameFill = 0
     }
 
     private mutating func rows(into out: inout AudioOutput) {

@@ -266,14 +266,17 @@ differently:
 | `audioquiet` | true once the sound has been quiet for 1.5 s |
 | `<< /Gate 0.1 >> audiorules` | change the rules, in setup |
 
-A live feed has onsets, not beats: on a piano rag every note is an
-onset. pkaudio's beat is an onset loud enough (`audio.level` at least
-0.3) and at least 0.28 s after the last beat; a file the analyzer read
-gives real beats (`audio.beat`), and then those are used. All of the
-words read only the recorded past and the time, so a visualizer needs
-no state, and it looks the same live as from a CSV. Live, a beat is
-counted once the level reading at its time has arrived, about one
-reading after the onset.
+A live feed has onsets, not beats: on a piano rag nearly every note is
+an onset. pkaudio's beats follow the music's tempo, found from the
+recorded bands: about 3 s into the music, a beat every period, kept in
+line with the strongest flux and the bass (on Maple Leaf Rag, 122 a
+minute; librosa, as a reference, puts its tempo at 117.5 and its beats a
+median 0.49 s apart, 123 a minute). Until then, and in music with no steady pulse,
+a beat is an onset on an accent (`audio.level` at least 0.3 and rising
+over the second before) at least 0.28 s after the last. A file the
+analyzer read gives real beats (`audio.beat`), and then those are used.
+All of the words read only the recorded past and the time, so a
+visualizer needs no state, and it looks the same live as from a CSV.
 
 **Silence.** When `audioquiet` turns true, draw a resting picture. The
 host sleeps through frames that would come out the same as the last
@@ -287,13 +290,12 @@ inputs never sleeps, and each held read is `steps` of them: sixteen
 bars and sixteen caps at `4 0.04` and `6 0.1` are 160.
 Placing a component reads the clock (its time runs from the movie's), so a visualizer that places one, as `twiddle.ps` places the catalog's Twiddle, says `duration steadyfor` in its quiet frames, once nothing it draws moves.
 
-**Onsets are sparse in sustained sound.** A producer reports an onset
-where the level jumps 18 dB above the quietest of the 50 ms before it:
-a kick over a quiet pad, a hat, a piano note after a rest. Over a loud
-sustained pad few sounds clear that, so a visualizer must look right
-with few onsets and long gaps between beats. `/BeatLevel` 0.3 was tuned
-on the fixture's synthetic music; real songs may want another value
-(`audiorules`).
+**Onsets are many in real music.** A producer reports an onset where
+the spectrum's bands rise more than they have lately been rising
+([Audio signals](../audio.md), "Onsets"): each kick and hat, and each
+note of a piano over its own ringing, some 350 a minute on Maple Leaf
+Rag. So `onsetpulse` flickers on busy music: flash on beats
+(`beatpulse`), and keep onsets for small sparks.
 
 `tunnel.ps` (rings rushing down a tunnel) is the one to read for things that are launched and then fly: each ring is launched at a moment on a grid or at a kick and is drawn from its age, with no state kept, the kicks found in a few seconds of `signalbetween` history.
 

@@ -303,7 +303,10 @@ samples at 44.1 or 48 kHz (8192 at 96 kHz, 2048 at 16 or 24 kHz: the
 smallest power of two whose bins are no wider than 11.7 Hz) centred on a
 row every 10 ms, each FFT bin's power shared between the bands by how
 much of its width falls in each (vDSP's DFT, in double precision), and
-onsets from 10 ms frames at least 50 ms apart. It does not smooth over
+onsets by the contract's rule (`docs/audio.md`, "Onsets"; #315): the
+spectral flux of 10 ms frames over 24 bands, from a Hann window of 2048
+samples at 44.1 or 48 kHz ending at each frame's end, over an adaptive
+threshold, each frame decided once the next has ended. It does not smooth over
 time: the contract leaves that to the movie, and the visualizers'
 shared library, pkaudio, does.
 Each row is recorded at the time its window's centre was captured (or
