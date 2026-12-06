@@ -140,16 +140,23 @@ final class Widget: NSObject, NSPopoverDelegate {
     func tick(now: CFTimeInterval) {
         let elapsed = now - t0
         let sig = frameSignals(signals, clockNames: clockNames)
-        if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
-            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
+        // The waveform banks, made once a tick and only if a surface draws.
+        var waveMade = false
+        var waveBanks: AudioWaveBanks?
+        let wave = { [audioFeed] () -> AudioWaveBanks? in
+            if !waveMade { waveBanks = audioFeed?.wave(); waveMade = true }
+            return waveBanks
         }
-        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
+        if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
+            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
+        }
+        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
         // The panel's first frame is drawn before its window can be
         // visible: until then the popover has nothing to show, no size.
         if popover.isShown, let panel,
            panel.framesDrawn == 0 || panelImage.window?.occlusionState.contains(.visible) == true
         {
-            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
+            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
         }
     }
 

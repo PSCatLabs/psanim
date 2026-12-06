@@ -275,8 +275,9 @@ fn wave_sound() -> (Vec<f32>, Vec<f32>) {
     (fx::quantized(&l[..n]), fx::quantized(&r[..n]))
 }
 
-/// The reference banks of [`wave_sound`] every 0.125 s: `end` (the sample
-/// the history ends before), then the left bank and the right.
+/// The reference banks of [`wave_sound`] every 0.09 s (not a fraction of
+/// the beat, so some land just after a kick): `end` (the sample the
+/// history ends before), then the left bank and the right.
 fn wave_csv(l: &[f32], r: &[f32]) -> String {
     let mut out = String::from("end");
     for p in ["l", "r"] {
@@ -285,8 +286,8 @@ fn wave_csv(l: &[f32], r: &[f32]) -> String {
         }
     }
     out.push('\n');
-    for i in 0..=32 {
-        let end = i * fx::RATE as usize / 8;
+    for i in 0..=44 {
+        let end = i * fx::RATE as usize * 9 / 100;
         let (bl, br) = fx::wave_bank(l, r, fx::RATE, end);
         out.push_str(&end.to_string());
         for v in bl.iter().chain(&br) {

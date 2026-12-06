@@ -221,7 +221,7 @@ final class Surface {
 
     /// One display-link tick while this surface is visible.
     func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
-              audio: AudioLog = AudioLog())
+              audio: AudioLog = AudioLog(), wave: () -> AudioWaveBanks? = { nil })
     {
         if loading || gaveUp { return }
         if let r = retry {
@@ -250,14 +250,17 @@ final class Surface {
         {
             readings += pointerRec.readings(at: at, q)
         }
-        // Audio rows as one bank call each (docs/audio.md), onsets as events.
+        // Audio rows as one bank call each (docs/audio.md), onsets as events,
+        // and the newest waveform banks, set.
         let prefix = audioPrefix
         var audioRows: [(Double, Double, [Double])] = []
         var audioOnsets: [Double] = []
+        var waveBanks: AudioWaveBanks?
         if prefix != nil {
             let a = audioCursor.take(from: audio)
             audioRows = a.rows.map { (p.movieTime($0.t), $0.level, $0.bands) }
             audioOnsets = a.onsets.map { p.movieTime($0) }
+            waveBanks = wave()
         }
         var signals = signals
         if let latest = log.latestTime { signals.append(("sampletime", p.movieTime(latest))) }
@@ -277,6 +280,10 @@ final class Surface {
                     movie.recordSignal(prefix + ".level", at: t, level)
                 }
                 for t in audioOnsets { movie.event(prefix + ".onset", at: t) }
+                if let w = waveBanks {
+                    movie.setSignalBank(prefix + ".wave.l", w.left)
+                    movie.setSignalBank(prefix + ".wave.r", w.right)
+                }
             }
             for (k, v) in signals { movie.setSignal(k, v) }
             // The engine knows this frame would be the picture already

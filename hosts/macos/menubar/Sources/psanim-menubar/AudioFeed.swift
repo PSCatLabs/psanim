@@ -6,7 +6,9 @@
 // Threads: the audio device's thread copies samples into a SampleQueue
 // and returns; a serial queue drains it every 10 ms, analyzes, and hands
 // the rows and onsets to the main thread, timed on CACurrentMediaTime's
-// clock. The engine is started and stopped on the main thread.
+// clock. The engine is started and stopped on the main thread. The
+// waveform banks (#289) are made on the main thread when a frame wants
+// them, from the newest stereo frames the SampleQueue keeps.
 import AVFoundation
 import Darwin
 import Foundation
@@ -24,6 +26,9 @@ final class SampleQueue: Sendable {
         /// The host time (seconds) of the first buffer written since the
         /// last drain, and its stream index.
         var stamp: (index: Int, time: Double)?
+        /// The newest stereo frames, for the waveform banks (made by
+        /// `reset`, on the main thread, so the audio thread never allocates).
+        var tail: WaveTail?
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -34,28 +39,46 @@ final class SampleQueue: Sendable {
         state = OSAllocatedUnfairLock(initialState: s)
     }
 
-    /// On the audio thread: `frames` samples of each of the list's buffers
-    /// (channels, averaged; an interleaved buffer's channels too).
+    /// On the audio thread: `frames` samples of the list's first two
+    /// channels (in one interleaved buffer or two), averaged for the
+    /// analyzer and kept as they are for the waveform banks; a mono
+    /// buffer is both.
     func write(_ list: UnsafeMutableAudioBufferListPointer, frames: Int, time: Double) {
+        // The first two channels, each a base pointer and a stride (no
+        // array: the audio thread does not allocate).
+        var left: (UnsafePointer<Float>, Int)?
+        var right: (UnsafePointer<Float>, Int)?
+        var n = frames
+        for buf in list where right == nil {
+            guard let data = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let stride = max(1, Int(buf.mNumberChannels))
+            n = min(n, Int(buf.mDataByteSize) / (4 * stride))
+            if left == nil {
+                left = (UnsafePointer(data), stride)
+                if stride > 1 { right = (UnsafePointer(data + 1), stride) }
+            } else {
+                right = (UnsafePointer(data), stride)
+            }
+        }
         state.withLockUnchecked { s in
             if s.stamp == nil { s.stamp = (s.written, time) }
             let start = s.pending.count
             s.pending.append(contentsOf: repeatElement(0, count: frames))
-            var channels = 0
-            for buf in list {
-                guard let data = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
-                let stride = max(1, Int(buf.mNumberChannels))
-                let n = min(frames, Int(buf.mDataByteSize) / (4 * stride))
-                for c in 0..<stride {
-                    for i in 0..<n { s.pending[start + i] += data[i * stride + c] }
-                }
-                channels += stride
-            }
-            if channels > 1 {
-                let k = 1 / Float(channels)
-                for i in start..<(start + frames) { s.pending[i] *= k }
+            if let (l, ls) = left {
+                let (r, rs) = right ?? (l, ls)
+                for i in 0..<n { s.pending[start + i] = (l[i * ls] + r[i * rs]) * 0.5 }
+                s.tail?.append(l: l, lStride: ls, r: r, rStride: rs, count: n)
             }
             s.written += frames
+        }
+    }
+
+    /// On the main thread: the newest stereo frames, oldest first, once
+    /// any have come since the last reset.
+    func waveHistory() -> (left: [Float], right: [Float])? {
+        state.withLockUnchecked { s in
+            guard let t = s.tail, t.written > 0 else { return nil }
+            return t.history()
         }
     }
 
@@ -70,44 +93,56 @@ final class SampleQueue: Sendable {
         }
     }
 
-    /// A new stream: indices start at 0 again.
-    func reset() {
+    /// A new stream: indices start at 0 again, and the waveform history
+    /// is `waveFrames` long and empty.
+    func reset(waveFrames: Int) {
+        let tail = WaveTail(frames: waveFrames)
         state.withLockUnchecked { s in
             s.pending.removeAll(keepingCapacity: true)
             s.written = 0
             s.stamp = nil
+            s.tail = tail
         }
     }
 }
 
-/// A file's samples and where playback is, touched by the audio thread
-/// while the engine runs and by the main thread only while it is stopped.
+/// A file's samples, left and right (a mono file's are one array), and
+/// where playback is, touched by the audio thread while the engine runs
+/// and by the main thread only while it is stopped.
 final class FilePlayer: @unchecked Sendable {
-    let samples: [Float]
+    let left: [Float]
+    let right: [Float]
     let loop: Bool
     var position = 0
 
-    init(samples: [Float], loop: Bool) {
-        self.samples = samples
+    init(left: [Float], right: [Float], loop: Bool) {
+        self.left = left
+        self.right = right.count == left.count ? right : left
         self.loop = loop
     }
 
-    /// Fill `out` with the next `frames` samples: the file, round again
-    /// when it loops, else silence after its end.
-    func fill(_ out: UnsafeMutablePointer<Float>, frames: Int) {
+    var count: Int { left.count }
+
+    /// Fill `outL` and `outR` with the next `frames` frames: the file,
+    /// round again when it loops, else silence after its end.
+    func fill(_ outL: UnsafeMutablePointer<Float>, _ outR: UnsafeMutablePointer<Float>, frames: Int) {
         var i = 0
         while i < frames {
-            if position >= samples.count {
-                if loop && !samples.isEmpty {
+            if position >= count {
+                if loop && count > 0 {
                     position = 0
                 } else {
-                    out.advanced(by: i).update(repeating: 0, count: frames - i)
+                    outL.advanced(by: i).update(repeating: 0, count: frames - i)
+                    outR.advanced(by: i).update(repeating: 0, count: frames - i)
                     return
                 }
             }
-            let n = min(frames - i, samples.count - position)
-            samples.withUnsafeBufferPointer { src in
-                out.advanced(by: i).update(from: src.baseAddress!.advanced(by: position), count: n)
+            let n = min(frames - i, count - position)
+            left.withUnsafeBufferPointer { src in
+                outL.advanced(by: i).update(from: src.baseAddress!.advanced(by: position), count: n)
+            }
+            right.withUnsafeBufferPointer { src in
+                outR.advanced(by: i).update(from: src.baseAddress!.advanced(by: position), count: n)
             }
             position += n
             i += n
@@ -171,14 +206,14 @@ final class AudioFeed {
             loading = true
             let loop = config.loop
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let r = Result { try AudioFile.read(url) }
+                let r = Result { try AudioFile.readChannels(url) }
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.loading = false
                     switch r {
-                    case .success(let (s, rate)):
+                    case .success(let (l, r, rate)):
                         self.fileRate = rate
-                        self.player = FilePlayer(samples: s, loop: loop)
+                        self.player = FilePlayer(left: l, right: r, loop: loop)
                         if self.wanted { self.startEngine() }
                     case .failure(let e):
                         self.onStatus?("cannot read \(url.path): \(e.localizedDescription)")
@@ -205,6 +240,16 @@ final class AudioFeed {
     static let denied = "microphone access is off: System Settings > Privacy & Security > Microphone, for the app that started psanim-menubar"
 
     private var fileRate = 48_000.0
+    /// The running stream's rate, for the waveform banks.
+    private var waveRate = 48_000.0
+
+    /// On the main thread: the waveform banks of the newest sound, or nil
+    /// before any has come. Cheap enough for every frame (docs/audio.md;
+    /// hosts/macos/README.md, "Measured cost").
+    func wave() -> AudioWaveBanks? {
+        guard let h = samples.waveHistory() else { return nil }
+        return AudioWave.banks(left: h.left[...], right: h.right[...], rate: waveRate)
+    }
     private var loading = false
     private var retryPending = false
 
@@ -230,13 +275,15 @@ final class AudioFeed {
         let rate: Double
         if let player {
             rate = fileRate
-            guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
+            // Stereo, deinterleaved: one buffer a channel.
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else {
                 return "no audio format at \(formatNumber(rate)) Hz"
             }
             let source = AVAudioSourceNode(format: format) { _, ts, frames, list -> OSStatus in
                 let abl = UnsafeMutableAudioBufferListPointer(list)
-                guard let out = abl.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
-                player.fill(out, frames: Int(frames))
+                guard let outL = abl.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+                let outR = abl.count > 1 ? abl[1].mData?.assumingMemoryBound(to: Float.self) ?? outL : outL
+                player.fill(outL, outR, frames: Int(frames))
                 sink.write(abl, frames: Int(frames), time: seconds(ts))
                 return noErr
             }
@@ -255,7 +302,8 @@ final class AudioFeed {
             engine.attach(node)
             engine.connect(input, to: node, format: nil)
         }
-        samples.reset()
+        samples.reset(waveFrames: AudioWave.historyFrames(rate: rate))
+        waveRate = rate
         let bands = config.bands
         queue.async { [weak self] in
             self?.analyzer = AudioAnalyzer(rate: rate, bands: bands)

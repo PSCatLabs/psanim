@@ -27,6 +27,8 @@ Putting a soundtrack in a rendered video is a separate thing:
 | `audio.bands` | signal, constant | N | every producer |
 | `audio.onset` | event track (`audio.onset!` in a CSV) | | every producer |
 | `audio.beat` | event track (`audio.beat!` in a CSV) | | the analyzer only |
+| `audio.wave.l.0` … `audio.wave.l.127` | a bank: the left channel's waveform, oldest first | −1 to 1 each | optional: the macOS host |
+| `audio.wave.r.0` … `audio.wave.r.127` | a bank: the right channel's, the same window | −1 to 1 each | optional: the macOS host |
 
 A movie reads them so:
 
@@ -36,6 +38,8 @@ A movie reads them so:
 /audio.onset sinceevent              % seconds since a sound started
 /audio.beat eventcount               % beats so far (from an analyzed file)
 /audio.level hassignal               % is anything feeding this movie?
+/audio.wave.l 128 signalbank         % [l0 ... l127], each -1 to 1
+/audio.wave.l.0 hassignal            % does this producer give waveforms?
 ```
 
 Dotted names work everywhere a name goes: a CSV header, a PostScript
@@ -135,6 +139,45 @@ over time belongs to the movie: `signalago` and `signalseries`.
 - **Silence.** Below the floor, a level or band reads 0 and no onset is
   reported. Digital silence reads exactly 0.
 
+## Waveforms
+
+Two optional banks carry the sound itself, for a visualizer that draws
+it (an oscilloscope, a goniometer): `audio.wave.l` and `audio.wave.r`,
+128 points each (`audio::WAVE_POINTS`), the left and right channels of
+one short window of the newest sound. A mono source gives the same
+values in both. Unlike everything above they are samples, not levels:
+−1 to 1, full scale, linear, 0 the centre line.
+
+A producer makes them so (`audio::wave_step`, and the reference,
+`wave_bank` in the fixture):
+
+- **The window** is `128 × s` samples, `s` being the rate over 6000,
+  rounded: 8 at 48 kHz, 7 at 44.1 kHz, about 21 ms either way. Each point
+  is the mean of `s` samples.
+- **The trigger.** The producer looks at the newest two windows (zeros
+  before the sound) for the latest rising zero crossing of the mid
+  signal, `l + r`: a sample below 0 and the next at or above 0, with a
+  whole window after it. The window starts there; with no crossing it is
+  the newest window. So a steady tone above about 50 Hz stands still on
+  every host, as on an oscilloscope triggered on a rising edge, and a
+  goniometer's figure does not spin.
+- **Silence.** A window whose loudest sample, on either channel, is
+  below the floor (−60 dB, `audio::WAVE_FLOOR`, 0.001) reads exactly 0,
+  as levels do.
+- **Set, not recorded.** A live host sets both banks before each frame
+  (`set_signal_bank`), so a movie reads the newest window; there is no
+  past to read with `signalago`. In a CSV they are columns like any
+  other, and `signal` reads straight lines between rows: a frame between
+  two rows sees the two windows blended, which a live host never gives.
+
+A frame that reads them sleeps only when no point changed: in silence,
+where they are 0, and not while there is any sound above the floor. So
+a visualizer that should rest in a quiet room stops reading them when
+pkaudio's `audioquiet` says so. A producer that gives no waveforms (the
+browser's feed, for now) leaves the banks absent: `/audio.wave.l 128
+signalbank` reads 128 zeros, which is silence, and `/audio.wave.l.0
+hassignal` is false, so a visualizer can say it has nothing to draw.
+
 ## Live feeds
 
 A live host sets or records the numbers before each frame, through one
@@ -186,6 +229,8 @@ runs the reference producer against them:
   default band.
 - **The click.** Sixteen clicks at 120 bpm from 0.25 s, each a 1 kHz
   burst that decays by 60 dB in 30 ms, with silence between.
+- **The waveform.** The first 4 s of the visualizers' music (below), in
+  stereo, and the reference banks of it every 0.09 s.
 
 | Check | Tolerance |
 |---|---|
@@ -194,6 +239,8 @@ runs the reference producer against them:
 | a steady sine at a band's centre | that band within 0.05 and the loudest; bands two or more away at least 0.2 lower |
 | the sweep | at each row the loudest band is the sweep's band or a neighbour, never goes back, and each band is the loudest for one second, within 25% |
 | the click | one onset per click, within 20 ms, and no other |
+| a steady sine, the waveform banks | the sine from a rising zero crossing, within 0.03 a point; banks at other times agree within 0.03 |
+| silence, the waveform banks | every point exactly 0 |
 
 To get the sounds as files (for a producer in Swift or JavaScript), and
 the reference producer's CSVs for them:
@@ -201,7 +248,10 @@ the reference producer's CSVs for them:
     PSANIM_AUDIO_FIXTURE=out/audio cargo test --release -p psanim --test audio
 
 writes `sweep.wav`, `clicks.wav` (48 kHz, 16-bit mono), `sweep.csv` and
-`clicks.csv` there.
+`clicks.csv` there, and `wave.wav` (48 kHz, 16-bit stereo) with
+`wave.csv`: on each row the sample the history ends before, then the
+left bank and the right, computed from the samples as the file holds
+them.
 
 ## A visualizer
 
@@ -232,6 +282,10 @@ the pkaudio library's shared words (bands that rise at once and fall in
 time, the live beat rule, silence), and checked against a fixture of
 synthetic music in these names, `widgets/visualizers/fixture/music.csv`:
 [Writing a visualizer](widgets-guide/writing.md#writing-a-visualizer).
+Its level and bands are the music's left channel's, about 33 rows a
+second; its waveform banks are both channels', every 0.27 s (about 4 a
+second, to keep the file near 340 KB), so between those rows a frame
+sees two windows blended.
 
 ## What was run
 
@@ -248,7 +302,9 @@ chunks, pass every row of the table above, and agree with the reference
 producer's CSVs to within 0.0001 (the CSVs' rounding), onsets on the same
 rows. It shares bins as the reference does, with a Hann window of 4096
 samples at 44.1 and 48 kHz (the smallest power of two whose bins are no
-wider than 11.7 Hz at other rates). Its live microphone path has not been
+wider than 11.7 Hz at other rates). Its waveform banks (#289) agree with
+the reference's of `wave.wav` to within 0.00001, and a steady sine stands
+still in them at 44.1 and 48 kHz. Its live microphone path has not been
 run by anyone yet ([hosts/macos/README.md](../hosts/macos/README.md),
 "The audio feed"). Not run yet: the analyzer (#192) and the browser feed
 (#198), each held to this fixture when it lands.
