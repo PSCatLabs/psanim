@@ -10,8 +10,7 @@
 % newest 21 ms of each channel, and the level (audio.level) for the gain.
 %
 % Left is on the left, as on a studio scope. Twiddle puts it on the right
-% (it takes l - r across), and so does the #289 reference sheet; the mirror
-% is deliberate.
+% (it takes l - r across); the mirror is deliberate.
 %
 % The trail. A goniometer's phosphor keeps the picture of the last frames.
 % A frame here has no past of the banks (a live host sets them, it does not
@@ -23,17 +22,27 @@
 % moving figure leaves a comet and a still one is drawn in full.
 %
 % The gain settles slowly. Quiet music has peaks of 0.03 and a kick 0.3, so
-% a fixed scale shows nothing or clips. The scale is 1 over the larger of
-% the window's own peak (a loud window shrinks the figure at once, so
-% nothing leaves the circle) and a peak held from the level, which falls by
-% half each second: after a kick the figure grows back over a few seconds
-% instead of jumping to fill the circle the moment the sound falls away.
-% The level is a dB scale (docs/audio.md, "One scale"), turned back into an
-% amplitude for this. The most it magnifies is 40.
+% a fixed scale shows nothing or clips, and scaling every window to fill
+% the circle shows no dynamics. The scale is 1 over the largest of: the
+% window's own extent (the farthest a point is from the centre, so a loud
+% window shrinks the figure at once and nothing leaves the circle); the
+% least that magnifies by 40; and a floor held from the level, which falls
+% by half each second, so after a kick the figure grows back over a few
+% seconds instead of jumping to fill the circle. The level is a dB scale
+% (docs/audio.md, "One scale"), turned back into an amplitude for this.
+% The floor is 3 times the held amplitude (/gc: a window's extent on a real
+% song, a piano rag, is about 3 times what its level says, the level being
+% a sine's equivalent) but never more than 3 times the window's own extent
+% (/gk), so over music whose level and waveform do not agree, as the
+% fixture's (a loud kick, quiet windows between), the figure is still at
+% least a third of its full size. Chosen by eye on the rag and the fixture.
+%
+% The trace's colour follows the correlation: green-blue for mono, through
+% blue, to pink for opposite phase.
 %
 % Below the figure, in the panel, a correlation bar: the window's l-r
 % correlation from -1 (opposite phase) through 0 (unrelated) to +1 (mono),
-% and the trace is coloured by it (cool for mono, to pink for opposite).
+% and the trace is coloured by it.
 %
 % When the sound has been quiet (pkaudio's audioquiet) the figure is a dot
 % on the graticule and the frame reads nothing that moves, so a live host
@@ -48,7 +57,7 @@
 %
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame): the panel
-% 0.56 ms (0.64 ms at the 95th percentile), compact 0.29 ms, quiet 0.11 ms
+% 0.56 ms (0.61 ms at the 95th percentile), compact 0.29 ms, quiet 0.12 ms
 % and asleep. Well inside 30 fps, so /FPS stays 30. The timing is of the
 % engine; it was not timed inside the macOS host.
 /Compact 0 param /compact exch def
@@ -64,7 +73,8 @@ ifelse
 /gfill 0.95 def                         % the figure's extent, of the radius
 /gsteps 50 def /gdt 0.08 def            % the held peak looks back 4 s ...
 /ghalf 1 def                            % ... and halves each second
-/gc 0.6 def                               % held amplitude to figure size
+/gc 3 def                              % held amplitude to figure extent
+/gk 3 def                              % the floor is at most this times the window's extent
 
 % The held peak: the loudest recent amplitude of audio.level (a dB scale:
 % value = 1 + 20 log10(a) / 60), each reading weighed by 0.5 to the power
@@ -98,7 +108,7 @@ ifelse
       /d R root2 mul def
       cx d sub cy d sub moveto d 2 mul d 2 mul rlineto stroke
       cx d sub cy d add moveto d 2 mul d -2 mul rlineto stroke
-      0.5 setalpha
+      0.8 setalpha
       /Helvetica findfont 9 selectfont
       cx d sub 11 sub cy d add 1 add moveto (L) show
       cx d add 5 add cy d add 1 add moveto (R) show
@@ -109,6 +119,7 @@ ifelse
 % At rest: the graticule and a dot at the centre.
 /rest {
   graticule
+  compact 0 eq { barframe } if
   gsave
     compact 1 eq { 1 setgray 0.6 setalpha 1.2 } { 0.6 0.9 1 setrgbcolor 0.8 setalpha 2 } ifelse
     /dr exch def
@@ -125,16 +136,15 @@ ifelse
   0 1 n 1 sub {
     /k exch def
     /l wl k get def /r wr k get def
-    pm l r sub abs l r add abs max max /pm exch def
+    pm l l mul r r mul add sqrt max /pm exch def
     /sll sll l l mul add def /srr srr r r mul add def /slr slr l r mul add def
   } for
-  /pm pm root2 mul def
   /den sll srr mul sqrt def
   /corr den 1e-9 gt { slr den div } { 0 } ifelse def
   % The gain: the larger of the window's extent and the held peak, never
   % more than gmax.
   /held heldpeak gc mul def
-  /g gfill pm held max gfill gmax div max div R mul def
+  /g gfill pm pm gk mul held min max gfill gmax div max div R mul def
   /px n array def /py n array def
   0 1 n 1 sub {
     /k exch def
@@ -172,28 +182,33 @@ ifelse
   } for
   % The head: the newest sample.
   gsave
-    compact 1 eq { 1 setgray 1 setalpha px n 1 sub get py n 1 sub get 0.9 0 360 arc fill }
-    { hue 0.2 1 sethsbcolor px n 1 sub get py n 1 sub get 2 0 360 arc fill } ifelse
+    compact 1 eq { 1 setgray 1 setalpha px n 1 sub get py n 1 sub get 0.6 0 360 arc fill }
+    { hue 0.2 1 sethsbcolor px n 1 sub get py n 1 sub get 1.6 0 360 arc fill } ifelse
   grestore
-  compact 0 eq { corr bar } if
+  compact 0 eq { barframe corr bar } if
 } def
 
-% corr bar: the correlation meter under the figure, -1 to +1.
-/bar {
-  /bc exch def
-  /bx0 100 def /bx1 260 def /by 10 def
+% The correlation meter under the figure, -1 to +1: its track, ticks and
+% labels (drawn at rest too, so it does not flicker), then its marker.
+/bx0 100 def /bx1 260 def /by 10 def
+/barframe {
   gsave
     0.55 0.7 1 setrgbcolor
-    0.2 setalpha bx0 by 1 add bx1 bx0 sub 2 rectfill
-    0.3 setalpha
+    0.25 setalpha bx0 by 1 add bx1 bx0 sub 2 rectfill
+    0.45 setalpha
     bx0 by 1 sub 1 5 rectfill bx1 by 1 sub 1 5 rectfill cx 0.5 sub by 1 sub 1 5 rectfill
-    0.5 setalpha
-    /Helvetica findfont 7 selectfont
+    0.8 setalpha
+    /Helvetica findfont 8 selectfont
     bx0 6 sub by 6 sub moveto (-1) show
     bx1 1 add by 6 sub moveto (+1) show
     cx 1.5 sub by 6 sub moveto (0) show
-    hue 0.55 1 sethsbcolor 1 setalpha
-    cx bc bx1 bx0 sub 2 div mul add 1.5 sub by 3 sub 3 7 rectfill
+  grestore
+} def
+% corr bar: the marker at the window's correlation.
+/bar {
+  gsave
+    hue 0.55 1 sethsbcolor
+    cx exch bx1 bx0 sub 2 div mul add 1.5 sub by 3 sub 3 7 rectfill
   grestore
 } def
 
