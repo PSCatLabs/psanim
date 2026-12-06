@@ -228,6 +228,8 @@ file it runs). `bars.ps` is the first one and the one to copy.
 
 The clone has no music in it: bring a song of your own.
 
+`lasers.ps` (a club laser show: beams sweep with the groove, flash on each beat and change rig every 8 beats) is a second one to read, for a trail of afterimages drawn at earlier moments of the clock instead of kept in state.
+
 **What a visualizer reads.** The audio contract's names
 ([Audio signals](../audio.md)): `audio.band.0` to `audio.band.15`,
 `audio.level` and the onsets on `audio.onset`, and nothing else, so one
