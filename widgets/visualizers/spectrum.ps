@@ -14,10 +14,9 @@
 %   the cap is the largest of (the reading a seconds ago, less 0.6 a
 %     seconds past 0.35 s): held 0.35 s, then falling steadily, the
 %     original's PEAK_HOLD_S and PEAK_FALL. It is never below its bar. The
-%     readings are on a grid of times fixed on the clock (every 0.04 s for
-%     a bar; every 0.02 s for a cap's hold and 0.1 s for its fall), so a
-%     held cap stands still instead of flickering as the frame's time
-%     slides over a one-reading peak;
+%     readings are on a grid of times fixed on the clock (every 0.02 s,
+%     0.04 s in the menu bar), so a held cap stands still instead of
+%     flickering as the frame's time slides over a one-reading peak;
 %   the reflection under the floor is the bar again, down and dim, fading
 %     with depth, 80% of the bar's height at most (the original's reach).
 % Levels at or below /Gate rest, so a quiet room shows still bars. Before
@@ -34,8 +33,9 @@
 % fall, so nothing jumps to rest) it draws the resting picture and reads no band and
 % not the clock (signaltime, which the grid below is anchored to), so a live
 % host sleeps through it. A frame reads each
-% of 16 bands 59 times (21 for the bar, 38 for the cap): about 950
-% readings, under the 4096 at which a frame never sleeps.
+% of 16 bands about 105 times (the bar and the cap share the readings), 1680
+% in the panel (830 in the menu bar), under the 4096 at which a frame never
+% sleeps.
 %
 % Why a file and not a /Style of bars.ps: the bars' fall, the caps' hold
 % and the reflection are a different model (bars.ps falls straight in 0.16
@@ -43,9 +43,8 @@
 % as it is, the file to copy.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
-% it as a noise reference: 0.17 ms panel, 0.13 ms compact): the panel 1.4 to
-% 1.6 ms (p95 up to 4 ms while other jobs ran), compact 0.8 to 0.9 ms, most of
-% it the 950 band readings. Well inside the 33 ms of the declared 30 fps,
+% it as a noise reference: 0.17 ms panel, 0.06 to 0.13 ms compact): the panel
+% 2.4 ms (p95 2.6), compact 0.9 ms, most of it the band readings. Well inside the 33 ms of the declared 30 fps,
 % which the macOS host held for the menu-bar view of a real song (analysed
 % from a file, not played aloud; 30 frames drawn a second, `--timer
 % --stats`). The panel was not timed open in the host.
@@ -63,41 +62,36 @@ ifelse
 
 % The original's constants (viz/analysis.py).
 /spbg 1.6 def                           % a bar's fall: g/2 of 3.2 heights a second squared
-/spbwin 0.8 def                         % bars read 0.8 s back, the time to fall from the top
+/spbwin 0.8 def                         % a bar is read this far back, the time to fall from the top
 /sphold 0.35 def                        % seconds a cap is held
 /spcfall 0.6 def                        % heights a second it falls at after
-/spcfine 0.4 def                        % caps: fine readings this far back (the hold) ...
-/spcwin 2.05 def                        % ... coarser ones to here: the hold and the fall from the top
+/spcwin 2.05 def                        % a cap is read this far back: the hold and the fall from the top
+/spstep compact 1 eq { 0.04 } { 0.02 } ifelse def   % seconds between the readings (a bar's height is
+                                        % 10 pixels at most in the menu bar: coarser will do)
 
 % The readings are taken on a grid of times fixed on the clock (multiples of
-% a step), so a held peak is read the same whatever the frame's time: a grid
-% that moved with the frame would catch a one-reading peak in one frame and
-% miss it in the next, and the cap would flicker.
-% acc name step first last -> acc, with the largest of (the gated reading of
-% the band at grid times first*step ... last*step, less spg a^2 and less
-% spff times the time a is past the hold)
-/spscan {
-  /spl exch def /spf exch def /sps exch def /spname exch def
-  spf 1 spl {
-    sps mul /spt exch def
-    spname spnow spt sub 0 max signalago gatelevel
-    spnow spt sub dup dup mul spg mul exch sphold sub 0 max spff mul add sub max
+% spstep), one grid for the bar and the cap, so a held peak is read the same
+% whatever the frame's time: a grid that moved with the frame would catch a
+% one-reading peak in one frame and miss it in the next, and the cap would
+% flicker. (Two grids, a fine one for the hold and a coarse one for the fall,
+% were tried: a peak found on the fine grid and not on the coarse one made the
+% cap jump down by up to 0.19 of the height where they met.) A reading comes
+% to 0.02 s of the sound, a little more than a producer's two rows.
+%
+% k -> bar cap of band k, each 0 to 1: the largest of the band's gated readings
+% less its age's penalty, with the reading of now (age 0) too, so a bar never
+% lags a rise.
+/spband {
+  spnames exch get /spname exch def
+  spname 0 signalago gatelevel dup /spbv exch def /spcv exch def
+  spnow spcwin sub spstep div floor cvi 1 spnow spstep div floor cvi {
+    spstep mul /spt exch def
+    spnow spt sub 0 max /spa exch def
+    spname spa signalago gatelevel /spr exch def
+    spa spbwin lt { spr spa dup mul spbg mul sub spbv max /spbv exch def } if
+    spr spa sphold sub 0 max spcfall mul sub spcv max /spcv exch def
   } for
-} def
-% k -> the bar of band k, 0 to 1
-/spbar {
-  spnames exch get /spname exch def
-  /spg spbg def /spff 0 def
-  0 spname 0 signalago gatelevel max
-  spname 0.04 spnow spbwin sub 0.04 div floor cvi spnow 0.04 div floor cvi spscan
-} def
-% k -> the cap of band k, 0 to 1
-/spcap {
-  spnames exch get /spname exch def
-  /spg 0 def /spff spcfall def
-  0 spname 0 signalago gatelevel max
-  spname 0.02 spnow spcfine sub 0.02 div floor cvi spnow 0.02 div floor cvi spscan
-  spname 0.1 spnow spcwin sub 0.1 div floor cvi spnow spcfine sub 0.1 div floor cvi spscan
+  spbv spcv
 } def
 % [v0 .. v15] -> [w0 .. w31]: 32 bars across the sixteen bands
 /splerp {
@@ -197,8 +191,12 @@ ifelse
   /spquiet audioquiet def
   /spon live spquiet not and def          % the clock is read only while there is sound
   spon { /spnow signaltime def } if
-  /spb [ 0 1 spn 1 sub { spon { spbar } { pop 0 } ifelse } for ] def
-  /spc [ 0 1 spn 1 sub { spon { spcap } { pop 0 } ifelse } for ] def
+  /spb spn array def /spc spn array def
+  0 1 spn 1 sub {
+    /spk exch def
+    spon { spk spband } { 0 0 } ifelse
+    spc spk 3 -1 roll put spb spk 3 -1 roll put
+  } for
   compact 1 eq { spcompact } {
     /spb32 spb splerp def
     /spc32 spc splerp def
