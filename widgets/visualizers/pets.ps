@@ -89,7 +89,7 @@ ifelse
     /settle now quietsince sub pqfor div 0 max 1 min def
     % waking: 0 to 1 over 0.35 s from a beat that follows two seconds
     % without one heard (or the first), 1 otherwise
-    /wake tb0 tb1 sub 2 gt tb0 -1.0e5 gt and { since 0.35 div 0 max 1 min /cubic-out ease } { 1 } ifelse def
+    /wake tb0 tb1 sub 2 gt tb0 -1.0e5 gt and tb0 0.35 sub pheard not and { since 0.35 div 0 max 1 min /cubic-out ease } { 1 } ifelse def
     % and the sound coming back before a beat does: how much of the last
     % 0.35 s had sound, once no beat has been heard for two seconds
     since 2 gt {
@@ -476,7 +476,7 @@ ifelse
   1 setgray
   /bob quiet skip 0 ne or { 0 } { 0.3 beatpulse } ifelse def
   /tilt quiet { 0 } { sway 7 mul } ifelse def
-  gsave 20 6.6 bob 1.2 mul add translate tilt rotate
+  gsave 20 7.2 bob 1.0 mul add translate tilt rotate
     newpath
     0 0 8.6 7.0 ovalpath
     % ears
