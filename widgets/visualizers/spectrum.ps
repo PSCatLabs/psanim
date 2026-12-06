@@ -42,8 +42,13 @@
 % s and its caps in 0.6 s, through pkaudio's bandheld), and bars.ps stays
 % as it is, the file to copy.
 %
-% Cost (psanim bench over the fixture, Apple M4, median a frame): see the
-% pull request for #290.
+% Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
+% it as a noise reference: 0.17 ms panel, 0.13 ms compact): the panel 1.4 to
+% 1.6 ms (p95 up to 4 ms while other jobs ran), compact 0.8 to 0.9 ms, most of
+% it the 950 band readings. Well inside the 33 ms of the declared 30 fps,
+% which the macOS host held for the menu-bar view of a real song (analysed
+% from a file, not played aloud; 30 frames drawn a second, `--timer
+% --stats`). The panel was not timed open in the host.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 compact 1 eq
