@@ -25,28 +25,30 @@
 % Keeping the ratio from flickering. The instantaneous top two bands swap on
 % four ticks in five (every 0.25 s over the band readings of a recording of
 % Maple Leaf Rag, analysed offline), so the choice is never read from an
-% instant. Time is cut into epochs of one second, and the choice of an epoch
-% is a pure function of its number (a frame has no memory): the mean of every
-% band over the second before the epoch began, smoothed across three bands,
-% its loudest band, and the loudest band at least two away from it (a peak
-% spills into its neighbours, which would always be the "second", and always
-% give the same ratio). The epoch is also the hold: a ratio lives at least a
-% second. When an epoch's choice differs from the last one's, the new figure
-% fades in over the old for the first half second of the epoch (both are
-% drawn, never more than two figures). On a recording of Maple Leaf Rag
-% (band readings analysed offline) the choice changed in 22% of epochs and
-% mostly held 4:3, the song being one hump of a spectrum; over the fixture it
-% changed in a third of them (12 of 36), once back to where it had been
-% (A, B, A): the synthetic chord and hat make two peaks of near equal
-% level. The choice of the epoch before is read in the first half second of
+% instant. Time is cut into epochs, and the choice of an epoch is a pure
+% function of the time it begins (a frame has no memory): the mean of every
+% band over the second before, smoothed across three bands, its loudest band,
+% and the loudest band at least two away from it (a peak spills into its
+% neighbours, which would always be the "second", and always give the same
+% ratio). An epoch begins on every 4th beat (pkaudio's `audiobeattime`, so
+% the figure changes on the music's own count, about every 2 s of a rag: a
+% beat is 0.28 s apart at the least, so an epoch is over a second, which is
+% also its hold). When no beat has been followed for 4 s (a pad, or the
+% first seconds), an epoch is a second of the clock instead. When an epoch's
+% choice differs from the last one's, the new figure fades in over the old
+% for the first half second of the epoch, from 0.1 s after the beat (a beat
+% is counted within about 50 ms, a live reading can be 80 ms late); both are
+% drawn, never more than two figures. On a recording of Maple Leaf Rag the
+% epochs came every 2 s and the choice changed in 18 of 64 (28 of 121 on the
+% clock), mostly holding 4:3, the song being one hump of a spectrum; over the
+% fixture 11 of 41 (the synthetic chord and hat make two peaks of near equal
+% level). The choice of the epoch before is read in the first half second of
 % every epoch (the fade, or a skipped one when they agree): 16 bands at 11
 % times each, 352 reads for the two epochs.
 %
-% Not like the issue's first sentence: a beat does not start a new figure
-% that fades over the old. Beats on sustained music are rare and late (#315
-% will improve them), a kick every 0.5 s would fade a new figure in over
-% itself without a gap, and a beat's own fade would double the figures
-% on screen. A beat flashes the ink and re-inks the decay, as above.
+% A beat does not fade in a new figure by itself: a kick every 0.5 s would
+% fade a new figure in over itself without a gap. A beat flashes the ink and
+% re-inks the decay, as above, and every 4th starts an epoch.
 %
 % Silence (audioquiet) lays the pendulums down: a small dim 3:2 figure at a
 % fixed phase, drawn from nothing that changes with time, so a live host
@@ -57,7 +59,8 @@
 % so in the panel.
 %
 % Reads (docs/audio.md): audio.band.0 to audio.band.15 (the ratio, the
-% bass), audio.level (the swing), pkaudio's beatpulse (the decay, the flash).
+% bass), audio.level (the swing), pkaudio's beatpulse (the decay, the flash)
+% and audiobeats and audiobeattime (the epochs).
 %
 % /Compact 1 (the menu bar): one white turn, no halo.
 % /Compact 0 (the panel): cream ink with an amber halo, two or three turns
@@ -83,11 +86,14 @@ ifelse
 % The ratios by the gap between the two bands, 2 to 7 bands: [pendulum across, pendulum up].
 /hgratios [ [4 3] [3 2] [5 3] [2 1] [5 2] [3 1] ] def
 /hgdefault 1 def                       % the ratio (3:2) of a gap that is not there: one tone, a quiet moment
-/hgE 1 def                             % seconds of an epoch: how long a choice is held
+/hgE 1 def                             % seconds of an epoch on the clock (no beats): how long a choice is held
 /hgW 1 def                             % seconds of band history a choice reads
 /hgN 11 def                            % readings of it (0.1 s apart)
 /hgfade 0.5 def                        % seconds a new figure takes to fade in over the old
 /hglag 0.08 def                        % a live reading can be this late: an epoch's window ends before it
+/hgNB 4 def                            % beats an epoch lasts (4 beats of 0.28 s at the least: over a second)
+/hgbeatmax 4 def                       % seconds without a beat after which the epochs follow the clock
+/hgblag 0.1 def                        % the new figure starts this long after the beat: a beat is counted within 50 ms on a rag, a live reading can be 80 ms late
 
 compact 1 eq
   { /hgcx 20 def /hgcy 10 def /hgax 17.5 def /hgay 8.5 def /hgturns 1 def /hgppc 14 def /hgdk 0 def }
@@ -97,15 +103,15 @@ ifelse
 % The names of the bands, made once.
 /hgnames [ 0 1 15 { (audio.band.) exch 3 string cvs strcat cvn } for ] def
 
-% e hgchoose i
-%   The ratio (an index into hgratios) epoch e chooses: a pure function of e
-%   and the recorded bands. Epoch 0 and before have no second of history.
+% t hgchoose i
+%   The ratio (an index into hgratios) the epoch that begins at movie time t
+%   chooses: a pure function of t and the recorded bands. An epoch with no
+%   second of history before it chooses the default.
 /hgmean 16 array def
 /hgsm 16 array def
 /hgchoose {
-  /hge exch def
-  hge 1 lt { hgdefault } {
-    /hgt1 hge hgE mul def
+  /hgt1 exch def
+  hgt1 hgW lt { hgdefault } {
     /hgt0 hgt1 hgW sub def
     0 1 15 {
       /hgk exch def
@@ -232,11 +238,24 @@ ifelse
     /hgamp 0.3 hgs 1.4 mul 1 min 0.7 exp 0.7 mul add def     % the swing: some at the quietest, all at a loud one
     /hgd  0.08 0.05  compact 1 eq { 0 } { 2.5 beatpulse 0.6 mul } ifelse hgslow 0.6 mul max  mul sub  hgdk mul def   % the decay a radian
     /hgph hgnow 28.6 mul hgbass 60 mul add def                % the phase, degrees: the clock and the bass
-    % The epoch: its choice, and the last one's while the new fades in
-    hgnow hglag sub hgE div floor cvi /hgep exch def
-    hgnow hglag sub hgep hgE mul sub hgfade div 1 min 0 max /hgw exch def    % 0 to 1 over the fade
-    hgep hgchoose /hgi1 exch def
-    hgw 1 lt { hgep 1 sub hgchoose } { hgi1 } ifelse /hgi0 exch def
+    % The epoch: its choice, and the last one's while the new fades in. An
+    % epoch begins on every 4th beat (about 2 s of a rag), so a new figure
+    % starts on the music's own count; with no beats followed lately
+    % (hgbeatmax), on the clock, every second.
+    /hgbj audiobeats hgNB mod def
+    /hgb0 hgbj audiobeattime def                     % the beat the epoch began on
+    /hgb1 hgbj hgNB add audiobeattime def            % and the one before it
+    hgb0 -1.0e5 gt  hgnow hgb0 sub hgbeatmax lt  and
+      { /hgts hgb0 def
+        /hgtp hgb1 -1.0e5 gt { hgb1 } { hgb0 hgE sub } ifelse def
+        /hglagu hgblag def }
+      { /hgts hgnow hglag sub hgE div floor hgE mul def
+        /hgtp hgts hgE sub def
+        /hglagu hglag def }
+    ifelse
+    hgnow hglagu sub hgts sub hgfade div 1 min 0 max /hgw exch def    % 0 to 1 over the fade
+    hgts hgchoose /hgi1 exch def
+    hgw 1 lt { hgtp hgchoose } { hgi1 } ifelse /hgi0 exch def
     hgi0 hgi1 eq { /hgw 1 def } if
     % smoothstep: the fade eases at both ends
     /hgw hgw dup mul 3 hgw 2 mul sub mul def
