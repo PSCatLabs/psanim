@@ -300,6 +300,8 @@ fn bad_rules_are_explained() {
         ("<< /Gat 0.1 >>", "not a rule"),
         ("<< /Gate (x) >>", "wants a number"),
         ("[ ]", "takes a dictionary"),
+        ("<< /QuietFor -1 >>", "wants 0 or more"),
+        ("<< /Gate 1 >>", "below 1"),
     ] {
         let src =
             format!("<< /Size [8 8] >> animation /pkaudio use {rules} audiorules /scene {{ }} def");

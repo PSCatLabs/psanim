@@ -185,8 +185,8 @@ pub(crate) fn quiet(s: &Signals, gate: f64, hold: f64, g: f64) -> bool {
         return false;
     }
     let r = &track.samples;
-    let from = r.partition_point(|x| x.0 < g - hold);
     let to = r.partition_point(|x| x.0 <= g);
+    let from = r.partition_point(|x| x.0 < g - hold.max(0.0)).min(to);
     r[from..to].iter().all(|x| x.1 <= gate)
 }
 
@@ -290,6 +290,8 @@ mod tests {
         assert!(!quiet(&s, 0.1, 1.5, 1.0));
         assert!(!quiet(&s, 0.1, 1.5, 3.0));
         assert!(quiet(&s, 0.1, 1.5, 3.6));
+        // A negative hold is no hold, not a panic.
+        assert!(quiet(&s, 0.1, -1.0, 3.6));
         assert_eq!(pulse(None, 0.2), 0.0);
         assert_eq!(pulse(Some(0.1), 0.2), 0.5);
         assert_eq!(pulse(Some(1.0), 0.2), 0.0);

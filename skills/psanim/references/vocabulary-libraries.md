@@ -952,7 +952,7 @@ Load with `/pkaudio use`.
 
 `dict  audiorules  -`
 
-Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat), /BeatGap (0.28 s between beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`). Call it in setup. An unknown key, or a value that is not a number, is an error.
+Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat), /BeatGap (0.28 s between beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`). Call it in setup. An unknown key, a value that is not a number, a negative one, or a /Gate of 1 or more is an error.
 
 ### `gatelevel`
 

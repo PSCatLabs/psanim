@@ -34,7 +34,8 @@
 
 % dict audiorules -
 %   Change any of the rules: << /Gate 0.1 >> audiorules. Call it in setup.
-%   An unknown key or a value that is not a number is an error.
+%   An unknown key, a value that is not a number, a negative one, or a
+%   /Gate of 1 or more is an error.
 /audiorules {
   dup type /dicttype ne { (audiorules takes a dictionary: << /Gate 0.1 >> audiorules) raise } if
   {
@@ -44,6 +45,10 @@
     } if
     dup type dup /integertype ne exch /realtype ne and {
       pop (audiorules: /) exch 64 string cvs strcat ( wants a number) strcat raise
+    } if
+    dup 0 lt 2 index /Gate eq 2 index 1 ge and or {
+      pop dup /Gate eq { ( wants 0 or more and below 1) } { ( wants 0 or more) } ifelse
+      exch (audiorules: /) exch 64 string cvs strcat exch strcat raise
     } if
     .aurules 3 1 roll put
   } forall
