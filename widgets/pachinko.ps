@@ -133,6 +133,7 @@ compact 1 eq {
 /holds 0 def /nspins 0 def /spinS -99 def /spinning false def /resolved true def
 /sym [3 5 1] def /prev [3 5 1] def /stops [0 0 0] def /reach false def /win false def
 /lastbusy 0 def
+/trayT 0 def                                              % when a ball last went into or out of the tray
 /jackJ -99 def /jackon false def                          % the jackpot's lights and sparks run
 /shoton false def                                         % the hammer's flash
 /millA [0 0] def /millW [0 0] def                         % windmill angles and speeds
@@ -192,7 +193,7 @@ compact 1 eq {
   % ---- idle (nothing in play, poured, spun, lit or rolling): skip the rest, so
   % catching up on a long quiet stretch costs almost nothing
   board worldcount 0 gt owed 0 gt or spinning or holds 0 gt or jackon or shoton or md or holding or
-  millW 0 get 0 ne or millW 1 get 0 ne or tray worldmoving 0 gt or tray worldcount balls cap min ne or
+  millW 0 get 0 ne or millW 1 get 0 ne or now trayT sub 3 lt or tray worldcount balls cap min ne or
   { /lastbusy now def } if
   now lastbusy sub 1 lt {                                 % a second more, for the flashes to fade
   % ---- the world
@@ -230,17 +231,21 @@ compact 1 eq {
   jackon { now jackJ sub 6 gt { /jackon false def } if } if
   shoton { now shotT sub 0.1 gt { /shoton false def } if } if
   % ---- payouts pour into the counter, and the tray follows it
-  owed 0 gt frame 2 mod 0 eq and { /owed owed 1 sub def /balls balls 1 add def } if
+  % every ball paid comes down the chute, even into a full tray (the feeder
+  % then takes as many from the far end, so the heap flows towards it)
+  /pour { tray 170 [frame 5] hash01 6 mul add 104 [frame 6] hash01 200 mul 40 add neg -20 worldadd pop /trayT now def } def
   /want balls cap min def
-  tray worldcount want lt frame 2 mod 1 eq and {             % poured down the chute, spreading along the tray
-    tray 170 [frame 5] hash01 6 mul add 104 [frame 6] hash01 200 mul 40 add neg -20 worldadd pop
+  owed 0 gt frame 2 mod 0 eq and { /owed owed 1 sub def /balls balls 1 add def pour }
+    { tray worldcount want lt frame 2 mod 1 eq and { pour } if } ifelse
+  tray worldcount want 6 add gt balls cap lt or owed 0 eq or tray worldcount want gt and {
+    /best -1 def /bk 1e9 def                              % the feeder takes from the bottom of the far end
+    tray /Balls get { dup 1 get 18 sub 3 mul 1 index 0 get add dup bk lt
+      { /bk exch def 4 get /best exch def } { pop pop } ifelse } forall
+    best 0 ge { tray best worldremove pop /trayT now def } if
   } if
-  tray worldcount want gt {                                         % the feeder takes the top ball
-    /best -1 def /by -1 def
-    tray /Balls get { dup 1 get by gt { dup 1 get /by exch def 4 get /best exch def } { pop } ifelse } forall
-    best 0 ge { tray best worldremove pop } if
-  } if
-  tray dt worldstep
+  % the tray settles within a few seconds of its last change; then it is
+  % left alone, so a ball that never quite sleeps cannot keep the board awake
+  now trayT sub 3 lt { tray dt worldstep } if
   } {
     stepsettled                                           % at rest: a live host sleeps until a press
   } ifelse

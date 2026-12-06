@@ -167,8 +167,8 @@ fn the_opening_board_sleeps_once_the_tray_has_settled() {
         m.set_signal("clock", 1000.0);
         m.set_signal("mousedown", 0.0);
     }
-    drive(&mut host, &mut every, &mut shown, 0.0, 3.0);
-    let rest = drive(&mut host, &mut every, &mut shown, 3.0 + 1.0 / 30.0, 6.0);
+    drive(&mut host, &mut every, &mut shown, 0.0, 5.0);
+    let rest = drive(&mut host, &mut every, &mut shown, 5.0 + 1.0 / 30.0, 8.0);
     assert_eq!(
         rest, 90,
         "the packed tray falls asleep and the board with it"

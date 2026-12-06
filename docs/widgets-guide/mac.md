@@ -96,8 +96,8 @@ press Control-C in the Terminal window.
 
 A game to play: `hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/pachinko.json`
 floats a pachinko machine (`widgets/pachinko.ps`) above your windows.
-Press it to fire a ball, hold it to turn the knob and stream them, and
-Command-drag to move it. Only the desktop window takes presses: the menu
+Hold it to turn the knob and let go to fire a ball at the gauge's power;
+hold until the gauge is full to fire a stream. Command-drag moves it. Only the desktop window takes presses: the menu
 bar shows a small machine with its own count (a separate copy, so it does
 not follow the game), and its panel does not take clicks.
 
