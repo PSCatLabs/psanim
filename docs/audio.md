@@ -173,9 +173,11 @@ known about 20 ms after the sound starts. A sound that stops abruptly
 
 The rule before #315 was a level rule (a frame 18 dB above the quietest
 of the 50 ms before it). On sustained music it found almost nothing: on
-Maple Leaf Rag (a 1916 piano roll, 117.5 beats a minute) 8 onsets a
-minute against about 270 that librosa finds; this rule finds 352, and
-on the fixture's sustained notes (below) every note, against one.
+Maple Leaf Rag (a 1916 piano roll, about 120 beats a minute) 8 onsets a
+minute against about 270 that librosa finds. This rule finds 352 a
+minute in the reference producer at 48 kHz, and 670 in the first 120 s
+in the macOS host from the M4A at 44.1 kHz (18 before). On the
+fixture's sustained notes (below) it finds every note, against one.
 
 ## Waveforms
 

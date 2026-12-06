@@ -845,6 +845,44 @@ mod tests {
         assert_eq!(got, offline);
     }
 
+    /// A live feed longer than a recorded bank keeps: once the oldest band
+    /// readings are let go, the scan goes on from what it remembers, the
+    /// count never goes down and the beats stay on the pulse.
+    #[test]
+    fn the_beats_go_on_when_band_readings_are_let_go() {
+        let mut s = Signals::default();
+        let cap = Signals::bank_cap(16);
+        let rows = cap + cap / 8;
+        let p = 0.5;
+        let mut last = 0;
+        for k in 0..rows {
+            let t = k as f64 * 0.01;
+            let ph = (t / p).fract() * p;
+            let v = 0.5 + 0.4 * (1.0 - ph / 0.2).max(0.0);
+            s.record_bank(audio::BAND, t, &[v; 16]);
+            s.record(audio::LEVEL, t, v);
+            if k % 100 == 99 {
+                let b = beats(&s, RULE, t);
+                assert!(b.count >= last, "{} after {last} at {t}", b.count);
+                last = b.count;
+            }
+        }
+        let first = s.tracks[&bank_name(audio::BAND, 0)].samples[0].0;
+        assert!(first > 0.0, "the readings were let go");
+        let end = (rows - 1) as f64 * 0.01;
+        // About two beats a second all along, the last on the pulse.
+        assert!(
+            (last as f64 - end * 2.0).abs() < 12.0,
+            "{last} beats in {end} s"
+        );
+        let b = beats(&s, RULE, end);
+        let off = (b.last.unwrap() / p).fract() * p;
+        assert!(
+            off.min(p - off) < 0.03,
+            "the last beat is {off} off the pulse"
+        );
+    }
+
     #[test]
     fn an_earlier_time_is_answered_from_the_beats_found() {
         let mut s = Signals::default();

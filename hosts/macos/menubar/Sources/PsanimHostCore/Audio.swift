@@ -151,6 +151,8 @@ public struct AudioAnalyzer {
     /// The flux of the newest frames, the last of them not yet decided.
     private var fluxes: [Double] = []
     private var lastOnset: Double?
+    // The onset DFT's scratch, kept between frames.
+    private var fre: [Double], fim: [Double], fore: [Double], foim: [Double]
     // The DFT's scratch, kept between rows.
     private var re: [Double], im: [Double], ore: [Double], oim: [Double]
 
@@ -171,6 +173,10 @@ public struct AudioAnalyzer {
                                            binHz: rate / Double(m), size: m)
         onsetDFT = DFTSetup(size: m)
         onsetBefore = [Double](repeating: 0, count: AudioContract.onsetBands)
+        fre = [Double](repeating: 0, count: m)
+        fim = fre
+        fore = fre
+        foim = fre
         re = [Double](repeating: 0, count: n)
         im = re
         ore = re
@@ -228,15 +234,16 @@ public struct AudioAnalyzer {
     private mutating func endFrame(into out: inout AudioOutput) {
         let m = onsetSize
         let end = (frameIndex + 1) * frame
-        var r = [Double](repeating: 0, count: m), i = [Double](repeating: 0, count: m)
-        var ore = r, oim = r
-        for j in 0..<m { r[j] = sample(end - m + j) * onsetWeights[j] }
-        onsetDFT.forward(&r, &i, &ore, &oim)
+        for j in 0..<m {
+            fre[j] = sample(end - m + j) * onsetWeights[j]
+            fim[j] = 0
+        }
+        onsetDFT.forward(&fre, &fim, &fore, &foim)
         let norm = Double(m) * onsetSumW2
         var rise = 0.0
         for (k, bs) in onsetBins.enumerated() {
             var p = 0.0
-            for (b, w) in bs { p += w * (ore[b] * ore[b] + oim[b] * oim[b]) }
+            for (b, w) in bs { p += w * (fore[b] * fore[b] + foim[b] * foim[b]) }
             let v = AudioContract.scale(2 * (p / norm).squareRoot())
             rise += max(0, v - onsetBefore[k])
             onsetBefore[k] = v

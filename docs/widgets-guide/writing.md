@@ -267,8 +267,9 @@ differently:
 A live feed has onsets, not beats: on a piano rag nearly every note is
 an onset. pkaudio's beats follow the music's tempo, found from the
 recorded bands: about 3 s into the music, a beat every period, kept in
-line with the strongest flux and the bass (on Maple Leaf Rag, 123 a
-minute against its 117.5). Until then, and in music with no steady pulse,
+line with the strongest flux and the bass (on Maple Leaf Rag, 122 a
+minute; librosa, as a reference, puts its tempo at 117.5 and its beats a
+median 0.49 s apart, 123 a minute). Until then, and in music with no steady pulse,
 a beat is an onset on an accent (`audio.level` at least 0.3 and rising
 over the second before) at least 0.28 s after the last. A file the
 analyzer read gives real beats (`audio.beat`), and then those are used.
