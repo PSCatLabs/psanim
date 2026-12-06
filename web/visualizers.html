@@ -192,8 +192,9 @@ let lastTick = 0;
 (function sample(now) {
   requestAnimationFrame(sample);
   // A tab that was hidden (animation frames stop) or a page that stalled says nothing about the
-  // visualizer's cost: the window being timed is thrown away.
-  const gap = now - lastTick > 250;
+  // visualizer's cost: the window being timed is thrown away. Not where the widget draws on the
+  // page's own thread (no Worker): there a long gap is the drawing, which is what is judged.
+  const gap = now - lastTick > 250 && w.thread !== "main";
   lastTick = now;
   if (document.visibilityState !== "visible" || !w.visible) { if (judge) judge.hidden = true; return; }
   if (gap && judge && !judge.done) restartJudging();
