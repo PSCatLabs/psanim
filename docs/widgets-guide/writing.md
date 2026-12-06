@@ -264,6 +264,11 @@ differently:
 | `0.2 beatpulse`, `0.2 onsetpulse` | a flash on each beat or onset, fading over 0.2 s |
 | `8 audiopattern` | which pattern of 8 beats this is: change formation when it changes |
 | `audioquiet` | true once the sound has been quiet for 1.5 s |
+| `quietsince` | when the sound was last above the quiet level (now while it is) |
+| `audiotempo`, `audiobeatphase` | the tempo the beats follow (0 if none), and how far through the beat now is, 0 to 1 |
+| `n audiobeattime` | the time of the nth most recent beat, 0 the newest |
+| `/audio.level 0.4 1 audiophase` | the integral of 0.4 + 1 × the level: a position whose speed follows the music |
+| `/audio.level 0.4 1 t audiophaseat` | the same as it was at time t |
 | `<< /Gate 0.1 >> audiorules` | change the rules, in setup |
 
 A live feed has onsets, not beats: on a piano rag nearly every note is
@@ -297,15 +302,25 @@ note of a piano over its own ringing, some 350 a minute on Maple Leaf
 Rag. So `onsetpulse` flickers on busy music: flash on beats
 (`beatpulse`), and keep onsets for small sparks.
 
-`tunnel.ps` (rings rushing down a tunnel) is the one to read for things that are launched and then fly: each ring is launched at a moment on a grid or at a kick and is drawn from its age, with no state kept, the kicks found in a few seconds of `signalbetween` history.
-
 **A speed that follows the energy.** A frame has no memory, so motion
-whose speed varies cannot be added up frame by frame. `synthwave.ps`
-shows the way: its grid lines and sun stripes are born on a fixed lattice
-of times, and each sits where its own journey has taken it, the integral
-of the speed since its birth, summed from one `signalbetween` read of
-`audio.level` on a grid of times (read its header). The same program runs
-live and from a CSV, stops when `audioquiet`, and sleeps in silence.
+whose speed varies cannot be added up frame by frame. `audiophase` does
+it natively: `/audio.level base k audiophase` is the integral over time
+of base + k × the level, each reading holding until the next. It costs
+the same every frame, goes on across old readings let go, is the same
+live and from a CSV, and stops at the moment `audioquiet` turns true, so
+a picture drawn from it comes to rest where it is (no jump to a resting
+picture) and goes on from there when the sound comes back. `lasers.ps`
+sweeps its beams by it. `synthwave.ps` puts its grid lines and sun
+stripes on a lattice of it: evenly spaced, rushing in as it grows.
+
+`tunnel.ps` (rings rushing down a tunnel) is the one to read for things that are launched and then fly: a ring is launched every 0.2 of the tunnel's travel (`audiophase`) and at each of the last beats (`n audiobeattime`, the travel then from `audiophaseat`), and its depth is how far the tunnel has travelled since, with no state kept.
+
+**In time with the beat.** `audiotempo` and `audiobeatphase` give the
+tempo the beats follow and how far through the beat now is: a sway or a
+step can move in time between beats, not only jump on them. They are 0
+while no tempo is followed (the first seconds, music with no steady
+pulse), so keep a fallback. The catalog's Twiddle, listening (`/Beat
+/audio`), takes each step as long as the tempo's beat.
 
 `scope.ps` (an oscilloscope) is the one to read for drawing the waveform banks: `/audio.wave.l 128 signalbank` and `.r`, already triggered by the producer, a gain that follows a peak hold of `audio.level` (the banks have no past to read), a bloom under the trace instead of a persistent fade (which could not sleep), and `/audio.wave.l.0 hassignal` for a host that gives none.
 

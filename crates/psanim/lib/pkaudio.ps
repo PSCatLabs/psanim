@@ -17,6 +17,12 @@
 %   d onsetpulse -> u                  1 on an onset, fading to 0 over d s
 %   n audiopattern -> i                which pattern of n beats this is
 %   audioquiet -> bool                 has the sound been quiet a while?
+%   quietsince -> t                    when the sound was last above /QuietLevel
+%   audiotempo -> bpm                  the tempo followed, 0 if none
+%   audiobeatphase -> u                how far through the beat, 0 to 1
+%   n audiobeattime -> t               the time of the nth most recent beat
+%   /name base k audiophase -> phase   the integral of base + k * the signal
+%   /name base k t audiophaseat -> phase   the same at time t, no later than now
 %
 % The beats follow the music's tempo, found from the recorded bands; while
 % no tempo is followed, a beat is an onset on an accent (its level clears
@@ -132,3 +138,49 @@
 %   last /QuietFor seconds, or there is no audio feed: the moment every
 %   visualizer goes to sleep.
 /audioquiet { .aurules /QuietLevel get .aurules /QuietFor get .audioquiet } bind def
+
+% quietsince t
+%   The movie time the sound was last above /QuietLevel: now while it is,
+%   minus a million if it never was. In a quiet, steady, so a frame can
+%   still sleep.
+/quietsince { .aurules /QuietLevel get .quietsince } bind def
+
+% audiotempo bpm
+%   The tempo the beats follow, in beats a minute; 0 while they follow none
+%   (a beat from an accent, a producer's beats, or two periods with no beat).
+/audiotempo { .aurules /BeatLevel get .aurules /BeatGap get .audiotempo } bind def
+
+% audiobeatphase u
+%   How far through the beat now is: 0 at a beat, rising to 1 when the next
+%   is due (held at 1 if it is late); 0 while no tempo is followed. Changes
+%   every frame, as sinceaudiobeat does.
+/audiobeatphase { .aurules /BeatLevel get .aurules /BeatGap get .audiobeatphase } bind def
+
+% n audiobeattime t
+%   The movie time of the nth most recent beat, 0 the newest; minus a
+%   million when there have not been n + 1 beats (or they were let go).
+%   Steady between beats.
+/audiobeattime {
+  dup type /integertype ne {
+    pop (audiobeattime takes a whole number, 0 or more: 0 audiobeattime) raise
+  } if
+  .aurules /BeatLevel get .aurules /BeatGap get .audiobeattime
+} bind def
+
+% /name base k audiophase phase
+%   The integral over time of base + k * the signal, each reading holding
+%   until the next: a position whose speed follows the music. It stops
+%   once no reading of the signal has been above /QuietLevel for /QuietFor
+%   seconds (for audio.level, the moment audioquiet turns true), so a quiet
+%   frame can sleep, and goes on from there when the sound comes back.
+%   O(1) a frame, and the same live and offline.
+/audiophase {
+  .aurules /QuietLevel get .aurules /QuietFor get .audiophase
+} bind def
+
+% /name base k t audiophaseat phase
+%   audiophase as it was at movie time t (now, if t is later): where
+%   something launched at t started, for its distance travelled since.
+/audiophaseat {
+  .aurules /QuietLevel get .aurules /QuietFor get .audiophaseat
+} bind def

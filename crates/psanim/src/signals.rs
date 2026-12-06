@@ -81,6 +81,9 @@ pub struct Signals {
     /// or `events` directly after a frame has been drawn must not rely on it
     /// (a copy, `clone`, starts without one).
     pub(crate) scan_memo: crate::listen::ScanMemo,
+    /// The `audiophase` integrals so far, so the next frame goes on from
+    /// them; forgotten for a signal whose readings change as `scan_memo`'s.
+    pub(crate) phase_memo: crate::listen::PhaseMemo,
 }
 
 /// The oldest events of a live event track, no longer kept one by one.
@@ -114,6 +117,7 @@ impl Signals {
         if name == crate::audio::LEVEL || name.starts_with("audio.band.") {
             self.scan_memo = Default::default();
         }
+        self.phase_memo.forget(name);
         self.tracks.insert(name.to_string(), Track::constant(value));
     }
 
@@ -130,14 +134,16 @@ impl Signals {
     fn record_capped(&mut self, name: &str, t: f64, value: f64, cap: usize) {
         // A level or band reading at or before the newest one changes
         // readings the beat scan may have decided on: it starts again.
-        if (name == crate::audio::LEVEL || name.starts_with("audio.band."))
-            && self
-                .tracks
-                .get(name)
-                .and_then(|tr| tr.samples.last())
-                .is_some_and(|s| s.0 >= t)
-        {
-            self.scan_memo = Default::default();
+        let again = self
+            .tracks
+            .get(name)
+            .and_then(|tr| tr.samples.last())
+            .is_some_and(|s| s.0 >= t);
+        if again {
+            if name == crate::audio::LEVEL || name.starts_with("audio.band.") {
+                self.scan_memo = Default::default();
+            }
+            self.phase_memo.forget(name);
         }
         let track = match self.tracks.get_mut(name) {
             Some(track) => track,
@@ -351,6 +357,7 @@ impl Signals {
     /// Merge `other` into this set; its entries replace same-named ones.
     pub fn extend(&mut self, other: Signals) {
         self.scan_memo = Default::default();
+        self.phase_memo = Default::default();
         self.tracks.extend(other.tracks);
         for name in other.events.keys().chain(other.dropped.keys()) {
             self.dropped.remove(name);

@@ -5,26 +5,25 @@
 % names (docs/audio.md), so it runs from a --signals CSV, the microphone or
 % a file.
 %
-%   the grid       its speed is the energy: every line travels in at
-%                  1.5 + 3 * level^2 units a second (level gated, 0 to 1),
-%                  and each beat jolts the whole grid forward and brightens
-%                  it
+%   the grid       its speed is the energy: the lines travel in at about
+%                  1.7 units a second in a soft passage and 3 when it is
+%                  loud, and each beat jolts the whole grid forward and
+%                  brightens it
 %   the sun        swells on the beat (and, in the menu bar, with the bass);
 %                  its stripes drift down at a speed that follows the energy too
 %   the mountains  the 16 bands, mirrored, bass in the middle (panel)
 %   the stars      twinkle with the treble (panel)
-%   silence        (audioquiet) the grid stops, the mountains lie flat and
-%                  the stars hold still; the frame reads no clock, so the
-%                  host sleeps through it
+%   silence        (audioquiet) the grid and the stripes stop where they
+%                  are, the mountains lie flat and the stars hold still;
+%                  the frame reads no clock, so the host sleeps through it
 %
 % A frame has no memory, so a speed that varies cannot be added up frame
-% by frame. Instead every line (and every stripe) is born on a fixed
-% lattice of times, and sits where its own journey has taken it: the depth
-% it was born at, less the integral of its speed since then. One read of
-% audio.level on a grid of times gives every journey (a running sum, in
-% `history`), and the lines of one moment need only the last few seconds.
-% A line keeps its spacing for life, so a loud passage spreads the lines
-% apart and a beat's burst of speed streams in as a wide gap.
+% by frame. pkaudio's audiophase does it: the integral over time of a speed
+% that follows audio.level, which stops when the sound goes quiet (at the
+% moment audioquiet turns true). The lines sit on a lattice of that
+% travel, evenly spaced, and move as it grows; so do the stripes, with
+% their own speed. When the sound stops the picture stops where it is, and
+% goes on from there when it comes back.
 %
 % /Compact 1 (the menu bar): the sun and the grid in white, on nothing.
 % /Compact 0 (the panel): the whole picture.
@@ -35,10 +34,6 @@
 % and the strokes of the grid. At 30 fps that is about 4% of a core; the
 % macOS host's menu-bar view drew all 30 frames a second from a real song.
 % Silence is still, and the engine sleeps through it.
-%
-% A known limit: the grid and stripes creep for the 1.5 s before audioquiet
-% turns true, then settle to a regular rest picture (a shift of under one
-% line spacing). Joining them seamlessly needs the time the quiet began.
 /Compact 0 param /compact exch def
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Synthwave) >> animation }
@@ -60,10 +55,12 @@ compact 1 eq {
   /s0 8 def /sg 9 def /Ds 1.2 def
   /thmin 1 def /thmax 5 def
 } ifelse
-/gdt 0.1 def                     % the grid of times the level is read on
-/lag 0.05 def                   % a live reading can be this late: sums end before it
-% The seconds of past to sum: the longest journey before it leaves the view.
-/Wsec Zf Zn sub v0 div sunK s0 div max 0.5 add def
+% The speeds as audiophase takes them, base + k * audio.level: v0 + gv *
+% e^2 for the gated level e, fitted through a soft passage (level 0.3) and
+% a loud one (0.75). The lattices' spacing is the distance travelled in a
+% lattice step at a middling level (0.6), as the old lines were spaced.
+/gk gv 1.044 mul def  /gb v0 gv 0.253 mul sub def  /Dz gb gk 0.6 mul add Dl mul def
+/sk sg 1.044 mul def  /sb s0 sg 0.253 mul sub def  /Dk sb sk 0.6 mul add Ds mul def
 /Jolt 0.1 def                   % how far a beat throws the grid forward, in depth units
 
 % ---------------------------------------------------------------- colours
@@ -87,70 +84,26 @@ compact 1 eq {
   } for
 ] def
 
-% ---------------------------------------------------------------- history
-% Sets the running sum of the gated level on the grid of times:
-%   tnow        the movie's clock          i0 i1   first and last grid index
-%   ecum[i]     the sum of the energy (the gated level, squared) from grid
-%               index i0 to i0+i
-%   elast, etot the energy at the last grid time; the sum up to now
-/history {
-  signaltime /tnow exch def
-  tnow lag sub gdt div floor cvi /i1 exch def
-  tnow Wsec sub gdt div floor cvi /i0 exch def
-  /ev /audio.level i0 gdt mul i1 gdt mul i1 i0 sub 1 add signalbetween def
-  /evn ev length def
-  /ecum evn array def
-  ecum 0 0 put
-  /eprev ev 0 get gatelevel dup mul def
-  1 1 evn 1 sub {
-    /ei exch def
-    /ecur ev ei get gatelevel dup mul def
-    ecum ei ecum ei 1 sub get eprev ecur add 0.5 mul gdt mul add put
-    /eprev ecur def
-  } for
-  /elast eprev def
-  /etot ecum evn 1 sub get elast tnow i1 gdt mul sub mul add def
-} def
-
-% b efrom -> the sum of the energy from time b (a multiple of gdt) to now
-/efrom {
-  dup i1 gdt mul ge
-    { tnow exch sub elast mul }
-    { gdt div round cvi i0 sub ecum exch get etot exch sub }
-  ifelse
-} def
-
 % ------------------------------------------------------------ what moves
-% The floor's depths: a line born at time b has gone v0 + gv * level, the
-% whole way, and the beat's jolt takes all of them nearer.
+% The floor's depths, nearest last: lines a lattice of the travel apart,
+% coming in from Zf as it grows, and the beat's jolt takes all of them
+% nearer.
 /rundepths {
-  tnow Dl div floor cvi /jhi exch def
-  i0 gdt mul Dl div 0.001 add ceiling cvi /jlo exch def
-  /jolt sinceaudiobeat dup 0.25 lt { 720 mul sin Jolt mul } { pop 0 } ifelse def
-  [ jhi -1 jlo {
-      Dl mul /b exch def
-      Zf v0 tnow b sub mul sub gv b efrom mul sub jolt sub
+  /zph /audio.level gb gk audiophase def
+  [ zph Dz div floor cvi -1 zph Zf Zn sub sub Dz div ceiling cvi {
+      Dz mul zph exch sub Zf exch sub jolt sub
       dup Zn lt { pop } if
     } for
   ]
 } def
 % The stripes' heights above the horizon, lowest first.
 /runstripes {
-  tnow Ds div floor cvi /jhi exch def
-  i0 gdt mul Ds div 0.001 add ceiling cvi /jlo exch def
-  [ jlo 1 jhi {
-      Ds mul /b exch def
-      sunK s0 tnow b sub mul sub sg b efrom mul sub
+  /sph /audio.level sb sk audiophase def
+  [ sph sunK thmax 2 div add sub Dk div ceiling cvi 1 sph Dk div floor cvi {
+      Dk mul sph exch sub sunK exch sub
       dup thmax 2 div neg lt { pop } if
     } for
   ]
-} def
-% At rest, the same as an idle grid would be (v0 and no more), from phase 0.
-/restdepths {
-  [ Zf Zn sub v0 Dl mul div floor cvi -1 0 { Dl mul v0 mul Zf exch sub } for ]
-} def
-/reststripes {
-  [ sunK s0 Ds mul div floor cvi -1 0 { Ds mul s0 mul sunK exch sub } for ]
 } def
 % stripe heights -> [c0 d0 c1 d1 ...], the heights each gap covers
 /gapsof {
@@ -317,11 +270,12 @@ compact 1 eq {
   audioquiet /quiet exch def
   quiet {
     /kick 0 def /treble 0 def /bass 0 def /bd [ 16 { 0 } repeat ] def
-    restdepths /zs exch def
-    reststripes gapsof /gaps exch def
+    /jolt 0 def
+    rundepths /zs exch def
+    runstripes gapsof /gaps exch def
   } {
-    history
     /kick 0.2 beatpulse def
+    /jolt sinceaudiobeat dup 0.25 lt { 720 mul sin Jolt mul } { pop 0 } ifelse def
     compact 1 eq {                  % the menu bar's sun swells with the bass
       /bass 0 4 0.04 bandheld 1 4 0.04 bandheld add 2 4 0.04 bandheld add 3 div def
     } if

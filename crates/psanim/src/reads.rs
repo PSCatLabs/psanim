@@ -36,7 +36,7 @@ use std::cell::{Cell, RefCell};
 use crate::audio;
 use crate::ctx::last_step_at;
 use crate::engine::{Meta, Mode};
-use crate::listen::{self, BeatRule};
+use crate::listen::{self, BeatRule, PhaseRule};
 use crate::signals::Signals;
 
 /// The most input reads one frame keeps. A frame past it is never called
@@ -70,6 +70,11 @@ pub(crate) enum Probe {
     OnsetPulse(f64),
     /// pkaudio's `audioquiet`: gate and hold.
     Quiet(f64, f64),
+    /// pkaudio's `audiophase`: the integral of a signal under a rule, now
+    /// or (`audiophaseat`) at a movie time, no later than now.
+    Phase(String, PhaseRule, Option<f64>),
+    /// pkaudio's `quietsince`: the gate.
+    QuietSince(f64),
 }
 
 /// What a pkaudio beat word reads of the beats.
@@ -82,6 +87,12 @@ pub(crate) enum BeatRead {
     /// A light that is 1 on a beat and fades to 0 over these seconds:
     /// steady at 0 between beats, so a frame that reads it can sleep.
     Pulse(f64),
+    /// The tempo in beats a minute (0 when none is followed).
+    Tempo,
+    /// How far through the beat (0 to 1; 0 when no tempo is followed).
+    Through,
+    /// The time of the nth most recent beat (a million before 0 when not known).
+    Time(usize),
 }
 
 /// What a probe answered.
@@ -143,12 +154,24 @@ impl Probe {
                     BeatRead::Count => Answer::Int(b.count as i64),
                     BeatRead::Since => Answer::Real(since.unwrap_or(1.0e6)),
                     BeatRead::Pulse(d) => Answer::Real(listen::pulse(since, *d)),
+                    BeatRead::Tempo => Answer::Real(listen::tempo(&b, g).map_or(0.0, |t| t.0)),
+                    BeatRead::Through => Answer::Real(listen::tempo(&b, g).map_or(0.0, |t| t.1)),
+                    BeatRead::Time(n) => {
+                        Answer::Real(listen::beat_time(signals, *rule, g, *n).unwrap_or(-1.0e6))
+                    }
                 }
             }
             Probe::OnsetPulse(d) => {
                 Answer::Real(listen::pulse(signals.last_event(audio::ONSET, g).0, *d))
             }
             Probe::Quiet(gate, hold) => Answer::Bool(listen::quiet(signals, *gate, *hold, g)),
+            Probe::Phase(name, rule, at) => {
+                let t = at.map_or(g, |t| t.min(g));
+                Answer::Real(listen::phase(signals, name, *rule, t))
+            }
+            Probe::QuietSince(gate) => {
+                Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
+            }
         }
     }
 
@@ -161,10 +184,11 @@ impl Probe {
             | Probe::Since(n)
             | Probe::Count(n)
             | Probe::Has(n)
-            | Probe::Bank(n, _) => n,
+            | Probe::Bank(n, _)
+            | Probe::Phase(n, _, _) => n,
             Probe::Beat(..) => audio::ONSET,
             Probe::OnsetPulse(_) => audio::ONSET,
-            Probe::Quiet(..) => audio::LEVEL,
+            Probe::Quiet(..) | Probe::QuietSince(_) => audio::LEVEL,
         }
     }
 

@@ -51,7 +51,7 @@
 //! readings it holds; after readings were let go, that can place beats
 //! differently from the original.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use crate::audio;
@@ -572,18 +572,67 @@ impl Scan {
             period: last.and_then(|b| (b.1 > 0.0).then_some(b.1)),
         }
     }
+
+    /// The time of the `n`th most recent beat that counts by `g`, if kept.
+    fn time_back(&self, g: f64, n: usize) -> Option<f64> {
+        let mut i = self.beats.partition_point(|b| b.0 <= g);
+        while i > 0 && self.beats[i - 1].2 > g {
+            i -= 1;
+        }
+        i.checked_sub(n + 1).map(|i| self.beats[i].0)
+    }
 }
 
 /// The beats at movie time `g` under `rule`: `audio.beat` where the
 /// producer gives it, else the live rule.
 pub(crate) fn beats(s: &Signals, rule: BeatRule, g: f64) -> Beats {
-    if s.events.contains_key(audio::BEAT) || s.dropped.contains_key(audio::BEAT) {
-        let (last, count) = s.last_event_at(audio::BEAT, g);
-        return Beats {
+    scanned(
+        s,
+        rule,
+        g,
+        |scan| scan.upto(g),
+        |count, last| Beats {
             count,
             last,
             period: None,
-        };
+        },
+    )
+}
+
+/// The time of the `n`th most recent beat counted by movie time `g` (0
+/// the newest), if it is still known: beats let go (the producer's past
+/// [`Signals::MAX_EVENTS`], the scan's past its own cap) are not.
+pub(crate) fn beat_time(s: &Signals, rule: BeatRule, g: f64, n: usize) -> Option<f64> {
+    if s.events.contains_key(audio::BEAT) || s.dropped.contains_key(audio::BEAT) {
+        let times = s.events.get(audio::BEAT)?;
+        let kept = times.partition_point(|e| *e <= g);
+        return kept.checked_sub(n + 1).map(|i| times[i]);
+    }
+    scanned(s, rule, g, |scan| scan.time_back(g, n), |_, _| None)
+}
+
+/// The tempo at `g` in beats a minute, and how far through the beat it
+/// is (0 at a beat, 1 when the next is due): while the beats follow a
+/// tempo and the last came within two periods; none otherwise.
+pub(crate) fn tempo(b: &Beats, g: f64) -> Option<(f64, f64)> {
+    let (last, p) = (b.last?, b.period?);
+    let x = (g - last).max(0.0) / p;
+    (x < 2.0).then(|| (60.0 / p, x.min(1.0)))
+}
+
+/// Run the remembered scan to `g` under `rule` and read it with `f`; or,
+/// where the producer gives beats (`audio.beat`), give `producer` their
+/// count and the last one's time.
+fn scanned<R>(
+    s: &Signals,
+    rule: BeatRule,
+    g: f64,
+    f: impl FnOnce(&Scan) -> R,
+    producer: impl FnOnce(usize, Option<f64>) -> R,
+) -> R {
+    if s.events.contains_key(audio::BEAT) || s.dropped.contains_key(audio::BEAT) {
+        let (last, count) = s.last_event_at(audio::BEAT, g);
+        return producer(count, last);
     }
     let empty = Vec::new();
     let onsets = s.events.get(audio::ONSET).unwrap_or(&empty);
@@ -603,7 +652,194 @@ pub(crate) fn beats(s: &Signals, rule: BeatRule, g: f64) -> Beats {
     if g >= scan.at {
         scan.run(b.as_ref(), recorded_level(s), onsets, g);
     }
-    scan.upto(g)
+    f(scan)
+}
+
+/// What `audiophase` integrates: `base + k * v` for each reading `v` of
+/// the signal, while the sound is not quiet (a reading above `gate` in the
+/// last `hold` seconds, `audioquiet`'s rule).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PhaseRule {
+    pub base: f64,
+    pub k: f64,
+    pub gate: f64,
+    pub hold: f64,
+}
+
+impl PhaseRule {
+    fn key(&self, name: &str) -> (String, [u64; 4]) {
+        let bits = [self.base, self.k, self.gate, self.hold].map(f64::to_bits);
+        (name.to_string(), bits)
+    }
+}
+
+/// Where an integral has got to: just after the reading at `at` (none
+/// yet: before the first), the sum up to it, the speed it set, until when
+/// the sound counts as heard, the smallest gap between two readings so far
+/// (infinite before the second), and whether the signal is one a host sets
+/// (`held`: its one value stands until it is set again).
+#[derive(Clone, Copy, Debug)]
+struct Phase {
+    at: f64,
+    sum: f64,
+    speed: f64,
+    heard_until: f64,
+    gap: f64,
+    held: bool,
+}
+
+impl Phase {
+    fn start(recorded: bool) -> Phase {
+        Phase {
+            at: f64::NEG_INFINITY,
+            sum: 0.0,
+            speed: 0.0,
+            heard_until: f64::NEG_INFINITY,
+            gap: f64::INFINITY,
+            held: !recorded,
+        }
+    }
+
+    /// The integral from the reading at `at` to `t` (no reading between).
+    /// For a recorded signal, at most the smallest gap past it: the next
+    /// reading of a feed on a steady grid (the audio contract's 10 ms rows)
+    /// comes no sooner, so readings not yet in can only add to it and the
+    /// phase never steps back. Nothing past the first reading, before a
+    /// gap is known; a held value, all the way.
+    fn tail(&self, t: f64) -> f64 {
+        if self.at == f64::NEG_INFINITY {
+            return self.sum;
+        }
+        let reach = if self.held {
+            f64::INFINITY
+        } else if self.gap.is_finite() {
+            self.gap
+        } else {
+            0.0
+        };
+        let end = t.min(self.heard_until).min(self.at + reach).max(self.at);
+        self.sum + self.speed * (end - self.at)
+    }
+
+    /// Go on through the reading `(t, v)`.
+    fn through(&mut self, t: f64, v: f64, rule: &PhaseRule) {
+        if self.at > f64::NEG_INFINITY {
+            let end = t.min(self.heard_until).max(self.at);
+            self.sum += self.speed * (end - self.at);
+            self.gap = self.gap.min(t - self.at);
+        }
+        self.at = t;
+        self.speed = rule.base + rule.k * v;
+        if v > rule.gate {
+            // A held value above the gate is heard for as long as it stands.
+            self.heard_until = if self.held {
+                f64::INFINITY
+            } else {
+                t + rule.hold.max(0.0)
+            };
+        }
+    }
+}
+
+/// One remembered integral: where it got to, and a checkpoint about every
+/// second for an earlier time.
+#[derive(Clone, Debug)]
+struct PhaseRun {
+    now: Phase,
+    marks: Vec<Phase>,
+}
+
+/// How often a [`PhaseRun`] keeps a checkpoint, in movie seconds, and how
+/// many it keeps (the oldest half go past it).
+const PHASE_MARK: f64 = 1.0;
+const PHASE_MARKS: usize = 4096;
+/// The most integrals remembered at once; past it they start again.
+const PHASE_RUNS: usize = 32;
+
+/// The remembered `audiophase` integrals, by signal and rule. Copies of a
+/// [`Signals`] start without them, and two sets of signals compare equal
+/// whatever they remember.
+#[derive(Debug, Default)]
+pub struct PhaseMemo(Mutex<HashMap<(String, [u64; 4]), PhaseRun>>);
+
+impl Clone for PhaseMemo {
+    fn clone(&self) -> Self {
+        PhaseMemo::default()
+    }
+}
+
+impl PartialEq for PhaseMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl PhaseMemo {
+    /// Forget the integrals of `name` (its readings changed).
+    pub(crate) fn forget(&mut self, name: &str) {
+        let m = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
+        if !m.is_empty() {
+            m.retain(|k, _| k.0 != name);
+        }
+    }
+}
+
+/// `audiophase`: the integral of `base + k * v` over the readings of
+/// `name` up to movie time `g`, each reading holding until the next, and
+/// nothing while the sound is quiet. A function of the readings at or
+/// before `g` only, whatever was asked before; it goes on across readings
+/// let go. 0 with no readings.
+pub(crate) fn phase(s: &Signals, name: &str, rule: PhaseRule, g: f64) -> f64 {
+    let Some(track) = s.tracks.get(name) else {
+        return 0.0;
+    };
+    let r = &track.samples;
+    let start = Phase::start(recorded(track));
+    let mut memo = s.phase_memo.0.lock().unwrap_or_else(|e| e.into_inner());
+    if memo.len() >= PHASE_RUNS && !memo.contains_key(&rule.key(name)) {
+        memo.clear();
+    }
+    let run = memo.entry(rule.key(name)).or_insert_with(|| PhaseRun {
+        now: start,
+        marks: Vec::new(),
+    });
+    // The readings at or before g. (An earlier time starts from the
+    // checkpoint before it, or the first reading kept.)
+    let upto = r.partition_point(|x| x.0 <= g);
+    if g >= run.now.at {
+        let mut i = r.partition_point(|x| x.0 <= run.now.at);
+        while i < upto {
+            let (t, v) = r[i];
+            run.now.through(t, v, &rule);
+            let due = run.marks.last().is_none_or(|m| t >= m.at + PHASE_MARK);
+            if due {
+                if run.marks.len() >= PHASE_MARKS {
+                    run.marks.drain(..PHASE_MARKS / 2);
+                }
+                run.marks.push(run.now);
+            }
+            i += 1;
+        }
+        return run.now.tail(g);
+    }
+    let k = run.marks.partition_point(|m| m.at <= g);
+    let mut p = k.checked_sub(1).map_or(start, |k| run.marks[k]);
+    for &(t, v) in &r[r.partition_point(|x| x.0 <= p.at)..upto] {
+        p.through(t, v, &rule);
+    }
+    p.tail(g)
+}
+
+/// `quietsince`: `g` while the level at `g` is above `gate`, else the time
+/// of the last reading above it; none if there is none.
+pub(crate) fn quiet_since(s: &Signals, gate: f64, g: f64) -> Option<f64> {
+    let track = s.tracks.get(audio::LEVEL)?;
+    if track.at(g) > gate {
+        return Some(g);
+    }
+    let r = &track.samples;
+    let to = r.partition_point(|x| x.0 <= g);
+    r[..to].iter().rev().find(|x| x.1 > gate).map(|x| x.0)
 }
 
 /// Whether the sound is quiet at movie time `g`: no `audio.level` reading
@@ -881,6 +1117,210 @@ mod tests {
             off.min(p - off) < 0.03,
             "the last beat is {off} off the pulse"
         );
+    }
+
+    /// While following, the tempo is the music's, the phase runs 0 to 1
+    /// between beats, and the beat times back are the beats counted.
+    #[test]
+    fn the_tempo_the_phase_and_the_beats_before() {
+        let mut s = Signals::default();
+        pulse_bands(&mut s, 120.0, 0.0, 20.0, 20.0);
+        let g = 15.25;
+        let b = beats(&s, RULE, g);
+        let (bpm, u) = tempo(&b, g).expect("a tempo at 15 s");
+        assert!((bpm - 120.0).abs() < 2.0, "{bpm}");
+        let last = b.last.unwrap();
+        assert_eq!(beat_time(&s, RULE, g, 0), Some(last));
+        assert!((u - (g - last) * bpm / 60.0).abs() < 1e-9, "{u}");
+        let before = beat_time(&s, RULE, g, 1).unwrap();
+        assert!((last - before - 0.5).abs() < 0.03, "{before} {last}");
+        // The count back matches the count at an earlier time.
+        assert_eq!(beats(&s, RULE, before).last, Some(before));
+        assert_eq!(beat_time(&s, RULE, g, b.count), None);
+        // Well after the music: no tempo.
+        assert_eq!(tempo(&beats(&s, RULE, 25.0), 25.0), None);
+    }
+
+    #[test]
+    fn the_beat_times_back_of_a_producer_are_its_beats() {
+        let mut s = Signals::default();
+        for t in [1.0, 1.5, 2.0] {
+            s.push_event(audio::BEAT, t);
+        }
+        assert_eq!(beat_time(&s, RULE, 1.7, 0), Some(1.5));
+        assert_eq!(beat_time(&s, RULE, 1.7, 1), Some(1.0));
+        assert_eq!(beat_time(&s, RULE, 1.7, 2), None);
+        assert_eq!(tempo(&beats(&s, RULE, 1.7), 1.7), None);
+    }
+
+    const PH: PhaseRule = PhaseRule {
+        base: 0.2,
+        k: 1.5,
+        gate: 0.1,
+        hold: 1.5,
+    };
+
+    fn level_at(t: f64) -> f64 {
+        if (20.0..30.0).contains(&t) {
+            0.0
+        } else {
+            0.5 + 0.3 * (t * 2.1).sin()
+        }
+    }
+
+    /// Asked frame by frame as the readings arrive, asked once at the end,
+    /// asked out of order: the same bits.
+    #[test]
+    fn the_phase_is_the_same_however_it_is_asked() {
+        let mut whole = Signals::default();
+        for k in 0..4000 {
+            let t = k as f64 * 0.01;
+            whole.record(audio::LEVEL, t, level_at(t));
+        }
+        let mut live = Signals::default();
+        let mut frames = Vec::new();
+        for k in 0..4000 {
+            let t = k as f64 * 0.01;
+            live.record(audio::LEVEL, t, level_at(t));
+            if k % 3 == 0 {
+                let g = t + 0.004;
+                frames.push((g, phase(&live, audio::LEVEL, PH, g)));
+            }
+        }
+        for &(g, v) in &frames {
+            let fresh = whole.clone();
+            assert_eq!(
+                phase(&fresh, audio::LEVEL, PH, g).to_bits(),
+                v.to_bits(),
+                "{g}"
+            );
+        }
+        // Later, then earlier, from the same memo.
+        let late = phase(&whole, audio::LEVEL, PH, 39.0);
+        for &(g, v) in frames.iter().rev().step_by(37) {
+            assert_eq!(
+                phase(&whole, audio::LEVEL, PH, g).to_bits(),
+                v.to_bits(),
+                "{g}"
+            );
+        }
+        assert_eq!(phase(&whole, audio::LEVEL, PH, 39.0), late);
+        // It rises, and stops in the quiet: 1.5 s after the last reading
+        // above the gate, until the sound is back.
+        let at = |g| phase(&whole, audio::LEVEL, PH, g);
+        assert!(at(10.0) > at(5.0));
+        let stop = at(21.6);
+        assert!(stop > at(21.0));
+        assert_eq!(at(25.0), stop);
+        assert_eq!(at(29.99), stop);
+        assert!(at(31.0) > stop);
+        // Never backwards.
+        assert!(frames.windows(2).all(|w| w[1].1 >= w[0].1));
+    }
+
+    /// A live feed whose readings arrive 50 ms late: the phase never steps
+    /// back, and lands where the whole file's does once they are in.
+    #[test]
+    fn a_late_feed_never_steps_the_phase_back() {
+        let csv = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../widgets/visualizers/fixture/music.csv"
+        ))
+        .unwrap();
+        let whole = Signals::from_csv(&csv).unwrap();
+        let rows = whole.tracks[audio::LEVEL].samples.clone();
+        let mut live = Signals::default();
+        let (mut next, mut last) = (0, 0.0);
+        for f in 0..(45.0 * 30.0) as usize {
+            let g = f as f64 / 30.0;
+            while next < rows.len() && rows[next].0 <= g - 0.05 {
+                live.record(audio::LEVEL, rows[next].0, rows[next].1);
+                next += 1;
+            }
+            let v = phase(&live, audio::LEVEL, PH, g);
+            assert!(v >= last, "back from {last} to {v} at {g}");
+            last = v;
+        }
+        let g = rows[next - 1].0;
+        assert_eq!(
+            phase(&live, audio::LEVEL, PH, g).to_bits(),
+            phase(&whole, audio::LEVEL, PH, g).to_bits()
+        );
+    }
+
+    /// Past the readings a track keeps, the phase goes on from where it
+    /// was, as the sum of base + k * v over the readings.
+    #[test]
+    fn the_phase_goes_on_when_readings_are_let_go() {
+        let mut s = Signals::default();
+        let n = Signals::MAX_RECORDED + Signals::MAX_RECORDED / 8;
+        let mut want = 0.0;
+        for k in 0..n {
+            let t = k as f64 * 0.01;
+            let v = 0.4 + 0.2 * ((k % 7) as f64 / 7.0);
+            if k > 0 {
+                want += (PH.base + PH.k * (0.4 + 0.2 * (((k - 1) % 7) as f64 / 7.0))) * 0.01;
+            }
+            s.record(audio::LEVEL, t, v);
+            if k % 500 == 0 {
+                phase(&s, audio::LEVEL, PH, t);
+            }
+        }
+        let g = (n - 1) as f64 * 0.01;
+        assert!(
+            s.tracks[audio::LEVEL].samples[0].0 > 0.0,
+            "readings were let go"
+        );
+        let got = phase(&s, audio::LEVEL, PH, g);
+        assert!((got - want).abs() < 1e-6 * want, "{got} against {want}");
+    }
+
+    /// Readings on a steady grid that arrive in bursts, late by anything
+    /// from 0 to 80 ms (Codex, #327): the phase never steps back. And a
+    /// value a host sets above the gate keeps it going.
+    #[test]
+    fn the_phase_holds_its_ground_on_odd_feeds() {
+        let r = PhaseRule {
+            base: 0.2,
+            k: 1.5,
+            gate: 0.1,
+            hold: 1.5,
+        };
+        let mut s = Signals::default();
+        let (mut next, mut last) = (0usize, 0.0);
+        for f in 0..900 {
+            let g = f as f64 / 30.0;
+            let lag = 0.08 * ((f * 7919 % 13) as f64 / 12.0);
+            while (next as f64) * 0.01 <= g - lag {
+                let t = next as f64 * 0.01;
+                s.record(audio::LEVEL, t, level_at(t));
+                next += 1;
+            }
+            let v = phase(&s, audio::LEVEL, r, g);
+            assert!(v >= last, "back from {last} to {v} at {g}");
+            last = v;
+        }
+        let r = PhaseRule {
+            base: 1.0,
+            k: 0.0,
+            ..r
+        };
+        let mut s = Signals::default();
+        s.set("x", 0.5);
+        assert!((phase(&s, "x", r, 10.0) - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn quiet_since_is_the_last_reading_above_the_gate() {
+        let mut s = Signals::default();
+        assert_eq!(quiet_since(&s, 0.1, 1.0), None);
+        for k in 0..400 {
+            let t = k as f64 * 0.01;
+            s.record(audio::LEVEL, t, if t < 2.0 { 0.5 } else { 0.0 });
+        }
+        assert_eq!(quiet_since(&s, 0.1, 1.0), Some(1.0));
+        assert_eq!(quiet_since(&s, 0.1, 3.0), Some(1.99));
+        assert_eq!(quiet_since(&s, 0.1, 3.9), Some(1.99));
     }
 
     #[test]

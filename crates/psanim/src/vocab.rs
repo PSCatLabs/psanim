@@ -9,7 +9,7 @@
 use pscat::host::{PathSegment, Value};
 use pscat::{Interp, PsError};
 
-use crate::listen::BeatRule;
+use crate::listen::{BeatRule, PhaseRule};
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
     OpResult, Shared, begin_layer, ease_named, fail, flat_path, push_answer, put_spare,
@@ -764,6 +764,67 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".onsetpulse", |i, ctx| {
         let d = i.pop_f64()?;
         let v = ctx.borrow().ask(Probe::OnsetPulse(d));
+        push_answer(i, v)
+    });
+    // level gap .audiotempo bpm | level gap .audiobeatphase u |
+    // n level gap .audiobeattime t
+    reg(interp, ctx, ".audiotempo", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Tempo));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiobeatphase", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Through));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiobeattime", |i, ctx| {
+        let r = rule(i)?;
+        let n = i.pop_int()?;
+        if n < 0 {
+            ctx.borrow_mut().hint = Some("audiobeattime takes 0 or more: 0 audiobeattime".into());
+            return Err(PsError::Rangecheck);
+        }
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Time(n as usize)));
+        push_answer(i, v)
+    });
+    // /name base k gate hold .audiophase phase |
+    // /name base k t gate hold .audiophaseat phase | gate .quietsince t
+    fn phase_rule(i: &mut Interp) -> Result<PhaseRule, PsError> {
+        let hold = i.pop_f64()?;
+        let gate = i.pop_f64()?;
+        let k = i.pop_f64()?;
+        let base = i.pop_f64()?;
+        Ok(PhaseRule {
+            base,
+            k,
+            gate,
+            hold,
+        })
+    }
+    reg(interp, ctx, ".audiophase", |i, ctx| {
+        let rule = phase_rule(i)?;
+        let name = i.pop_name()?;
+        let v = ctx.borrow().ask(Probe::Phase(name, rule, None));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiophaseat", |i, ctx| {
+        let (hold, gate) = (i.pop_f64()?, i.pop_f64()?);
+        let t = i.pop_f64()?;
+        let (k, base) = (i.pop_f64()?, i.pop_f64()?);
+        let name = i.pop_name()?;
+        let rule = PhaseRule {
+            base,
+            k,
+            gate,
+            hold,
+        };
+        let v = ctx.borrow().ask(Probe::Phase(name, rule, Some(t)));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".quietsince", |i, ctx| {
+        let gate = i.pop_f64()?;
+        let v = ctx.borrow().ask(Probe::QuietSince(gate));
         push_answer(i, v)
     });
     reg(interp, ctx, ".audioquiet", |i, ctx| {

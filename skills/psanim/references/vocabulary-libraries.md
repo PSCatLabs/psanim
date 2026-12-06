@@ -1014,3 +1014,39 @@ Which pattern of n beats this is: 0 during the first n beats (`audiobeats`), the
 
 True when no `audio.level` reading has been above /QuietLevel for the last /QuietFor seconds (`audiorules`; 0.1 and 1.5 s), or there is no level at all: the moment every visualizer goes to sleep. Draw a resting picture then, from steady reads only (the held bands, `beatpulse`, `onsetpulse`; not `sinceaudiobeat` or `now`), and a live host draws nothing until the sound comes back.
 
+### `quietsince`
+
+`-  quietsince  t`
+
+The movie time `audio.level` was last above /QuietLevel (`audiorules`): now while it is, minus a million if it never was. Steady through a quiet, so a frame that reads it can still sleep: a picture that freezes where it was when the quiet began reads its signals at `quietsince`.
+
+### `audiotempo`
+
+`-  audiotempo  bpm`
+
+The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, a producer's `audio.beat`, or two periods since the last beat). Steady between beats.
+
+### `audiobeatphase`
+
+`-  audiobeatphase  u`
+
+How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.
+
+### `audiobeattime`
+
+`n  audiobeattime  t`
+
+The movie time of the nth most recent beat (`audiobeats`), 0 the newest: `0 audiobeattime` is `now sinceaudiobeat sub`. Minus a million when there have not been n + 1 beats, or they were let go (more than 100000 ago). Steady between beats, so a frame that reads it can sleep: a ring launched at each of the last few beats, `0 1 7 { audiobeattime ... } for`.
+
+### `audiophase`
+
+`/name base k  audiophase  phase`
+
+The integral over time of base + k × the signal: a position whose speed follows the music, `/audio.level 0.2 1.5 audiophase` turns a little always and faster when it is loud. Each reading holds until the next, and the integral stops once no reading of the signal has been above /QuietLevel for /QuietFor seconds (for `audio.level`, when `audioquiet` turns true), so a quiet frame can sleep and the motion goes on from where it stopped when the sound comes back. It costs the same every frame, goes on across old readings let go, and is the same live and offline: a function of the readings up to now only. On a feed whose readings come on a steady grid (the audio contract's 10 ms rows), readings that arrive late never step it back. 0 before the first reading. A signal a host sets (not records) counts from 0 at its value each time it is set, and while it stands above /QuietLevel it never stops.
+
+### `audiophaseat`
+
+`/name base k t  audiophaseat  phase`
+
+`audiophase` as it was at movie time t (now, if t is later): for something launched at t, `audiophase` minus this is how far it has travelled since, at the music's speed. A ring launched on each beat: `/audio.level 0.3 1.2 audiophase  /audio.level 0.3 1.2 0 audiobeattime audiophaseat sub`. For a t in the past it is steady, so it does not keep a frame awake; it costs at most a second of readings more than `audiophase`.
+
