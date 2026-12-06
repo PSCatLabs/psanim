@@ -54,9 +54,10 @@
 % fixed phase, drawn from nothing that changes with time, so a live host
 % sleeps through it. The figure the music left is at its smallest and
 % faintest by then (the swing and the brightness follow the level) and is
-% mid-turn at some other ratio, so it jumps to the rest figure once, 1.5 s
-% after the sound stopped. A host with no feed shows the rest figure and says
-% so in the panel.
+% mid-turn at some other ratio, so over the quiet hold (1.5 s from when the
+% sound fell below the quiet level) it fades out as the rest figure fades in,
+% and audioquiet turns true on no jump. A host with no feed shows the rest
+% figure and says so in the panel.
 %
 % Reads (docs/audio.md): audio.band.0 to audio.band.15 (the ratio, the
 % bass), audio.level (the swing), pkaudio's beatpulse (the decay, the flash).
@@ -197,10 +198,11 @@ ifelse
   hgratios exch get aload pop  exch 4 string cvs ( : ) strcat exch 4 string cvs strcat
 } def
 
+/hgrestk 1 def                         % how much of the rest figure shows: 1, less while it fades in
 /hgrest {
   % The pendulums laid down: a small dim figure at a fixed phase. Nothing here moves.
   /hgamp 0.3 def /hgd 0.08 hgdk mul def /hgph 40 def /hgflash 0 def
-  hgratios hgdefault get aload pop 0.5
+  hgratios hgdefault get aload pop 0.5 hgrestk mul
   hgfigure
 } def
 
@@ -220,13 +222,18 @@ ifelse
 
 /scene {
   audioquiet {
-    hgrest
+    /hgrestk 1 def hgrest
     compact 0 eq {
       /audio.level hassignal { hgdefault hgtext } { (no audio feed) } ifelse hgnote
     } if
   } {
     /hgs /audio.level 5 0.1 hgmean3 def                         % the level over the last 0.4 s: 0 to 1
     /hgbr 0.5 hgs 3 mul 1 min 0.5 mul add def                  % the ink's brightness: half at the quietest, so it meets the rest figure
+    % The sound has fallen quiet: over the quiet hold the figure fades out as
+    % the rest figure fades in, so audioquiet turns true on no jump (#345).
+    /hgx now quietsince sub /QuietFor audiorule div 0 max 1 min def
+    /hgx hgx dup mul 3 hgx 2 mul sub mul def
+    /hgbr hgbr 1 hgx sub mul def
     /hgslow /audio.level 8 0.25 hgmean3 def                    % and over the last 2 s
     /hgbass 0  0 1 2 { hgnames exch get 5 0.1 hgmean3 max } for  def   % the bass, over the last 0.4 s
     signaltime /hgnow exch def
@@ -246,6 +253,7 @@ ifelse
     hgfigure
     hgratios hgi1 get aload pop hgw hgbr mul
     hgfigure
+    hgx 0 gt { /hgrestk hgx def hgrest } if
     compact 0 eq { hgw 0.5 ge { hgi1 } { hgi0 } ifelse hgtext hgnote } if
   } ifelse
 } def

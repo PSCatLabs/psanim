@@ -15,10 +15,12 @@
 %     from the corners, rain from the ceiling, a starburst.
 % The sweep and the beam count follow the level and the bands, and the
 % beats add the flash and the change of rig. When the sound stops the beams
-% hold, then fade out over the wind-down (the last 1.2 s before audioquiet
-% turns true), as synthwave's and the tunnel's do. In silence (audioquiet) the beams are out and
-% the haze is clear; that frame reads nothing that changes with time, so a
-% live host sleeps through it.
+% hold their pose, then fade out over the wind-down (the last 1.2 s before
+% audioquiet turns true) as the sweep eases to a stop (windphase), as
+% synthwave's and the tunnel's do. When it comes back they come up over a
+% third of a second, not at once in the rig they had left. In silence
+% (audioquiet) the beams are out and the haze is clear; that frame reads
+% nothing that changes with time, so a live host sleeps through it.
 %
 % /Compact 1 (the menu bar): a three-beam fan in white.
 % /Compact 0 (the panel): the four rigs in neon colour over a dark haze.
@@ -32,6 +34,42 @@ compact 1 eq
   { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.02 0.012 0.05] /Title (Audio visualizer: lasers) >> animation }
 ifelse
 /pkaudio use
+
+% /name base k t windphaseat phase     audiophaseat with its stop eased (#345)
+%   audiophase stops dead when audioquiet turns true. From the moment the
+%   sound fell quiet (quietsince) to then, this phase goes on at the speed
+%   it had and slows to a stop, arriving at the very place audiophase stops:
+%   it covers the same ground, a third faster at first (u + u^2 - u^3, u the
+%   share of the quiet hold gone). While the sound plays, and for a time
+%   before the quiet began, it is audiophaseat. A dip that ends within the
+%   hold leaves at most a quarter of its own travel to catch up. It reads
+%   steady things once the quiet has come (give it a t that is steady then).
+/windphaseat {
+  6 dict begin
+    /wpt exch def /wpk exch def /wpb exch def /wpn exch def
+    wpn wpb wpk wpt audiophaseat
+    wpt quietsince sub /QuietFor audiorule div 0 max 1 min
+    dup 0 gt {
+      /wpu exch def
+      wpn wpb wpk quietsince audiophaseat /wpa exch def
+      wpa sub 1 wpu 1 wpu sub mul add mul wpa add
+    } { pop } ifelse
+  end
+} def
+% /name base k windphase phase         the same, now (or, once quiet, when it began plus the hold)
+/windphase {
+  audioquiet { quietsince /QuietFor audiorule add } { now } ifelse windphaseat
+} def
+
+% /name lsheld v    pkaudio's `6 0.05 heldsignal` as it stood `el` seconds ago
+%   (the seconds the sound has been quiet, 0 while it plays): the same
+%   reading, taken back from when the sound fell quiet.
+/lsheld {
+  /lsn exch def
+  0 0 1 5 { /lsj exch def lsn el lsj 0.05 mul add signalago 1 lsj 6 div sub mul max } for
+  gatelevel
+} def
+/lsbands [ 0 1 5 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
 
 /cs10 [ 4 5 3 6 2 7 1 8 0 9 ] def      % ten slots, middle first
 /cs5 [ 2 1 3 0 4 ] def
@@ -94,8 +132,12 @@ ifelse
       } if
     } ifelse
   } {
-    /e /audio.level 6 0.05 heldsignal def
-    /bass 0 1 5 { 6 0.05 bandheld } for
+    /el now quietsince sub 0 max def                        % seconds quiet so far
+    % What sets the pose (the swing, the beam count) is read as it stood
+    % when the sound fell quiet, so the beams fade out where they were
+    % and do not re-aim as the held level and bands run down (#345).
+    /e /audio.level lsheld def
+    /bass 0 1 5 { lsbands exch get lsheld } for
       5 { add } repeat 6 div 1.3 mul 1 min def
     /kick 0.18 beatpulse def
     /pat 8 audiopattern 4 mod def
@@ -106,16 +148,25 @@ ifelse
     % for a dip, fade over the rest of /QuietFor (1.5 s), so they are out by
     % the very frame audioquiet turns true: no cut to black. A dip shorter
     % than the grace leaves them as they were.
-    /el now quietsince sub 0 max def                        % seconds quiet so far
     /wind 1 el 0.3 sub 1.2 div sub 0 max 1 min def
     /wind wind dup mul 3 wind 2 mul sub mul def             % eased at both ends
-    /inten e  /audio.level el signalago  max  7 mul 1 min wind mul def
+    % The rise. When the sound comes back the beams come up over a third
+    % of a second, not at once: they would be the old rig, where it was
+    % left, for the frames before the first beat changes it. The share of
+    % the last third of a second the sound has been heard for (the running
+    % clock of `1 0 audiophase` stops in a quiet, and runs through a dip
+    % shorter than the hold), eased.
+    /rise /audio.level 1 0 audiophase /audio.level 1 0 now 0.3 sub 0 max audiophaseat sub 0.3 div 1 min def
+    /rise rise dup mul 3 rise 2 mul sub mul def
+    /inten e  /audio.level el signalago  max  7 mul 1 min wind mul rise mul def
     /amp 0.2 0.8 e 1.4 mul 1 min mul add def     % how far they swing
     /nf 3 bass 7 mul add def                      % how many beams
     % The sweep's phase: a second of it at a middling level (0.6) is a
-    % second of the clock; its trail goes back at the speed it has now.
-    /t0 /audio.level 0.4 1.0 audiophase def
-    /spd 0.4 /audio.level signal 0 max 1.0 mul add def
+    % second of the clock; its trail goes back at the speed it has now
+    % (the speed it had, once the sound has gone quiet), and it eases to
+    % a stop with the wind-down (windphase).
+    /t0 /audio.level 0.4 1.0 windphase def
+    /spd 0.4 /audio.level el signalago 0 max 1.0 mul add def
 
     compact 1 eq {
       /L 45 def
