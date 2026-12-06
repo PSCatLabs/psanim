@@ -357,7 +357,7 @@ pulse), so keep a fallback. The catalog's Twiddle, listening (`/Beat
 
 `ink.ps` (each beat drops a bloom of ink on paper that spreads, feathers and dries lighter) is the one to read for something a persistent movie would paint and keep, drawn instead from the recorded past: each of the last beats (`n audiobeattime`, until one is older than the ink lasts) is a bloom whose colour and size are the bands and the level read at that moment with `signalbetween`, and whose age is the running clock (`/audio.level 1 0 audiophase`) now less at its beat, so the page holds still in a quiet and goes on without a jump.
 
-`harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch (every 4th beat, found with `audiobeattime`; a second of the clock when no beat is followed), from the mean of the second before it, so the choice is a pure function of the epoch's start time and the new figure fades in over the old for half a second.
+`harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch of a second, from the mean of the second before it, so the choice is a pure function of the epoch's number and the new figure fades in over the old for half a second.
 
 `murmuration.ps` (a starling flock that tightens on the bass, swirls with the energy and bursts on strong beats) is the one to read for many things moving as one with no state and no `step`: each bird has a fixed place in the flock, a noise field of that place and the flock's travel (`audiophase`) folds it, and a beat louder than the second before it throws the flock outward for half a second.
 
