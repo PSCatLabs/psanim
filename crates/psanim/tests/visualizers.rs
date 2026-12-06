@@ -109,7 +109,11 @@ fn beat_times(m: &mut Movie, frames: impl Iterator<Item = f64>) -> Vec<f64> {
     let mut last = 0.0;
     for t in frames {
         let r = read(m, t);
-        assert!(r[0] >= last, "the count went down at {t}: {} after {last}", r[0]);
+        assert!(
+            r[0] >= last,
+            "the count went down at {t}: {} after {last}",
+            r[0]
+        );
         if r[0] > last {
             assert_eq!(r[0], last + 1.0, "two beats in one frame at {t}");
             times.push(t - r[1]);
@@ -220,9 +224,9 @@ fn the_count_never_goes_down_when_readings_are_let_go() {
     while k < cap + cap / 4 {
         for _ in 0..2000 {
             let t = k as f64 * 0.01;
-            let loud = (t as u64) % 2 == 0;
+            let loud = (t as u64).is_multiple_of(2);
             m.record_signal("audio.level", t, if loud { 0.8 } else { 0.1 });
-            if k % 25 == 0 {
+            if k.is_multiple_of(25) {
                 m.push_event("audio.onset", t);
             }
             k += 1;
@@ -250,7 +254,11 @@ fn quiet_is_silence_held() {
     let expr = "audioquiet = 0.2 beatpulse = 0.2 onsetpulse = 8 audiopattern =";
     let mut m = probe_movie(fixture(), expr);
     assert_eq!(read(&mut m, 10.0)[0], 0.0);
-    assert_eq!(read(&mut m, 25.0)[0], 0.0, "the quiet passage is not silence");
+    assert_eq!(
+        read(&mut m, 25.0)[0],
+        0.0,
+        "the quiet passage is not silence"
+    );
     assert_eq!(read(&mut m, 28.5)[0], 0.0, "not yet");
     let v = read(&mut m, 30.0);
     assert_eq!(&v[..3], &[1.0, 0.0, 0.0]);
@@ -293,9 +301,8 @@ fn bad_rules_are_explained() {
         ("<< /Gate (x) >>", "wants a number"),
         ("[ ]", "takes a dictionary"),
     ] {
-        let src = format!(
-            "<< /Size [8 8] >> animation /pkaudio use {rules} audiorules /scene {{ }} def"
-        );
+        let src =
+            format!("<< /Size [8 8] >> animation /pkaudio use {rules} audiorules /scene {{ }} def");
         let err = Movie::load(&src, &Options::default())
             .map(|_| ())
             .expect_err(rules);

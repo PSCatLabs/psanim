@@ -33,8 +33,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::ctx::last_step_at;
 use crate::audio;
+use crate::ctx::last_step_at;
 use crate::engine::{Meta, Mode};
 use crate::listen::{self, BeatRule};
 use crate::signals::Signals;

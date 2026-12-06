@@ -161,7 +161,11 @@ pub(crate) fn beats(s: &Signals, rule: BeatRule, g: f64) -> Beats {
         dropped,
         first_reading,
         decided: i,
-        last_decided: if i == 0 { f64::NEG_INFINITY } else { onsets[i - 1] },
+        last_decided: if i == 0 {
+            f64::NEG_INFINITY
+        } else {
+            onsets[i - 1]
+        },
         beats,
     });
     beats

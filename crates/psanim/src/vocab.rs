@@ -9,12 +9,12 @@
 use pscat::host::{PathSegment, Value};
 use pscat::{Interp, PsError};
 
+use crate::listen::BeatRule;
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
     OpResult, Shared, begin_layer, ease_named, fail, flat_path, push_answer, put_spare,
     refuse_unclosed_inside, reg, with_canvas_pixels,
 };
-use crate::listen::BeatRule;
 use crate::raster::{self, Placement};
 use crate::reads::{BeatRead, Probe};
 use crate::{code, pathmath};
