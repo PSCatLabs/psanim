@@ -288,6 +288,14 @@ on the fixture's synthetic music; real songs may want another value
 
 `tunnel.ps` (rings rushing down a tunnel) is the one to read for things that are launched and then fly: each ring is launched at a moment on a grid or at a kick and is drawn from its age, with no state kept, the kicks found in a few seconds of `signalbetween` history.
 
+**A speed that follows the energy.** A frame has no memory, so motion
+whose speed varies cannot be added up frame by frame. `synthwave.ps`
+shows the way: its grid lines and sun stripes are born on a fixed lattice
+of times, and each sits where its own journey has taken it, the integral
+of the speed since its birth, summed from one `signalbetween` read of
+`audio.level` on a grid of times (read its header). The same program runs
+live and from a CSV, stops when `audioquiet`, and sleeps in silence.
+
 A small visualizer, whole:
 
 ```postscript

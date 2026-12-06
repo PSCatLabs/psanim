@@ -1,0 +1,336 @@
+%!PS
+% synthwave: an outrun horizon. A striped sun sets behind mountains made of
+% the spectrum, over a neon grid floor rushing at you. Ported from twiddle's
+% terminal visualizer (k_synthwave.py); it reads only the audio contract's
+% names (docs/audio.md), so it runs from a --signals CSV, the microphone or
+% a file.
+%
+%   the grid       its speed is the energy: every line travels in at
+%                  1.5 + 3 * level^2 units a second (level gated, 0 to 1),
+%                  and each beat jolts the whole grid forward and brightens
+%                  it
+%   the sun        swells on the beat (and, in the menu bar, with the bass);
+%                  its stripes drift down at a speed that follows the energy too
+%   the mountains  the 16 bands, mirrored, bass in the middle (panel)
+%   the stars      twinkle with the treble (panel)
+%   silence        (audioquiet) the grid stops, the mountains lie flat and
+%                  the stars hold still; the frame reads no clock, so the
+%                  host sleeps through it
+%
+% A frame has no memory, so a speed that varies cannot be added up frame
+% by frame. Instead every line (and every stripe) is born on a fixed
+% lattice of times, and sits where its own journey has taken it: the depth
+% it was born at, less the integral of its speed since then. One read of
+% audio.level on a grid of times gives every journey (a running sum, in
+% `history`), and the lines of one moment need only the last few seconds.
+% A line keeps its spacing for life, so a loud passage spreads the lines
+% apart and a beat's burst of speed streams in as a wide gap.
+%
+% /Compact 1 (the menu bar): the sun and the grid in white, on nothing.
+% /Compact 0 (the panel): the whole picture.
+%
+% Cost, `psanim bench` over the fixture on an Apple M4 (the best of several
+% runs; this Mac was busy): panel 1.2 ms a frame (bars.ps 0.17 ms), compact
+% 0.07 ms. Most of the panel's is the paint: the sky, floor and sun fills,
+% and the strokes of the grid. At 30 fps that is about 4% of a core; the
+% macOS host's menu-bar view drew all 30 frames a second from a real song.
+% Silence is still, and the engine sleeps through it.
+%
+% A known limit: the grid and stripes creep for the 1.5 s before audioquiet
+% turns true, then settle to a regular rest picture (a shift of under one
+% line spacing). Joining them seamlessly needs the time the quiet began.
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Synthwave) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.02 0.0 0.08] /Title (Synthwave) >> animation }
+ifelse
+/pkaudio use
+
+/W width def /H height def
+% The geometry. Depths Z run from Zf (the far edge) to Zn (past the
+% bottom); a line at depth Z is yh/Z below the horizon yh.
+compact 1 eq {
+  /yh 8 def /sunr 7 def /sunK 4.4 def           % horizon, sun, the sun's striped height
+  /Zf 5 def /Zn 0.9 def /v0 1.5 def /gv 3 def /Dl 0.7 def   % floor: depths, speeds, birth lattice
+  /s0 2.5 def /sg 1.5 def /Ds 0.6 def              % stripes: units/s, units/s per level, lattice
+  /thmin 0.3 def /thmax 1.4 def                 % stripe thickness at the top and the bottom
+} {
+  /yh 81 def /sunr 60 def /sunK 38 def
+  /Zf 10 def /Zn 0.9 def /v0 1.5 def /gv 3 def /Dl 0.5 def
+  /s0 8 def /sg 9 def /Ds 1.2 def
+  /thmin 1 def /thmax 5 def
+} ifelse
+/gdt 0.1 def                     % the grid of times the level is read on
+/lag 0.05 def                   % a live reading can be this late: sums end before it
+% The seconds of past to sum: the longest journey before it leaves the view.
+/Wsec Zf Zn sub v0 div sunK s0 div max 0.5 add def
+/Jolt 0.1 def                   % how far a beat throws the grid forward, in depth units
+
+% ---------------------------------------------------------------- colours
+/skytop [0.03 0.0 0.14] def     /skyhor [0.55 0.06 0.42] def
+/suntop [1.0 0.88 0.15] def     /sunbot [1.0 0.12 0.55] def
+/flrnear [0.03 0.0 0.1] def     /flrhor [0.32 0.03 0.38] def
+/mtnfill [0.05 0.0 0.13] def    /rim [1.0 0.25 0.75] def
+/gridc [0.15 0.85 1.0] def      /kickc [1.0 0.7 0.95] def
+/starc [0.8 0.9 1.0] def
+% u c0 c1 mixc -> -     set the colour u of the way from c0 to c1
+/mixc { between aload pop setrgbcolor } bind def
+
+% Stars: fixed places in the sky, outside the sun, made once: [x y size phase].
+/stars [
+  0 1 39 {
+    /si exch def
+    [ si 1 ] hash01 W mul /sx exch def
+    yh 16 add [ si 2 ] hash01 H yh sub 20 sub mul add /sy exch def
+    sx W 2 div sub dup mul sy yh sub dup mul add sunr 6 add dup mul gt
+      { [ sx sy [ si 3 ] hash01 [ si 4 ] hash01 ] } if
+  } for
+] def
+
+% ---------------------------------------------------------------- history
+% Sets the running sum of the gated level on the grid of times:
+%   tnow        the movie's clock          i0 i1   first and last grid index
+%   ecum[i]     the sum of the energy (the gated level, squared) from grid
+%               index i0 to i0+i
+%   elast, etot the energy at the last grid time; the sum up to now
+/history {
+  signaltime /tnow exch def
+  tnow lag sub gdt div floor cvi /i1 exch def
+  tnow Wsec sub gdt div floor cvi /i0 exch def
+  /ev /audio.level i0 gdt mul i1 gdt mul i1 i0 sub 1 add signalbetween def
+  /evn ev length def
+  /ecum evn array def
+  ecum 0 0 put
+  /eprev ev 0 get gatelevel dup mul def
+  1 1 evn 1 sub {
+    /ei exch def
+    /ecur ev ei get gatelevel dup mul def
+    ecum ei ecum ei 1 sub get eprev ecur add 0.5 mul gdt mul add put
+    /eprev ecur def
+  } for
+  /elast eprev def
+  /etot ecum evn 1 sub get elast tnow i1 gdt mul sub mul add def
+} def
+
+% b efrom -> the sum of the energy from time b (a multiple of gdt) to now
+/efrom {
+  dup i1 gdt mul ge
+    { tnow exch sub elast mul }
+    { gdt div round cvi i0 sub ecum exch get etot exch sub }
+  ifelse
+} def
+
+% ------------------------------------------------------------ what moves
+% The floor's depths: a line born at time b has gone v0 + gv * level, the
+% whole way, and the beat's jolt takes all of them nearer.
+/rundepths {
+  tnow Dl div floor cvi /jhi exch def
+  i0 gdt mul Dl div 0.001 add ceiling cvi /jlo exch def
+  /jolt sinceaudiobeat dup 0.25 lt { 720 mul sin Jolt mul } { pop 0 } ifelse def
+  [ jhi -1 jlo {
+      Dl mul /b exch def
+      Zf v0 tnow b sub mul sub gv b efrom mul sub jolt sub
+      dup Zn lt { pop } if
+    } for
+  ]
+} def
+% The stripes' heights above the horizon, lowest first.
+/runstripes {
+  tnow Ds div floor cvi /jhi exch def
+  i0 gdt mul Ds div 0.001 add ceiling cvi /jlo exch def
+  [ jlo 1 jhi {
+      Ds mul /b exch def
+      sunK s0 tnow b sub mul sub sg b efrom mul sub
+      dup thmax 2 div neg lt { pop } if
+    } for
+  ]
+} def
+% At rest, the same as an idle grid would be (v0 and no more), from phase 0.
+/restdepths {
+  [ Zf Zn sub v0 Dl mul div floor cvi -1 0 { Dl mul v0 mul Zf exch sub } for ]
+} def
+/reststripes {
+  [ sunK s0 Ds mul div floor cvi -1 0 { Ds mul s0 mul sunK exch sub } for ]
+} def
+% stripe heights -> [c0 d0 c1 d1 ...], the heights each gap covers
+/gapsof {
+  /gsrc exch def
+  [ gsrc {
+      /gk exch def
+      thmax thmin sub 1 gk sunK div sub 0 max 1 min mul thmin add 2 div /gh exch def
+      gk gh sub 0 max  gk gh add
+    } forall
+  ]
+} def
+
+% ---------------------------------------------------------------- panel
+% y0 y1 c0 c1 gradient -> a shading from c0 at y0 to c1 at y1 (the colour pads past both)
+/gradient {
+  /gc1 exch def /gc0 exch def /gy1 exch def /gy0 exch def
+  << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [ 0 gy0 0 gy1 ]
+     /Function << /FunctionType 2 /Domain [0 1] /C0 gc0 /C1 gc1 /N 1 >>
+     /Extend [ true true ] >>
+} def
+/skysh yh H skyhor skytop gradient def
+/flrsh yh 0 flrhor flrnear gradient def
+/sunsh yh yh sunr add sunbot suntop gradient def
+% y skyat -> set the sky's colour at height y
+/skyat { yh sub H yh sub div skyhor skytop mixc } def
+
+/panelsun {
+  /sr sunr 1 kick 0.07 mul add mul def
+  gsave
+    newpath W 2 div yh sr 0 180 arc closepath clip newpath
+    sunsh shfill
+    0 2 gaps length 1 sub {            % the gaps show the sky through
+      /gi exch def
+      /gc gaps gi get def /gd gaps gi 1 add get def
+      yh gc add yh gd add add 2 div skyat
+      0 yh gc add W gd gc sub rectfill
+    } for
+  grestore
+} def
+
+/panelmtn {
+  /mh H yh sub 0.62 mul def
+  /lv [ 15 -1 0 { bd exch get } for  0 1 15 { bd exch get } for ] def
+  /mx W 32 div def
+  newpath 0 yh moveto
+  0 yh 1.5 add lv 0 get mh mul 0.5 mul add lineto
+  0 1 31 {
+    /mi exch def
+    mi 0.5 add mx mul  yh 1.5 add lv mi get mh mul add lineto
+    mi 31 lt {
+      mi 1 add mx mul  yh 1.5 add lv mi get lv mi 1 add get min mh mul 0.55 mul add lineto
+    } if
+  } for
+  W yh 1.5 add lv 31 get mh mul 0.5 mul add lineto
+  W yh lineto closepath
+  mtnfill aload pop setrgbcolor gsave fill grestore
+  kick 0.5 mul rim kickc mixc
+  0.25 setalpha 4.5 setlinewidth gsave stroke grestore
+  1 setalpha 1.3 setlinewidth stroke
+} def
+
+/panelstars {
+  stars {
+    aload pop /sph exch def /stw exch def /sy exch def /sx exch def
+    quiet { 0.15 } {
+      treble 0.7 0.3 now 120 240 stw mul add mul sph 360 mul add sin mul add mul
+      1 min 0.85 mul 0.5 0.5 stw mul add mul 0.15 add
+    } ifelse /sb exch def
+    kick 0.4 mul starc kickc mixc
+    sb setalpha
+    /ss 0.7 stw 0.8 mul add def
+    sx ss 2 div sub sy ss 2 div sub ss ss rectfill
+    sb 0.5 gt stw 0.5 gt and {
+      0.5 setlinewidth
+      sx 2.2 sub sy moveto sx 2.2 add sy lineto stroke
+      sx sy 2.2 sub moveto sx sy 2.2 add lineto stroke
+    } if
+  } forall
+  1 setalpha
+} def
+
+% The floor: a base, the horizon's glow, the lines going away, the lines coming on.
+/zy { yh exch div yh exch sub } bind def          % depth -> y
+/panelfloor {
+  gsave newpath 0 0 W yh rectclip flrsh shfill grestore
+  kick 0.5 mul gridc kickc mixc
+  zs {
+    /gz exch def
+    gz zy /gy exch def
+    Zf gz sub 1.5 div 1 min  2.5 gz div 1 min 1.3 exp 0.92 mul 0.08 add mul
+    gz Zn sub 0.6 div 1 min mul /ga exch def           % gone by the bottom edge, not a border
+    gz 3.5 lt {
+      ga 0.25 mul setalpha 1.5 4 gz div add setlinewidth           % the glow, near lines only
+      0 gy moveto W gy lineto stroke
+    } if
+    ga setalpha 0.4 1.3 gz div add setlinewidth
+    0 gy moveto W gy lineto stroke
+  } forall
+  0 1 5 {                                          % the lines to the vanishing point:
+    /vs exch def                                   % six pieces, brighter as they come near,
+    vs 6 div /vf0 exch def  vs 1 add 6 div 0.01 add /vf1 exch def   % each piece of all of them one path
+    newpath
+    -5 1 5 {
+      W mul 7 div /vxb exch def
+      W 2 div vxb vf0 mul add yh 1 vf0 sub mul moveto
+      W 2 div vxb vf1 mul add yh 1 vf1 sub mul lineto
+    } for
+    vs 0.12 mul 0.2 add /va exch def
+    vs 3 ge { va 0.3 mul setalpha 3.5 setlinewidth gsave stroke grestore } if   % a glow on the near half
+    va setalpha 1 setlinewidth stroke
+  } for
+  1 setalpha
+  kick 0.4 mul 0.5 add rim kickc mixc                % the horizon
+  0.3 setalpha 4 setlinewidth 0 yh moveto W yh lineto stroke
+  1 setalpha 1.2 setlinewidth 0 yh moveto W yh lineto stroke
+} def
+
+/paneldraw {
+  gsave newpath 0 yh W H yh sub rectclip skysh shfill grestore
+  panelstars
+  panelsun
+  panelmtn
+  panelfloor
+} def
+
+% ---------------------------------------------------------------- compact
+/sunpart {                % k0 k1: the sun between those heights above the horizon
+  /pk1 exch def /pk0 exch def
+  gsave
+    newpath 0 yh pk0 add W pk1 pk0 sub rectclip
+    newpath W 2 div yh sr 0 180 arc closepath fill
+  grestore
+} def
+/compactdraw {
+  1 setgray
+  /sr sunr 0.88 kick 0.07 mul add bass 0.17 mul add mul def
+  /cur 0 def
+  0 2 gaps length 1 sub {
+    /gi exch def
+    /gc gaps gi get def /gd gaps gi 1 add get def
+    gc cur gt { cur gc sunpart } if
+    gd cur max /cur exch def
+  } for
+  cur sr lt { cur sr sunpart } if
+  0.7 setlinewidth 0 yh moveto W yh lineto stroke
+  zs {
+    /gz exch def
+    gz zy /gy exch def
+    Zf gz sub 1 div 1 min  2.2 gz div 1 min 1.5 exp 0.85 mul 0.15 add mul
+    gz Zn sub 0.6 div 1 min mul setalpha
+    0.5 0.6 gz div add setlinewidth
+    0 gy moveto W gy lineto stroke
+  } forall
+  0.7 setalpha 0.55 setlinewidth
+  -3 1 3 {
+    W mul 7 div W 2 div add /vxb exch def
+    W 2 div yh moveto vxb 0 lineto stroke
+  } for
+  1 setalpha
+} def
+
+% ------------------------------------------------------------------ scene
+/scene {
+  audioquiet /quiet exch def
+  quiet {
+    /kick 0 def /treble 0 def /bass 0 def /bd [ 16 { 0 } repeat ] def
+    restdepths /zs exch def
+    reststripes gapsof /gaps exch def
+  } {
+    history
+    /kick 0.2 beatpulse def
+    compact 1 eq {                  % the menu bar's sun swells with the bass
+      /bass 0 4 0.04 bandheld 1 4 0.04 bandheld add 2 4 0.04 bandheld add 3 div def
+    } if
+    compact 0 eq {
+      /bd 16 4 0.04 bandsheld def
+      /treble bd 12 get bd 13 get add bd 14 get add bd 15 get add 4 div 1.6 mul 1 min def
+    } if
+    rundepths /zs exch def
+    runstripes gapsof /gaps exch def
+  } ifelse
+  compact 1 eq { compactdraw } { paneldraw } ifelse
+} def
