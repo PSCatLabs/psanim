@@ -182,7 +182,10 @@ While the widget is scrolled out of sight, its tab is hidden, or it is
 removed, it stops listening: the microphone is let go and its own file
 pauses (a page's element is not paused, only no longer heard). It starts
 again when it comes back. Two widgets on the same source share one
-analysis.
+analysis. Widgets on the same `file:URL` share the file too, whatever
+their `bands` (each count has its own analysis): the song is one
+element, decoded and played once, and it pauses when the last of them
+lets go.
 
 A widget that listens always runs (its `time` is `run`), because each
 reading is stamped with the moment it was heard: past the program's
@@ -397,6 +400,12 @@ driven by Playwright, at the context's rate of 48 kHz:
   audio feed", sleeping. An `#id` element of the page was heard too. A
   removed widget, and one scrolled out of sight, paused its file and
   let its feed go; the removed one, put back, played and listened again.
+- Two widgets on one `file:` URL with `bands` 16 and 8 (#346), one
+  written with an absolute path and the other with a relative one, and
+  a generated 40 s song: one `<audio>` element and one captured source
+  node (two of each before), each widget's rows with its own band
+  count. Removing one left the song playing; removing the other paused
+  it.
 
 **Not run for sound:** a real microphone (only the refused one), a
 hidden tab (only in the Node tests' fake page), Firefox,
