@@ -167,6 +167,13 @@ int main(int argc, char **argv) {
     CHECK(psanim_render(g, 0.5) == 0, "spinner render: %s", psanim_error_text(g));
     CHECK(psanim_width(g) > 0, "spinner width");
 
+    /* A visualizer placed by name, as the showcase does: compiled in, so
+     * the library reads no file for it. */
+    CHECK(psanim_load(g, "<< /Size [36 18] /Duration 4 >> animation /b /viz-bars component"
+                         " /scene { /b << /After /run >> place } def", NULL) == 0,
+          "viz-bars: %s", psanim_error_text(g));
+    CHECK(psanim_render(g, 70.0) == 0, "viz-bars render: %s", psanim_error_text(g));
+
     /* An error: a source that does not parse, then a frame that fails. */
     CHECK(psanim_load(g, "<< /Size [8 8 >> animation", NULL) == 1, "bad source loaded");
     const char *err = psanim_error(g);

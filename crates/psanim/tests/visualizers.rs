@@ -500,6 +500,27 @@ fn bad_rules_are_explained() {
     }
 }
 
+/// Visualizers placed side by side (the showcase) each run by the rules
+/// their own file set: a component's `audiorules` is its own, and the
+/// movie's stand for a component that sets none.
+#[test]
+fn each_component_keeps_its_own_audio_rules() {
+    let rule = "/Gate audiorule = /BandEven audiorule =";
+    let src = format!(
+        "<< /Size [8 8] /Duration 4 >> animation /pkaudio use
+         << /Gate 0.2 >> audiorules
+         /a << /Setup {{ /pkaudio use << /Gate 0.3 /BandEven 0.5 >> audiorules }} /Scene {{ {rule} }} >> component
+         /b << /Setup {{ /pkaudio use << /Gate 0.4 >> audiorules }} /Scene {{ {rule} }} >> component
+         /c << /Setup {{ /pkaudio use }} /Scene {{ {rule} }} >> component
+         /scene {{ {rule} /a << >> place /b << >> place /c << >> place {rule} }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        read(&mut m, 1.0),
+        [0.2, 1.0, 0.3, 0.5, 0.4, 1.0, 0.2, 1.0, 0.2, 1.0]
+    );
+}
+
 fn load_visualizer(path: &Path, compact: bool, signals: Signals) -> Movie {
     let mut opts = Options {
         signals,

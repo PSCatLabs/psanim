@@ -29,13 +29,14 @@
            r_ 0 (viz-) putinterval r_ 4 s_ putinterval r_ cvn } def   % /neon -> /viz-neon
 
 compact 1 eq {
-  /sc.reel [ 0 1 18 { /k exch def [hold [cast k get << >> /place cvx] cvx] } for ] def   % plain cuts
+  /sc.cpt { << /At now sc.now sub /After /run >> place } def   % on the movie's clock, as below
+  /sc.reel [ 0 1 18 { /k exch def [hold [cast k get /sc.cpt cvx] cvx] } for ] def   % plain cuts
   /sc.show << /Size [40 20] /Duration sc.reel reelduration /Loop true
               /Setup { cast { dup vizname << /Params << /Compact 1 /Text (neon) >> >> instance } forall }   % (only neon reads /Text)
               /Scene { sc.reel reel } >> component
   << /Size [40 20] /Duration sc.reel reelduration /Loop true /FPS 30 /Background /transparent
      /Title (Audio visualizer) >> animation
-  /scene { /sc.show << >> place } def
+  /scene { /sc.now now def /sc.show << >> place } def
 } {
 
 
@@ -67,7 +68,7 @@ compact 1 eq {
       k 19 lt {
         /m cast k get def
         gsave newpath 0 0 sc.tw sc.th rectclip
-        m << /Box [0 0 sc.tw sc.th] >> place grestore
+        m << /Box [0 0 sc.tw sc.th] /At now sc.now sub /After /run >> place grestore
         0 0 0 setrgbcolor 0 sc.lh neg sc.tw sc.lh rectfill
         1 1 1 setrgbcolor /Helvetica-Bold 9.5 selectfont
         m 20 string cvs dup stringwidth pop 2 div sc.tw 2 div exch sub sc.lh neg 3.2 add moveto show
@@ -89,7 +90,7 @@ compact 1 eq {
 /sc.solo {                                              % k -> cast member k, full screen, named
   /k exch def /m cast k get def
   0 0 0 setrgbcolor 0 0 720 360 rectfill
-  m << /Box [0 0 720 360] >> place
+  m << /Box [0 0 720 360] /At now sc.now sub /After /run >> place
   % the name, a lower third: up after the transition in, until the one out
   /a now tr sub 0.35 div 0 max 1 min hold tr sub now sub 0.35 div 0 max 1 min min def
   a 0 gt {
@@ -125,6 +126,8 @@ compact 1 eq {
             /Scene { sc.reel reel } >> component
 << /Size [360 180] /Duration sc.round /Loop true /FPS 30 /Background [0 0 0]
    /Title (Audio visualizer) >> animation                % a visualizer's size; the show is drawn at twice it
-/scene { /sc.first now sc.round lt def /sc.show << /Box [0 0 360 180] >> place } def
+% Every visualizer runs on the movie's own clock, not its clip's, so it hears
+% the sound at the moment the host plays it (sc.now; /At shifts it there).
+/scene { /sc.first now sc.round lt def /sc.now now def /sc.show << /Box [0 0 360 180] >> place } def
 
 } ifelse

@@ -872,8 +872,8 @@ end
 } bind def
 % /name opts place      draw an instance. opts (all optional): /At start time
 %                       (0), /Speed (1), /Box [x y w h] (the whole view),
-%                       /Before /hide or /hold, /After /hide /hold or /loop
-%                       (/loop if the component declares /Loop, else /hide).
+%                       /Before /hide or /hold, /After /hide /hold /loop or
+%                       /run (/loop if the component declares /Loop, else /hide).
 /place {
   12 dict begin
     /pl-o exch def /pl-r exch .compget def

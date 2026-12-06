@@ -814,7 +814,7 @@ pub const API: &[ApiEntry] = &[
         "component",
         "place",
         "/name opts  place  -",
-        "Draw an instance into the scene. opts (all optional): /At the movie time it starts (0), /Speed (1), /Box [x y w h] its declared size is fitted into (the whole view), /Before /hide or /hold (its first frame), /After /hide /hold (its last frame) or /loop (default /loop if it declared /Loop true, else /hide). Inside, `now` and `globaltime` run from 0 at /At. It paints its /Background only if it declares one. Blur and glow radii inside it are in its own units, so they scale with its box. Place the same instance as often as you like: each placement is drawn from its own time.",
+        "Draw an instance into the scene. opts (all optional): /At the movie time it starts (0), /Speed (1), /Box [x y w h] its declared size is fitted into (the whole view), /Before /hide or /hold (its first frame), /After /hide /hold (its last frame), /loop, or /run (its time runs on past its end, as a live host runs a movie's clock: for a widget such as a visualizer, which reads the past at its own `now`) (default /loop if it declared /Loop true, else /hide). Inside, `now` and `globaltime` run from 0 at /At. It paints its /Background only if it declares one. Blur and glow radii inside it are in its own units, so they scale with its box. Place the same instance as often as you like: each placement is drawn from its own time.",
     ),
     e(
         "component",
@@ -2002,7 +2002,7 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiorules",
         "dict  audiorules  -",
-        "Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat while no tempo is followed), /BeatGap (0.28 s between such beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`), /BandLift (4: the most `bandgains` lifts a band), /BandEven (1: how far toward even `bandgains` goes, 0 to 1) and /BandFall (0.05: how far a band's peak falls a second while the sound is heard). Call it in setup. An unknown key, a value that is not a number, a negative one, a /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an error.",
+        "Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat while no tempo is followed), /BeatGap (0.28 s between such beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`), /BandLift (4: the most `bandgains` lifts a band), /BandEven (1: how far toward even `bandgains` goes, 0 to 1) and /BandFall (0.05: how far a band's peak falls a second while the sound is heard). Call it in setup. Inside a component it changes that component's rules only, so visualizers placed side by side each keep their own. An unknown key, a value that is not a number, a negative one, a /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an error.",
     ),
     e(
         "pkaudio",
