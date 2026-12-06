@@ -1,0 +1,162 @@
+%!PS
+% lasers: a club laser show. Beams from emitters sweep with the groove and
+% hang in the haze: a beam leaves a sheet of light behind it, brightest next
+% to the beam and fading over the last fifth of a second. Ported from
+% twiddle's j_lasers (docs/widgets-guide/writing.md, "Writing a visualizer").
+%   the energy (audio.level) sets how far the beams swing, which is how fast
+%     they sweep, and how bright they are. The sweep runs on the movie clock
+%     at a fixed rate and the energy is its amplitude: twiddle integrates
+%     the energy into a phase, which needs state; this needs none;
+%   the bass (the lowest bands) sets how many beams: 3 to 10, lit from the
+%     middle out, each fading in as the bass rises;
+%   every beat (pkaudio's: an onset loud enough, a gap after the last)
+%     flashes the beams and the haze;
+%   every 8 beats the rig changes: a fan from the floor, two fans crossing
+%     from the corners, rain from the ceiling, a starburst.
+% Onsets are sparse on real songs, so nothing here waits for one: the sweep
+% and the beam count follow the level and the bands, and the beats add the
+% flash and the change of rig. In silence (audioquiet) the beams are out and
+% the haze is clear; that frame reads nothing that changes with time, so a
+% live host sleeps through it.
+%
+% /Compact 1 (the menu bar): a three-beam fan in white.
+% /Compact 0 (the panel): the four rigs in neon colour over a dark haze.
+%
+% Cost (psanim bench over the fixture, Apple M4): the panel 0.8 ms a frame
+% (median; 1.7 ms at the 95th percentile, with ten beams lit), compact 0.1 ms,
+% silence 0.03 ms and asleep. Well inside 30 fps, so /FPS stays 30.
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: lasers) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.02 0.012 0.05] /Title (Audio visualizer: lasers) >> animation }
+ifelse
+/pkaudio use
+
+/cs10 [ 4 5 3 6 2 7 1 8 0 9 ] def      % ten slots, middle first
+/cs5 [ 2 1 3 0 4 ] def
+/hues [ 0.36 0.88 0.52 0.12 ] def      % neon green, magenta, cyan, amber
+/trail 5 def                           % afterimages: the haze a beam leaves
+/gstep 0.04 def                        % seconds between them
+
+% The poses of the beam in slot i (lit i-th): x y angle in degrees, by rig.
+% They read ph (the sweep's phase in degrees), amp (how far it swings),
+% T (the time), W and H.
+/fanbeam {
+  cs10 exch get 9 div 0.5 sub /u exch def
+  W 2 div -2
+  90  55 25 ph 0.7 mul sin mul add  u mul add  28 amp mul ph sin mul add
+} def
+/crossbeam {
+  dup 2 mod /side exch def 2 idiv cs5 exch get 4 div 0.5 sub /u exch def
+  45 26 amp mul ph sin mul sub 28 u mul add /a exch def
+  side 0 eq { 0 -2 a } { W -2 180 a sub } ifelse
+} def
+/rainbeam {
+  cs10 exch get dup 0.5 add W mul 10 div H 1 sub 3 -1 roll
+  46 mul ph add sin 23 mul amp mul 270 add
+} def
+/burstbeam {
+  3 mul 10 mod 36 mul T 14 mul add 20 amp mul ph sin mul add /a exch def
+  W 2 div H 2 div a
+} def
+/rigs [ /fanbeam load /crossbeam load /rainbeam load /burstbeam load ] def
+
+% x y a b: a triangle of light from the emitter at x y between the beams
+% at angles a and b, long enough to leave the canvas. Several in a row make
+% the haze behind a sweeping beam.
+/wedge {
+  /wb exch def /wa exch def /wy exch def /wx exch def
+  wx wy moveto
+  wx wa cos L mul add wy wa sin L mul add lineto
+  wx wb cos L mul add wy wb sin L mul add lineto
+  closepath fill
+} def
+
+% x y angle: stroke one beam, long enough to leave the canvas.
+/drawline {
+  /bang exch def /by exch def /bx exch def
+  bx by moveto bang cos L mul bang sin L mul rlineto stroke
+} def
+
+/scene {
+  /W width def /H height def
+  1 setlinecap
+  audioquiet {
+    % At rest: the emitter's housing, and a word if nothing is listening.
+    compact 1 eq {
+      % nothing: the menu bar is clear
+    } {
+      0.25 setgray W 2 div 0 3 0 180 arc fill
+      /audio.level hassignal not {
+        /Helvetica findfont 11 selectfont 0.6 setgray
+        22 164 moveto (no audio feed) show
+      } if
+    } ifelse
+  } {
+    /e /audio.level 6 0.05 heldsignal def
+    /bass 0 1 5 { 6 0.05 bandheld } for
+      5 { add } repeat 6 div 1.3 mul 1 min def
+    /kick 0.18 beatpulse def
+    /pat 8 audiopattern 4 mod def
+    /inten e 7 mul 1 min def                      % beams fade out with the sound
+    /amp 0.2 0.8 e 1.4 mul 1 min mul add def     % how far they swing
+    /nf 3 bass 7 mul add def                      % how many beams
+    /t0 now def
+
+    compact 1 eq {
+      /L 45 def
+      1 setgray
+      0 1 2 {
+        /i exch def
+        /ph t0 140 mul def
+        /a0 i 1 sub 19 mul 90 add 22 amp mul ph sin mul add def
+        /pa a0 def
+        1 1 trail {
+          /j exch def
+          /ph t0 j gstep mul sub 140 mul def
+          /a i 1 sub 19 mul 90 add 22 amp mul ph sin mul add def
+          inten 0.3 mul 0.65 j 1 sub exp mul setalpha
+          20 -1 pa a wedge
+          /pa a def
+        } for
+        inten 0.3 mul 0.25 kick mul add setalpha 1.6 kick 1.2 mul add setlinewidth
+        20 -1 a0 drawline
+        inten 0.9 mul setalpha 1 setlinewidth
+        20 -1 a0 drawline
+      } for
+      1 setgray 19 0 2 1 rectfill
+    } {
+      /L 420 def
+      % a wash of light on each beat
+      0.8 0.9 1 setrgbcolor inten kick mul 0.07 mul setalpha 0 0 W H rectfill
+      0 1 9 {
+        /i exch def
+        nf i sub 0 max 1 min /rev exch def
+        rev 0 gt {
+          /h hues i 4 mod get pat 0.07 mul add def
+          /T t0 def /ph T 140 mul def
+          i rigs pat get exec /a0 exch def /by exch def /bx exch def
+          /pa a0 def
+          gsave
+            h 1 1 sethsbcolor
+            1 1 trail {
+              /j exch def
+              /T t0 j gstep mul sub def /ph T 140 mul def
+              i rigs pat get exec /a exch def pop pop
+              inten rev mul 0.2 mul 0.7 j 1 sub exp mul setalpha
+              bx by pa a wedge
+              /pa a def
+            } for
+            inten rev mul 0.2 mul 1 kick 0.8 mul add mul setalpha
+            6 kick 3 mul add setlinewidth
+            bx by a0 drawline
+            h 0.3 1 sethsbcolor
+            inten rev mul 0.95 mul setalpha 1.1 kick 0.8 mul add setlinewidth
+            bx by a0 drawline
+            newpath bx by 2.2 0 360 arc fill        % the emitter's lamp
+          grestore
+        } if
+      } for
+    } ifelse
+  } ifelse
+} def
