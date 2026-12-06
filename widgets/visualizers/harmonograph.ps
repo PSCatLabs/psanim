@@ -9,13 +9,18 @@
 %               figure reads as a clean loop: the gap between the bands, in
 %               bands, is 2: 4:3, 3: 3:2, 4: 5:3, 5: 2:1, 6: 5:2, wider: 3:1
 %               (a wide gap is a high ratio, as a wide interval is);
-%   the swing   follows the level (a held reading, so it does not jitter);
-%   the decay   a beat re-inks the figure: the turns shrink slowly at once
-%               (many loops, dense), then faster as the beat recedes (over
-%               2.5 s), and a loud passage keeps them slow;
-%   the drift   the figure's phase turns slowly with the clock and is kicked
-%               by the bass, so it keeps turning through a figure's life, as
-%               a wire figure turned in the hand.
+%   the swing   follows the level, as a mean of the last 0.4 s (a held level
+%               rises at once, and a kick every half second would pump the
+%               figure; the mean swells and eases it);
+%   the decay   in the panel a beat re-inks the figure: the turns shrink
+%               slowly at once (more loops, denser), then faster as the beat
+%               recedes (over 2.5 s), and a loud passage (the level over 2 s)
+%               keeps them slow. The menu bar draws one turn and no decay: a
+%               closed loop, which is all 40x20 pixels can show;
+%   the drift   the figure's phase turns slowly with the clock and is leaned
+%               on by the bass (a 0.4 s mean), so it keeps turning through a
+%               figure's life, as a wire figure turned in the hand. The ink
+%               brightens with the level, and flares on a beat.
 %
 % Keeping the ratio from flickering. The instantaneous top two bands swap on
 % four ticks in five (every 0.25 s over the band readings of a recording of
@@ -28,11 +33,14 @@
 % give the same ratio). The epoch is also the hold: a ratio lives at least a
 % second. When an epoch's choice differs from the last one's, the new figure
 % fades in over the old for the first half second of the epoch (both are
-% drawn, never more than two figures). On that recording the choice changed
-% in 22% of epochs, and the song is a single hump of a spectrum, so it
-% mostly holds 4:3; the fixture's chords and hats change it more. The choice
-% reads 16 bands at 11 times, 352 reads for the epoch and its predecessor,
-% only while the new figure fades in.
+% drawn, never more than two figures). On a recording of Maple Leaf Rag
+% (band readings analysed offline) the choice changed in 22% of epochs and
+% mostly held 4:3, the song being one hump of a spectrum; over the fixture it
+% changed in a third of them (12 of 36), once back to where it had been
+% (A, B, A): the synthetic chord and hat make two peaks of near equal
+% level. The choice of the epoch before is read in the first half second of
+% every epoch (the fade, or a skipped one when they agree): 16 bands at 11
+% times each, 352 reads for the two epochs.
 %
 % Not like the issue's first sentence: a beat does not start a new figure
 % that fades over the old. Beats on sustained music are rare and late (#315
@@ -42,22 +50,27 @@
 %
 % Silence (audioquiet) lays the pendulums down: a small dim 3:2 figure at a
 % fixed phase, drawn from nothing that changes with time, so a live host
-% sleeps through it. It is not the figure the music left (that one is mid
-% turn), so the figure jumps to the rest one once, 1.5 s after the sound
-% stopped, when it has already shrunk to its smallest and dimmest. A host
-% with no feed shows the same, and says so in the panel.
+% sleeps through it. The figure the music left is at its smallest and
+% faintest by then (the swing and the brightness follow the level) and is
+% mid-turn at some other ratio, so it jumps to the rest figure once, 1.5 s
+% after the sound stopped. A host with no feed shows the rest figure and says
+% so in the panel.
 %
 % Reads (docs/audio.md): audio.band.0 to audio.band.15 (the ratio, the
 % bass), audio.level (the swing), pkaudio's beatpulse (the decay, the flash).
 %
-% /Compact 1 (the menu bar): white lines, two turns, no halo.
-% /Compact 0 (the panel): cream ink with an amber halo, three turns that
-%   brighten inward, and the ratio in the corner.
+% /Compact 1 (the menu bar): one white turn, no halo.
+% /Compact 0 (the panel): cream ink with an amber halo, two or three turns
+%   (a busy figure, a ratio over 3, gets two) that brighten inward, and the
+%   ratio in the corner.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
-% it as a noise reference: 0.18 ms panel): the panel 0.8 ms (1.7 to 3.8 ms at
-% the 95th percentile, in a fade, when two figures are drawn), compact 0.15 ms.
-% Silence is one small figure and sleeps. Not timed open in the host.
+% it as a noise reference: 0.17 ms panel): the panel 0.95 ms (2.0 ms at the
+% 95th percentile: the frames with two figures), compact 0.14 ms. Silence is
+% one small figure and sleeps. In the macOS host, from a real song (analysed
+% from a file, not played aloud; `--timer --stats`, 12 s): the menu-bar view
+% drew every one of the 30 frames a second, skipped none. The panel's cost
+% was not measured open in the host.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 compact 1 eq
@@ -77,7 +90,7 @@ ifelse
 /hglag 0.08 def                        % a live reading can be this late: an epoch's window ends before it
 
 compact 1 eq
-  { /hgcx 20 def /hgcy 10 def /hgax 17.5 def /hgay 8.5 def /hgturns 1 def /hgppc 14 def /hgdk 0.6 def }
+  { /hgcx 20 def /hgcy 10 def /hgax 17.5 def /hgay 8.5 def /hgturns 1 def /hgppc 14 def /hgdk 0 def }
   { /hgcx 180 def /hgcy 90 def /hgax 150 def /hgay 74 def /hgturns 3 def /hgppc 24 def /hgdk 1 def }
 ifelse
 
@@ -184,7 +197,7 @@ ifelse
 
 /hgrest {
   % The pendulums laid down: a small dim figure at a fixed phase. Nothing here moves.
-  /hgamp 0.4 def /hgd 0.08 hgdk mul def /hgph 40 def /hgflash 0 def
+  /hgamp 0.3 def /hgd 0.08 hgdk mul def /hgph 40 def /hgflash 0 def
   hgratios hgdefault get aload pop 0.5
   hgfigure
 } def
@@ -211,11 +224,12 @@ ifelse
     } if
   } {
     /hgs /audio.level 5 0.1 hgmean3 def                         % the level over the last 0.4 s: 0 to 1
+    /hgbr 0.5 hgs 3 mul 1 min 0.5 mul add def                  % the ink's brightness: half at the quietest, so it meets the rest figure
     /hgslow /audio.level 8 0.25 hgmean3 def                    % and over the last 2 s
     /hgbass 0  0 1 2 { hgnames exch get 5 0.1 hgmean3 max } for  def   % the bass, over the last 0.4 s
     signaltime /hgnow exch def
     /hgflash 0.15 beatpulse def                               % ink flares on a beat
-    /hgamp 0.22 hgs 1.4 mul 1 min 0.7 exp 0.78 mul add def     % the swing: some at the quietest, all at a loud one
+    /hgamp 0.3 hgs 1.4 mul 1 min 0.7 exp 0.7 mul add def     % the swing: some at the quietest, all at a loud one
     /hgd  0.08 0.05  compact 1 eq { 0 } { 2.5 beatpulse 0.6 mul } ifelse hgslow 0.6 mul max  mul sub  hgdk mul def   % the decay a radian
     /hgph hgnow 28.6 mul hgbass 60 mul add def                % the phase, degrees: the clock and the bass
     % The epoch: its choice, and the last one's while the new fades in
@@ -226,9 +240,9 @@ ifelse
     hgi0 hgi1 eq { /hgw 1 def } if
     % smoothstep: the fade eases at both ends
     /hgw hgw dup mul 3 hgw 2 mul sub mul def
-    hgw 1 lt { hgratios hgi0 get aload pop 1 hgw sub } { 0 0 0 } ifelse
+    hgw 1 lt { hgratios hgi0 get aload pop 1 hgw sub hgbr mul } { 0 0 0 } ifelse
     hgfigure
-    hgratios hgi1 get aload pop hgw
+    hgratios hgi1 get aload pop hgw hgbr mul
     hgfigure
     compact 0 eq { hgw 0.5 ge { hgi1 } { hgi0 } ifelse hgtext hgnote } if
   } ifelse
