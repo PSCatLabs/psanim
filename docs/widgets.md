@@ -801,16 +801,18 @@ display (ranges are two runs):
 
 | Visualizer | 360x180 | 1440x720 | 2880x1440 |
 |---|---|---|---|
-| bars | 0.16 | 0.40 | 0.9 to 2.8 |
+| bars | 0.25 | 0.50 | 1.0 |
 | spectrum | 3.3 | 7.5 | 11.5 to 18 |
 | fire | 2.5 | 14.5 | 19 to 25 |
-| ridgelines | 3.3 | 11.5 | 21.5 to 29 |
+| ridgelines | 2.8 | 8.7 | 20 |
 | synthwave | 1.7 | 17.3 | 48 to 64 |
 | neon | 2.4 | 19 | 41 to 193 |
 
 At 2880 by 1440 twiddle was past 30 ms in both runs, and ink, lasers,
 starfield and orrery in one of the two (the first two columns are one
 run, the others two); the seven others took 3.4 to 11.7 ms in one run.
+Bars and ridgelines were measured again after #329 changed them (two
+runs that agreed, load average 4); the rest are the files before #329.
 Several cannot hold 30 frames a second at full size, so the host chooses
 the size: the fitted size in the screen's pixels, at most 2880 by 1440
 pixels' worth (a 5K display starts there too) and 4096 a side, and
@@ -822,7 +824,7 @@ each step on stderr. `--full-screen-native` turns this off, for
 measuring.
 
 **Measured in the host** (Apple M4, macOS 27.2.1, one 3440 by 1440
-display at scale 1, not Retina; load average 3 to 7). Each run: the
+display at scale 1, not Retina; load average 3 to 5). Each run: the
 visualizer's widget in the menu bar (40 by 20, template) and full screen,
 reading Maple Leaf Rag from a file with `"play": false`, `--timer
 --stats` with the screen locked, CPU from `ps -o time` from 10 s to 40 s
@@ -834,28 +836,33 @@ Animation, not of compositing it on a display.
 
 | Visualizer | Size (auto) | Render ms | Full-screen fps | CPU | Native 2880x1440: render ms, fps, CPU |
 |---|---|---|---|---|---|
-| bars | 2880x1440 | 2.3 | 30 | 28% | 2.3, 30, 27% |
-| spectrum | 2880x1440 | 13.5 | 30 | 68% | 12.9, 30, 64% |
-| fire | 2880x1440 | 20.7 | 30 | 85% | 20.6, 30, 84% |
-| ridgelines | 2160x1080 (1 step) | 17.3 | 30 | 76% | 26.9, 29.6, 106% |
-| synthwave | 2160x1080 (1 step) | 19.9 | 30 | 82% | 32.0, 27.9, 112% |
-| neon | 1215x607 (3 steps) | 9.6 | 30 | 49% | 39.5, 14.8, 79% |
+| bars | 2880x1440 | 2.5 | 30 | 29% | 2.5, 30, 29% |
+| spectrum | 2880x1440 | 13.0 | 30 | 65% | 12.9, 30, 64% |
+| fire | 2880x1440 | 20.6 | 30 | 84% | 20.7, 30, 84% |
+| ridgelines | 2160x1080 (1 step) | 16.9 | 30 | 74% | 25.6, 30, 102% |
+| synthwave | 2160x1080 (1 step) | 19.4 | 30 | 80% | 33.0, 21, 91% |
+| neon | 2160x1080 (1 step) | 22.6 | 30 | 86% | 37.0, 16.5, 79% |
 
 CPU is the whole process's share of one core, menu-bar view, audio
 analysis and all; the same widget without the full-screen window used 18
-to 24%. Neon, the most expensive, cannot hold 30 fps at 2880 by 1440 (15
-fps); with the steps it holds 30 at 1215 by 607, scaled up about 2.4
-times. Making the `CGImage` costs nothing measurable (no copy), and the
-main thread's part (comparing with the last frame, setting the layer)
-was 0.06 to 0.5 ms a frame.
+to 24%. Neon, the most expensive, cannot hold 30 fps at 2880 by 1440
+(16.5 fps), nor can synthwave (21); with one step each holds 30 at 2160
+by 1080, scaled up by a third. Ridgelines held 30 at full size here but
+with its render over the budget, so it steps too. Before the 10-frame
+warm-up was added, neon stepped three times, to 1215 by 607, on the slow
+first frames after each reopening. Making the `CGImage` costs nothing
+measurable (no copy), and the main thread's part (comparing with the last
+frame, setting the layer) was 0.06 to 0.5 ms a frame. Under the lock the
+app was never made active (it says so on stderr), so whether Escape
+reaches the window when it is opened from Terminal is not known.
 
 **Not a status item.** #273 found each picture set on a status item
 costs 7 to 12 ms of CPU, almost all in AppKit's replicant. An ordinary
 window has none of that. Subtracting the run of the same widget without
 the full-screen window, a full-screen picture costs about its render
 time and no more: bars 2.3 ms of CPU a picture (6.8% of a core over 30
-a second) against 2.3 ms of render, spectrum 13.3 against 12.9,
-synthwave at 2880 by 1440 32.1 against 32.0. That is with the window
+a second, first runs) against 2.3 ms of render, spectrum 13.3 against
+12.9, synthwave at 2880 by 1440 32.1 against 32.0. That is with the window
 in sRGB, the frames' colour space. Before that, Core Animation converted
 each frame to the display's colour space on the main thread as it was
 set, 4 to 11 ms a frame at 2880 by 1440 in some runs (a `sample` showed
