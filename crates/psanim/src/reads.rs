@@ -36,7 +36,7 @@ use std::cell::{Cell, RefCell};
 use crate::audio;
 use crate::ctx::last_step_at;
 use crate::engine::{Meta, Mode};
-use crate::listen::{self, BeatRule, PhaseRule};
+use crate::listen::{self, BeatRule, PeakRule, PhaseRule};
 use crate::signals::Signals;
 
 /// The most input reads one frame keeps. A frame past it is never called
@@ -75,6 +75,9 @@ pub(crate) enum Probe {
     Phase(String, PhaseRule, Option<f64>),
     /// pkaudio's `quietsince`: the gate.
     QuietSince(f64),
+    /// pkaudio's `bandgains`: n bands, their peaks' rule and the most
+    /// lift, now or (`bandgainsat`) at a movie time, no later than now.
+    Gains(usize, PeakRule, f64, Option<f64>),
 }
 
 /// What a pkaudio beat word reads of the beats.
@@ -172,6 +175,10 @@ impl Probe {
             Probe::QuietSince(gate) => {
                 Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
             }
+            Probe::Gains(n, rule, lift, at) => {
+                let t = at.map_or(g, |t| t.min(g));
+                Answer::Reals(listen::band_gains(signals, *n, *rule, *lift, t))
+            }
         }
     }
 
@@ -189,6 +196,7 @@ impl Probe {
             Probe::Beat(..) => audio::ONSET,
             Probe::OnsetPulse(_) => audio::ONSET,
             Probe::Quiet(..) | Probe::QuietSince(_) => audio::LEVEL,
+            Probe::Gains(..) => audio::BAND,
         }
     }
 
