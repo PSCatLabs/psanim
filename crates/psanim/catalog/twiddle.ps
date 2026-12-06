@@ -100,6 +100,8 @@ tw-track /audio eq { /pkaudio use } if
 /tw-audiopose {
   nb 2 mod 1 eq { dup /Eyes get /grin eq { dup /Eyes /open put dup /Mouth 0 put } if } if
   dup /Mouth 2 copy get sing max put
+  % hops scaled to the sound: a quiet passage is a small bounce
+  dup /Hop 2 copy get loud 0.5 div 1 min 0.3 max mul put
   since 0.25 lt nb 0 gt and { /audio.level since 1.2 add signalago 0.02 lt { restpose exch since 0.25 div blendpose } if } if
 } def
 /tw-listen {
