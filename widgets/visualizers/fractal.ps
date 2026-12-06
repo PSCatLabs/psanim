@@ -26,6 +26,10 @@
 % the form (a pattern of 16 beats; in a quiet, the count when it began); the zoom's punch is beatpulse. twiddle also
 % turns the rotation round every 32 beats; that needs the angle it had
 % reached, which a frame does not know, so here the picture turns one way.
+% Two more departures, for one sample a cell at this size: at the edge of
+% the set, where the escape count jumps from point to point (noise), the
+% slowest escapers glow white; and the bands far out are not clamped, so
+% the rings reach the corners instead of a flat field.
 %
 % The escape-time loop runs once for every cell, 16,200 of them on the
 % panel, up to 40 times each: far too much for the interpreter (a 90x45
@@ -36,14 +40,16 @@
 % and the palette table.
 %
 % /Compact 1 (the menu bar): a 40x20 set, one cell a point, in white: the
-%   set solid, its escape bands as opacity, so the shape reads at that size.
+%   inside nearly solid, the rim outside it as opacity, brightest at the
+%   edge of the set, so the shape reads at that size.
 % /Compact 0 (the panel): 180x90 cells, two points each, in twiddle's
 %   psychedelic palette.
 % /Form -1 (the default) picks the form from the beats; 0 to 3 holds one.
 %
 % Cost, `psanim bench` over the fixture's music on an Apple M4 that was busy
-% (the median a frame): panel 2.5 ms with the kernel on one thread (as on
-% wasm, where PSCat runs kernels on one), 1.1 ms on every core; each form
+% (the median a frame): panel 2.5 ms with the kernel on one thread (PSCat
+% runs kernels on one thread on wasm; the wasm build was not timed), 1.1 ms
+% on every core; each form
 % held alone (/Form) 2.3 to 2.8 ms on one thread. Compact 0.6 ms (bars.ps:
 % panel 0.19 ms). So it keeps /FPS 30. In the macOS host, from Maple Leaf
 % Rag, the menu-bar view drew every frame at 30 a second, none skipped, for
@@ -163,7 +169,7 @@ ifelse
 } bind def
 
 % The geometry from where everything has got to:
-%   theta turn breathe kick bass treble phase dim form fset
+%   theta turn breathe kick bass treble phase dim fset   (the form from fbeats)
 /fset {
   /fdim exch def /fph exch def /ftreble exch def /fbass exch def
   /fkick exch def /fbreathe exch def /fturn exch def /ftheta exch def
@@ -212,8 +218,15 @@ ifelse
 /fbeats {
   audiobeats
   quiet {
+    % less the beats after it began: the newest n with n audiobeattime
+    % later than it, found by halving (the times fall as n grows)
     /fq0 quietsince 1.5 add def
-    0 1 63 { audiobeattime fq0 gt { 1 sub } { exit } ifelse } for
+    /flo 0 def /fhi 1 index def
+    { flo fhi ge { exit } if
+      /fmid flo fhi add 2 idiv def
+      fmid audiobeattime fq0 gt { /flo fmid 1 add def } { /fhi fmid def } ifelse
+    } loop
+    flo sub
   } if
 } def
 
@@ -221,14 +234,19 @@ ifelse
   /live /audio.level hassignal def
   /quiet audioquiet def
   live quiet not and {
+    % below the quiet level and not yet quiet, the beat, the bass and the
+    % treble fade out and the picture dims over the quiet hold, so the
+    % rest is no jump (this reads the clock, but only while the frame is
+    % awake anyway)
+    /ffade 1 now quietsince sub 1.5 div 0 max 1 min sub def
     /audio.level 0.03 0.3 audiophase 1.2 add
     /audio.level 0.06 0.35 audiophase
     /audio.level 0.1 0.3 audiophase
-    0.5 beatpulse dup mul
-    0 6 0.1 bandheld 1 6 0.1 bandheld max 2 6 0.1 bandheld max
-    9 6 0.1 bandheld 10 6 0.1 bandheld max 11 6 0.1 bandheld max 3 mul 1 min
+    0.5 beatpulse dup mul ffade mul
+    0 6 0.1 bandheld 1 6 0.1 bandheld max 2 6 0.1 bandheld max ffade mul
+    9 6 0.1 bandheld 10 6 0.1 bandheld max 11 6 0.1 bandheld max ffade mul
     /audio.level 0.15 1.2 audiophase fbeats 0.12 mul add
-    1
+    0.45 0.55 ffade mul add
   } {
     % at rest: where the music left it, dimmed (with no feed, where it starts)
     live {
@@ -240,12 +258,6 @@ ifelse
     } { 1.2 0 0 0 0 0 0 } ifelse
     0.45
   } ifelse
-  % below the quiet level and not yet quiet: dim towards the rest over the
-  % quiet hold, so the rest is no jump (this reads the clock, but only
-  % while the frame is awake anyway)
-  live quiet not and {
-    pop now quietsince sub 1.5 div 0 max 1 min 0.55 mul 1 exch sub
-  } if
   fset
   fdraw
   compact 0 eq live not and {
