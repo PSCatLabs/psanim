@@ -11,12 +11,14 @@
         [100 60 6 150] ] def                                % a bumper last
 /board << /Pins pins
           /Walls [ [5 295 5 5 195 5 195 295] 100 200 80 160 20 12 worldarc ]
-          /Pockets [ [90 6 20 14] ] /Bounds [0 -20 200 340]
+          /Pockets [ [90 6 20 14] [20 150 60 8 /pass] [5 5 70 12 /pass] ]   % a pocket, two sensors
+          /Bounds [0 -20 200 340]
           /Radius 4 /Restitution 0.6 /Friction 0.15 >> worldnew def
-/score 0 def
+/score 0 def  /removed [] def
 /step {
   frame 4 mod 0 eq board worldcount 40 lt and
     { board 100 rand 1000 mod 500 sub 100 div add 290 rand 200 mod 100 sub 0 worldadd pop } if
+  frame 150 eq { /removed [ board 9 worldremove board 2 worldpocketclear ] def } if
   board dt worldstep
   board { pop pop /pocket eq { /score score 1 add def } if } worldevents
 } def
@@ -24,4 +26,5 @@
   board /Time get == board /Lag get == score ==
   board worldcount == board worldmoving ==
   board /Balls get == board /PinAt get == board /PocketCount get ==
+  removed ==
 } def

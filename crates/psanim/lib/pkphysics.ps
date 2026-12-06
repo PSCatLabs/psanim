@@ -5,7 +5,7 @@
 % A world is made once, in setup, and lives in the movie's `step` state:
 %
 %   /board << /Pins [[x y r] ...] /Walls [[x0 y0 x1 y1 ...] ...]
-%             /Pockets [[x y w h] ...] >> worldnew def
+%             /Pockets [[x y w h] [x y w h /pass] ...] >> worldnew def
 %   /step { ... board x y vx vy worldadd pop ... board dt worldstep } def
 %   /scene { board { 4 0 360 arc fill pop } worldballs } def   % x y id
 %
@@ -67,13 +67,28 @@
 } bind def
 
 % w proc worldevents -  proc gets kind index ball for each thing the last
-% worldstep saw: /pin (index: the pin), /pocket (the pocket), /lost (-1)
+% worldstep saw: /pin (index: the pin), /pocket (the pocket: the ball is
+% gone, or for a sensor [x y w h /pass] went through), /lost (-1)
 /worldevents {
   exch /Events get exch                                    % ev proc
   [ 2 index
     { exch 4 getinterval aload pop pop 3 -1 roll .worldkinds exch get 3 1 roll } aload pop
     18 -1 roll /exec load ] cvx                            % ev body
   exch length 1 sub 0 4 3 -1 roll 4 -1 roll for
+} bind def
+
+% w id worldremove bool    take ball id out (true if it was there); the
+% rest wake, so what it held up falls. No event; counts do not change.
+/worldremove {
+  1 index dup /Id get exch /Balls get 3 -1 roll .worldremove  % w balls bool
+  3 1 roll /Balls exch put
+} bind def
+
+% w i worldpocketclear n    take out every ball whose centre is in pocket
+% i's box (a sensor pocket over a tray, say); the rest wake
+/worldpocketclear {
+  1 index dup /Id get exch /Balls get 3 -1 roll .worldclear   % w balls n
+  3 1 roll /Balls exch put
 } bind def
 
 % w worldcount n       balls in the world
