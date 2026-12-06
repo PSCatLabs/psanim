@@ -1,9 +1,10 @@
 %!PS
 % showcase: every visualizer at once, then each in turn (#365). It opens on
 % the whole cast in a grid, five across and four down, every tile a live
-% visualizer of the same sound, the tiles arriving one by one; then each
-% visualizer has the screen to itself for a while, named in the corner, with
-% a different transition into each; then the grid again, for ever.
+% visualizer of the same sound, the tiles arriving one by one (on the first
+% round only); then each visualizer has the screen to itself for a while,
+% named in a lower third, with a different transition into each; then a
+% dissolve back to the whole grid, for ever. Neon spells its own name.
 %
 % It places the others as components by name (`/neon /viz-neon component`:
 % the visualizers are compiled into psanim, crates/psanim/src/catalog.rs), so
@@ -18,7 +19,7 @@
 %   white for a template image, a plain cut every /Hold seconds.
 /Compact 0 param /compact exch def
 /Hold 8 param /hold exch def          % seconds each visualizer has the screen
-/Grid 14 param /gridhold exch def     % seconds the opening grid holds
+/Grid 9 param /gridhold exch def      % seconds the grid holds
 
 % The cast, in the order they appear: calm and busy, warm and cool, taking turns.
 /cast [ /neon /bars /starfield /fire /scope /pets /tunnel /spectrum /orrery /lasers
@@ -40,45 +41,44 @@ compact 1 eq {
 
 /transcycle [ /dissolve /wipe-left /iris /push-left /zoom /wipe-up /dip /push-right
               /wipe-down /wipe-right ] def
+/tr 0.8 def                                             % seconds a transition takes
 
 % ---------------------------------------------------------------- the grid
-/sc.cols 5 def /sc.rows 4 def /sc.gw 720 sc.cols div def /sc.gh 360 sc.rows div def   % 144 x 90 a cell
-/sc.tile {                                                 % k -> the cell of cast member k (k 19 is the title)
+% Twenty cells of 134 x 67 (a visualizer's own 2:1, so nothing is cropped or
+% boxed in), each with its name on a strip of its own under it.
+/sc.tw 134 def /sc.th 67 def /sc.lh 13 def
+/sc.cell {                                              % k -> x y of cast member k's picture (k 19 is the title)
   /k_ exch def
-  k_ sc.cols mod sc.gw mul  sc.rows 1 sub k_ sc.cols idiv sub sc.gh mul
+  k_ 5 mod 142 mul 9 add                                % 5 x 134 + 4 x 8 = 702 of the 720
+  3 k_ 5 idiv sub 88 mul 6 add sc.lh add               % 4 rows of 67 + 13, 8 apart
 } def
-/sc.label {                                                % (text) x y size -> centred caption with a shadow
-  /sz exch def /ly exch def /lx exch def
-  /Helvetica-Bold sz selectfont
-  dup stringwidth pop 2 div lx exch sub /lx exch def
-  0 0 0 setrgbcolor 0.6 setalpha lx 0.7 add ly 0.7 sub moveto dup show 1 setalpha
-  1 1 1 setrgbcolor lx ly moveto show
-} def
-/sc.grid {
+/sc.grid {                                              % arrive: true on the very first round
+  /sc.arr exch def
   0.03 0.03 0.05 setrgbcolor 0 0 720 360 rectfill
   0 1 19 { /k exch def
-    k sc.tile /cy exch def /cx exch def
-    /sc.arrive k 0.12 mul 0.2 add def                     % the cast arrives one by one
-    /u now sc.arrive sub 0.35 div 0 max 1 min def
+    k sc.cell /cy exch def /cx exch def
+    0.1 0.11 0.16 setrgbcolor cx 1 sub cy sc.lh sub 1 sub sc.tw 2 add sc.th sc.lh add 2 add rectfill   % the empty frame
+    /u sc.arr { now k 19 eq { 0 } { k 0.07 mul 0.35 add } ifelse sub 0.3 div 0 max 1 min } { 1 } ifelse def
     u 0 gt {
       gsave
-      cx sc.gw 2 div add cy sc.gh 2 div add translate
-      u 1 lt { u 1 u sub 1.7 mul 1 add mul dup scale } if  % a small overshoot as it lands
-      sc.gw 2 div neg sc.gh 2 div neg translate
+      cx sc.tw 2 div add cy sc.th 2 div add translate
+      u 1 lt { u 1 u sub 1.6 mul 1 add mul dup scale } if   % a small overshoot as it lands
+      sc.tw 2 div neg sc.th 2 div neg translate
       k 19 lt {
         /m cast k get def
-        newpath 3 3 sc.gw 6 sub sc.gh 6 sub rectclip
-        m << /Box [3 3 sc.gw 6 sub sc.gh 6 sub] >> place
-        initclip
-        0.18 0.19 0.25 setrgbcolor 1.5 setlinewidth 3 3 sc.gw 6 sub sc.gh 6 sub rectstroke
-        m 20 string cvs sc.gw 2 div 8 9 sc.label
+        gsave newpath 0 0 sc.tw sc.th rectclip
+        m << /Box [0 0 sc.tw sc.th] >> place grestore
+        0 0 0 setrgbcolor 0 sc.lh neg sc.tw sc.lh rectfill
+        1 1 1 setrgbcolor /Helvetica-Bold 9.5 selectfont
+        m 20 string cvs dup stringwidth pop 2 div sc.tw 2 div exch sub sc.lh neg 3.2 add moveto show
       } {
-        0.09 0.1 0.15 setrgbcolor 3 3 sc.gw 6 sub sc.gh 6 sub rectfill
-        1 0.79 0.3 setrgbcolor /Helvetica-Bold 15 selectfont
-        (psanim) dup stringwidth pop 2 div sc.gw 2 div exch sub 50 moveto show
-        0.75 0.78 0.85 setrgbcolor /Helvetica 10 selectfont
-        (19 visualizers) dup stringwidth pop 2 div sc.gw 2 div exch sub 33 moveto show
-        (one sound) dup stringwidth pop 2 div sc.gw 2 div exch sub 20 moveto show
+        0.09 0.1 0.15 setrgbcolor 0 sc.lh neg sc.tw sc.th sc.lh add rectfill
+        1 0.79 0.3 setrgbcolor 1 setlinewidth 0.5 sc.lh neg 0.5 add sc.tw 1 sub sc.th sc.lh add 1 sub rectstroke
+        /Helvetica-Bold 19 selectfont
+        (psanim) dup stringwidth pop 2 div sc.tw 2 div exch sub 34 moveto show
+        0.8 0.82 0.88 setrgbcolor /Helvetica 10 selectfont
+        (19 visualizers,) dup stringwidth pop 2 div sc.tw 2 div exch sub 18 moveto show
+        (one sound) dup stringwidth pop 2 div sc.tw 2 div exch sub 6 moveto show
       } ifelse
       grestore
     } if
@@ -86,38 +86,45 @@ compact 1 eq {
 } def
 
 % ---------------------------------------------------------------- one at a time
-/sc.solo {                                                 % k -> cast member k, full screen, named
+/sc.solo {                                              % k -> cast member k, full screen, named
   /k exch def /m cast k get def
   0 0 0 setrgbcolor 0 0 720 360 rectfill
   m << /Box [0 0 720 360] >> place
-  /a now 0.6 sub 0.5 div 0 max 1 min hold 1.4 sub now sub 0.5 div 0 max 1 min min def   % the name fades in, then out
+  % the name, a lower third: up after the transition in, until the one out
+  /a now tr sub 0.35 div 0 max 1 min hold tr sub now sub 0.35 div 0 max 1 min min def
   a 0 gt {
-    /Helvetica-Bold 18 selectfont m 20 string cvs stringwidth pop /nw exch def
-    0 0 0 setrgbcolor 0.5 a mul setalpha 14 14 nw 62 add 32 rectfill
-    a setalpha 1 0.79 0.3 setrgbcolor 24 23 moveto m 20 string cvs show
-    0.75 0.78 0.85 setrgbcolor /Helvetica 10 selectfont
-    ( ) show k 1 add 3 string cvs show ( / 19) show
+    /Helvetica-Bold 26 selectfont m 20 string cvs stringwidth pop /nw exch def
+    0.02 0.02 0.04 setrgbcolor 0.82 a mul setalpha 0 16 nw 112 add 42 rectfill
+    1 0.79 0.3 setrgbcolor a setalpha 0 16 5 42 rectfill
+    18 29 moveto m 20 string cvs show
+    0.8 0.82 0.88 setrgbcolor /Helvetica-Bold 14 selectfont
+    (  ) show k 1 add 3 string cvs show ( / 19) show
     1 setalpha
   } if
 } def
 
 /sc.reel [
-  [gridhold { sc.grid }] [1.2 /zoom]
+  [gridhold { sc.first sc.grid }] [tr 0.4 add /zoom]
   0 1 18 { /k exch def
     [hold k /sc.solo cvx 2 array astore cvx]
-    k 18 lt { [1 transcycle k transcycle length mod get] } if   % the last cuts back to the grid,
-  } for                                                  % so the loop has no seam
-  [gridhold { sc.grid }]                                 % back to the grid: the loop's seam is a plain repeat
+    [tr k 18 lt { transcycle k transcycle length mod get } { /dissolve } ifelse]
+  } for
+  [gridhold { false sc.grid }]                           % back to the whole grid, built
 ] def
 
-/sc.round sc.reel reelduration gridhold sub def        % one round: the grid's repeat is the next round's start
-% The round is a component that loops, so a live host, whose clock runs on
-% past the end (an audio feed makes it `run`), sees round after round.
+% One round ends as the dissolve back to the grid does; the next starts on
+% the same built grid, so the loop has no seam. Only the very first round
+% shows the cast arriving: the movie says so (sc.first) from its own clock,
+% which a live host runs on past the end.
+/sc.round sc.reel reelduration gridhold sub tr add def
+/sc.first true def
 /sc.show << /Size [720 360] /Duration sc.round /Loop true
-            /Setup { cast { dup vizname component } forall }   % one instance each, set up once
+            /Setup { cast { dup /neon eq
+                       { dup vizname << /Params << /Text (neon) >> >> instance }
+                       { dup vizname component } ifelse } forall }   % one instance each, set up once
             /Scene { sc.reel reel } >> component
 << /Size [360 180] /Duration sc.round /Loop true /FPS 30 /Background [0 0 0]
    /Title (Audio visualizer) >> animation                % a visualizer's size; the show is drawn at twice it
-/scene { /sc.show << /Box [0 0 360 180] >> place } def
+/scene { /sc.first now sc.round lt def /sc.show << /Box [0 0 360 180] >> place } def
 
 } ifelse
