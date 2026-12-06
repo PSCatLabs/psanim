@@ -286,6 +286,8 @@ with few onsets and long gaps between beats. `/BeatLevel` 0.3 was tuned
 on the fixture's synthetic music; real songs may want another value
 (`audiorules`).
 
+`tunnel.ps` (rings rushing down a tunnel) is the one to read for motion that depends on the sound over time, with no state kept: each ring's depth is the energy summed over the recorded past since the ring was launched (`signalbetween` on a grid aligned to the clock).
+
 A small visualizer, whole:
 
 ```postscript

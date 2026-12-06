@@ -10,18 +10,27 @@
 % through pkaudio's beat count.
 %
 % A movie is a pure function of its time and the recorded past, so the rings
-% keep no state. A ring is launched at a moment on a fixed grid (every 0.15 s)
-% or at a kick, and its depth, its twist and its sway are the integrals of
-% the energy, the energy and the bass since its launch: each frame reads the
-% last 12 s of level and bass once (signalbetween, on a grid aligned to
-% the movie's clock so nothing shimmers) and sums them. The kicks are found
-% in that same history: a level that rises 0.25 (15 dB) in one reading and
-% clears pkaudio's beat rules (/BeatLevel, /BeatGap). pkaudio's beat count
-% itself (`16 audiopattern`) changes the shape, since every ring changes at
-% once.
+% keep no state. A ring is launched at a moment on a grid (every 0.2 s) or at
+% a kick, and its depth, twist and sway are the energy, the energy and the
+% bass summed since its launch: each frame reads the last 12 s of level and
+% bass once (signalbetween, on a grid aligned to the movie's clock so nothing
+% shimmers) and sums it. The kicks are found in that same history: a level
+% that rises 0.28 (17 dB) in one reading and clears pkaudio's beat rules
+% (/BeatLevel, /BeatGap). pkaudio's newest beat is always lit as well, since
+% a real song's onsets are not always a jump in level and are few; between
+% them the rings still rush at the pace of the level. pkaudio's beat count
+% (`16 audiopattern`) changes the shape, every ring at once.
 %
-% /Compact 1 (the menu bar): thin white rings, shaded by opacity.
-% /Compact 0 (the panel): ice-blue rings on dark, kicks in near-white.
+% /Compact 1 (the menu bar): the three nearest rings, thin and white, shaded
+%   by opacity (a kick's ring bright).
+% /Compact 0 (the panel): ice-blue rings on dark, kicks in near-white, and a
+%   light at the far end on each beat.
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame): panel
+% 0.9 ms, compact 0.3 ms, well inside the 33 ms of the declared 30 fps. It is
+% the history read and summed on every frame that moves; a quiet frame reads
+% only audioquiet and the beat count, so the host sleeps. The timing is of
+% the engine; it was not timed inside the macOS host.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 compact 1 eq
@@ -34,7 +43,7 @@ ifelse
 /tnfar 4.5 def          % where rings are launched, and the nearest they are drawn
 /tnstep 0.1 def         % the grid the history is read on, seconds
 /tnreach 120 def        % slots of history read: 12 s, longer than a ring lives
-/tnevery compact 1 eq { 6 } { 2 } ifelse def   % a ring every this many slots, kicks aside
+/tnevery compact 1 eq { 4 } { 2 } ifelse def   % a ring every this many slots, kicks aside
 /tnrise 0.28 def        % a kick: the level rises this much in a reading
 /tnsides [ 4 6 3 0 ] def                % 0 is a circle
 /tnr0 width height min 0.3 mul def      % radius of a ring at depth 1
@@ -60,10 +69,11 @@ ifelse
     /rnear 0.9 rz div 1 min def
     /rv 0.1 0.55 rnear mul add 0.7 rlit mul rnear sqrt mul add 1 min tnfade mul def
     compact 1 eq {
-      1 setgray rv 0.7 mul 0.3 add setalpha 1 setlinewidth
+      1 setgray  rv 0.7 mul 0.3 add  rr tnrmin sub 2 div 0 max 1 min mul  setalpha 1 setlinewidth
     } {
       0.56 0.62 0.55 rlit mul sub rv sethsbcolor 1 0.9 rlit mul add setlinewidth
     } ifelse
+    /tndrawn tndrawn 1 add def
     newpath
     tnsides0 0 eq {
       rcx rcy rr 0 360 arc
@@ -80,10 +90,15 @@ ifelse
   } if
 } def
 
-% The tunnel at rest: ten rings evenly spaced, a still picture.
+% The tunnel at rest: ten rings evenly spaced (three in the menu bar), a
+% still picture.
 /tnrest {
   /tnfade 0.5 def
-  0 1 9 { 0.7 exch 0.4 mul add 0 0 0 ring } for
+  /tndrawn 0 def
+  compact 1 eq
+    { [ 0.7 1.3 2.2 ] { 0 0 0 ring } forall }
+    { 0 1 9 { 0.7 exch 0.4 mul add 0 0 0 ring } for }
+  ifelse
 } def
 
 % The tunnel in motion.
@@ -139,9 +154,12 @@ ifelse
   /nend cn ie get  lv ie get tnon /audio.level signal tnon add part mul add def
   /bend cb ie get  b0 ie get b1 ie get max b2 ie get max tnbass
     /audio.band.0 signal /audio.band.1 signal max /audio.band.2 signal max tnbass add part mul add def
-  % The newest ring is the farthest: draw the farthest first.
-  k1 -1 k0 {
+  % The oldest ring is the nearest: draw the nearest first, and in the menu
+  % bar no more than three.
+  /tndrawn 0 def
+  k0 1 k1 {
     /m exch def
+    compact 1 eq tndrawn 3 ge and { exit } if
     /mj m k0 sub def
     mj ie le {
       /lit bt mj get def
