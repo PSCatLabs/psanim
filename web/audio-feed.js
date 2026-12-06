@@ -95,16 +95,10 @@ const feeds = new Map(); // source -> band count -> AudioFeed
  */
 export function feedFor(source, o = {}) {
   const bands = Math.round(o.bands) || DEFAULT_BANDS;
-  let byBands = feeds.get(source);
-  if (!byBands) feeds.set(source, (byBands = new Map()));
-  let feed = byBands.get(bands);
+  let feed = feeds.get(source)?.get(bands);
   if (!feed || (o.context && feed.ctx !== o.context)) {
     feed = new AudioFeed(source, { ...o, bands });
-    feed.forget = () => {
-      if (byBands.get(bands) === feed) byBands.delete(bands);
-      if (!byBands.size && feeds.get(source) === byBands) feeds.delete(source);
-    };
-    byBands.set(bands, feed);
+    feed.register();
   }
   return feed;
 }
@@ -129,6 +123,24 @@ export class AudioFeed {
     this.samples = 0;
   }
 
+  /** Be the feed widgets on this source and band count share. */
+  register() {
+    let byBands = feeds.get(this.source);
+    if (!byBands) feeds.set(this.source, (byBands = new Map()));
+    if (!byBands.has(this.bands)) byBands.set(this.bands, this);
+  }
+
+  /** No longer shared: only a feed on a page's object (an element, a node,
+   * a stream) is let go, so the map does not keep the page's object alive;
+   * one on "mic" or "file:URL" names nothing of the page and stays, so a
+   * widget made later shares it (and its file goes on where it was). */
+  #forget() {
+    if (typeof this.source === "string") return;
+    const byBands = feeds.get(this.source);
+    if (byBands?.get(this.bands) === this) byBands.delete(this.bands);
+    if (byBands && !byBands.size) feeds.delete(this.source);
+  }
+
   /** Call `f(state, message)` on every change of state; returns an undo. */
   onStatus(f) {
     this.listeners.add(f);
@@ -136,7 +148,7 @@ export class AudioFeed {
       this.listeners.delete(f);
       // Nobody wants it or listens to it (its widgets were removed): let
       // the shared map drop it, and with it the page's element it names.
-      if (!this.users.size && !this.listeners.size) this.forget?.();
+      if (!this.users.size && !this.listeners.size) this.#forget();
     };
   }
 
@@ -151,6 +163,7 @@ export class AudioFeed {
    * so call it from one. */
   acquire(user) {
     this.users.add(user);
+    this.register(); // a widget put back: shared again, unless another took its place
     if (this.state !== "starting" && this.state !== "listening") this.#start();
   }
 
@@ -169,6 +182,7 @@ export class AudioFeed {
       const resumed = ctx.state === "running" ? null : ctx.resume();
       let node;
       let made = null; // a node this start made, which only it may disconnect
+      let play = null; // the feed's own element, to play once the tap is on
       let stream = null; // the microphone's stream this start opened
       const src = this.source;
       if (src === "mic") {
@@ -197,9 +211,7 @@ export class AudioFeed {
           el.src = src.slice(5);
         }
         node = elementSource(ctx, this.element);
-        const played = this.element.play();
-        // A refused play (no gesture yet) or a missing file fails here.
-        await played.catch((e) => { throw new Error(`cannot play ${src.slice(5)}: ${e?.message ?? e}`); });
+        play = this.element; // once the tap hears it, so no sound goes by unheard
       } else if (typeof HTMLMediaElement !== "undefined" && src instanceof HTMLMediaElement) {
         node = elementSource(ctx, src);
       } else if (typeof MediaStream !== "undefined" && src instanceof MediaStream) {
@@ -233,6 +245,12 @@ export class AudioFeed {
       this.clock = new Clock(ctx);
       this.streamStart = null;
       tap.port.onmessage = (m) => { if (!stale()) this.#chunk(m.data); };
+      if (play) {
+        // A refused play (no click yet: a click on the widget tries again)
+        // or a missing file fails here.
+        await play.play().catch((e) => { throw new Error(`cannot play ${src.slice(5)}: ${e?.message ?? e}`); });
+        if (stale()) return;
+      }
       this.#status("listening");
     } catch (e) {
       if (stale()) return;
