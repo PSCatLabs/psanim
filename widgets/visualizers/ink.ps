@@ -4,7 +4,7 @@
 % magenta and violet; the treble cool, indigo and teal), its size the level
 % then, so a quiet note leaves a small dot. A bloom spreads over its first half
 % second, feathers at the edge, and dries lighter, the pigment pooling in a
-% darker rim as it goes; old ink fades away over eight seconds, so the page
+% darker rim as it goes; old ink fades away over six seconds, so the page
 % never fills. It is psanim's own look: no twiddle original.
 %
 % Reads (docs/audio.md): audio.level and audio.band.0-15, at the moment of
@@ -32,23 +32,26 @@
 %                    newest ink dries in front of you, then everything is
 %                    read at that one moment and the page is still.
 %
-% PSCat's paintkit has a watercolour wash (pkwash), but its own table puts
-% one wash on a 200 x 150 shape at 3.5 ms, and the page carries 15 to 20
-% blooms; the bloom here is plain PostScript: three feathered layers of one
-% wobbly outline at low opacity, a wet core and a dried rim.
+% PSCat's paintkit has a watercolour wash (pkwash), but one wash of one
+% 50-unit bloom on this panel timed 3.6 ms a frame (psanim bench, median,
+% same busy machine), more than this whole page of 10 to 20 blooms; so the
+% bloom here is plain PostScript: three feathered layers of one wobbly
+% outline at low opacity, a wet core and a dried rim.
 %
 % /Compact 1 (the menu bar): one white dot that swells with the level and
 %   pulses on each beat, still in silence.
 % /Compact 0 (the panel): the blooms on warm paper.
 %
-% Cost (`psanim bench`, Apple M4, measured while the machine was busy, load
-% about 20: orrery, documented at 1.0 ms, timed 1.4 to 1.55 ms in the same
-% runs): the panel 2.1 ms a frame (median) over the fixture and 3.0 to 3.3
-% ms over Maple Leaf Rag (more, larger blooms), so about 1.5 and 2.2 ms on
-% a quiet machine; the menu bar 0.1 ms. Most of it is filling the blooms'
-% layers; the feather is drawn only while a bloom is wet. The timing is of
-% the engine, not of the macOS host. Silence is a still frame, and the host
-% sleeps through it (the folder's test checks it).
+% Cost (`psanim bench`, Apple M4, run while the machine was busy, load
+% about 15, with orrery between the runs as a yardstick: orrery's header
+% says 1.0 ms and it timed 1.4 to 1.6 ms here): the panel 1.8 ms a frame
+% (median; 2.1 ms at the 95th percentile) over the fixture and 2.55 ms
+% (3.2 to 3.4 ms at the 95th) over two minutes of Maple Leaf Rag, which
+% carries more and larger blooms; the menu bar 0.1 ms. Most of it is
+% filling the blooms' layers, so the wide feather is drawn only while a
+% bloom is wet. The timing is of the engine, not of the macOS host.
+% Silence is a still frame, and the host sleeps through it (the folder's
+% test checks it).
 /Compact 0 param /compact exch def
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: ink) >> animation }
@@ -59,7 +62,7 @@ ifelse
 << /QuietFor QuietFor >> audiorules
 
 /W width def /H height def
-/inklife 8 def          % seconds of sound a bloom lasts
+/inklife 6 def          % seconds of sound a bloom lasts
 /inkn 24 def            % points on a bloom's outline
 
 % x a b smooth -> 0..1, smoothstep from a to b
@@ -84,9 +87,9 @@ ifelse
 % c inkhue -> h: the ink for a centre of mass, bass to treble round the
 % colour wheel the warm way down: vermilion, crimson, magenta, violet,
 % indigo, teal (no muddy greens or yellows). At a beat the sound sits
-% between 0.25 (a kick) and 0.55 (a bright chord), on the fixture and on
-% real music, so the inks span that.
-/inkhue { 0.25 sub 0.3 div 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
+% between 0.25 (a kick) and 0.55 (a bright chord) on the fixture, and 0.3
+% to 0.5 on a piano rag, so the inks span 0.28 to 0.5.
+/inkhue { 0.28 sub 0.22 div 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
 
 % The outline of bloom bn, radius 1 about the origin, as [x0 y0 x1 y1 ...]:
 % a circle pushed about by five waves of the bloom's own phases, the fine
@@ -121,7 +124,8 @@ ifelse
   /bc exch def /blv exch def /bage exch def /bn exch def
   /grow 1 2.71828 bage 0.3 div neg exp sub def          % spreading, 0 to 1
   /wet 2.71828 bage 1.1 div neg exp def                 % wet, 1 to 0
-  /fade 1 bage inklife 0.3 mul inklife smooth sub def   % old ink goes
+  % old ink goes; a new drop lands over two frames, not one
+  /fade 1 bage inklife 0.3 mul inklife smooth sub  bage 0.07 div 1 min mul def
   /bfull 2 blv 1.5 exp 30 mul add def            % its radius once spread
   /br bfull 0.3 0.7 grow mul add mul def
   /wob 0.02 0.05 grow mul add def
@@ -132,17 +136,18 @@ ifelse
   /ib 0.42 0.33 dry mul add def  /is 0.72 1 0.45 dry mul sub mul def
   gsave
   [ bn 4 ] hash01 W 40 sub mul 20 add  [ bn 5 ] hash01 H 30 sub mul 15 add translate
-  % the feather while it is wet: three faint layers, each turned a little,
-  % so the edge bleeds unevenly into the paper; dry, the edge is crisp
-  /bfeath wet 0.6 mul 0.4 add 1 min wet 0.05 sub 0.25 div 0 max 1 min mul fade mul def
-  bfeath 0 gt {
-    gsave
-      ih is 0.7 mul ib 0.2 add 1 min sethsbcolor
-      [ [ 1.42 0.05 17 ] [ 1.24 0.08 -11 ] [ 1.1 0.12 6 ] ] {
+  % the feather: three faint layers, each turned a little, so the edge
+  % bleeds unevenly into the paper; once dry only the nearest is left
+  gsave
+    ih is 0.7 mul ib 0.2 add 1 min sethsbcolor
+    wet 0.05 gt {
+      /bfeath wet 0.05 sub 0.25 div 1 min fade mul def
+      [ [ 1.42 0.05 17 ] [ 1.24 0.08 -11 ] ] {
         aload pop grow mul rotate bfeath mul setalpha br mul inkpath fill
       } forall
-    grestore
-  } if
+    } if
+    6 grow mul rotate  0.12 fade mul setalpha  br 1.12 mul inkpath fill
+  grestore
   % the body
   ih is ib sethsbcolor
   0.24 0.36 wet mul add fade mul setalpha  br inkpath fill
@@ -159,20 +164,20 @@ ifelse
   % the dried rim, where the pigment pools as the water goes
   wet 0.95 lt {
     ih is ib 0.15 sub sethsbcolor
-    1 wet sub 0.35 mul fade mul setalpha
+    1 wet sub 0.22 mul fade mul setalpha
     0.4 br 0.025 mul add setlinewidth
     br 0.98 mul inkpath stroke
   } if
-  % splashes thrown off a big drop
-  bfull 12 gt {
+  % splashes thrown off a big drop, gone well before the bloom
+  bfull 12 gt bage inklife 0.5 mul lt and {
     ih is ib sethsbcolor
-    0.4 0.3 wet mul add fade mul setalpha
+    0.4 0.3 wet mul add fade mul  1 bage inklife 0.2 mul inklife 0.5 mul smooth sub mul setalpha
     0 1 3 {
       /sk exch def
       /sa [ bn 10 sk ] hash01 360 mul def
       /sd br 1.3 [ bn 11 sk ] hash01 0.6 mul add mul grow mul def
       newpath sa cos sd mul  sa sin sd mul
-        0.5 [ bn 12 sk ] hash01 1.5 mul add grow mul 0 360 arc fill
+        0.5 [ bn 12 sk ] hash01 1.2 mul add grow mul 0 360 arc fill
     } for
   } if
   grestore
@@ -211,9 +216,11 @@ ifelse
     { /ml /audio.level 6 0.05 heldsignal 0.1 sub 0.6 div 0 max 1 min def
       /mp 0.25 beatpulse def }
   ifelse
-  /mr 2.6 ml 3.5 mul add mp 2.5 mul add def
+  % at most 6.2, so the soft edge (1.5 times) stays inside the 20 high bar
+  /mr 2.4 ml 2.6 mul add mp 1.8 mul add 6.2 min def
   1 setgray
-  0.25 setalpha  newpath W 2 div H 2 div mr 1.45 mul 0 360 arc fill
+  0.15 setalpha  newpath W 2 div H 2 div mr 1.5 mul 0 360 arc fill
+  0.3 setalpha   newpath W 2 div H 2 div mr 1.22 mul 0 360 arc fill
   1 setalpha     newpath W 2 div H 2 div mr 0 360 arc fill
 } def
 
@@ -223,6 +230,5 @@ ifelse
   % one time for everything: now while there is sound, and the moment the
   % quiet set in once there is none, so a still page reads nothing that moves
   /tn quiet { quietsince QuietFor add } { now } ifelse def
-  /clk /audio.level 1 0 tn audiophaseat def
-  compact 1 eq { menubar } { panel } ifelse
+  compact 1 eq { menubar } { /clk /audio.level 1 0 tn audiophaseat def panel } ifelse
 } def
