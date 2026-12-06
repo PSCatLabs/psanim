@@ -100,6 +100,10 @@ export function feedFor(source, o = {}) {
   let feed = byBands.get(bands);
   if (!feed || (o.context && feed.ctx !== o.context)) {
     feed = new AudioFeed(source, { ...o, bands });
+    feed.forget = () => {
+      if (byBands.get(bands) === feed) byBands.delete(bands);
+      if (!byBands.size && feeds.get(source) === byBands) feeds.delete(source);
+    };
     byBands.set(bands, feed);
   }
   return feed;
@@ -109,8 +113,8 @@ export class AudioFeed {
   constructor(source, { bands = DEFAULT_BANDS, context = null } = {}) {
     this.source = source;
     this.bands = bands;
-    this.ctxGiven = context;
-    this.ctx = context;
+    // A node can only be connected within its own context.
+    this.ctx = context ?? (typeof AudioNode !== "undefined" && source instanceof AudioNode ? source.context : null);
     this.state = "idle";       // idle, starting, listening, denied, error, stopped
     this.message = "";
     this.users = new Set();    // who wants it running
@@ -128,7 +132,12 @@ export class AudioFeed {
   /** Call `f(state, message)` on every change of state; returns an undo. */
   onStatus(f) {
     this.listeners.add(f);
-    return () => this.listeners.delete(f);
+    return () => {
+      this.listeners.delete(f);
+      // Nobody wants it or listens to it (its widgets were removed): let
+      // the shared map drop it, and with it the page's element it names.
+      if (!this.users.size && !this.listeners.size) this.forget?.();
+    };
   }
 
   #status(state, message = "") {

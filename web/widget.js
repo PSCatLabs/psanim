@@ -246,9 +246,10 @@ export class PsAnimWidget extends HTMLElement {
   /** Stop listening (until listen() again). The readings given stay. */
   stopListening() {
     if (!this.feed) return;
-    this.unstatus?.();
     if (this.audioHeld) this.feed.release(this);
     this.audioHeld = false;
+    this.unstatus?.();
+    this.unstatus = null;
     this.feed = null;
     this.listenNote.textContent = "";
   }
@@ -300,6 +301,8 @@ export class PsAnimWidget extends HTMLElement {
     // Moved in the document: disconnect closed the engine, so open again
     // (the widget's clock is kept).
     if (!this.driver && (this._source || this._entry)) this.#open();
+    // Back in the document: hear the feed's state again, and hold it.
+    if (this.feed && !this.unstatus) this.unstatus = this.feed.onStatus((state, message) => this.#audioStatus(state, message));
     this.#holdFeed();
     this.#waiting();
     if (this.getAttribute("audio")) audioFeeds().catch(() => {});
@@ -330,6 +333,9 @@ export class PsAnimWidget extends HTMLElement {
     this.#dropDriver();
     this.meta = null;
     this.#holdFeed();
+    // A removed widget is not kept alive by its feed's listeners.
+    this.unstatus?.();
+    this.unstatus = null;
   }
 
   async attributeChangedCallback(name, old, value) {

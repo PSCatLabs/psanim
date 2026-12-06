@@ -138,7 +138,16 @@ test("an audio widget waits for a gesture, and lets its feed go when hidden or r
   document.visibilityState = "visible";
   w.onVisibility();
   assert.equal(feed.held, 1);
+  let subscribed = 0;
+  feed.onStatus = () => { subscribed++; return () => { subscribed--; }; };
+  w.unstatus = feed.onStatus();
   w.isConnected = false;
   w.disconnectedCallback();
   assert.equal(feed.held, 0, "removed, it lets the feed go");
+  assert.equal(subscribed, 0, "and stops listening to its state");
+  w.isConnected = true;
+  w.connectedCallback();
+  assert.equal(feed.held, 1, "put back, it holds it again");
+  assert.equal(subscribed, 1);
+  w.disconnectedCallback();
 });
