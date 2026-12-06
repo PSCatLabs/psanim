@@ -301,7 +301,8 @@ Placing a component reads the clock (its time runs from the movie's), so a visua
 **The treble is quiet.** On most music the upper bands are far below the
 middle ones: on Maple Leaf Rag, in the reference producer's analysis, the
 band from 3.6 to 5.2 kHz reads about 0.04 when the middle reads 0.5, and
-the three bands above it read 0 (nothing there clears −60 dB). Gated at
+the three bands above it read 0 nearly always (almost nothing there
+clears −60 dB). Gated at
 0.08, the right of a spectrum rests flat. `16 bandgains` gives, for each
 band, how much to lift it so that its recent peak meets the loudest
 band's: 1 for the loudest, at most /BandLift (4) for one far below it.

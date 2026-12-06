@@ -149,6 +149,10 @@ impl Signals {
             }
             self.phase_memo.forget(name);
             self.peak_memo.forget(name);
+        } else if name == crate::audio::LEVEL && !self.tracks.contains_key(name) {
+            // The band peaks went on with no level, so none fell: judged
+            // again now that there is one.
+            self.peak_memo.forget(name);
         }
         let track = match self.tracks.get_mut(name) {
             Some(track) => track,
