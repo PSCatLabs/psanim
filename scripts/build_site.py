@@ -172,6 +172,7 @@ DOCS = [
     ("libraries/explain.html", "Diagrams, code, charts", "skills/psanim/references/explain.md", "Libraries"),
     ("libraries/ink.html", "Ink", "skills/psanim/references/ink.md", "Libraries"),
     ("libraries/storytelling.html", "Storytelling", "skills/psanim/references/storytelling.md", "Libraries"),
+    ("libraries/physics.html", "Physics: balls, pins, pockets", "skills/psanim/references/physics.md", "Libraries"),
     ("reference.html", "Vocabulary", None, "Reference"),
     ("guide/cli.html", "Command line", "docs/cli.md", "Reference"),
     ("guide/rust.html", "Rust API", "docs/rust.md", "Reference"),
@@ -195,7 +196,7 @@ BY_SOURCE["web/visualizers.html"] = "visualizers.html"   # the visualizers page,
 
 # The library chapters are a visual cookbook: every runnable example in
 # them is rendered and shown, looping, under its code.
-COOKBOOK = {"stage.md", "type.md", "explain.md", "ink.md", "storytelling.md"}
+COOKBOOK = {"stage.md", "type.md", "explain.md", "ink.md", "storytelling.md", "physics.md"}
 LIBRARIES = "pkstage pkmotion pktype pkdiagram pkcode pkchart pkink pkfigure pkpixel pkaudio pkphysics".split()
 
 def with_films(text, stem):

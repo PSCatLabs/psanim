@@ -187,6 +187,7 @@ is too low: an entrance is three tweens, a diagram is arithmetic. The
 | `pkfigure` | a rig for characters that dance: `dancepose` from a beat, `squashed`, `limb`, `eye`, `mouth`, `spring` | [figure.md](references/figure.md) |
 | `pkpixel` | a pixel font for dot-matrix work: `7 pixelfont`, then `pixelcols` and `pixeltext` give a character's or a line's dot columns as bit masks; the LED matrix, LED sign and dot-matrix printer entries share it. `/Phosphor pixelface` loads one of PSCat's pixel faces (terminal, printer, LED) | [type.md](references/type.md#pixel-faces-terminals-printers-led-signs), [vocabulary-libraries.md](references/vocabulary-libraries.md) |
 | `pkaudio` | what audio visualizers share: `k 4 0.04 bandheld` (a band that rises at once and falls in time), `16 bandgains` (how much to lift each band so the quiet treble moves), `audiobeats` and `beatpulse` (the live beat rule: beats that follow the music's tempo, accents until it is found), `audioquiet`, `8 audiopattern`, `audiotempo` and `n audiobeattime`, and `/audio.level base k audiophase` (a position whose speed follows the music). Visualizers live in `widgets/visualizers/` (docs/widgets-guide/writing.md, "Writing a visualizer") | [vocabulary-libraries.md](references/vocabulary-libraries.md) |
+| `pkphysics` | balls that fall, bounce off pins and walls, roll, rest and drop into pockets, in a `step` movie: `<< /Pins [...] /Walls [...] /Pockets [...] >> worldnew`, `worldadd`, `worldstep` in `step`, `worldballs` and `worldpinage` in the scene, `worldevents` for scores. A Galton board, a pachinko machine, a tray of balls | [physics.md](references/physics.md) |
 
 The way of working they assume: **draw each thing at rest, in a box, in
 theme colours; then say when it arrives and by what motion.** Start from
@@ -335,6 +336,7 @@ detail) is in [storytelling.md](references/storytelling.md).
 | Diagrams, code, charts | [references/explain.md](references/explain.md) |
 | Brush marks, self-drawing textured strokes, PSCat media in motion | [references/ink.md](references/ink.md) |
 | A character that dances to a beat (Twiddle, and your own) | [references/figure.md](references/figure.md) |
+| Balls that bounce off pins and walls and drop into pockets: a Galton board, pachinko, a tray | [references/physics.md](references/physics.md) |
 | How to structure an explanation or a story | [references/storytelling.md](references/storytelling.md) |
 | Every core word, stack effect and meaning | [references/vocabulary.md](references/vocabulary.md) (generated; same as `psanim api --markdown`) |
 | Every library word | [references/vocabulary-libraries.md](references/vocabulary-libraries.md) (generated) |

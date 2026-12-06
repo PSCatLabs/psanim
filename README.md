@@ -111,8 +111,9 @@ when it arrives and by what motion.
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and
-  animated diffs, charts that move between datasets, brush marks. About
-  160 more words in ten libraries, written in PostScript.
+  animated diffs, charts that move between datasets, brush marks, balls
+  that bounce off pins into pockets. About 170 more words in eleven
+  libraries, written in PostScript.
   [Design](docs/vocabulary-design.md), [evaluation](docs/vocabulary-evaluation.md).
 - **A gallery** (`gallery/`): forty-five films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
 - **An agent skill** (`skills/psanim/`) and a documentation site built

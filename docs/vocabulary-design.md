@@ -136,6 +136,8 @@ for the common case.
 | `pkink` | `revealalong`, `revealband`, `around`, `brushstroke`, `boxgradient` | pkstage |
 | `pkfigure` | `squashed`, `limb`, `eye`, `mouth`, `spring`, `dancepose`, `restpose`, `blendpose` | pkstage |
 | `pkpixel` | `pixelfont`, `pixelcols`, `pixeltext`, `pixelpicture` | none |
+| `pkaudio` | `bandheld`, `audiobeats`, `beatpulse`, `audioquiet`, `audiopattern`, `audiophase` | native beat and silence rules |
+| `pkphysics` | `worldnew`, `worldadd`, `worldstep`, `worldballs`, `worldevents`, `worldpinage`, `worldpocketcount`, `worldarc` | native step |
 
 Libraries are PostScript source compiled into the binary and loaded with
 `/pkmotion use`. They are opt-in so that a movie's namespace holds only
@@ -423,3 +425,68 @@ Rejected: a legend word (the problem being solved); a label per
 `plotline` call (it cannot see its neighbours); a force layout (its
 result depends on an iteration count, and it does not guarantee the
 gap).
+
+## Physics (added for #310)
+
+`pkphysics` gives balls that fall, bounce off pins and walls, knock into
+each other, rest and drop into pockets: a Galton board, a pachinko
+machine (#311), a tray of balls. Collisions have no closed form, so unlike
+particles this is a simulation, and it lives where simulations live, in a
+`step` movie. The split follows pkmotion and pkcode, with one rule added:
+**the native half keeps no simulation state.**
+
+- **Native (`src/physics.rs`): the step.** Integration, contacts with
+  pins, walls and other balls, sleep, pockets and bounds. A board of 150
+  pins and 50 balls is about 40 microseconds a tick natively; the same
+  rules in PostScript would be the 30 to 45 microseconds per particle per
+  tick that modes.md budgets for a flock, far past a widget's frame. The
+  step uses only `+ - * /` and `sqrt` on `f64`, visits balls, pins and
+  pairs in a fixed order (pairs by a sweep along x, sorted by position
+  then index; no hash map), and picks a fixed normal when two centres
+  coincide. So it gives the same bits natively and in the wasm engine,
+  which `tests/physics.rs` and `scripts/wasm_smoke.mjs` check against one
+  golden file.
+- **PostScript (`lib/pkphysics.ps`): the world and its reading.** A world
+  is a plain dictionary the movie keeps: its balls as records
+  `[x y vx vy id rest]`, its clock, the part of a step left over, each
+  pin's last hit and each pocket's count. `worldstep` hands the moving
+  parts to the native step and puts back what it returns. Because the
+  state is PostScript data, the engine's own `save` and `restore`
+  checkpoint it, roll it back for a seek and keep a frame from changing
+  it, with no engine change; a checkpoint costs nothing measurable.
+- **The fixed part is compiled once and found by its contents.** The
+  pins, walls, pockets, a grid over them and the rules never change after
+  `worldnew`, so they are kept natively (`Ctx::worlds`) under a
+  fingerprint and compared in full. A rollback to before the world was
+  made, and the world made again, finds the same entry; nothing native
+  can disagree with the PostScript state after a rollback.
+- **Events are kept for the scene as ages and counts.** `step` runs more
+  often than the scene, so a per-step event list would be gone before a
+  frame drew it. `worldevents` gives the last step's events to `step`, for
+  what must count each one (a score, a payout); each pin's last hit and
+  each pocket's count and last entry are kept in the world, which the
+  scene reads (`worldpinage`, `worldpocketcount`) to flash a pin or fill a
+  bin.
+- **No word draws or reads the clock.** `worldstep` takes the seconds to
+  advance (`dt` in `step`); the world's time is its own. The names all
+  begin `world` (with the constructor `worldnew`, not `world`, which a
+  movie would want for its own variable), as the particle words all begin
+  `particle`.
+- **Contacts are tuned for what the boards need.** A contact that only
+  grazes a wall does not bounce, so a ball runs round an arc of segments
+  without hopping; a ball pushed across a wall's line in a piece (squeezed
+  between a pin and the wall) goes back to the side it came from, and the
+  walls are resolved once more after the balls, so nothing ends a step
+  inside one; a step is cut so that no ball moves more than half its
+  radius a piece. Friction acts in collisions; a resting ball rolls (a
+  drag, no static hold), so it rolls off the top of a pin and comes to
+  rest on a floor.
+
+Rejected: keeping the balls in Rust and snapshotting them at every
+checkpoint and around every frame (an engine change for one library, and
+a handle in PostScript that a rollback can leave pointing at the wrong
+state); a ball per dictionary (allocation, and an invitation to `begin`
+one); stacking all 200 Galton balls physically in their bins (the
+example counts them into pockets and draws the stacks, which is exact and
+cheap). Not yet built: spinning balls, a radius per ball, moving pins or
+flippers, pockets that count without taking the ball.
