@@ -171,15 +171,28 @@ compact 1 eq {
 % -------------------------------------------------------------------- comets
 % s -> eased s : slow at the ends of the chord, fast where it passes the sun
 /oease { 180 mul cos 1 exch sub 2 div } bind def
-% The comet of beat number cn at fraction s of its chord. A chord runs
-% from one point of a ring round the system to another, a hash of cn.
+% The comet of beat number cn at fraction s of its path. The path leaves a
+% point of a ring round the system and arrives at another, a hash of cn, but
+% it is not the chord: it bows to one side, by a hash of cn too (15 to 50
+% hundredths of the chord, the side either), so a comet is thrown in an arc
+% and two are never the same arc. A straight chord read as a laser streak.
 /cometpt {
   oease /ce exch def
   [ cn 21 ] hash01 360 mul /ca exch def
   ca 180 add [ cn 22 ] hash01 0.5 sub 70 mul add /cb exch def
   /cr ocx 5 sub def
-  ca cos cr mul 1 ce sub mul  cb cos cr mul ce mul add ocx add
-  ca sin cr mul 1 ce sub mul  cb sin cr mul ce mul add sq mul ocy add
+  ca cos cr mul 1 ce sub mul  cb cos cr mul ce mul add /cx exch def
+  ca sin cr mul 1 ce sub mul  cb sin cr mul ce mul add /cy exch def
+  % the chord's length and its normal; the bow is sin of the way along it
+  cb cos ca cos sub cr mul /cdx exch def  cb sin ca sin sub cr mul /cdy exch def
+  cdx dup mul cdy dup mul add sqrt /cl exch def
+  [ cn 23 ] hash01 0.35 mul 0.15 add [ cn 24 ] hash01 0.5 lt { 1 } { -1 } ifelse mul cl mul ce 180 mul sin mul /cbow exch def
+  cl 0.001 gt {
+    cx cdy neg cl div cbow mul add ocx add
+    cy cdx cl div cbow mul add sq mul ocy add
+  } {
+    cx ocx add  cy sq mul ocy add
+  } ifelse
 } def
 /comets {
   0 1 4 {
