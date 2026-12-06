@@ -317,6 +317,8 @@ stripes on a lattice of it: evenly spaced, rushing in as it grows.
 
 `tunnel.ps` (rings rushing down a tunnel) is the one to read for things that are launched and then fly: a ring is launched every 0.2 of the tunnel's travel (`audiophase`) and at each of the last beats (`n audiobeattime`, the travel then from `audiophaseat`), and its depth is how far the tunnel has travelled since, with no state kept.
 
+`starfield.ps` (flying through stars) is the one to read for a kick that adds to a position instead of flashing: each beat's lurch is a settled ease in the travel (`audiophase` plus the beat count times the lurch, less what each recent `n audiobeattime` has yet to give), so the ship surges on the beat, stays ahead and is never pulled back, and a streak is the distance the speed covers in 0.03 s.
+
 **In time with the beat.** `audiotempo` and `audiobeatphase` give the
 tempo the beats follow and how far through the beat now is: a sway or a
 step can move in time between beats, not only jump on them. They are 0
@@ -329,6 +331,8 @@ pulse), so keep a fallback. The catalog's Twiddle, listening (`/Beat
 `ridgelines.ps` (the spectrum's recent past as stacked ridges, each one moment's sixteen bands) is the one to read for drawing the past: a grid of times read with `signalbetween` (16 reads a frame, one a band), so each ridge keeps its shape and only slides, `signalseries` for the resting frames, and a nearer shape hiding what is behind it (a fill in the panel, a clip in the transparent menu bar).
 
 `harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch of a second, from the mean of the second before it, so the choice is a pure function of the epoch's number and the new figure fades in over the old for half a second.
+
+`murmuration.ps` (a starling flock that tightens on the bass, swirls with the energy and bursts on strong beats) is the one to read for many things moving as one with no state and no `step`: each bird has a fixed place in the flock, a noise field of that place and the flock's travel (`audiophase`) folds it, and a beat louder than the second before it throws the flock outward for half a second.
 
 `spectrum.ps` (cava-style bars with gravity, held peak caps and a reflection) is the one to read for motion that is a function of a band's recent past: a bar's parabolic fall and a cap's hold and fall are the largest of the readings less a penalty for their age, read on a grid of times fixed on the clock so a held peak stands still, with no state kept.
 
