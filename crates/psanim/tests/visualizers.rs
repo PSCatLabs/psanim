@@ -55,7 +55,11 @@ fn the_fixture_is_what_its_generator_writes() {
         "onsets differ: run scripts/gen_music_fixture.sh"
     );
     assert_eq!(made.tracks.len(), kept.tracks.len());
-    assert_eq!(kept.tracks.len(), 18, "level, bands and 16 bands");
+    assert_eq!(
+        kept.tracks.len(),
+        18 + 2 * psanim::audio::WAVE_POINTS,
+        "level, bands, 16 bands and two waveform banks"
+    );
     for (name, track) in &made.tracks {
         let other = &kept.tracks[name];
         assert_eq!(track.samples.len(), other.samples.len(), "{name}");
@@ -71,6 +75,69 @@ fn the_fixture_is_what_its_generator_writes() {
     }
     let end = fx::MUSIC_SECTIONS[3].2;
     assert!(kept.tracks["audio.level"].samples.last().unwrap().0 >= end - 0.05);
+}
+
+/// The fixture's waveform banks (#289): both channels, different, on the
+/// music and quieter in the quiet passage; exactly 0 in silence, so a frame
+/// that reads them sleeps there and not in the music.
+#[test]
+fn the_fixture_has_waveform_banks() {
+    let s = fixture();
+    let bank = |prefix: &str, t: f64| s.bank(prefix, t, psanim::audio::WAVE_POINTS);
+    let peak = |t: f64| {
+        bank(psanim::audio::WAVE_LEFT, t)
+            .iter()
+            .chain(&bank(psanim::audio::WAVE_RIGHT, t))
+            .fold(0.0f64, |m, v| m.max(v.abs()))
+    };
+    // The loudest bank of each section, from the rows that carry them.
+    let loudest = |k: usize| {
+        let (_, a, b) = fx::MUSIC_SECTIONS[k];
+        (0..)
+            .map(|i| i as f64 * 0.27)
+            .skip_while(|t| *t < a)
+            .take_while(|t| *t < b)
+            .map(peak)
+            .fold(0.0, f64::max)
+    };
+    let (music, quiet) = (loudest(0), loudest(1));
+    assert!(music > 0.3, "{music}");
+    assert!(quiet < music / 4.0 && quiet > 0.0, "{quiet} against {music}");
+    assert_eq!(loudest(2), 0.0);
+    assert_ne!(
+        bank(psanim::audio::WAVE_LEFT, 10.2),
+        bank(psanim::audio::WAVE_RIGHT, 10.2)
+    );
+    let mut m = probe_movie(
+        s.clone(),
+        "/audio.wave.l 128 signalbank 0 get pop /audio.wave.r 128 signalbank 0 get pop",
+    );
+    m.render_at(31.0).unwrap();
+    assert!(m.unchanged_at(32.0), "{:?}", m.last_frame_reads());
+    m.render_at(10.0).unwrap();
+    assert!(!m.unchanged_at(10.1));
+}
+
+/// Without a producer of waveforms (the browser's feed, an analyzer that
+/// gives none), the banks read 128 zeros, `hassignal` says they are absent,
+/// and the frame sleeps; set as a host sets them, they are present, and a
+/// frame sleeps until a member changes.
+#[test]
+fn absent_waveform_banks_read_zero_and_sleep() {
+    let expr = "/audio.wave.l.0 hassignal = /audio.wave.l 128 signalbank dup length = 0 exch { add } forall =";
+    let mut m = probe_movie(Signals::default(), expr);
+    assert_eq!(read(&mut m, 1.0), vec![0.0, 128.0, 0.0]);
+    assert!(m.unchanged_at(2.0));
+    let mut bank = vec![0.0; psanim::audio::WAVE_POINTS];
+    bank[5] = 0.5;
+    m.set_signal_bank(psanim::audio::WAVE_LEFT, &bank);
+    assert!(!m.unchanged_at(2.0));
+    assert_eq!(read(&mut m, 2.0), vec![1.0, 128.0, 0.5]);
+    m.set_signal_bank(psanim::audio::WAVE_LEFT, &bank);
+    assert!(m.unchanged_at(3.0), "the same values again");
+    bank[127] = -0.25;
+    m.set_signal_bank(psanim::audio::WAVE_LEFT, &bank);
+    assert!(!m.unchanged_at(3.0));
 }
 
 /// A movie whose scene prints what `expr` gives.

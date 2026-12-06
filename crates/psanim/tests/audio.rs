@@ -213,6 +213,9 @@ fn a_sixteen_bar_movie_shows_the_sweep_moving_left_to_right() {
         .unwrap();
         let c = fx::analyze(&fx::clicks(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
         std::fs::write(dir.join("clicks.csv"), c.csv()).unwrap();
+        let (l, r) = wave_sound();
+        std::fs::write(dir.join("wave.wav"), fx::wav_stereo(&l, &r, fx::RATE)).unwrap();
+        std::fs::write(dir.join("wave.csv"), wave_csv(&l, &r)).unwrap();
     }
     let signals = Signals::from_csv(&csv).unwrap();
     assert_eq!(signals.value(audio::BANDS, 9.0), Some(16.0));
@@ -259,4 +262,117 @@ fn a_window_coarser_than_the_lowest_band_cannot_meet_the_contract() {
     );
     assert!(48_000.0 / 2048.0 > e[1] - e[0]);
     assert!((a.rows[25].bands[0] - 1.0).abs() > fx::BAND_TOLERANCE);
+}
+
+// --- Waveforms (#289) ---
+
+/// The waveform fixture for other producers: the music's first 4 s in
+/// stereo, as its 16-bit WAV holds it (so a producer decoding the file
+/// finds the reference's zero crossings, not ones a rounding moved).
+fn wave_sound() -> (Vec<f32>, Vec<f32>) {
+    let (l, r) = fx::music_stereo(fx::RATE);
+    let n = 4 * fx::RATE as usize;
+    (fx::quantized(&l[..n]), fx::quantized(&r[..n]))
+}
+
+/// The reference banks of [`wave_sound`] every 0.125 s: `end` (the sample
+/// the history ends before), then the left bank and the right.
+fn wave_csv(l: &[f32], r: &[f32]) -> String {
+    let mut out = String::from("end");
+    for p in ["l", "r"] {
+        for k in 0..audio::WAVE_POINTS {
+            out.push_str(&format!(",{p}{k}"));
+        }
+    }
+    out.push('\n');
+    for i in 0..=32 {
+        let end = i * fx::RATE as usize / 8;
+        let (bl, br) = fx::wave_bank(l, r, fx::RATE, end);
+        out.push_str(&end.to_string());
+        for v in bl.iter().chain(&br) {
+            out.push_str(&format!(",{v:.6}"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// A steady sine, at both common rates: the bank starts at a rising zero
+/// crossing (it is the sine from phase 0, within a sample), and banks taken
+/// at other times agree, so the trace stands still.
+#[test]
+fn a_steady_sine_stands_still_in_the_waveform_banks() {
+    for rate in [48_000u32, 44_100] {
+        let step = audio::wave_step(rate as f64);
+        let hz = 220.0;
+        let s = fx::tone(rate, hz, fx::AMPLITUDE, 1.0);
+        let (first, right) = fx::wave_bank(&s, &s, rate, rate as usize / 2);
+        assert_eq!(first.len(), audio::WAVE_POINTS);
+        assert_eq!(first, right, "a mono sound reads the same on both sides");
+        // The sine from phase 0, each point the mean of `step` samples.
+        let tau = std::f64::consts::TAU;
+        let want: Vec<f64> = (0..audio::WAVE_POINTS)
+            .map(|k| {
+                (0..step)
+                    .map(|j| fx::AMPLITUDE * (tau * hz * (k * step + j) as f64 / rate as f64).sin())
+                    .sum::<f64>()
+                    / step as f64
+            })
+            .collect();
+        for (k, (a, b)) in first.iter().zip(&want).enumerate() {
+            assert!(
+                (a - b).abs() < fx::WAVE_STEADY_TOLERANCE,
+                "{rate}: point {k} is {a}, the sine from 0 is {b}"
+            );
+        }
+        for end in [rate as usize * 6 / 10, rate as usize * 7 / 10 + 13, rate as usize - 1] {
+            let (other, _) = fx::wave_bank(&s, &s, rate, end);
+            for (a, b) in first.iter().zip(&other) {
+                assert!((a - b).abs() < fx::WAVE_STEADY_TOLERANCE, "{rate} at {end}");
+            }
+        }
+    }
+}
+
+/// Stereo: the two banks are the two channels of one window. In antiphase
+/// the mid signal is silent and has no crossing, so the window is the
+/// newest; the banks are still each other's negatives.
+#[test]
+fn the_waveform_banks_are_the_two_channels() {
+    let l = fx::tone(48_000, 330.0, 0.5, 0.5);
+    let r: Vec<f32> = l.iter().map(|x| -x).collect();
+    let (bl, br) = fx::wave_bank(&l, &r, 48_000, 20_000);
+    assert!(bl.iter().any(|v| v.abs() > 0.4));
+    for (a, b) in bl.iter().zip(&br) {
+        assert_eq!(*a, -b);
+    }
+    // The newest window: its last point is the mean of the last 8 samples.
+    let last: f64 = (20_000 - 8..20_000).map(|i| l[i] as f64).sum::<f64>() / 8.0;
+    assert!((bl[audio::WAVE_POINTS - 1] - last).abs() < 1e-12);
+}
+
+/// Silence, digital or below the floor, reads exactly 0; so does the start
+/// of a sound, before there is any.
+#[test]
+fn silence_reads_zero_in_the_waveform_banks() {
+    let zero = vec![0.0; audio::WAVE_POINTS];
+    for amp in [0.0, 0.0009] {
+        let s = fx::tone(48_000, 1000.0, amp, 0.2);
+        assert_eq!(fx::wave_bank(&s, &s, 48_000, 9000), (zero.clone(), zero.clone()));
+    }
+    let s = fx::tone(48_000, 1000.0, 0.5, 0.2);
+    assert_eq!(fx::wave_bank(&s, &s, 48_000, 0), (zero.clone(), zero.clone()));
+    let (l, _) = fx::wave_bank(&s, &s, 48_000, 9000);
+    assert!(l.iter().any(|v| v.abs() > 0.1));
+}
+
+/// The stereo WAV writer: two channels, interleaved.
+#[test]
+fn the_stereo_wav_writer_interleaves() {
+    let w = fx::wav_stereo(&[1.0, 0.0], &[-1.0, 0.5], 48_000);
+    assert_eq!(u16::from_le_bytes([w[22], w[23]]), 2);
+    assert_eq!(u32::from_le_bytes(w[28..32].try_into().unwrap()), 192_000);
+    assert_eq!(w.len(), 44 + 8);
+    let s = |i: usize| i16::from_le_bytes([w[44 + 2 * i], w[45 + 2 * i]]);
+    assert_eq!((s(0), s(1), s(2), s(3)), (32767, -32767, 0, 16384));
 }
