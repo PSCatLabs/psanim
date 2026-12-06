@@ -196,7 +196,7 @@ BY_SOURCE["web/visualizers.html"] = "visualizers.html"   # the visualizers page,
 # The library chapters are a visual cookbook: every runnable example in
 # them is rendered and shown, looping, under its code.
 COOKBOOK = {"stage.md", "type.md", "explain.md", "ink.md", "storytelling.md"}
-LIBRARIES = "pkstage pkmotion pktype pkdiagram pkcode pkchart pkink pkfigure pkpixel pkaudio".split()
+LIBRARIES = "pkstage pkmotion pktype pkdiagram pkcode pkchart pkink pkfigure pkpixel pkaudio pkphysics".split()
 
 def with_films(text, stem):
     """Insert a marker after each runnable fence and render its film."""

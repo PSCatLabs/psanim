@@ -38,6 +38,9 @@ const PASSES: usize = 2;
 pub const MAX_BODIES: usize = 4096;
 /// What a ball record holds: x y vx vy id rest.
 pub const BALL_FIELDS: usize = 6;
+/// How fast a rolling ball slows, a second: from 100 to 12 canvas units a
+/// second in about 1.4 s on a floor.
+const ROLL_DRAG: f64 = 1.5;
 /// A contact whose approach is shallower than this (normal speed over
 /// tangential speed) does not bounce off a wall: a ball running along a
 /// rail made of segments passes their joints without hopping.
@@ -531,6 +534,43 @@ fn closest_on_seg(s: &Seg, x: f64, y: f64) -> (f64, f64, f64) {
     (px, py, ex * ex + ey * ey)
 }
 
+/// How a ball at (x, y) that was at `from` when the piece began must be
+/// pushed out of wall `s`: the normal and how far. A ball pushed across
+/// the wall's line in the piece (squeezed between a pin and the wall, say)
+/// goes back to the side it came from, so nothing passes through a wall.
+fn wall_contact(s: &Seg, x: f64, y: f64, from: (f64, f64), radius: f64) -> Option<(f64, f64, f64)> {
+    let dx = s.bx - s.ax;
+    let dy = s.by - s.ay;
+    let len2 = dx * dx + dy * dy;
+    if len2 > 0.0 {
+        let side0 = dx * (from.1 - s.ay) - dy * (from.0 - s.ax);
+        let side1 = dx * (y - s.ay) - dy * (x - s.ax);
+        let t = ((x - s.ax) * dx + (y - s.ay) * dy) / len2;
+        if side0 * side1 < 0.0 && t > 0.0 && t < 1.0 {
+            let len = len2.sqrt();
+            let k = if side0 > 0.0 { 1.0 } else { -1.0 };
+            let (nx, ny) = (-dy / len * k, dx / len * k);
+            // How far behind the line it is, plus a radius.
+            let behind = -(nx * (x - s.ax) + ny * (y - s.ay));
+            return Some((nx, ny, behind + radius));
+        }
+    }
+    let (px, py, d2) = closest_on_seg(s, x, y);
+    if d2 >= radius * radius {
+        return None;
+    }
+    let d = d2.sqrt();
+    let (nx, ny) = if d > 0.0 {
+        ((x - px) / d, (y - py) / d)
+    } else if len2 > 0.0 {
+        let len = len2.sqrt();
+        (-dy / len, dx / len)
+    } else {
+        (0.0, 1.0)
+    };
+    Some((nx, ny, radius - d))
+}
+
 /// What a step did, besides moving the balls.
 #[derive(Debug, Default)]
 pub struct Outcome {
@@ -592,9 +632,15 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
     // Past the cut, a ball is slowed to what the cut allows.
     let vmax = reach / hs;
     let rest_speed = 2.0 * (r.gravity.0 * r.gravity.0 + r.gravity.1 * r.gravity.1).sqrt() * h;
+    // A ball resting on something rolls: no friction holds it on a slope
+    // (it rolls off the top of a pin), and rolling slows it a little.
+    let roll = (ROLL_DRAG * hs).min(1.0);
     let mut order: Vec<usize> = Vec::with_capacity(balls.len());
     let mut touched = vec![false; balls.len()];
+    let mut from: Vec<(f64, f64)> = Vec::with_capacity(balls.len());
     for _ in 0..pieces {
+        from.clear();
+        from.extend(balls.iter().map(|b| (b.x, b.y)));
         for b in balls.iter_mut() {
             if b.rest >= r.sleep_time {
                 continue;
@@ -611,16 +657,20 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
             b.y += b.vy * hs;
         }
         touched.iter_mut().for_each(|t| *t = false);
-        for pass in 0..PASSES {
+        // Pins and walls, then balls, twice; then pins and walls once more,
+        // so a ball another pushed into a wall ends the piece outside it.
+        for pass in 0..=PASSES {
             for (k, b) in balls.iter_mut().enumerate() {
                 if b.rest >= r.sleep_time {
                     continue;
                 }
-                if statics_contacts(st, b, rest_speed, pass == 0, time, out) {
+                if statics_contacts(st, b, from[k], rest_speed, roll, pass == 0, time, out) {
                     touched[k] = true;
                 }
             }
-            ball_contacts(st, balls, &mut order, &mut touched, rest_speed, out);
+            if pass < PASSES {
+                ball_contacts(st, balls, &mut order, &mut touched, rest_speed, roll, out);
+            }
         }
         // Pockets and bounds take balls out.
         let mut keep = 0;
@@ -650,12 +700,14 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
                 None => {
                     balls.swap(keep, k);
                     touched.swap(keep, k);
+                    from.swap(keep, k);
                     keep += 1;
                 }
             }
         }
         balls.truncate(keep);
         touched.truncate(keep);
+        from.truncate(keep);
         // Sleep: slow and touching for long enough.
         let slow2 = r.sleep_speed * r.sleep_speed;
         for (k, b) in balls.iter_mut().enumerate() {
@@ -681,7 +733,9 @@ fn fixed_step(st: &Statics, balls: &mut Vec<Ball>, time: f64, out: &mut Outcome)
 fn statics_contacts(
     st: &Statics,
     b: &mut Ball,
+    from: (f64, f64),
     rest_speed: f64,
+    roll: f64,
     report: bool,
     time: f64,
     out: &mut Outcome,
@@ -694,27 +748,26 @@ fn statics_contacts(
     for &item in &st.grid.cells[cell] {
         out.work += 1;
         let item = item as usize;
-        let (px, py, d2, reach, pin) = if item < st.pins.len() {
+        let (nx, ny, pen, pin) = if item < st.pins.len() {
             let p = &st.pins[item];
             let dx = b.x - p.x;
             let dy = b.y - p.y;
-            (p.x, p.y, dx * dx + dy * dy, p.r + r.radius, Some(item))
+            let d2 = dx * dx + dy * dy;
+            let reach = p.r + r.radius;
+            if d2 >= reach * reach {
+                continue;
+            }
+            let d = d2.sqrt();
+            let (nx, ny) = if d > 0.0 { (dx / d, dy / d) } else { (0.0, 1.0) };
+            (nx, ny, reach - d, Some(item))
         } else {
             let s = &st.segs[item - st.pins.len()];
-            let (px, py, d2) = closest_on_seg(s, b.x, b.y);
-            (px, py, d2, r.radius, None)
+            match wall_contact(s, b.x, b.y, from, r.radius) {
+                Some((nx, ny, pen)) => (nx, ny, pen, None),
+                None => continue,
+            }
         };
-        if d2 >= reach * reach {
-            continue;
-        }
         touched = true;
-        let d = d2.sqrt();
-        let (nx, ny) = if d > 0.0 {
-            ((b.x - px) / d, (b.y - py) / d)
-        } else {
-            (0.0, 1.0)
-        };
-        let pen = reach - d;
         b.x += nx * pen;
         b.y += ny * pen;
         let vn = b.vx * nx + b.vy * ny;
@@ -734,7 +787,11 @@ fn statics_contacts(
         b.vx += nx * jn;
         b.vy += ny * jn;
         if vt > 0.0 {
-            let dv = vt.min(r.friction * jn);
+            let dv = if impact < rest_speed {
+                vt * roll
+            } else {
+                vt.min(r.friction * jn)
+            };
             b.vx -= tx / vt * dv;
             b.vy -= ty / vt * dv;
         }
@@ -764,6 +821,7 @@ fn ball_contacts(
     order: &mut Vec<usize>,
     touched: &mut [bool],
     rest_speed: f64,
+    roll: f64,
     out: &mut Outcome,
 ) {
     let r = &st.rules;
@@ -824,7 +882,11 @@ fn ball_contacts(
             let ty = rvy - ny * vn;
             let vt = (tx * tx + ty * ty).sqrt();
             if vt > 0.0 {
-                let jt = (vt / wsum).min(r.friction * jn);
+                let jt = if impact < rest_speed {
+                    vt / wsum * roll
+                } else {
+                    (vt / wsum).min(r.friction * jn)
+                };
                 balls[i].vx += tx / vt * jt * wi;
                 balls[i].vy += ty / vt * jt * wi;
                 balls[j].vx -= tx / vt * jt * wj;

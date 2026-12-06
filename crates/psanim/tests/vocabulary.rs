@@ -262,6 +262,10 @@ fn each_library_alone_can_run_its_own_words() {
             "pkaudio",
             "<< /Gate 0.1 >> audiorules 0.5 gatelevel /audio.level 4 0.04 heldsignal 0 4 0.04 bandheld 16 4 0.04 bandsheld audiobeats sinceaudiobeat 0.2 beatpulse 0.2 onsetpulse 8 audiopattern audioquiet pop pop pop pop pop pop pop pop pop pop",
         ),
+        (
+            "pkphysics",
+            "<< /Pins [[4 4 1]] /Pockets [[0 -9 8 2]] >> worldnew dup 4 6 0 0 worldadd pop dup 0.5 worldstep dup { pop pop pop } worldevents dup { pop pop pop } worldballs dup worldcount pop dup worldmoving pop dup 0 worldpinage pop dup 0 worldpocketage pop 0 worldpocketcount pop 0 0 1 0 90 4 worldarc pop",
+        ),
     ];
     assert_eq!(uses.len(), psanim::LIBRARIES.len());
     for (lib, body) in uses {
