@@ -6,19 +6,23 @@
 %     (audio.wave.l, audio.wave.r; docs/audio.md, "Waveforms") start at the
 %     latest rising zero crossing, so a steady tone stands still. The trace
 %     is the mix of the two;
-%   the gain follows the sound slowly: the trace is scaled so the loudest
-%     sound of the last two seconds or so fills about three quarters of the
-%     screen. It rises at once, and falls back over two seconds at 7 dB a
-%     second, so the picture breathes with the music instead of jumping from
-%     window to window. A window that would still run off the screen is
-%     scaled down to fit. At most 40 times (the original's limit);
+%   the gain follows the sound: the trace is scaled by a peak hold of
+%     audio.level (the loudest of the last 1.2 s, each reading counting for
+%     what it was less 18 dB a second), so a quiet passage is magnified, up
+%     to 40 times (the original's limit), and a loud one is not; a window
+%     that would still run off the screen is scaled to fit (95% of the
+%     height). On real music with a wide dynamic range it is mostly that fit
+%     that sets the size, so the trace fills the screen; the held gain is
+%     what keeps it from being magnified past that in a lull, and breathing
+%     between passages. The level is a decibel scale, so a peak hold that
+%     falls in level falls in decibels;
 %   the glow and the trace brighten with the level, which is held for 0.3 s
 %     (pkaudio's heldsignal), as the original's brightness follows the energy.
 % In silence (audioquiet) the beam rests: a flat line on the centre. That
 % frame reads no waveform and nothing that changes with time, so a live
 % host sleeps through it. A host that gives no waveform (the browser, for
-% now) gets the flat line and the words "no waveform"; no feed at all, "no
-% audio feed".
+% now) gets the flat line and the words "no waveform", and sleeps whatever
+% plays; no feed at all, "no audio feed".
 %
 % Not like the original: there the phosphor is the previous frames' traces,
 % kept and drawn dimmer, fading over about 0.3 s. A movie keeps no frames,
@@ -39,10 +43,13 @@
 % /Compact 0 (the panel): a green phosphor on a graticule, with the gain
 %   written in the corner.
 %
-% Cost (psanim bench over the fixture, Apple M4, median a frame): the panel
-% 0.8 ms (1.5 ms at the 95th percentile), compact 0.23 ms; a resting frame
-% draws a flat line and sleeps. Well inside the 33 ms of the declared 30 fps.
-% Timed in the engine, not inside the macOS host.
+% Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
+% it as a noise reference: 0.17 ms panel, 0.05 ms compact): the panel 0.75 ms
+% (1.2 to 1.6 ms at the 95th percentile), compact 0.23 ms. A resting frame
+% draws a flat line and sleeps. Well inside the 33 ms of the declared 30 fps,
+% which the macOS host held for the menu-bar view of a real song (analysed
+% from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
+% The panel was not timed open in the host.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 compact 1 eq
@@ -54,11 +61,11 @@ ifelse
 
 /scn 128 def                           % points a channel has
 /scmaxgain 40 def                      % the most the gain may be
-/scfill 0.75 def                       % how much of the screen the loudest sound fills
+/scfill 0.75 def                       % how much of the screen the held peak fills
 /sccrest 1.2 def                         % a sound's peak against its level's sine, about
-/scfall 0.3 def                        % how fast the gain's memory falls, level a second
+/scfall 0.3 def                        % how fast the gain's memory falls: level a second, 18 dB
 /scstep 0.1 def                        % seconds between the readings of that memory
-/screach 12 def                        % readings of it: 2.4 s
+/screach 12 def                        % readings of it: 1.2 s
 
 % The screen the trace is drawn in: its left, centre line, half height, width.
 compact 1 eq
@@ -165,22 +172,21 @@ ifelse
 
 /scene {
   compact 0 eq { scgrid } if
-  audioquiet {
-    scflat 0.5 sctrace
-    compact 0 eq {
-      /audio.level hassignal { (CH1) } { (no audio feed) } ifelse scnote
-    } if
-  } {
-    /audio.wave.l.0 hassignal {
+  /audio.wave.l.0 hassignal {
+    audioquiet {
+      scflat 0.5 sctrace
+      compact 0 eq { (L+R) scnote } if
+    } {
       scmeasure
       /scb /audio.level 6 0.05 heldsignal def
       0.5 scb 0.5 mul add sctrace
-      compact 0 eq {
-        (CH1  x) scg round cvi 8 string cvs strcat scnote
-      } if
-    } {
-      scflat 0.5 sctrace
-      compact 0 eq { (no waveform) scnote } if
+      compact 0 eq { (L+R  x) scg round cvi 8 string cvs strcat scnote } if
     } ifelse
+  } {
+    % No waveforms from this host: nothing here changes with time, so it sleeps.
+    scflat 0.5 sctrace
+    compact 0 eq {
+      /audio.level hassignal { (no waveform) } { (no audio feed) } ifelse scnote
+    } if
   } ifelse
 } def
