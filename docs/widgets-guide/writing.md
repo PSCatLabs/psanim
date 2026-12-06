@@ -284,6 +284,14 @@ with few onsets and long gaps between beats. `/BeatLevel` 0.3 was tuned
 on the fixture's synthetic music; real songs may want another value
 (`audiorules`).
 
+**A speed that follows the energy.** A frame has no memory, so motion
+whose speed varies cannot be added up frame by frame. `synthwave.ps`
+shows the way: its grid lines and sun stripes are born on a fixed lattice
+of times, and each sits where its own journey has taken it, the integral
+of the speed since its birth, summed from one `signalbetween` read of
+`audio.level` on a grid of times (read its header). The same program runs
+live and from a CSV, stops when `audioquiet`, and sleeps in silence.
+
 A small visualizer, whole:
 
 ```postscript
