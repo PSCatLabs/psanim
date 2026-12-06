@@ -128,16 +128,54 @@ over time belongs to the movie: `signalago` and `signalseries`.
   reading, about half a window (some 40 ms) behind the sound, so a live
   movie lags by that much.
 - **Onsets.** `audio.onset` has an event where a sound starts: a hit, a
-  note, a click. Its time is the start of the sound, not the centre of a
-  window. A producer reports at most one onset in any 50 ms
+  note, a click, a note of a piano over the ringing of the notes before.
+  Its time is the start of the sound, not the centre of a window. A
+  producer reports at most one onset in any 50 ms
   (`audio::MIN_ONSET_GAP`), so an onset track grows by at most 20 events a
-  second.
+  second. Every producer finds them by one rule, below.
 - **Beats.** `audio.beat` has an event on each beat of the music's tempo,
-  whether or not anything sounds on it. Only the analyzer gives it,
-  because finding a tempo needs the whole file. A live movie that wants a
-  pulse reads `audio.onset`.
+  whether or not anything sounds on it. Only the analyzer gives it. A
+  live movie that wants a pulse uses pkaudio's beats, which follow the
+  tempo of the recorded bands (`audiobeats`).
 - **Silence.** Below the floor, a level or band reads 0 and no onset is
   reported. Digital silence reads exactly 0.
+
+## Onsets
+
+Every producer finds onsets by one rule (#315), so a movie sees the same
+onsets live and from a file. It is spectral flux over an adaptive
+threshold, the constants in `psanim::audio`:
+
+- **Frames.** The sound is cut into frames of 10 ms (`rate / 100`
+  samples) from its first sample. Frame `i`'s window is the
+  `audio::onset_window(rate)` samples ending at the frame's end (2048 at
+  44.1 and 48 kHz, about 43 ms), zeros before the sound, under a Hann
+  window.
+- **Flux.** The window's power is shared into 24 bands
+  (`audio::ONSET_BANDS`, the band edges above for N = 24) as the bands'
+  is, and each band's level is put on the one scale. The frame's flux is
+  the mean over the 24 bands of how much each band's level rose since the
+  frame before (a fall counts 0; before the first frame is silence).
+  Because the scale is in decibels, a new note rises in its own bands
+  however loud the chord ringing under it.
+- **Threshold.** Frame `i` is an onset when its flux is at least
+  `audio::ONSET_FLOOR` (0.012) plus `audio::ONSET_RATIO` (0.7) times the
+  mean flux of the 50 frames before it (`audio::ONSET_MEAN_FRAMES`;
+  frames before the sound count 0); at least the flux of each of the 6
+  frames before it (`audio::ONSET_HOLD_FRAMES`, so a kick whose pitch
+  falls is one onset, not two); more than the next frame's (none after
+  the last); and at least 50 ms after the last onset. Its time is the
+  frame's start.
+
+A producer decides a frame one frame after it ends, so live an onset is
+known about 20 ms after the sound starts. A sound that stops abruptly
+(a tone cut off mid-wave) clicks, and the click is an onset.
+
+The rule before #315 was a level rule (a frame 18 dB above the quietest
+of the 50 ms before it). On sustained music it found almost nothing: on
+Maple Leaf Rag (a 1916 piano roll, 117.5 beats a minute) 8 onsets a
+minute against about 270 that librosa finds; this rule finds 352, and
+on the fixture's sustained notes (below) every note, against one.
 
 ## Waveforms
 
@@ -229,6 +267,9 @@ runs the reference producer against them:
   default band.
 - **The click.** Sixteen clicks at 120 bpm from 0.25 s, each a 1 kHz
   burst that decays by 60 dB in 30 ms, with silence between.
+- **The notes** (#315). Thirty-two piano-like notes, one every 0.3 s from
+  0.255 s, each ringing 2.4 s under the notes after it (a sustain
+  pedal), so the level stays near 0.7 while each note starts.
 - **The waveform.** The first 4 s of the visualizers' music (below), in
   stereo, and the reference banks of it every 0.09 s.
 
@@ -239,6 +280,7 @@ runs the reference producer against them:
 | a steady sine at a band's centre | that band within 0.05 and the loudest; bands two or more away at least 0.2 lower |
 | the sweep | at each row the loudest band is the sweep's band or a neighbour, never goes back, and each band is the loudest for one second, within 25% |
 | the click | one onset per click, within 20 ms, and no other |
+| the notes | one onset per note, within 20 ms, and no other |
 | a steady sine, the waveform banks | the sine from a rising zero crossing, within 0.03 a point; banks at other times agree within 0.03 |
 | silence, the waveform banks | every point exactly 0 |
 
@@ -247,8 +289,8 @@ the reference producer's CSVs for them:
 
     PSANIM_AUDIO_FIXTURE=out/audio cargo test --release -p psanim --test audio
 
-writes `sweep.wav`, `clicks.wav` (48 kHz, 16-bit mono), `sweep.csv` and
-`clicks.csv` there, and `wave.wav` (48 kHz, 16-bit stereo) with
+writes `sweep.wav`, `clicks.wav`, `notes.wav` (48 kHz, 16-bit mono),
+`sweep.csv`, `clicks.csv` and `notes.csv` there, and `wave.wav` (48 kHz, 16-bit stereo) with
 `wave.csv`: on each row the sample the history ends before, then the
 left bank and the right, computed from the samples as the file holds
 them.
@@ -296,11 +338,11 @@ test of a frame reading 64 bands.
 
 **The macOS feed (#176)** is held to the fixture by its Swift tests
 (`hosts/macos/menubar/Tests/PsanimHostCoreTests/AudioTests.swift`, run by
-`hosts/macos/build.sh test`): `sweep.wav` and `clicks.wav` decoded with
-AVAudioFile as the host decodes a file, fed to its analyzer in uneven
-chunks, pass every row of the table above, and agree with the reference
-producer's CSVs to within 0.0001 (the CSVs' rounding), onsets on the same
-rows. It shares bins as the reference does, with a Hann window of 4096
+`hosts/macos/build.sh test`): `sweep.wav`, `clicks.wav` and `notes.wav`
+decoded with AVAudioFile as the host decodes a file, fed to its analyzer
+in uneven chunks, pass every row of the table above, and agree with the
+reference producer's CSVs to within 0.0002 (the CSVs' rounding and the
+16-bit files), onsets on the same rows (1, 16 and 32 of them; #315). It shares bins as the reference does, with a Hann window of 4096
 samples at 44.1 and 48 kHz (the smallest power of two whose bins are no
 wider than 11.7 Hz at other rates). Its waveform banks (#289) agree with
 the reference's of `wave.wav` to within 0.00001, and a steady sine stands

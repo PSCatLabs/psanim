@@ -18,16 +18,18 @@
 %   n audiopattern -> i                which pattern of n beats this is
 %   audioquiet -> bool                 has the sound been quiet a while?
 %
-% A beat is an onset whose level clears /BeatLevel and that comes at least
-% /BeatGap seconds after the last beat (src/listen.rs has the rule and why
-% a beat once counted stays counted). Where the producer gives beats
-% itself (audio.beat, from an analyzed file), those are the beats.
+% The beats follow the music's tempo, found from the recorded bands; while
+% no tempo is followed, a beat is an onset on an accent (its level clears
+% /BeatLevel and rises over the second before) at least /BeatGap seconds
+% after the last (src/listen.rs has the rule and why a beat once counted
+% stays counted). Where the producer gives beats itself (audio.beat, from
+% an analyzed file), those are the beats.
 
 % The rules: one set, so every visualizer gates, beats and sleeps alike.
 /.aurules <<
   /Gate 0.08        % levels at or below this rest (bands and level)
-  /BeatLevel 0.3    % the least audio.level at an onset for a beat
-  /BeatGap 0.28     % the fewest seconds between beats
+  /BeatLevel 0.3    % with no tempo: the least audio.level at an onset for a beat
+  /BeatGap 0.28     % with no tempo: the fewest seconds between beats
   /QuietLevel 0.1   % audio.level at or below this is quiet ...
   /QuietFor 1.5     % ... once it has been so for this many seconds
 >> def

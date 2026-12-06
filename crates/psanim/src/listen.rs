@@ -1,75 +1,226 @@
 //! What pkaudio reads of the audio contract (`docs/audio.md`) that
-//! PostScript cannot: the live beat rule and the silence rule (#288).
+//! PostScript cannot: the live beat rule and the silence rule (#288, #315).
 //!
 //! Both are pure functions of the recorded signals and the movie time, so
 //! they are asked through [`crate::reads::Probe`] like any other read and
 //! keep a live host's sleep working.
 //!
-//! **The live beat rule.** A live feed has onsets, not beats, and on a
-//! piano rag every note is an onset. A beat is an onset (`audio.onset`)
-//! whose level (`audio.level` at the onset's time) is at least a threshold
-//! and that comes at least a gap after the last beat. Where the producer
-//! gives beats itself (`audio.beat`, from an analyzed file) those are the
-//! beats instead.
+//! **The live beat rule** (#315). A live feed has onsets, not beats, and on
+//! a piano rag nearly every note is an onset. Where the producer gives
+//! beats itself (`audio.beat`, from an analyzed file) those are the beats.
+//! Otherwise the beats follow the music's tempo, found from the recorded
+//! bands (`audio.band.0` ...):
 //!
-//! An onset is decided once the level is known at its time: once a reading
-//! at or after it has been recorded, and the movie's clock has reached that
-//! reading. Until then it, and every onset after it, waits. A decision
-//! uses only the readings either side of the onset's time, which a host
-//! that records in time order never changes, so a beat once counted stays
-//! counted, live as offline, from the feed's first level reading on: an
-//! onset heard before any level has arrived passes the threshold for now,
-//! and is judged again if a reading at or before its time then lands.
-//! Two cases where readings go:
+//! - **Flux.** Every 10 ms on the movie's clock, the mean over the bands of
+//!   how much each band's level rose in those 10 ms; and the bass's rise,
+//!   in amplitude, of the bands below 180 Hz.
+//! - **Tempo.** The autocorrelation of the last 8 s of flux, at periods of
+//!   0.3 to 1 s (200 to 60 beats a minute): the period whose lag and twice
+//!   that lag correlate best, weighed towards 120 beats a minute (and,
+//!   once following, towards the period it had). Its correlation is the
+//!   confidence.
+//! - **Following.** Once the confidence is at least 0.1 (checked every
+//!   0.25 s), the first beat is placed where the flux of the last 4 s,
+//!   the bass's weighed three times, lines up best with the period. Each
+//!   beat after is a period after the last, moved by 0.3 of how far the
+//!   strongest flux within 0.15 of a period of the last beat was from it,
+//!   with the tempo found again there. A confidence below 0.05 (speech, a
+//!   rubato passage), a last half second whose flux is below a quarter of
+//!   the window's (the music stopped), or four beats in a row with no
+//!   flux near them stop the following until the tempo is found again.
+//! - **Between.** While not following, an onset (`audio.onset`) is a beat
+//!   when the level within 30 ms of it reaches the rule's level and is at
+//!   least 0.05 above its mean over the second before (an accent, not
+//!   every note), and it comes at least the rule's gap after the last
+//!   beat. Without recorded bands this is the only rule; without a
+//!   recorded level every onset passes the level tests (with no level at
+//!   all, once 0.15 s have passed, for a live feed's first readings to
+//!   arrive).
 //!
-//! - **Readings let go** (a feed longer than [`Signals::MAX_RECORDED`]
-//!   readings): an onset older than the oldest reading kept is counted as
-//!   passing the threshold. The candidates only grow, and the rule takes
-//!   the earliest candidate a gap after the last beat, which picks as many
-//!   beats as any choice could; so the count never goes down.
-//! - **Onsets let go** (past [`Signals::MAX_EVENTS`]): each one is counted
-//!   as a beat, which again can only add.
-//!
-//! A level that is not recorded (a host that sets it, or none at all)
-//! says nothing about loudness: then every onset passes the threshold.
+//! A beat is decided only from readings at or before the movie's time and
+//! already recorded: a beat while following is placed from the readings
+//! up to 0.15 of a period after the beat before, and counted once the
+//! clock reaches it; an onset waits for the level 30 ms after it. A host
+//! that records in time order never changes a reading once given, so a
+//! beat once counted stays counted, live as offline. The scan remembers
+//! where it stopped and the beats it found, so each frame costs only what
+//! is new, and an earlier time (a blur sample, a loop's new round) is
+//! answered from the beats found. What it remembers survives readings
+//! being let go ([`Signals::MAX_RECORDED`], the bank's cap): it needs only
+//! the last 10 s. A copy of the signals (`clone`) starts again from the
+//! readings it holds; after readings were let go, that can place beats
+//! differently from the original.
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use crate::audio;
-use crate::signals::{Interpolation, Signals, Track};
+use crate::signals::{Interpolation, Signals, Track, bank_name};
 
-/// The live beat rule's two numbers.
+/// The live beat rule's two numbers, for the beats between following.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BeatRule {
-    /// The least `audio.level` at an onset for it to be a beat.
+    /// The least `audio.level` near an onset for it to be a beat.
     pub level: f64,
     /// The fewest seconds between two beats.
     pub gap: f64,
 }
 
-/// The beats up to a moment: how many, and the time of the last.
+/// The beats up to a moment: how many, the time of the last, and the
+/// tempo's period the last was placed with (none for a beat from an
+/// onset, or from the producer).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Beats {
     pub count: usize,
     pub last: Option<f64>,
+    pub period: Option<f64>,
 }
 
-/// Where a scan of the onsets stopped, to go on from there next time
-/// instead of from the first onset.
-#[derive(Clone, Copy, Debug)]
+/// The flux's step, on the movie's clock.
+const STEP: f64 = 0.01;
+/// The tempo's window, and the least of it there must be, in steps.
+const TEMPO_STEPS: usize = 800;
+const TEMPO_LEAST: usize = 300;
+/// The periods tried, in steps (0.3 to 1 s), and the one the weight
+/// favours (0.5 s, 120 a minute), with its spread in octaves.
+const LAG_MIN: usize = 30;
+const LAG_MAX: usize = 100;
+const LAG_FAVOURED: f64 = 50.0;
+const PRIOR_OCTAVES: f64 = 1.0;
+/// Once following, how near (in octaves) the period it had is favoured.
+const KEEP_OCTAVES: f64 = 0.15;
+/// The tempo is none when the flux of the last half second is below this
+/// share of the window's mean.
+const RECENT_STEPS: usize = 50;
+const RECENT_SHARE: f64 = 0.25;
+/// The confidence to start following, and the least to go on.
+const START_CONFIDENCE: f64 = 0.1;
+const KEEP_CONFIDENCE: f64 = 0.05;
+/// How often the tempo is looked for while not following, in seconds.
+const SEARCH_EVERY: f64 = 0.25;
+/// The span the first beat is placed from, in steps, and the bass's weight.
+const PHASE_STEPS: usize = 400;
+const BASS_WEIGHT: f64 = 3.0;
+/// The bass's rise in a step (in amplitude, 1 a full-scale sine) that
+/// weighs as much as the mean flux: a fixed scale, so a steady bass under
+/// music with no beat in it (a pad) adds nearly nothing.
+const BASS_SCALE: f64 = 0.002;
+/// The bands below this are the bass.
+const BASS_HZ: f64 = 180.0;
+/// How far from a beat (a share of the period) the flux moves the next,
+/// and how much of the way.
+const NUDGE_SPAN: f64 = 0.15;
+const NUDGE: f64 = 0.3;
+/// How long after an onset its flux is looked for.
+const NUDGE_LOOK: f64 = 0.1;
+/// A first beat comes at least this share of a period after the last beat.
+const FIRST_GAP: f64 = 0.6;
+/// A beat with no flux near it above the mean of the span is a miss; this
+/// many in a row (the music stopped) stop the following.
+const MISSES: u32 = 4;
+/// An onset between following: how long after it the level is looked at,
+/// and how far above the second before it must be.
+const ACCENT_WITHIN: f64 = 0.03;
+const ACCENT_RISE: f64 = 0.05;
+/// How long an onset waits for a level when there is none at all.
+const NO_LEVEL_WAIT: f64 = 0.15;
+/// The flux steps kept.
+const KEEP_STEPS: usize = 1000;
+/// The most beats remembered; older ones are counted.
+const MAX_BEATS: usize = 100_000;
+
+/// The recorded bands, if any: each member a reading over time.
+struct Bands<'a> {
+    tracks: Vec<&'a Track>,
+    /// How many of the lowest are the bass.
+    bass: usize,
+    first: f64,
+    newest: f64,
+}
+
+fn recorded(t: &Track) -> bool {
+    t.interpolation == Interpolation::Linear && !t.samples.is_empty()
+}
+
+fn bands(s: &Signals) -> Option<Bands<'_>> {
+    let tracks: Vec<&Track> = (0..audio::MAX_BANDS)
+        .map_while(|k| {
+            s.tracks
+                .get(&bank_name(audio::BAND, k))
+                .filter(|t| recorded(t))
+        })
+        .collect();
+    let first = tracks.first()?;
+    let edges = audio::band_edges(tracks.len());
+    let bass = (0..tracks.len())
+        .take_while(|&k| edges[k + 1] <= BASS_HZ + 1e-9)
+        .count()
+        .max(1);
+    Some(Bands {
+        first: first.samples[0].0,
+        newest: first.samples[first.samples.len() - 1].0,
+        bass,
+        tracks,
+    })
+}
+
+/// A level's amplitude (the scale's inverse; 0 for 0).
+fn amplitude(v: f64) -> f64 {
+    if v > 0.0 {
+        10f64.powf((v - 1.0) * -audio::FLOOR_DB / 20.0)
+    } else {
+        0.0
+    }
+}
+
+/// The flux at step `j` (time `j * STEP`): the mean rise of the bands, and
+/// the bass's rise in amplitude.
+fn flux_at(b: &Bands, j: i64) -> (f64, f64) {
+    let (t1, t0) = (j as f64 * STEP, (j - 1) as f64 * STEP);
+    let (mut all, mut bass) = (0.0, 0.0);
+    for (k, tr) in b.tracks.iter().enumerate() {
+        let (v1, v0) = (tr.at(t1), tr.at(t0));
+        all += (v1 - v0).max(0.0);
+        if k < b.bass {
+            bass += (amplitude(v1) - amplitude(v0)).max(0.0);
+        }
+    }
+    (all / b.tracks.len() as f64, bass)
+}
+
+/// Where the following is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mode {
+    /// Not following: the tempo was last looked for at `at`; `was` is the
+    /// period last followed, favoured when the tempo is found again.
+    Search { at: f64, was: Option<f64> },
+    /// Following: the next beat is at `next`; `misses` beats in a row had
+    /// no flux near them.
+    Follow { period: f64, next: f64, misses: u32 },
+    /// A beat at `last` was counted; the next is placed once the readings
+    /// to `last + NUDGE_SPAN * period + NUDGE_LOOK` are in.
+    Placing { period: f64, last: f64, misses: u32 },
+}
+
+/// The beat scan: where it stopped, the beats it found, and the flux it
+/// still needs.
+#[derive(Clone, Debug)]
 struct Scan {
     rule: BeatRule,
-    /// The movie time it was made at: it holds for this time and later.
+    bands: usize,
+    mode: Mode,
+    /// The latest movie time scanned to.
     at: f64,
-    /// The first onset kept and how many were let go, and the oldest
-    /// level reading: a change to any of them means a cut or a new track.
-    first_onset: Option<f64>,
-    dropped: usize,
-    first_reading: Option<f64>,
-    /// How many onsets were decided, and the time of the last of them.
-    decided: usize,
-    last_decided: f64,
-    beats: Beats,
+    /// Every beat found: its time, the period it was placed with (0 from
+    /// an onset), and the movie time from which it counts (an onset's
+    /// waits for the level after it); and how many older ones were let go.
+    beats: Vec<(f64, f64, f64)>,
+    let_go: usize,
+    /// The last onset decided (between following).
+    onsets_to: f64,
+    /// Flux and bass at steps `flux_from` on.
+    flux: VecDeque<(f64, f64)>,
+    flux_from: i64,
 }
 
 /// A remembered [`Scan`]. Copies of a [`Signals`] start without one, and
@@ -92,86 +243,367 @@ impl PartialEq for ScanMemo {
 /// The level track, if it is recorded (readings over time, not one value
 /// a host sets).
 fn recorded_level(s: &Signals) -> Option<&Track> {
-    s.tracks
-        .get(audio::LEVEL)
-        .filter(|t| t.interpolation == Interpolation::Linear && !t.samples.is_empty())
+    s.tracks.get(audio::LEVEL).filter(|t| recorded(t))
+}
+
+impl Scan {
+    fn new(rule: BeatRule, bands: usize) -> Scan {
+        Scan {
+            rule,
+            bands,
+            mode: Mode::Search {
+                at: f64::NEG_INFINITY,
+                was: None,
+            },
+            at: f64::NEG_INFINITY,
+            beats: Vec::new(),
+            let_go: 0,
+            onsets_to: f64::NEG_INFINITY,
+            flux: VecDeque::new(),
+            flux_from: 0,
+        }
+    }
+
+    /// The flux at step `j`, from what is kept or worked out.
+    fn flux(&mut self, b: &Bands, j: i64) -> (f64, f64) {
+        if self.flux.is_empty() || j < self.flux_from {
+            self.flux.clear();
+            self.flux_from = j;
+        }
+        while self.flux_from + (self.flux.len() as i64) <= j {
+            let k = self.flux_from + self.flux.len() as i64;
+            self.flux.push_back(flux_at(b, k));
+            if self.flux.len() > KEEP_STEPS {
+                self.flux.pop_front();
+                self.flux_from += 1;
+            }
+        }
+        self.flux[(j - self.flux_from) as usize]
+    }
+
+    /// The flux and bass at steps `from..=to`.
+    fn span(&mut self, b: &Bands, from: i64, to: i64) -> (Vec<f64>, Vec<f64>) {
+        (from..=to).map(|j| self.flux(b, j)).unzip()
+    }
+
+    /// The first step with readings at or after it.
+    fn first_step(b: &Bands) -> i64 {
+        (b.first / STEP).ceil() as i64
+    }
+
+    /// The tempo at step `j`: its period in seconds and its confidence.
+    fn tempo(&mut self, b: &Bands, j: i64, keep: Option<f64>) -> Option<(f64, f64)> {
+        let from = (j - TEMPO_STEPS as i64 + 1).max(Self::first_step(b));
+        if j - from + 1 < TEMPO_LEAST as i64 {
+            return None;
+        }
+        let (f, _) = self.span(b, from, j);
+        let mean = f.iter().sum::<f64>() / f.len() as f64;
+        // Music that stopped has no tempo, whatever the window remembers.
+        let recent = &f[f.len() - RECENT_STEPS..];
+        if recent.iter().sum::<f64>() / (RECENT_STEPS as f64) < RECENT_SHARE * mean {
+            return None;
+        }
+        let d: Vec<f64> = f.iter().map(|x| x - mean).collect();
+        let energy: f64 = d.iter().map(|x| x * x).sum();
+        if energy <= 1e-12 {
+            return None;
+        }
+        let corr = |lag: usize| -> f64 {
+            if lag >= d.len() {
+                return 0.0;
+            }
+            d[lag..].iter().zip(&d).map(|(a, b)| a * b).sum::<f64>() / energy
+        };
+        let lags: Vec<usize> = (LAG_MIN..=LAG_MAX).collect();
+        let one: Vec<f64> = lags.iter().map(|&l| corr(l)).collect();
+        let score: Vec<f64> = lags
+            .iter()
+            .zip(&one)
+            .map(|(&l, &c1)| {
+                let c2 = corr(2 * l);
+                let mut w =
+                    (-0.5 * ((l as f64 / LAG_FAVOURED).log2() / PRIOR_OCTAVES).powi(2)).exp();
+                if let Some(p) = keep {
+                    let near = (l as f64 * STEP / p).log2() / KEEP_OCTAVES;
+                    w *= 0.5 + 0.5 * (-0.5 * near * near).exp();
+                }
+                (c1.max(0.0) + 0.5 * c2.max(0.0)) * w
+            })
+            .collect();
+        let k = (0..score.len()).max_by(|&a, &b| score[a].total_cmp(&score[b]))?;
+        // Between steps: the peak of the parabola through it and its neighbours.
+        let mut lag = lags[k] as f64;
+        if k > 0 && k + 1 < score.len() {
+            let (y0, y1, y2) = (score[k - 1], score[k], score[k + 1]);
+            let den = y0 - 2.0 * y1 + y2;
+            if den < 0.0 {
+                lag += 0.5 * (y0 - y2) / den;
+            }
+        }
+        Some((lag * STEP, one[k]))
+    }
+
+    /// The flux of steps `from..=to` over its mean, with the bass's rise
+    /// weighed in.
+    fn weighed(&mut self, b: &Bands, from: i64, to: i64) -> Vec<f64> {
+        let (f, bs) = self.span(b, from, to);
+        let n = f.len() as f64;
+        let mf = f.iter().sum::<f64>() / n;
+        f.iter()
+            .zip(&bs)
+            .map(|(&x, &y)| (if mf > 0.0 { x / mf } else { 0.0 }) + BASS_WEIGHT * y / BASS_SCALE)
+            .collect()
+    }
+
+    /// Where a beat of `period` lines up best with the flux of the steps up
+    /// to `j`: the time of the latest such beat at or before step `j`.
+    fn phase(&mut self, b: &Bands, j: i64, period: f64) -> f64 {
+        let from = (j - PHASE_STEPS as i64 + 1).max(Self::first_step(b));
+        let g = self.weighed(b, from, j);
+        let n = g.len();
+        let lag = period / STEP;
+        let at = |x: f64| {
+            let i = x.floor() as usize;
+            let f = x - i as f64;
+            g[i] * (1.0 - f) + g[(i + 1).min(n - 1)] * f
+        };
+        let mut best = (f64::NEG_INFINITY, 0.0);
+        for tenth in 0..(lag * 10.0) as usize {
+            let p = tenth as f64 / 10.0;
+            let mut x = (n - 1) as f64 - p;
+            let mut sum = 0.0;
+            while x >= 0.0 {
+                sum += at(x);
+                x -= lag;
+            }
+            if sum > best.0 {
+                best = (sum, p);
+            }
+        }
+        (j as f64 - best.1) * STEP
+    }
+
+    /// How far from `beat` the strongest onset within the nudge span is
+    /// (the one with the most flux in the tenth of a second after it), or
+    /// with no onset there the strongest flux; `None` when no flux in the
+    /// span is above the mean of the flux before it (a miss).
+    fn nudge(&mut self, b: &Bands, onsets: &[f64], beat: f64, period: f64) -> Option<f64> {
+        let w = NUDGE_SPAN * period;
+        let (lo, hi) = (
+            ((beat - w) / STEP).ceil() as i64,
+            ((beat + w) / STEP).floor() as i64,
+        );
+        let end = ((beat + w + NUDGE_LOOK) / STEP).floor() as i64;
+        let from = (hi - PHASE_STEPS as i64 + 1).max(Self::first_step(b));
+        if lo < from {
+            return Some(0.0);
+        }
+        let g = self.weighed(b, from, end);
+        let at = |j: i64| g[(j - from) as usize];
+        let strongest = (lo..=hi).max_by(|&x, &y| at(x).total_cmp(&at(y)))?;
+        if at(strongest) < 1.0 {
+            return None;
+        }
+        let first = onsets.partition_point(|&t| t < beat - w);
+        let onset = onsets[first..]
+            .iter()
+            .take_while(|&&t| t <= beat + w)
+            .map(|&t| {
+                let j = (t / STEP).ceil() as i64;
+                let k = ((t + NUDGE_LOOK) / STEP).floor() as i64;
+                let peak = (j..=k).map(at).fold(0.0, f64::max);
+                (t, peak)
+            })
+            .max_by(|x, y| x.1.total_cmp(&y.1));
+        Some(onset.map_or(strongest as f64 * STEP, |o| o.0) - beat)
+    }
+
+    fn count(&mut self, t: f64, period: f64, from: f64) {
+        self.beats.push((t, period, from));
+        if self.beats.len() > MAX_BEATS + MAX_BEATS / 16 {
+            let cut = self.beats.len() - MAX_BEATS;
+            self.beats.drain(..cut);
+            self.let_go += cut;
+        }
+    }
+
+    /// Whether the onset at `t` is a beat between following, or `None`
+    /// when the level after it is not in yet.
+    fn accent(&self, level: Option<&Track>, t: f64, g: f64) -> Option<bool> {
+        let gap = self.beats.last().is_none_or(|b| t - b.0 >= self.rule.gap);
+        let Some(track) = level else {
+            // No level at all: a live feed's first readings may still be on
+            // their way, so wait a while before saying nothing will come.
+            return (g >= t + NO_LEVEL_WAIT).then_some(gap);
+        };
+        let first = track.samples[0].0;
+        let newest = track.samples[track.samples.len() - 1].0;
+        if t < first {
+            return Some(gap);
+        }
+        if newest < t + ACCENT_WITHIN {
+            return None;
+        }
+        let peak = (0..=3)
+            .map(|k| track.at(t + k as f64 * ACCENT_WITHIN / 3.0))
+            .fold(0.0, f64::max);
+        let before = (1..=100)
+            .map(|k| track.at(t - k as f64 * STEP))
+            .sum::<f64>()
+            / 100.0;
+        Some(gap && peak >= self.rule.level && peak - before >= ACCENT_RISE)
+    }
+
+    /// Scan on to movie time `g`, as far as the readings allow.
+    fn run(&mut self, b: Option<&Bands>, level: Option<&Track>, onsets: &[f64], g: f64) {
+        self.at = self.at.max(g);
+        loop {
+            match self.mode {
+                Mode::Search { at, was } => {
+                    let to = if at.is_finite() {
+                        at + SEARCH_EVERY
+                    } else {
+                        b.map_or(g, |b| b.first + SEARCH_EVERY)
+                    };
+                    // The onsets up to the next look, or up to now without bands.
+                    let upto = if b.is_some() { to.min(g) } else { g };
+                    let wait = if level.is_some() {
+                        ACCENT_WITHIN
+                    } else {
+                        NO_LEVEL_WAIT
+                    };
+                    let mut i = onsets.partition_point(|&t| t <= self.onsets_to);
+                    while let Some(&t) = onsets.get(i) {
+                        if t > upto {
+                            break;
+                        }
+                        if t + wait > g {
+                            return;
+                        }
+                        match self.accent(level, t, g) {
+                            None => return,
+                            Some(true) => self.count(t, 0.0, t + wait),
+                            Some(false) => {}
+                        }
+                        self.onsets_to = t;
+                        i += 1;
+                    }
+                    let Some(b) = b else { return };
+                    if to > g || b.newest < to {
+                        return;
+                    }
+                    let j = (to / STEP).floor() as i64;
+                    self.mode = match self.tempo(b, j, was) {
+                        Some((period, c)) if c >= START_CONFIDENCE => {
+                            let mut next = self.phase(b, j, period);
+                            while next <= to {
+                                next += period;
+                            }
+                            if let Some(&(last, _, _)) = self.beats.last() {
+                                while next - last < FIRST_GAP * period {
+                                    next += period;
+                                }
+                            }
+                            Mode::Follow {
+                                period,
+                                next,
+                                misses: 0,
+                            }
+                        }
+                        _ => Mode::Search { at: to, was },
+                    };
+                }
+                Mode::Follow {
+                    period,
+                    next,
+                    misses,
+                } => {
+                    if next > g {
+                        return;
+                    }
+                    self.count(next, period, next);
+                    self.mode = Mode::Placing {
+                        period,
+                        last: next,
+                        misses,
+                    };
+                }
+                Mode::Placing {
+                    period,
+                    last,
+                    misses,
+                } => {
+                    let Some(b) = b else { return };
+                    let need = last + NUDGE_SPAN * period + NUDGE_LOOK;
+                    if need > g || b.newest < need {
+                        return;
+                    }
+                    let nudge = self.nudge(b, onsets, last, period);
+                    let misses = if nudge.is_some() { 0 } else { misses + 1 };
+                    // Onsets while following make no beats.
+                    self.onsets_to = self.onsets_to.max(last);
+                    self.mode = match self.tempo(b, (last / STEP).floor() as i64, Some(period)) {
+                        Some((p, c)) if c >= KEEP_CONFIDENCE && misses < MISSES => Mode::Follow {
+                            period: p,
+                            next: last + p + NUDGE * nudge.unwrap_or(0.0),
+                            misses,
+                        },
+                        _ => Mode::Search {
+                            at: last,
+                            was: Some(period),
+                        },
+                    };
+                }
+            }
+        }
+    }
+
+    /// The beats at or before `g` that count by then, from those found.
+    fn upto(&self, g: f64) -> Beats {
+        let mut i = self.beats.partition_point(|b| b.0 <= g);
+        while i > 0 && self.beats[i - 1].2 > g {
+            i -= 1;
+        }
+        let last = i.checked_sub(1).map(|i| self.beats[i]);
+        Beats {
+            count: self.let_go + i,
+            last: last.map(|b| b.0),
+            period: last.and_then(|b| (b.1 > 0.0).then_some(b.1)),
+        }
+    }
 }
 
 /// The beats at movie time `g` under `rule`: `audio.beat` where the
-/// producer gives it, else the live rule over `audio.onset`.
+/// producer gives it, else the live rule.
 pub(crate) fn beats(s: &Signals, rule: BeatRule, g: f64) -> Beats {
     if s.events.contains_key(audio::BEAT) || s.dropped.contains_key(audio::BEAT) {
         let (last, count) = s.last_event_at(audio::BEAT, g);
-        return Beats { count, last };
+        return Beats {
+            count,
+            last,
+            period: None,
+        };
     }
     let empty = Vec::new();
     let onsets = s.events.get(audio::ONSET).unwrap_or(&empty);
-    let dropped = s.dropped.get(audio::ONSET).map_or(0, |d| d.count);
-    let level = recorded_level(s);
-    let first_reading = level.map(|t| t.samples[0].0);
-    // The newest reading the clock has reached: onsets up to it are decided.
-    let known = level.and_then(|t| {
-        let i = t.samples.partition_point(|r| r.0 <= g);
-        i.checked_sub(1).map(|i| t.samples[i].0)
-    });
-    let first_onset = onsets.first().copied();
+    let b = bands(s);
+    let n = b.as_ref().map_or(0, |b| b.tracks.len());
     let mut memo = s.scan_memo.0.lock().unwrap_or_else(|e| e.into_inner());
-    // Go on from the remembered scan if nothing it decided has changed.
-    let holds = memo.filter(|m| {
-        m.rule == rule
-            && m.first_onset == first_onset
-            && m.dropped == dropped
-            && m.first_reading == first_reading
-            && m.decided <= onsets.len()
-            && (m.decided == 0 || onsets.partition_point(|t| *t <= m.last_decided) == m.decided)
-    });
-    let resume = holds.filter(|m| m.at <= g);
-    let (mut i, mut beats) = match resume {
-        Some(m) => (m.decided, m.beats),
-        None => (
-            0,
-            Beats {
-                count: dropped,
-                last: s.dropped.get(audio::ONSET).map(|d| d.last),
-            },
-        ),
-    };
-    while let Some(&t) = onsets.get(i) {
-        if t > g {
-            break;
-        }
-        let loud = match (level, first_reading, known) {
-            (None, _, _) => true,
-            (Some(_), Some(first), _) if t < first => true,
-            (Some(track), _, Some(k)) if k >= t => track.at(t) >= rule.level,
-            _ => break, // not decided yet, nor anything after it
-        };
-        if loud && beats.last.is_none_or(|b| t - b >= rule.gap) {
-            beats.count += 1;
-            beats.last = Some(t);
-        }
-        i += 1;
+    // Go on from the remembered scan if it was made under the same rule
+    // and bands. (A reading or onset that changes what it decided on makes
+    // the signals forget it: `Signals::record`, `push_event`.)
+    let keep = memo
+        .as_ref()
+        .is_some_and(|m| m.rule == rule && m.bands == n);
+    if !keep {
+        *memo = Some(Scan::new(rule, n));
     }
-    // An earlier time (a loop's new round, a blur sample before the
-    // frame) does not replace a later scan that still holds.
-    if holds.is_some_and(|m| m.at > g) {
-        return beats;
+    let scan = memo.as_mut().expect("a scan");
+    if g >= scan.at {
+        scan.run(b.as_ref(), recorded_level(s), onsets, g);
     }
-    *memo = Some(Scan {
-        rule,
-        at: g,
-        first_onset,
-        dropped,
-        first_reading,
-        decided: i,
-        last_decided: if i == 0 {
-            f64::NEG_INFINITY
-        } else {
-            onsets[i - 1]
-        },
-        beats,
-    });
-    beats
+    scan.upto(g)
 }
 
 /// Whether the sound is quiet at movie time `g`: no `audio.level` reading
@@ -226,28 +658,52 @@ mod tests {
         let b = beats(&s, RULE, 3.9);
         assert_eq!(b.count, 8);
         assert_eq!(b.last, Some(3.5));
-        assert_eq!(beats(&s, RULE, 0.1).count, 1);
+        // With no level at all, an onset counts 0.15 s after it.
+        assert_eq!(beats(&s, RULE, 0.1).count, 0);
+        assert_eq!(beats(&s, RULE, 0.15).count, 1);
         assert_eq!(beats(&s, RULE, -1.0).count, 0);
     }
 
-    #[test]
-    fn a_quiet_onset_is_not_a_beat_and_waits_for_its_reading() {
-        let mut s = Signals::default();
-        for k in 0..=40 {
-            let t = k as f64 * 0.1;
-            // Loud until 2 s, quiet after.
-            s.record(audio::LEVEL, t, if t < 2.0 { 0.8 } else { 0.1 });
+    /// A level of 0.1 with a hit to 0.8 for a tenth of a second at `hit`.
+    fn quiet_with_a_hit(s: &mut Signals, hit: f64, upto: f64) {
+        for k in 0..=(upto * 100.0) as usize {
+            let t = k as f64 * 0.01;
+            let v = if (hit..hit + 0.1).contains(&t) {
+                0.8
+            } else {
+                0.1
+            };
+            s.record(audio::LEVEL, t, v);
         }
+    }
+
+    #[test]
+    fn an_onset_is_a_beat_only_on_an_accent_and_waits_for_its_reading() {
+        let mut s = Signals::default();
+        quiet_with_a_hit(&mut s, 1.0, 4.0);
         s.push_event(audio::ONSET, 1.0);
         s.push_event(audio::ONSET, 3.0);
         assert_eq!(beats(&s, RULE, 4.0).count, 1);
-        // An onset past the last reading is not decided: it waits.
+        // Loud all along: no accent, so no beat.
+        let mut flat = Signals::default();
+        for k in 0..=400 {
+            flat.record(audio::LEVEL, k as f64 * 0.01, 0.8);
+        }
+        flat.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&flat, RULE, 4.0).count, 0);
+        // An onset whose level 30 ms on is not in yet waits.
         let mut live = Signals::default();
-        live.record(audio::LEVEL, 0.0, 0.8);
+        live.record(audio::LEVEL, 0.0, 0.1);
         live.push_event(audio::ONSET, 0.5);
         assert_eq!(beats(&live, RULE, 0.6).count, 0);
         live.record(audio::LEVEL, 0.55, 0.8);
         assert_eq!(beats(&live, RULE, 0.6).count, 1);
+        // Nor before the clock is 30 ms past it.
+        let mut early = Signals::default();
+        quiet_with_a_hit(&mut early, 1.0, 2.0);
+        early.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&early, RULE, 1.02).count, 0);
+        assert_eq!(beats(&early, RULE, 1.03).count, 1);
     }
 
     #[test]
@@ -282,18 +738,124 @@ mod tests {
     #[test]
     fn a_reading_recorded_again_is_judged_again() {
         let mut s = Signals::default();
-        s.record(audio::LEVEL, 0.0, 0.8);
-        s.record(audio::LEVEL, 1.0, 0.8);
+        quiet_with_a_hit(&mut s, 1.0, 1.05);
         s.push_event(audio::ONSET, 1.0);
-        assert_eq!(beats(&s, RULE, 1.0).count, 1);
+        assert_eq!(beats(&s, RULE, 1.05).count, 1);
         // The same moment recorded again, quiet: the onset is not a beat.
-        s.record(audio::LEVEL, 1.0, 0.0);
-        assert_eq!(beats(&s, RULE, 1.0).count, 0);
+        s.record(audio::LEVEL, 1.05, 0.1);
+        let mut quiet = s.clone();
+        for t in [1.0, 1.01, 1.02, 1.03, 1.04] {
+            quiet.record(audio::LEVEL, t, 0.1);
+        }
+        assert_eq!(beats(&quiet, RULE, 1.05).count, 0);
         let mut other = Signals::default();
-        other.record(audio::LEVEL, 0.0, 0.8);
-        other.record(audio::LEVEL, 1.0, 0.8);
-        s.extend(other);
-        assert_eq!(beats(&s, RULE, 1.0).count, 1);
+        quiet_with_a_hit(&mut other, 1.0, 1.05);
+        quiet.extend(other);
+        assert_eq!(beats(&quiet, RULE, 1.05).count, 1);
+    }
+
+    /// Bands that jump on each beat of `bpm` from `from` to `to` (seconds)
+    /// and fall back over 0.2 s, with a softer jump between beats; level
+    /// alike; recorded every 10 ms up to `upto`, as a live feed would.
+    fn pulse_bands(s: &mut Signals, bpm: f64, from: f64, to: f64, upto: f64) {
+        let p = 60.0 / bpm;
+        let mut k = 0;
+        while k as f64 * 0.01 <= upto + 1e-9 {
+            let t = k as f64 * 0.01;
+            let (mut v, mut bass) = (0.0, 0.0);
+            if (from..to).contains(&t) {
+                let ph = ((t - from) / p).fract() * p;
+                let off = (((t - from) / p) + 0.5).fract() * p;
+                bass = 0.8 * (1.0 - ph / 0.2).max(0.0);
+                v = (0.5 + 0.3 * (1.0 - ph / 0.2).max(0.0))
+                    .max(0.5 + 0.15 * (1.0 - off / 0.2).max(0.0));
+            }
+            let bands: Vec<f64> = (0..16)
+                .map(|b| if b < 4 { bass.max(v * 0.5) } else { v })
+                .collect();
+            s.record_bank(audio::BAND, t, &bands);
+            s.record(audio::LEVEL, t, v);
+            k += 1;
+        }
+    }
+
+    #[test]
+    fn the_beats_follow_the_tempo_of_the_bands() {
+        let mut s = Signals::default();
+        pulse_bands(&mut s, 120.0, 0.5, 20.0, 30.0);
+        let b = beats(&s, RULE, 20.0);
+        // Following within about 3.5 s, then a beat each half second.
+        assert!((30..=36).contains(&b.count), "{b:?}");
+        assert!((b.period.unwrap() - 0.5).abs() < 0.01, "{b:?}");
+        let scan = s.scan_memo.0.lock().unwrap().clone().unwrap();
+        let on: Vec<f64> = scan
+            .beats
+            .iter()
+            .map(|b| b.0)
+            .filter(|&t| t > 8.0 && t < 20.0)
+            .collect();
+        for t in &on {
+            let off = ((t - 0.5) / 0.5).fract() * 0.5;
+            assert!(
+                off.min(0.5 - off) < 0.05,
+                "a beat at {t} is {off} off the pulse"
+            );
+        }
+        // In the silence after, the beats stop.
+        let later = beats(&s, RULE, 30.0);
+        assert!(later.count - b.count <= 2, "{later:?}");
+    }
+
+    #[test]
+    fn the_beats_live_are_the_beats_offline() {
+        let mut whole = Signals::default();
+        pulse_bands(&mut whole, 100.0, 0.3, 14.0, 16.0);
+        let offline: Vec<f64> = {
+            beats(&whole, RULE, 16.0);
+            let m = whole.scan_memo.0.lock().unwrap();
+            m.as_ref().unwrap().beats.iter().map(|b| b.0).collect()
+        };
+        // Live: the readings arrive 50 ms late, and a frame every 1/30 s
+        // asks.
+        let mut live = Signals::default();
+        let mut f = 0;
+        loop {
+            let g = f as f64 / 30.0;
+            if g > 16.0 {
+                break;
+            }
+            let mut part = Signals::default();
+            pulse_bands(&mut part, 100.0, 0.3, 14.0, (g - 0.05).max(0.0));
+            for (name, track) in part.tracks {
+                for &(t, v) in &track.samples {
+                    if live
+                        .tracks
+                        .get(&name)
+                        .is_none_or(|tr| tr.samples.last().unwrap().0 < t)
+                    {
+                        live.record(&name, t, v);
+                    }
+                }
+            }
+            beats(&live, RULE, g);
+            f += 1;
+        }
+        let m = live.scan_memo.0.lock().unwrap();
+        let got: Vec<f64> = m.as_ref().unwrap().beats.iter().map(|b| b.0).collect();
+        assert_eq!(got, offline);
+    }
+
+    #[test]
+    fn an_earlier_time_is_answered_from_the_beats_found() {
+        let mut s = Signals::default();
+        pulse_bands(&mut s, 120.0, 0.5, 12.0, 12.0);
+        let late = beats(&s, RULE, 12.0);
+        for k in 0..120 {
+            let g = k as f64 * 0.1;
+            let fresh = s.clone();
+            assert_eq!(beats(&s, RULE, g), beats(&fresh, RULE, g), "at {g}");
+        }
+        assert_eq!(beats(&s, RULE, 12.0), late);
     }
 
     #[test]

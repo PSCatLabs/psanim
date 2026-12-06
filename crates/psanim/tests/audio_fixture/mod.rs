@@ -5,6 +5,8 @@
 //! - [`sweep`]: a sine gliding from 40 Hz to 16 kHz at an even pace in
 //!   log frequency, so it crosses the bands one by one at an even pace.
 //! - [`clicks`]: a 120 bpm click, a short decaying 1 kHz burst on each beat.
+//! - [`notes`]: sustained notes, a new one every 0.3 s over the ringing of
+//!   the ones before, at a steady level.
 //!
 //! The command line's analyzer (#192) uses this module from its own tests
 //! (`#[path]`); [`wav`] writes either sound as a WAV file for producers in
@@ -56,8 +58,8 @@ pub const BAND_SEPARATION: f64 = 0.2;
 /// `SWEEP_SECONDS / bands` seconds, within this fraction.
 pub const SWEEP_DWELL_TOLERANCE: f64 = 0.25;
 
-/// The click: one onset per click, within this many seconds of it, and no
-/// other.
+/// The click and the notes: one onset per click or note, within this many
+/// seconds of it, and no other.
 pub const ONSET_TOLERANCE: f64 = 0.02;
 
 // --- The sounds ---
@@ -106,6 +108,50 @@ pub fn clicks(rate: u32) -> Vec<f32> {
     out
 }
 
+/// When the first note sounds, how far apart the notes are, and their
+/// pitches in semitones above 220 Hz: arpeggios over four chords, the
+/// last climbing two octaves.
+pub const FIRST_NOTE: f64 = 0.255;
+pub const NOTE_GAP: f64 = 0.3;
+pub const NOTE_PITCHES: [i32; 32] = [
+    0, 4, 7, 12, 16, 12, 7, 4, 2, 5, 9, 14, 17, 14, 9, 5, -1, 2, 7, 11, 14, 11, 7, 2, 0, 4, 7, 12,
+    16, 19, 24, 12,
+];
+
+/// The times of the notes.
+pub fn note_times() -> Vec<f64> {
+    (0..NOTE_PITCHES.len())
+        .map(|k| FIRST_NOTE + k as f64 * NOTE_GAP)
+        .collect()
+}
+
+/// Sustained notes (#315), the sound a piano with its pedal down makes:
+/// a note every 0.3 s, each a 2 ms attack and six harmonics ringing for
+/// 2.4 s under the notes after it, so the level hardly moves (about 0.7
+/// throughout) while each note starts. The level rule the producers used
+/// before #315 found one onset in it; the onset rule finds every note.
+pub fn notes(rate: u32) -> Vec<f32> {
+    let n = (12.0 * rate as f64) as usize;
+    let mut out = vec![0f64; n];
+    let ring = (2.4 * rate as f64) as usize;
+    for (t0, p) in note_times().into_iter().zip(NOTE_PITCHES) {
+        let f = 220.0 * 2f64.powf(p as f64 / 12.0);
+        let start = (t0 * rate as f64).round() as usize;
+        for j in 0..ring.min(n - start) {
+            let t = j as f64 / rate as f64;
+            let env = (t / 0.002).min(1.0) * (-t / 0.8).exp();
+            let s: f64 = (1..=6)
+                .map(|k| {
+                    let k = k as f64;
+                    (std::f64::consts::TAU * f * k * t).sin() / k.powf(1.5) * (-t * k * 0.5).exp()
+                })
+                .sum();
+            out[start + j] += 0.12 * env * s;
+        }
+    }
+    out.into_iter().map(|x| x as f32).collect()
+}
+
 /// A steady sine of `hz` at `amplitude`, `seconds` long.
 pub fn tone(rate: u32, hz: f64, amplitude: f64, seconds: f64) -> Vec<f32> {
     (0..(seconds * rate as f64) as usize)
@@ -148,10 +194,11 @@ const CHORDS: [[f64; 3]; 4] = [
 ///
 /// Not twiddle's mix: the pad (0.08 a note there) is 0.01 here, the lead
 /// 0.012 (0.1 there), and the hat louder and longer (0.5, decaying at 40
-/// a beat, against 0.15 at 60). The producers' onset rule wants a frame
-/// 18 dB above the quietest of the 50 ms before it, and over twiddle's
-/// sustained pad and lead it found 4 onsets in 38 s; with this mix it finds
-/// each kick and each hat.
+/// a beat, against 0.15 at 60). The mix was made for the producers' first
+/// onset rule (a frame 18 dB above the quietest of the 50 ms before it),
+/// which over twiddle's sustained pad and lead found 4 onsets in 38 s. It
+/// stays, so the fixture's levels and bands did not move when the rule
+/// became spectral flux (#315), which finds each kick and each hat in it.
 pub fn music(rate: u32) -> Vec<f32> {
     music_stereo(rate).0
 }
@@ -440,30 +487,11 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
     }
 }
 
-/// The reference producer: rows every 10 ms, each from a window of
-/// `size` samples centred on the row's time (zeros outside the sound);
-/// `audio.level` from the window's RMS, each band from the power of the
-/// FFT bins it covers (a bin straddling an edge shared by the width on
-/// each side), both as the amplitude of a sine of that power, on
-/// [`audio::scale`].
-/// Onsets: 10 ms frames, an onset where a frame's level rises 0.3 above
-/// the quietest of the five before, at least [`audio::MIN_ONSET_GAP`]
-/// apart, at the frame's start.
-pub fn analyze(
-    samples: &[f32],
-    rate: u32,
-    n_bands: usize,
-    window: Window,
-    size: usize,
-) -> Analysis {
-    let w = window.weights(size);
-    let sum_w2: f64 = w.iter().map(|x| x * x).sum();
-    let edges = audio::band_edges(n_bands);
-    let bin_hz = rate as f64 / size as f64;
-    // Which bins each band sums, and with what weight: bin b covers
-    // (b - 1/2) to (b + 1/2) bin widths, and its power is shared between
-    // the bands by how much of that width falls in each.
-    let bins: Vec<Vec<(usize, f64)>> = (0..n_bands)
+/// Which FFT bins each band sums, and with what weight: bin b covers
+/// (b - 1/2) to (b + 1/2) bin widths, and its power is shared between the
+/// bands by how much of that width falls in each.
+fn band_bins(edges: &[f64], bin_hz: f64, size: usize) -> Vec<Vec<(usize, f64)>> {
+    (0..edges.len() - 1)
         .map(|k| {
             let (lo, hi) = (edges[k] / bin_hz, edges[k + 1] / bin_hz);
             let first = (lo - 0.5).floor().max(1.0) as usize;
@@ -476,7 +504,108 @@ pub fn analyze(
                 })
                 .collect()
         })
-        .collect();
+        .collect()
+}
+
+/// The onset rule (`docs/audio.md`, "Onsets"): the flux of each 10 ms
+/// frame, the mean over [`audio::ONSET_BANDS`] bands of how much each
+/// band's level rose since the frame before, from a Hann window of
+/// [`audio::onset_window`] samples ending at the frame's end (zeros before
+/// the sound, and silence before the first frame).
+pub fn onset_flux(samples: &[f32], rate: u32) -> Vec<f64> {
+    let hop = (rate as f64 / audio::ROWS_PER_SECOND) as usize;
+    let size = audio::onset_window(rate as f64);
+    let w = Window::Hann.weights(size);
+    let sum_w2: f64 = w.iter().map(|x| x * x).sum();
+    let edges = audio::band_edges(audio::ONSET_BANDS);
+    let bins = band_bins(&edges, rate as f64 / size as f64, size);
+    let frames = samples.len().div_ceil(hop);
+    let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
+    let mut before = [0.0; audio::ONSET_BANDS];
+    let mut flux = Vec::with_capacity(frames);
+    for i in 0..frames {
+        let end = ((i + 1) * hop) as i64;
+        for j in 0..size {
+            let k = end - size as i64 + j as i64;
+            let x = if k < 0 || k as usize >= samples.len() {
+                0.0
+            } else {
+                samples[k as usize] as f64
+            };
+            re[j] = x * w[j];
+            im[j] = 0.0;
+        }
+        fft(&mut re, &mut im);
+        let mut rise = 0.0;
+        for (k, bs) in bins.iter().enumerate() {
+            let p: f64 = bs
+                .iter()
+                .map(|&(b, w)| w * (re[b] * re[b] + im[b] * im[b]))
+                .sum();
+            let v = audio::scale(2.0 * (p / (size as f64 * sum_w2)).sqrt());
+            rise += (v - before[k]).max(0.0);
+            before[k] = v;
+        }
+        flux.push(rise / audio::ONSET_BANDS as f64);
+    }
+    flux
+}
+
+/// The onsets in a frame's flux ([`onset_flux`]): frame `i` is an onset,
+/// at its start (`i` × 10 ms), when its flux is at least
+/// [`audio::ONSET_FLOOR`] plus [`audio::ONSET_RATIO`] times the mean of
+/// the [`audio::ONSET_MEAN_FRAMES`] frames before it (zeros before the
+/// first), at least that of each of the [`audio::ONSET_HOLD_FRAMES`]
+/// frames before it, more than the next frame's (none after the last),
+/// and at least [`audio::MIN_ONSET_GAP`] after the last onset.
+pub fn onsets_of_flux(flux: &[f64]) -> Vec<f64> {
+    let mut onsets: Vec<f64> = Vec::new();
+    for (i, &f) in flux.iter().enumerate() {
+        let from = i.saturating_sub(audio::ONSET_MEAN_FRAMES);
+        let mean = flux[from..i].iter().sum::<f64>() / audio::ONSET_MEAN_FRAMES as f64;
+        let held = flux[i.saturating_sub(audio::ONSET_HOLD_FRAMES)..i]
+            .iter()
+            .all(|&b| f >= b);
+        let next = flux.get(i + 1).copied().unwrap_or(0.0);
+        let t = i as f64 / audio::ROWS_PER_SECOND;
+        if f >= audio::ONSET_FLOOR + audio::ONSET_RATIO * mean
+            && held
+            && f > next
+            && onsets
+                .last()
+                .is_none_or(|&o| t - o >= audio::MIN_ONSET_GAP - 1e-9)
+        {
+            onsets.push(t);
+        }
+    }
+    onsets
+}
+
+/// The onsets of a sound at `rate`, in seconds: [`onsets_of_flux`] of its
+/// [`onset_flux`].
+pub fn onsets(samples: &[f32], rate: u32) -> Vec<f64> {
+    onsets_of_flux(&onset_flux(samples, rate))
+}
+
+/// The reference producer: rows every 10 ms, each from a window of
+/// `size` samples centred on the row's time (zeros outside the sound);
+/// `audio.level` from the window's RMS, each band from the power of the
+/// FFT bins it covers (a bin straddling an edge shared by the width on
+/// each side), both as the amplitude of a sine of that power, on
+/// [`audio::scale`].
+/// Onsets: [`onsets`].
+pub fn analyze(
+    samples: &[f32],
+    rate: u32,
+    n_bands: usize,
+    window: Window,
+    size: usize,
+) -> Analysis {
+    let w = window.weights(size);
+    let sum_w2: f64 = w.iter().map(|x| x * x).sum();
+    let edges = audio::band_edges(n_bands);
+    let bin_hz = rate as f64 / size as f64;
+    let bins = band_bins(&edges, bin_hz, size);
     let at = |i: i64| -> f64 {
         if i < 0 || i as usize >= samples.len() {
             0.0
@@ -512,26 +641,7 @@ pub fn analyze(
             .collect();
         rows.push(Row { t, level, bands });
     }
-    // Onsets from 10 ms frames.
-    let frame = (rate as f64 / audio::ROWS_PER_SECOND) as usize;
-    let levels: Vec<f64> = samples
-        .chunks(frame)
-        .map(|c| {
-            let ms = c.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / c.len() as f64;
-            audio::scale((2.0 * ms).sqrt())
-        })
-        .collect();
-    let mut onsets: Vec<f64> = Vec::new();
-    for (i, &l) in levels.iter().enumerate() {
-        let before = levels[i.saturating_sub(5)..i]
-            .iter()
-            .copied()
-            .fold(if i < 5 { 0.0 } else { 1.0 }, f64::min);
-        let t = i as f64 / audio::ROWS_PER_SECOND;
-        if l - before > 0.3 && onsets.last().is_none_or(|&o| t - o >= audio::MIN_ONSET_GAP) {
-            onsets.push(t);
-        }
-    }
+    let onsets = onsets(samples, rate);
     Analysis { rows, onsets }
 }
 
