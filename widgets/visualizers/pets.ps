@@ -18,8 +18,6 @@
 %   the spectrum   lights the dance floor's tiles, a band a column
 %   beats          send notes floating up (hearts, when in pairs)
 %   the treble     sparkles in the air
-% A beat counts only if there was sound at it: the tempo tracker may place
-% one just after the music stops, and nobody steps to that.
 %
 % In silence they settle as the sound dies (over pkaudio's 1.5 s before
 % audioquiet), and are asleep where they stand, eyes shut and a z each: a
@@ -46,8 +44,8 @@ ifelse
 /pkaudio use
 /pkfigure use
 << /Gate gate >> audiorules
-/pqlevel 0.1 def        % pkaudio's /QuietLevel: a beat with less under it was not heard
-/pqfor 1.5 def          % pkaudio's /QuietFor: how long they take to settle
+/pqlevel /QuietLevel audiorule def   % a level at or below it is quiet
+/pqfor /QuietFor audiorule def       % how long they take to settle
 
 % ---- what they hear ------------------------------------------------------
 % t pheard bool: was there sound at movie time t? (A fixed time, so a quiet
@@ -56,8 +54,8 @@ ifelse
   dup -1.0e5 lt { pop false } { /audio.level exch dup 2 signalbetween 0 get pqlevel gt } ifelse
 } def
 
-% Sets quiet; the newest heard beat: nbe (beats so far, unheard ones at the
-% end left out), tb0 and tb1 (its time and the one before); the formation
+% Sets quiet; the beats: nb (so far), tb0 and tb1 (the newest's time and
+% the one before); the formation
 % (form: 0 together, 1 wave, 2 pairs, 3 parade; pat; kin, beats into the
 % pattern). Awake also: bl (a beat's length), since, since1, loud, sing,
 % sway, settle.
@@ -66,15 +64,12 @@ ifelse
   /quiet live { audioquiet } { true } ifelse def
   live {
     /nb audiobeats def
-    /skip 4 def
-    0 1 3 { dup audiobeattime pheard { /skip exch def exit } { pop } ifelse } for
-    /nbe skip 4 lt { nb skip sub } { nb } ifelse 0 max def
-    /tb0 skip 4 lt { skip audiobeattime } { -1.0e6 } ifelse def
-    /tb1 skip 4 lt { skip 1 add audiobeattime } { -1.0e6 } ifelse def
-  } { /nbe 0 def /skip 4 def /tb0 -1.0e6 def /tb1 -1.0e6 def } ifelse
-  /pat nbe 16 idiv def
+    /tb0 0 audiobeattime def
+    /tb1 1 audiobeattime def
+  } { /nb 0 def /tb0 -1.0e6 def /tb1 -1.0e6 def } ifelse
+  /pat nb 16 idiv def
   /form pat 4 mod def
-  /kin nbe 16 mod def
+  /kin nb 16 mod def
   quiet not {
     /tp audiotempo def
     /bl tp 0 gt { 60 tp div } { 0.5 } ifelse def
@@ -134,7 +129,7 @@ ifelse
 /petpose {
   /pi exch def
   quiet { restpose } {
-    /pb nbe 1 sub def /ps since def
+    /pb nb 1 sub def /ps since def
     form 1 eq {
       % the wave: each pet a move behind and a moment after the one on its left
       /pb pb pi sub def
@@ -158,7 +153,7 @@ ifelse
         dup /Look get neg /Look exch pset
       } if
       dup /Lean get 0.4 mul left { 0.1 } { -0.1 } ifelse add /Lean exch pset
-      nbe 2 mod 1 eq { left { /ArmR 84 pset } { /ArmL 84 pset } ifelse } if
+      nb 2 mod 1 eq { left { /ArmR 84 pset } { /ArmL 84 pset } ifelse } if
     } if
     form 3 eq {
       % the parade: arms out, hands linked, leaning into the walk
@@ -375,18 +370,16 @@ ifelse
     tk -1.0e5 lt { exit } if
     /age now tk sub def
     age 1.8 ge { exit } if
-    tk pheard {
-      /bi nb k sub def
-      /pi bi 4 mul bi 6 idiv add 6 mod def
-      form 2 eq bi 2 mod 0 eq and {
-        /nx pi 2 idiv 120 mul 60 add def
-        /kind 2 def
-      } {
-        /nx pi 60 mul 30 add pshift add dup 360 ge { 360 sub } if bi 7 add hash01 16 mul 8 sub add def
-        /kind bi 2 mod def
-      } ifelse
-      nx age 300 mul sin 4 mul add  112 age 28 mul add  kind  1 age 1.8 div dup mul sub  rising
-    } if
+    /bi nb k sub def
+    /pi bi 4 mul bi 6 idiv add 6 mod def
+    form 2 eq bi 2 mod 0 eq and {
+      /nx pi 2 idiv 120 mul 60 add def
+      /kind 2 def
+    } {
+      /nx pi 60 mul 30 add pshift add dup 360 ge { 360 sub } if bi 7 add hash01 16 mul 8 sub add def
+      /kind bi 2 mod def
+    } ifelse
+    nx age 300 mul sin 4 mul add  112 age 28 mul add  kind  1 age 1.8 div dup mul sub  rising
   } for
   1 setalpha
 } def
@@ -478,7 +471,7 @@ ifelse
 } def
 /compactscene {
   1 setgray
-  /bob quiet skip 0 ne or { 0 } { 0.3 beatpulse } ifelse def
+  /bob quiet { 0 } { 0.3 beatpulse } ifelse def
   /tilt quiet { 0 } { sway 7 mul } ifelse def
   gsave 20 7.2 bob 1.0 mul add translate tilt rotate
     newpath

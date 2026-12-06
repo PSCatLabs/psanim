@@ -1990,6 +1990,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "pkaudio",
+        "audiorule",
+        "/key  audiorule  v",
+        "One of pkaudio's rules (`audiorules`) as it stands: `/Gate audiorule` is 0.08 unless a movie changed it. For a visualizer that inlines a rule in a loop too hot for the word that uses it, so it still follows `audiorules`. An unknown key is an error.",
+    ),
+    e(
+        "pkaudio",
         "gatelevel",
         "v  gatelevel  v'",
         "A level through the gate: 0 at or below /Gate (`audiorules`), then straight up to 1 at 1, so a quiet room shows still bars, not jitter. `/audio.level signal gatelevel`.",
@@ -2011,6 +2017,12 @@ pub const API: &[ApiEntry] = &[
         "bandsheld",
         "n steps dt  bandsheld  [ v ... ]",
         "`bandheld` for bands 0 to n-1, as an array, lowest first: `16 4 0.04 bandsheld`. The contract's producers give 16 bands unless asked for more (docs/audio.md).",
+    ),
+    e(
+        "pkaudio",
+        "heldbetween",
+        "/name t0 t1 n hold  heldbetween  [ v ... ]",
+        "The readings of signal name at n times evenly from t0 to t1 (`signalbetween`'s grid, oldest first), each gated (`gatelevel`) and held: the largest of it and the value before, which falls to 1/e over hold seconds (0: no hold). A reading before time 0 (before the movie began) is 0. One input read whatever n is, and fixed times, so a quiet frame may ask: for a history drawn a row at a time, read on times that step with the clock (t0 and t1 multiples of the step) so the rows do not shimmer, and start t0 a few holds early, as the first values have nothing to hold. `/audio.band.3 t 1.25 sub t 38 0.3 heldbetween`.",
     ),
     e(
         "pkaudio",
@@ -2076,13 +2088,13 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiotempo",
         "-  audiotempo  bpm",
-        "The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, a producer's `audio.beat`, or two periods since the last beat). Steady between beats.",
+        "The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, or two periods since the last beat). For a producer's `audio.beat`, the median of its last four intervals, from the third beat on. Steady between beats.",
     ),
     e(
         "pkaudio",
         "audiobeatphase",
         "-  audiobeatphase  u",
-        "How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.",
+        "How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0; a producer's `audio.beat` has one from its third beat). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.",
     ),
     e(
         "pkaudio",

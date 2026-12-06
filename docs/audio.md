@@ -258,6 +258,19 @@ A frame that reads the bands sleeps when none of them changed
 one probe whose answer is the whole array, and `last_frame_reads` lists it
 by its prefix, `audio.band`.
 
+**Record the level and the bands; do not set them.** pkaudio's beats
+are decided from the recorded past: the tempo from the bands' readings,
+an accent from the level over the second before an onset, a beat heard
+from the level just before it. A host that sets `audio.level` (or a
+band) instead of recording it gives one value with no past, and setting
+it again starts the beats over from the readings there are. With a level
+set rather than recorded, every onset at least /BeatGap after the last
+is a beat (there is no accent to find), and no beat is ever left out as
+unheard. No host does this today. A frame that reads any of pkaudio's
+beat words is listed in `last_frame_reads` as reading `audio.band`,
+`audio.level`, `audio.onset` and `audio.beat`, all four, as a change
+in any of them can change its answer.
+
 ## The fixture
 
 Each producer is held to two sounds and a set of tolerances, in

@@ -8,8 +8,9 @@
 //! **The live beat rule** (#315). A live feed has onsets, not beats, and on
 //! a piano rag nearly every note is an onset. Where the producer gives
 //! beats itself (`audio.beat`, from an analyzed file) those are the beats.
-//! Otherwise the beats follow the music's tempo, found from the recorded
-//! bands (`audio.band.0` ...):
+//! Their tempo is the median of their last four intervals. Otherwise the
+//! beats follow the music's tempo, found from the recorded bands
+//! (`audio.band.0` ...):
 //!
 //! - **Flux.** Every 10 ms on the movie's clock, the mean over the bands of
 //!   how much each band's level rose in those 10 ms; and the bass's rise,
@@ -628,9 +629,35 @@ pub(crate) fn beats(s: &Signals, rule: BeatRule, g: f64) -> Beats {
         |count, last| Beats {
             count,
             last,
-            period: None,
+            period: producer_period(s, g),
         },
     )
+}
+
+/// How many of the producer's latest beat intervals its tempo is the
+/// median of, and the fewest it needs.
+const PRODUCER_INTERVALS: usize = 4;
+const PRODUCER_LEAST: usize = 2;
+
+/// The tempo's period of the producer's beats (`audio.beat`) at `g`: the
+/// median of the last four intervals between them (from at least two),
+/// so one beat early or late does not move it.
+fn producer_period(s: &Signals, g: f64) -> Option<f64> {
+    let times = s.events.get(audio::BEAT)?;
+    let to = times.partition_point(|e| *e <= g);
+    let from = to.saturating_sub(PRODUCER_INTERVALS + 1);
+    let mut gaps: Vec<f64> = times[from..to].windows(2).map(|w| w[1] - w[0]).collect();
+    if gaps.len() < PRODUCER_LEAST {
+        return None;
+    }
+    gaps.sort_by(f64::total_cmp);
+    let n = gaps.len();
+    let p = if n % 2 == 1 {
+        gaps[n / 2]
+    } else {
+        0.5 * (gaps[n / 2 - 1] + gaps[n / 2])
+    };
+    (p > 0.0).then_some(p)
 }
 
 /// The time of the `n`th most recent beat counted by movie time `g` (0
@@ -1228,6 +1255,26 @@ mod tests {
         s.push_event(audio::BEAT, 2.0);
         assert_eq!(beats(&s, RULE, 2.5).count, 2);
         assert_eq!(beats(&s, RULE, 2.5).last, Some(2.0));
+        // Two beats give one interval: no tempo yet.
+        assert_eq!(tempo(&beats(&s, RULE, 2.5), 2.5), None);
+    }
+
+    /// #330: the producer's beats have a tempo, the median of their last
+    /// four intervals, while the last came within two periods.
+    #[test]
+    fn analyzed_beats_have_a_tempo() {
+        let mut s = Signals::default();
+        for t in [1.0, 1.5, 2.0, 2.52, 3.0, 3.5] {
+            s.push_event(audio::BEAT, t);
+        }
+        let (bpm, through) = tempo(&beats(&s, RULE, 3.75), 3.75).unwrap();
+        assert!((bpm - 120.0).abs() < 1e-9, "{bpm}");
+        assert!((through - 0.5).abs() < 1e-9, "{through}");
+        // Read at an earlier time, from the beats up to it.
+        assert!(tempo(&beats(&s, RULE, 2.1), 2.1).is_some());
+        assert_eq!(tempo(&beats(&s, RULE, 1.6), 1.6), None);
+        // Two periods with no beat: none followed.
+        assert_eq!(tempo(&beats(&s, RULE, 4.6), 4.6), None);
     }
 
     #[test]
