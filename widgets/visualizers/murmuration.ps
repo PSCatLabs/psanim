@@ -19,7 +19,8 @@
 %            flock ripples and folds instead of jittering
 %   swirl    the whole flock turns, stretches and wanders over the sky on
 %            slower noise of ph; with ph, faster when the music is loud
-%   tighten  the flock's size shrinks with the held bass
+%   tighten  the flock's size shrinks with the bass, held over half a
+%            second so it follows the bass line rather than each kick
 %   burst    each of the last beats (n audiobeattime) throws the flock
 %            outward and it pulls back within half a second; a beat louder
 %            than the second before it (a chord, a drop) throws it far, an
@@ -32,9 +33,10 @@
 %   over a line of reeds.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame; this Mac
-% was busy): panel 1.75 ms (1.9 ms over a recording of Maple Leaf Rag),
-% compact 0.14 ms, inside the 33 ms of the declared 30 fps. Most of the
-% panel's is the 380 birds' two noise reads each. The timing is of the
+% was busy, load average about 25): panel 1.9 ms (also 1.9 ms over a
+% recording of Maple Leaf Rag), compact 0.15 ms, inside the 33 ms of the
+% declared 30 fps. Most of the panel's is the 380 birds' four noise reads
+% each. The timing is of the
 % engine; it was not timed inside the macOS host.
 /Compact 0 param /compact exch def
 compact 1 eq
@@ -128,7 +130,7 @@ compact 1 eq {
   /quiet audioquiet def
   live {
     /ph /audio.level mnBase mnK audiophase def
-    /bass 0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max def
+    /bass 0 8 0.06 bandheld 1 8 0.06 bandheld max 2 8 0.06 bandheld max def
     /bg quiet { 0 } { mnburst } ifelse def
   } {
     /ph 0 def /bass 0 def /bg 0 def
