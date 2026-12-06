@@ -465,6 +465,12 @@ pub(crate) fn tick_time(meta: &Meta, tick: u64) -> f64 {
 }
 
 impl Log {
+    /// Whether a frame with these reads can be unchanged at another time:
+    /// it kept every read, and read no clock or promised `steadyfor`.
+    pub fn may_hold(&self) -> bool {
+        self.complete && (!self.time || self.steady.is_some())
+    }
+
     /// Whether every input read, asked again at `time` (each blur sample
     /// at its own offset), answers as it did. Within a promise (`steady`)
     /// the seconds since an event do not matter; a new event does.

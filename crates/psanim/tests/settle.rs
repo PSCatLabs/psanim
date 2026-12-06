@@ -171,3 +171,40 @@ fn a_long_run_keeps_its_checkpoints_bounded_and_seeks_back_the_same() {
         }
     }
 }
+
+#[test]
+fn a_wake_cut_short_runs_the_slept_ticks_on_the_slept_inputs_when_tried_again() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let src = "<< /Size [64 16] /Duration 2 /FPS 30 /StepRate 30 >> animation
+               /x 0 def
+               /step { /target /goal signal def
+                       x target lt { /x x 1 add def } if
+                       x target ge { stepsettled } if } def
+               /scene { 1 setgray 0 0 x 16 rectfill } def";
+    let stop = Arc::new(AtomicBool::new(false));
+    let options = Options {
+        interrupt: Some(stop.clone()),
+        ..Options::default()
+    };
+    let mut host = Movie::load(src, &options).unwrap_or_else(|e| panic!("{e}"));
+    let mut every = load(src);
+    host.set_signal("goal", 10.0);
+    every.set_signal("goal", 10.0);
+    let mut shown = Vec::new();
+    let rest = drive(&mut host, &mut every, &mut shown, 0.0, 60.0);
+    assert!(rest > 1700, "a minute mostly asleep: {rest}");
+    host.set_signal("goal", 40.0);
+    every.set_signal("goal", 40.0);
+    let t = 60.0 + 1.0 / 30.0;
+    assert!(!host.unchanged_at(t));
+    stop.store(true, Ordering::Relaxed);
+    assert!(
+        host.render_at(t).is_err(),
+        "the stop flag cuts the wake short"
+    );
+    stop.store(false, Ordering::Relaxed);
+    shown = pixels(&mut host, t);
+    assert!(shown == pixels(&mut every, t), "the retried wake");
+    drive(&mut host, &mut every, &mut shown, t + 1.0 / 30.0, 63.0);
+}

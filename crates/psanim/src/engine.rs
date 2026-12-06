@@ -1269,15 +1269,19 @@ impl Movie {
     /// The frame about to be drawn ends a sleep on a settled step: run the
     /// ticks the host slept through on the inputs it slept on (a held
     /// signal set since then is not read by a tick before it changed).
+    ///
+    /// The sleep's inputs are dropped only once a frame is drawn: a wake
+    /// cut short (by the host's stop flag, say) leaves the ticks in doubt,
+    /// and the next try rolls back and runs them on those inputs again.
     fn wake(&mut self, time: f64) -> Result<(), Error> {
-        let through = self.asleep_through.take();
-        let (Some(through), Some(inputs)) = (through, self.asleep.take()) else {
+        let (Some(through), Some(inputs)) = (self.asleep_through.get(), &self.asleep) else {
             return Ok(());
         };
         let slept = last_step_at(through.min(time), self.meta.tick_rate).max(0) as u64;
-        if slept <= self.cursor || self.stale {
+        if slept <= self.cursor && !self.stale {
             return Ok(());
         }
+        let inputs = inputs.clone();
         let now = std::mem::replace(&mut self.ctx.borrow_mut().signals, inputs);
         let sought = self.seek(slept);
         self.ctx.borrow_mut().signals = now;
@@ -1289,11 +1293,16 @@ impl Movie {
     /// last frame drawn under such a promise, at another tick, is this
     /// picture exactly. A step that promises while it still moves keeps
     /// drawing (#358).
-    fn believe_settled(&mut self, ticks: Option<u64>) -> Option<reads::Log> {
+    fn believe_settled(&mut self, ticks: Option<u64>, drawn: &reads::Log) -> Option<reads::Log> {
         let (Some(ticks), Some(log)) = (ticks, self.frame_settled.take()) else {
             self.settled_seen = None;
             return None;
         };
+        // A drawing that cannot hold at another time anyway is not hashed.
+        if !drawn.may_hold() {
+            self.settled_seen = None;
+            return None;
+        }
         let hash = hash_bytes(self.interp.canvas_premultiplied_rgba8());
         let seen = self.settled_seen.replace((ticks, hash));
         seen.is_some_and(|(t, h)| t != ticks && h == hash)
@@ -1309,15 +1318,18 @@ impl Movie {
         let drawn = self.draw(index, time);
         if drawn.is_ok() {
             let ticks = reads::ticks_at(&self.meta, time);
-            let settled = self.believe_settled(ticks);
+            let log = self.ctx.borrow().reads.take();
+            let settled = self.believe_settled(ticks, &log);
             self.asleep = settled.is_some().then(|| self.ctx.borrow().signals.clone());
+            self.asleep_through.set(None);
             self.last_drawn = Some(reads::Drawn {
                 time,
                 ticks,
-                log: self.ctx.borrow().reads.take(),
+                log,
                 settled,
             });
         } else {
+            // A sleep's inputs stay for the next try (#358).
             self.settled_seen = None;
         }
         match drawn {
