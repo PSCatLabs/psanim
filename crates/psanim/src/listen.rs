@@ -586,11 +586,17 @@ impl Scan {
 /// The beats at movie time `g` under `rule`: `audio.beat` where the
 /// producer gives it, else the live rule.
 pub(crate) fn beats(s: &Signals, rule: BeatRule, g: f64) -> Beats {
-    scanned(s, rule, g, |scan| scan.upto(g), |count, last| Beats {
-        count,
-        last,
-        period: None,
-    })
+    scanned(
+        s,
+        rule,
+        g,
+        |scan| scan.upto(g),
+        |count, last| Beats {
+            count,
+            last,
+            period: None,
+        },
+    )
 }
 
 /// The time of the `n`th most recent beat counted by movie time `g` (0
@@ -1166,12 +1172,20 @@ mod tests {
         }
         for &(g, v) in &frames {
             let fresh = whole.clone();
-            assert_eq!(phase(&fresh, audio::LEVEL, PH, g).to_bits(), v.to_bits(), "{g}");
+            assert_eq!(
+                phase(&fresh, audio::LEVEL, PH, g).to_bits(),
+                v.to_bits(),
+                "{g}"
+            );
         }
         // Later, then earlier, from the same memo.
         let late = phase(&whole, audio::LEVEL, PH, 39.0);
         for &(g, v) in frames.iter().rev().step_by(37) {
-            assert_eq!(phase(&whole, audio::LEVEL, PH, g).to_bits(), v.to_bits(), "{g}");
+            assert_eq!(
+                phase(&whole, audio::LEVEL, PH, g).to_bits(),
+                v.to_bits(),
+                "{g}"
+            );
         }
         assert_eq!(phase(&whole, audio::LEVEL, PH, 39.0), late);
         // It rises, and stops in the quiet: 1.5 s after the last reading
@@ -1236,7 +1250,10 @@ mod tests {
             }
         }
         let g = (n - 1) as f64 * 0.01;
-        assert!(s.tracks[audio::LEVEL].samples[0].0 > 0.0, "readings were let go");
+        assert!(
+            s.tracks[audio::LEVEL].samples[0].0 > 0.0,
+            "readings were let go"
+        );
         let got = phase(&s, audio::LEVEL, PH, g);
         assert!((got - want).abs() < 1e-6 * want, "{got} against {want}");
     }

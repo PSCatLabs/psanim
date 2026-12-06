@@ -788,15 +788,38 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Time(n as usize)));
         push_answer(i, v)
     });
-    // /name base k gate hold .audiophase phase | gate .quietsince t
-    reg(interp, ctx, ".audiophase", |i, ctx| {
+    // /name base k gate hold .audiophase phase |
+    // /name base k t gate hold .audiophaseat phase | gate .quietsince t
+    fn phase_rule(i: &mut Interp) -> Result<PhaseRule, PsError> {
         let hold = i.pop_f64()?;
         let gate = i.pop_f64()?;
         let k = i.pop_f64()?;
         let base = i.pop_f64()?;
+        Ok(PhaseRule {
+            base,
+            k,
+            gate,
+            hold,
+        })
+    }
+    reg(interp, ctx, ".audiophase", |i, ctx| {
+        let rule = phase_rule(i)?;
         let name = i.pop_name()?;
-        let rule = PhaseRule { base, k, gate, hold };
-        let v = ctx.borrow().ask(Probe::Phase(name, rule));
+        let v = ctx.borrow().ask(Probe::Phase(name, rule, None));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiophaseat", |i, ctx| {
+        let (hold, gate) = (i.pop_f64()?, i.pop_f64()?);
+        let t = i.pop_f64()?;
+        let (k, base) = (i.pop_f64()?, i.pop_f64()?);
+        let name = i.pop_name()?;
+        let rule = PhaseRule {
+            base,
+            k,
+            gate,
+            hold,
+        };
+        let v = ctx.borrow().ask(Probe::Phase(name, rule, Some(t)));
         push_answer(i, v)
     });
     reg(interp, ctx, ".quietsince", |i, ctx| {

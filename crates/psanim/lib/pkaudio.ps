@@ -22,6 +22,7 @@
 %   audiobeatphase -> u                how far through the beat, 0 to 1
 %   n audiobeattime -> t               the time of the nth most recent beat
 %   /name base k audiophase -> phase   the integral of base + k * the signal
+%   /name base k t audiophaseat -> phase   the same at time t, no later than now
 %
 % The beats follow the music's tempo, found from the recorded bands; while
 % no tempo is followed, a beat is an onset on an accent (its level clears
@@ -175,4 +176,11 @@
 %   O(1) a frame, and the same live and offline.
 /audiophase {
   .aurules /QuietLevel get .aurules /QuietFor get .audiophase
+} bind def
+
+% /name base k t audiophaseat phase
+%   audiophase as it was at movie time t (now, if t is later): where
+%   something launched at t started, for its distance travelled since.
+/audiophaseat {
+  .aurules /QuietLevel get .aurules /QuietFor get .audiophaseat
 } bind def

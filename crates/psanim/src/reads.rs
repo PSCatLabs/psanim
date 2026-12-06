@@ -70,8 +70,9 @@ pub(crate) enum Probe {
     OnsetPulse(f64),
     /// pkaudio's `audioquiet`: gate and hold.
     Quiet(f64, f64),
-    /// pkaudio's `audiophase`: the integral of a signal under a rule.
-    Phase(String, PhaseRule),
+    /// pkaudio's `audiophase`: the integral of a signal under a rule, now
+    /// or (`audiophaseat`) at a movie time, no later than now.
+    Phase(String, PhaseRule, Option<f64>),
     /// pkaudio's `quietsince`: the gate.
     QuietSince(f64),
 }
@@ -164,7 +165,10 @@ impl Probe {
                 Answer::Real(listen::pulse(signals.last_event(audio::ONSET, g).0, *d))
             }
             Probe::Quiet(gate, hold) => Answer::Bool(listen::quiet(signals, *gate, *hold, g)),
-            Probe::Phase(name, rule) => Answer::Real(listen::phase(signals, name, *rule, g)),
+            Probe::Phase(name, rule, at) => {
+                let t = at.map_or(g, |t| t.min(g));
+                Answer::Real(listen::phase(signals, name, *rule, t))
+            }
             Probe::QuietSince(gate) => {
                 Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
             }
@@ -181,7 +185,7 @@ impl Probe {
             | Probe::Count(n)
             | Probe::Has(n)
             | Probe::Bank(n, _)
-            | Probe::Phase(n, _) => n,
+            | Probe::Phase(n, _, _) => n,
             Probe::Beat(..) => audio::ONSET,
             Probe::OnsetPulse(_) => audio::ONSET,
             Probe::Quiet(..) | Probe::QuietSince(_) => audio::LEVEL,

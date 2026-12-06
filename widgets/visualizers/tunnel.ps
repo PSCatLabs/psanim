@@ -1,40 +1,33 @@
 %!PS
 % tunnel: a warp tunnel of rings rushing at you (ported from twiddle's
-% l_tunnel). The tunnel sways with the bass; every kick launches a bright
-% ring from the far end; every 16 beats the rings change shape (square,
-% hexagon, triangle, circle); the energy lights the rings. In silence the
-% tunnel stops dead: a still picture, and the host sleeps.
+% l_tunnel). The energy sets how fast the rings rush and twist; the tunnel
+% sways with the bass; every beat launches a bright ring from the far end;
+% every 16 beats the rings change shape (square, hexagon, triangle,
+% circle); the energy lights the rings. In silence the tunnel stops dead: a
+% still picture, and the host sleeps.
 %
-% Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), audio.onset
-% through pkaudio's beat count.
-%
-% Not yet like the original: there the energy sets the speed and the twist
-% rate, which are integrals of the energy over time, and a movie that keeps
-% no state has no word for those yet (#315, pkaudio's audiophase). Until it
-% lands the rings rush and twist at fixed rates, and the energy shows in how
-% bright each ring is and how far the bass swings the tunnel. #315 replaces
-% /tnspeed and the 0.2 t and 0.3 t below.
+% Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), and
+% pkaudio's beats (from the bands and onsets).
 %
 % A movie is a pure function of its time and the recorded past, so the rings
-% keep no state. A ring is launched at a moment on a grid (every 0.2 s) or at
-% a kick, and its depth is its age at the fixed speed. Each frame reads the
-% last 3 s of level (signalbetween, on a grid aligned to the movie's clock)
-% to find the kicks: a level that rises 0.28 (17 dB) in one reading and
-% clears pkaudio's beat rules (/BeatLevel, /BeatGap). pkaudio's newest beat
-% is always lit as well, since a real song's onsets are not always a jump in
-% level and are few. pkaudio's beat count (`16 audiopattern`) changes the
-% shape, every ring at once.
+% keep no state. The tunnel's travel is the energy integrated over time
+% (pkaudio's audiophase): it runs fast when the music is loud, slowly when
+% it is soft, and stops in a quiet. A ring is launched every 0.2 of travel
+% (a fifth of a second at a middling level) and at each beat (n
+% audiobeattime, the travel then from audiophaseat), and its depth is how
+% far the tunnel has travelled since. pkaudio's beat count (`16
+% audiopattern`) changes the shape, every ring at once.
 %
 % /Compact 1 (the menu bar): the three nearest rings, thin and white, shaded
-%   by opacity (a kick's ring bright).
-% /Compact 0 (the panel): ice-blue rings on dark, kicks in near-white, and a
+%   by opacity (a beat's ring bright).
+% /Compact 0 (the panel): ice-blue rings on dark, beats in near-white, and a
 %   light at the far end on each beat.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame): panel
-% 0.4 ms, compact 0.07 ms, well inside the 33 ms of the declared 30 fps. It is
-% the 3 s of history read on every frame that moves; a quiet frame reads
-% only held levels, audioquiet and the beat count, so the host sleeps. The timing is of
-% the engine; it was not timed inside the macOS host.
+% 0.4 ms, compact 0.07 ms, well inside the 33 ms of the declared 30 fps. A
+% quiet frame reads only held levels, audioquiet and the beat count, so the
+% host sleeps. The timing is of the engine; it was not timed inside the
+% macOS host.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 compact 1 eq
@@ -45,11 +38,9 @@ ifelse
 << /Gate gate >> audiorules
 
 /tnfar 4.5 def          % where rings are launched, and the nearest they are drawn
-/tnstep 0.1 def         % the grid the history is read on, seconds
-/tnreach 30 def         % slots of history read: 3 s, longer than a ring lives
-/tnevery compact 1 eq { 4 } { 2 } ifelse def   % a ring every this many slots, kicks aside
-/tnspeed 1.8 def        % depth a second
-/tnrise 0.28 def        % a kick: the level rises this much in a reading
+/tnevery compact 1 eq { 0.4 } { 0.2 } ifelse def   % a ring every this much travel, beats aside
+/tnspeed 1.8 def        % depth for each unit of travel
+/tnbase 0.3 def /tnk 1.2 def    % travel a second: 0.3 + 1.2 x the level
 /tnsides [ 4 6 3 0 ] def                % 0 is a circle
 /tnr0 width height min 0.3 mul def      % radius of a ring at depth 1
 /tnrmin compact 1 eq { 1.8 } { 3 } ifelse def   % smaller than this is not worth drawing
@@ -63,7 +54,7 @@ ifelse
 
 % z lit twist sway  ring  -     (twist and sway in radians; z is the depth)
 %   one ring: a polygon whose size is 1/z, off the centre by the sway
-%   (more the farther it is), brighter the nearer it is, and kicks brighter.
+%   (more the farther it is), brighter the nearer it is, and beats brighter.
 /ring {
   /rsw exch def /rtw exch def /rlit exch def /rz exch def
   /rr tnr0 rz div def
@@ -110,56 +101,46 @@ ifelse
 /tnmoving {
   /tnfade tnheld 4 mul 1 min def        % rings go dark as the sound dies
   /tnamp 0.04 0.1  0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max  mul add def
-  /t signaltime def
-  /k1 t tnstep div floor cvi def
-  /k0 k1 tnreach sub 0 max def
-  /ie k1 k0 sub def                     % the index of the last whole slot
-  /n ie 1 add 2 max def
-  /lv /audio.level  k0 tnstep mul  k0 n add 1 sub tnstep mul  n signalbetween def
-  /lbeat .aurules /BeatLevel get def
-  /gbeat .aurules /BeatGap get tnstep div ceiling def     % in slots
-  % The kicks, from the level over the last few seconds: a rise of tnrise
-  % over the quieter of the two readings before, at a level that clears
-  % pkaudio's rule, a gap after the last.
-  /bt n array def
-  bt 0 false put
-  /lastk -100 def
-  1 1 n 1 sub {
-    /j exch def
-    /l lv j get def
-    l lbeat ge  l lv j 1 sub get lv j 2 sub 0 max get min sub tnrise ge and
-    j lastk sub gbeat ge and
-      { bt j true put /lastk j def } { bt j false put } ifelse
-  } for
-  % pkaudio's own newest beat is a kick too, whatever the level did (a
-  % song's onsets are not always a jump in level): its ring is lit, and
-  % the ones found just before or after it are the same beat.
-  /jb t sinceaudiobeat sub tnstep div round cvi k0 sub def
-  jb 0 ge jb ie le and {
-    jb 2 sub 0 max 1 jb 2 add ie min { bt exch false put } for
-    bt jb true put
-  } if
-  % The oldest ring is the nearest: draw the nearest first, and in the menu
-  % bar no more than three. A ring is launched on every tnevery-th slot and
-  % at each kick, where there is sound, and rushes at tnspeed.
-  /tndrawn 0 def
-  k0 1 k1 {
-    /m exch def
-    compact 1 eq tndrawn 3 ge and { exit } if
-    /mj m k0 sub def
-    mj ie le {
-      /lit bt mj get def
-      m tnevery mod 0 eq lit or lv mj get tnon 0.5 gt and {
-        tnfar tnspeed t m tnstep mul sub mul sub
-        dup 0.05 gt {
-          lit { 1 } { lv mj get tnenergy 0.4 mul } ifelse
-          0.2 t mul
-          0.3 t mul
-          ring
-        } { pop } ifelse
+  /ph /audio.level tnbase tnk audiophase def
+  /life tnfar 0.05 sub tnspeed div def  % travel from launch to the nearest drawn
+  /lnow /audio.level signal tnenergy 0.4 mul def
+  % The beats' rings: the travel at each of the last beats, newest first,
+  % until one is past the nearest drawn (or there are no more).
+  /bph [
+    0 1 63 {
+      audiobeattime dup -1.0e5 lt { pop exit } if
+      /audio.level tnbase tnk 4 -1 roll audiophaseat
+      dup ph life sub lt { pop exit } if
+    } for
+  ] def
+  % Every ring as [depth lit], the beats' and the grid's (a grid ring near
+  % a beat's is the same ring), then the nearest first, and in the menu bar
+  % no more than three.
+  /rs [
+    bph { tnfar exch ph exch sub tnspeed mul sub 1 2 array astore } forall
+    ph tnevery div floor cvi -1 ph life sub tnevery div ceiling cvi 0 max {
+      tnevery mul /gp exch def
+      false bph { gp sub abs tnevery 2 div lt or } forall not {
+        tnfar ph gp sub tnspeed mul sub lnow 2 array astore
       } if
-    } if
+    } for
+  ] def
+  % insertion sort by depth, nearest first
+  1 1 rs length 1 sub {
+    /si exch def /sv rs si get def
+    {
+      si 0 eq { exit } if
+      rs si 1 sub get 0 get sv 0 get gt
+        { rs si rs si 1 sub get put /si si 1 sub def } { exit } ifelse
+    } loop
+    rs si sv put
   } for
+  /tndrawn 0 def
+  rs {
+    compact 1 eq tndrawn 3 ge and { pop exit } if
+    aload pop /lit exch def
+    dup 0.05 gt { lit 0.2 ph mul 0.3 ph mul ring } { pop } ifelse
+  } forall
 } def
 
 /scene {
