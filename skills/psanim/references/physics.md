@@ -133,7 +133,7 @@ a floor in a second or two.
 ## Cost, checkpoints and determinism
 
 - Measured on an Apple M4 (load average 4 to 5), 50 live balls on 150
-  pins at 30 fps with two ticks a frame, frames 5 to 15 s: 0.11 ms a frame
+  pins at 30 fps with two ticks a frame, frames 5 to 15 s: 0.12 ms a frame
   for the two ticks alone natively, 0.58 ms with a scene that draws every
   pin and ball at 300x420; in the browser engine (Node 24) 0.30 ms and
   0.91 ms.
