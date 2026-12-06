@@ -308,7 +308,7 @@ def linker(page, source):
 def shell(page, title, body, toc=None, wide=False):
     nav = []
     top = [("index.html", "psanim"), ("gallery.html", "Gallery"), ("guide/writing.html", "Guide"),
-           ("widgets/mac.html", "Widgets"),
+           ("widgets/mac.html", "Widgets"), ("visualizers.html", "Visualizers"),
            ("reference.html", "Reference"), ("playground.html", "Playground"), ("guide/architecture.html", "Design")]
     mark = f'<img src="{rel(page, "img/logo-mark.png")}" alt="" width="28" height="28">'
     top_html = "".join(

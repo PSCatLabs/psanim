@@ -13,3 +13,6 @@
 
 # A local session handoff; state stays out of git (docs/DEVELOPMENT.md)
 HANDOFF.local.md
+
+# Python bytecode (importing scripts/build_site.py writes it)
+__pycache__/
