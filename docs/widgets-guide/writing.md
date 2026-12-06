@@ -307,6 +307,8 @@ live and from a CSV, stops when `audioquiet`, and sleeps in silence.
 
 `ridgelines.ps` (the spectrum's recent past as stacked ridges, each one moment's sixteen bands) is the one to read for drawing the past: a grid of times read with `signalbetween` (16 reads a frame, one a band), so each ridge keeps its shape and only slides, `signalseries` for the resting frames, and a nearer shape hiding what is behind it (a fill in the panel, a clip in the transparent menu bar).
 
+`harmonograph.ps` (a two-pendulum figure) is the one to read for a choice that must not flicker: the two loudest bands pick a snapped ratio, but only once an epoch of a second, from the mean of the second before it, so the choice is a pure function of the epoch's number and the new figure fades in over the old for half a second.
+
 A small visualizer, whole:
 
 ```postscript
