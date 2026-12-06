@@ -151,7 +151,10 @@ fn a_signal_read_at_a_fixed_time_sleeps_until_the_track_changes_there() {
     );
     m.record_signal("cpu", 0.0, 0.0);
     m.record_signal("cpu", 2.0, 1.0);
-    assert!(check(&mut m, 0.0, 3.0, |_| {}), "a fixed time does not move");
+    assert!(
+        check(&mut m, 0.0, 3.0, |_| {}),
+        "a fixed time does not move"
+    );
     let r = reads(&m);
     assert_eq!(r.signals, vec!["cpu".to_string()]);
     assert!(!r.time);
