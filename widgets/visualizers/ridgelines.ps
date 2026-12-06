@@ -144,12 +144,14 @@ compact 1 eq {
   /rltg exch def
   /rle 16 def
   15 -1 0 { /rlk exch def rltg rlk get rlcap 0.005 sub ge { /rle rlk def } { exit } ifelse } for
+  rle 16 ge { rltg } {              % nothing empty at the top: the gains stand
   [ 0 1 15 {
       /rlk exch def
       rltg rlk get 1 sub
       rlk rle ge { 0 } { rle rlk sub dup 4 ge { pop 1 } { 1 sub [ 0.15 0.4 0.7 0.9 ] exch get } ifelse } ifelse
       mul 1 add
     } for ]
+  } ifelse
 } def
 
 % All flat, for no feed.
