@@ -105,11 +105,18 @@ const pick = $("pick"), msg = $("msg"), info = $("info"), hint = $("hint"), toas
 // is too slow for that, smaller, remembered for the visualizer.
 const MAX_PIXELS = 2880 * 1440, MAX_SIDE = 4096, MIN_WIDTH = 360, STEP = 0.75;   // STEP: the most a step takes off a side
 const WARMUP = 10, WINDOW = 30;       // frames: skipped after each open, then judged
+// Once a visualizer has been fine for SETTLED windows in a row, it is judged less often (REST seconds
+// of frames are let go by between windows). After QUIET fine windows at a cap that holds the picture
+// back, the cap rises a step, if the dearer picture would still cost under HEADROOM of a frame's time.
+const SETTLED = 3, REST = 2, QUIET = 6, HEADROOM = 0.5;
 
 let names = [];
 let current = -1;
 const capWidth = new Map();           // name -> the widest it is drawn, after a step down
 const steps = new Map();              // name -> how many times it stepped down
+const raised = new Set();             // names whose cap just rose, not yet seen fine at the new size
+const barred = new Set();             // names whose raised cap proved too dear: their cap stays
+let fine = 0;                         // windows judged fine in a row, for the visualizer shown
 let started = false;                  // sound has been asked for (a gesture happened)
 let source = "none";                  // none, file, mic
 let songLabel = "";
@@ -144,6 +151,7 @@ function show(i, announce = false) {
   const want = wantedScale(name);
   if (want) w.setAttribute("scale", String(want));
   if (announce) flash(name);
+  fine = 0;
   restartJudging();
 }
 
@@ -157,12 +165,16 @@ function fitBox() {
   return { ar, cssW, cssH: cssW / ar };
 }
 
-/** Pixels per unit of the movie's width for `name`, or 0 before its width is known. */
-function wantedScale(name, unitsWide = w.meta?.width ?? 360, ar = w.meta ? w.meta.width / w.meta.height : 2) {
+/** The most pixels wide the picture may be, whatever the computer: what the stage fills, within the limits. */
+function fitPx(ar = w.meta ? w.meta.width / w.meta.height : 2) {
   const { cssW } = fitBox();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  let px = cssW * dpr;
-  px = Math.min(px, MAX_SIDE, Math.sqrt(MAX_PIXELS * ar));
+  return Math.min(cssW * dpr, MAX_SIDE, Math.sqrt(MAX_PIXELS * ar));
+}
+
+/** Pixels per unit of the movie's width for `name`, or 0 before its width is known. */
+function wantedScale(name, unitsWide = w.meta?.width ?? 360, ar = w.meta ? w.meta.width / w.meta.height : 2) {
+  let px = fitPx(ar);
   const cap = capWidth.get(name);
   if (cap) px = Math.min(px, cap);
   return Math.round((px / unitsWide) * 1000) / 1000;
@@ -227,8 +239,16 @@ function finishJudging(now, counted) {
   // Too dear a frame, or frames arriving short of the rate while they cost something:
   // not a stall that cheap frames would also have had.
   const slow = ms > budget * 0.75 || (delivered < wantFps * 0.93 && ms > budget * 0.5);
-  if (!slow) return restartJudging(0);
   const name = names[current], px = w.meta.pixel_width;
+  if (!slow) {
+    raised.delete(name);
+    fine++;
+    if (raiseCap(name, px, ms, budget)) { fine = 0; return restartJudging(); }
+    // Settled: let REST seconds of frames go by before the next window.
+    return restartJudging(fine >= SETTLED ? Math.round((w.meta.fps || 30) * REST) : 0);
+  }
+  fine = 0;
+  if (raised.delete(name)) barred.add(name);   // the step up was too much: it stays down
   // A step of three quarters a side, or more when the picture is far too slow
   // (the cost goes about with the pixels): never below half a side.
   const next = Math.floor(px * Math.max(0.5, Math.min(STEP, Math.sqrt((0.65 * budget) / Math.max(ms, 1)))));
@@ -237,6 +257,22 @@ function finishJudging(now, counted) {
   steps.set(name, (steps.get(name) ?? 0) + 1);
   console.info(`${name}: ${px} px wide, render ${ms.toFixed(1)} ms, ${delivered.toFixed(1)} fps; drawing at ${capWidth.get(name)} px`);
   applyFit();
+}
+
+/** A cap that held the picture back, after QUIET fine windows: a step up (the reverse of a step down). */
+function raiseCap(name, px, ms, budget) {
+  const cap = capWidth.get(name);
+  if (!cap || fine < QUIET || barred.has(name) || px < cap * 0.95) return false;   // none, not yet, or not what holds it
+  const full = fitPx(), next = Math.ceil(cap / STEP);
+  const to = Math.min(next, full);
+  if (to <= px || ms * (to / px) ** 2 > budget * HEADROOM) return false;   // cost goes about with the pixels
+  if (next >= full) capWidth.delete(name); else capWidth.set(name, next);
+  const st = (steps.get(name) ?? 1) - 1;
+  if (st > 0) steps.set(name, st); else steps.delete(name);
+  raised.add(name);
+  console.info(`${name}: ${px} px wide, render ${ms.toFixed(1)} ms; quiet, drawing at ${capWidth.get(name) ?? Math.floor(full)} px`);
+  applyFit();
+  return true;
 }
 
 document.addEventListener("visibilitychange", () => { if (judge && !judge.done) restartJudging(); });

@@ -229,9 +229,11 @@ page built only from what this guide describes, so it is also an example:
   a frame (25 ms at 30 fps), or the frames arrive short of 30 a second
   while they cost half a frame or more, it draws that visualizer at three
   quarters of a side (less, down to half, when it is far too slow) by
-  setting `scale` again, which reopens the movie. It only goes down, and
-  remembers it for that visualizer. The line under the picture says the
-  size it chose. The macOS host does the same
+  setting `scale` again, which reopens the movie, and remembers it for
+  that visualizer. After a while of being fine it judges less often, and
+  after a longer quiet stretch it tries one step back up (once: if that is
+  too dear it stays down). The line under the picture says the size it
+  chose. The macOS host does the same
   ([Full screen](mac.md#full-screen)).
 
 Changing `scale` reopens the movie at the new size (and not while a new
