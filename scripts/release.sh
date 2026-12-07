@@ -17,6 +17,8 @@
 #      entry in Cargo.lock, checks nothing else in the lock moved, and checks
 #      the lock resolves under --locked, as the tag's build needs; and the
 #      npm package's version (npm/package.json, one line), which moves with it;
+#      and the plugin's version (plugin/plugin.json, plugin/.claude-plugin/plugin.json)
+#      and the release its launcher downloads (plugin/psanim-release);
 #   4. for a final version, prepends its section to CHANGELOG.md with
 #      git-cliff (cliff.toml), over the commits since the previous final
 #      release's fork point (tags live on release branches, so main's history
@@ -166,6 +168,25 @@ if [[ -f "$NPM_JSON" ]]; then
     [[ "$(git diff --numstat -- "$NPM_JSON")" == $'1\t1\t'"$NPM_JSON" ]] || die "$NPM_JSON changed in more than its version line"
   fi
   CHANGED="$CHANGED $NPM_JSON"
+fi
+
+# The plugin (plugin/, docs/RELEASING.md "The plugin"): its version in both
+# manifests and the tag its launcher downloads follow the release, so the
+# plugin installed from this tag runs this release's binary.
+# crates/psanim-cli/tests/plugin.rs checks the three agree.
+if [[ -f plugin/psanim-release ]]; then
+  echo "==> plugin/: version $VERSION, downloads v$VERSION"
+  for f in plugin/plugin.json plugin/.claude-plugin/plugin.json; do
+    awk -v v="$VERSION" '
+      !done && /^  "version": "[^"]*",$/ {print "  \"version\": \"" v "\","; done=1; next}
+      {print}' "$f" >"$f.new" && mv "$f.new" "$f"
+    grep -q "^  \"version\": \"$VERSION\",\$" "$f" || die "$f did not take the version $VERSION"
+  done
+  awk -v t="v$VERSION" '
+    !done && !/^[[:space:]]*#/ && NF {print t; done=1; next}
+    {print}' plugin/psanim-release >plugin/psanim-release.new && mv plugin/psanim-release.new plugin/psanim-release
+  [[ "$(grep -v '^[[:space:]]*#' plugin/psanim-release | grep .)" == "v$VERSION" ]] || die "plugin/psanim-release did not take v$VERSION"
+  CHANGED="$CHANGED plugin/plugin.json plugin/.claude-plugin/plugin.json plugin/psanim-release"
 fi
 
 if [[ "$PRERELEASE" == 1 ]]; then
