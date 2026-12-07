@@ -33,6 +33,9 @@ Working and tested on macOS (Apple silicon):
   MP4, WebM, GIF, PNG sequence exercised.
 - `crates/psanim-wasm` + `web/`: browser engine, `<psanim-player>`,
   playground. Exercised in Node and Chromium.
+- `npm/` + `scripts/build_npm.sh`: the browser engine and elements as the npm
+  package `psanim` (#205); `scripts/npm_smoke.mjs` installs the tarball and
+  uses it; `docs/RELEASING.md`, "The npm package", for the owner's setup.
 - **The pk libraries** (second build): `crates/psanim/lib/pk*.ps`, seven
   libraries in PostScript loaded with `/name use`, and their native
   halves in `src/vocab.rs` (operators), `src/motion.rs` (the motion

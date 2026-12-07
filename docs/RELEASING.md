@@ -8,6 +8,7 @@ procedure. A release is a GitHub Release with:
 | `psanim-X.Y.Z-aarch64-apple-darwin.tar.gz` | the CLI for macOS on Apple silicon, built on `macos-latest` |
 | `psanim-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | the CLI for Linux on x86_64, needing glibc 2.28 or newer: built on `ubuntu-latest` with `cargo zigbuild` against glibc 2.28, checked to need no newer symbol, and run in Debian 10 (glibc 2.28) and Debian 12 |
 | `psanim-web-X.Y.Z.zip` | the browser engine `psanim.wasm` and the player (`player.js`, `psanim.js`, `drivers.js`, the widget files), with `docs/wasm.md` and `docs/widgets.md` |
+| `psanim-X.Y.Z.tgz` | the npm package (`npm/`, [below](#the-npm-package)): the same engine and elements, flat, with TypeScript declarations; the file `publish` sends to npm. Named for `name` in `npm/package.json` (`<name>-X.Y.Z.tgz`) |
 | `SHA256SUMS` | the SHA-256 of each of the above |
 
 Each archive also carries `README.md`, psanim's two licences, and under
@@ -16,7 +17,8 @@ PSCat's fonts (Liberation, TeX Gyre and others), which have their own
 licences.
 
 psanim is not published to crates.io: it depends on PSCat through git,
-which crates.io refuses. Nothing else is published: no package registry, no
+which crates.io refuses. The npm package is the one registry psanim publishes to (the
+owner sets that up once: [The npm package](#the-npm-package)); there is no
 announcement unless the owner sends one.
 
 After the one-time setup below, a release is: cut or update `release-X.Y`,
@@ -43,7 +45,8 @@ on a clean `release-X.Y` that is up to date with `origin`. It refuses:
 
 It creates `release/vX.Y.Z`, sets the workspace version in `Cargo.toml`
 and every workspace member's entry in `Cargo.lock` (and checks that
-nothing else in the lock moved and that the lock resolves with `--locked`), and for a final version prepends the release's
+nothing else in the lock moved and that the lock resolves with `--locked`),
+and the version line of `npm/package.json` (one line, checked), and for a final version prepends the release's
 section to `CHANGELOG.md` with git-cliff (`cliff.toml`). The section covers
 the commits since the previous final release left this history: for a
 patch, since the last tag on this branch; for `X.Y.0`, since the previous
@@ -63,16 +66,17 @@ Pushing the tag starts `.github/workflows/release.yml`:
 |---|---|---|
 | `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1). | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
-| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. | read |
-| `assemble` | `SHA256SUMS` over the assets. | read |
+| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
+| `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
 | `draft` | A **draft** GitHub Release with the assets; a pre-release for `-rc.N`. The notes are the version's `CHANGELOG.md` section (a short testing note for a candidate). | `contents: write` |
-| `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, then makes the release public (a candidate stays a pre-release and never becomes "latest"). | `contents: write` |
+| `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, publishes the npm package (below), then makes the release public (a candidate stays a pre-release and never becomes "latest"). | `contents: write`, `id-token: write` (npm trusted publishing) |
 
 `draft` and `publish` run only for a pushed tag, and only while the
 repository variable `RELEASE_ENABLED` is `true`. Anything else is a **dry
 run** that stops after `assemble`: a manual "Run workflow" on a branch, or
 a pull request that changes the pipeline (`release.yml`,
-`scripts/release.sh`, `scripts/build_wasm.sh`, `cliff.toml`). A dry run
+`scripts/release.sh`, `scripts/build_wasm.sh`, `scripts/build_npm.sh`,
+`scripts/npm_smoke.mjs`, `npm/`, `cliff.toml`). A dry run
 reports the tag checks without enforcing them.
 
 The draft exists before the approval prompt, so review it (assets, notes,
@@ -182,10 +186,12 @@ else
   git show "origin/release-${V%.*}:CHANGELOG.md" > CHANGELOG.md
 fi
 rm section.md
-# After X.Y.0 only: the version line under [workspace.package], then the lock.
+# After X.Y.0 only: the version line under [workspace.package], then the lock,
+# and the npm package's version line (a test checks they agree).
 sed -i.bak '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' Cargo.toml && rm Cargo.toml.bak
 cargo update --workspace     # rewrites only the workspace members' entries in Cargo.lock
-git add CHANGELOG.md Cargo.toml Cargo.lock
+awk -v v="X.Y.0" '/^  "version": / && !done {print "  \"version\": \"" v "\","; done=1; next} {print}' npm/package.json > npm/package.json.new && mv npm/package.json.new npm/package.json
+git add CHANGELOG.md Cargo.toml Cargo.lock npm/package.json
 git commit -m "release: $V, brought forward to main"
 ```
 
@@ -210,6 +216,94 @@ forward to `main` in a pull request of its own.
 
 A patch (`X.Y.Z`, Z > 0) is `scripts/release.sh X.Y.Z` on the branch, with
 no candidate unless the patch is risky; then step 5.
+
+## The npm package
+
+`npm/` builds one package, `psanim` (#205): the wasm engine, its loader,
+`<psanim-player>` and `<psanim-widget>` with the Worker they use, TypeScript
+declarations and a README. `scripts/build_npm.sh` stages it flat in
+`out/npm/package` (the files of `npm/` and `web/`, with the licences and
+PSCat's notices) and `--pack DIR` writes `DIR/<name>-X.Y.Z.tgz`. About
+7.4 MB packed and 17 MB unpacked; the script fails past a budget (9 MiB and
+20 MiB) so growth is a decision. `docs/wasm.md` says how to use it.
+
+**The name is one setting**: `name` in `npm/package.json`. The scripts and
+`release.yml` read it from there (the tarball is `<name>-X.Y.Z.tgz`, with a
+scope's `@` dropped and `/` made `-`). The docs' `npm install` and import
+lines carry it too, and `crates/psanim/tests/npm_package.rs` fails if one
+disagrees. `psanim` was free on npm on 2026-12-07 (`npm view psanim` said
+404), so that is the name. To use `@pscatlabs/psanim` instead (the
+organisation `pscatlabs` must exist on npm), change `name`, run
+`grep -rn 'psanim/widget\|npm install psanim' README.md docs npm` and fix the
+lines the test names.
+
+**Versions.** The package's version is the workspace's; `scripts/release.sh`
+sets it (and `build_npm.sh` and a test refuse a mismatch). A candidate
+`X.Y.0-rc.N` is published under the npm tag `next`, never `latest`, and a
+patch to an older series (0.2.1 once 0.3.0 is out) under `release-0.2`, so
+`latest` never moves back.
+
+**What `publish` does.** Before the release goes public, the `publish` job
+sends exactly the tarball the `wasm` job smoke-tested (it is a release asset
+under `SHA256SUMS`, which the job has just checked against the draft) with
+`npm publish --provenance --access public`, through npm trusted publishing:
+no token, the job's OIDC identity. It first asks npm for `name@version`: the
+same integrity means a re-run, which skips; another integrity fails (never
+replaced); only a definite "not found" publishes. Until the owner has done
+the setup below and set the repository variable `NPM_PUBLISH_ENABLED` to
+`true`, the step does nothing but print a notice that npm is not set up,
+and the tarball is still on the release, installable with
+`npm install https://github.com/PSCatLabs/psanim/releases/download/vX.Y.Z/<name>-X.Y.Z.tgz`.
+
+### One-time setup (owner)
+
+1. **An npm account with two-factor authentication** (and, for a scoped
+   name, the organisation).
+2. **Bootstrap the package, once.** npm attaches a trusted publisher only to a
+   package that exists (as for PSCat's `pscat`, `PSCatLabs/pscat`'s RELEASING),
+   so the first version cannot go through the workflow. Reserve the name with a
+   placeholder, and deprecate it:
+
+   ```sh
+   mkdir psanim-placeholder && cd psanim-placeholder
+   cat > package.json <<'EOF'
+   {
+     "name": "psanim",
+     "version": "0.0.0",
+     "description": "Placeholder. The package is published from github.com/PSCatLabs/psanim.",
+     "license": "MIT OR Apache-2.0",
+     "repository": {"type": "git", "url": "git+https://github.com/PSCatLabs/psanim.git"}
+   }
+   EOF
+   npm login
+   npm publish --access public          # npm 11.5.1 or newer
+   npm deprecate psanim@0.0.0 "placeholder, not the package"
+   ```
+
+   (Use the same `name` as `npm/package.json`.) npm may refuse a name too
+   close to an existing package; if it does, that is the reason to choose the
+   scoped name.
+3. **Add the trusted publisher**: npmjs.com, the package, Settings, Trusted
+   Publisher, GitHub Actions: organisation or user `PSCatLabs`, repository
+   `psanim`, workflow filename `release.yml`, environment `release`. Under
+   "Publishing access", choose "Require two-factor authentication and disallow
+   tokens", so the trusted publisher is the only way in.
+4. **Turn the npm stage on**, after the `release` environment exists (One-time
+   setup, step 1) and step 3 is done:
+
+   ```sh
+   gh variable set NPM_PUBLISH_ENABLED --body true -R PSCatLabs/psanim
+   ```
+
+The first release after that publishes through the workflow, at the owner's
+approval of the `release` environment like everything else. Then check
+`npm view <name> dist-tags` (a candidate shows under `next`; `latest` moves
+only with a final release, so until `X.Y.0` it is nothing or the placeholder)
+and that the package's npm page shows the provenance badge.
+
+A bad npm version is never unpublished: `npm deprecate <name>@X.Y.Z "use
+X.Y.Z+1 (reason)"` and ship the fix as the next version, as for a release
+(below).
 
 ## Yanking and deprecating
 

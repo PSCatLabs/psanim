@@ -15,7 +15,8 @@
 #   2. creates the branch release/vX.Y.Z;
 #   3. sets the workspace version in Cargo.toml and every workspace member's
 #      entry in Cargo.lock, checks nothing else in the lock moved, and checks
-#      the lock resolves under --locked, as the tag's build needs;
+#      the lock resolves under --locked, as the tag's build needs; and the
+#      npm package's version (npm/package.json, one line), which moves with it;
 #   4. for a final version, prepends its section to CHANGELOG.md with
 #      git-cliff (cliff.toml), over the commits since the previous final
 #      release's fork point (tags live on release branches, so main's history
@@ -153,6 +154,20 @@ if [[ "$VERSION" != "$CURRENT" ]]; then
   cargo metadata --format-version 1 --locked >/dev/null || die "Cargo.lock does not match Cargo.toml (cargo metadata --locked)"
 fi
 
+# The npm package's version is the workspace's (#205): one line of
+# npm/package.json, as for Cargo.toml.
+NPM_JSON=npm/package.json
+if [[ -f "$NPM_JSON" ]]; then
+  [[ "$(grep -c '^  "version": ' "$NPM_JSON")" == 1 ]] || die "$NPM_JSON has not exactly one top-level version line"
+  if ! grep -q "^  \"version\": \"$VERSION\",\$" "$NPM_JSON"; then
+    echo "==> Setting $NPM_JSON's version to $VERSION"
+    awk -v v="$VERSION" '/^  "version": / && !done {print "  \"version\": \"" v "\","; done=1; next} {print}' "$NPM_JSON" >"$NPM_JSON.new" &&
+      mv "$NPM_JSON.new" "$NPM_JSON"
+    [[ "$(git diff --numstat -- "$NPM_JSON")" == $'1\t1\t'"$NPM_JSON" ]] || die "$NPM_JSON changed in more than its version line"
+  fi
+  CHANGED="$CHANGED $NPM_JSON"
+fi
+
 if [[ "$PRERELEASE" == 1 ]]; then
   echo "==> CHANGELOG.md: unchanged for a release candidate"
 elif [[ "$HAVE_CLIFF" == 0 ]]; then
@@ -202,12 +217,12 @@ fi
 git push -u origin "$BRANCH"
 if [[ "$PRERELEASE" == 1 ]]; then
   TITLE="release: $VERSION (release candidate)"
-  WHAT="This PR sets the version (Cargo.toml, Cargo.lock) only; a release candidate adds no CHANGELOG.md section."
-  AFTER="a GitHub **pre-release** with the CLI archives and the browser player, for testing. It never becomes the latest release."
+  WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) only; a release candidate adds no CHANGELOG.md section."
+  AFTER="a GitHub **pre-release** with the CLI archives, the browser player and the npm package, for testing; the npm package, under the \`next\` tag once npm is set up. It never becomes the latest release."
 else
   TITLE="release: $VERSION"
-  WHAT="This PR sets the version (Cargo.toml, Cargo.lock) and adds the CHANGELOG.md section; polish the wording here."
-  AFTER="the GitHub Release with the CLI archives and the browser player, and the site deploys from the tag."
+  WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) and adds the CHANGELOG.md section; polish the wording here."
+  AFTER="the GitHub Release with the CLI archives and the browser player, the npm package is published to npm (once the owner has set that up), and the site deploys from the tag."
 fi
 # read, not $(cat <<EOF): macOS /bin/bash 3.2 misparses an apostrophe in a
 # heredoc inside $(...).

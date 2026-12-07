@@ -12,12 +12,16 @@
 #   binaries  the CLI: aarch64-apple-darwin, x86_64-unknown-linux-gnu (glibc
 #             2.28 or newer, run in Debian 10 and 12)
 #   wasm      the browser engine (scripts/build_wasm.sh) and the web player,
-#             smoke-tested in Node, as one zip
-#   assemble  SHA256SUMS over every asset
+#             smoke-tested in Node, as one zip; and the npm package
+#             (scripts/build_npm.sh), packed, installed into a fresh project
+#             and smoke-tested, and checked by `npm publish --dry-run`
+#   assemble  SHA256SUMS over every asset, the npm tarball included
 #   draft     a draft GitHub Release (a pre-release for -rc.N)  (real only)
 #   publish   environment `release`, which waits for the owner's approval:
-#             checks the draft's assets against SHA256SUMS, then makes the
-#             release public                                (real only)
+#             checks the draft's assets against SHA256SUMS, publishes the
+#             npm package (the tarball `wasm` smoke-tested, with provenance,
+#             while the variable NPM_PUBLISH_ENABLED is 'true'), then makes
+#             the release public                            (real only)
 #
 # Real or dry run: only a pushed v* tag reaches `draft` and `publish`, and
 # only while the repository variable RELEASE_ENABLED is 'true'. A manual
@@ -41,6 +45,9 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/release.sh"
       - "scripts/build_wasm.sh"
+      - "scripts/build_npm.sh"
+      - "scripts/npm_smoke.mjs"
+      - "npm/**"
       - "cliff.toml"
 
 permissions: {}
@@ -301,6 +308,26 @@ jobs:
         run: scripts/build_wasm.sh
       - name: Smoke test in Node
         run: node scripts/wasm_smoke.mjs
+      # The npm package (#205), packed once here: the `publish` job publishes
+      # exactly this tarball (it travels as a release asset, under
+      # SHA256SUMS), never a fresh pack. Packed in this job, not `verify`,
+      # because this is where the engine is built.
+      - name: Pack the npm package
+        run: scripts/build_npm.sh --no-build --pack npm-pack
+      - name: Smoke test the npm package (installed into a fresh project)
+        run: node scripts/npm_smoke.mjs npm-pack/*.tgz
+      - name: npm publish --dry-run
+        run: |
+          # A pre-release version needs a tag; `next`, as `publish` uses.
+          tag=latest
+          case "$VERSION" in *-*) tag=next ;; esac
+          # ./ on the path: npm reads `dir/file.tgz` as GitHub owner/repo.
+          npm publish --dry-run --access public --tag "$tag" ./npm-pack/*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm
+          path: npm-pack/*.tgz
+          if-no-files-found: error
       - name: Zip the engine and the player
         run: |
           name="psanim-web-$VERSION"
@@ -331,7 +358,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: assets
-          pattern: "{cli-*,web}"
+          pattern: "{cli-*,web,npm}"
           merge-multiple: true
       - name: SHA256SUMS
         run: |
@@ -391,6 +418,7 @@ jobs:
             echo
             echo "The CLI archives are for macOS (Apple silicon) and Linux (x86_64, glibc 2.28 or newer)."
             echo "\`psanim-web-$VERSION.zip\` holds the browser engine and the player (docs/wasm.md)."
+            echo "\`$(basename assets/*.tgz)\` is the npm package of the same files, as published to npm once the owner has enabled that (docs/wasm.md, docs/RELEASING.md)."
             echo "Check a download against \`SHA256SUMS\`."
           } >> notes.md
           cat notes.md
@@ -425,6 +453,7 @@ jobs:
     environment: release
     permissions:
       contents: write
+      id-token: write # npm trusted publishing and provenance
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -453,6 +482,74 @@ jobs:
             cmp -s "built/$f" "draft/$f" || { echo "::error::$f on the draft differs from this run's build"; exit 1; }
           done <<< "$built"
           (cd built && sha256sum --check --strict SHA256SUMS)
+      # npm trusted publishing needs npm 11.5.1 or newer, which Node 24 ships.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # The npm package (docs/RELEASING.md, "The npm package"): the tarball
+      # `wasm` packed and smoke-tested, published before the release goes
+      # public. No long-lived token: npm trusts this workflow and the
+      # `release` environment (a trusted publisher the owner adds on
+      # npmjs.com), and the package carries provenance. Skipped, with a
+      # message, until the owner has set that up and set NPM_PUBLISH_ENABLED
+      # to true. A candidate goes to the `next` tag, never `latest`. A re-run
+      # after the package went out finds the same integrity and skips.
+      - name: Publish the npm package
+        env:
+          NPM_PUBLISH_ENABLED: ${{ vars.NPM_PUBLISH_ENABLED }}
+        run: |
+          set -euo pipefail
+          tgz=$(ls built/*.tgz)
+          [ "$(printf '%s\n' "$tgz" | wc -l | tr -d ' ')" = 1 ] || { echo "::error::expected exactly one npm tarball in the release assets"; exit 1; }
+          tgz="./$tgz" # npm reads `dir/file.tgz` as GitHub owner/repo; ./ makes it a file
+          manifest=$(tar -xzOf "$tgz" package/package.json)
+          name=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
+          version=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          if [ "$NPM_PUBLISH_ENABLED" != true ]; then
+            msg="npm: $name@$version is NOT published: the repository variable NPM_PUBLISH_ENABLED is not 'true', so the npm side is not set up yet (docs/RELEASING.md, \"The npm package\"). The tarball is on the release as an asset."
+            echo "::notice::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [ "$(printf '%s\n11.5.1\n' "$(npm --version)" | sort -V | head -1)" = 11.5.1 ] ||
+            { echo "::error::npm $(npm --version) is older than 11.5.1, which trusted publishing needs"; exit 1; }
+          want="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 | tr -d '\n')"
+          # Already there? Only a definite "not found" lets a publish go ahead.
+          if have=$(npm view "$name@$version" dist.integrity 2> view.err); then
+            if [ "$have" = "$want" ]; then
+              echo "npm: $name@$version is already published, with this tarball's integrity; nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::$name@$version is on npm with a different integrity ($have, this run built $want); never replaced: release the next version"
+            exit 1
+          elif ! grep -q E404 view.err; then
+            cat view.err
+            echo "::error::could not ask npm whether $name@$version exists"
+            exit 1
+          fi
+          tag=latest
+          case "$version" in *-*) tag=next ;; esac
+          # A patch to an older series (0.2.1 after 0.3.0) must not take
+          # `latest` back: it goes under its own tag.
+          if [ "$tag" = latest ]; then
+            current=$(npm view "$name" dist-tags.latest 2>/dev/null || true)
+            if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" != "$version" ]; then
+              tag="release-${version%.*}"
+              echo "::notice::$name latest is $current, newer than $version: publishing under the tag $tag"
+            fi
+          fi
+          npm publish "$tgz" --provenance --access public --tag "$tag"
+          # The registry can take a while to list a new version.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if [ "$(npm view "$name@$version" dist.integrity 2>/dev/null || true)" = "$want" ]; then
+              echo "npm: published $name@$version under the tag $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$name@$version is not listed by npm five minutes after publish; check npm and re-run the job"
+          exit 1
       - name: Publish
         run: |
           if [ "$PRERELEASE" = true ]; then
