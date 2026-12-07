@@ -5,14 +5,14 @@
 % board, and a lunch menu that is on the list only at lunchtime) are component files
 % beside this one; what plays, in what order and when is in lobby.playlist. This file
 % only places the playlist. Portrait: `--param Portrait=1`. A different moment of the
-% week, for the schedule and the clock: `--param Day=wed --param Time=12:15`.
+% week, for the schedule and the clock: `--param Day=sat --param Time=10:02` (no lunch menu).
 %
 % The playlist's time of day comes from here, from `param`, never the wall clock:
 % a host that shows this live passes the real time when it starts the movie.
 
 /Portrait 0 param 1 eq /tall exch def
 /Day /tue param /day exch def                      % /mon .. /sun
-/Time (10:02:00) param /time exch def              % hours, or (H:MM[:SS])
+/Time (11:45:00) param /time exch def              % hours, or (H:MM[:SS])
 
 /lobby (lobby.playlist) <<
   /Size tall { [720 1280] } { [1280 720] } ifelse
@@ -24,7 +24,7 @@
 << /Size tall { [720 1280] } { [1280 720] } ifelse
    /Duration /lobby playlistduration  /Loop true  /FPS 30
    /Title (Lobby Signage)
-   /Description (A lobby screen cycling through a playlist: welcome, today's events, a big clock and countdown, the weather and a status board, with a lunch menu that appears only at lunchtime. It loops for ever.)
+   /Description (A lobby screen at a quarter to twelve on a Tuesday, cycling through a playlist: welcome, today's events, a big clock counting down to the next one, the lunch menu that is on the list only at lunchtime, the weather and a status board. It loops for ever.)
 >> animation
 
 /scene { /lobby << >> place } def
