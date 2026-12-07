@@ -10,8 +10,8 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
 1. **Decide whether the change is visible**: a film, the gallery,
    anything that renders differently. Byte-identical renders from the old
-   and the new binary are evidence that nothing moved (as for a pin move:
-   `docs/DEVELOPMENT.md`, "Moving the PSCat pin").
+   and the new binary are evidence that nothing moved (as for a PSCat
+   version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version").
 2. **A visible change gets the blind before-and-after review** in
    `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,

@@ -20,7 +20,7 @@ one that agents are told to read first misleads them.
 - **A local scratch handoff**, if wanted: `HANDOFF.local.md` at the
   repository root, which `.gitignore` excludes. Only that checkout sees
   it: not worktrees, other machines or cloud sessions.
-- Released versions: `gh release list`; the pin: `Cargo.lock`.
+- Released versions: `gh release list`; the PSCat version: `Cargo.lock`.
 
 ## What is in the tree
 
@@ -69,9 +69,9 @@ Working and tested on macOS (Apple silicon):
   (character rigs). `<psanim-widget>` runs a movie live in a page
   (`docs/widgets.md`). Each piece of this was built on its own branch and
   merged in `integration-0.2`; the merge commits say what met what.
-- PSCat: a git dependency on `main` (PSCat retired `feature/0.8.0` into
-  it at `ef600ee`, PSCatLabs/pscat#1546; do not name that branch),
-  pinned by `Cargo.lock`. The host API (PSCatLabs/pscat#1410) is merged there.
+- PSCat: version 0.8.0 from crates.io since #1 (before it, a git
+  dependency on `main`, where PSCat retired `feature/0.8.0` at `ef600ee`,
+  PSCatLabs/pscat#1546; do not name that branch). The host API (PSCatLabs/pscat#1410) is merged there.
   PSCatLabs/pscat#1488 lists 0.8.0's additions (line numbers in errors,
   the UTF-8 check, Unicode text, pixel fonts). psanim uses the pixel fonts
   (#101): pkpixel's `pixelface` loads them, `pixelfont` reads their
@@ -230,15 +230,21 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   change to the render (`gh workflow run pages.yml --ref <branch> -f
   force=true`).
 
-### Moving the PSCat pin
+### Moving the PSCat version
 
-`cargo update pscat --precise <rev>`, then the suite. Before merging,
-render a 16-frame sheet of every gallery film with the old binary and
-the new one and compare the files: byte-identical sheets are the
-evidence that nothing moved, and a differing one tells you which film to
-look at. A pin move that changes nothing visible is still an hour of
-rendering. The PSCat session says when its `main` moves and what
-changed; there is no need to follow every revision.
+PSCat comes from crates.io (since #1). Change the version in the
+workspace `Cargo.toml`, `cargo update -p pscat`, then the suite
+(`docs/pscat-integration.md`, "Moving to another PSCat version", has the
+whole list). Before merging, render a 16-frame sheet of every gallery
+film and the catalog sheet with the old binary and the new one and
+compare the files: byte-identical sheets are the evidence that nothing
+moved, and a differing one tells you which film to look at. (psanim
+writes its PNGs without PSCat's `Software` text chunk, so a new PSCat
+version alone does not change a byte.) A move that changes nothing
+visible is still an hour of rendering. The PSCat session says when it
+releases and what changed; a change psanim needs before a release is
+tried against a local checkout (`docs/pscat-integration.md`), not
+merged as a git dependency.
 
 ### Other sessions
 
@@ -249,7 +255,7 @@ assume their addresses, and:
 - agree a split before starting (one worktree per issue; say which files
   you will touch, in particular `api.rs`, the generated references and
   `type.md`, where two branches meet most often);
-- one of you moves the pin, not both;
+- one of you moves the PSCat version, not both;
 - say so before merging to `main`.
 
 ### Working from a fresh clone

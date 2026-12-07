@@ -123,14 +123,16 @@ when it arrives and by what motion.
 - **An agent skill** (`skills/psanim/`) and a documentation site built
   from the same text; **a plugin** (`plugin/`) that installs the skill and
   the MCP server in Claude Code or Codex ([README](plugin/README.md)).
-- **A host API for PSCat**, merged into PSCat's `main`: what PSCat needed to
+- **A host API for PSCat**, released in PSCat: what PSCat needed to
   become a library other applications build on.
   [Details](docs/pscat-integration.md).
 
 ## Build
 
-psanim builds against PSCat's `main` branch, which Cargo
-fetches; `Cargo.lock` pins the revision.
+psanim builds against PSCat 0.8.0 from crates.io, which Cargo fetches;
+`Cargo.lock` records the version. To build against a local PSCat
+checkout, see [psanim and PSCat](docs/pscat-integration.md#building-against-a-local-pscat-checkout).
+Rust 1.88 or later.
 
 ```sh
 cargo build --release                # target/release/psanim
@@ -158,7 +160,7 @@ standard library of Python 3 (for the site).
 | [Command line](docs/cli.md) · [Rust API](docs/rust.md) · [Browser](docs/wasm.md) · [Widgets](docs/widgets.md) | reference |
 | [Architecture](docs/architecture.md) | the model, the decisions, what was rejected |
 | [The expressive vocabulary](docs/vocabulary-design.md) · [its evaluation](docs/vocabulary-evaluation.md) | the five ideas behind the libraries, and what fresh agents did with them |
-| [psanim and PSCat](docs/pscat-integration.md) | the branch, the API, building both |
+| [psanim and PSCat](docs/pscat-integration.md) | the version, the API, building both |
 | [Security](docs/security.md) | what is and is not guaranteed for untrusted programs |
 | [Benchmarks](docs/benchmarks.md) · [Testing](docs/testing.md) | measurements and how to repeat them |
 | [Limits and roadmap](docs/roadmap.md) | what it does not do |
@@ -196,9 +198,9 @@ tools, where files are saved, the limits.
 ## Status
 
 A first version: the engine, CLI, browser build, gallery and docs work
-and are tested on macOS. It depends on PSCat's unreleased `main` (the host API,
-[PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410), is merged there), is not
-published, and has the limits listed in [the roadmap](docs/roadmap.md).
+and are tested on macOS. It depends on PSCat 0.8.0 from crates.io (which carries the host API,
+[PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410)), is not yet
+published to crates.io itself, and has the limits listed in [the roadmap](docs/roadmap.md).
 
 ## License
 
