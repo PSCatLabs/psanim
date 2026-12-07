@@ -10,8 +10,8 @@ current state lives"). Never commit a status or handoff note.
 - **PSCat is a crates.io dependency**: `pscat` 0.8.0, with
   `default-features = false`, recorded in `Cargo.lock`
   (`docs/pscat-integration.md` says how to move the version or build
-  against a local checkout). Never merge a git source for it: crates.io
-  refuses a crate with one. A change psanim needs in
+  against a local checkout). A git source for it would stop psanim
+  being published: crates.io refuses a crate with one (#4). A change psanim needs in
   PSCat is an issue there (label `psanim`), not an edit from here. Do
   not push to PSCat, merge there, or touch a PSCat checkout without
   being asked.

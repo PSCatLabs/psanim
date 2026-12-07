@@ -1671,7 +1671,7 @@ impl Movie {
             let chars: Vec<String> = f.characters.iter().map(char::to_string).collect();
             if f.no_glyph {
                 out.push(format!(
-                    "UTF-8 text ({}{}) shown in /{}, a font with no glyph for those characters, so they draw as its .notdef{}. Show them in a face that reads UTF-8 (`/body 20 face`; `face` and `unicodefont` leave a pixel face reading bytes), or keep to the font's characters",
+                    "UTF-8 text ({}{}) shown in /{}, a font with no glyph for those characters, so they draw as its .notdef{}. Show them in a face that reads UTF-8 (with `/pkstage use`: `/body 20 face`; `face` and `unicodefont` leave a pixel face reading bytes), or keep to the font's characters",
                     chars.join(" "),
                     if f.more { " ..." } else { "" },
                     f.font,

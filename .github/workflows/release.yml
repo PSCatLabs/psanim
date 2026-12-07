@@ -287,7 +287,9 @@ jobs:
           # licences (OFL and others); ship PSCat's notices beside ours.
           pscat=$(dirname "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "pscat") | .manifest_path')")
           mkdir -p "dist/$name/third-party/pscat"
-          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+          # The crates.io package (#1) has no LICENSE-CC0: CC0 covers PSCat's
+          # gallery and art, which are not in the crate or the engine.
+          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
             cp "$pscat/$f" "dist/$name/third-party/pscat/$(echo "$f" | tr / -)"
           done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
@@ -348,7 +350,9 @@ jobs:
           # licences (OFL and others); ship PSCat's notices beside ours.
           pscat=$(dirname "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "pscat") | .manifest_path')")
           mkdir -p "dist/$name/third-party/pscat"
-          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+          # The crates.io package (#1) has no LICENSE-CC0: CC0 covers PSCat's
+          # gallery and art, which are not in the crate or the engine.
+          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
             cp "$pscat/$f" "dist/$name/third-party/pscat/$(echo "$f" | tr / -)"
           done
           (cd dist && zip -qr "$name.zip" "$name" && unzip -l "$name.zip")

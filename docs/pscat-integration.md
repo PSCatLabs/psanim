@@ -9,7 +9,7 @@ PSCat to grow, and how the two repositories are built together.
 | | |
 |---|---|
 | PSCat | [`pscat` on crates.io](https://crates.io/crates/pscat) |
-| Version | 0.8.0 (tag `v0.8.0`, `b4ad5ce`), recorded in `Cargo.lock` |
+| Version | 0.8.0 (tag `v0.8.0`, commit `a684c21`), recorded in `Cargo.lock` |
 | Features | none (`default-features = false`) |
 | Repository | https://github.com/PSCatLabs/pscat |
 
@@ -133,8 +133,8 @@ reproducible.
 
 A pre-release or an unreleased fix is tried the same way, with a git
 source in place of the version (`pscat = { git = "https://github.com/PSCatLabs/pscat",
-tag = "v0.9.0-rc.1", default-features = false }`), but never merged so:
-crates.io would refuse psanim.
+tag = "v0.9.0-rc.1", default-features = false }`). While the manifest
+has a git source, psanim cannot be published to crates.io.
 
 ### Building against a local PSCat checkout
 
@@ -179,7 +179,7 @@ Only the supported, documented API (`docs.rs` surface), nothing hidden:
 | cancel a render | `Interp::set_interrupt`, `PsError::Interrupted` | yes |
 | survive a panic in a run | `PsError::Panicked`, `Interp::poisoned` | yes (PSCatLabs/pscat#1560) |
 | make `realtime` and `usertime` read movie time | `Interp::set_clock_source`, `host::ClockSource::host` | yes (PSCatLabs/pscat#1566) |
-| encode PNGs, lay out contact sheets | `Page::to_png`, `pscat::sheet` | |
+| encode PNGs, lay out contact sheets | `Page::to_png_with` (with `Metadata::none()`), `pscat::sheet` | `to_png_with` (0.8.0) |
 | roll frames back | the PostScript operators `save` / `restore` | |
 | know whether a transparency group is open, and which | `Interp::open_group_count`, `innermost_group_serial` (0.8.0, experimental) | yes (PSCatLabs/pscat#1494) |
 

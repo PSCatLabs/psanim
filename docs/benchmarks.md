@@ -236,8 +236,9 @@ Moving from PSCat `dbc1f1d` (0.7.1, git) to 0.8.0 from crates.io brought
 drykit's native catch and knuckles (PSCatLabs/pscat#1587, #1604, #1608),
 byte-identical output, and halved the chalk films' cost. Measured on
 2026-12-07 with `psanim bench gallery/<film>/<film>.ps` (defaults: 48
-frames at 1280x720, persistent), both binaries built from the same psanim
-source on Rust 1.100.1, three rounds with before and after interleaved,
+frames at 1280x720, persistent), "before" built from `main` at
+`5a8e8bc` and "after" from the #1 branch (the same engine source but for
+the PNG encoder and a warning's wording), both on Rust 1.100.1, three rounds with before and after interleaved,
 on the Apple M4 (10 cores, 16 GB) above under macOS 27.2. **Not a quiet
 machine**: other sessions were building and rendering (load average about
 14), so read the ratios, not the absolute times.
