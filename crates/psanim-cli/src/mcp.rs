@@ -500,12 +500,11 @@ fn handle_message(server: &Arc<Server>, line: &[u8]) -> Option<Value> {
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
     let Some(id) = valid_id(obj) else {
         // A notification (or a response, which this server never asks for).
-        if method == Some("notifications/cancelled") {
-            if let Some(rid) = params.get("requestId") {
-                if let Some(flag) = lock(&server.calls).get(&rid.to_string()) {
-                    flag.store(true, Ordering::SeqCst);
-                }
-            }
+        if method == Some("notifications/cancelled")
+            && let Some(rid) = params.get("requestId")
+            && let Some(flag) = lock(&server.calls).get(&rid.to_string())
+        {
+            flag.store(true, Ordering::SeqCst);
         }
         return None;
     };
@@ -551,6 +550,13 @@ fn initialize_result(cfg: &Config, params: &Value) -> Result<Value, String> {
         .iter()
         .find(|v| **v == asked)
         .unwrap_or(&SUPPORTED_VERSIONS[0]);
+    // For the host's log: which client, and the revision it asked for.
+    let client = &params["clientInfo"];
+    eprintln!(
+        "psanim mcp: {} {} asked for revision {asked}; speaking {version}",
+        client["name"].as_str().unwrap_or("a client"),
+        client["version"].as_str().unwrap_or("")
+    );
     Ok(json!({
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
@@ -1438,10 +1444,10 @@ fn check(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolE
     }
     let scratch = Scratch::new()?;
     let mut report = run_json(cfg, "check", &prog, &more, &scratch.0, cancel, cfg.timeout)?;
-    if let Some(obj) = report.as_object_mut() {
-        if obj.get("file").and_then(Value::as_str) == Some("-") {
-            obj.insert("file".into(), json!("(source)"));
-        }
+    if let Some(obj) = report.as_object_mut()
+        && obj.get("file").and_then(Value::as_str) == Some("-")
+    {
+        obj.insert("file".into(), json!("(source)"));
     }
     Ok(tool_ok(vec![text(&report.to_string())]))
 }
@@ -1555,11 +1561,13 @@ fn api(cfg: &Config, args: &Value, cancel: &AtomicBool) -> Result<Value, ToolErr
     reject_unknown(args, &["word", "libs"])?;
     let word = opt_str(args, "word")?;
     let libs = matches!(args.get("libs"), Some(Value::Bool(true)));
-    if let Some(w) = word {
-        if w.is_empty() || w.len() > 64 || w.starts_with('-') || w.chars().any(char::is_whitespace)
-        {
-            return Err(format!("'{w}' is not a word").into());
-        }
+    if let Some(w) = word
+        && (w.is_empty()
+            || w.len() > 64
+            || w.starts_with('-')
+            || w.chars().any(char::is_whitespace))
+    {
+        return Err(format!("'{w}' is not a word").into());
     }
     let mut cli = vec!["api".to_string()];
     if let Some(w) = word {
