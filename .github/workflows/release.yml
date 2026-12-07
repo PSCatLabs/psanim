@@ -321,7 +321,8 @@ jobs:
           # A pre-release version needs a tag; `next`, as `publish` uses.
           tag=latest
           case "$VERSION" in *-*) tag=next ;; esac
-          npm publish --dry-run --access public --tag "$tag" npm-pack/*.tgz
+          # ./ on the path: npm reads `dir/file.tgz` as GitHub owner/repo.
+          npm publish --dry-run --access public --tag "$tag" ./npm-pack/*.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm
@@ -417,7 +418,7 @@ jobs:
             echo
             echo "The CLI archives are for macOS (Apple silicon) and Linux (x86_64, glibc 2.28 or newer)."
             echo "\`psanim-web-$VERSION.zip\` holds the browser engine and the player (docs/wasm.md)."
-            echo "\`$(basename assets/*.tgz)\` is the npm package of the same files, the one published to npm (docs/wasm.md)."
+            echo "\`$(basename assets/*.tgz)\` is the npm package of the same files, as published to npm once the owner has enabled that (docs/wasm.md, docs/RELEASING.md)."
             echo "Check a download against \`SHA256SUMS\`."
           } >> notes.md
           cat notes.md
@@ -501,6 +502,7 @@ jobs:
           set -euo pipefail
           tgz=$(ls built/*.tgz)
           [ "$(printf '%s\n' "$tgz" | wc -l | tr -d ' ')" = 1 ] || { echo "::error::expected exactly one npm tarball in the release assets"; exit 1; }
+          tgz="./$tgz" # npm reads `dir/file.tgz` as GitHub owner/repo; ./ makes it a file
           manifest=$(tar -xzOf "$tgz" package/package.json)
           name=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
           version=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')

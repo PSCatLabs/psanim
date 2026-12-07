@@ -218,11 +218,11 @@ git push -u origin "$BRANCH"
 if [[ "$PRERELEASE" == 1 ]]; then
   TITLE="release: $VERSION (release candidate)"
   WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) only; a release candidate adds no CHANGELOG.md section."
-  AFTER="a GitHub **pre-release** with the CLI archives, the browser player and the npm package, for testing; the npm package goes to npm under the \`next\` tag. It never becomes the latest release."
+  AFTER="a GitHub **pre-release** with the CLI archives, the browser player and the npm package, for testing; the npm package, under the \`next\` tag once npm is set up. It never becomes the latest release."
 else
   TITLE="release: $VERSION"
   WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) and adds the CHANGELOG.md section; polish the wording here."
-  AFTER="the GitHub Release with the CLI archives and the browser player, the npm package goes to npm, and the site deploys from the tag."
+  AFTER="the GitHub Release with the CLI archives and the browser player, the npm package is published to npm (once the owner has set that up), and the site deploys from the tag."
 fi
 # read, not $(cat <<EOF): macOS /bin/bash 3.2 misparses an apostrophe in a
 # heredoc inside $(...).

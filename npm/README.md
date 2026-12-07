@@ -100,7 +100,8 @@ Vite 8 and webpack 5 follow the `new URL("psanim.wasm", import.meta.url)` and
 Worker URLs inside the package and emit them as assets; a production build
 and Vite's dev server were both tried. From a CDN that serves npm files
 (unpkg, jsDelivr), a `<script type="module">` pointing at the package's
-`widget.js` or `player.js` loads the elements. A browser does not let a
+`widget.js` or `player.js` loads the elements (tried with a second origin
+standing in for a CDN). A browser does not let a
 page start a Worker from another origin, so a widget or player loaded from
 a CDN falls back to rendering on the page's own thread (`widget.thread`
 says `"main"`); host the files on your own origin to keep the Worker.

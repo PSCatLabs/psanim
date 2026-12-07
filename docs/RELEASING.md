@@ -186,10 +186,12 @@ else
   git show "origin/release-${V%.*}:CHANGELOG.md" > CHANGELOG.md
 fi
 rm section.md
-# After X.Y.0 only: the version line under [workspace.package], then the lock.
+# After X.Y.0 only: the version line under [workspace.package], then the lock,
+# and the npm package's version line (a test checks they agree).
 sed -i.bak '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' Cargo.toml && rm Cargo.toml.bak
 cargo update --workspace     # rewrites only the workspace members' entries in Cargo.lock
-git add CHANGELOG.md Cargo.toml Cargo.lock
+awk -v v="X.Y.0" '/^  "version": / && !done {print "  \"version\": \"" v "\","; done=1; next} {print}' npm/package.json > npm/package.json.new && mv npm/package.json.new npm/package.json
+git add CHANGELOG.md Cargo.toml Cargo.lock npm/package.json
 git commit -m "release: $V, brought forward to main"
 ```
 
