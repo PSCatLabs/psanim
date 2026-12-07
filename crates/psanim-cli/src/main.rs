@@ -455,7 +455,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     let title = sheet::default_title(&meta, &name_of(&path));
     let page =
         sheet::compose(&stills, cols, thumb, Some(&title), matte(&meta)).map_err(Fail::Output)?;
-    let png = page.to_png().map_err(|e| Fail::Output(e.to_string()))?;
+    let png = psanim::encode_png(&page).map_err(|e| Fail::Output(e.to_string()))?;
     write_file(&out, &png)?;
     let elapsed = started.elapsed().as_secs_f64();
     if c.json {
@@ -562,7 +562,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         raster::flatten_onto(&f.premultiplied, matte, &mut flat);
         encoder.write(&flat, || {
             psanim::Page::from_premultiplied_rgba8(f.width, f.height, f.premultiplied.clone())
-                .and_then(|p| p.to_png().ok())
+                .and_then(|p| psanim::encode_png(&p).ok())
                 .unwrap_or_default()
         })?;
         printed.append(&f.printed);
@@ -1293,7 +1293,7 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             [40, 42, 48],
         )
         .map_err(Fail::Output)?;
-        let png = page.to_png().map_err(|e| Fail::Output(e.to_string()))?;
+        let png = psanim::encode_png(&page).map_err(|e| Fail::Output(e.to_string()))?;
         write_file(&out, &png)?;
         if !c.quiet {
             eprintln!("wrote {} ({} entries)", out.display(), stills.len());
