@@ -53,10 +53,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-/// Protocol revisions this server speaks, newest first. A client asking
-/// for another well-formed revision is offered the newest, as the
-/// specification's negotiation says.
-const SUPPORTED_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+/// Protocol revisions this server speaks, newest first: the ones real
+/// clients were seen to ask for (Claude Code 2.1.337 asks for 2025-11-25,
+/// Codex 0.170 for 2025-06-18). A client asking for another well-formed
+/// revision is offered the newest, as the specification's negotiation says.
+const SUPPORTED_VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 /// Tool calls running at once (render jobs are counted apart). A call past
 /// this is refused as busy, not queued.

@@ -233,7 +233,7 @@ install() {
   want=$(awk -v n="$want_name" '{ f = $2; sub(/^\*/, "", f); if (f == n) { print $1; exit } }' "$WORK/SHA256SUMS")
   [ -n "$want" ] || { say "release $TAG lists no $want_name in its SHA256SUMS"; source_help; cleanup; return 1; }
   url=$BASE_URL/$TAG/$want_name
-  say "downloading $want_name from $REPO_URL ($TAG); this happens once"
+  say "downloading $want_name from $BASE_URL/$TAG; this happens once"
   if ! fetch "$url" "$WORK/$want_name"; then
     say "could not download $url (offline, or GitHub is unreachable); connect and restart your agent"
     source_help

@@ -146,8 +146,9 @@ renders.
   a hang into a kill at the deadline, and makes cancel a kill.
 - **No MCP crate.** Like PSCat's `pscat-mcp`, the server is newline-
   delimited JSON-RPC written on `serde_json`, which the CLI already
-  uses. It speaks protocol revisions 2025-11-25, 2025-06-18 and
-  2025-03-26.
+  uses. It speaks protocol revisions 2025-11-25 (what Claude Code
+  2.1.337 asks for) and 2025-06-18 (Codex 0.170), and offers the newer
+  one to a client asking for any other.
 - **One skill source.** `skills/psanim/` in the repository is the skill;
   `plugin/skills/psanim/` is a copy made by `scripts/sync_plugin_skill.sh`,
   committed because the plugin is installed straight from the repository
