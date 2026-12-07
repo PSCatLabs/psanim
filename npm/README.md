@@ -13,7 +13,7 @@ npm install psanim
 
 ## A clock in three lines
 
-With a bundler (Vite, webpack, esbuild, Rollup):
+With a bundler that follows `new URL("...", import.meta.url)` assets and module Workers (Vite and webpack 5, both tried; for esbuild or Rollup see "Bundlers and CDNs" below):
 
 ```js
 import "psanim/widget";
@@ -98,7 +98,10 @@ const { width, height, data } = engine.render(0);
 
 Vite 8 and webpack 5 follow the `new URL("psanim.wasm", import.meta.url)` and
 Worker URLs inside the package and emit them as assets; a production build
-and Vite's dev server were both tried. From a CDN that serves npm files
+and Vite's dev server were both tried. A bundler that does not (plain esbuild
+or Rollup were not tried, and do not copy such assets by themselves) needs
+`psanim.wasm` and the Worker's files served beside the output: copy the
+package's files there, or load `psanim/widget` as in the unbundled example. From a CDN that serves npm files
 (unpkg, jsDelivr), a `<script type="module">` pointing at the package's
 `widget.js` or `player.js` loads the elements (tried with a second origin
 standing in for a CDN). A browser does not let a

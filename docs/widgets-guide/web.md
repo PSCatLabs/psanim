@@ -22,7 +22,7 @@ a build pipeline driven from JavaScript by the buttons.
 
 ### With npm
 
-If your page has a bundler (Vite, webpack, esbuild), install the package
+If your page has a bundler that follows asset and Worker URLs (Vite and webpack 5 were tried), install the package
 and import the element; the engine, the Worker and the files they need come
 with it (#205):
 

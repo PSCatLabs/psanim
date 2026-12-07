@@ -76,9 +76,9 @@ export interface Frame {
 
 export class PsAnim {
   /** Fetch and instantiate `psanim.wasm` (in a browser; see `loadEngine`). */
-  static load(url?: string | URL): Promise<PsAnim>;
+  static load(url?: string | { readonly href: string }): Promise<PsAnim>;
   /** Instantiate from the module's bytes. */
-  static fromBytes(bytes: BufferSource): Promise<PsAnim>;
+  static fromBytes(bytes: ArrayBuffer | ArrayBufferView): Promise<PsAnim>;
 
   /** The last opened movie's metadata, or null. */
   meta: MovieMeta | null;
@@ -118,4 +118,4 @@ export class PsAnim {
  * bundler it fetches it (`path` is the URL), by default the copy beside
  * the module, which a bundler makes an asset of the build.
  */
-export function loadEngine(path?: string | URL): Promise<PsAnim>;
+export function loadEngine(path?: string | { readonly href: string }): Promise<PsAnim>;
