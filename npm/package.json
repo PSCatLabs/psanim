@@ -1,0 +1,67 @@
+{
+  "name": "psanim",
+  "version": "0.2.0",
+  "description": "psanim, the PostScript animation engine, in WebAssembly: <psanim-player> and <psanim-widget> for the browser, headless rendering in Node, and the catalog of clocks, charts and widgets",
+  "keywords": [
+    "postscript",
+    "animation",
+    "wasm",
+    "webassembly",
+    "canvas",
+    "web-components",
+    "widget",
+    "generative-art"
+  ],
+  "homepage": "https://pscatlabs.github.io/psanim/",
+  "bugs": {
+    "url": "https://github.com/PSCatLabs/psanim/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PSCatLabs/psanim.git",
+    "directory": "npm"
+  },
+  "license": "(MIT OR Apache-2.0) AND OFL-1.1 AND LPPL-1.3c AND CC-BY-4.0",
+  "author": "Jerome Banks",
+  "type": "module",
+  "sideEffects": [
+    "./player.js",
+    "./widget.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "node": "./node.js",
+      "default": "./index.js"
+    },
+    "./player": {
+      "types": "./player.d.ts",
+      "default": "./player.js"
+    },
+    "./player.js": {
+      "types": "./player.d.ts",
+      "default": "./player.js"
+    },
+    "./widget": {
+      "types": "./widget.d.ts",
+      "default": "./widget.js"
+    },
+    "./widget.js": {
+      "types": "./widget.d.ts",
+      "default": "./widget.js"
+    },
+    "./psanim.wasm": "./psanim.wasm",
+    "./package.json": "./package.json"
+  },
+  "main": "./node.js",
+  "module": "./index.js",
+  "types": "./index.d.ts",
+  "files": [
+    "*.js",
+    "*.d.ts",
+    "psanim.wasm",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "third-party/"
+  ]
+}
