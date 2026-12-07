@@ -20,7 +20,27 @@ a build pipeline driven from JavaScript by the buttons.
 
 ## Put one in your page
 
-### 1. The files
+### With npm
+
+If your page has a bundler (Vite, webpack, esbuild), install the package
+and import the element; the engine, the Worker and the files they need come
+with it (#205):
+
+```sh
+npm install psanim
+```
+
+```js
+import "psanim/widget";
+```
+
+Then use `<psanim-widget>` as in the sections below; there is nothing to
+copy. Without a bundler, serve `node_modules/psanim/` and load
+`widget.js` from it with `<script type="module" src="/node_modules/psanim/widget.js">`.
+The package has TypeScript declarations (`psanim/widget` types the element
+and its events).
+
+### 1. The files (without npm)
 
 The page needs six files from psanim, served from one folder beside it:
 `widget.js`, `widget-core.js`, `widget-worker.js`, `drivers.js`,

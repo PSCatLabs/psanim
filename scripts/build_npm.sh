@@ -67,7 +67,7 @@ pscat=$(cd "$ROOT" && cargo metadata --format-version 1 --locked |
 for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
   cp "$pscat/$f" "$STAGE/third-party/pscat/$(echo "$f" | tr / -)"
 done
-echo "staged $(basename "$(dirname "$STAGE")")/package: $(ls "$STAGE" | wc -l | tr -d ' ') entries, version $NPM_VERSION"
+echo "staged ${STAGE#"$ROOT"/}, version $NPM_VERSION"
 
 [[ -n "$PACK_DIR" ]] || exit 0
 

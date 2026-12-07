@@ -94,7 +94,8 @@ when it arrives and by what motion.
 - **A browser build** (`crates/psanim-wasm`, `web/`): the same engine in
   WebAssembly, a `<psanim-player>` element, a playground, and
   `<psanim-widget>` for movies that keep running in a page with live
-  inputs ([widgets](docs/widgets.md)).
+  inputs ([widgets](docs/widgets.md)). It is also an npm package,
+  `psanim` (`npm/`; [Browser](docs/wasm.md#from-npm)).
 - **A native static library** (`crates/psanim-ffi`): the browser
   build's operations behind a C ABI, by handle, each movie on a thread
   of its own with a wall-clock budget, for desktop hosts
