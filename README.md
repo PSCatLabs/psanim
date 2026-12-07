@@ -177,6 +177,21 @@ reports blank frames, stillness, pops and loop seams as data; errors name
 the frame, the command, the procedure and the element, and suggest a fix;
 `psanim sheet` puts motion on one image.
 
+**The plugin for Claude Code and Codex** installs the skill and the psanim
+MCP server (`psanim mcp`: `check`, `sheet`, `frame`, render jobs, `api`):
+
+```text
+/plugin marketplace add PSCatLabs/psanim
+/plugin install psanim@psanim
+```
+
+In Codex: `codex plugin marketplace add PSCatLabs/psanim`, then `codex
+plugin add psanim@psanim`. It uses an installed psanim, or downloads the
+release's binary (macOS on Apple silicon, Linux x86_64 with glibc 2.28 or
+newer) and checks it against `SHA256SUMS`; elsewhere, build psanim and put
+it on `PATH`. [plugin/README.md](plugin/README.md) has the details: the
+tools, where files are saved, the limits.
+
 ## Status
 
 A first version: the engine, CLI, browser build, gallery and docs work
