@@ -203,7 +203,10 @@ fn the_handshake_negotiates_and_lists_the_tools() {
     assert_eq!(r["result"]["protocolVersion"], "2025-11-25");
     assert_eq!(r["result"]["serverInfo"]["name"], "psanim");
     let instructions = r["result"]["instructions"].as_str().unwrap();
-    assert!(instructions.contains(&ws.display().to_string()), "{instructions}");
+    assert!(
+        instructions.contains(&ws.display().to_string()),
+        "{instructions}"
+    );
     // No revision at all is refused.
     let r = c.request("initialize", json!({"capabilities": {}}));
     assert_eq!(r["error"]["code"], -32602);
@@ -312,7 +315,10 @@ fn out_path_stays_inside_the_output_root() {
     let sheet = |p: &str| json!({"source": MOVIE, "count": 2, "thumb": 32, "out_path": p});
     for (path, why) in [
         ("../escape.png", "no .."),
-        (&*other.join("abs.png").to_string_lossy(), "outside the output root"),
+        (
+            &*other.join("abs.png").to_string_lossy(),
+            "outside the output root",
+        ),
         ("a.jpg", "must end in .png"),
         (".hidden/a.png", "dot-"),
         ("sub/.a.png", "dot-"),
@@ -341,7 +347,11 @@ fn out_path_stays_inside_the_output_root() {
     // An absolute path spelled inside the root is fine.
     c.call_ok("sheet", sheet(&ws.join("inside.png").to_string_lossy()));
     assert!(ws.join("inside.png").is_file());
-    assert_eq!(std::fs::read_dir(&other).unwrap().count(), 1, "nothing written outside");
+    assert_eq!(
+        std::fs::read_dir(&other).unwrap().count(),
+        1,
+        "nothing written outside"
+    );
     // Started in / with no --out-root, out_path is off.
     let mut c = Client::start(Path::new("/"), &[]);
     let msg = c.call_err("sheet", sheet("a.png"));
@@ -362,9 +372,7 @@ fn programs_and_the_files_named_read_only_inside_the_read_roots() {
     std::fs::write(extra.join("movie.ps"), MOVIE).unwrap();
     std::fs::write(ws.join("sibling.ps"), "/sibling 7 def").unwrap();
     let reads = |file: &str| {
-        format!(
-            "<< /Size [64 48] /Duration 1 >> animation\n({file}) run\n/scene {{ }} def"
-        )
+        format!("<< /Size [64 48] /Duration 1 >> animation\n({file}) run\n/scene {{ }} def")
     };
     let mut c = Client::start(&ws, &["--allow-read", &extra.to_string_lossy()]);
     // A sibling file resolves against the workspace, from source and from path.
@@ -404,7 +412,10 @@ fn programs_and_the_files_named_read_only_inside_the_read_roots() {
         assert!(msg.contains("outside the read roots"), "{msg}");
     }
     // --allow-read adds a root.
-    c.call_ok("check", json!({"path": extra.join("movie.ps").to_string_lossy()}));
+    c.call_ok(
+        "check",
+        json!({"path": extra.join("movie.ps").to_string_lossy()}),
+    );
 }
 
 #[test]
@@ -412,14 +423,24 @@ fn limits_bound_pixels_bytes_and_time() {
     let ws = fresh_dir("limits");
     let mut c = Client::start(
         &ws,
-        &["--max-pixels", "20000", "--max-input-bytes", "400", "--timeout", "3"],
+        &[
+            "--max-pixels",
+            "20000",
+            "--max-input-bytes",
+            "400",
+            "--timeout",
+            "3",
+        ],
     );
     let msg = c.call_err("frame", json!({"source": MOVIE, "width": 640}));
     assert!(msg.contains("over this server's limit"), "{msg}");
     c.call_ok("frame", json!({"source": MOVIE, "width": 128}));
     let msg = c.call_err("sheet", json!({"source": MOVIE, "thumb": 320, "count": 12}));
     assert!(msg.contains("over this server's limit"), "{msg}");
-    let msg = c.call_err("check", json!({"source": format!("{MOVIE}{}", "%".repeat(500))}));
+    let msg = c.call_err(
+        "check",
+        json!({"source": format!("{MOVIE}{}", "%".repeat(500))}),
+    );
     assert!(msg.contains("at most 400"), "{msg}");
     let msg = c.call_err("sheet", json!({"source": MOVIE, "count": 49}));
     assert!(msg.contains("count"), "{msg}");
@@ -432,7 +453,11 @@ fn limits_bound_pixels_bytes_and_time() {
         json!({"source": "<< /Size [64 48] /Duration 1 >> animation /scene { { } loop } def"}),
     );
     assert!(msg.contains("3s limit") || msg.contains("time"), "{msg}");
-    assert!(started.elapsed() < Duration::from_secs(25), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(25),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 /// Whether ffmpeg is on PATH (renders need it).
@@ -469,9 +494,15 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
     let mut c = Client::start(&ws, &["--max-jobs", "1"]);
     let msg = c.call_err("start_render", json!({"source": MOVIE}));
     assert!(msg.contains("out_path"), "{msg}");
-    let msg = c.call_err("start_render", json!({"source": MOVIE, "out_path": "a.png"}));
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": MOVIE, "out_path": "a.png"}),
+    );
     assert!(msg.contains(".mp4"), "{msg}");
-    let (t, _) = c.call_ok("start_render", json!({"source": MOVIE, "out_path": "films/a.gif"}));
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": MOVIE, "out_path": "films/a.gif"}),
+    );
     let job = facts(&t)["job_id"].as_str().unwrap().to_string();
     wait_for(&mut c, &job, "done");
     let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
@@ -483,10 +514,16 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
     // A long one, cancelled: nothing at its out_path.
     let long = "<< /Size [320 240] /Duration 600 /FPS 30 >> animation
 /scene { 0 1 200 { pop 1 0 0 setrgbcolor 0 0 320 240 rectfill } for } def";
-    let (t, _) = c.call_ok("start_render", json!({"source": long, "out_path": "long.mp4"}));
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": long, "out_path": "long.mp4"}),
+    );
     let job = facts(&t)["job_id"].as_str().unwrap().to_string();
     // One job at a time on this server.
-    let msg = c.call_err("start_render", json!({"source": MOVIE, "out_path": "b.gif"}));
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": MOVIE, "out_path": "b.gif"}),
+    );
     assert!(msg.contains("busy"), "{msg}");
     std::thread::sleep(Duration::from_millis(500));
     let (t, _) = c.call_ok("cancel_render", json!({"job_id": job}));

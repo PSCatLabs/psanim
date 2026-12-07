@@ -55,7 +55,10 @@ fn plugin_skill_is_a_copy_of_the_skill() {
         match dst.get(p) {
             None => panic!("plugin/skills/psanim/{} is missing; {fix}", p.display()),
             Some(b) if b != bytes => {
-                panic!("plugin/skills/psanim/{} differs from skills/psanim/; {fix}", p.display())
+                panic!(
+                    "plugin/skills/psanim/{} differs from skills/psanim/; {fix}",
+                    p.display()
+                )
             }
             _ => {}
         }
@@ -78,7 +81,11 @@ fn the_plugin_holds_no_symlinks_and_no_bin() {
         for e in std::fs::read_dir(&d).unwrap() {
             let p = e.unwrap().path();
             let meta = std::fs::symlink_metadata(&p).unwrap();
-            assert!(!meta.file_type().is_symlink(), "{} is a symlink", p.display());
+            assert!(
+                !meta.file_type().is_symlink(),
+                "{} is a symlink",
+                p.display()
+            );
             if meta.is_dir() {
                 stack.push(p);
             }
@@ -102,7 +109,11 @@ fn pinned_tag() -> String {
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
-    assert_eq!(tags.len(), 1, "plugin/psanim-release holds one tag: {tags:?}");
+    assert_eq!(
+        tags.len(),
+        1,
+        "plugin/psanim-release holds one tag: {tags:?}"
+    );
     assert!(tags[0].starts_with('v'), "{}", tags[0]);
     tags[0].to_string()
 }
@@ -113,7 +124,10 @@ fn the_versions_agree_and_pin_a_release_with_the_mcp_server() {
     let codex = json("plugin/plugin.json");
     let tag = pinned_tag();
     let version = claude["version"].as_str().unwrap();
-    assert_eq!(codex["version"], version, "the two plugin.json versions differ");
+    assert_eq!(
+        codex["version"], version,
+        "the two plugin.json versions differ"
+    );
     assert_eq!(
         format!("v{version}"),
         tag,
@@ -147,18 +161,29 @@ fn both_manifests_start_the_same_launcher() {
         claude["mcpServers"]["psanim"]["command"],
         "${CLAUDE_PLUGIN_ROOT}/scripts/psanim-mcp"
     );
-    assert_eq!(codex["mcpServers"]["psanim"]["command"], "./scripts/psanim-mcp");
+    assert_eq!(
+        codex["mcpServers"]["psanim"]["command"],
+        "./scripts/psanim-mcp"
+    );
     assert_eq!(codex["mcpServers"]["psanim"]["type"], "stdio");
     let hooks = std::fs::read_to_string(repo().join("plugin/hooks/hooks.json")).unwrap();
     assert!(hooks.contains("./psanim-mcp --hook"), "{hooks}");
     let scripts = repo().join("plugin/scripts");
-    for f in ["psanim-mcp", "psanim-mcp.sh", "psanim-mcp.cmd", "psanim-mcp.ps1"] {
+    for f in [
+        "psanim-mcp",
+        "psanim-mcp.sh",
+        "psanim-mcp.cmd",
+        "psanim-mcp.ps1",
+    ] {
         assert!(scripts.join(f).is_file(), "plugin/scripts/{f}");
     }
     #[cfg(unix)]
     for f in ["psanim-mcp", "psanim-mcp.sh"] {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(scripts.join(f)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(scripts.join(f))
+            .unwrap()
+            .permissions()
+            .mode();
         assert!(mode & 0o111 != 0, "plugin/scripts/{f} must be executable");
     }
     for f in [".claude-plugin/plugin.json", "plugin.json"] {
@@ -177,7 +202,10 @@ fn the_marketplaces_list_the_plugin() {
     assert_eq!(claude["name"], "psanim");
     assert_eq!(claude["plugins"][0]["name"], "psanim");
     assert_eq!(claude["plugins"][0]["source"], "./plugin");
-    assert!(claude["plugins"][0].get("version").is_none(), "plugin.json carries the version");
+    assert!(
+        claude["plugins"][0].get("version").is_none(),
+        "plugin.json carries the version"
+    );
     let codex = json(".agents/plugins/marketplace.json");
     assert_eq!(codex["plugins"][0]["name"], "psanim");
     assert_eq!(codex["plugins"][0]["source"]["source"], "local");
@@ -295,7 +323,11 @@ fn the_launcher_uses_psanim_mcp_bin_and_the_hook_stays_quiet() {
         .env("PSANIM_MCP_BIN", env!("CARGO_BIN_EXE_psanim"))
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
         env!("CARGO_BIN_EXE_psanim")
@@ -388,11 +420,17 @@ fn the_launcher_downloads_checks_and_starts_the_pinned_release() {
     drop(stdin);
     let out = child.wait_with_output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!err.contains("downloading"), "the second start uses the cache: {err}");
+    assert!(
+        !err.contains("downloading"),
+        "the second start uses the cache: {err}"
+    );
     let line = String::from_utf8_lossy(&out.stdout);
     let v: Value = serde_json::from_str(line.lines().next().unwrap_or(""))
         .unwrap_or_else(|e| panic!("{e}: {line} / {err}"));
     assert_eq!(v["result"]["serverInfo"]["name"], "psanim");
     let instructions = v["result"]["instructions"].as_str().unwrap();
-    assert!(instructions.contains(&ws.display().to_string()), "{instructions}");
+    assert!(
+        instructions.contains(&ws.display().to_string()),
+        "{instructions}"
+    );
 }
