@@ -1,12 +1,15 @@
 # Lobby Signage
 
-A 50 second loop (1280x720, 30 fps) of a lobby screen cycling through five
+A 60 second loop (1280x720, 30 fps) of a lobby screen cycling through six
 scenes: a welcome card, today's events, a big clock with a countdown to the
-next one, a weather card and a status board. Invented content, a made-up
-building (Larkfield Works). It loops without a seam and is meant to run
-for ever; a sixth scene, a lunch menu, is on the list only on weekdays from
-11:30 to 14:00, so it is missing from this render (which starts at 10:02 on
-a Tuesday) and appears in the one that starts at lunchtime.
+next one, the lunch menu, a weather card and a status board. Invented
+content, a made-up building (Larkfield Works). It loops without a seam and
+is meant to run for ever. The lunch menu is on the list only on weekdays
+from 11:30 to 14:00, so this render starts at 11:45 on a Tuesday, inside
+that window and clear of noon (the greeting would change from "Good
+morning" to "Good afternoon" partway through the loop, and the loop would
+no longer close). Outside the window the loop is the other five scenes,
+50 seconds.
 
 ## What it is for
 
@@ -29,8 +32,9 @@ inside a playlist.
 - **A seamless loop.** Each scene's clock has been running since its
   hand-over began, so the wrap from the status board back to the welcome
   card is as smooth as any other (`psanim check` reports the join).
-- **Live tiles.** The clock, the digits, the countdown to 11:30, the
-  greeting ("Good morning" until noon), the NOW and NEXT marks on the
+- **Live tiles.** The clock, the digits, the countdown to the next event
+  that has not started (the day's list is in `clock.ps` and `events.ps`),
+  the greeting ("Good morning" until noon), the NOW and NEXT marks on the
   events and the weekday all read `weektime`, which is `/Day` and `/Time`
   plus the playlist's clock: no scene has a clock of its own. The weather
   card's temperature is `/outdoor signal` (14 when there is none).
@@ -48,7 +52,7 @@ inside a playlist.
   55 inch screen; the labels (card captions, rooms, NOW and NEXT, 3.3 to 3.8
   vmin) are fine print, for people who walk up to read them.
 
-The film is a recording of one moment (10:02, Tuesday): a real display
+The film is a recording of one moment (11:45, Tuesday): a real display
 would pass the real time, and a live page would set a `weektime` signal
 (`/Clock /signal`) so the clock keeps going after the loop wraps.
 
@@ -64,6 +68,6 @@ psanim check  gallery/signage/signage.ps
 psanim sheet  gallery/signage/signage.ps --seam 6 -o seam.png
 psanim render gallery/signage/signage.ps -o signage.mp4
 psanim render gallery/signage/signage.ps --param Portrait=1 -o portrait.mp4
-psanim render gallery/signage/signage.ps --param Day=wed --param Time=11:59:30 -o lunch.mp4
+psanim render gallery/signage/signage.ps --param Time=10:02 -o morning.mp4   # before lunch: five scenes, 50 s
 psanim render gallery/signage/signage.ps --signals outdoor.csv -o live.mp4   # outdoor: a column of temperatures
 ```

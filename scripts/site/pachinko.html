@@ -1,0 +1,42 @@
+<section class="play pachinko">
+  <h1>Pachinko</h1>
+  <p class="lede">A pachinko machine written in PostScript on psanim's physics library, running live in this page: the engine, compiled to WebAssembly, steps every ball against the brass nails as you play.</p>
+  <div class="pk-grid">
+    <div class="pk-machine">
+      <psanim-widget id="machine" src="widgets/pachinko.ps" time="run" fps="30" aria-label="A pachinko machine: press and hold to launch"></psanim-widget>
+      <p id="machine-error" class="pk-error" role="alert" hidden></p>
+    </div>
+    <div class="pk-about">
+      <h2>How to play</h2>
+      <p><b>Press and hold</b> the machine: the knob turns and the gauge fills. <b>Let go</b> to fire one ball at that power. <b>Hold until the gauge is full</b> for a steady stream until you let go. A mouse or a finger both work.</p>
+      <p>The two side pockets pay 10 balls. The start pocket under the display pays 3 and spins the reels; three of a kind is the jackpot. You start with 100 balls; at 0, press again for 100 more.</p>
+      <p class="links">{{SOURCE}} · <a href="libraries/physics.html">the physics library</a> · <a href="widgets/mac.html">on your Mac</a> (a floating widget)</p>
+      <h2>Or watch a session</h2>
+      <p>A scripted session, rendered by the command line from <code>widgets/pachinko-session.csv</code>: two soft shots, then a held stream that lands in the start pocket and hits the jackpot.</p>
+      {{FILM}}
+      <pre class="code cmd"><code>{{CMD}}</code></pre>
+    </div>
+  </div>
+</section>
+<style>
+  .pachinko .pk-grid { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 34px; align-items: start; margin-top: 18px; }
+  .pachinko psanim-widget { display: block; width: 100%; max-width: 400px; border-radius: 10px; overflow: hidden;
+                            touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+  .pachinko .pk-about h2 { margin: 28px 0 10px; }
+  .pachinko .pk-about h2:first-child { margin-top: 0; }
+  .pachinko .pk-about h2 + p, .pachinko .pk-about p { max-width: 62ch; }
+  .pachinko .pk-about video { width: 100%; max-width: 300px; border-radius: 8px; border: 1px solid var(--line); background: #05060a; display: block; margin: 0 0 12px; }
+  .pachinko .pk-error { color: #ffb3a8; font-size: 14px; }
+  @media (max-width: 760px) { .pachinko .pk-grid { grid-template-columns: minmax(0, 1fr); } }
+</style>
+<script type="module">
+  import "./widget.js";
+  const machine = document.getElementById("machine");
+  // A long press must not open the context menu or select the page under a finger.
+  machine.addEventListener("contextmenu", (e) => e.preventDefault());
+  machine.addEventListener("psanim-error", (e) => {
+    const p = document.getElementById("machine-error");
+    p.textContent = "The machine stopped: " + (e.detail?.message ?? e.detail ?? "an error");
+    p.hidden = false;
+  });
+</script>

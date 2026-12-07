@@ -99,7 +99,8 @@ floats a pachinko machine (`widgets/pachinko.ps`) above your windows.
 Hold it to turn the knob and let go to fire a ball at the gauge's power;
 hold until the gauge is full to fire a stream. Command-drag moves it. Only the desktop window takes presses: the menu
 bar shows a small machine with its own count (a separate copy, so it does
-not follow the game), and its panel does not take clicks.
+not follow the game), and its panel does not take clicks. To try it
+without the app, [play it in your browser](https://pscatlabs.github.io/psanim/pachinko.html).
 
 ## Your own widgets.json
 

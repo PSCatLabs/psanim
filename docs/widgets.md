@@ -54,6 +54,12 @@ page](widgets-guide/web.md) and [Writing your own](widgets-guide/writing.md).
   widget's `scale` attribute reopens the movie when it changes (for this
   page, which draws a visualizer at the size it fills, and smaller when
   the computer cannot keep up).
+- **The pachinko page** (#369): `widgets/pachinko.ps` in a
+  `<psanim-widget>` on the docs site's [`pachinko.html`](https://pscatlabs.github.io/psanim/pachinko.html), with
+  the `click` event and the `mousedown` signal the widget gives every
+  movie, and its scripted session (`widgets/pachinko-session.csv`)
+  rendered as a film beside it. The page is built by
+  `scripts/build_site.py` from `scripts/site/pachinko.html`.
 - **A native static library for desktop hosts** (`crates/psanim-ffi`,
   issue #160): the browser engine's operations behind a C ABI
   (`crates/psanim-ffi/include/psanim.h`), by handle, so a process holds
