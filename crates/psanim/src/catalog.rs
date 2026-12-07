@@ -52,10 +52,7 @@ pub const CATALOG: &[(&str, &str)] = &[
 pub const VISUALIZERS: &[(&str, &str)] = &[
     ("bars", include_str!("../catalog/visualizers/bars.ps")),
     ("fire", include_str!("../catalog/visualizers/fire.ps")),
-    (
-        "fractal",
-        include_str!("../catalog/visualizers/fractal.ps"),
-    ),
+    ("fractal", include_str!("../catalog/visualizers/fractal.ps")),
     (
         "goniometer",
         include_str!("../catalog/visualizers/goniometer.ps"),
@@ -65,28 +62,19 @@ pub const VISUALIZERS: &[(&str, &str)] = &[
         include_str!("../catalog/visualizers/harmonograph.ps"),
     ),
     ("ink", include_str!("../catalog/visualizers/ink.ps")),
-    (
-        "lasers",
-        include_str!("../catalog/visualizers/lasers.ps"),
-    ),
+    ("lasers", include_str!("../catalog/visualizers/lasers.ps")),
     (
         "murmuration",
         include_str!("../catalog/visualizers/murmuration.ps"),
     ),
     ("neon", include_str!("../catalog/visualizers/neon.ps")),
-    (
-        "orrery",
-        include_str!("../catalog/visualizers/orrery.ps"),
-    ),
+    ("orrery", include_str!("../catalog/visualizers/orrery.ps")),
     ("pets", include_str!("../catalog/visualizers/pets.ps")),
     (
         "ridgelines",
         include_str!("../catalog/visualizers/ridgelines.ps"),
     ),
-    (
-        "scope",
-        include_str!("../catalog/visualizers/scope.ps"),
-    ),
+    ("scope", include_str!("../catalog/visualizers/scope.ps")),
     (
         "spectrum",
         include_str!("../catalog/visualizers/spectrum.ps"),
@@ -99,14 +87,8 @@ pub const VISUALIZERS: &[(&str, &str)] = &[
         "synthwave",
         include_str!("../catalog/visualizers/synthwave.ps"),
     ),
-    (
-        "tunnel",
-        include_str!("../catalog/visualizers/tunnel.ps"),
-    ),
-    (
-        "twiddle",
-        include_str!("../catalog/visualizers/twiddle.ps"),
-    ),
+    ("tunnel", include_str!("../catalog/visualizers/tunnel.ps")),
+    ("twiddle", include_str!("../catalog/visualizers/twiddle.ps")),
     (
         "waterfall",
         include_str!("../catalog/visualizers/waterfall.ps"),
