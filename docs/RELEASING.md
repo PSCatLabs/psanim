@@ -239,7 +239,9 @@ lines the test names.
 
 **Versions.** The package's version is the workspace's; `scripts/release.sh`
 sets it (and `build_npm.sh` and a test refuse a mismatch). A candidate
-`X.Y.0-rc.N` is published under the npm tag `next`, never `latest`.
+`X.Y.0-rc.N` is published under the npm tag `next`, never `latest`, and a
+patch to an older series (0.2.1 once 0.3.0 is out) under `release-0.2`, so
+`latest` never moves back.
 
 **What `publish` does.** Before the release goes public, the `publish` job
 sends exactly the tarball the `wasm` job smoke-tested (it is a release asset

@@ -15,7 +15,7 @@ export interface PsAnimErrorInfo {
   /** The operand stack, as PostScript text. */
   stack?: string[];
   /** The procedures that were running, innermost first. */
-  backtrace?: { procedure: string; [key: string]: unknown }[];
+  backtrace?: { procedure: string | null; [key: string]: unknown }[];
   /** For kind "limitexceeded": which limit ("steps", ...). */
   limit?: string;
   /** What the program printed before it failed. */

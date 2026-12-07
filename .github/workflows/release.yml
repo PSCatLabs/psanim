@@ -530,6 +530,15 @@ jobs:
           fi
           tag=latest
           case "$version" in *-*) tag=next ;; esac
+          # A patch to an older series (0.2.1 after 0.3.0) must not take
+          # `latest` back: it goes under its own tag.
+          if [ "$tag" = latest ]; then
+            current=$(npm view "$name" dist-tags.latest 2>/dev/null || true)
+            if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" != "$version" ]; then
+              tag="release-${version%.*}"
+              echo "::notice::$name latest is $current, newer than $version: publishing under the tag $tag"
+            fi
+          fi
           npm publish "$tgz" --provenance --access public --tag "$tag"
           # The registry can take a while to list a new version.
           for _ in 1 2 3 4 5 6 7 8 9 10; do
