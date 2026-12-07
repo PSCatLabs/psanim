@@ -1,0 +1,37 @@
+{
+  "name": "psanim",
+  "version": "0.3.0",
+  "description": "Animation as code: write PostScript movies, check them, look at contact sheets and render MP4, WebM or GIF with the psanim engine. The psanim agent skill plus the psanim MCP server. Uses your installed psanim, or downloads the prebuilt one from the project's GitHub releases on first start (macOS on Apple silicon, Linux x86_64).",
+  "author": {
+    "name": "Jerome Banks",
+    "url": "https://github.com/jeromebanks"
+  },
+  "homepage": "https://github.com/PSCatLabs/psanim",
+  "repository": "https://github.com/PSCatLabs/psanim",
+  "license": "MIT OR Apache-2.0",
+  "icon": "./.claude-plugin/icon.png",
+  "keywords": [
+    "postscript",
+    "animation",
+    "motion-graphics",
+    "video",
+    "mcp"
+  ],
+  "mcpServers": {
+    "psanim": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/psanim-mcp",
+      "args": [
+        "--plugin-out-root=${user_config.output_dir}",
+        "--plugin-project-dir=${CLAUDE_PROJECT_DIR}"
+      ]
+    }
+  },
+  "userConfig": {
+    "output_dir": {
+      "type": "directory",
+      "title": "Render output folder",
+      "description": "Where the psanim tools may save sheets, frames and videos (out_path), and the first folder movies may read. Leave empty to use the project directory. The folder must exist. Applies after the server restarts.",
+      "default": ""
+    }
+  }
+}

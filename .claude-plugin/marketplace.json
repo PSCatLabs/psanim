@@ -1,0 +1,13 @@
+{
+  "name": "psanim",
+  "description": "The Claude Code plugin for psanim, animation as code in PostScript.",
+  "owner": { "name": "Jerome Banks", "url": "https://github.com/jeromebanks" },
+  "plugins": [
+    {
+      "name": "psanim",
+      "source": "./plugin",
+      "description": "Animation as code: write PostScript movies, check them, look at contact sheets and render MP4, WebM or GIF with the psanim engine. The psanim agent skill plus the psanim MCP server. Uses your installed psanim, or downloads the prebuilt one from the project's GitHub releases on first start (macOS on Apple silicon, Linux x86_64).",
+      "category": "design"
+    }
+  ]
+}

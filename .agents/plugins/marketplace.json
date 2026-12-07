@@ -1,0 +1,20 @@
+{
+  "name": "psanim",
+  "interface": {
+    "displayName": "psanim"
+  },
+  "plugins": [
+    {
+      "name": "psanim",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Design"
+    }
+  ]
+}

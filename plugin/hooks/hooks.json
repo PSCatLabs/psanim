@@ -1,0 +1,15 @@
+{
+  "description": "Tell the user and the agent when psanim is missing and whether the plugin will download it (scripts/psanim-mcp --hook; it never downloads itself). The command runs in sh, Git Bash and PowerShell alike.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"${CLAUDE_PLUGIN_ROOT}/scripts\"; ./psanim-mcp --hook"
+          }
+        ]
+      }
+    ]
+  }
+}
