@@ -55,6 +55,22 @@ i 0.08 { dot } staggered</pre></div>
 </section>
 
 <section class="band">
+  <h2>Play it: a pachinko machine</h2>
+  <p class="lede">A whole game in one PostScript file, on the physics library: balls, brass nails, pockets, three reels and a jackpot, running live in the page. Press and hold to launch, let go to fire.</p>
+  <div class="cta">
+    <a class="btn primary" href="pachinko.html">Play pachinko</a>
+    <a class="btn" href="visualizers.html">Audio visualizers</a>
+    <a class="btn" href="widgets.html">Live widgets</a>
+  </div>
+</section>
+
+<section class="band">
+  <h2>The libraries</h2>
+  <p class="lede">Layout and themes, named motions, type, diagrams, code, charts, ink, storytelling and physics: PostScript libraries a movie loads with <code>/pkstage use</code>. Each chapter is a cookbook of runnable examples, every one shown playing under its code.</p>
+  <div class="cta">{{LIBRARIES}}</div>
+</section>
+
+<section class="band">
   <h2>Why any frame can be rendered alone</h2>
   <p class="lede">The program's setup runs once. Then the interpreter's memory is checkpointed with PostScript's own <code>save</code>, and every frame begins by rolling back to it. Whatever a frame does to memory is gone before the next. Measured cost of the rollback: nothing you can see.</p>
   {{LIFECYCLE}}

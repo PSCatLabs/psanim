@@ -109,6 +109,9 @@ when it arrives and by what motion.
   ([writing one](docs/widgets-guide/writing.md#writing-a-visualizer));
   `./play-visualizer.sh -v NAME SONG` plays a song with one on the Mac
   (`-f`: full screen).
+- **A pachinko machine** (`widgets/pachinko.ps`): a game on the physics
+  library, [to play in a browser](https://pscatlabs.github.io/psanim/pachinko.html)
+  or float on the Mac's desktop ([the guide](docs/widgets-guide/mac.md)).
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and
