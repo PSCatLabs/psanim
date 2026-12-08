@@ -109,14 +109,16 @@ when it arrives and by what motion.
   ([writing one](docs/widgets-guide/writing.md#writing-a-visualizer));
   `./play-visualizer.sh -v NAME SONG` plays a song with one on the Mac
   (`-f`: full screen).
-- **A pachinko machine** (`widgets/pachinko.ps`): a game on the physics
-  library, [to play in a browser](https://pscatlabs.github.io/psanim/pachinko.html)
+- **Pachinko games** (`widgets/pachinko.ps`, `widgets/abyss.ps`): games on
+  `/pkpachinko use`, a toolkit where a board is data, the game is hooks and
+  the look is a skin ([the chapter](skills/psanim/references/pachinko.md)).
+  Starfall is [to play in a browser](https://pscatlabs.github.io/psanim/pachinko.html)
   or float on the Mac's desktop ([the guide](docs/widgets-guide/mac.md)).
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
   enters`), kinetic type, diagrams with flowing edges, code panels and
   animated diffs, charts that move between datasets, brush marks, balls
-  that bounce off pins into pockets. About 170 more words in eleven
+  that bounce off pins into pockets, pachinko games. About 200 more words in twelve
   libraries, written in PostScript.
   [Design](docs/vocabulary-design.md), [evaluation](docs/vocabulary-evaluation.md).
 - **A gallery** (`gallery/`): forty-five films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
