@@ -843,25 +843,26 @@ impl Cache {
         e.used = clock;
         // The latest known state at or before n: the grid, a checkpoint,
         // or one of this movie's own recent states.
-        let mut from: (u64, &[u8], bool) = (0, &e.base, true);
+        let mut from: (u64, &[u8]) = (0, &e.base);
         for (g, st) in &e.checkpoints {
             if *g <= n && *g > from.0 {
-                from = (*g, st, true);
+                from = (*g, st);
             }
         }
         for (g, st) in &recent.states {
             if *g <= n && *g >= from.0 {
-                from = (*g, st, false);
+                from = (*g, st);
             }
         }
-        let (start, mut state, shared) = (from.0, from.1.to_vec(), from.2);
+        let (start, mut state) = (from.0, from.1.to_vec());
         let every = e.every;
-        // From a shared state, the lock is held while stepping: another
-        // movie that wants this grid waits, then starts from the
-        // checkpoints this one leaves, rather than doing the same work. From
-        // this movie's own state (a render in order) no one else would
-        // start there, so the others are not kept waiting.
-        if !shared {
+        // A walk past the next checkpoint (a cold seek) holds the lock
+        // while it steps: another movie that wants this grid waits, then
+        // starts from the checkpoints this one leaves rather than doing the
+        // same work. A shorter one (a render in order) steps unlocked, so
+        // the others are not kept waiting; at most an interval is done
+        // twice.
+        if n - start <= every {
             store = None;
         }
         let len = base.len() as u64;
