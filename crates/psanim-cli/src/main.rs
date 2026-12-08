@@ -674,6 +674,9 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let load_started = Instant::now();
     let mut movie = Movie::load(&source, &opts)?;
     let load_ms = load_started.elapsed().as_secs_f64() * 1e3;
+    // A `cachedlayer` whose key does not name its whole picture is found
+    // here: its procedure is drawn again on every use and compared.
+    movie.set_layer_cache_verify(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
     let count = if c.has("all") {

@@ -520,7 +520,7 @@ const MAX_SPARES: usize = 3;
 
 /// A canvas-sized page `w` by `h` from the spares, with the rectangle
 /// outside which it is transparent, or a new transparent one.
-fn take_spare(ctx: &Shared, w: u32, h: u32) -> Result<(Page, [usize; 4]), PsError> {
+pub(crate) fn take_spare(ctx: &Shared, w: u32, h: u32) -> Result<(Page, [usize; 4]), PsError> {
     let mut c = ctx.borrow_mut();
     while let Some((p, dirty)) = c.spares.pop() {
         if (p.width(), p.height()) == (w, h) {
@@ -822,6 +822,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     crate::playlist::install(interp, ctx);
     crate::ca::install(interp, ctx);
     crate::physics::install(interp, ctx);
+    crate::layercache::install(interp, ctx);
     // --- declaration ----------------------------------------------------
     reg(interp, ctx, ".animation", |i, ctx| {
         let decl = i.pop_value()?;

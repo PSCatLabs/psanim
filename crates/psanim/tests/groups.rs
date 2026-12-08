@@ -290,6 +290,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("SHAPES 0.5 vignette", "`vignette`"),
     ("SHAPES 0.3 filmgrain", "`filmgrain`"),
     ("beginlayer SHAPES 1 endlayer", "`beginlayer`"),
+    ("/k { SHAPES } cachedlayer", "`cachedlayer`"),
 ];
 
 #[test]

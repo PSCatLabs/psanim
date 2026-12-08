@@ -56,6 +56,49 @@ paint preset. `/Seed` is ignored by the presets that draw from `rand`
 Dry media (chalk, crayon, charcoal, drykit's `dkstroke`) do not need a
 clip: they grow. See the next section.
 
+### Build the texture once: `cachedlayer`
+
+A body that draws a whole textured stroke is built again on every frame
+for the sliver the clip lets through: a chalk or paint stroke revealed
+over a second costs thirty strokes. `key { ... } cachedlayer` draws the
+body once on a layer of its own (with no clip), keeps its pixels, and
+puts them down through the clip in force; later calls with the same key
+only put the pixels down. Put it inside the reveal, around the drawing:
+
+```postscript
+ground
+newpath 70 180 moveto 220 300 400 60 570 180 curveto
+0.3 3 /cubic-inout tween 46 {
+  /ribbon {
+    /accent ink 1.2 setlinewidth
+    0 1 60 { /i exch def
+      newpath 70 180 moveto 220 300 400 60 570 180 curveto
+      i 60 div pathpoint /a exch def /y exch def /x exch def newpath
+      gsave x y translate a 62 add rotate -22 0 moveto 22 0 lineto stroke grestore
+    } for
+  } cachedlayer
+} revealalong
+```
+
+- **The key names the picture.** Everything the body draws from that
+  differs between strokes goes in it: `[/stroke 3]`, the stroke's index
+  and seed. The graphics state the body inherits (CTM, colour, alpha,
+  line width, dash, font ...), the time scope's length and the component
+  instance are added for you, so a stroke under a moving camera is drawn
+  again each frame (still correct, just not faster). `psanim check` draws
+  the body on every call and fails if one key gave two pictures.
+- **The body must not depend on the moment.** One that reads the clock, a
+  signal or `rand` is drawn every time and never kept. It starts with no
+  current path, forgets what it defines, must leave the operand and
+  dictionary stacks as it found them, and prints only when it is drawn. Seed paintkit
+  with `N srand` before the brush (above) and that seed is the key.
+- **Not byte for byte the same as drawing directly.** The body is drawn
+  on a transparent layer, then put down: translucent marks (chalk,
+  watercolour) round differently from marks laid straight on the canvas,
+  by a few levels where they overlap. A frame is the same however it is
+  reached (played, sought, on any thread, kept or not).
+- Each movie keeps up to 64 MiB of pixels, least recently used out first.
+
 ## Dry media: grow the stroke itself
 
 `dcchalk`, `dkstroke`, `dycrayon` and `dhstroke` take `/From` and `/To`

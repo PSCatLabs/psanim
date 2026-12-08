@@ -279,7 +279,12 @@ Full reasoning in `docs/architecture.md`.
 
 1. **Frames are pure by rollback.** Setup once, `save`, and every frame
    starts with `restore save`. Do not add state that survives a frame
-   outside the explicit modes.
+   outside the explicit modes. Two caches survive frames on the host
+   side and are not state: `cellsteps`' generations and `cachedlayer`'s
+   pixels (#171, `src/layercache.rs`). Each is a function of its key, and
+   a frame comes out the same with or without it; the cache-layer tests
+   (`tests/layercache.rs`) render every frame warm, cold, in reverse, at
+   budget 0, with eviction and on four threads, and compare.
 2. **Time scopes are host state**, a stack in `Ctx`; combinators are
    `native-decide + PostScript-exec` pairs because a native operator
    cannot call a procedure. The prelude never `begin`s a dictionary

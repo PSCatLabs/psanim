@@ -302,6 +302,10 @@ Cures, in order:
    default for a pure movie).
 4. For a picture that only accumulates (a painting), use `/Persist true`
    so each frame paints only what is new (modes.md).
+5. A textured stroke drawn whole every frame and clipped to what the pen
+   has covered (chalk, paint): wrap the drawing in `key { ... }
+   cachedlayer` so its texture is built once (ink.md). Chalk Proof went
+   from about 30 to about 4 ms a frame.
 
 ## `check` warns that the code before `animation` runs twice
 
