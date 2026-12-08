@@ -232,9 +232,9 @@ today:
 
 Roughly in order of value:
 
-1. **Depend on a released PSCat.** The host API is merged in PSCat's
-   `main`; no release contains it yet. (The
-   vocabulary work needed no further PSCat changes.)
+1. **Depend on a released PSCat.** Done (#1): psanim depends on PSCat
+   0.8.0 from crates.io, which carries the host API. Publishing psanim
+   itself is #4.
 2. **A Worker-based browser player** with a time budget, and export from
    the page through WebCodecs.
 3. **An MCP server** (`psanim-mcp`): `check`, `frame`, `sheet` and

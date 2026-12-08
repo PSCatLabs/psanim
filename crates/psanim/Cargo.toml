@@ -3,6 +3,10 @@ name = "psanim"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Programmable animation in PostScript: an engine that renders any moment of a PostScript movie, on the PSCat interpreter"
+readme = false
 
 [dependencies]
 pscat.workspace = true

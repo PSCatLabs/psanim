@@ -16,9 +16,13 @@ Each archive also carries `README.md`, psanim's two licences, and under
 PSCat's fonts (Liberation, TeX Gyre and others), which have their own
 licences.
 
-psanim is not published to crates.io: it depends on PSCat through git,
-which crates.io refuses. The npm package is the one registry psanim publishes to (the
-owner sets that up once: [The npm package](#the-npm-package)); there is no
+psanim is not published to crates.io yet. Since #1 it depends on PSCat
+0.8.0 from crates.io rather than through git (which crates.io refuses), and
+`cargo publish --dry-run -p psanim` passes; publishing is #4, which also
+has to give `psanim-cli`, `psanim-ffi` and `psanim-wasm` a version on their
+`psanim` path dependency (and teach `scripts/release.sh` to move it).
+The npm package is the one registry psanim publishes to (the owner sets
+that up once: [The npm package](#the-npm-package)); there is no
 announcement unless the owner sends one.
 
 After the one-time setup below, a release is: cut or update `release-X.Y`,

@@ -3,6 +3,8 @@ name = "psanim-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 description = "The psanim command-line tool: preview, check and render PostScript animations"
 
 [[bin]]

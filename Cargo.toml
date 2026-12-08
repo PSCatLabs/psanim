@@ -7,13 +7,13 @@ version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.88"
+repository = "https://github.com/PSCatLabs/psanim"
 
 [workspace.dependencies]
-# PSCat's main, its development branch (0.8.0 is not released);
-# Cargo.lock pins the revision
-# (see docs/pscat-integration.md for how to move it or build against a
-# local checkout).
-pscat = { git = "https://github.com/PSCatLabs/pscat", branch = "main", default-features = false }
+# PSCat from crates.io, without its window (winit, softbuffer): psanim
+# uses only the headless library. docs/pscat-integration.md says how to
+# move the version or build against a local checkout.
+pscat = { version = "0.8.0", default-features = false }
 
 [profile.release]
 opt-level = 3

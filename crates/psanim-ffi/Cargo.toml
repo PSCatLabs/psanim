@@ -3,6 +3,8 @@ name = "psanim-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 description = "psanim as a native static library with a C ABI: several movies per process, each on a thread of its own, for desktop hosts"
 
 [lib]

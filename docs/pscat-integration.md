@@ -8,19 +8,56 @@ PSCat to grow, and how the two repositories are built together.
 
 | | |
 |---|---|
-| PSCat repository | https://github.com/PSCatLabs/pscat |
-| Branch | `main`, PSCat's development branch (0.8.0 is not released) |
-| Pinned revision | `dbc1f1d`, recorded in `Cargo.lock` |
-| PSCat version | 0.7.1 (the branch has not bumped it yet) |
+| PSCat | [`pscat` on crates.io](https://crates.io/crates/pscat) |
+| Version | 0.8.0 (tag `v0.8.0`, commit `a684c21`), recorded in `Cargo.lock` |
+| Features | none (`default-features = false`) |
+| Repository | https://github.com/PSCatLabs/pscat |
 
-PSCat merged `feature/0.8.0` into `main` at `ef600ee` (PSCatLabs/pscat#1546)
-and retired the branch (kept as the tag `archive/feature-0.8.0`), so psanim
-follows `main` from that revision. Since `486ba2b` it brings a redrawn
-`#` in `/Pinpoint-Sparse` and operators that charge the step and memory
-limits before they work (`copy`, `array`, `aload`, `putinterval`, `bind`);
-no host API changed.
+Since #1 psanim depends on a released PSCat from crates.io, not on a git
+revision of PSCat's `main`: crates.io refuses a crate with a git
+dependency, so this is what lets psanim itself be published. Before it,
+psanim followed `main` (from `ef600ee`, where PSCat merged
+`feature/0.8.0`, PSCatLabs/pscat#1546) pinned at `dbc1f1d`, 0.7.1.
 
-`dbc1f1d` (#170) brought:
+0.8.0 (#1, with #187 folded in) brought, from `dbc1f1d`:
+
+- **Faster dry media**: drykit's catch carries its values on the stack
+  and builds its knuckles in one native call (PSCatLabs/pscat#1587,
+  #1604, #1608), and the haze field runs through kernels (#1588). All
+  byte-identical. Chalk Proof and Chalk Lecture load and render about
+  twice as fast (`docs/benchmarks.md`, "PSCat 0.8.0 and the chalk films").
+- **PNG metadata** (PSCatLabs/pscat#1071): `Page::to_png` now writes a
+  `Software = pscat X.Y.Z` text chunk. psanim writes its PNGs through
+  `psanim::encode_png`, which leaves every text chunk out
+  (`Page::to_png_with(&Metadata::none())`), as psanim's PNGs were before.
+  So a PSCat upgrade that changes no pixel changes no byte, and a byte
+  comparison of sheets stays the check for a version move.
+- **`no_glyph` in the UTF-8 check** (PSCatLabs/pscat#1556): UTF-8 shown in
+  a Type 3 font with no glyph at those bytes (the pixel faces, `/Phosphor`
+  and the rest) is reported too. `check` and `frame` say to show it in a
+  face that reads UTF-8, since `unicodefont` cannot help there, where for
+  an outline face they still suggest `unicodefont`.
+- Additive, not used by psanim yet: hit regions (`hitregion`,
+  `Interp::hit_regions_at`, PSCatLabs/pscat#1565, for widgets' hit
+  regions), shown text out of a raster render
+  (`Interp::set_text_recording`, `shown_text`, #1563; off by default), the
+  `/redraw` convention (#1564, #1626), transfer functions and halftone
+  screens (#1267, #1268; no psanim film or library calls `settransfer`,
+  `setscreen` or `sethalftone`), PSCat's own C ABI (#1562), a per-interpreter
+  memory limit (`Limits::max_interp_memory`, #1567) and a wasm clock
+  (`ps_set_clock_ms`, #1583). psanim's browser build does not need the
+  wasm clock: `realtime` and `usertime` read movie time through
+  `ClockSource::host` in every build.
+- Not in 0.8.0, so not here: shown text's clip, angle and ink box
+  (PSCatLabs/pscat#1652), `<< >>` keeping the first of a repeated key
+  (#1727; 0.8.0 keeps the last, as before: #281 is for 0.9.0), and
+  `Interp::host_save` / `host_restore` (#1736; #282 is for 0.9.0).
+
+The check for the move: the gate on Rust 1.100.1 with no other source
+change than the above, and 16-frame sheets of all 46 gallery films and
+the catalog sheet, byte-identical with `dbc1f1d`'s.
+
+Earlier, on `main`: `dbc1f1d` (#170) brought:
 
 - **Drykit's part mode (chalk grown with `/From /To`):** PSCatLabs/pscat#1420,
   a growing stroke's `/Tilt` lanes cut where the stroke is cut, and
@@ -55,11 +92,11 @@ frames changed, where they show a `%`.
 The host API psanim needs was developed on `feature/psanim-library-api`
 (PR [#1410](https://github.com/PSCatLabs/pscat/pull/1410), issue
 [#1403](https://github.com/PSCatLabs/pscat/issues/1403)) and merged into
-0.7.1; `main` carries it forward.
+0.7.1.
 
 ## Building both together
 
-Nothing to check out: Cargo fetches PSCat.
+Nothing to check out: Cargo fetches PSCat from crates.io.
 
 ```sh
 cargo build --release
@@ -70,23 +107,58 @@ The dependency is declared once, in the workspace `Cargo.toml`:
 
 ```toml
 [workspace.dependencies]
-pscat = { git = "https://github.com/PSCatLabs/pscat", branch = "main", default-features = false }
+pscat = { version = "0.8.0", default-features = false }
 ```
 
-`Cargo.lock` pins the revision, so a build is reproducible. To move to
-the branch's current head, run `cargo update pscat`, then the tests, and
-update the table above.
+`default-features = false` leaves out PSCat's window (winit, softbuffer):
+psanim uses only the headless library, and turns on no other feature.
+`Cargo.lock` records the exact version and its checksum, so a build is
+reproducible.
 
-To build against a local PSCat checkout (to try a change in both at
-once) without editing the manifest:
+### Moving to another PSCat version
+
+1. Change the version in the workspace `Cargo.toml` (`"0.8.0"` accepts
+   any 0.8.x; a new minor, such as 0.9.0, needs the line changed), then
+   `cargo update -p pscat` (or `cargo update -p pscat --precise 0.8.1`).
+   Only pscat's entry in `Cargo.lock` should move; `git diff Cargo.lock`
+   shows whether anything else did.
+2. Run the gate on the pinned toolchain (`quality_gate` in `SDLC.md`),
+   `cargo build` on the MSRV (`rust-version` in `Cargo.toml`), the wasm
+   build (`scripts/build_wasm.sh`) and `cargo publish --dry-run -p psanim`.
+3. Render a 16-frame sheet of every gallery film, and the catalog sheet,
+   with the old binary and the new one, and compare the files
+   (`docs/DEVELOPMENT.md`, "Moving the PSCat version").
+4. Update the table and the list above, and the measurements a change
+   touches (`docs/benchmarks.md`).
+
+A pre-release or an unreleased fix is tried the same way, with a git
+source in place of the version (`pscat = { git = "https://github.com/PSCatLabs/pscat",
+tag = "v0.9.0-rc.1", default-features = false }`). While the manifest
+has a git source, psanim cannot be published to crates.io.
+
+### Building against a local PSCat checkout
+
+To try a change in both at once, point Cargo at the checkout without
+editing the manifest:
 
 ```sh
 cargo test --release --config 'paths=["/path/to/pscat"]'
 ```
 
-`default-features = false` leaves out PSCat's window (winit, softbuffer):
-psanim uses only the headless library.
+A `paths` override replaces the crates.io source whatever version the
+checkout's `Cargo.toml` says (PSCat's `main` can still read 0.7.1 after
+0.8.0 is released), and leaves `Cargo.lock` alone.
 
+A `[patch]` does the same through the lock:
+
+```sh
+cargo test --release --config 'patch.crates-io.pscat.path="/path/to/pscat"'
+```
+
+It applies only when the checkout's version satisfies the manifest's
+(`0.8.x` for `"0.8.0"`); otherwise Cargo warns that the patch "was not
+used in the crate graph" and builds the crates.io release. It rewrites
+pscat's entry in `Cargo.lock`: do not commit that.
 
 ## What psanim uses from PSCat
 
@@ -107,7 +179,7 @@ Only the supported, documented API (`docs.rs` surface), nothing hidden:
 | cancel a render | `Interp::set_interrupt`, `PsError::Interrupted` | yes |
 | survive a panic in a run | `PsError::Panicked`, `Interp::poisoned` | yes (PSCatLabs/pscat#1560) |
 | make `realtime` and `usertime` read movie time | `Interp::set_clock_source`, `host::ClockSource::host` | yes (PSCatLabs/pscat#1566) |
-| encode PNGs, lay out contact sheets | `Page::to_png`, `pscat::sheet` | |
+| encode PNGs, lay out contact sheets | `Page::to_png_with` (with `Metadata::none()`), `pscat::sheet` | `to_png_with` (0.8.0) |
 | roll frames back | the PostScript operators `save` / `restore` | |
 | know whether a transparency group is open, and which | `Interp::open_group_count`, `innermost_group_serial` (0.8.0, experimental) | yes (PSCatLabs/pscat#1494) |
 
@@ -132,19 +204,6 @@ as any embedder would. PSCat's full suite passes with them (3688 tests,
 
 Compatibility: additive only. `PsError` gains the `Interrupted` variant
 (the enum is `#[non_exhaustive]`).
-
-## Moving to a released PSCat
-
-When a PSCat release contains the host API (it is merged in `main`,
-not yet released), psanim's one dependency line becomes
-
-```toml
-pscat = { version = "0.7.1", default-features = false }
-```
-
-and nothing else changes: psanim uses no hidden module and no path into
-PSCat's source tree. Until then the Rust crate API is, by PSCat's own
-`docs/STABILITY.md`, experimental, so psanim pins the revision above.
 
 ## What PSCat could still grow
 

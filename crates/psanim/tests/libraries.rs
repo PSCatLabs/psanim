@@ -3101,6 +3101,42 @@ fn pixel_faces_stay_byte_fonts() {
     assert_eq!(out, ["3", "1"]);
 }
 
+#[test]
+fn utf8_in_a_pixel_face_is_a_check_warning() {
+    // A pixel face has no glyph past ASCII (PSCat 0.8.0's `no_glyph`, #1556):
+    // the warning says to change face, since `unicodefont` cannot help.
+    let mut m = load(
+        "/scene { 1 setgray /Phosphor pixelface 16 scalefont setfont 4 40 moveto (CAFÉ) show } def",
+    );
+    m.render_at(0.0).unwrap();
+    m.render_at(1.0).unwrap();
+    let w = m.text_warnings();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].contains("/Phosphor")
+            && w[0].contains('É')
+            && w[0].contains("no glyph")
+            && w[0].contains("reads UTF-8")
+            && !w[0].contains("findfont unicodefont"),
+        "{w:?}"
+    );
+    // An outline face still gets the `unicodefont` advice.
+    let mut m =
+        load("/scene { /Helvetica findfont 20 scalefont setfont 10 20 moveto (café) show } def");
+    m.render_at(0.0).unwrap();
+    let w = m.text_warnings();
+    assert!(
+        w.len() == 1 && w[0].contains("unicodefont") && !w[0].contains("no glyph"),
+        "{w:?}"
+    );
+    // ASCII in the pixel face is fine.
+    let mut m = load(
+        "/scene { 1 setgray /Phosphor pixelface 16 scalefont setfont 4 40 moveto (READY.) show } def",
+    );
+    m.render_at(0.0).unwrap();
+    assert!(m.text_warnings().is_empty(), "{:?}", m.text_warnings());
+}
+
 // --- edge cases from the pre-release review (#231) ---------------------------
 
 #[test]

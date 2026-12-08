@@ -64,7 +64,8 @@ cp "$ROOT"/web/*.js "$ROOT/web/psanim.wasm" "$STAGE/"
 cp "$ROOT/LICENSE-MIT" "$ROOT/LICENSE-APACHE" "$STAGE/"
 pscat=$(cd "$ROOT" && cargo metadata --format-version 1 --locked |
   node -e 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); const p = m.packages.find((p) => p.name === "pscat"); console.log(p.manifest_path.replace(/[\\/][^\\/]*$/, ""))')
-for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+# The crates.io package (#1) has no LICENSE-CC0 (PSCatLabs/pscat#1767), as in release.yml.
+for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
   cp "$pscat/$f" "$STAGE/third-party/pscat/$(echo "$f" | tr / -)"
 done
 echo "staged ${STAGE#"$ROOT"/}, version $NPM_VERSION"
@@ -83,7 +84,7 @@ expected = {
     *(f for f in os.listdir(src) if f.endswith(".d.ts")),
     *(f for f in os.listdir(os.path.join(src, "..", "web")) if f.endswith(".js")),
     *(f"third-party/pscat/{n}" for n in (
-        "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-OFL", "LICENSE-CC0", "THIRD_PARTY_NOTICES.md",
+        "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-OFL", "THIRD_PARTY_NOTICES.md",
         "fonts-LICENSE", "licenses-assets.json")),
 }
 got = {f["path"] for f in info["files"]}

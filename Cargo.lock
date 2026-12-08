@@ -236,8 +236,9 @@ dependencies = [
 
 [[package]]
 name = "pscat"
-version = "0.7.1"
-source = "git+https://github.com/PSCatLabs/pscat?branch=main#dbc1f1d7bbc1f5e9043d2cec80e383455a914905"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e6c263d40822daecf2d514506756bf88a538b28b93a010feb9ff8144fb86cfc"
 dependencies = [
  "flate2",
  "libc",

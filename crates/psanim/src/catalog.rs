@@ -50,66 +50,48 @@ pub const CATALOG: &[(&str, &str)] = &[
 /// They are not catalog entries (`psanim catalog` does not list them); the
 /// showcase, which places the others, is not among them.
 pub const VISUALIZERS: &[(&str, &str)] = &[
-    ("bars", include_str!("../../../widgets/visualizers/bars.ps")),
-    ("fire", include_str!("../../../widgets/visualizers/fire.ps")),
-    (
-        "fractal",
-        include_str!("../../../widgets/visualizers/fractal.ps"),
-    ),
+    ("bars", include_str!("../catalog/visualizers/bars.ps")),
+    ("fire", include_str!("../catalog/visualizers/fire.ps")),
+    ("fractal", include_str!("../catalog/visualizers/fractal.ps")),
     (
         "goniometer",
-        include_str!("../../../widgets/visualizers/goniometer.ps"),
+        include_str!("../catalog/visualizers/goniometer.ps"),
     ),
     (
         "harmonograph",
-        include_str!("../../../widgets/visualizers/harmonograph.ps"),
+        include_str!("../catalog/visualizers/harmonograph.ps"),
     ),
-    ("ink", include_str!("../../../widgets/visualizers/ink.ps")),
-    (
-        "lasers",
-        include_str!("../../../widgets/visualizers/lasers.ps"),
-    ),
+    ("ink", include_str!("../catalog/visualizers/ink.ps")),
+    ("lasers", include_str!("../catalog/visualizers/lasers.ps")),
     (
         "murmuration",
-        include_str!("../../../widgets/visualizers/murmuration.ps"),
+        include_str!("../catalog/visualizers/murmuration.ps"),
     ),
-    ("neon", include_str!("../../../widgets/visualizers/neon.ps")),
-    (
-        "orrery",
-        include_str!("../../../widgets/visualizers/orrery.ps"),
-    ),
-    ("pets", include_str!("../../../widgets/visualizers/pets.ps")),
+    ("neon", include_str!("../catalog/visualizers/neon.ps")),
+    ("orrery", include_str!("../catalog/visualizers/orrery.ps")),
+    ("pets", include_str!("../catalog/visualizers/pets.ps")),
     (
         "ridgelines",
-        include_str!("../../../widgets/visualizers/ridgelines.ps"),
+        include_str!("../catalog/visualizers/ridgelines.ps"),
     ),
-    (
-        "scope",
-        include_str!("../../../widgets/visualizers/scope.ps"),
-    ),
+    ("scope", include_str!("../catalog/visualizers/scope.ps")),
     (
         "spectrum",
-        include_str!("../../../widgets/visualizers/spectrum.ps"),
+        include_str!("../catalog/visualizers/spectrum.ps"),
     ),
     (
         "starfield",
-        include_str!("../../../widgets/visualizers/starfield.ps"),
+        include_str!("../catalog/visualizers/starfield.ps"),
     ),
     (
         "synthwave",
-        include_str!("../../../widgets/visualizers/synthwave.ps"),
+        include_str!("../catalog/visualizers/synthwave.ps"),
     ),
-    (
-        "tunnel",
-        include_str!("../../../widgets/visualizers/tunnel.ps"),
-    ),
-    (
-        "twiddle",
-        include_str!("../../../widgets/visualizers/twiddle.ps"),
-    ),
+    ("tunnel", include_str!("../catalog/visualizers/tunnel.ps")),
+    ("twiddle", include_str!("../catalog/visualizers/twiddle.ps")),
     (
         "waterfall",
-        include_str!("../../../widgets/visualizers/waterfall.ps"),
+        include_str!("../catalog/visualizers/waterfall.ps"),
     ),
 ];
 

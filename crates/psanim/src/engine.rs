@@ -290,11 +290,10 @@ impl Frame<'_> {
             .expect("a frame is a valid page size")
     }
 
-    /// The frame encoded as PNG.
+    /// The frame encoded as PNG ([`encode_png`](crate::encode_png): no
+    /// text chunks).
     pub fn to_png(&self) -> Vec<u8> {
-        self.to_page()
-            .to_png()
-            .expect("encoding to memory cannot fail")
+        crate::encode_png(&self.to_page()).expect("encoding to memory cannot fail")
     }
 }
 
@@ -436,6 +435,10 @@ struct ByteFontText {
     characters: Vec<char>,
     more: bool,
     line: Option<usize>,
+    /// A Type 3 font with no glyph at those bytes (a pixel face such as
+    /// `/Phosphor`): they draw as its `.notdef`, and a Unicode copy of the
+    /// font would not help.
+    no_glyph: bool,
 }
 
 /// The most fonts [`Movie::text_warnings`] names for UTF-8 shown in a byte font.
@@ -483,6 +486,7 @@ fn collect_byte_font_text(interp: &Interp, into: &mut ByteFontReport, lines: boo
             characters: f.characters,
             more: f.more_characters,
             line: f.line.filter(|_| lines),
+            no_glyph: f.no_glyph,
         });
     }
 }
@@ -1665,6 +1669,16 @@ impl Movie {
             .collect();
         for f in &self.byte_font_text.fonts {
             let chars: Vec<String> = f.characters.iter().map(char::to_string).collect();
+            if f.no_glyph {
+                out.push(format!(
+                    "UTF-8 text ({}{}) shown in /{}, a font with no glyph for those characters, so they draw as its .notdef{}. Show them in a face that reads UTF-8 (with `/pkstage use`: `/body 20 face`; `face` and `unicodefont` leave a pixel face reading bytes), or keep to the font's characters",
+                    chars.join(" "),
+                    if f.more { " ..." } else { "" },
+                    f.font,
+                    f.line.map(|l| format!(" (line {l})")).unwrap_or_default(),
+                ));
+                continue;
+            }
             out.push(format!(
                 "UTF-8 text ({}{}) shown in /{}, a font that reads one byte per character, so it draws stray accents or blanks{}. Select the font with `face`, or make it read UTF-8: /{} findfont unicodefont 24 scalefont setfont",
                 chars.join(" "),

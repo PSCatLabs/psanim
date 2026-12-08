@@ -230,6 +230,33 @@ to 58, so loose):
 No difference shows through the noise; the last probe bounds the
 per-operator cost at a few nanoseconds a call at most.
 
+## PSCat 0.8.0 and the chalk films (#1, #187)
+
+Moving from PSCat `dbc1f1d` (0.7.1, git) to 0.8.0 from crates.io brought
+drykit's native catch and knuckles (PSCatLabs/pscat#1587, #1604, #1608),
+byte-identical output, and halved the chalk films' cost. Measured on
+2026-12-07 with `psanim bench gallery/<film>/<film>.ps` (defaults: 48
+frames at 1280x720, persistent), "before" built from `main` at
+`5a8e8bc` and "after" from the #1 branch (the same engine source but for
+the PNG encoder and a warning's wording), both on Rust 1.100.1, three rounds with before and after interleaved,
+on the Apple M4 (10 cores, 16 GB) above under macOS 27.2. **Not a quiet
+machine**: other sessions were building and rendering (load average about
+14), so read the ratios, not the absolute times.
+
+| Film | | Before (3 rounds) | After (3 rounds) | Ratio |
+|---|---|---|---|---|
+| chalk-proof | load | 728, 848, 829 ms | 399, 355, 344 ms | about 2.2x |
+| | heaviest frame | 832, 924, 711 ms | 376, 342, 336 ms | about 2.3x |
+| | mean frame | 22.7, 26.7, 19.9 ms | 10.8, 10.1, 9.9 ms | about 2.2x |
+| chalk-lecture | load | 556, 561, 566 ms | 300, 302, 307 ms | about 1.85x |
+| | heaviest frame | 553, 568, 563 ms | 287, 293, 296 ms | about 1.9x |
+| | mean frame | 15.5, 15.8, 15.8 ms | 8.8, 8.5, 8.5 ms | about 1.8x |
+
+The median frame (about 0.2 ms either way) is a frame that adds no
+stroke: a persistent movie draws each stroke once, so the cost sits in
+the load and the frames where strokes appear. The drychalk row of
+"PSCat's libraries, per frame" above predates this move.
+
 ## What these numbers are not
 
 - Not a comparison with other animation systems: none was run.

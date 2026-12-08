@@ -139,6 +139,21 @@ fn background_is_painted_and_transparent_is_transparent() {
 }
 
 #[test]
+fn pngs_carry_pixels_only() {
+    // PSCat 0.8.0's `Page::to_png` writes `Software = pscat X.Y.Z`; psanim's
+    // PNGs leave every text chunk out, so a PSCat upgrade that changes no
+    // pixel changes no byte.
+    let mut m = load("/scene { 0 0 1 setrgbcolor 0 0 4 4 rectfill } def");
+    let png = m.render_frame(0).unwrap().to_png();
+    for chunk in [b"tEXt", b"iTXt", b"zTXt"] {
+        assert!(!png.windows(4).any(|w| w == chunk), "{chunk:?}");
+    }
+    let page = psanim::Page::transparent(4, 4).unwrap();
+    let sheet = psanim::encode_png(&page).unwrap();
+    assert!(!sheet.windows(4).any(|w| w == b"tEXt"));
+}
+
+#[test]
 fn frames_are_time_addressable() {
     let mut m = load(
         "/n 0 def

@@ -7,9 +7,11 @@ current state lives"). Never commit a status or handoff note.
 
 - **What this is**: an animation engine for PostScript programs, built on
   the PSCat interpreter as a Rust library. `README.md` has the map.
-- **PSCat is a git dependency**: `main` of PSCatLabs/pscat,
-  pinned by `Cargo.lock` (`docs/pscat-integration.md` says how to move
-  the pin or build against a local checkout). A change psanim needs in
+- **PSCat is a crates.io dependency**: `pscat` 0.8.0, with
+  `default-features = false`, recorded in `Cargo.lock`
+  (`docs/pscat-integration.md` says how to move the version or build
+  against a local checkout). A git source for it would stop psanim
+  being published: crates.io refuses a crate with one (#4). A change psanim needs in
   PSCat is an issue there (label `psanim`), not an edit from here. Do
   not push to PSCat, merge there, or touch a PSCat checkout without
   being asked.

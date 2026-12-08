@@ -592,7 +592,7 @@ These would help psanim but are not needed for it to work:
 
 The owner asked whether the widget framework should live in a repository
 of its own, depending on psanim (and through it PSCat) by git pin, as
-psanim depends on PSCat.
+psanim then depended on PSCat.
 
 - **Would move**: `web/widget.js`, `web/widgets.html` (`web/drivers.js`,
   `web/widget-core.js` and `web/widget-worker.js` are the player's too
@@ -611,9 +611,9 @@ psanim depends on PSCat.
   hosts) and copy a built `psanim.wasm` plus `psanim.js` for the web,
   which is a second artifact to version by hand. psanim publishes no
   release (roadmap: not on crates.io), so the pin would be a commit.
-  psanim names PSCat by branch (`Cargo.toml`), and Cargo ignores a
-  dependency's lockfile, so pswidget's own lock would pick a PSCat commit
-  psanim may never have tested, unless pswidget pins PSCat too. Each
+  psanim names PSCat by crates.io version (`0.8.0`, so any 0.8.x), and
+  Cargo ignores a dependency's lockfile, so pswidget's own lock could pick
+  a later 0.8.x psanim never tested, unless pswidget pins PSCat too. Each
   change that crosses the boundary means moving pins, and pswidget's CI
   would build psanim's wasm (today the Pages and release workflows do,
   the release one with the Node smoke test; the `test` job does not run
