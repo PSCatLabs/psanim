@@ -18,7 +18,8 @@
 %     falls in level falls in decibels;
 %   the glow and the trace brighten with the level, which is held for 0.3 s
 %     (pkaudio's heldsignal), as the original's brightness follows the energy.
-% In silence (audioquiet) the beam rests: a flat line on the centre. That
+% In silence (audioquiet) the beam rests: a flat line on the centre, the
+% gain still written as the limit it reached in the quiet hold. That
 % frame reads no waveform and nothing that changes with time, so a live
 % host sleeps through it. A host that gives no waveform (the browser, for
 % now) gets the flat line and the words "no waveform", and sleeps whatever
@@ -175,7 +176,10 @@ ifelse
   /audio.wave.l.0 hassignal {
     audioquiet {
       scflat 0.5 sctrace
-      compact 0 eq { (L+R) scnote } if
+      % the gain the last frame before the quiet showed: by then the level
+      % has been at or below /QuietLevel for longer than the gain's memory,
+      % so it is the limit, and the label does not change at the flip
+      compact 0 eq { (L+R  x) scmaxgain 8 string cvs strcat scnote } if
     } {
       scmeasure
       /scb /audio.level 6 0.05 heldsignal def

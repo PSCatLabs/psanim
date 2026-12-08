@@ -3,7 +3,7 @@
 % l_tunnel). The energy sets how fast the rings rush and twist; the tunnel
 % sways with the bass; every beat launches a bright ring from the far end;
 % every 16 beats the rings change shape (square, hexagon, triangle,
-% circle); the energy lights the rings. In silence the tunnel eases to a stop (windphase, below): a
+% circle); the energy lights the rings. In silence the tunnel eases to a stop (pkaudio's windphase): a
 % still picture, and the host sleeps.
 %
 % Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), and
@@ -38,32 +38,6 @@ ifelse
 /pkaudio use
 << /Gate gate >> audiorules
 
-% /name base k t windphaseat phase     audiophaseat with its stop eased (#345)
-%   audiophase stops dead when audioquiet turns true. From the moment the
-%   sound fell quiet (quietsince) to then, this phase goes on at the speed
-%   it had and slows to a stop, arriving at the very place audiophase stops:
-%   it covers the same ground, a third faster at first (u + u^2 - u^3, u the
-%   share of the quiet hold gone). While the sound plays, and for a time
-%   before the quiet began, it is audiophaseat. A dip that ends within the
-%   hold leaves at most a quarter of its own travel to catch up. It reads
-%   steady things once the quiet has come (give it a t that is steady then).
-/windphaseat {
-  6 dict begin
-    /wpt exch def /wpk exch def /wpb exch def /wpn exch def
-    wpn wpb wpk wpt audiophaseat
-    wpt quietsince sub /QuietFor audiorule div 0 max 1 min
-    dup 0 gt {
-      /wpu exch def
-      wpn wpb wpk quietsince audiophaseat /wpa exch def
-      wpa sub 1 wpu 1 wpu sub mul add mul wpa add
-    } { pop } ifelse
-  end
-} def
-% /name base k windphase phase         the same, now (or, once quiet, when it began plus the hold)
-/windphase {
-  audioquiet { quietsince /QuietFor audiorule add } { now } ifelse windphaseat
-} def
-
 /tnfar 4.5 def          % where rings are launched, and the nearest they are drawn
 /tnevery compact 1 eq { 0.4 } { 0.2 } ifelse def   % a ring every this much travel, beats aside
 /tnspeed 1.8 def        % depth for each unit of travel
@@ -92,7 +66,7 @@ ifelse
     /rnear 0.9 rz div 1 min def
     /rv 0.1 0.55 rnear mul add 0.7 rlit mul rnear sqrt mul add 1 min tnfade mul def
     compact 1 eq {
-      1 setgray  rv 0.7 mul 0.3 add  rr tnrmin sub 2 div 0 max 1 min mul  setalpha 1 setlinewidth
+      1 setgray  rv 0.7 mul 0.3 add  rr tnrmin sub 2 div 0 max 1 min mul  tnalpha mul  setalpha 1 setlinewidth
     } {
       0.56 0.62 0.55 rlit mul sub rv sethsbcolor 1 0.9 rlit mul add setlinewidth
     } ifelse
@@ -113,15 +87,20 @@ ifelse
   } if
 } def
 
+/tnalpha 1 def          % the menu bar's rings' opacity, times this
+
 % The tunnel at rest: ten rings evenly spaced (three in the menu bar), a
 % still picture.
-/tnrest {
-  /tnfade 0.5 def  /tnamp 0.06 def
-  /tndrawn 0 def
+/tnrestrings {
   compact 1 eq
     { [ 0.7 1.3 2.2 ] { 0 0 0 ring } forall }
     { 0 1 9 { 0.7 exch 0.4 mul add 0 0 0 ring } for }
   ifelse
+} def
+/tnrest {
+  /tnfade 0.5 def  /tnamp 0.06 def
+  /tndrawn 0 def
+  tnrestrings
 } def
 
 % The tunnel in motion.
@@ -171,11 +150,13 @@ ifelse
     rs si sv put
   } for
   /tndrawn 0 def
+  /tnalpha tnfade def                   % the menu bar's rings go out too (#351)
   rs {
     compact 1 eq tndrawn 3 ge and { pop exit } if
     aload pop /lit exch def
     dup 0.05 gt { lit 0.2 ph mul 0.3 ph mul ring } { pop } ifelse
   } forall
+  /tnalpha 1 def
 } def
 
 /scene {
@@ -183,7 +164,22 @@ ifelse
   /tnsides0 tnsides 16 audiopattern 4 mod get def
   % at rest with no feed, in silence, or while every level is below the gate
   /tnheld live { /audio.level 15 0.1 heldsignal } { 0 } ifelse def
-  live  audioquiet not and  tnheld 0 gt and { tnmoving } { tnrest } ifelse
+  % In the menu bar, while the sound plays, the rest rings fade in as the
+  % sound falls quiet, over the quiet hold (from quietsince), under the
+  % moving ones, which go out as the level dies: so neither the level
+  % reaching the gate nor audioquiet turning true jumps the picture (#351).
+  % (Tried in the panel too, where the two sets of rings read as a ghost.)
+  compact 0 eq {
+    live  audioquiet not and  tnheld 0 gt and { tnmoving } { tnrest } ifelse
+  } { live  audioquiet not and {
+    tnheld 0 gt { tnmoving } if
+    /tnx now quietsince sub /QuietFor audiorule div 0 max 1 min def
+    tnx 0 gt {
+      /tnfade 0.5 tnx mul def  /tnamp 0.06 def  /tnalpha tnx def  /tndrawn 0 def
+      tnrestrings
+      /tnalpha 1 def
+    } if
+  } { tnrest } ifelse } ifelse
   compact 0 eq {
     % a light at the far end of the tunnel on each beat
     0.15 beatpulse dup 0 gt {

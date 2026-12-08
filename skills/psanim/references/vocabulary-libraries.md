@@ -1080,6 +1080,24 @@ The integral over time of base + k × the signal: a position whose speed follows
 
 `audiophase` as it was at movie time t (now, if t is later): for something launched at t, `audiophase` minus this is how far it has travelled since, at the music's speed. A ring launched on each beat: `/audio.level 0.3 1.2 audiophase  /audio.level 0.3 1.2 0 audiobeattime audiophaseat sub`. For a t in the past it is steady, so it does not keep a frame awake; it costs at most a second of readings more than `audiophase`.
 
+### `windphase`
+
+`/name base k  windphase  phase`
+
+`audiophase` with its stop eased: `audiophase` stops dead the moment `audioquiet` turns true, and this phase, from the moment the sound fell quiet (`quietsince`), goes on at the speed it had and slows to a stop over the quiet hold (/QuietFor), arriving at the very place `audiophase` stops. It covers the same ground, a third faster at first (u + u² − u³, u the share of the hold gone); while the sound plays it is `audiophase`, and a dip that ends within the hold leaves at most a quarter of its own travel to catch up. Once quiet it reads its phase at `quietsince` plus /QuietFor, so a quiet frame can sleep. The quiet is `audio.level`'s whatever signal is integrated. For a grid or a field that should coast to a stop, not halt: `/audio.level 0.4 1 windphase`.
+
+### `windphaseat`
+
+`/name base k t  windphaseat  phase`
+
+`windphase` as it was at movie time t (`audiophaseat` with its stop eased): for a trail, or something launched at t on the same eased clock. It reads steady things once the quiet has come, given a t that is steady then (`quietsince` plus /QuietFor, not `now`).
+
+### `audiorise`
+
+`d  audiorise  u`
+
+How much of the last d seconds the sound has been heard, 0 to 1: how far the running clock `/audio.level 1 0 audiophase` (which stops in a quiet and runs through a dip shorter than the hold) went over them, over d. 0 while `audioquiet`, reading nothing that changes, so a quiet frame can sleep; when the sound comes back it rises straight to 1 over d seconds. For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). It looks back d seconds of the clock, so after a quiet that stopped it for less than d (one that ended soon after `audioquiet` turned true) it reaches sound from before the quiet and starts above 0: keep d short, a third of a second. d must be above 0.
+
 ## pkphysics: balls that bounce off pins and walls, rest and drop into pockets
 
 Load with `/pkphysics use`.

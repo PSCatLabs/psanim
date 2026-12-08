@@ -35,32 +35,6 @@ compact 1 eq
 ifelse
 /pkaudio use
 
-% /name base k t windphaseat phase     audiophaseat with its stop eased (#345)
-%   audiophase stops dead when audioquiet turns true. From the moment the
-%   sound fell quiet (quietsince) to then, this phase goes on at the speed
-%   it had and slows to a stop, arriving at the very place audiophase stops:
-%   it covers the same ground, a third faster at first (u + u^2 - u^3, u the
-%   share of the quiet hold gone). While the sound plays, and for a time
-%   before the quiet began, it is audiophaseat. A dip that ends within the
-%   hold leaves at most a quarter of its own travel to catch up. It reads
-%   steady things once the quiet has come (give it a t that is steady then).
-/windphaseat {
-  6 dict begin
-    /wpt exch def /wpk exch def /wpb exch def /wpn exch def
-    wpn wpb wpk wpt audiophaseat
-    wpt quietsince sub /QuietFor audiorule div 0 max 1 min
-    dup 0 gt {
-      /wpu exch def
-      wpn wpb wpk quietsince audiophaseat /wpa exch def
-      wpa sub 1 wpu 1 wpu sub mul add mul wpa add
-    } { pop } ifelse
-  end
-} def
-% /name base k windphase phase         the same, now (or, once quiet, when it began plus the hold)
-/windphase {
-  audioquiet { quietsince /QuietFor audiorule add } { now } ifelse windphaseat
-} def
-
 % /name lsheld v    pkaudio's `6 0.05 heldsignal` as it stood `el` seconds ago
 %   (the seconds the sound has been quiet, 0 while it plays): the same
 %   reading, taken back from when the sound fell quiet.
@@ -153,10 +127,9 @@ ifelse
     % The rise. When the sound comes back the beams come up over a third
     % of a second, not at once: they would be the old rig, where it was
     % left, for the frames before the first beat changes it. The share of
-    % the last third of a second the sound has been heard for (the running
-    % clock of `1 0 audiophase` stops in a quiet, and runs through a dip
-    % shorter than the hold), eased.
-    /rise /audio.level 1 0 audiophase /audio.level 1 0 now 0.3 sub 0 max audiophaseat sub 0.3 div 1 min def
+    % the last third of a second the sound has been heard for (pkaudio's
+    % audiorise), eased.
+    /rise 0.3 audiorise def
     /rise rise dup mul 3 rise 2 mul sub mul def
     /inten e  /audio.level el signalago  max  7 mul 1 min wind mul rise mul def
     /amp 0.2 0.8 e 1.4 mul 1 min mul add def     % how far they swing
