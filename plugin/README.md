@@ -112,7 +112,12 @@ The output root is also where movies read files: a program (`run`,
 `file`, images, components) and the files a call names (`path`, `audio`,
 `signals`) are confined to it and to each `allow-read = DIR` line in the
 same file. Relative names start at the output root, for `source` and
-`path` alike. Symlinks out are refused.
+`path` alike. Symlinks out are refused. A soundtrack (`audio`) must also be a
+self-contained file (WAV, AIFF, FLAC, Ogg, MP3, AAC, MP4/M4A or WebM, known
+by its first bytes): ffmpeg picks its reader by content, and a playlist
+would read files the server never checked. Cancelling a call or a job,
+or reaching its time limit, kills its process group: psanim and the
+ffprobe and ffmpeg it started.
 
 `out_path` must end in the tool's extension (`.png` for `sheet` and
 `frame`; `.mp4`, `.webm` or `.gif` for a render), may not use `..` or a
