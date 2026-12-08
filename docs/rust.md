@@ -7,8 +7,11 @@ own, so it embeds in a server, a GUI, a test, or a browser (through
 
 ```toml
 [dependencies]
-psanim = { path = "crates/psanim" }      # see docs/pscat-integration.md for the PSCat side
+psanim = "0.3"                           # from crates.io, once published (docs/RELEASING.md, "crates.io")
+# or, from a checkout: psanim = { path = "crates/psanim" }
 ```
+
+What stays stable between versions is [STABILITY.md](STABILITY.md).
 
 ## Load and render
 

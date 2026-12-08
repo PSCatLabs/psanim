@@ -127,6 +127,30 @@ when it arrives and by what motion.
   become a library other applications build on.
   [Details](docs/pscat-integration.md).
 
+## Install
+
+Each release ([Releases](https://github.com/PSCatLabs/psanim/releases))
+carries the command-line tool for macOS on Apple silicon and Linux x86_64
+(glibc 2.28 or newer), the browser engine with its player, and
+`SHA256SUMS`; download, check, unpack, and put `psanim` on `PATH`.
+
+From the registries, once the owner has turned each on
+([docs/RELEASING.md](docs/RELEASING.md)):
+
+```sh
+cargo install psanim-cli --locked    # the CLI from crates.io; the binary is `psanim`
+cargo add psanim                     # the engine, as a Rust library (docs/rust.md)
+npm install psanim                   # the browser engine and its elements (docs/wasm.md)
+```
+
+The crate with the binary is `psanim-cli` (`cargo install psanim` finds
+only the library). A release candidate is installed by its version:
+`cargo install psanim-cli --locked --version 0.3.0-rc.1`, `npm install
+psanim@next`. The plugin for Claude Code and Codex installs from this
+repository's marketplace ([For agents](#for-agents)). Video output needs
+`ffmpeg` on `PATH`. What stays stable between versions:
+[STABILITY.md](docs/STABILITY.md).
+
 ## Build
 
 psanim builds against PSCat 0.8.0 from crates.io, which Cargo fetches;
@@ -158,6 +182,7 @@ standard library of Python 3 (for the site).
 | [Vocabulary](skills/psanim/references/vocabulary.md), [library vocabulary](skills/psanim/references/vocabulary-libraries.md) | every word (generated) |
 | [Widgets on your Mac](docs/widgets-guide/mac.md) · [configuring them](docs/widgets-guide/config.md) · [in a web page](docs/widgets-guide/web.md) · [writing your own](docs/widgets-guide/writing.md) | the widgets user guide |
 | [Command line](docs/cli.md) · [Rust API](docs/rust.md) · [Browser](docs/wasm.md) · [Widgets](docs/widgets.md) | reference |
+| [Stability](docs/STABILITY.md) · [Releasing](docs/RELEASING.md) | what a version keeps; how a release is cut and published |
 | [Architecture](docs/architecture.md) | the model, the decisions, what was rejected |
 | [The expressive vocabulary](docs/vocabulary-design.md) · [its evaluation](docs/vocabulary-evaluation.md) | the five ideas behind the libraries, and what fresh agents did with them |
 | [psanim and PSCat](docs/pscat-integration.md) | the version, the API, building both |
@@ -199,8 +224,9 @@ tools, where files are saved, the limits.
 
 A first version: the engine, CLI, browser build, gallery and docs work
 and are tested on macOS. It depends on PSCat 0.8.0 from crates.io (which carries the host API,
-[PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410)), is not yet
-published to crates.io itself, and has the limits listed in [the roadmap](docs/roadmap.md).
+[PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410)), is
+published there as `psanim` and `psanim-cli` by the release pipeline once
+the owner turns that on, and has the limits listed in [the roadmap](docs/roadmap.md).
 
 ## License
 

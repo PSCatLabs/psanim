@@ -52,8 +52,9 @@ What psanim does not do today, stated plainly, and what would come next.
   have not been run.
 - The browser build is tested in Node and Chromium only, runs on the
   main thread, and has no time limit (step limit only).
-- Not published to crates.io; depends on PSCat's `main`, which has the host API
-  (PSCatLabs/pscat#1410) but is not in a PSCat release yet.
+- On crates.io (`psanim`, `psanim-cli`) only from the first release after
+  the owner turns that on (`docs/RELEASING.md`, "crates.io"); the C ABI
+  (`psanim-ffi`) and the wasm crate are built from the repository.
 
 **Safety**
 
@@ -234,7 +235,7 @@ Roughly in order of value:
 
 1. **Depend on a released PSCat.** Done (#1): psanim depends on PSCat
    0.8.0 from crates.io, which carries the host API. Publishing psanim
-   itself is #4.
+   itself is in the release pipeline (#4): `psanim` and `psanim-cli`.
 2. **A Worker-based browser player** with a time budget, and export from
    the page through WebCodecs.
 3. **An MCP server** (`psanim-mcp`): `check`, `frame`, `sheet` and

@@ -177,6 +177,7 @@ DOCS = [
     ("guide/cli.html", "Command line", "docs/cli.md", "Reference"),
     ("guide/rust.html", "Rust API", "docs/rust.md", "Reference"),
     ("guide/browser.html", "Browser", "docs/wasm.md", "Reference"),
+    ("guide/stability.html", "Stability", "docs/STABILITY.md", "Reference"),
     ("guide/widgets.html", "Widgets: design", "docs/widgets.md", "Design"),
     ("guide/architecture.html", "Architecture", "docs/architecture.md", "Design"),
     ("guide/vocabulary-design.html", "The expressive vocabulary", "docs/vocabulary-design.md", "Design"),

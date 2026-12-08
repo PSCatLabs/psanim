@@ -14,6 +14,10 @@ repository = "https://github.com/PSCatLabs/psanim"
 # uses only the headless library. docs/pscat-integration.md says how to
 # move the version or build against a local checkout.
 pscat = { version = "0.8.0", default-features = false }
+# The engine, for the other members. The version is exact, so a
+# published psanim-cli X.Y.Z builds against psanim X.Y.Z and no other;
+# scripts/release.sh moves it with the workspace version.
+psanim = { path = "crates/psanim", version = "=0.2.0" }
 
 [profile.release]
 opt-level = 3

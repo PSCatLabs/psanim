@@ -6,17 +6,24 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 description = "The psanim command-line tool: preview, check and render PostScript animations"
+readme = "../../README.md"
+homepage = "https://pscatlabs.github.io/psanim/"
+keywords = ["animation", "postscript", "motion-graphics", "video", "cli"]
+categories = ["command-line-utilities", "multimedia::video", "graphics"]
+# The code and the licences (symlinks to the repository's). The tests stay
+# out: they read the repository's examples, skills and plugin.
+include = ["/src/**", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [[bin]]
 name = "psanim"
 path = "src/main.rs"
 
 [dependencies]
-psanim = { path = "../psanim" }
+psanim.workspace = true
 pscat.workspace = true
 serde_json = "1"
 
 [dev-dependencies]
 # Its unit tests make an operator panic (see psanim's `test-panic`
 # feature): a test build only, never `cargo build`.
-psanim = { path = "../psanim", features = ["test-panic"] }
+psanim = { workspace = true, features = ["test-panic"] }

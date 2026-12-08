@@ -4,6 +4,10 @@
 psanim <command> <program.ps> [options]
 ```
 
+Install it with `cargo install psanim-cli --locked` (the crate is
+`psanim-cli`, the binary `psanim`), or take a release archive (README,
+"Install").
+
 The program `-` is read from stdin; relative file names in it start at the
 working directory.
 

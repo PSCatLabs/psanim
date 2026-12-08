@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+# Not on crates.io: a host builds it from the repository (docs/RELEASING.md,
+# "crates.io").
+publish = false
 description = "psanim as a native static library with a C ABI: several movies per process, each on a thread of its own, for desktop hosts"
 
 [lib]
@@ -13,7 +16,7 @@ description = "psanim as a native static library with a C ABI: several movies pe
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-psanim = { path = "../psanim" }
+psanim.workspace = true
 
 [features]
 # The test helpers in `testing` (a gate to stall a worker at, a count of the
@@ -26,4 +29,4 @@ testing = []
 psanim-ffi = { path = ".", features = ["testing"] }
 # The tests make an operator panic (see psanim's `test-panic` feature): a
 # test build only, never `cargo build`.
-psanim = { path = "../psanim", features = ["test-panic"] }
+psanim = { workspace = true, features = ["test-panic"] }
