@@ -217,9 +217,27 @@ fn parse_num(o: &NumOpt, from: &str, v: &str) -> Result<u64, String> {
     Ok(n)
 }
 
+/// `std::fs::canonicalize`, without Windows' verbatim prefix where the
+/// plain path means the same (`\\?\C:\x` is `C:\x`). Every root and path
+/// the server compares comes from here, so they agree; the server starts
+/// psanim in one of them, and shows them to the agent (#2).
+fn canonicalize(p: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let c = std::fs::canonicalize(p)?;
+    #[cfg(windows)]
+    if let Some(rest) = c.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        let b = rest.as_bytes();
+        // A drive path short enough to need no prefix; UNC and long paths
+        // keep theirs.
+        if rest.len() < 260 && b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" {
+            return Ok(PathBuf::from(rest));
+        }
+    }
+    Ok(c)
+}
+
 /// A canonical directory, or why it cannot be one.
 fn canonical_dir(raw: &str, what: &str) -> Result<PathBuf, String> {
-    let p = std::fs::canonicalize(raw).map_err(|e| format!("{what} {raw}: {e}"))?;
+    let p = canonicalize(raw).map_err(|e| format!("{what} {raw}: {e}"))?;
     if !p.is_dir() {
         return Err(format!("{what} {raw}: not a directory"));
     }
@@ -267,7 +285,7 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
     }
     let out_root = match out_root_arg {
         Some(raw) => Ok(canonical_dir(&raw, "--out-root")?),
-        None => match std::env::current_dir().and_then(std::fs::canonicalize) {
+        None => match std::env::current_dir().and_then(canonicalize) {
             Ok(d) if d.parent().is_none() => Err(
                 "out_path is off: the server was started in / and given no --out-root".to_string(),
             ),
@@ -910,7 +928,7 @@ fn confine_read(cfg: &Config, raw: &str, what: &str) -> Result<PathBuf, ToolErro
             None => return Err(format!("{what} {raw}: this server has no read roots").into()),
         }
     };
-    let real = std::fs::canonicalize(&full).map_err(|e| ToolError(format!("{what} {raw}: {e}")))?;
+    let real = canonicalize(&full).map_err(|e| ToolError(format!("{what} {raw}: {e}")))?;
     if !cfg.read_roots.iter().any(|r| real.starts_with(r)) {
         return Err(format!(
             "{what} {raw} is outside the read roots ({}); the server's --allow-read adds one",
@@ -1269,7 +1287,7 @@ fn confine_write(cfg: &Config, raw: &str, exts: &[&str]) -> Result<Dest, ToolErr
         p.strip_prefix(root)
             .map(Path::to_path_buf)
             .or_else(|_| {
-                std::fs::canonicalize(p.parent().unwrap_or(p))
+                canonicalize(p.parent().unwrap_or(p))
                     .ok()
                     .and_then(|d| {
                         d.strip_prefix(root)
@@ -1337,7 +1355,7 @@ fn confine_write(cfg: &Config, raw: &str, exts: &[&str]) -> Result<Dest, ToolErr
         existing = existing.parent().unwrap_or(root);
     }
     let real_existing =
-        std::fs::canonicalize(existing).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
+        canonicalize(existing).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
     if !real_existing.starts_with(root) {
         return Err(format!(
             "out_path {raw} leads outside the output root {} (through a symlink)",
@@ -1346,8 +1364,7 @@ fn confine_write(cfg: &Config, raw: &str, exts: &[&str]) -> Result<Dest, ToolErr
         .into());
     }
     std::fs::create_dir_all(&dir).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
-    let real =
-        std::fs::canonicalize(&dir).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
+    let real = canonicalize(&dir).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
     if !real.starts_with(root) {
         return Err(format!(
             "out_path {raw} leads outside the output root {} (through a symlink)",

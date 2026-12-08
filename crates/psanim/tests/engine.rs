@@ -1861,17 +1861,16 @@ fn programs_cannot_write_files_or_read_outside_their_roots() {
     let dir = std::env::temp_dir().join(format!("psanim-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("out.txt");
+    // Written with `/` in the PostScript string: a `\` there is an escape,
+    // and Windows takes `/` as well (#2).
+    let name = target.display().to_string().replace('\\', "/");
     let e = load_err(&format!(
-        "{HEAD}({}) (w) file closefile /scene {{ }} def",
-        target.display()
+        "{HEAD}({name}) (w) file closefile /scene {{ }} def"
     ));
     assert_eq!(e.kind, "invalidfileaccess");
     assert!(!target.exists());
     std::fs::write(&target, "secret").unwrap();
-    let read = format!(
-        "{HEAD}({}) (r) file closefile /scene {{ }} def",
-        target.display()
-    );
+    let read = format!("{HEAD}({name}) (r) file closefile /scene {{ }} def");
     // Open by default, as for any program you run yourself...
     assert!(Movie::load(&read, &Options::default()).is_ok());
     // ...and confined when the host says so; the built-in libraries still load.

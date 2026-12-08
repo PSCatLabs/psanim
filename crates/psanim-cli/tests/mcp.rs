@@ -17,7 +17,14 @@ fn fresh_dir(name: &str) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("mcp-{name}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    std::fs::canonicalize(&d).unwrap()
+    // Canonical as the server makes its roots: on Windows that is the plain
+    // path, which is already absolute, not the verbatim one
+    // `canonicalize` gives (`\\?\D:\...`).
+    if cfg!(windows) {
+        d
+    } else {
+        std::fs::canonicalize(&d).unwrap()
+    }
 }
 
 struct Client {
@@ -354,9 +361,10 @@ fn out_path_stays_inside_the_output_root() {
     // An absolute path spelled inside the root is fine.
     c.call_ok("sheet", sheet(&ws.join("inside.png").to_string_lossy()));
     assert!(ws.join("inside.png").is_file());
+    // The one file there is the symlink test's target (Unix only).
     assert_eq!(
         std::fs::read_dir(&other).unwrap().count(),
-        1,
+        usize::from(cfg!(unix)),
         "nothing written outside"
     );
     // Started in / with no --out-root, out_path is off.
