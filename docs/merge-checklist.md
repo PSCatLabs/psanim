@@ -30,8 +30,10 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    `merge_policy.visible_change_review` unset and this item is how a
    visible change is reviewed.
 
-4. **What CI gates the merge (#226, #252, #2).** The `test` job (required),
-   `test-macos`, `test-windows`, `ffi-macos` and `wasm-smoke` must pass;
+4. **What CI gates the merge (#226, #252, #2, #397).** The `ci-ok` job is the
+   one required check: it needs `changes`, `test`, `test-macos`,
+   `test-windows`, `ffi-macos` and `wasm-smoke` (and every CI job added
+   later), so all of them must pass;
    `test-macos` and `test-windows` show as skipped on a pull request that
    changes only files no test reads (the Pages and release workflows,
    `SDLC.md`, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
