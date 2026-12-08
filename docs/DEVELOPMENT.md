@@ -24,7 +24,8 @@ one that agents are told to read first misleads them.
 
 ## What is in the tree
 
-Working and tested on macOS (Apple silicon):
+Developed on macOS (Apple silicon); its tests run in CI on Linux, macOS
+and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
 
 - `crates/psanim`: engine. Pure, stateful (`step`) and persistent
   (`/Persist`, with optional `overlay`) movies; motion blur; params,
@@ -138,7 +139,8 @@ What an orchestrating session adds, as the owner asked on 2026-11-27:
    film", below) before it merges, by whoever merges it. It is in
    `docs/merge-checklist.md`, which the skill reads before every merge;
    a session merging by hand follows it too.
-5. A merge waits for `test`, `ffi-macos` and `wasm-smoke`, not for the
+5. A merge waits for `test`, `test-macos`, `test-windows`, `ffi-macos`
+   and `wasm-smoke`, not for the
    Pages build, except for a change to a film or the catalog; after a
    merge, whoever merged cancels the merged branch's own Pages run (both in
    `docs/merge-checklist.md`).

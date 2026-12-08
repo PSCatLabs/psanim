@@ -224,8 +224,10 @@ tools, where files are saved, the limits.
 
 ## Status
 
-A first version: the engine, CLI, browser build, gallery and docs work
-and are tested on macOS. It depends on PSCat 0.8.0 from crates.io (which carries the host API,
+A first version: the engine, CLI, browser build, gallery and docs work.
+CI runs the test suite on Linux, macOS and Windows; [the
+roadmap](docs/roadmap.md), "Platform", says what runs where and what has
+not been run. It depends on PSCat 0.8.0 from crates.io (which carries the host API,
 [PSCatLabs/pscat#1410](https://github.com/PSCatLabs/pscat/pull/1410)), is
 published there as `psanim` and `psanim-cli` by the release pipeline once
 the owner turns that on, and has the limits listed in [the roadmap](docs/roadmap.md).
