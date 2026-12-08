@@ -4,9 +4,7 @@
 //! `SHA256SUMS`) and starts `psanim mcp`.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
@@ -217,229 +215,236 @@ fn the_marketplaces_list_the_plugin() {
 
 // --- the launcher (macOS and Linux) ---------------------------------------------
 
-/// The prebuilt archive's target for this machine, as the launcher picks it.
-fn release_triple() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
-        ("linux", "x86_64") if !Path::new("/lib/ld-musl-x86_64.so.1").exists() => {
-            Some("x86_64-unknown-linux-gnu")
-        }
-        _ => None,
-    }
-}
+// A POSIX shell script: Windows runs psanim-mcp.cmd / .ps1, which these
+// tests do not drive.
+#[cfg(unix)]
+mod launcher {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
 
-/// A directory for one launcher run, and the environment that keeps the
-/// launcher from finding a psanim anywhere but where the test says.
-struct Sandbox {
-    dir: PathBuf,
-}
-
-impl Sandbox {
-    fn new(name: &str) -> Sandbox {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("plugin-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        for d in ["home", "cache", "ws", "release"] {
-            std::fs::create_dir_all(dir.join(d)).unwrap();
-        }
-        Sandbox {
-            dir: dir.canonicalize().unwrap(),
+    /// The prebuilt archive's target for this machine, as the launcher picks it.
+    fn release_triple() -> Option<&'static str> {
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+            ("linux", "x86_64") if !Path::new("/lib/ld-musl-x86_64.so.1").exists() => {
+                Some("x86_64-unknown-linux-gnu")
+            }
+            _ => None,
         }
     }
 
-    fn launcher(&self, args: &[&str]) -> Command {
-        let mut c = Command::new("sh");
-        c.arg(repo().join("plugin/scripts/psanim-mcp"))
-            .args(args)
-            .current_dir(self.dir.join("ws"))
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .env("HOME", self.dir.join("home"))
-            .env("XDG_CONFIG_HOME", self.dir.join("home/.config"))
-            .env("PSANIM_CACHE_DIR", self.dir.join("cache"))
-            .env(
-                "PSANIM_RELEASE_BASE_URL",
-                format!("file://{}", self.dir.join("release").display()),
-            );
-        c
+    /// A directory for one launcher run, and the environment that keeps the
+    /// launcher from finding a psanim anywhere but where the test says.
+    struct Sandbox {
+        dir: PathBuf,
     }
 
-    /// A release of this build for `triple` at `release/<tag>/`, as
-    /// `release.yml` packs it, with its SHA256SUMS.
-    fn publish(&self, triple: &str) -> PathBuf {
-        let tag = pinned_tag();
-        let name = format!("psanim-{}-{triple}", tag.trim_start_matches('v'));
-        let stage = self.dir.join("stage").join(&name);
-        std::fs::create_dir_all(&stage).unwrap();
-        std::fs::copy(env!("CARGO_BIN_EXE_psanim"), stage.join("psanim")).unwrap();
-        let rel = self.dir.join("release").join(&tag);
-        std::fs::create_dir_all(&rel).unwrap();
-        let archive = rel.join(format!("{name}.tar.gz"));
-        let ok = Command::new("tar")
-            .arg("-C")
-            .arg(self.dir.join("stage"))
-            .arg("-czf")
-            .arg(&archive)
-            .arg(&name)
-            .status()
+    impl Sandbox {
+        fn new(name: &str) -> Sandbox {
+            let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("plugin-{name}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            for d in ["home", "cache", "ws", "release"] {
+                std::fs::create_dir_all(dir.join(d)).unwrap();
+            }
+            Sandbox {
+                dir: dir.canonicalize().unwrap(),
+            }
+        }
+
+        fn launcher(&self, args: &[&str]) -> Command {
+            let mut c = Command::new("sh");
+            c.arg(repo().join("plugin/scripts/psanim-mcp"))
+                .args(args)
+                .current_dir(self.dir.join("ws"))
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+                .env("HOME", self.dir.join("home"))
+                .env("XDG_CONFIG_HOME", self.dir.join("home/.config"))
+                .env("PSANIM_CACHE_DIR", self.dir.join("cache"))
+                .env(
+                    "PSANIM_RELEASE_BASE_URL",
+                    format!("file://{}", self.dir.join("release").display()),
+                );
+            c
+        }
+
+        /// A release of this build for `triple` at `release/<tag>/`, as
+        /// `release.yml` packs it, with its SHA256SUMS.
+        fn publish(&self, triple: &str) -> PathBuf {
+            let tag = pinned_tag();
+            let name = format!("psanim-{}-{triple}", tag.trim_start_matches('v'));
+            let stage = self.dir.join("stage").join(&name);
+            std::fs::create_dir_all(&stage).unwrap();
+            std::fs::copy(env!("CARGO_BIN_EXE_psanim"), stage.join("psanim")).unwrap();
+            let rel = self.dir.join("release").join(&tag);
+            std::fs::create_dir_all(&rel).unwrap();
+            let archive = rel.join(format!("{name}.tar.gz"));
+            let ok = Command::new("tar")
+                .arg("-C")
+                .arg(self.dir.join("stage"))
+                .arg("-czf")
+                .arg(&archive)
+                .arg(&name)
+                .status()
+                .unwrap();
+            assert!(ok.success());
+            let sum = Command::new("sh")
+                .arg("-c")
+                .arg("(sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\") | awk '{print $1}'")
+                .arg("sh")
+                .arg(&archive)
+                .output()
+                .unwrap();
+            let sum = String::from_utf8(sum.stdout).unwrap().trim().to_string();
+            assert_eq!(sum.len(), 64, "{sum}");
+            std::fs::write(
+                rel.join("SHA256SUMS"),
+                format!("{sum}  {name}.tar.gz\n0000  psanim-web-x.zip\n"),
+            )
             .unwrap();
-        assert!(ok.success());
-        let sum = Command::new("sh")
-            .arg("-c")
-            .arg("(sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\") | awk '{print $1}'")
-            .arg("sh")
-            .arg(&archive)
+            rel
+        }
+    }
+
+    /// Whether a psanim with `mcp` sits where the launcher always looks; a
+    /// machine with one installed cannot test the download.
+    fn system_psanim() -> bool {
+        ["/opt/homebrew/bin/psanim", "/usr/local/bin/psanim"]
+            .iter()
+            .any(|p| {
+                Command::new(p)
+                    .args(["mcp", "--version"])
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            })
+    }
+
+    #[test]
+    fn the_launcher_uses_psanim_mcp_bin_and_the_hook_stays_quiet() {
+        let sb = Sandbox::new("bin");
+        let out = sb
+            .launcher(&["--locate"])
+            .env("PSANIM_MCP_BIN", env!("CARGO_BIN_EXE_psanim"))
             .output()
             .unwrap();
-        let sum = String::from_utf8(sum.stdout).unwrap().trim().to_string();
-        assert_eq!(sum.len(), 64, "{sum}");
-        std::fs::write(
-            rel.join("SHA256SUMS"),
-            format!("{sum}  {name}.tar.gz\n0000  psanim-web-x.zip\n"),
-        )
-        .unwrap();
-        rel
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            env!("CARGO_BIN_EXE_psanim")
+        );
+        let out = sb
+            .launcher(&["--hook"])
+            .env("PSANIM_MCP_BIN", env!("CARGO_BIN_EXE_psanim"))
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(out.stdout.is_empty(), "found: nothing to say");
+        if system_psanim() {
+            return;
+        }
+        // Nothing installed: the hook says what will happen, as JSON.
+        let out = sb.launcher(&["--hook"]).output().unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let msg = v["systemMessage"].as_str().unwrap();
+        assert!(msg.contains("psanim"), "{msg}");
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        // A binary without `mcp` (any program at all, here) is not accepted.
+        let out = sb
+            .launcher(&["--locate"])
+            .env("PSANIM_MCP_BIN", "/bin/echo")
+            .env("PSANIM_RELEASE_BASE_URL", "file:///nonexistent")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        // A pinned release that is not published (the sandbox's release/ is
+        // empty): said as such, not as being offline.
+        if release_triple().is_some() {
+            let out = sb.launcher(&["--locate"]).output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success());
+            assert!(err.contains("not published yet"), "{err}");
+            assert!(!err.contains("offline"), "{err}");
+        }
     }
-}
 
-/// Whether a psanim with `mcp` sits where the launcher always looks; a
-/// machine with one installed cannot test the download.
-fn system_psanim() -> bool {
-    ["/opt/homebrew/bin/psanim", "/usr/local/bin/psanim"]
-        .iter()
-        .any(|p| {
-            Command::new(p)
-                .args(["mcp", "--version"])
-                .output()
-                .is_ok_and(|o| o.status.success())
-        })
-}
+    #[test]
+    fn the_launcher_downloads_checks_and_starts_the_pinned_release() {
+        let Some(triple) = release_triple() else {
+            eprintln!("skipped: no prebuilt psanim for this platform");
+            return;
+        };
+        if system_psanim() {
+            eprintln!("skipped: a psanim is installed where the launcher looks first");
+            return;
+        }
+        let sb = Sandbox::new("download");
+        let rel = sb.publish(triple);
+        let tag = pinned_tag();
 
-#[cfg(unix)]
-#[test]
-fn the_launcher_uses_psanim_mcp_bin_and_the_hook_stays_quiet() {
-    let sb = Sandbox::new("bin");
-    let out = sb
-        .launcher(&["--locate"])
-        .env("PSANIM_MCP_BIN", env!("CARGO_BIN_EXE_psanim"))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        env!("CARGO_BIN_EXE_psanim")
-    );
-    let out = sb
-        .launcher(&["--hook"])
-        .env("PSANIM_MCP_BIN", env!("CARGO_BIN_EXE_psanim"))
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert!(out.stdout.is_empty(), "found: nothing to say");
-    if system_psanim() {
-        return;
-    }
-    // Nothing installed: the hook says what will happen, as JSON.
-    let out = sb.launcher(&["--hook"]).output().unwrap();
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let msg = v["systemMessage"].as_str().unwrap();
-    assert!(msg.contains("psanim"), "{msg}");
-    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "SessionStart");
-    // A binary without `mcp` (any program at all, here) is not accepted.
-    let out = sb
-        .launcher(&["--locate"])
-        .env("PSANIM_MCP_BIN", "/bin/echo")
-        .env("PSANIM_RELEASE_BASE_URL", "file:///nonexistent")
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    // A pinned release that is not published (the sandbox's release/ is
-    // empty): said as such, not as being offline.
-    if release_triple().is_some() {
+        // A checksum that does not match: nothing is installed.
+        let sums = std::fs::read_to_string(rel.join("SHA256SUMS")).unwrap();
+        let bad = format!("{}{}", "f".repeat(64), &sums[64..]);
+        std::fs::write(rel.join("SHA256SUMS"), &bad).unwrap();
         let out = sb.launcher(&["--locate"]).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success());
-        assert!(err.contains("not published yet"), "{err}");
-        assert!(!err.contains("offline"), "{err}");
-    }
-}
+        assert!(!out.status.success(), "{err}");
+        assert!(err.contains("checksum mismatch"), "{err}");
+        assert!(!sb.dir.join("cache").join(&tag).join(triple).exists());
 
-#[cfg(unix)]
-#[test]
-fn the_launcher_downloads_checks_and_starts_the_pinned_release() {
-    let Some(triple) = release_triple() else {
-        eprintln!("skipped: no prebuilt psanim for this platform");
-        return;
-    };
-    if system_psanim() {
-        eprintln!("skipped: a psanim is installed where the launcher looks first");
-        return;
-    }
-    let sb = Sandbox::new("download");
-    let rel = sb.publish(triple);
-    let tag = pinned_tag();
+        // The real sums: downloaded, unpacked and found.
+        std::fs::write(rel.join("SHA256SUMS"), &sums).unwrap();
+        let out = sb.launcher(&["--locate"]).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        assert!(err.contains("downloading"), "{err}");
+        let found = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(
+            found,
+            sb.dir
+                .join("cache")
+                .join(&tag)
+                .join(triple)
+                .join("psanim")
+                .display()
+                .to_string()
+        );
 
-    // A checksum that does not match: nothing is installed.
-    let sums = std::fs::read_to_string(rel.join("SHA256SUMS")).unwrap();
-    let bad = format!("{}{}", "f".repeat(64), &sums[64..]);
-    std::fs::write(rel.join("SHA256SUMS"), &bad).unwrap();
-    let out = sb.launcher(&["--locate"]).output().unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{err}");
-    assert!(err.contains("checksum mismatch"), "{err}");
-    assert!(!sb.dir.join("cache").join(&tag).join(triple).exists());
-
-    // The real sums: downloaded, unpacked and found.
-    std::fs::write(rel.join("SHA256SUMS"), &sums).unwrap();
-    let out = sb.launcher(&["--locate"]).output().unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{err}");
-    assert!(err.contains("downloading"), "{err}");
-    let found = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    assert_eq!(
-        found,
-        sb.dir
-            .join("cache")
-            .join(&tag)
-            .join(triple)
-            .join("psanim")
-            .display()
-            .to_string()
-    );
-
-    // Served through the launcher as a host starts it: the cached copy,
-    // the project as the output root.
-    let ws = sb.dir.join("ws");
-    let mut child = sb
-        .launcher(&[&format!("--plugin-project-dir={}", ws.display())])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    writeln!(
+        // Served through the launcher as a host starts it: the cached copy,
+        // the project as the output root.
+        let ws = sb.dir.join("ws");
+        let mut child = sb
+            .launcher(&[&format!("--plugin-project-dir={}", ws.display())])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(
         stdin,
         r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}}}}}}"#
     )
     .unwrap();
-    drop(stdin);
-    let out = child.wait_with_output().unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !err.contains("downloading"),
-        "the second start uses the cache: {err}"
-    );
-    let line = String::from_utf8_lossy(&out.stdout);
-    let v: Value = serde_json::from_str(line.lines().next().unwrap_or(""))
-        .unwrap_or_else(|e| panic!("{e}: {line} / {err}"));
-    assert_eq!(v["result"]["serverInfo"]["name"], "psanim");
-    let instructions = v["result"]["instructions"].as_str().unwrap();
-    assert!(
-        instructions.contains(&ws.display().to_string()),
-        "{instructions}"
-    );
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !err.contains("downloading"),
+            "the second start uses the cache: {err}"
+        );
+        let line = String::from_utf8_lossy(&out.stdout);
+        let v: Value = serde_json::from_str(line.lines().next().unwrap_or(""))
+            .unwrap_or_else(|e| panic!("{e}: {line} / {err}"));
+        assert_eq!(v["result"]["serverInfo"]["name"], "psanim");
+        let instructions = v["result"]["instructions"].as_str().unwrap();
+        assert!(
+            instructions.contains(&ws.display().to_string()),
+            "{instructions}"
+        );
+    }
 }

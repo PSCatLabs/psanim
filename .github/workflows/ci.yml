@@ -1,14 +1,15 @@
 # The quality gate (SDLC.md, `quality_gate`): format, lint, the whole
 # test suite and the FFI smoke test, on every pull request and every push
-# to main or a release-* branch. Branch protection requires the `test` job
-# before a pull request can merge; it always runs.
+# to main or a release-* branch, on Linux. Branch protection requires the
+# `test` job before a pull request can merge; it always runs.
 #
-# `ffi-macos` (the macOS runner, slow to queue) and `wasm-smoke` (the
-# browser engine in Node) run on every push to main or a release-* branch
-# and every manual run, but on a pull request only when the pull request
-# can change what they test (#226, #252): the `changes` job decides, and a
-# pull request that cannot shows the job as skipped, which passes the
-# merge query.
+# `test-macos` and `test-windows` (#2) run clippy and the whole test suite
+# on the other two platforms; `ffi-macos` (the macOS runner, slow to queue)
+# the FFI and the menu-bar host; `wasm-smoke` the browser engine in Node.
+# They run on every push to main or a release-* branch and every manual
+# run, but on a pull request only when the pull request can change what
+# they test (#226, #252): the `changes` job decides, and a pull request
+# that cannot shows the job as skipped, which passes the merge query.
 name: CI
 
 on:
@@ -67,6 +68,7 @@ jobs:
     outputs:
       ffi: ${{ steps.diff.outputs.ffi }}
       wasm: ${{ steps.diff.outputs.wasm }}
+      platforms: ${{ steps.diff.outputs.platforms }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
@@ -78,12 +80,12 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" != pull_request ]; then
-            { echo "ffi=true"; echo "wasm=true"; } >> "$GITHUB_OUTPUT"; exit 0
+            { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           # A diff that cannot be made runs the job: never skip by accident.
           if ! files=$(git diff --name-only --no-renames HEAD^1 HEAD); then
-            echo "::warning::could not diff the pull request; running ffi-macos and wasm-smoke"
-            { echo "ffi=true"; echo "wasm=true"; } >> "$GITHUB_OUTPUT"; exit 0
+            echo "::warning::could not diff the pull request; running every platform job"
+            { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           printf '%s\n' "$files"
           re='^(crates/psanim-ffi/|hosts/macos/|widgets/|crates/psanim/(src|lib|catalog|tests/physics)/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
@@ -94,6 +96,73 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
+          re='^(crates/|Cargo\.(toml|lock)$|plugin/|scripts/|web/|widgets/|\.gitattributes$|\.github/workflows/ci\.yml$)'
+          if printf '%s\n' "$files" | grep -Eq "$re"; then platforms=true; else platforms=false; fi
+          echo "test-macos and test-windows needed: $platforms"
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+
+  # The gate's clippy and whole test suite on macOS (#2). Not the format
+  # check, which `test` runs and which reads the same on every platform,
+  # nor the C smoke test, which `ffi-macos` runs here. ffmpeg comes from
+  # Homebrew; the step after it fails the job if ffmpeg, ffprobe, an
+  # encoder the renders use or node is missing, because the tests that need
+  # them would otherwise pass by skipping. Not a required check.
+  test-macos:
+    needs: changes
+    if: needs.changes.outputs.platforms == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: command -v ffmpeg || brew install ffmpeg
+      - name: Tools the tests need
+        run: scripts/ci_tools_check.sh
+      - name: Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --release --no-fail-fast
+
+  # The same on Windows (#2), with the MSVC toolchain. Every step runs in
+  # Git's bash, so a failed command fails its step and the tests that run
+  # `sh` find it. Symlinks are checked out as links (the catalog compiles
+  # the visualizers in through one: docs/roadmap.md, "Platform"). ffmpeg
+  # comes from Chocolatey. The C smoke test does not run here (it needs a
+  # POSIX C compiler). Not a required check.
+  test-windows:
+    needs: changes
+    if: needs.changes.outputs.platforms == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out symlinks as links
+        run: git config --global core.symlinks true
+      - uses: actions/checkout@v4
+      - name: ffmpeg
+        run: command -v ffmpeg || choco install ffmpeg -y --no-progress
+      - name: Tools the tests need
+        run: scripts/ci_tools_check.sh
+      - name: Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --release --no-fail-fast
 
   # The same C smoke test on macOS, and the menu-bar widget host (#161,
   # hosts/macos/) that links the library: built with SwiftPM, its Swift
