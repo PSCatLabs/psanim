@@ -2,7 +2,9 @@
 
 For anything where balls fall and bounce: a Galton board, a pachinko
 machine ([play the one in `widgets/pachinko.ps`](https://pscatlabs.github.io/psanim/pachinko.html)), a marble run,
-balls poured into a tray. `/pkphysics use` gives a
+balls poured into a tray. For a pachinko game to play, start from
+`pkpachinko` ([pachinko.md](pachinko.md)), which is built on this and does
+the launcher, payouts, tray and sleep for you. `/pkphysics use` gives a
 **world**: fixed pins, walls and pockets, and balls that fall under
 gravity, bounce off them and off each other, roll down rails, come to rest
 and drop into pockets. The stepping is native and deterministic; the
@@ -98,6 +100,7 @@ The scene reads the world; it never needs to remember anything:
 | `w i worldpinage` | seconds since pin i was last hit: a flash, a ring, a spinner's kick |
 | `w i worldpocketcount`, `w i worldpocketage` | balls a pocket has taken (a sensor: entries), and how long since the last |
 | `w worldcount`, `w worldmoving` | balls in the world, and those still moving |
+| `w [x y w h] worldcountin` | balls whose centre is in the box: a tray's fill, a lane, a crowd round a target |
 | `w /Balls get` | every ball as `[x y vx vy id rest]`, for a streak or a shadow |
 
 `w proc worldevents` runs proc with `kind index ball` for each thing the

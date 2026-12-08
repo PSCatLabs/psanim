@@ -427,6 +427,34 @@ M4). Most of a widget's cost on the Mac is the app's, per frame (the
 image made and shown), not the program's, so keep the program well
 under a millisecond and let silence sleep.
 
+## Writing a pachinko game
+
+A pachinko game is a widget too: `widgets/pachinko.ps` (Starfall, a slot
+and a jackpot) and `widgets/abyss.ps` (a deep-sea boss with health) are
+both built on `pkpachinko`, which takes the board as data, the game as a
+few hooks and the look as a skin, and does the knob, the launch, payouts,
+the tray, the ball count and sleep. The chapter for writing one is
+[pachinko.md](../../skills/psanim/references/pachinko.md); a whole game
+there is thirty lines.
+
+Copy the shape of either widget: parameters first (`Start`, `Seed`,
+`Auto`), the board, the game's state and hooks, the skin, then
+`/m << ... >> pachinkonew def` and the two one-line `step` and `scene`.
+Give it a scripted session (`widgets/abyss-session.csv`: a soft shot, a
+half press, then a held stream) and look at it the usual way:
+
+```sh
+psanim check widgets/abyss.ps --signals widgets/abyss-session.csv
+psanim sheet widgets/abyss.ps --signals widgets/abyss-session.csv --count 12 -o abyss.png
+psanim bench widgets/abyss.ps --param Auto=1 --from 5 --to 25
+```
+
+Under a held stream (`Auto=1`) Starfall takes a median 2.6 ms a frame and
+Abyss 3.6 ms, natively on an Apple M4. Both sleep once the last ball has
+drained: a game keeps that by drawing ambient motion on the world's clock
+(`m /World get /Time get`) and never reading `now` in the scene at rest.
+`tests/pachinko.rs` checks both sessions, their replay and their sleep.
+
 ## Going further
 
 - [Writing an animation](../authoring.md): the tutorial for psanim

@@ -217,6 +217,21 @@ fn worldarc_gives_the_points_of_an_arc() {
     assert_eq!(m.take_output(), "[10.0 0.0 7.071 7.071 0.0 10.0]\n");
 }
 
+#[test]
+fn worldcountin_counts_the_balls_whose_centre_is_in_a_box() {
+    let src = "%!PS
+<< /Size [100 100] /Duration 1 >> animation /pkphysics use
+/w << /Walls [[0 0 100 0]] >> worldnew def
+[[10 10] [50 50] [50 5] [60 20]] { w exch aload pop 0 0 worldadd pop } forall
+w [0 0 60 20] worldcountin =only ( ) print w [40 40 20 20] worldcountin =only ( ) print
+w [0 0 100 100] worldcountin =only ( ) print w [70 70 5 5] worldcountin =
+/scene { } def
+";
+    let mut m = load(src);
+    // The box takes its left and bottom edges, not its right and top: [60 20] is out of the first.
+    assert_eq!(m.take_output(), "2 1 4 0\n");
+}
+
 /// Long diagonal walls index only the cells near their lines, so many of
 /// them are well within the grid's limit (Codex, PR #354).
 #[test]

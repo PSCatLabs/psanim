@@ -76,6 +76,11 @@ pub const LIBRARIES: &[(&str, &str, &str)] = &[
         include_str!("../lib/pkphysics.ps"),
         "balls that fall, bounce off pins and walls, rest and drop into pockets: a native step, worlds kept in `step` state",
     ),
+    (
+        "pkpachinko",
+        include_str!("../lib/pkpachinko.ps"),
+        "pachinko games: a board described as data, a game loop with hooks, skins of procedures, reels, modes, bursts and lamps",
+    ),
 ];
 
 /// PSCat's pixel faces as pkpixel names them, with the file that defines

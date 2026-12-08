@@ -4,7 +4,7 @@
 use psanim::{Frame, Movie, Options};
 
 const HEAD: &str = "<< /Size [200 120] /Duration 4 /FPS 10 /Background [0 0 0] >> animation
-/pkstage use /pkmotion use /pktype use /pkdiagram use /pkcode use /pkchart use /pkink use /pkfigure use /pkpixel use /pkaudio use /pkphysics use\n";
+/pkstage use /pkmotion use /pktype use /pkdiagram use /pkcode use /pkchart use /pkink use /pkfigure use /pkpixel use /pkaudio use /pkphysics use /pkpachinko use\n";
 
 fn load(body: &str) -> Movie {
     Movie::load(&format!("{HEAD}{body}"), &Options::default()).unwrap_or_else(|e| panic!("{e}"))

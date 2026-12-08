@@ -63,6 +63,10 @@ pub const CATEGORIES: &[(&str, &str)] = &[
         "pkphysics",
         "pkphysics: balls that bounce off pins and walls, rest and drop into pockets",
     ),
+    (
+        "pkpachinko",
+        "pkpachinko: pachinko games from a board, hooks and a skin",
+    ),
 ];
 
 /// The library a category's words live in, if they are not always loaded:
@@ -856,7 +860,7 @@ pub const API: &[ApiEntry] = &[
         "space",
         "use",
         "/library  use  -",
-        "Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel /pkaudio /pkphysics. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api --lib pkmotion` lists one's words.",
+        "Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel /pkaudio /pkphysics /pkpachinko. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api --lib pkmotion` lists one's words.",
     ),
     e(
         "story",
@@ -2193,6 +2197,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "pkphysics",
+        "worldcountin",
+        "w box  worldcountin  n",
+        "How many balls have their centre in the box [x y w h] (its left and bottom edges in, its right and top out): balls in a tray, a lane, the top of the board. Reads /Balls, so the scene can call it too.",
+    ),
+    e(
+        "pkphysics",
         "worldpinage",
         "w i  worldpinage  s",
         "Seconds of world time since pin i was last hit (about 1e9 if never): a pin that flashes, `board i worldpinage 0.25 lt`.",
@@ -2226,6 +2236,72 @@ pub const API: &[ApiEntry] = &[
         "worldarc",
         "cx cy r a0 a1 n  worldarc  pts",
         "The points of an arc as n straight pieces, [x0 y0 ... xn yn], from angle a0 to a1 (degrees, counterclockwise from +x as `arc`, either way round): a curved wall or the top of a launch rail, `/Walls [ 150 300 140 0 180 48 worldarc ]`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkonew",
+        "spec  pachinkonew  m",
+        "A pachinko machine, made once in setup (`/m << ... >> pachinkonew def`) and kept by the movie's `step`, as a pkphysics world is: a plain dictionary. The board: /Pins [[x y r] ...] (the nails), /Spinners [[x y r spin] ...] (windmills: a hit adds spin degrees a second, which decays), /Bumpers [[x y r kick] ...], /Walls (as pkphysics's; end one with a name, [... /rail], /trim or /plain, to say how the default skin strokes it; the name /cups in the list is where the cups' walls go, else last), /Pockets [dict ...], each << /Cup [x y] (a cup whose floor centre is x y: its walls and its 14 by 9 pocket) or /Box [x y w h], /Role (/start, /win, /out, /foul or a tag of your own: the default skin draws /start red, the others blue), /Pay n (balls paid out from it), /Back true (the ball comes back to hand), /Pass true (a sensor: counted, the ball goes on), /Label (string) /LabelSize 9 >>. /Frame true (the default) adds the standard 300 by 420 frame: the arc and the rail, the launcher, the floor, a drain (/out) and a foul pocket at the rail's foot (/foul /Back), the lamps, the tray and the counter; false leaves the board to you. The game: /Start 100 (balls in hand, and a refill), /Seed, /Auto (true: the knob is held for ever), /Name and /Banner (the default header's), /Launcher << /At [19.6 124] /VX -12 /Power [754 816] (launch speed, empty to full gauge) /Clear [26 140] /Interval 0.25 (seconds between balls of a held stream) /Fill 1.2 (seconds to fill the gauge) >>, /Physics << /Radius 3.5 /Restitution 0.55 /Friction 0.06 /MaxBalls 160 /HitSpeed 30 >> (worldnew's rules), /Tray false (no tray: balls won go straight to hand), /TrayCap 180, /Stuck 0.4 (a ball asleep this long in the field is drained; 0: never). Hooks, each called with the machine on the stack and no dictionary open: /OnLaunch {m power}, /OnPin {m i} (i in world order: nails, spinners, bumpers), /OnPocket {m pocket} (after its payout), /OnTick {m} (each tick the board is awake), /Busy {m -> bool} (true while the game is still animating, so the board stays awake). /Skin << /slot {proc} ... >> and /Palette << /key [r g b] ... >> replace the default skin's entries (`pachinkoscene`). Keys to read: /Hand /World /Tray /Level /Holding /Shots /ShotAt /Seed /Pockets (each with /Index and /From) /SpinAngle /Lamps.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkostep",
+        "m  pachinkostep  -",
+        "Run the machine for one tick, in `step` (`/step { m pachinkostep } def`). A press (the `click` event) turns the knob and the gauge fills while `mousedown` holds; letting go fires a ball at that power, a full gauge fires a stream while held. Then the world steps; each pocket pays out (every ball won flies from its pocket to the spout and drops into the tray, and /Hand takes it as it lands), spinners spin, the hooks run (/OnPin, /OnPocket, /OnTick), timed modes end, the tray feeds. At 0 balls with nothing in play a press buys /Start more. When nothing has moved for a second (no ball, payout, press, spinner, mode, tray change, and /Busy false) it skips the world and says `stepsettled`, so a live host sleeps until the next press. Reads `now`, `frame`, `dt` and `steprate`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoscene",
+        "m  pachinkoscene  -",
+        "Draw the machine, in the scene (`/scene { m pachinkoscene } def`): the skin's procedures in order, each inside gsave with round joins and caps, given m and no dictionary open: /cabinet (calls /decor after the face), /lamps, /walls, /pockets, /pins (calls /nail {x y age} for each nail, /spinner {x y angle age} and /bumper {x y r age}; age is seconds since the pin was hit), /feature (your display: nothing by default), /balls (calls /ball {x y}), /tray, /counter, /launcher, /header, /hammer, /overlay (nothing by default). The default skin is the Starfall widget's look on the standard frame, coloured from /Palette: /body /trim /face /panel /rail /plain /start /cup /lit /label /drain /socket /bulb /glint /dim /well /screen /digits /warn /track /knob /text /alert /grip /gripheld /strike. While the mode /jackpot runs its lamps chase and its header shows /Banner for 7 seconds. Reads `mousedown` and `click` too, as a live host needs.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkopay",
+        "m n x y  pachinkopay  -",
+        "Pay out n balls from x y (a pocket, a boss): one leaves every other tick, flies to the spout and drops into the tray, and /Hand counts it as it lands. In `step`, from a hook. A pocket's /Pay calls it for you.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkomode",
+        "m /name s  pachinkomode  -",
+        "Start a timed mode for s seconds (or start it again): a fever, a bonus round, a jackpot. The machine stays awake while any mode runs and ends it when its time is up. In `step`, from a hook. The default skin chases the lamps and shows the banner while /jackpot runs.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkomodetime",
+        "m /name  pachinkomodetime  t",
+        "Seconds since the mode began, or -1 if it is not running: in a hook, or in the scene to draw it (`m /fever pachinkomodetime 0 ge`).",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoreelpick",
+        "key odds n  pachinkoreelpick  [a b c]",
+        "Three reels' symbols, each 0 to n-1, from a seeded key array (`[seed spins balls]`): one time in odds all three alike (a win), three times in ten the first two alike and the third one off (a reach), else no two first alike. The same key gives the same reels, so a session replays.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoreelat",
+        "from to stop t n  pachinkoreelat  p",
+        "Where a reel is, in symbols (a real number), t seconds into a spin from symbol from to symbol to that stops at stop seconds: two turns and the way round, slowing to a stop, then a small settle. Draw it with `pachinkoreel`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoreel",
+        "p n box cell proc  pachinkoreel  -",
+        "Draw a reel strip of n symbols at position p (from `pachinkoreelat`), clipped to the box [x y w h], symbols cell apart: proc runs for each one in view with `s x y` (the symbol, its centre) and draws it. No dictionary is open around proc.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoburst",
+        "m [t0 x y rx ry n] t  pachinkoburst  -",
+        "Draw n sparks bursting outward from the ellipse at x y (radii rx ry) t seconds after it began, for 2.6 seconds; t0 tells bursts apart in the seeded sparks (with m's /Seed). In the scene: `m [0.6 150 290 48 30 70] m /jackpot pachinkomodetime 0.6 sub pachinkoburst`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkolamps",
+        "m pts t  pachinkolamps  -",
+        "Draw bulbs at the points [[x y] ...] in m's palette (/socket /bulb /glint /dim): unlit while t is negative, else a wave of light chasing round them t seconds in, a new colour each lap. The default /lamps is `dup /Lamps get 1 index /jackpot pachinkomodetime pachinkolamps`.",
     ),
 ];
 

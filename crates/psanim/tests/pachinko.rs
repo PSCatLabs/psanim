@@ -1,4 +1,4 @@
-//! The pachinko widget (#311): `widgets/pachinko.ps` over its scripted
+//! The pachinko widget (#311, on pkpachinko since #363): `widgets/pachinko.ps` over its scripted
 //! session (`widgets/pachinko-session.csv`: two presses, a held stream,
 //! a catch, a jackpot), the menu bar's compact view, and that a session
 //! replays exactly.
@@ -32,9 +32,9 @@ fn load(params: &[(&str, f64)], signals: Signals, probe: &str) -> Movie {
 }
 
 const PROBE: &str = "\n/scene0 /scene load def\n\
-    /scene { scene0 (balls ) print balls =only ( spins ) print nspins =only \
-    ( jackpot ) print jackJ =only ( inplay ) print board worldcount =only \
-    ( tray ) print tray worldcount =only (\\n) print } def\n";
+    /scene { scene0 (balls ) print m /Hand get =only ( spins ) print nspins =only \
+    ( jackpot ) print jackJ =only ( inplay ) print m /World get worldcount =only \
+    ( tray ) print m /Tray get worldcount =only (\\n) print } def\n";
 
 /// The probe's numbers at time t.
 fn read(m: &mut Movie, t: f64) -> Vec<f64> {
@@ -177,4 +177,184 @@ fn the_opening_board_sleeps_once_the_tray_has_settled() {
         rest, 90,
         "the packed tray falls asleep and the board with it"
     );
+}
+
+// ---------------------------------------------------------------- pkpachinko
+// The library itself (#363), on small machines of its own.
+
+fn movie(src: &str) -> Movie {
+    Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn printed(m: &mut Movie, t: f64) -> String {
+    m.take_output();
+    m.render_at(t).unwrap_or_else(|e| panic!("at {t}: {e}"));
+    m.take_output()
+}
+
+/// Every hook and skin procedure runs at the caller's dictionary depth (no
+/// dictionary open around it), and one that defines common names (`i`, `k`,
+/// `x_`, `m_`) in the movie's dictionary breaks nothing in the library.
+#[test]
+fn hooks_and_skin_procedures_run_with_no_dictionary_open() {
+    let src = "%!PS
+<< /Size [300 420] /Duration 20 /FPS 30 /StepRate 60 >> animation
+/pkpachinko use
+/bad false def /calls 0 def /d0 0 def /seen 16 dict def
+% name note -    count a call by name, in userdict whatever is open, and flag another depth
+/note { countdictstack d0 ne { userdict /bad true put } if
+        userdict /calls calls 1 add put seen exch true put
+        /i 7 def /k (k) def /x_ /x def /y_ 0 def /m_ null def /n_ 3 def /p_ 1 def } def
+/m << /Auto true /Seed 3
+      /Pockets [ << /Cup [150 198] /Role /start /Pay 3 >> << /Cup [66 170] /Pay 10 >> << /Cup [234 170] /Pay 10 >> ]
+      /Pins [[268 250 2] [262 225 2] [270 200 2] [264 175 2]] /Spinners [[62 250 6 540]] /Bumpers [[112 196 5 140]]
+      /OnLaunch { pop pop /launch note } /OnPin { pop pop /pin note } /OnPocket { pop pop /pocket note }
+      /OnTick { pop /tick note } /Busy { pop /busy note false }
+      /Skin << /decor { pop /decor note } /nail { pop pop pop /nail note } /spinner { pop pop pop pop /spinner note }
+               /bumper { pop pop pop pop /bumper note } /ball { pop pop /ball note } /feature { pop /feature note }
+               /overlay { pop /overlay note } >>
+   >> pachinkonew def
+/step { /d0 countdictstack def m pachinkostep } def
+/scene { /d0 countdictstack def m pachinkoscene
+         (calls ) print seen length =only ( bad ) print bad =only ( shots ) print m /Shots get =only
+         ( pocketed ) print 0 0 1 4 { m /World get exch worldpocketcount add } for = } def
+";
+    let mut m = movie(src);
+    let out = printed(&mut m, 12.0);
+    let line = out.lines().last().unwrap();
+    let v: Vec<&str> = line.split_whitespace().collect();
+    assert_eq!(
+        v[3], "false",
+        "a hook or skin procedure saw another depth: {line}"
+    );
+    assert_eq!(v[1], "12", "every hook and slot ran: {line}");
+    assert!(
+        v[5].parse::<u32>().unwrap() >= 30,
+        "the knob fired a stream: {line}"
+    );
+    assert!(
+        v[7].parse::<u32>().unwrap() >= 1,
+        "and balls went into pockets (the drain too): {line}"
+    );
+}
+
+/// A hook that fails leaves the dictionary stack as the caller had it.
+#[test]
+fn a_failing_hook_leaves_the_dictionary_stack_as_it_was() {
+    let src = "%!PS
+<< /Size [300 420] /Duration 4 /FPS 30 /StepRate 60 >> animation
+/pkpachinko use
+/m << /OnTick { pop nosuchword } >> pachinkonew def
+/leak 0 def
+/step { countdictstack /d0 exch def count /c0 exch def
+        { m pachinkostep } stopped pop
+        count c0 sub { pop } repeat
+        countdictstack d0 ne { /leak leak 1 add def } if } def
+/scene { m pachinkoscene (leak ) print leak = } def
+";
+    let mut m = movie(src);
+    assert_eq!(printed(&mut m, 1.0).trim(), "leak 0");
+}
+
+/// A payout from a hook reaches the hand ball by ball (no tray: straight to
+/// hand), and a timed mode runs for its seconds and keeps the board awake.
+#[test]
+fn a_payout_reaches_the_hand_and_a_mode_runs_its_time() {
+    let src = "%!PS
+<< /Size [300 420] /Duration 6 /FPS 30 /StepRate 60 >> animation
+/pkpachinko use
+/m << /Start 10 /Tray false >> pachinkonew def
+/step { frame 6 eq { m 5 150 198 pachinkopay m /fever 1 pachinkomode } if m pachinkostep } def
+/scene { m pachinkoscene (hand ) print m /Hand get =only ( fever ) print m /fever pachinkomodetime 100 mul round cvi = } def
+";
+    let mut m = movie(src);
+    assert_eq!(printed(&mut m, 0.5).trim(), "hand 10 fever 40");
+    assert_eq!(printed(&mut m, 2.0).trim(), "hand 15 fever -100");
+}
+
+/// A palette entry recolours the default skin; a skin entry replaces its
+/// part; the default board with the default skin draws.
+#[test]
+fn a_palette_and_a_skin_entry_change_what_is_drawn() {
+    let frame = |spec: &str| {
+        let src = format!(
+            "%!PS\n<< /Size [300 420] /Duration 2 /FPS 30 /StepRate 60 >> animation\n/pkpachinko use\n/m {spec} pachinkonew def\n/step {{ m pachinkostep }} def /scene {{ m pachinkoscene }} def\n"
+        );
+        let mut mv = movie(&src);
+        let f = mv.render_at(1.0).unwrap();
+        let px = |x: usize, y: usize| {
+            let i = ((420 - y) * f.width as usize + x) * 4;
+            f.premultiplied[i..i + 3].to_vec()
+        };
+        (px(6, 210), px(150, 60))
+    };
+    let (body, _) = frame("<< >>");
+    assert!(body[2] > body[0], "the default body is navy: {body:?}");
+    let (red, _) = frame("<< /Palette << /body [1 0 0] >> >>");
+    assert_eq!(red, vec![255, 0, 0], "the palette recolours it");
+    let (_, plain) = frame("<< >>");
+    let (_, swapped) =
+        frame("<< /Skin << /tray { pop 0 1 0 setrgbcolor 100 40 100 40 rectfill } >> >>");
+    assert_ne!(plain, swapped);
+    assert_eq!(swapped, vec![0, 255, 0], "the skin entry draws the tray");
+}
+
+// ---------------------------------------------------------------- abyss
+// The second game on pkpachinko (#363): a boss with health, not a slot.
+
+fn abyss(params: &[(&str, f64)], probe: &str) -> Movie {
+    let csv = std::fs::read_to_string(root().join("widgets/abyss-session.csv")).unwrap();
+    let mut opts = Options {
+        signals: Signals::from_csv(&csv).unwrap(),
+        ..Options::default()
+    };
+    for (k, v) in params {
+        opts.params.insert((*k).into(), Param::Number(*v));
+    }
+    let mut src = std::fs::read_to_string(root().join("widgets/abyss.ps")).unwrap();
+    src.push_str(probe);
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"))
+}
+
+const ABYSS_PROBE: &str = "\n/scene0 /scene load def\n\
+    /scene { scene0 (balls ) print m /Hand get =only ( level ) print level =only \
+    ( hp ) print hp =only ( hits ) print hits =only ( inplay ) print m /World get worldcount =only (\\n) print } def\n";
+
+#[test]
+fn abyss_beats_the_king_in_its_session_and_replays_exactly() {
+    let mut m = abyss(&[], ABYSS_PROBE);
+    let start = read(&mut m, 0.5);
+    assert_eq!(start, vec![100.0, 1.0, 12.0, 0.0, 0.0], "the opening state");
+    let end = read(&mut m, 29.5);
+    assert!(
+        end[1] >= 2.0,
+        "the king was beaten and came back stronger: {end:?}"
+    );
+    assert!(end[3] >= 3.0, "balls struck him: {end:?}");
+    assert!(end[0] > 100.0, "his bounty paid out: {end:?}");
+    assert_eq!(end[4], 0.0, "the board is clear at the end");
+    let mut other = abyss(&[("Health", 40.0)], ABYSS_PROBE);
+    assert_eq!(read(&mut other, 29.5)[1], 1.0, "a stronger king holds out");
+    let frame = |t: f64| abyss(&[], "").render_at(t).unwrap().premultiplied.to_vec();
+    assert_eq!(
+        frame(11.4),
+        frame(11.4),
+        "the same session, the same victory"
+    );
+}
+
+#[test]
+fn abyss_at_rest_sleeps_and_a_press_wakes_it() {
+    let mut host = abyss(&[], "");
+    let mut every = abyss(&[], "");
+    let mut shown = Vec::new();
+    drive(&mut host, &mut every, &mut shown, 0.0, 30.0);
+    let rest = drive(&mut host, &mut every, &mut shown, 30.0 + 1.0 / 30.0, 33.0);
+    assert_eq!(
+        rest, 90,
+        "every frame of 30-33 s sleeps once play has stopped"
+    );
+    host.push_event("click", 33.05);
+    every.push_event("click", 33.05);
+    assert!(!host.unchanged_at(33.1), "a press wakes it");
 }

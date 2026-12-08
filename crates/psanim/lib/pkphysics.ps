@@ -94,6 +94,18 @@
 % w worldcount n       balls in the world
 /worldcount { /Balls get length } bind def
 
+% w box worldcountin n     balls whose centre is in the box [x y w h]
+/.worldcountd 4 dict def
+/worldcountin {
+  .worldcountd begin
+  aload pop /h_ exch def /w_ exch def /y_ exch def /x_ exch def
+  0 exch /Balls get {                                      % n [x y vx vy id rest]
+    dup 0 get exch 1 get
+    dup y_ ge exch y_ h_ add lt and exch dup x_ ge exch x_ w_ add lt and and { 1 add } if
+  } forall
+  end
+} bind def
+
 % w worldmoving n      balls not asleep
 /worldmoving {
   dup /SleepTime get exch /Balls get 0 exch { 5 get 2 index lt { 1 add } if } forall
