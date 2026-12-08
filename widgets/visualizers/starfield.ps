@@ -150,6 +150,9 @@ ifelse
     % the streaks shorten and the brightness goes to the rest picture's (0.55)
     % over the quiet hold, so audioquiet turns true on no jump
     /sfx now quietsince sub /QuietFor audiorule div 0 max 1 min def
+    % and when the sound comes back they come up from it over a third of
+    % a second (pkaudio's audiorise), not at once (#351)
+    /sfx sfx 1 0.3 audiorise sub max def
     /sfspd sfspd 1 sfx dup mul sub mul def
     /sfbright sfbright 0.55 sub 1 sfx dup mul 3 sfx 2 mul sub mul sub mul 0.55 add def
   } ifelse

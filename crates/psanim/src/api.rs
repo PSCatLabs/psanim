@@ -2142,6 +2142,12 @@ pub const API: &[ApiEntry] = &[
         "/name base k t  windphaseat  phase",
         "`windphase` as it was at movie time t (`audiophaseat` with its stop eased): for a trail, or something launched at t on the same eased clock. It reads steady things once the quiet has come, given a t that is steady then (`quietsince` plus /QuietFor, not `now`).",
     ),
+    e(
+        "pkaudio",
+        "audiorise",
+        "d  audiorise  u",
+        "How much of the last d seconds the sound has been heard, 0 to 1: how far the running clock `/audio.level 1 0 audiophase` (which stops in a quiet and runs through a dip shorter than the hold) went over them, over d. 0 while `audioquiet`, reading nothing that changes, so a quiet frame can sleep; when the sound comes back it rises straight to 1 over d seconds. For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). d must be above 0.",
+    ),
     // --- end generated block ---
     e(
         "pkphysics",

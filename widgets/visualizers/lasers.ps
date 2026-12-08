@@ -127,10 +127,9 @@ ifelse
     % The rise. When the sound comes back the beams come up over a third
     % of a second, not at once: they would be the old rig, where it was
     % left, for the frames before the first beat changes it. The share of
-    % the last third of a second the sound has been heard for (the running
-    % clock of `1 0 audiophase` stops in a quiet, and runs through a dip
-    % shorter than the hold), eased.
-    /rise /audio.level 1 0 audiophase /audio.level 1 0 now 0.3 sub 0 max audiophaseat sub 0.3 div 1 min def
+    % the last third of a second the sound has been heard for (pkaudio's
+    % audiorise), eased.
+    /rise 0.3 audiorise def
     /rise rise dup mul 3 rise 2 mul sub mul def
     /inten e  /audio.level el signalago  max  7 mul 1 min wind mul rise mul def
     /amp 0.2 0.8 e 1.4 mul 1 min mul add def     % how far they swing

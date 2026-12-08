@@ -493,6 +493,31 @@ fn wind_phase_coasts_to_where_audiophase_stops() {
     assert!(q.unchanged_at(33.5), "{:?}", q.last_frame_reads());
 }
 
+/// The rise (#351): 1 in the music, 0 and asleep in a quiet, and straight
+/// up from 0 over d seconds when the music comes back.
+#[test]
+fn audio_rise_comes_up_over_its_time_after_a_quiet() {
+    let mut m = probe_movie(fixture(), "0.3 audiorise =");
+    assert!((read(&mut m, 10.0)[0] - 1.0).abs() < 1e-9);
+    assert_eq!(read(&mut m, 31.0), vec![0.0]);
+    assert!(m.unchanged_at(33.0), "{:?}", m.last_frame_reads());
+    // The first frame of sound after the quiet, then up to 1 by 0.3 s on.
+    let back = frames()
+        .find(|&t| t > 33.0 && read(&mut m, t)[0] > 0.0)
+        .expect("the music comes back");
+    let mut last = 0.0;
+    for k in 0..12 {
+        let u = read(&mut m, back + k as f64 / 30.0)[0];
+        assert!(u >= last, "it fell at {k}: {u} after {last}");
+        last = u;
+    }
+    assert!(read(&mut m, back + 0.05)[0] < 1.0, "not at once");
+    assert!((read(&mut m, back + 0.35)[0] - 1.0).abs() < 1e-9);
+    let mut bad = probe_movie(fixture(), "0 audiorise");
+    let err = bad.render_at(1.0).expect_err("0 seconds");
+    assert!(err.to_string().contains("above 0"), "{err}");
+}
+
 /// The lifts (#328): the loudest band 1, none past /BandLift, a quiet
 /// band lifted to clear the gate, and still through silence, so a frame
 /// that reads them sleeps; a frame in the music does not.

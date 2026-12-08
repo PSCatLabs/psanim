@@ -30,6 +30,7 @@
 %   /name base k t audiophaseat -> phase   the same at time t, no later than now
 %   /name base k windphase -> phase    audiophase with its stop eased over the quiet hold
 %   /name base k t windphaseat -> phase    the same at time t
+%   d audiorise -> u                   how much of the last d s the sound was heard
 %
 % The beats follow the music's tempo, found from the recorded bands, and
 % one placed where audio.level is not above /QuietLevel is left out; while
@@ -307,4 +308,23 @@
 %   moment the stop was reached), so a quiet frame reads only steady things.
 /windphase {
   audioquiet { quietsince .aurules /QuietFor get add } { now } ifelse windphaseat
+} bind def
+
+% d audiorise u
+%   How much of the last d seconds the sound has been heard, 0 to 1: the
+%   running clock /audio.level 1 0 audiophase (which stops in a quiet and
+%   runs through a dip shorter than the hold) gone over them, over d. 0
+%   while audioquiet (reading nothing that changes, so a quiet frame can
+%   sleep); when the sound comes back it rises straight to 1 over d
+%   seconds: for a picture that comes up from its rest instead of jumping.
+%   d must be above 0.
+/audiorise {
+  dup type dup /integertype ne exch /realtype ne and { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
+  dup 0 le { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
+  audioquiet { pop 0 } {
+    1 dict begin
+      /.aud exch def
+      /audio.level 1 0 audiophase /audio.level 1 0 now .aud sub 0 max audiophaseat sub .aud div 1 min
+    end
+  } ifelse
 } bind def
