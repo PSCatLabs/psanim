@@ -39,7 +39,7 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    `SDLC.md`, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
    a pull request that cannot change the FFI, the macOS host or the
    engine, `wasm-smoke` on one that cannot change the wasm crate, the
-   engine, `web/` or its scripts, and skipped passes. **The Pages `build` check is not a merge gate**, except for a
+   engine, `web/` or its scripts, and skipped passes. **The Pages checks (`plan`, `shard N`, `tools`, `assemble`) are not a merge gate**, except for a
    pull request that changes a film or the catalog (`gallery/`,
    `crates/psanim/catalog/`): that one waits for the Pages build, unless
    the blind review (item 2) rendered every changed film with the
