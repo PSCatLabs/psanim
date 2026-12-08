@@ -98,6 +98,9 @@ jobs:
       newest: ${{ steps.newest.outputs.newest }}
       engine: ${{ steps.engine.outputs.id }}
       count: ${{ steps.plan.outputs.count }}
+      # The cache entry the plan was made from, which the other jobs restore
+      # too (the computed key when there was none).
+      films: ${{ steps.films.outputs.cache-matched-key || format('gallery-{0}-{1}', steps.engine.outputs.id, github.sha) }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
@@ -124,14 +127,16 @@ jobs:
       # Films rendered by an earlier run. A film is rendered again only when
       # its own files, the engine's sources, the build script or ffmpeg
       # changed (scripts/build_gallery.sh keeps a key beside each one); the
-      # rest are reused. The shards and the assemble job restore the same
-      # entry: only main's runs save one, one at a time, and this run saves
-      # only after its shards are done.
+      # rest are reused. The shards and the assemble job restore the entry
+      # restored here. A cache entry cannot be overwritten, so each run that
+      # changes the films saves a new one (its key ends in the run's id) and
+      # the newest one for the engine is restored.
       - name: Restore rendered films
+        id: films
         uses: actions/cache/restore@v4
         with:
           path: site/gallery
-          key: gallery-${{ steps.engine.outputs.id }}-${{ github.sha }}
+          key: gallery-${{ steps.engine.outputs.id }}-${{ github.sha }}-${{ github.run_id }}
           restore-keys: |
             gallery-${{ steps.engine.outputs.id }}-
             gallery-
@@ -202,7 +207,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: site/gallery
-          key: gallery-${{ needs.plan.outputs.engine }}-${{ github.sha }}
+          key: ${{ needs.plan.outputs.films }}
           restore-keys: |
             gallery-${{ needs.plan.outputs.engine }}-
             gallery-
@@ -253,7 +258,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: site/gallery
-          key: gallery-${{ needs.plan.outputs.engine }}-${{ github.sha }}
+          key: ${{ needs.plan.outputs.films }}
           restore-keys: |
             gallery-${{ needs.plan.outputs.engine }}-
             gallery-
@@ -273,9 +278,12 @@ jobs:
             cp -a "$d" "site/gallery/$name"
           done
       - name: Drop films that are no longer in the gallery
+        id: drop
         run: |
           for d in site/gallery/*/; do
-            [ -d "gallery/$(basename "$d")" ] || rm -rf "$d"
+            [ -d "gallery/$(basename "$d")" ] && continue
+            rm -rf "$d"
+            echo "dropped=true" >> "$GITHUB_OUTPUT"
           done
       # site/gallery/timings.json from every runner's numbers, and the table
       # of per-film times in this job's summary.
@@ -287,20 +295,27 @@ jobs:
       # no ffmpeg. A changed ffmpeg is seen here: the next run on main
       # renders every film again.
       - name: Record the encoder
+        id: encoder
         run: |
           ffmpeg -version > encoder.txt
-          if [ -f site/gallery/.encoder ] && ! cmp -s encoder.txt site/gallery/.encoder; then
-            echo "::warning::ffmpeg changed since the films were keyed; the next run on main renders every film again"
+          if ! cmp -s encoder.txt site/gallery/.encoder; then
+            if [ -f site/gallery/.encoder ]; then
+              echo "::warning::ffmpeg changed since the films were keyed; the next run on main renders every film again"
+            fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
           mv encoder.txt site/gallery/.encoder
-      # Only main's caches reach other refs (see the top of this file).
+      # Only main's caches reach other refs (see the top of this file), and
+      # only a run that changed something saves: a new entry each time,
+      # since an entry cannot be overwritten.
       - name: Keep rendered films for later runs
-        # TEMPORARY (#151): the PR saves in its own scope, to measure a warm run. Reverted before merge.
-        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (needs.plan.outputs.count != '0' || steps.drop.outputs.dropped == 'true' || steps.encoder.outputs.changed == 'true')
         uses: actions/cache/save@v4
         with:
           path: site/gallery
-          key: gallery-${{ needs.plan.outputs.engine }}-${{ github.sha }}
+          key: gallery-${{ needs.plan.outputs.engine }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Build the site
         run: python3 scripts/build_site.py
       - name: Size
