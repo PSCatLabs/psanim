@@ -6,9 +6,10 @@
 // tied to the Spaces. On a Mac with ten Spaces that was 20 snapshots, 5 to
 // 12 ms of CPU a picture. A
 // layer's contents change is not a display of the button, so it does not
-// update the replicants. They are brought up to date at most once a
-// second, and once more a second after the last picture, by marking the
-// button for display: the snapshot draws the layer too.
+// update the replicants. They are brought up to date by marking the
+// button for display (the snapshot draws the layer too), at most once a
+// second; a picture that comes sooner is picked up by one pending
+// refresh, so the last picture reaches them within about a second.
 //
 // The button keeps a blank image of the picture's size, so the item's
 // length, the click area, the menu, the popover's anchor and the pointer

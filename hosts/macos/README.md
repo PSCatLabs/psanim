@@ -635,8 +635,9 @@ each); or `--full-screen NAME [--screen N]` at launch.
   the item's length, its clicks, menu, tooltip, the popover's anchor and
   the pointer geometry stay as they were; the layer's view takes no
   clicks. The replicants are brought up to date by marking the button
-  for display at most once a second, and once more a second after the
-  last picture, so the replicants are at most about a second behind
+  for display at most once a second; a picture that comes sooner is
+  picked up by one pending refresh, at most a second after the last, so
+  the replicants are at most about a second behind
   (what another Space, a second display or Mission Control then shows
   was not seen). Their snapshot draws the layer: for the same frame, it is byte
   for byte the snapshot of the button with the picture as its image
