@@ -47,9 +47,30 @@ What psanim does not do today, stated plainly, and what would come next.
 
 **Platform**
 
-- Developed and tested on macOS (Apple silicon). Linux and Windows
-  should work (nothing is platform-specific outside the ffmpeg call) but
-  have not been run.
+- Developed on macOS (Apple silicon). CI (`.github/workflows/ci.yml`,
+  #2) runs clippy and the whole test suite, `cargo test --release`, on
+  three platforms, each with ffmpeg and node, and fails a job that lacks
+  either (`scripts/ci_tools_check.sh`), so no test passes by skipping:
+  Linux (`test`: ubuntu-26.04, x86_64, ffmpeg 8.0), macOS (`test-macos`:
+  macos-26, arm64, ffmpeg 9.1 from Homebrew) and Windows (`test-windows`:
+  Windows Server 2025, x86_64, the MSVC toolchain, ffmpeg 9.1 from
+  gyan.dev). The format check and the C smoke test run on Linux; the C
+  smoke test and the Swift host on macOS (`ffi-macos`). Not run anywhere:
+  Intel macOS, Linux or Windows on ARM, and the C smoke test on Windows
+  (it needs a POSIX C compiler). Measured on the runners of 2026-12-08:
+  `test` about 4 to 6 minutes, `test-macos` 5 to 7, `test-windows` about 10.
+- On Windows: building from a git checkout needs symlinks checked out as
+  links (`git clone -c core.symlinks=true`, with Developer Mode on or as
+  administrator), because the catalog compiles the visualizers in through
+  one (`crates/psanim/catalog/visualizers`); the crate from crates.io
+  holds the files themselves. A path in a PostScript string is written
+  with `/`, since `\` is an escape there. The plugin's launcher tests
+  drive the POSIX script only, not `psanim-mcp.cmd` or `.ps1`. The MCP
+  server's cancel and time limit kill psanim alone, where on macOS and
+  Linux they kill its process group (the ffmpeg it started too).
+- `psanim render --audio` asks ffmpeg for its `twoloop` AAC coder: 9.1's
+  new default (`nmr`) never finished some sounds, which hung the render
+  on macOS and Windows (#2).
 - The browser build is tested in Node and Chromium only, runs on the
   main thread, and has no time limit (step limit only).
 - On crates.io (`psanim`, `psanim-cli`) only from the first release after

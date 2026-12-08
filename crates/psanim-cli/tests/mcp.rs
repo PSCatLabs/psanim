@@ -276,7 +276,7 @@ fn sheet_and_frame_return_pngs_and_save_them_inside_the_root() {
         json!({"source": MOVIE, "count": 4, "cols": 2, "thumb": 64, "out_path": "out/sheet.png"}),
     );
     assert!(image_bytes(&r).starts_with(PNG));
-    let saved = ws.join("out/sheet.png");
+    let saved = ws.join("out").join("sheet.png");
     assert!(t.contains(&format!("wrote {}", saved.display())), "{t}");
     assert_eq!(std::fs::read(&saved).unwrap(), image_bytes(&r));
     assert_eq!(facts(&t)["frames"], json!([0, 3, 6, 9]));
@@ -536,7 +536,7 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
     let job = facts(&t)["job_id"].as_str().unwrap().to_string();
     wait_for(&mut c, &job, "done");
     let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
-    let gif = ws.join("films/a.gif");
+    let gif = ws.join("films").join("a.gif");
     assert!(t.contains(&format!("wrote {}", gif.display())), "{t}");
     assert_eq!(&std::fs::read(&gif).unwrap()[..6], b"GIF89a");
     assert_eq!(facts(&t)["frames"], 10);
