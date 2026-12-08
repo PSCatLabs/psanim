@@ -111,8 +111,9 @@ Codex starts a plugin's server inside the installed plugin, so without
 The output root is also where movies read files: a program (`run`,
 `file`, images, components) and the files a call names (`path`, `audio`,
 `signals`) are confined to it and to each `allow-read = DIR` line in the
-same file. Relative names start at the output root, for `source` and
-`path` alike. Symlinks out are refused. A soundtrack (`audio`) must also be a
+same file. Relative names in a program start at the output root, with
+one exception kept from the command line: a movie given as `path` finds
+the components it loads by a relative name beside its own file. Symlinks out are refused. A soundtrack (`audio`) must also be a
 self-contained file (WAV, AIFF, FLAC, Ogg, MP3, AAC, MP4/M4A or WebM, known
 by its first bytes): ffmpeg picks its reader by content, and a playlist
 would read files the server never checked. Cancelling a call or a job,

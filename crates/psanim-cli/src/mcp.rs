@@ -708,7 +708,7 @@ fn program_schema() -> Map<String, Value> {
     );
     m.insert(
         "path".into(),
-        json!({"type": "string", "description": "A movie file inside the read roots (relative paths start at the first). Give this or source."}),
+        json!({"type": "string", "description": "A movie file inside the read roots (relative paths start at the first). Give this or source. As on the command line, the components it loads by a relative name are found beside it; its other relative file names start at the first read root."}),
     );
     m.insert(
         "params".into(),
