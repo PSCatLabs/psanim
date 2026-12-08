@@ -564,7 +564,7 @@
   newpath bx_ aload pop rectclip
   /k_ bx_ 3 get 2 div c_ div ceiling cvi def
   /x_ bx_ 0 get bx_ 2 get 2 div add def /y_ bx_ 1 get bx_ 3 get 2 div add def
-  [ k_ neg 1 k_ { /j_ exch def
+  [ k_ neg 1 sub 1 k_ 1 add { /j_ exch def                % one more each way: the strip is off centre by its fraction
       [ p_ floor cvi j_ add n_ mod n_ add n_ mod  x_  y_ j_ p_ p_ floor sub sub c_ mul add ] } for ]
   /pr_ load
   end

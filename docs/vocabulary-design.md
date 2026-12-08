@@ -509,8 +509,11 @@ plumbing every game needs and gets wrong in the same places: the knob's
 press, hold and stream, the launch, payouts that fly from the pocket, the
 tray and its feeder, the ball count, and the condition under which the
 board may sleep. That is the library; the widget was rebuilt on it and
-draws the same pixels (3673 frames over five sessions, byte for byte),
-and it is now the board, the reels and the jackpot.
+drew the same pixels (3673 frames over five sessions, byte for byte),
+and it is now the board, the reels and the jackpot. One fix followed
+(Codex): the reel strip drew one symbol too few while a reel turned, so
+a strip of the window's top stayed blank; it now draws the symbol coming
+in.
 
 - **A machine is a plain dictionary, kept by `step`,** as a pkphysics
   world is, so checkpoints, seeks and rollbacks need nothing new. Its

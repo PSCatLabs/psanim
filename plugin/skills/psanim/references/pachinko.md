@@ -100,13 +100,17 @@ the glass a tray of balls, the counter and the knob. You add the inside:
 | `/Pass true` | a sensor: counted (and `/OnPocket` called), the ball goes on |
 | `/Label (s)`, `/LabelSize 9` | the default cup's label (default: the pay) |
 
-The library adds `/Index` (the world's pocket index) and `/From` (where
+The default `/pockets` slot draws cups and `/out` drains only: a `/Box`
+pocket of any other role (a lane, a sensor) is yours to draw, in
+`/feature`, as the example does. The library adds `/Index` (the world's pocket index) and `/From` (where
 payouts fly from: the cup, or the box's centre) to each. The standard
 frame's drain and foul pockets come after yours.
 
 `/Frame false` leaves the whole board to you: give the frame's walls,
 `/Bounds`, `/Lamps [[x y] ...]`, and a skin that draws your cabinet (the
-default skin's panel, tray and knob assume the standard frame). The
+default skin's panel, tray and knob assume the standard frame). `/Start 100` is the balls in hand at the start, and what a press buys at
+0; `/Seed` seeds the bursts (and is yours for the game's own hashes);
+`/Name` and `/Banner` are the default header's words. The
 launcher (`/Launcher << /At [19.6 124] /VX -12 /Power [754 816] /Clear
 [26 140] /Interval 0.25 /Fill 1.2 >>`) and the physics rules
 (`/Physics << /Radius 3.5 /Restitution 0.55 /Friction 0.06 /MaxBalls 160
@@ -132,7 +136,9 @@ state in your own names, set in setup and changed in hooks: they run in
 Words for hooks: `m n x y pachinkopay` pays n balls from x y (a boss, a
 jackpot); `m /name s pachinkomode` starts a timed mode (a fever, a bonus)
 for s seconds; `m /name pachinkomodetime` is the seconds since it began, or
--1. Keys to read: `/Hand` (balls in hand), `/World` (the board's
+-1. There is no hook for a mode's end: test `m /name pachinkomodetime 0 lt`
+in `/OnTick`. A running mode keeps the board awake, so the tick after it
+ends always comes. Keys to read: `/Hand` (balls in hand), `/World` (the board's
 pkphysics world: `m /World get [x y w h] worldcountin` counts balls in a
 region), `/Shots`, `/Level` and `/Holding` (the gauge), `/Pockets`,
 `/SpinAngle`, `/Seed`.
@@ -181,15 +187,17 @@ and `/Busy` says false. So:
 while it is small. Replace a slot with `/Skin << /slot { ... } >>`; the
 rest stay. Recolour the defaults with `/Palette << /key [r g b] >>`, keys:
 `/body /trim /face /panel` (the cabinet), `/rail /trim /plain` (walls),
-`/start /cup /lit /label /drain` (pockets), `/socket /bulb /glint /dim`
+`/start /cup /lit /drain` (pockets) and `/label` (the label's text,
+drawn on the dark face inside the cup: keep it light), `/socket /bulb /glint /dim`
 (lamps), `/well /screen /digits /warn` (tray and counter), `/track /knob
 /grip /gripheld /text /alert` (the knob), `/strike` (the hammer). A palette
 alone is a new theme (the example above); a new look replaces slots
 (Abyss replaces the cabinet, nails, spinners, bumpers, balls and pockets).
 
 The standard frame's places, for a skin that draws there: the glass is
-`150 280 134 0 180 arc 284 114 lineto 16 114 lineto` (clip to it for
-sparks); the header is the box 20 82 118 21; the counter 190 80 92 22;
+`newpath 150 280 134 0 180 arc 284 114 lineto 16 114 lineto closepath
+clip newpath` (clip to it for sparks; the last `newpath` matters, or the
+next `arc fill` fills the whole glass); the header is the box 20 82 118 21; the counter 190 80 92 22;
 the knob's centre 240 48; the tray 16 14 164 66, its spout at 180 88.
 
 **The mode `/jackpot`** is the default skin's own convention: while it runs
@@ -228,7 +236,26 @@ your big moment: a jackpot, a boss beaten, a fever.
 
 The inputs are the `click` event and the `mousedown` signal. Offline, a CSV
 `t,mousedown,click!` with an `x` in the event column for each press, a row
-either side of each edge (`widgets/pachinko-session.csv`):
+either side of each edge (`widgets/pachinko-session.csv`). The `x` goes on
+the row where the button goes down; a row just before each edge keeps
+the button from reading half pressed in between. A soft shot at 1 s, then
+a stream held from 3 s to 12 s:
+
+```
+t,mousedown,click!
+0,0,
+0.99,0,
+1.0,1,x
+1.05,1,
+1.06,0,
+2.99,0,
+3.0,1,x
+12.0,1,
+12.01,0,
+30,0,
+```
+
+Then:
 
 ```
 psanim check widgets/abyss.ps --signals widgets/abyss-session.csv

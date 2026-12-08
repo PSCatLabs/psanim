@@ -200,20 +200,23 @@ fn hooks_and_skin_procedures_run_with_no_dictionary_open() {
     let src = "%!PS
 << /Size [300 420] /Duration 20 /FPS 30 /StepRate 60 >> animation
 /pkpachinko use
-/bad false def /calls 0 def /d0 0 def
-/note { countdictstack d0 ne { /bad true def } if /calls calls 1 add def
+/bad false def /calls 0 def /d0 0 def /seen 16 dict def
+% name note -    count a call by name, in userdict whatever is open, and flag another depth
+/note { countdictstack d0 ne { userdict /bad true put } if
+        userdict /calls calls 1 add put seen exch true put
         /i 7 def /k (k) def /x_ /x def /y_ 0 def /m_ null def /n_ 3 def /p_ 1 def } def
 /m << /Auto true /Seed 3
       /Pockets [ << /Cup [150 198] /Role /start /Pay 3 >> << /Cup [66 170] /Pay 10 >> << /Cup [234 170] /Pay 10 >> ]
-      /Spinners [[62 250 6 540]] /Bumpers [[112 196 5 140]]
-      /OnLaunch { pop pop note } /OnPin { pop pop note } /OnPocket { pop pop note }
-      /OnTick { pop note } /Busy { pop note false }
-      /Skin << /decor { pop note } /nail { pop pop pop note } /spinner { pop pop pop pop note }
-               /bumper { pop pop pop pop note } /ball { pop pop note } /feature { pop note } /overlay { pop note } >>
+      /Pins [[268 250 2] [262 225 2] [270 200 2] [264 175 2]] /Spinners [[62 250 6 540]] /Bumpers [[112 196 5 140]]
+      /OnLaunch { pop pop /launch note } /OnPin { pop pop /pin note } /OnPocket { pop pop /pocket note }
+      /OnTick { pop /tick note } /Busy { pop /busy note false }
+      /Skin << /decor { pop /decor note } /nail { pop pop pop /nail note } /spinner { pop pop pop pop /spinner note }
+               /bumper { pop pop pop pop /bumper note } /ball { pop pop /ball note } /feature { pop /feature note }
+               /overlay { pop /overlay note } >>
    >> pachinkonew def
 /step { /d0 countdictstack def m pachinkostep } def
 /scene { /d0 countdictstack def m pachinkoscene
-         (calls ) print calls =only ( bad ) print bad =only ( shots ) print m /Shots get =only
+         (calls ) print seen length =only ( bad ) print bad =only ( shots ) print m /Shots get =only
          ( pocketed ) print 0 0 1 4 { m /World get exch worldpocketcount add } for = } def
 ";
     let mut m = movie(src);
@@ -224,7 +227,7 @@ fn hooks_and_skin_procedures_run_with_no_dictionary_open() {
         v[3], "false",
         "a hook or skin procedure saw another depth: {line}"
     );
-    assert!(v[1].parse::<u32>().unwrap() > 200, "the hooks ran: {line}");
+    assert_eq!(v[1], "12", "every hook and slot ran: {line}");
     assert!(
         v[5].parse::<u32>().unwrap() >= 30,
         "the knob fired a stream: {line}"
