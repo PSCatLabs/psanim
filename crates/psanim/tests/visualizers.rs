@@ -626,17 +626,9 @@ fn each_component_keeps_its_own_audio_rules() {
     );
 }
 
-fn load_visualizer(path: &Path, compact: bool, signals: Signals) -> Movie {
-    load_visualizer_shaped(path, compact, None, signals)
-}
-
-/// With `/Aspect` set when `aspect` is given (#352).
-fn load_visualizer_shaped(
-    path: &Path,
-    compact: bool,
-    aspect: Option<f64>,
-    signals: Signals,
-) -> Movie {
+/// A visualizer, compact or the panel, with `/Aspect` set when `aspect` is
+/// given (#352).
+fn load_visualizer(path: &Path, compact: bool, aspect: Option<f64>, signals: Signals) -> Movie {
     let mut opts = Options {
         signals,
         ..Options::default()
@@ -681,7 +673,7 @@ fn every_visualizer_sleeps_through_silence() {
         }
         for (compact, aspect, want) in shapes {
             let name = format!("{} (compact {compact}, aspect {aspect:?})", path.display());
-            let mut m = load_visualizer_shaped(&path, compact, aspect, fixture());
+            let mut m = load_visualizer(&path, compact, aspect, fixture());
             let size = (m.meta().width, m.meta().height);
             assert_eq!(size, want, "{name}");
             let asleep = m
