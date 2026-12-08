@@ -216,20 +216,33 @@
   } if grestore
 } bind def
 % key proc cachedlayer: proc drawn once on a layer of its own, with no
-% clip, and kept by the engine under key (with the CTM, colour, alpha,
-% blend mode and line width it inherits); put down through the clip in
-% force, now and whenever the same key is asked for again (#171). A body
-% that reads the clock, an input or rand is drawn but not kept. It runs
-% inside save/restore, so a kept picture, which runs nothing, leaves the
-% interpreter as a drawn one does.
+% clip and no current path, and kept by the engine under key (with the
+% graphics state it inherits: CTM, colour, alpha, blend mode, line width,
+% dash, caps, joins, flatness, font, and the component instance); put down
+% through the clip in force, now and whenever the same key is asked for
+% again (#171). A body that reads the clock, an input or rand is drawn but
+% not kept. It runs inside save/restore, rand is put back after it, and it
+% must leave the operand and dictionary stacks as it found them, so a kept
+% picture, which runs nothing, leaves the interpreter as a drawn one does.
+/.cachestate {
+  currentdash currentlinecap currentlinejoin currentmiterlimit currentflat
+  { currentfont } stopped { null null } {           % no font chosen yet
+    dup /FontName known { dup /FontName get } { null } ifelse
+    exch dup /FontMatrix known { /FontMatrix get } { pop null } ifelse
+  } ifelse
+  /.instid where { /.instid get } { 0 } ifelse
+} bind def
 /.cachemiss {
-  save exch gsave initclip rrand .cachebegin exec rrand .cacheend grestore restore
+  save rrand countdictstack .cachebegin
+  gsave initclip newpath exec grestore
+  rrand countdictstack .cacheend srand restore
 } bind def
 /.cacheplace {
   .cacherect { gsave setmatrix 1 setalpha /Normal setblendmode .cachedraw grestore } if
 } bind def
 /cachedlayer {
-  exch matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+  exch [ exch .cachestate ]
+  matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
   .cachelook { pop } { .cachemiss } ifelse .cacheplace
 } bind def
 % procA procB u crossfade: A, with B over it at opacity u.
@@ -717,7 +730,7 @@ end
 % instance's dictionary is open while its setup and scene run: that is its
 % namespace, not a dictionary left around somebody else's procedure.
 /.comps 32 dict def
-/.compst << /n 0 /a 16 array >> def                  % instances being set up, innermost last
+/.compst << /n 0 /a 16 array /ids 0 >> def                  % instances being set up, innermost last
 % -> [x0 y0 x1 y1]   the current view, 0 0 width height, in device pixels
 %                    (the bounds of all four corners, so a rotated or
 %                    sheared view keeps its whole area)
@@ -801,6 +814,8 @@ end
     systemdict { .compword { 2 index 3 1 roll put } { pop pop } ifelse } forall
     .base { .compword { 2 index 3 1 roll put } { pop pop } ifelse } forall
     dup /.isinst true put
+    .compst /ids 2 copy get 1 add put
+    dup /.instid .compst /ids get put    % which instance, for cachedlayer's key
     dup /.comps 8 dict put            % the components it defines are its own
     dup /.pls 4 dict put              % and so are its playlists
     dup /.pk << /used .pk /used get /cur 32 array /depth 0 /beats 1 dict /beatx 1 dict /storylen 0 /bpm 120 >>

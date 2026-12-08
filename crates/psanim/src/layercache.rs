@@ -101,6 +101,15 @@ pub(crate) struct Drawing {
     pub reads: u64,
     /// `rrand` when the body began.
     pub seed: i64,
+    /// The dictionary stack's height the body must leave.
+    pub dicts: i64,
+    /// Layers open once the body's own layer was: the body must close
+    /// what it opens.
+    pub layers: usize,
+    /// The `save` the prelude took before the body, handed back for its
+    /// `restore`. Held here, not on the operand stack, so the body sees
+    /// its caller's operands on top.
+    pub save: Option<Value>,
     /// Under verification: the kept raster the body's pixels must match.
     pub expect: Option<std::rc::Rc<Raster>>,
 }
@@ -326,6 +335,10 @@ fn full_key(i: &mut Interp, ctx: &Shared) -> Result<Vec<u8>, PsError> {
     key.extend_from_slice(&ch.to_le_bytes());
     let c = ctx.borrow();
     key.extend_from_slice(&c.seed.to_le_bytes());
+    // `span`, `cycle` and `dt` read these without reading the time.
+    for x in c.scope_shape() {
+        key.extend_from_slice(&x.to_bits().to_le_bytes());
+    }
     // The viewport `width` and `height` report inside `within`.
     if let Some((vw, vh)) = c.views.last() {
         key.extend_from_slice(&vw.to_bits().to_le_bytes());
@@ -378,16 +391,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 depth: 0,
                 reads: 0,
                 seed: 0,
+                dicts: 0,
+                layers: 0,
+                save: None,
                 expect: kept,
             });
         }
         i.push_bool(hit);
         Ok(())
     });
-    // proc seed .cachebegin proc: the body is about to run (the procedure
-    // on top), on a fresh transparent layer.
+    // proc save seed dicts .cachebegin proc: the body is about to run (the
+    // procedure on top), on a fresh transparent layer.
     reg(interp, ctx, ".cachebegin", |i, ctx| {
+        let dicts = i.pop_int()?;
         let seed = i.pop_int()?;
+        let save = i.pop_value()?;
         {
             let mut c = ctx.borrow_mut();
             let reads = c.reads.seen();
@@ -400,35 +418,56 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             d.depth = i.operand_count().saturating_sub(1);
             d.reads = reads;
             d.seed = seed;
+            d.dicts = dicts;
+            d.save = Some(save);
         }
-        crate::ops::begin_layer(i, ctx, WHO, EXAMPLE)
+        crate::ops::begin_layer(i, ctx, WHO, EXAMPLE)?;
+        let mut c = ctx.borrow_mut();
+        let open = c.layers.len();
+        if let Some(d) = c.layer_cache.drawing.last_mut() {
+            d.layers = open;
+        }
+        Ok(())
     });
-    // seed .cacheend -: the body is done; keep its layer if it may be kept.
+    // seed dicts .cacheend save seed0: the body is done; keep its layer if
+    // it may be kept. Leaves the save for `restore` and the seed the body
+    // began with for `srand`, so rand goes on as if the body had not run,
+    // whether it ran or not.
     reg(interp, ctx, ".cacheend", |i, ctx| {
+        let dicts = i.pop_int()?;
         let seed = i.pop_int()?;
-        let (Some(d), Some(below)) = ({
-            let mut c = ctx.borrow_mut();
-            (c.layer_cache.drawing.pop(), c.layers.pop())
-        }) else {
+        let Some(d) = ctx.borrow_mut().layer_cache.drawing.pop() else {
             return fail(ctx, PsError::Rangecheck, ".cacheend without .cachebegin");
+        };
+        crate::ops::refuse_unclosed_inside(i, ctx, WHO)?;
+        if ctx.borrow().layers.len() != d.layers {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "cachedlayer's procedure left a layer open (a beginlayer without its endlayer): close every layer it opens inside it",
+            );
+        }
+        let unbalanced = |what: &str, before: i64, after: i64| {
+            format!(
+                "cachedlayer's procedure must leave the {what} stack as it found it (it began with {before} and ended with {after}): a kept picture runs no procedure, so it could not do the same"
+            )
+        };
+        if i.operand_count() != d.depth {
+            let msg = unbalanced("operand", d.depth as i64, i.operand_count() as i64);
+            return fail(ctx, PsError::Rangecheck, msg);
+        }
+        if dicts != d.dicts {
+            let msg = unbalanced("dictionary", d.dicts, dicts);
+            return fail(ctx, PsError::Rangecheck, msg);
+        }
+        let Some(below) = ctx.borrow_mut().layers.pop() else {
+            return fail(ctx, PsError::Rangecheck, ".cacheend without its layer");
         };
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
         let (w, h) = (layer.width() as usize, layer.height() as usize);
         let raster = Rc::new(crop(layer.premultiplied_rgba8(), w, h));
         let dirty = [raster.x, raster.y, raster.x + raster.w, raster.y + raster.h];
         crate::ops::put_spare(ctx, layer, dirty);
-        crate::ops::refuse_unclosed_inside(i, ctx, WHO)?;
-        if i.operand_count() != d.depth {
-            return fail(
-                ctx,
-                PsError::Rangecheck,
-                format!(
-                    "cachedlayer's procedure must leave the operand stack as it found it (it began with {} operands and ended with {}): a kept picture runs no procedure, so it could not do the same",
-                    d.depth,
-                    i.operand_count()
-                ),
-            );
-        }
         let mut c = ctx.borrow_mut();
         let pure = seed == d.seed && c.reads.seen() == d.reads;
         if let Some(expect) = &d.expect
@@ -439,13 +478,18 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             return fail(
                 ctx,
                 PsError::Rangecheck,
-                "cachedlayer's procedure drew a different picture under a key it drew before: the key must name everything the procedure draws from (the stroke, its seed and options); the CTM, colour, alpha, blend mode and line width are added for you",
+                "cachedlayer's procedure drew a different picture under a key it drew before: the key must name everything the procedure draws from (the stroke, its seed and options); the graphics state and the component instance are added for you",
             );
         }
         if pure {
             c.layer_cache.insert(d.key, raster.clone());
         }
         c.layer_cache.place = Some(raster);
+        drop(c);
+        if let Some(save) = &d.save {
+            i.push_value(save)?;
+        }
+        i.push_int(d.seed);
         Ok(())
     });
     // .cacherect matrix true | false: where the raster to put down goes, as

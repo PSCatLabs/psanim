@@ -289,3 +289,77 @@ fn an_opaque_picture_is_what_drawing_it_directly_gives() {
     assert!(m.render_frame(1).unwrap().premultiplied == &a[..]);
     assert_eq!(m.layer_cache_stats().hits, 1);
 }
+
+/// What the kept picture and the drawn one must agree on, frame by frame:
+/// a movie rendered warm against each frame at budget 0.
+fn same_warm_and_cold(src: &str, frames: u64) {
+    let mut warm = load(src, None);
+    let mut cold = load(src, Some(0));
+    for k in 0..frames {
+        let a = warm
+            .render_frame(k)
+            .unwrap_or_else(|e| panic!("{e}\n{src}"))
+            .premultiplied
+            .to_vec();
+        let b = cold
+            .render_frame(k)
+            .unwrap_or_else(|e| panic!("{e}\n{src}"))
+            .premultiplied
+            .to_vec();
+        assert!(a == b, "frame {k} differs warm and cold:\n{src}");
+        assert_eq!(
+            warm.take_output(),
+            cold.take_output(),
+            "frame {k} printed differently:\n{src}"
+        );
+    }
+}
+
+#[test]
+fn what_the_body_inherits_is_in_the_key() {
+    // The font, the dash and the time scope's length, set outside the body.
+    for body in [
+        "/Helvetica findfont frame 6 mul 10 add scalefont setfont /k { 0 setgray 10 20 moveto (X) show } cachedlayer",
+        "[frame 2 add 3] 0 setdash /k { 0 setgray 4 setlinewidth 5 30 moveto 95 30 lineto stroke } cachedlayer",
+        "0 frame 1 add { /k { 0 setgray 0 0 span 20 mul 10 rectfill } cachedlayer } during",
+        "0 frame 2 mod 1 add { /k { 0 setgray 0 0 span 20 mul 10 rectfill } cachedlayer } during",
+    ] {
+        same_warm_and_cold(&scene(body), 6);
+    }
+    // Two components alike in every setting, drawing different things under one key.
+    let src = "<< /Size [200 100] /Duration 1 /FPS 4 /Background [0 0 0] >> animation
+/red << /Size [100 100] /Scene { /k { 1 0 0 setrgbcolor 20 20 60 60 rectfill } cachedlayer } >> component
+/blue << /Size [100 100] /Scene { /k { 0 0 1 setrgbcolor 20 20 60 60 rectfill } cachedlayer } >> component
+/scene { /red << /Box [0 0 100 100] >> place /blue << /Box [0 0 100 100] >> place } def";
+    same_warm_and_cold(src, 4);
+    let mut m = load(src, None);
+    m.set_layer_cache_verify(true);
+    m.render_frame(0).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn rand_goes_on_as_if_the_body_had_not_run() {
+    same_warm_and_cold(
+        &scene("1 srand /k { 1 srand } cachedlayer 2 srand /k { 1 srand } cachedlayer rrand =="),
+        3,
+    );
+    same_warm_and_cold(
+        &scene("frame srand /k { 0 setgray 0 0 9 9 rectfill } cachedlayer rand 7 mod =="),
+        3,
+    );
+}
+
+#[test]
+fn the_body_sees_its_callers_operands_and_must_close_what_it_opens() {
+    same_warm_and_cold(
+        &scene("20 /k { 0 setgray dup 0 0 3 -1 roll 10 rectfill } cachedlayer pop"),
+        3,
+    );
+    let e = error_of(&scene("/k { 1 dict begin } cachedlayer end"), 0);
+    assert!(
+        e.to_string().contains("dictionary stack as it found it"),
+        "{e}"
+    );
+    let e = error_of(&scene("/k { beginlayer 0 0 5 5 rectfill } cachedlayer"), 0);
+    assert!(e.to_string().contains("left a layer open"), "{e}");
+}

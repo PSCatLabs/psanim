@@ -382,6 +382,17 @@ impl Ctx {
         r
     }
 
+    /// What a `cachedlayer` key takes from the clock without reading the
+    /// time: the innermost scope's window and loop, and the step's length.
+    pub fn scope_shape(&self) -> [f64; 3] {
+        let s = self.scopes.last();
+        [
+            s.map_or(0.0, |s| s.dur),
+            s.map_or(0.0, |s| s.cycle),
+            self.dt,
+        ]
+    }
+
     /// Keep a finished mask's buffer for the next one (a few at most).
     pub fn recycle_mask(&mut self, m: ClipMask) {
         if self.mask_pool.len() <= MAX_LAYERS {

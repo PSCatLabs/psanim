@@ -82,12 +82,15 @@ newpath 70 180 moveto 220 300 400 60 570 180 curveto
 
 - **The key names the picture.** Everything the body draws from that
   differs between strokes goes in it: `[/stroke 3]`, the stroke's index
-  and seed. The CTM, colour, alpha, blend mode, line width and the
-  component are added for you, so a stroke under a moving camera is
-  drawn again each frame (still correct, just not faster). `psanim check`
-  draws the body on every call and fails if one key gave two pictures.
+  and seed. The graphics state the body inherits (CTM, colour, alpha,
+  line width, dash, font ...), the time scope's length and the component
+  instance are added for you, so a stroke under a moving camera is drawn
+  again each frame (still correct, just not faster). `psanim check` draws
+  the body on every call and fails if one key gave two pictures.
 - **The body must not depend on the moment.** One that reads the clock, a
-  signal or `rand` is drawn every time and never kept. Seed paintkit
+  signal or `rand` is drawn every time and never kept. It starts with no
+  current path, forgets what it defines, must leave the operand and
+  dictionary stacks as it found them, and prints only when it is drawn. Seed paintkit
   with `N srand` before the brush (above) and that seed is the key.
 - **Not byte for byte the same as drawing directly.** The body is drawn
   on a transparent layer, then put down: translucent marks (chalk,
