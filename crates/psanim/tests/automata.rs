@@ -204,3 +204,23 @@ fn a_mask_covers_a_history_taller_than_a_grid() {
     // One column, 2049 rows, all ground: what `cellrows` allows, `cellmask` takes.
     assert_eq!(eval("", "6147 string 1 [0 0 0] cellmask length =="), "2049");
 }
+
+#[test]
+fn a_cold_seek_over_the_cap_is_named_as_one() {
+    // 1100 generations of a million cells from nothing: over the cap of
+    // about a billion updates a frame, though in order it costs little.
+    let src = format!(
+        "{HEAD}/g0 2048 512 << /Seed 1 >> cellgrid def
+         /scene {{ g0 2048 /life 1100 cellsteps pop }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap();
+    let e = m.render_at(0.0).unwrap_err().to_string();
+    for want in [
+        "limitcheck",
+        "generation 1100 starts from generation 0",
+        "1153 million cell updates",
+        "cold seek",
+    ] {
+        assert!(e.contains(want), "{want}: {e}");
+    }
+}

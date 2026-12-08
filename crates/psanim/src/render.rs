@@ -116,6 +116,9 @@ where
         }
         return Ok(meta);
     }
+    // The workers share `cellsteps`' generations, so a grid's history is
+    // computed once, not on every thread's first frame (#94).
+    let cells = first.cell_states();
     drop(first);
 
     // Workers pull positions from a shared counter and send frames back;
@@ -129,11 +132,19 @@ where
     let (tx, rx) = mpsc::sync_channel::<(usize, Result<Rendered, Error>)>(threads);
     let result = std::thread::scope(|scope| {
         for _ in 0..threads {
-            let (tx, next, delivered, stop) =
-                (tx.clone(), next.clone(), delivered.clone(), stop.clone());
+            let (tx, next, delivered, stop, cells) = (
+                tx.clone(),
+                next.clone(),
+                delivered.clone(),
+                stop.clone(),
+                cells.clone(),
+            );
             scope.spawn(move || {
                 let mut movie = match Movie::load(source, options) {
-                    Ok(m) => m,
+                    Ok(mut m) => {
+                        m.share_cell_states(cells);
+                        m
+                    }
                     Err(e) => {
                         let _ = tx.send((usize::MAX, Err(e)));
                         return;
@@ -311,5 +322,46 @@ mod tests {
         )
         .unwrap();
         assert!(shades.windows(2).all(|w| w[0] < w[1]), "{shades:?}");
+    }
+    /// Cell updates `cellsteps` does rendering `indices` on `threads`,
+    /// and the frames.
+    fn cell_work(src: &str, indices: &[u64], threads: usize) -> (u64, Vec<Vec<u8>>) {
+        let first = Movie::load(src, &Options::default()).unwrap();
+        let states = first.cell_states();
+        let before = states.work();
+        let mut frames = Vec::new();
+        render_frames_from(first, src, &Options::default(), indices, threads, |f| {
+            frames.push(f.premultiplied);
+            Ok(())
+        })
+        .unwrap();
+        (states.work() - before, frames)
+    }
+
+    #[test]
+    fn workers_share_cellsteps_generations() {
+        // A 256 x 256 soup at generation 8k on frame k: a checkpoint every
+        // 256 generations (2^24 cell updates, `ca::CHECKPOINT_WORK`).
+        let src = "<< /Size [64 64] /Duration 20 /FPS 10 >> animation
+            /g0 256 256 << /Seed 3 >> cellgrid def
+            /pal << /Alive [1 1 1] /Ground [0 0 0] >> def
+            /scene { 64 64 scale
+              256 256 8 [256 0 0 -256 0 256] g0 256 /life frame 8 mul cellsteps pal 0 cellcolors
+              false 3 colorimage } def";
+        let interval = 1u64 << 24;
+        // A sheet's frames, far apart: each worker's first is a cold seek.
+        let picks: Vec<u64> = (0..12).map(|k| 199 - k * 3).rev().collect();
+        let (serial, a) = cell_work(src, &picks, 1);
+        let (parallel, b) = cell_work(src, &picks, 4);
+        assert_eq!(a, b);
+        assert_eq!(serial, 8 * 199 * 256 * 256);
+        // Every worker counts into the states the first movie shares (so at
+        // least the serial work shows), and each of the other three starts
+        // from the checkpoints the first left, so pays at most an interval more. Before #94 each
+        // paid for its first frame's whole history (about 3.5x serial).
+        assert!(
+            (serial..=serial + 3 * interval).contains(&parallel),
+            "{parallel} vs {serial}"
+        );
     }
 }

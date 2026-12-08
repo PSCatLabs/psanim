@@ -25,6 +25,7 @@
 //! generation of work, not n + 1; the answer is the same either way.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pscat::host::Value;
 use pscat::{Interp, PsError};
@@ -47,7 +48,7 @@ pub const MAX_FADE: f64 = 126.0;
 pub const MAX_WORK: f64 = 1_073_741_824.0;
 /// Cell updates charged as one interpreter step.
 const CELLS_PER_STEP: u64 = 256;
-/// States `cellsteps` remembers, across runs: grids with their rules.
+/// Grids (with their rules) `cellsteps` remembers states of, across runs.
 const CACHE_ENTRIES: usize = 8;
 /// Generations between remembered states, in cell updates.
 const CHECKPOINT_WORK: u64 = 1 << 24;
@@ -695,16 +696,51 @@ struct Entry {
     /// Generations between checkpoints, and the checkpoints, by generation.
     every: u64,
     checkpoints: Vec<(u64, Vec<u8>)>,
-    /// The latest states asked for, newest last: a film that asks for
-    /// generation n and n + 1 in one frame, then n again, costs nothing.
-    recent: Vec<(u64, Vec<u8>)>,
     used: u64,
+}
+
+/// The latest states one movie asked for, newest last: a film that asks for
+/// generation n and n + 1 in one frame, then n again, costs nothing. Kept
+/// per movie, not shared: workers rendering frames side by side ask for
+/// different generations and would push each other's out.
+struct Recent {
+    base: Vec<u8>,
+    states: Vec<(u64, Vec<u8>)>,
+    used: u64,
+}
+
+#[derive(Default)]
+struct Store {
+    entries: HashMap<Key, Entry>,
+    clock: u64,
+    /// Cell updates done, for the tests.
+    work: u64,
+}
+
+/// The checkpoints `cellsteps` has computed, shared by every movie holding
+/// a clone: a render's workers each load a movie, and without this each
+/// paid for every generation before its first frame (#94).
+#[derive(Clone, Default)]
+pub struct States(Arc<Mutex<Store>>);
+
+impl States {
+    fn lock(&self) -> MutexGuard<'_, Store> {
+        // A panic while stepping leaves only whole states behind.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Cell updates done so far by every movie sharing these states.
+    #[cfg(test)]
+    pub(crate) fn work(&self) -> u64 {
+        self.lock().work
+    }
 }
 
 /// States `cellsteps` has computed, so the next generation costs one step.
 #[derive(Default)]
 pub struct Cache {
-    entries: HashMap<Key, Entry>,
+    states: States,
+    recent: HashMap<Key, Recent>,
     clock: u64,
 }
 
@@ -716,10 +752,31 @@ fn fnv(bytes: &[u8]) -> u64 {
     h
 }
 
+/// Drop the least recently used of `map` until there is room for one more.
+fn make_room<V>(map: &mut HashMap<Key, V>, used: impl Fn(&V) -> u64) {
+    while map.len() >= CACHE_ENTRIES {
+        let Some(k) = map.iter().min_by_key(|e| used(e.1)).map(|e| *e.0) else {
+            return;
+        };
+        map.remove(&k);
+    }
+}
+
 impl Cache {
+    /// The checkpoints this cache shares.
+    pub fn states(&self) -> States {
+        self.states.clone()
+    }
+
+    /// Share `states` from now on (the latest states asked for stay this
+    /// cache's own).
+    pub fn share(&mut self, states: States) {
+        self.states = states;
+    }
+
     /// Generation `n` of `base` under `rule`, starting from the nearest
     /// state already known. `charge` is told of each generation's work and
-    /// may stop it.
+    /// of the generation it started from, and may stop it.
     pub fn advance(
         &mut self,
         base: &[u8],
@@ -727,7 +784,7 @@ impl Cache {
         rule: Rule,
         edge: Edge,
         n: u64,
-        mut charge: impl FnMut(u64) -> Result<(), PsError>,
+        mut charge: impl FnMut(u64, u64) -> Result<(), PsError>,
     ) -> Result<Vec<u8>, PsError> {
         let key = Key {
             hash: fnv(base),
@@ -737,27 +794,39 @@ impl Cache {
             edge,
         };
         self.clock += 1;
-        let clock = self.clock;
-        if self.entries.get(&key).is_none_or(|e| e.base != base) {
-            if self.entries.len() >= CACHE_ENTRIES {
-                let oldest = self.entries.iter().min_by_key(|e| e.1.used).map(|e| *e.0);
-                if let Some(k) = oldest {
-                    self.entries.remove(&k);
-                }
-            }
+        if self.recent.get(&key).is_none_or(|r| r.base != base) {
+            make_room(&mut self.recent, |r| r.used);
+            self.recent.insert(
+                key,
+                Recent {
+                    base: base.to_vec(),
+                    states: Vec::new(),
+                    used: 0,
+                },
+            );
+        }
+        let recent = self.recent.get_mut(&key).expect("just made");
+        recent.used = self.clock;
+        // Held while stepping: another movie that wants this grid waits,
+        // then starts from the checkpoints this one leaves.
+        let mut store = self.states.lock();
+        store.clock += 1;
+        let clock = store.clock;
+        if store.entries.get(&key).is_none_or(|e| e.base != base) {
+            make_room(&mut store.entries, |e| e.used);
             let every = (CHECKPOINT_WORK / base.len().max(1) as u64).max(1);
-            self.entries.insert(
+            store.entries.insert(
                 key,
                 Entry {
                     base: base.to_vec(),
                     every,
                     checkpoints: Vec::new(),
-                    recent: Vec::new(),
                     used: clock,
                 },
             );
         }
-        let e = self.entries.get_mut(&key).expect("just made");
+        let Store { entries, work, .. } = &mut *store;
+        let e = entries.get_mut(&key).expect("just made");
         e.used = clock;
         // The latest known state at or before n.
         let mut from: (u64, &[u8]) = (0, &e.base);
@@ -766,15 +835,17 @@ impl Cache {
                 from = (*g, s);
             }
         }
-        for (g, st) in &e.recent {
+        for (g, st) in &recent.states {
             if *g <= n && *g >= from.0 {
                 from = (*g, st);
             }
         }
+        let start = from.0;
         let (mut g, mut state) = (from.0, from.1.to_vec());
         while g < n {
-            charge(base.len() as u64)?;
+            charge(base.len() as u64, start)?;
             state = step(&state, cols, rule, edge);
+            *work += base.len() as u64;
             g += 1;
             if g % e.every == 0 && !e.checkpoints.iter().any(|c| c.0 == g) {
                 e.checkpoints.push((g, state.clone()));
@@ -786,10 +857,11 @@ impl Cache {
                 }
             }
         }
-        e.recent.retain(|r| r.0 != n);
-        e.recent.push((n, state.clone()));
-        if e.recent.len() > RECENT {
-            e.recent.remove(0);
+        drop(store);
+        recent.states.retain(|r| r.0 != n);
+        recent.states.push((n, state.clone()));
+        if recent.states.len() > RECENT {
+            recent.states.remove(0);
         }
         Ok(state)
     }
@@ -861,16 +933,29 @@ fn rule_edge(v: &Value, ctx: &Shared, who: &str) -> Result<(Value, Edge), PsErro
 }
 
 /// Count `cells` updates against this moment's cap and the interpreter's
-/// budgets.
-fn charge(i: &mut Interp, ctx: &Shared, cells: u64) -> Result<(), PsError> {
+/// budgets. `seek` is the `cellsteps` call doing them: the generation it
+/// started from, the one it was asked for, and the cells in the grid.
+fn charge(
+    i: &mut Interp,
+    ctx: &Shared,
+    cells: u64,
+    seek: Option<(u64, u64, usize)>,
+) -> Result<(), PsError> {
     {
         let mut c = ctx.borrow_mut();
         c.cell_work += cells as f64;
         if c.cell_work > MAX_WORK {
-            c.hint = Some(format!(
-                "cellular automata: more than {:.0} million cell updates in one frame. A smaller grid, fewer generations at once (seeking far into a film costs every generation before it), or compute the history in setup",
-                MAX_WORK / 1e6
-            ));
+            c.hint = Some(match seek {
+                Some((from, n, len)) => format!(
+                    "cellsteps: generation {n} starts from generation {from}, the nearest this renderer has computed, and that is {:.0} million cell updates, more than the {:.0} million one frame may do. Played in order a film pays only for the generations between frames; this frame is a cold seek (the first frame a render thread draws, `frame --at`, or a jump far ahead), which pays for every generation since {from}. Render from an earlier frame, ask for fewer generations a second, use a smaller grid, or compute the history in setup",
+                    (n - from) as f64 * len as f64 / 1e6,
+                    MAX_WORK / 1e6
+                ),
+                None => format!(
+                    "cellular automata: more than {:.0} million cell updates in one frame. A smaller grid, fewer generations at once, or compute the history in setup",
+                    MAX_WORK / 1e6
+                ),
+            });
             return Err(PsError::Limitcheck);
         }
     }
@@ -949,7 +1034,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             }
         };
         let mut cache = std::mem::take(&mut ctx.borrow_mut().cells);
-        let out = cache.advance(&cells, cols, rule, edge, n, |w| charge(i, ctx, w));
+        let len = cells.len();
+        let out = cache.advance(&cells, cols, rule, edge, n, |w, from| {
+            charge(i, ctx, w, Some((from, n, len)))
+        });
         ctx.borrow_mut().cells = cache;
         i.push_string(&out?);
         Ok(())
@@ -980,7 +1068,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 ),
             );
         }
-        charge(i, ctx, (row.len() * rows) as u64)?;
+        charge(i, ctx, (row.len() * rows) as u64, None)?;
         i.push_string(&elementary(&row, rule, rows, edge));
         Ok(())
     });
@@ -1035,7 +1123,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 format!("cellcolors: at most {MAX_CELLS} cells"),
             );
         }
-        charge(i, ctx, cells.len() as u64 / 8)?;
+        charge(i, ctx, cells.len() as u64 / 8, None)?;
         i.push_string(&colors(&cells, &lut(&pal, frac)));
         Ok(())
     });
@@ -1276,7 +1364,7 @@ mod tests {
         let mut c = Cache::default();
         for n in [5u64, 200, 3, 150, 151, 0, 199, 77] {
             let got = c
-                .advance(&base, 40, life(), Edge::Wrap, n, |_| Ok(()))
+                .advance(&base, 40, life(), Edge::Wrap, n, |_, _| Ok(()))
                 .unwrap();
             assert_eq!(got, want[n as usize], "generation {n}");
         }

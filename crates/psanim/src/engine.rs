@@ -1174,6 +1174,19 @@ impl Movie {
         self.ctx.borrow_mut().layer_cache.verify = on;
     }
 
+    /// The generations `cellsteps` has kept, to hand to another movie of
+    /// the same source with [`Movie::share_cell_states`].
+    pub(crate) fn cell_states(&self) -> crate::ca::States {
+        self.ctx.borrow().cells.states()
+    }
+
+    /// Keep `cellsteps`' generations in `states`, shared with the movies
+    /// that hold them: a render's workers compute each generation once
+    /// between them, not once each (#94). The answers are the same.
+    pub(crate) fn share_cell_states(&mut self, states: crate::ca::States) {
+        self.ctx.borrow_mut().cells.share(states);
+    }
+
     /// What `cachedlayer` keeps now and has done so far.
     pub fn layer_cache_stats(&self) -> LayerCacheStats {
         let c = self.ctx.borrow();

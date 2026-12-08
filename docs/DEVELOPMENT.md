@@ -281,7 +281,8 @@ Full reasoning in `docs/architecture.md`.
    starts with `restore save`. Do not add state that survives a frame
    outside the explicit modes. Two caches survive frames on the host
    side and are not state: `cellsteps`' generations and `cachedlayer`'s
-   pixels (#171, `src/layercache.rs`). Each is a function of its key, and
+   pixels (#171, `src/layercache.rs`); the threads of one render share
+   `cellsteps`' checkpoints (#94). Each is a function of its key, and
    a frame comes out the same with or without it; the cache-layer tests
    (`tests/layercache.rs`) render every frame warm, cold, in reverse, at
    budget 0, with eviction and on four threads, and compare.
