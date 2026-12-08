@@ -55,13 +55,18 @@
 %   loudness as opacity. A faint line at the top where rows enter, at rest.
 % /Compact 0 (the panel): 24 rows of 32 columns in the aurora palette,
 %   with "now" at the top and the bass and treble named below.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the wall's 32 columns across its width and its 24 rows up
+%   its height. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: waterfall) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.01 0.03 0.03] /Title (Audio visualizer: waterfall) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.01 0.03 0.03] /Title (Audio visualizer: waterfall) >> animation }
 ifelse
-/pkaudio use
 % The wall shows up to 2.05 s of the past (24 rows at 12 a second, and the
 % read lag): quiet for a little longer than that and every row on it is dark.
 << /Gate gate /QuietFor 2.2 >> audiorules
@@ -77,8 +82,8 @@ ifelse
 compact 1 eq
   { /wfn 20 def /wfcols 20 def /wfx0 0 def /wfytop 20 def /wfybot 0 def
     /wfrowh 1 def /wfcolw 2 def /wfquant 1 def /wfov 0 def }
-  { /wfn 24 def /wfcols 32 def /wfx0 20 def /wfytop 168 def /wfybot 12 def
-    /wfrowh 6.5 def /wfcolw 10 def /wfquant 0 def /wfov 0.6 def }
+  { /wfn 24 def /wfcols 32 def /wfx0 20 def /wfytop height 12 sub def /wfybot 12 def
+    /wfrowh height 24 sub 24 div def /wfcolw width 40 sub 32 div def /wfquant 0 def /wfov 0.6 def }
 ifelse
 
 % The aurora palette (twiddle's), as a table of colours from dark to hot.
@@ -220,7 +225,7 @@ ifelse
       wflabels
       /audio.level hassignal not {
         /Helvetica findfont 11 selectfont 0.6 setgray
-        wfx0 wfcols wfcolw mul 2 div add (no audio feed) stringwidth pop 2 div sub 94 moveto (no audio feed) show
+        wfx0 wfcols wfcolw mul 2 div add (no audio feed) stringwidth pop 2 div sub height 2 div 4 add moveto (no audio feed) show
       } if
     } if
   } {

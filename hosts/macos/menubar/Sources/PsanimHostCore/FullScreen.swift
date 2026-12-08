@@ -15,8 +15,32 @@ public enum FullScreenGeometry {
     /// movie taller than wide): four times the 360 by 180 panel's pixels.
     public static let minSide: CGFloat = 360
 
+    /// How near a movie's shape must be to the screen's to be stretched to
+    /// it instead of letterboxed (#352): a visualizer laid out to the
+    /// screen's shape (`Aspect`) rounds its canvas to whole units, so its
+    /// shape is a hair off the screen's (at most half a unit in 180).
+    public static let fillTolerance: CGFloat = 0.01
+
+    /// The `Aspect` parameter the full-screen window passes (#352): the
+    /// screen's width over its height. A program that declares
+    /// `/Aspect 2 param` lays itself out to it; one that does not ignores it.
+    public static func aspectParam(screen: CGSize) -> String {
+        let a = screen.height > 0 ? screen.width / screen.height : 2
+        return String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Double(a))
+    }
+
+    /// Whether a movie of `aspect` is the screen's shape, near enough to be
+    /// stretched to fill it (within `fillTolerance`): no bar a pixel or two
+    /// wide along one edge.
+    public static func fills(aspect: CGFloat?, screen: CGSize) -> Bool {
+        guard let a = aspect, a > 0, screen.width > 0, screen.height > 0 else { return false }
+        let s = screen.width / screen.height
+        return abs(a - s) / s <= fillTolerance
+    }
+
     /// The pixel size to render at, for a window of `screen` points at
-    /// `scale`: the movie's shape fitted inside (letterboxed), at most
+    /// `scale`: the movie's shape fitted inside (letterboxed; the screen's
+    /// own shape when the movie's is that within `fillTolerance`), at most
     /// `maxPixelCount` pixels and the library's 4096 a side, then made
     /// smaller by `stepFactor` per `step`, never below `minSide` on the
     /// short side (unless the fitted size itself is smaller). `native`
@@ -26,7 +50,8 @@ public enum FullScreenGeometry {
         -> (width: Int, height: Int)
     {
         let px = CGSize(width: max(1, screen.width * scale), height: max(1, screen.height * scale))
-        let a = (aspect.map { $0 > 0 ? $0 : nil } ?? nil) ?? px.width / px.height
+        let a = fills(aspect: aspect, screen: px) ? px.width / px.height
+            : (aspect.map { $0 > 0 ? $0 : nil } ?? nil) ?? px.width / px.height
         var size = DesktopGeometry.fit(a, in: CGRect(origin: .zero, size: px)).size
         var k: CGFloat = 1
         if !native {

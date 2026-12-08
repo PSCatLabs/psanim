@@ -51,13 +51,17 @@
 % which the macOS host held for the menu-bar view of a real song (analysed
 % from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
 % The panel was not timed open in the host.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the screen spread over all of it. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: scope) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.015 0.03 0.03] /Title (Audio visualizer: scope) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.015 0.03 0.03] /Title (Audio visualizer: scope) >> animation }
 ifelse
-/pkaudio use
 << /Gate gate >> audiorules
 
 /scn 128 def                           % points a channel has
@@ -71,7 +75,7 @@ ifelse
 % The screen the trace is drawn in: its left, centre line, half height, width.
 compact 1 eq
   { /scx 1 def /scy 10 def /schh 8.5 def /scw 38 def }
-  { /scx 12 def /scy 90 def /schh 70 def /scw 336 def }
+  { /scx 12 def /scy height 2 div def /schh 70 height 180 div mul def /scw width 24 sub def }
 ifelse
 
 % The loudest the sound has been lately, as a level: each reading counts for
@@ -167,7 +171,7 @@ ifelse
 % A word in the corner.
 /scnote {
   /Helvetica findfont 10 selectfont 0.38 0.6 0.7 sethsbcolor 0.8 setalpha
-  scx 2 add 166 moveto show
+  scx 2 add height 14 sub moveto show
   1 setalpha
 } def
 

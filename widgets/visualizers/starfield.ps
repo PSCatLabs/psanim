@@ -33,13 +33,17 @@
 % reads only audiophase, audioquiet and the beat count, so the host
 % sleeps. The timing is of the engine; it was not timed inside the macOS
 % host.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the field spread over all of it. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: starfield) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.01 0.012 0.03] /Title (Audio visualizer: starfield) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.01 0.012 0.03] /Title (Audio visualizer: starfield) >> animation }
 ifelse
-/pkaudio use
 << /Gate gate >> audiorules
 
 /W width def /H height def
@@ -119,7 +123,7 @@ ifelse
   currentrgbcolor /gb exch def /gg exch def /gr exch def
   gsave
     newpath 0 0 W H rectclip
-    W 2 div H 2 div 0  W 2 div H 2 div W 0.6 mul
+    W 2 div H 2 div 0  W 2 div H 2 div W H max 0.6 mul
       [ 0.01 gr 0.12 mul sfgl mul add  0.012 gg 0.12 mul sfgl mul add  0.03 gb 0.12 mul sfgl mul add ]
       [ 0.01 0.012 0.03 ]
     radial shfill
@@ -160,7 +164,7 @@ ifelse
   compact 0 eq {
     live not {
       /Helvetica findfont 11 selectfont 1 setalpha 0.6 setgray
-      12 164 moveto (no audio feed) show
+      12 H 16 sub moveto (no audio feed) show
     } if
   } if
 } def

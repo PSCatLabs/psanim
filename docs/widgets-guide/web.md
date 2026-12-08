@@ -231,9 +231,20 @@ page built only from what this guide describes, so it is also an example:
   song from another site must send CORS headers: without them the element
   fails to load (the page says so), it is not heard as silence.
 - **Full screen.** The Fullscreen API on the widget's wrapper
-  (`stage.requestFullscreen()`); the wrapper is black, so a 2:1 picture on
-  a 16:9 screen has bars above and below it (60 pixels each on 1920 by
-  1080). Escape leaves it (a browser does that itself, and the page
+  (`stage.requestFullscreen()`). Once the wrapper has the screen's size,
+  the page gives the widget the screen's shape as its `Aspect` param
+  (`params='{"Aspect": 1.777778}'`, which reopens it; out of full screen
+  the attribute goes again), so a visualizer that takes `/Aspect` lays
+  itself out to the screen and fills it
+  ([The shape](writing.md#writing-a-visualizer)). A picture within 1% of
+  the screen's shape is given the whole width. One that keeps its own 2:1
+  (the goniometer, the pets) has black bars above and below it (60 pixels
+  each on 1920 by 1080). (What was run, #352: in Chromium driven by
+  Playwright, where the Fullscreen API is refused, with the stage made the
+  1280 by 720 viewport and `fullscreenElement` standing in: synthwave and
+  tunnel opened at 320 by 180 units, drawn 1280 by 720; the goniometer at
+  its 360 by 180, 1280 by 640 with bars; and leaving took the param away,
+  back to 360 by 180. A real full screen was not run.) Escape leaves it (a browser does that itself, and the page
   handles the key too where one passes it on); the arrow keys
   change the visualizer, in full screen too, and Space plays and pauses.
 - **The size it is drawn at.** A widget with no `scale` is drawn at 2

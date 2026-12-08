@@ -97,9 +97,16 @@ final class Surface {
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
+    /// Parameters the host itself gives, over the config's: the
+    /// full-screen window's shape as `Aspect` (#352).
+    var hostParams: [String: String] = [:]
+
     /// The parameters this surface loads with.
     /// The full-screen view starts as the panel's, as the desktop one does.
-    var params: [String: String] { kind == .desktop ? widget.desktopParams : widget.params(for: surfaceConfig) }
+    var params: [String: String] {
+        let base = kind == .desktop ? widget.desktopParams : widget.params(for: surfaceConfig)
+        return base.merging(hostParams) { _, host in host }
+    }
 
     init(kind: SurfaceKind, widget: WidgetConfig, host: HostConfig, heightPx: Int) {
         self.kind = kind

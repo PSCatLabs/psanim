@@ -252,8 +252,11 @@ song playing, the bars or the synthwave road over the whole display.
   ```
 
 The window has no frame and covers the menu bar and the Dock. The widget
-keeps its shape, with black bars at the sides (or at the top and bottom)
-where the screen's shape differs. It is drawn at the screen's own pixel
+is given the screen's shape (its `Aspect` param), and a visualizer that
+takes it is laid out to fill the screen
+([The shape](writing.md#writing-a-visualizer) lists which do). Any other
+widget keeps its shape, with black bars at the sides (or at the top and
+bottom) where the screen's shape differs. It is drawn at the screen's own pixel
 size, up to 2880 by 1440 pixels (a larger display scales that up). A
 widget whose frames are slower to draw than its frame rate allows is
 drawn smaller and scaled up to fill the screen; the app prints the size

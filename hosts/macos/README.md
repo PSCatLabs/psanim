@@ -527,7 +527,17 @@ each); or `--full-screen NAME [--screen N]` at launch.
   all keep running (only the menu-bar view was run beside it). While it
   is open and not covered, the display link lives on its view, so frames
   keep step with the display it is on.
-- **Size.** The picture keeps the movie's shape inside the window
+- **The shape (#352).** The surface loads with the screen's shape as
+  the movie's `Aspect` parameter (`FullScreenGeometry.aspectParam`, the
+  width over the height to six places, over any `Aspect` the config's
+  panel parameters give), and loads again when its screen changes shape.
+  A visualizer that declares `/Aspect 2 param` lays itself out to it
+  (`docs/widgets-guide/writing.md`, "The shape"); a movie that does not
+  ignores it. A movie within 1% of the screen's shape
+  (`FullScreenGeometry.fills`: a canvas laid out to it is whole units, a
+  hair off) is rendered at the screen's shape and stretched to the whole
+  window (`contentsGravity` `resize`), so no pixel-wide bar is left.
+- **Size.** Any other picture keeps the movie's shape inside the window
   (`contentsGravity` `resizeAspect`, letterboxed on black). It is
   rendered at the fitted size in the screen's pixels, at most 2880 by
   1440 pixels' worth (`FullScreenGeometry.maxPixelCount`; a 5K display

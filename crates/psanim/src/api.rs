@@ -2152,6 +2152,12 @@ pub const API: &[ApiEntry] = &[
         "d  audiorise  u",
         "How much of the last d seconds the sound has been heard, 0 to 1: how far the running clock `/audio.level 1 0 audiophase` (which stops in a quiet and runs through a dip shorter than the hold) went over them, over d. 0 while `audioquiet`, reading nothing that changes, so a quiet frame can sleep; when the sound comes back it rises straight to 1 over d seconds. For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). It looks back d seconds of the clock, so after a quiet that stopped it for less than d (one that ended soon after `audioquiet` turned true) it reaches sound from before the quiet and starts above 0: keep d short, a third of a second. d must be above 0.",
     ),
+    e(
+        "pkaudio",
+        "vizsize",
+        "aspect short  vizsize  [w h]",
+        "The canvas for a visualizer laid out to a shape: aspect is the width over the height (the host passes its window's as the program's `/Aspect` param), short the short side in units. A wide shape keeps the height and grows the width, a tall one keeps the width and grows the height, so lines, text and circles drawn in units stay the same size whatever the shape. aspect is held to 0.2 to 5, and the long side is rounded to whole units, as /Size needs (so short must be whole too). `2 180 vizsize` is [360 180], the panel's size: `/Aspect 2 param /shape exch def` then `<< /Size shape 180 vizsize ... >> animation`, so load pkaudio before `animation`. Both must be numbers above 0.",
+    ),
     // --- end generated block ---
     e(
         "pkphysics",

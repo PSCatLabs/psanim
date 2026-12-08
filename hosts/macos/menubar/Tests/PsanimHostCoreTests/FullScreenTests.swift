@@ -80,3 +80,41 @@ private func size(_ w: CGFloat, _ h: CGFloat, scale: CGFloat = 1, aspect: CGFloa
     // A lower frame rate has a larger budget.
     #expect(FrameBudget(fps: 15).budgetMs == 50)
 }
+
+// #352: the screen's shape as `Aspect`, and a movie laid out to it (its
+// canvas rounded to whole units, 180 on the short side, as pkaudio's
+// `vizsize` does) rendered at the screen's whole shape, with no bar.
+private func vizAspect(_ param: String) -> CGFloat {
+    let a = CGFloat(Double(param)!)
+    let w = a >= 1 ? (180 * a).rounded() : 180
+    let h = a >= 1 ? 180 : (180 / a).rounded()
+    return w / h
+}
+
+@Test func fullScreenPassesTheScreensShape() {
+    #expect(FullScreenGeometry.aspectParam(screen: CGSize(width: 1920, height: 1080)) == "1.777778")
+    #expect(FullScreenGeometry.aspectParam(screen: CGSize(width: 1440, height: 900)) == "1.600000")
+    #expect(FullScreenGeometry.aspectParam(screen: CGSize(width: 3440, height: 1440)) == "2.388889")
+    #expect(FullScreenGeometry.aspectParam(screen: CGSize(width: 1080, height: 1920)) == "0.562500")
+}
+
+@Test func fullScreenFillsWithAMovieOfTheScreensShape() {
+    for (w, h, scale) in [(1920.0, 1080.0, 1.0), (1440, 900, 2), (1512, 982, 2), (3440, 1440, 1), (1080, 1920, 1),
+                          (2560, 1440, 2), (1280, 800, 1)] as [(CGFloat, CGFloat, CGFloat)]
+    {
+        let screen = CGSize(width: w, height: h)
+        let a = vizAspect(FullScreenGeometry.aspectParam(screen: screen))
+        #expect(FullScreenGeometry.fills(aspect: a, screen: screen), "\(w)x\(h)")
+        let (rw, rh) = size(w, h, scale: scale, aspect: a)
+        // The screen's shape to the pixel (the rest is the pixel limit).
+        let px = CGSize(width: w * scale, height: h * scale)
+        #expect(abs(CGFloat(rw) / CGFloat(rh) - px.width / px.height) < 0.002, "\(w)x\(h)@\(scale): \(rw)x\(rh)")
+        #expect(CGFloat(rw * rh) <= FullScreenGeometry.maxPixelCount)
+    }
+    // Small enough for the pixel limit: the whole screen.
+    #expect(size(1920, 1080, aspect: vizAspect("1.777778")) == (1920, 1080))
+    #expect(size(1280, 800, aspect: vizAspect("1.600000")) == (1280, 800))
+    // A movie that keeps its own 2:1 is still letterboxed.
+    #expect(!FullScreenGeometry.fills(aspect: 2, screen: CGSize(width: 1920, height: 1080)))
+    #expect(size(1920, 1080, aspect: 2) == (1920, 960))
+}

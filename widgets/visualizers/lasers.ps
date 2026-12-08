@@ -28,12 +28,16 @@
 % Cost (psanim bench over the fixture, Apple M4): the panel 0.8 ms a frame
 % (median; 1.7 ms at the 95th percentile, with ten beams lit), compact 0.1 ms,
 % silence 0.03 ms and asleep. Well inside 30 fps, so /FPS stays 30.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the rigs placed across all of it. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: lasers) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.02 0.012 0.05] /Title (Audio visualizer: lasers) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.02 0.012 0.05] /Title (Audio visualizer: lasers) >> animation }
 ifelse
-/pkaudio use
 
 % /name lsheld v    pkaudio's `6 0.05 heldsignal` as it stood `el` seconds ago
 %   (the seconds the sound has been quiet, 0 while it plays): the same
@@ -102,7 +106,7 @@ ifelse
       0.25 setgray W 2 div 0 3 0 180 arc fill
       /audio.level hassignal not {
         /Helvetica findfont 11 selectfont 0.6 setgray
-        22 164 moveto (no audio feed) show
+        22 height 16 sub moveto (no audio feed) show
       } if
     } ifelse
   } {
@@ -164,7 +168,7 @@ ifelse
       } for
       1 setgray inten setalpha 19 0 2 1 rectfill 1 setalpha     % the lamp goes out with the beams
     } {
-      /L 420 def
+      /L W dup mul H dup mul add sqrt 17 add 420 max def   % past the far corner (420 at 2:1)
       % a wash of light on each beat
       0.8 0.9 1 setrgbcolor inten kick mul 0.07 mul setalpha 0 0 W H rectfill
       0 1 9 {
