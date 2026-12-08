@@ -191,6 +191,9 @@ jobs:
           VERSION: ${{ steps.what.outputs.version }}
         run: |
           cargo publish --dry-run --locked -p psanim -p psanim-cli
+          # The dry run keeps no .crate file; pack again, as `publish` will,
+          # for the checksums.
+          cargo package --locked --no-verify -p psanim -p psanim-cli
           for c in psanim psanim-cli; do
             f="target/package/$c-$VERSION.crate"
             [ -f "$f" ] || { echo "::error::cargo publish --dry-run left no $f"; exit 1; }
