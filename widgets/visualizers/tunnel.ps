@@ -164,11 +164,14 @@ ifelse
   /tnsides0 tnsides 16 audiopattern 4 mod get def
   % at rest with no feed, in silence, or while every level is below the gate
   /tnheld live { /audio.level 15 0.1 heldsignal } { 0 } ifelse def
-  % While the sound plays, the rest picture fades in as the sound falls
-  % quiet, over the quiet hold (from quietsince), under the moving rings,
-  % which go dark as the level dies: so neither the level reaching the gate
-  % nor audioquiet turning true jumps the picture (#351).
-  live  audioquiet not and {
+  % In the menu bar, while the sound plays, the rest rings fade in as the
+  % sound falls quiet, over the quiet hold (from quietsince), under the
+  % moving ones, which go out as the level dies: so neither the level
+  % reaching the gate nor audioquiet turning true jumps the picture (#351).
+  % (Tried in the panel too, where the two sets of rings read as a ghost.)
+  compact 0 eq {
+    live  audioquiet not and  tnheld 0 gt and { tnmoving } { tnrest } ifelse
+  } { live  audioquiet not and {
     tnheld 0 gt { tnmoving } if
     /tnx now quietsince sub /QuietFor audiorule div 0 max 1 min def
     tnx 0 gt {
@@ -176,7 +179,7 @@ ifelse
       tnrestrings
       /tnalpha 1 def
     } if
-  } { tnrest } ifelse
+  } { tnrest } ifelse } ifelse
   compact 0 eq {
     % a light at the far end of the tunnel on each beat
     0.15 beatpulse dup 0 gt {

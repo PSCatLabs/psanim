@@ -288,13 +288,15 @@
 %   quiet hold gone). While the sound plays, and for a time before the
 %   quiet began, it is audiophaseat. A dip that ends within the hold leaves
 %   at most a quarter of its own travel to catch up. The quiet is
-%   audio.level's (quietsince), whatever signal is integrated. It reads
-%   steady things once the quiet has come (give it a t that is steady then).
+%   audio.level's (quietsince), whatever signal is integrated; with a
+%   /QuietFor of 0 it is audiophaseat. It reads steady things once the
+%   quiet has come (give it a t that is steady then).
 /windphaseat {
   6 dict begin
     /.aut exch def /.auk exch def /.aub exch def /.aun exch def
     .aun .aub .auk .aut audiophaseat
-    .aut quietsince sub .aurules /QuietFor get div 0 max 1 min
+    % a /QuietFor of 0 stops at once: nothing to ease
+    .aurules /QuietFor get dup 0 gt { .aut quietsince sub exch div 0 max 1 min } { pop 0 } ifelse
     dup 0 gt {
       /.auu exch def
       .aun .aub .auk quietsince audiophaseat /.aua exch def

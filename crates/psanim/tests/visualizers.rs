@@ -488,6 +488,13 @@ fn wind_phase_coasts_to_where_audiophase_stops() {
     assert!(ahead, "over the hold it runs ahead of audiophase");
     let stopped = stopped.expect("the fixture falls quiet");
     assert_eq!(read(&mut m, 33.0)[0], stopped);
+    // A hold of 0 stops at once: windphase is audiophase.
+    let mut z = probe_movie(
+        fixture(),
+        "<< /QuietFor 0 >> audiorules /audio.level 0.4 1 windphase = /audio.level 0.4 1 audiophase =",
+    );
+    let v = read(&mut z, 28.5);
+    assert_eq!(v[0], v[1], "{v:?}");
     let mut q = probe_movie(fixture(), "/audio.level 0.4 1 windphase =");
     q.render_at(31.0).unwrap();
     assert!(q.unchanged_at(33.5), "{:?}", q.last_frame_reads());
