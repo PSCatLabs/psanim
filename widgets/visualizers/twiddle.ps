@@ -185,9 +185,13 @@ compact 0 eq {
     0 -3.3 2 mo 1.6 mul 0.7 max oval
     eofill
   grestore
-  % asleep: a z
-  quiet {
+  % asleep: a z, which fades in while he drops off, over the quiet hold
+  % (from quietsince), so it is all there when audioquiet turns true (#351)
+  /zop quiet { 1 } { drowsy { now quietsince sub /QuietFor audiorule div 0 max 1 min } { 0 } ifelse } ifelse def
+  zop 0 gt {
+    zop setalpha
     /Helvetica-Bold findfont 8 scalefont setfont 31 12 moveto (Z) show
+    1 setalpha
   } if
 } def
 
