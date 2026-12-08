@@ -295,3 +295,63 @@ fn a_palette_and_a_skin_entry_change_what_is_drawn() {
     assert_ne!(plain, swapped);
     assert_eq!(swapped, vec![0, 255, 0], "the skin entry draws the tray");
 }
+
+// ---------------------------------------------------------------- abyss
+// The second game on pkpachinko (#363): a boss with health, not a slot.
+
+fn abyss(params: &[(&str, f64)], probe: &str) -> Movie {
+    let csv = std::fs::read_to_string(root().join("widgets/abyss-session.csv")).unwrap();
+    let mut opts = Options {
+        signals: Signals::from_csv(&csv).unwrap(),
+        ..Options::default()
+    };
+    for (k, v) in params {
+        opts.params.insert((*k).into(), Param::Number(*v));
+    }
+    let mut src = std::fs::read_to_string(root().join("widgets/abyss.ps")).unwrap();
+    src.push_str(probe);
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"))
+}
+
+const ABYSS_PROBE: &str = "\n/scene0 /scene load def\n\
+    /scene { scene0 (balls ) print m /Hand get =only ( level ) print level =only \
+    ( hp ) print hp =only ( hits ) print hits =only ( inplay ) print m /World get worldcount =only (\\n) print } def\n";
+
+#[test]
+fn abyss_beats_the_king_in_its_session_and_replays_exactly() {
+    let mut m = abyss(&[], ABYSS_PROBE);
+    let start = read(&mut m, 0.5);
+    assert_eq!(start, vec![100.0, 1.0, 12.0, 0.0, 0.0], "the opening state");
+    let end = read(&mut m, 29.5);
+    assert!(
+        end[1] >= 2.0,
+        "the king was beaten and came back stronger: {end:?}"
+    );
+    assert!(end[3] >= 3.0, "balls struck him: {end:?}");
+    assert!(end[0] > 100.0, "his bounty paid out: {end:?}");
+    assert_eq!(end[4], 0.0, "the board is clear at the end");
+    let mut other = abyss(&[("Health", 40.0)], ABYSS_PROBE);
+    assert_eq!(read(&mut other, 29.5)[1], 1.0, "a stronger king holds out");
+    let frame = |t: f64| abyss(&[], "").render_at(t).unwrap().premultiplied.to_vec();
+    assert_eq!(
+        frame(11.4),
+        frame(11.4),
+        "the same session, the same victory"
+    );
+}
+
+#[test]
+fn abyss_at_rest_sleeps_and_a_press_wakes_it() {
+    let mut host = abyss(&[], "");
+    let mut every = abyss(&[], "");
+    let mut shown = Vec::new();
+    drive(&mut host, &mut every, &mut shown, 0.0, 30.0);
+    let rest = drive(&mut host, &mut every, &mut shown, 30.0 + 1.0 / 30.0, 33.0);
+    assert_eq!(
+        rest, 90,
+        "every frame of 30-33 s sleeps once play has stopped"
+    );
+    host.push_event("click", 33.05);
+    every.push_event("click", 33.05);
+    assert!(!host.unchanged_at(33.1), "a press wakes it");
+}
