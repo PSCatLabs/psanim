@@ -2602,13 +2602,15 @@ mod tests {
 
     #[test]
     fn fold_dots_folds_only_what_has_a_parent_to_fold() {
-        let f = |s: &str| fold_dots(Path::new(s)).to_string_lossy().into_owned();
-        assert_eq!(f("gallery/trailer/../neon/neon.ps"), "gallery/neon/neon.ps");
-        assert_eq!(f("./a/./b.ps"), "a/b.ps");
-        assert_eq!(f("/r/a/../b.ps"), "/r/b.ps");
+        // Compared as paths, by component: on Windows the folded path is
+        // joined with `\`.
+        let f = |s: &str, want: &str| assert_eq!(fold_dots(Path::new(s)), Path::new(want), "{s}");
+        f("gallery/trailer/../neon/neon.ps", "gallery/neon/neon.ps");
+        f("./a/./b.ps", "a/b.ps");
+        f("/r/a/../b.ps", "/r/b.ps");
         // Nothing to fold: the `..` stays, and PSCat refuses the read.
-        assert_eq!(f("../x.ps"), "../x.ps");
-        assert_eq!(f("a/../../x.ps"), "../x.ps");
-        assert_eq!(f("a/.."), ".");
+        f("../x.ps", "../x.ps");
+        f("a/../../x.ps", "../x.ps");
+        f("a/..", ".");
     }
 }
