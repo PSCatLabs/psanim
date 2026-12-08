@@ -28,6 +28,8 @@
 %   n audiobeattime -> t               the time of the nth most recent beat
 %   /name base k audiophase -> phase   the integral of base + k * the signal
 %   /name base k t audiophaseat -> phase   the same at time t, no later than now
+%   /name base k windphase -> phase    audiophase with its stop eased over the quiet hold
+%   /name base k t windphaseat -> phase    the same at time t
 %
 % The beats follow the music's tempo, found from the recorded bands, and
 % one placed where audio.level is not above /QuietLevel is left out; while
@@ -274,4 +276,35 @@
 %   something launched at t started, for its distance travelled since.
 /audiophaseat {
   .aurules /QuietLevel get .aurules /QuietFor get .audiophaseat
+} bind def
+
+% /name base k t windphaseat phase
+%   audiophaseat with its stop eased (#345, #351). audiophase stops dead
+%   when audioquiet turns true. From the moment the sound fell quiet
+%   (quietsince) to then, this phase goes on at the speed it had and slows
+%   to a stop, arriving at the very place audiophase stops: it covers the
+%   same ground, a third faster at first (u + u^2 - u^3, u the share of the
+%   quiet hold gone). While the sound plays, and for a time before the
+%   quiet began, it is audiophaseat. A dip that ends within the hold leaves
+%   at most a quarter of its own travel to catch up. The quiet is
+%   audio.level's (quietsince), whatever signal is integrated. It reads
+%   steady things once the quiet has come (give it a t that is steady then).
+/windphaseat {
+  6 dict begin
+    /.aut exch def /.auk exch def /.aub exch def /.aun exch def
+    .aun .aub .auk .aut audiophaseat
+    .aut quietsince sub .aurules /QuietFor get div 0 max 1 min
+    dup 0 gt {
+      /.auu exch def
+      .aun .aub .auk quietsince audiophaseat /.aua exch def
+      .aua sub 1 .auu 1 .auu sub mul add mul .aua add
+    } { pop } ifelse
+  end
+} bind def
+
+% /name base k windphase phase
+%   windphaseat now, or, once audioquiet, at quietsince plus /QuietFor (the
+%   moment the stop was reached), so a quiet frame reads only steady things.
+/windphase {
+  audioquiet { quietsince .aurules /QuietFor get add } { now } ifelse windphaseat
 } bind def

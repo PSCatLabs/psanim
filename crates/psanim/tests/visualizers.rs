@@ -455,6 +455,44 @@ fn held_between_holds_a_grid_of_the_past() {
     assert!(err.to_string().contains("not a rule"), "{err}");
 }
 
+/// The eased stop (#351): `windphase` is `audiophase` while the sound
+/// plays, goes on past it over the quiet hold without ever stepping back,
+/// arrives at the very phase `audiophase` stopped at, and once quiet reads
+/// nothing that keeps a frame awake.
+#[test]
+fn wind_phase_coasts_to_where_audiophase_stops() {
+    let expr = "/audio.level 0.4 1 windphase = /audio.level 0.4 1 audiophase = \
+                /audio.level 0.4 1 now windphaseat = audioquiet =";
+    let mut m = probe_movie(fixture(), expr);
+    let v = read(&mut m, 10.0);
+    assert_eq!(v[0], v[1], "while the music plays it is audiophase: {v:?}");
+    assert_eq!(v[0], v[2], "and windphaseat now is windphase: {v:?}");
+    // Through the fixture's fall into silence, frame by frame.
+    let mut last = f64::MIN;
+    let mut stopped = None;
+    let mut ahead = false;
+    for f in (27 * 30)..(32 * 30) {
+        let v = read(&mut m, f as f64 / 30.0);
+        assert!(v[0] >= last, "it stepped back at frame {f}: {v:?}");
+        last = v[0];
+        if v[3] == 1.0 {
+            stopped.get_or_insert(v[0]);
+            assert!(
+                (v[0] - v[1]).abs() < 1e-9,
+                "once quiet it is where audiophase stopped: {v:?}"
+            );
+        } else if v[0] > v[1] {
+            ahead = true;
+        }
+    }
+    assert!(ahead, "over the hold it runs ahead of audiophase");
+    let stopped = stopped.expect("the fixture falls quiet");
+    assert_eq!(read(&mut m, 33.0)[0], stopped);
+    let mut q = probe_movie(fixture(), "/audio.level 0.4 1 windphase =");
+    q.render_at(31.0).unwrap();
+    assert!(q.unchanged_at(33.5), "{:?}", q.last_frame_reads());
+}
+
 /// The lifts (#328): the loudest band 1, none past /BandLift, a quiet
 /// band lifted to clear the gate, and still through silence, so a frame
 /// that reads them sleeps; a frame in the music does not.
