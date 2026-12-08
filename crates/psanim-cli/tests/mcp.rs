@@ -412,6 +412,21 @@ fn programs_and_the_files_named_read_only_inside_the_read_roots() {
         json!({"source": MOVIE, "out_path": "a.gif", "audio": "../other/movie.ps"}),
     );
     assert!(msg.contains("outside the read roots"), "{msg}");
+    // A soundtrack that would make ffmpeg read further files (a playlist)
+    // is refused even inside the roots.
+    std::fs::write(
+        ws.join("list.m3u8"),
+        format!(
+            "#EXTM3U\n#EXTINF:1,\nfile://{}\n",
+            other.join("secret.ps").display()
+        ),
+    )
+    .unwrap();
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": MOVIE, "out_path": "a.mp4", "audio": "list.m3u8"}),
+    );
+    assert!(msg.contains("playlists"), "{msg}");
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(other.join("movie.ps"), ws.join("link.ps")).unwrap();
@@ -539,6 +554,20 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
     assert!(msg.contains("cancelled"), "{msg}");
     std::thread::sleep(Duration::from_millis(500));
     assert!(!ws.join("long.mp4").exists());
+    // Nothing the job started (ffmpeg writes into the server's scratch
+    // directory, named for its pid) outlives the cancel.
+    #[cfg(unix)]
+    {
+        let pattern = format!("psanim-mcp-{}-", c.child.id());
+        let left = Command::new("pgrep").args(["-f", &pattern]).output();
+        if let Ok(out) = left {
+            assert!(
+                out.stdout.is_empty(),
+                "still running after cancel: {}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        }
+    }
     let leftovers: Vec<_> = std::fs::read_dir(&ws)
         .unwrap()
         .filter_map(|e| e.ok())

@@ -1058,7 +1058,12 @@ fn run_child(
     cancel: &AtomicBool,
     limit: Duration,
 ) -> Result<ChildOut, ToolError> {
-    let mut child = Command::new(&cfg.exe)
+    let mut cmd = Command::new(&cfg.exe);
+    // A process group of its own, so a kill reaches what it started too
+    // (ffprobe and ffmpeg for a render), not psanim alone.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd
         .args(args)
         .current_dir(cwd)
         .stdin(if stdin.is_some() {
@@ -1089,13 +1094,11 @@ fn run_child(
             Err(e) => break Err(ToolError(format!("waiting for psanim: {e}"))),
         }
         if cancel.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_group(&mut child);
             break Err("cancelled".into());
         }
         if started.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_group(&mut child);
             break Err(ToolError(format!(
                 "stopped after the server's {}s limit (--timeout, --job-timeout); render less (fewer frames, a smaller size, a shorter range) or ask whoever started the server for more",
                 limit.as_secs()
@@ -1114,6 +1117,22 @@ fn run_child(
         stdout,
         stderr,
     })
+}
+
+/// Kill a child and its process group (what it started), then reap it.
+fn kill_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // The group's id is the child's pid (`process_group(0)` above).
+        let _ = Command::new("kill")
+            .arg("-KILL")
+            .arg(format!("-{}", child.id()))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// The JSON a `--json` command printed, if it succeeded; its error report
@@ -1690,12 +1709,9 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
         more.extend(["--crf".to_string(), c.to_string()]);
     }
     if let Some(a) = opt_str(args, "audio")? {
-        more.extend([
-            "--audio".to_string(),
-            confine_read(cfg, a, "audio")?
-                .to_string_lossy()
-                .into_owned(),
-        ]);
+        let file = confine_read(cfg, a, "audio")?;
+        self_contained_audio(&file, a)?;
+        more.extend(["--audio".to_string(), file.to_string_lossy().into_owned()]);
     }
     if let Some(o) = opt_num(args, "audio_offset", -1e6, 1e6)? {
         if !more.iter().any(|a| a == "--audio") {
@@ -1807,6 +1823,35 @@ fn render_job(
     Ok(facts)
 }
 
+/// ffmpeg chooses a demuxer by a file's content, and some (HLS and DASH
+/// playlists, concat lists, image sequences) read other files or URLs that
+/// the read roots never see. So a soundtrack must be one of the
+/// self-contained formats, known by its first bytes: WAV, AIFF, FLAC, Ogg,
+/// MP3, AAC (ADTS), MP4/M4A/MOV, or Matroska/WebM.
+fn self_contained_audio(file: &Path, raw: &str) -> Result<(), ToolError> {
+    let mut head = [0u8; 12];
+    let n = std::fs::File::open(file)
+        .and_then(|mut f| f.read(&mut head))
+        .map_err(|e| ToolError(format!("audio {raw}: {e}")))?;
+    let h = &head[..n];
+    let ok = (h.len() >= 12 && &h[..4] == b"RIFF" && &h[8..12] == b"WAVE")
+        || (h.len() >= 12 && &h[..4] == b"FORM" && (&h[8..12] == b"AIFF" || &h[8..12] == b"AIFC"))
+        || h.starts_with(b"fLaC")
+        || h.starts_with(b"OggS")
+        || h.starts_with(b"ID3")
+        || (h.len() >= 2 && h[0] == 0xFF && h[1] & 0xE0 == 0xE0)
+        || (h.len() >= 8 && &h[4..8] == b"ftyp")
+        || h.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "audio {raw} is not a WAV, AIFF, FLAC, Ogg, MP3, AAC, MP4/M4A or WebM file; playlists and other formats that read further files are refused"
+        )
+        .into())
+    }
+}
+
 fn job_id(args: &Value) -> Result<&str, ToolError> {
     opt_str(args, "job_id")?.ok_or_else(|| "job_id is required".into())
 }
@@ -1883,6 +1928,26 @@ mod tests {
         ));
         assert!(matches!(read_line_bounded(&mut r, 5).unwrap(), Line::Text(t) if t == b"ok"));
         assert!(matches!(read_line_bounded(&mut r, 5).unwrap(), Line::Eof));
+    }
+
+    #[test]
+    fn only_self_contained_soundtracks_pass() {
+        let dir = std::env::temp_dir().join(format!("psanim-mcp-audio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let check = |name: &str, bytes: &[u8]| {
+            let f = dir.join(name);
+            std::fs::write(&f, bytes).unwrap();
+            self_contained_audio(&f, name).is_ok()
+        };
+        assert!(check("a.wav", b"RIFF\0\0\0\0WAVEfmt "));
+        assert!(check("a.flac", b"fLaC\0\0\0\0"));
+        assert!(check("a.mp3", b"ID3\x04\0\0"));
+        assert!(check("a.m4a", b"\0\0\0\x20ftypM4A "));
+        assert!(check("a.webm", &[0x1A, 0x45, 0xDF, 0xA3, 0, 0]));
+        assert!(!check("a.m3u8", b"#EXTM3U\n"));
+        assert!(!check("a.txt", b"ffconcat version 1.0\n"));
+        assert!(!check("empty", b""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
