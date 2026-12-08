@@ -2146,7 +2146,7 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiorise",
         "d  audiorise  u",
-        "How much of the last d seconds the sound has been heard, 0 to 1: how far the running clock `/audio.level 1 0 audiophase` (which stops in a quiet and runs through a dip shorter than the hold) went over them, over d. 0 while `audioquiet`, reading nothing that changes, so a quiet frame can sleep; when the sound comes back it rises straight to 1 over d seconds. For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). d must be above 0.",
+        "How much of the last d seconds the sound has been heard, 0 to 1: how far the running clock `/audio.level 1 0 audiophase` (which stops in a quiet and runs through a dip shorter than the hold) went over them, over d. 0 while `audioquiet`, reading nothing that changes, so a quiet frame can sleep; when the sound comes back it rises straight to 1 over d seconds. For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). It looks back d seconds of the clock, so after a quiet that stopped it for less than d (one that ended soon after `audioquiet` turned true) it reaches sound from before the quiet and starts above 0: keep d short, a third of a second. d must be above 0.",
     ),
     // --- end generated block ---
     e(

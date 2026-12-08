@@ -319,7 +319,10 @@
 %   while audioquiet (reading nothing that changes, so a quiet frame can
 %   sleep); when the sound comes back it rises straight to 1 over d
 %   seconds: for a picture that comes up from its rest instead of jumping.
-%   d must be above 0.
+%   The look back is d seconds of the clock: if the clock stood still for
+%   less than d (a quiet that ended soon after audioquiet turned true),
+%   it reaches sound from before the quiet and the rise starts above 0.
+%   So keep d short (a third of a second). d must be above 0.
 /audiorise {
   dup type dup /integertype ne exch /realtype ne and { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
   dup 0 le { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
