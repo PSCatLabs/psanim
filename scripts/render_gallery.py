@@ -43,14 +43,14 @@ numbers of the run that rendered it. With GITHUB_STEP_SUMMARY set, the same
 table goes to the job's summary.
 
 Slower films. A film's CPU seconds against its previous render is a ratio. The
-films rendered in one run share the runner and the contention, so a film is
+films rendered on one runner share its CPU and the contention, so a film is
 flagged (in the summary, and as a warning) when its ratio exceeds the median
-ratio of its kind (single-threaded or pure; of all films when fewer than three
-of its kind were rendered) by more than GALLERY_REGRESSION (default 25)
-percent. A raw comparison would flag every film whenever the runner is slower:
+ratio of its kind on its runner (single-threaded or pure; of all the runner's
+films when fewer than three of its kind were rendered there) by more than
+GALLERY_REGRESSION (default 25) percent. A raw comparison would flag every film whenever the runner is slower:
 hosted runners differ by half again in speed from one run to the next, and a
 single-threaded film's CPU seconds grow by half when it shares the cores
-(#151). With fewer than five films to compare, nothing is flagged, nor is a
+(#151). With fewer than five films to compare on a runner, nothing on it is flagged, nor is a
 film that took under ten CPU seconds. A slowdown of every film shows only in
 the median, so the run is flagged as a whole when the median grew by more than
 the limit and the films were last rendered on the same CPU.
@@ -321,13 +321,18 @@ def merge(machines, names, limit):
     ratios = {n: e["cpu_seconds"] / e["previous_cpu_seconds"] for n, e in entries.items()
               if e["result"] == "rendered" and e.get("previous_cpu_seconds")}
     median = statistics.median(ratios.values()) if len(ratios) >= 5 else None
+    # Each film is compared with the films that ran on its own runner: runners
+    # draw different CPUs, so a run-wide median would flag every film of a slow one.
     kind_median = {}
-    for single in (True, False):
-        kind = [v for n, v in ratios.items() if (entries[n]["threads"] == 1) == single]
-        kind_median[single] = statistics.median(kind) if median and len(kind) >= 3 else median
+    for shard in {entries[n].get("shard") for n in ratios}:
+        here = {n: v for n, v in ratios.items() if entries[n].get("shard") == shard}
+        runner = statistics.median(here.values()) if len(here) >= 5 else None
+        for single in (True, False):
+            kind = [v for n, v in here.items() if (entries[n]["threads"] == 1) == single]
+            kind_median[shard, single] = statistics.median(kind) if runner and len(kind) >= 3 else runner
     for n, e in entries.items():
         if n in ratios:
-            m = kind_median[e["threads"] == 1]
+            m = kind_median[e.get("shard"), e["threads"] == 1]
             e["ratio"] = round(ratios[n], 3)
             e["relative"] = round(ratios[n] / m, 3) if m else None
     # A film of a few CPU seconds is left out: its timing is mostly noise.
@@ -367,7 +372,7 @@ def merge(machines, names, limit):
     for name in flagged:
         e = entries[name]
         print(f"::warning::{name}: {e['cpu_seconds']:.0f} s CPU, was {e['previous_cpu_seconds']:.0f} s; "
-              f"{100 * (e['relative'] - 1):.0f}% slower than the run's other films of its kind")
+              f"{100 * (e['relative'] - 1):.0f}% slower than its runner's other films of its kind")
     if run_slower:
         print(f"::warning::every film is slower: median {whole:.2f} times its previous CPU seconds, on the same CPU")
     step_summary(summary)
@@ -418,12 +423,12 @@ def step_summary(s):
                   f"{s['same_cpu_median_ratio']:.2f} times its previous CPU seconds.", ""]
     if s["median_ratio"]:
         lines += [f"CPU seconds against each film's previous render: median {s['median_ratio']:.2f} "
-                  "(the runner and the contention). The last column is each film against the median "
-                  "of its kind (single-threaded or pure).", ""]
+                  "(the runners and the contention). The last column is each film against the median "
+                  "of its kind (single-threaded or pure) on its own runner.", ""]
     else:
         lines += ["Too few films with a previous render to compare (five needed): nothing is flagged.", ""]
     if s["regressed"]:
-        lines += [f"**Slower by more than {s['regression_percent']:g}% than the run's other films:** "
+        lines += [f"**Slower by more than {s['regression_percent']:g}% than the other films on their runner:** "
                   + ", ".join(s["regressed"]), ""]
     lines += ["Film wall and CPU cover info, check, poster, sheet and video; cached films show the run that rendered them.", "",
               "| film | result | runner | frames | threads | video s | fps | started s | film wall s | film CPU s | vs median |",
