@@ -295,7 +295,8 @@ jobs:
           mv encoder.txt site/gallery/.encoder
       # Only main's caches reach other refs (see the top of this file).
       - name: Keep rendered films for later runs
-        if: github.ref == 'refs/heads/main'
+        # TEMPORARY (#151): the PR saves in its own scope, to measure a warm run. Reverted before merge.
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
         uses: actions/cache/save@v4
         with:
           path: site/gallery
