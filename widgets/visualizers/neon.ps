@@ -46,17 +46,22 @@
 %   template image; it follows the whole sound's level and flares on beats.
 % /Compact 0 (the panel): the word on a brick wall, every tube lighting the
 %   bricks around it.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the wall over all of it and the word in the middle, as large
+%   as at 2:1 if it fits. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Text (twiddle) param
 dup type /realtype eq { dup dup cvi cvr eq { cvi } if } if                   % a number is its digits
 dup type dup /integertype eq exch /realtype eq or { 24 string cvs } if
 dup type /stringtype eq { dup length 0 gt } { false } ifelse
   { } { pop (twiddle) } ifelse /text exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: neon) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.03 0.022 0.026] /Title (Audio visualizer: neon) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.03 0.022 0.026] /Title (Audio visualizer: neon) >> animation }
 ifelse
-/pkaudio use
 (lib/fonts/neon.ps) run                  % /Neon, and NeonDict's skeletons
 
 /W width def /H height def
@@ -91,8 +96,9 @@ layout
 nt 0 eq { /text (twiddle) def layout } if
 /hum nt 1 sub 0.4 mul floor cvi def      % the tube that always hums (0 .. nt-1)
 
-% The scale: a capital is 700 units; the word fits 330 across and 100 high.
-/u compact 1 eq { 15 700 div } { 100 700 div 330 totw div min } ifelse def
+% The scale: a capital is 700 units; the word fits 100 high and the width
+% less 15 at each side (330 across at 2:1).
+/u compact 1 eq { 15 700 div } { 100 700 div W 30 sub totw div min } ifelse def
 /x0 compact 1 eq { W 2 div gx gfirst get gdef gfirst get 0 get 2 div add u mul sub }
                  { W totw u mul sub 2 div } ifelse def
 /y0 compact 1 eq { 2.5 } { H 700 u mul sub 2 div 4 add } ifelse def
@@ -109,13 +115,13 @@ nt 0 eq { /text (twiddle) def layout } if
 /bricks [ 0 1 2 { pop [] } for ] def
 compact 0 eq {
   /tonecount [ 0 0 0 ] def
-  0 1 11 { /br exch def 0 1 11 { /bc exch def
+  0 1 H bh div ceiling cvi 1 sub { /br exch def 0 1 W bw div ceiling cvi { /bc exch def   % 12 by 12 at 2:1
     br bc bricktone /tt exch def
     tonecount tt tonecount tt get 1 add put
   } for } for
   /bricks [ 0 1 2 { tonecount exch get 4 mul array } for ] def
   /tonefill [ 0 0 0 ] def
-  0 1 11 { /br exch def 0 1 11 { /bc exch def
+  0 1 H bh div ceiling cvi 1 sub { /br exch def 0 1 W bw div ceiling cvi { /bc exch def
     br bc bricktone /tt exch def
     /ba bricks tt get def  /bn tonefill tt get 4 mul def
     ba bn  bc bw mul br 2 mod 1 eq { bw 2 div sub } if 0.9 add  put
@@ -241,7 +247,7 @@ compact 0 eq {
   compact 0 eq { 0.4 vignette } if
   compact 0 eq live not and {
     /Helvetica findfont 11 selectfont 0.6 setgray
-    12 164 moveto (no audio feed) show
+    12 height 16 sub moveto (no audio feed) show
   } if
 } def
 
