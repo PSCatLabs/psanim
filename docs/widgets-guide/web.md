@@ -239,7 +239,12 @@ page built only from what this guide describes, so it is also an example:
   ([The shape](writing.md#writing-a-visualizer)). A picture within 1% of
   the screen's shape is given the whole width. One that keeps its own 2:1
   (the goniometer, the pets) has black bars above and below it (60 pixels
-  each on 1920 by 1080). Escape leaves it (a browser does that itself, and the page
+  each on 1920 by 1080). (What was run, #352: in Chromium driven by
+  Playwright, where the Fullscreen API is refused, with the stage made the
+  1280 by 720 viewport and `fullscreenElement` standing in: synthwave and
+  tunnel opened at 320 by 180 units, drawn 1280 by 720; the goniometer at
+  its 360 by 180, 1280 by 640 with bars; and leaving took the param away,
+  back to 360 by 180. A real full screen was not run.) Escape leaves it (a browser does that itself, and the page
   handles the key too where one passes it on); the arrow keys
   change the visualizer, in full screen too, and Space plays and pauses.
 - **The size it is drawn at.** A widget with no `scale` is drawn at 2
