@@ -106,6 +106,14 @@ compact 1 eq {
   /rlt0 rlkk rln sub rldt mul rlh sub def
   /rlt1 rlkk rldt mul rlh add def          % 3 rln + 3 readings, rlh apart: ridge i's own at 3 (rln - i) + 1
   /rlcols [ rlnames { /rlnm exch def rlnm rlt0 rlt1 rln rlsub mul rlsub add signalbetween } forall ] def
+  % In the menu bar, whose four ridges go back further than the quiet hold,
+  % a ridge from before the sound fell quiet sinks flat over the hold, so
+  % at the flip every ridge is flat, as the quiet picture is (#329). The
+  % first 0.3 s are grace, so a gap between notes does not dip them.
+  /rlq 1 def
+  compact 1 eq {
+    /rlq 1 now quietsince sub 0.3 sub /QuietFor audiorule 0.3 sub 0.1 max div 0 max 1 min sub def
+  } if
   [ 0 1 rln {
       /rli exch def
       /rlc rln rli sub rlsub mul 1 add def          % the reading at the ridge's own time
@@ -114,6 +122,7 @@ compact 1 eq {
           /rlk exch def
           /rlcol rlcols rlk get def
           rlcol rlc 1 sub get rlcol rlc get max rlcol rlc 1 add get max rlg rlk get liftlevel
+          rlq 1 lt { rlkk rli sub rldt mul quietsince lt { rlq mul } if } if
         } for ]
     } for ]
 } def
@@ -122,7 +131,9 @@ compact 1 eq {
 % reading a ridge, the newest first. Nothing in it moves with the clock but
 % what the sound did. Sets rlfrac 0.
 /rlseries {
-  /rlfrac 0 def
+  % the slots stand where the grid left them when the quiet came
+  % (quietsince plus the hold, a fixed time), so they do not hop (#329)
+  /rlfrac quietsince /QuietFor audiorule add rllag sub rldt div dup floor sub def
   /rlcols [ rlnames { rldt rln mul rln 1 add signalseries } forall ] def
   /rlg 16 bandgains rltaper def            % still in the quiet
   [ 0 1 rln {

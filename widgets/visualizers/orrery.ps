@@ -17,8 +17,12 @@
 %                      recorded past only. The drift is one running clock
 %                      (audiophase of audio.level), so a band that has been
 %                      silent for a while does not park its planet.
-%   its swell          the band, held (bandsheld): rising at once, falling
-%                      over 0.16 s, nothing at or below the gate.
+%   its swell          the band, held as bandsheld holds it (rising at once,
+%                      falling over 0.16 s) and lifted by pkaudio's
+%                      bandgains half the way toward even (/BandEven 0.5),
+%                      then gated (liftlevel): on most music the treble
+%                      reads far below the middle, and lifted, its planets
+%                      swell too (#329).
 %   its trail          where the planet was half a second ago, from the
 %                      same phases at an earlier time (audiophaseat): a
 %                      fast planet leaves a long arc, a slow one a short one.
@@ -53,6 +57,7 @@ compact 1 eq
   { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.015 0.02 0.045] /Title (Audio visualizer: orrery) >> animation }
 ifelse
 /pkaudio use
+<< /BandEven 0.5 >> audiorules    % bandgains lift a quiet band half the way (#329)
 
 /W width def /H height def
 /ocx W 2 div def  /ocy H 2 div def
@@ -77,8 +82,12 @@ compact 1 eq {
 
 % The drift (degrees a second while there is sound) and the speed-up
 % (degrees a second at full level), by band. Treble bands read smaller than
-% the bass, so they get more of a speed-up for the same reading.
-/drift  [ 0 1 15 { 2.5 mul 4 add } for ] def                 % 4 ... 41.5
+% the bass, so they get more of a speed-up for the same reading. (Not
+% bandgains, as the swell has: a phase is an integral of the raw band, and
+% scaling it by a gain that changes would move a planet when the gain did.)
+% The drift spread is narrower than it was (4 ... 41.5), so the outer
+% planets no longer whirl round in nine seconds whatever plays (#329).
+/drift  [ 0 1 15 { 1.5 mul 3 add } for ] def                 % 3 ... 25.5
 /speedup [ 0 1 15 { 2.5 mul 30 add } for ] def               % 30 ... 67.5
 % A fixed starting angle for each planet, so they are never on one ray.
 /ostart [ 0 1 15 { /si exch def  si 137.5 mul  [ si 5 ] hash01 40 mul add } for ] def
@@ -230,7 +239,16 @@ compact 1 eq {
   /tn quiet { quietsince QuietFor add } { now } ifelse def
   /Trn /audio.level 1 0 tn windphaseat def
   /Trt /audio.level 1 0 tn 0.5 sub windphaseat def
-  /bd live quiet not and { 16 4 0.04 bandsheld } { [ 16 { 0 } repeat ] } ifelse def
+  % the swells: each band held as bandsheld does (the largest of four
+  % readings 0.04 s apart, each weighed down by its age), raw, then lifted
+  % by its gain and gated (liftlevel)
+  /bd live quiet not and {
+    /og 16 bandgains def
+    [ 0 1 15 { /bk exch def
+      0 0 1 3 { /bj exch def names bk get bj 0.04 mul signalago 1 bj 4 div sub mul max } for
+      og bk get liftlevel
+    } for ]
+  } { [ 16 { 0 } repeat ] } ifelse def
   /okick live quiet not and { 0.18 beatpulse } { 0 } ifelse def
   /lv live quiet not and { /audio.level 4 0.04 heldsignal 0.1 sub 0.6 div 0 max 1 min } { 0 } ifelse def
   % Every planet's angle, now and half a second before.
