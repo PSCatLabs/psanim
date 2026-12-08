@@ -42,6 +42,11 @@ Working and tested on macOS (Apple silicon):
 - `npm/` + `scripts/build_npm.sh`: the browser engine and elements as the npm
   package `psanim` (#205); `scripts/npm_smoke.mjs` installs the tarball and
   uses it; `docs/RELEASING.md`, "The npm package", for the owner's setup.
+- crates.io: `psanim` and `psanim-cli` publish from `release.yml` (#4);
+  `psanim-ffi` and `psanim-wasm` are `publish = false`. Each crate's
+  `include` list is what it ships; the members pin the engine exactly in
+  `[workspace.dependencies]`. `docs/RELEASING.md`, "crates.io";
+  what a version keeps stable, `docs/STABILITY.md`.
 - **The pk libraries** (second build): `crates/psanim/lib/pk*.ps`, seven
   libraries in PostScript loaded with `/name use`, and their native
   halves in `src/vocab.rs` (operators), `src/motion.rs` (the motion

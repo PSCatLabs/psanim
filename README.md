@@ -182,6 +182,7 @@ standard library of Python 3 (for the site).
 | [Vocabulary](skills/psanim/references/vocabulary.md), [library vocabulary](skills/psanim/references/vocabulary-libraries.md) | every word (generated) |
 | [Widgets on your Mac](docs/widgets-guide/mac.md) · [configuring them](docs/widgets-guide/config.md) · [in a web page](docs/widgets-guide/web.md) · [writing your own](docs/widgets-guide/writing.md) | the widgets user guide |
 | [Command line](docs/cli.md) · [Rust API](docs/rust.md) · [Browser](docs/wasm.md) · [Widgets](docs/widgets.md) | reference |
+| [Stability](docs/STABILITY.md) · [Releasing](docs/RELEASING.md) | what a version keeps; how a release is cut and published |
 | [Architecture](docs/architecture.md) | the model, the decisions, what was rejected |
 | [The expressive vocabulary](docs/vocabulary-design.md) · [its evaluation](docs/vocabulary-evaluation.md) | the five ideas behind the libraries, and what fresh agents did with them |
 | [psanim and PSCat](docs/pscat-integration.md) | the version, the API, building both |

@@ -397,12 +397,19 @@ records each `.crate`'s SHA-256 and `publish` packs again and refuses to
 upload anything else. After the release is public, `publish` asks
 crates.io's index about each crate: the same checksum at this version
 means a re-run, which skips; another checksum fails (never replaced); only
-an absent version publishes. `psanim` goes first, and `publish` waits until
-the index lists it before `psanim-cli`, which needs it. `cargo publish
---no-verify`, since `verify` built both from these packages. A failed
+an absent version publishes. With both to go, `publish` runs the one
+`cargo publish --no-verify -p psanim -p psanim-cli` that `verify` dry-ran
+(`--no-verify`, since `verify` built both from these packages): cargo
+uploads `psanim`, waits for the index, then `psanim-cli`. It then waits
+until the index lists each with the checksum `verify` recorded. A failed
 `psanim-cli` after `psanim` went out: "Re-run failed jobs"; the re-run
 skips what is out (the asset check, npm, the release, `psanim`) and
-publishes the rest. Until the owner has done the setup below and set the
+publishes the rest (`psanim-cli` alone, packed against the `psanim` now in
+the index; its packed `Cargo.lock` records `psanim`'s checksum, which is the
+same). Should the index ever show a version this job uploaded with another
+checksum than `verify`'s, the version is fine to use (cargo built it), but
+re-runs fail on the mismatch: finish that release by hand, and fix the
+packing before the next. Until the owner has done the setup below and set the
 repository variable `CRATES_PUBLISH_ENABLED` to `true`, these steps do
 nothing but print a notice that crates.io is not set up.
 

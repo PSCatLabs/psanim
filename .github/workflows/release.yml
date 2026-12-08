@@ -698,17 +698,22 @@ jobs:
             done
             return 1
           }
-          # psanim first: psanim-cli depends on psanim =$VERSION, which must
-          # be in the index before psanim-cli can be packed against it. Both
-          # were built from their packages by `verify`, hence --no-verify.
-          for c in psanim psanim-cli; do
+          # psanim first: psanim-cli depends on psanim =$VERSION. Both were
+          # built from their packages by `verify`, hence --no-verify. With
+          # both to go, one multi-package publish, the invocation `verify`
+          # dry-ran: cargo uploads psanim, waits for the index, then
+          # psanim-cli. A resumed run with only psanim-cli left publishes it
+          # alone, packed against the psanim now in the index.
+          case "$TODO" in
+            "psanim psanim-cli") cargo publish --locked --no-verify -p psanim -p psanim-cli ;;
+            psanim | psanim-cli) cargo publish --locked --no-verify -p "$TODO" ;;
+            *) echo "::error::unexpected list of crates to publish: '$TODO'"; exit 1 ;;
+          esac
+          for c in $TODO; do
             want=$WANT_PSANIM; [ "$c" = psanim-cli ] && want=$WANT_PSANIM_CLI
-            case " $TODO " in
-              *" $c "*)
-                cargo publish --locked --no-verify -p "$c"
-                listed "$c" "$want" ||
-                  { echo "::error::crates.io's index does not list $c $VERSION with checksum $want five minutes after publish; check crates.io and re-run the job"; exit 1; }
-                echo "crates.io: published $c $VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
-                ;;
-            esac
+            listed "$c" "$want" || {
+              echo "::error::crates.io's index does not list $c $VERSION with the checksum verify built ($want) five minutes after this job uploaded it. If the index shows $c $VERSION with another checksum, cargo packed it differently here than in verify: the version is out and fine to use (cargo built it), so do not yank it for that; re-running this job will report the mismatch and fail, so finish by hand (docs/RELEASING.md, \"crates.io\"). Otherwise the index is slow: re-run the job."
+              exit 1
+            }
+            echo "crates.io: published $c $VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
           done

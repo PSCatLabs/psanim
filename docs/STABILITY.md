@@ -47,8 +47,7 @@ not define names of your own that psanim might one day add (see below).
   tool names (`check`, `sheet`, `frame`, `api`, `start_render`,
   `render_status`, `render_result`, `cancel_render`), their required
   arguments, and the fields of their results. Since the tools refuse an
-  argument they do not know, a new argument is always optional. The
-  sandbox (`plugin/README.md`) only ever tightens in a patch for security.
+  argument they do not know, a new argument is always optional.
 - **The `psanim` crate's public Rust API** ([docs/rust.md](rust.md)), under
   the same semver rule, which cargo enforces for `psanim = "0.3"`.
 
@@ -70,9 +69,9 @@ not define names of your own that psanim might one day add (see below).
   dictionaries, and anything the prelude defines that the table does not
   list: a movie that relies on one may break in any release. A later
   release may also add a word whose name a movie already uses for its own.
-- **The catalog's and the gallery's looks**: `psanim catalog` entries keep
-  their names and parameters within a minor series, but their drawing is
-  polished freely; the gallery films are examples, not an API.
+- **The catalog and the gallery**: `psanim catalog` entries, their
+  parameters and their drawing are polished freely; the gallery films are
+  examples, not an API.
 - **The browser API and the npm package** (`docs/wasm.md`): versioned with
   the rest and changed with care, but young; until this page lists them as
   stable, a minor version may change them without a migration path beyond
