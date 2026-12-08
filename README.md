@@ -90,7 +90,7 @@ when it arrives and by what motion.
   reference, `psanim api`, and the agent skill.
 - **A CLI** (`crates/psanim-cli`): `info`, `check`, `frame`, `sheet`,
   `render` (MP4, WebM, GIF, PNG sequence), `bench`, `api`. Everything has
-  `--json`.
+  `--json`. `psanim mcp` serves them as MCP tools for agents.
 - **A browser build** (`crates/psanim-wasm`, `web/`): the same engine in
   WebAssembly, a `<psanim-player>` element, a playground, and
   `<psanim-widget>` for movies that keep running in a page with live
@@ -121,7 +121,8 @@ when it arrives and by what motion.
   [Design](docs/vocabulary-design.md), [evaluation](docs/vocabulary-evaluation.md).
 - **A gallery** (`gallery/`): forty-five films, each one file. [Watch them](https://pscatlabs.github.io/psanim/gallery.html), or see the [index, with stills](docs/gallery.md).
 - **An agent skill** (`skills/psanim/`) and a documentation site built
-  from the same text.
+  from the same text; **a plugin** (`plugin/`) that installs the skill and
+  the MCP server in Claude Code or Codex ([README](plugin/README.md)).
 - **A host API for PSCat**, merged into PSCat's `main`: what PSCat needed to
   become a library other applications build on.
   [Details](docs/pscat-integration.md).

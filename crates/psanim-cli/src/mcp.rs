@@ -1311,6 +1311,21 @@ fn confine_write(cfg: &Config, raw: &str, exts: &[&str]) -> Result<Dest, ToolErr
     for part in &parts {
         dir.push(part);
     }
+    // The deepest directory that exists already must be inside the root
+    // (a symlink there could lead out) before anything is created under it.
+    let mut existing = dir.as_path();
+    while !existing.exists() {
+        existing = existing.parent().unwrap_or(root);
+    }
+    let real_existing =
+        std::fs::canonicalize(existing).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
+    if !real_existing.starts_with(root) {
+        return Err(format!(
+            "out_path {raw} leads outside the output root {} (through a symlink)",
+            root.display()
+        )
+        .into());
+    }
     std::fs::create_dir_all(&dir).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
     let real =
         std::fs::canonicalize(&dir).map_err(|e| ToolError(format!("out_path {raw}: {e}")))?;
@@ -1774,13 +1789,20 @@ fn render_job(
     more.extend(["-o".to_string(), tmp.to_string_lossy().into_owned()]);
     let left = cfg.job_timeout.saturating_sub(started.elapsed());
     let mut facts = run_json(cfg, "render", prog, &more, &scratch.0, cancel, left)?;
+    if let Some(obj) = facts.as_object_mut() {
+        obj.insert("output".into(), json!(dest.path));
+        obj.remove("ok");
+    }
+    // Under the jobs lock, and marked done in it, so cancel_render either
+    // lands first (nothing is written) or finds the job done.
+    let mut jobs = lock(&server.jobs);
     if cancel.load(Ordering::SeqCst) {
         return Err("cancelled".into());
     }
     dest.write(None, Some(&tmp))?;
-    if let Some(obj) = facts.as_object_mut() {
-        obj.insert("output".into(), json!(dest.path));
-        obj.remove("ok");
+    if let Some(job) = jobs.get_mut(id) {
+        job.state = JobState::Done(facts.clone());
+        job.finished = Some(Instant::now());
     }
     Ok(facts)
 }

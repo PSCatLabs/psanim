@@ -331,6 +331,13 @@ fn out_path_stays_inside_the_output_root() {
     {
         let msg = c.call_err("sheet", sheet("link/a.png"));
         assert!(msg.contains("symlink"), "{msg}");
+        // Nothing is created through the link before the refusal.
+        let msg = c.call_err("sheet", sheet("link/sub/deeper/a.png"));
+        assert!(msg.contains("symlink"), "{msg}");
+        assert!(
+            !other.join("sub").exists(),
+            "a directory was made outside the root"
+        );
         // A symlink at the destination is replaced, not followed.
         let target = other.join("target.png");
         std::fs::write(&target, b"keep").unwrap();
@@ -561,4 +568,56 @@ fn the_command_line_reads_a_program_from_stdin() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["ok"], true);
     assert_eq!(v["movie"]["frames"], 10);
+}
+
+#[test]
+fn a_cancelled_call_is_killed_and_gets_no_reply() {
+    let ws = fresh_dir("cancel");
+    let mut c = Client::start(&ws, &["--timeout", "60"]);
+    let looping = "<< /Size [64 48] /Duration 1 >> animation /scene { { } loop } def";
+    c.next += 1;
+    let id = c.next;
+    c.send(&json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                   "params": {"name": "check", "arguments": {"source": looping}}}));
+    std::thread::sleep(Duration::from_millis(300));
+    c.send(
+        &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                   "params": {"requestId": id, "reason": "test"}}),
+    );
+    // The next reply is the next request's: the cancelled one never answers.
+    let started = Instant::now();
+    let (t, _) = c.call_ok("check", json!({"source": MOVIE}));
+    assert_eq!(facts(&t)["ok"], true);
+    assert!(started.elapsed() < Duration::from_secs(20));
+    // And it no longer counts against the calls running at once.
+    for _ in 0..4 {
+        c.call_ok("api", json!({"word": "now"}));
+    }
+}
+
+#[test]
+fn closing_stdin_stops_a_render_and_the_server() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("shutdown");
+    let mut c = Client::start(&ws, &[]);
+    let long = "<< /Size [320 240] /Duration 600 /FPS 30 >> animation
+/scene { 0 1 200 { pop 1 0 0 setrgbcolor 0 0 320 240 rectfill } for } def";
+    c.call_ok(
+        "start_render",
+        json!({"source": long, "out_path": "long.mp4"}),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let started = Instant::now();
+    drop(c.stdin.take());
+    let status = c.child.wait().unwrap();
+    assert!(status.success());
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(!ws.join("long.mp4").exists());
 }

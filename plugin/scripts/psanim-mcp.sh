@@ -149,14 +149,28 @@ lookup() {
 }
 
 # --- download and install ------------------------------------------------------
-CURL_OR_WGET=
+# HTTP_ERROR is set when the server answered with an error status (the
+# release or the file is missing), as opposed to no answer at all. curl's
+# own exit status for that varies by version (22, or 56 after retries), so
+# the status code decides.
+HTTP_ERROR=
 fetch() { # fetch URL FILE
+  HTTP_ERROR=
   if command -v curl >/dev/null 2>&1; then
-    CURL_OR_WGET=curl
-    curl -fsSL --retry 2 --connect-timeout 20 -o "$2" "$1"
+    code=$(curl -sSL --retry 2 --connect-timeout 20 -o "$2" -w '%{http_code}' "$1")
+    rc=$?
+    case "$code" in
+      2??|000) ;;
+      *) HTTP_ERROR=$code; rc=22 ;;
+    esac
+    # file:// (the tests): a missing file is curl's 37.
+    [ "$rc" = 37 ] && HTTP_ERROR=404
+    return $rc
   elif command -v wget >/dev/null 2>&1; then
-    CURL_OR_WGET=wget
     wget -q -T 20 -O "$2" "$1"
+    rc=$?
+    [ "$rc" = 8 ] && HTTP_ERROR=error
+    return $rc
   else
     say "neither curl nor wget is installed, so psanim cannot be downloaded"
     return 1
@@ -215,16 +229,13 @@ install() {
 
   WORK=$(mktemp -d "$CACHE/$TAG/.dl.XXXXXX") || { say "cannot create a temporary directory in $CACHE/$TAG"; cleanup; return 1; }
   sums_url=$BASE_URL/$TAG/SHA256SUMS
-  fetch "$sums_url" "$WORK/SHA256SUMS"
-  rc=$?
-  if [ "$rc" != 0 ]; then
-    say "could not download $sums_url"
-    case "$CURL_OR_WGET:$rc" in
-      curl:22|curl:37|wget:8)
-        say "release $TAG has no SHA256SUMS there: is it published (not a draft), and is the tag in $PLUGIN_DIR/psanim-release right?" ;;
-      *)
-        say "this computer seems to be offline (or GitHub is unreachable); connect and restart your agent" ;;
-    esac
+  if ! fetch "$sums_url" "$WORK/SHA256SUMS"; then
+    say "could not download $sums_url${HTTP_ERROR:+ (HTTP $HTTP_ERROR)}"
+    if [ -n "$HTTP_ERROR" ]; then
+      say "release $TAG has no SHA256SUMS there: it is not published yet (or is a draft), or the tag in $PLUGIN_DIR/psanim-release is wrong"
+    else
+      say "this computer seems to be offline (or GitHub is unreachable); connect and restart your agent"
+    fi
     source_help
     cleanup
     return 1

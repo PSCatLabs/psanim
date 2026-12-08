@@ -136,6 +136,17 @@ SECS` by hand instead. The client's own tool-call timeout (Codex's
 default is 60 s) can also cut a call off: use the render jobs for long
 renders.
 
+The `--untrusted` budget each program runs under allows 30 s and 400
+million interpreter steps for setup, and 20 s and 200 million steps per
+frame (`--max-steps` lowers or raises the step caps). Run through the
+server, `check` and `sheet` (six frames) passed on every gallery film,
+every skill template, the pachinko widget and every visualizer without
+touching it. The call limit is what a heavy film meets: `check` on the
+gallery's Chalk Proof and Murmuration takes about a minute (as long as
+on the command line, where a stateful film renders every frame up to
+each sample), so give those `count`, `from` and `to`, or a longer
+`PSANIM_MCP_TIMEOUT`.
+
 ## Design
 
 - **A command, not a second binary.** The server runs each tool as a

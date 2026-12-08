@@ -356,6 +356,15 @@ fn the_launcher_uses_psanim_mcp_bin_and_the_hook_stays_quiet() {
         .output()
         .unwrap();
     assert!(!out.status.success());
+    // A pinned release that is not published (the sandbox's release/ is
+    // empty): said as such, not as being offline.
+    if release_triple().is_some() {
+        let out = sb.launcher(&["--locate"]).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(err.contains("not published yet"), "{err}");
+        assert!(!err.contains("offline"), "{err}");
+    }
 }
 
 #[cfg(unix)]
