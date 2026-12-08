@@ -21,7 +21,7 @@ merge_policy:
     - "approve the release environment (publishes the GitHub Release, pre-releases included)"
     - "approve sending any announcement"
 required_status_checks:
-  - test
+  - ci-ok
 branch_protection:
   required_approving_review_count: 0
   require_up_to_date: false
@@ -200,7 +200,7 @@ sync starts from that commit.
 
 ## Branch protection (enforced on GitHub, not just convention)
 
-`main` requires: a PR before merging, the `test`
+`main` requires: a PR before merging, the `ci-ok`
 check(s) passing, 0 approving review(s), no force-pushes, no
 deletions. Admin bypass is on (`enforce_admins: false`).
 Release branches (`release-*`) get the same protection, as a
@@ -277,9 +277,13 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   `main`, and merge engine changes together when you can: each one
   re-renders the whole gallery (in the nightly Pages run and at the next
   release).
-- **What CI gates a merge (#226).** `test` (required, runs on every pull
-  request), `ffi-macos` (runs on a pull request only when it can change
-  the FFI, the macOS host or the engine; skipped passes) and `wasm-smoke`
+- **What CI gates a merge (#226, #397).** `ci-ok` is the one required
+  check (an `if: always()` job that needs every other CI job and passes
+  when `changes` succeeded and each of them succeeded or was skipped).
+  It stands for `test` (runs on every pull request), `test-macos`,
+  `test-windows`, `ffi-macos` (runs on a pull request only when it can
+  change the FFI, the macOS host or the engine; skipped passes) and
+  `wasm-smoke`
   (the browser engine in Node, #252: runs on a pull request only when it
   can change the wasm crate, the engine, `web/` or its scripts; skipped
   passes). The Pages
