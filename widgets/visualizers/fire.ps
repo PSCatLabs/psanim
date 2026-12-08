@@ -70,19 +70,24 @@
 % /Compact 1 (the menu bar): a low row of white flames on nothing, heat as
 %   opacity, 20 columns of 8 rows, 16 pixels high.
 % /Compact 0 (the panel): 60 x 30 cells in the fire palette, on black.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), with cells of the same size: 60 x 30 at 2:1, more columns
+%   when wider, more rows when taller. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: fire) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0 0 0] /Title (Audio visualizer: fire) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0 0 0] /Title (Audio visualizer: fire) >> animation }
 ifelse
-/pkaudio use
 
 /W width def /H height def
 % The grid: columns, rows, a cell's height on the canvas; the noise
 % table's rows (it tiles that way).
 compact 1 eq
   { /fC 20 def /fR 8 def /fch 2 def /fN 32 def }
-  { /fC 60 def /fR 30 def /fch 6 def /fN 64 def }
+  { /fC 60 W 360 div mul round cvi def /fR 30 H 180 div mul round cvi def /fch 6 def /fN 64 def }
 ifelse
 /fRate 30 def                        % rows a second the floor's past is read at
 /fLag 0.05 def                       % a live reading can be this late

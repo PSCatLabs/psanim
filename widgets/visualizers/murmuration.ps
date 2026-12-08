@@ -38,12 +38,17 @@
 % declared 30 fps. Most of the panel's is the 380 birds' four noise reads
 % each. The timing is of the
 % engine; it was not timed inside the macOS host.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the sky and the flock's wander spread over all of it. The
+%   menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: murmuration) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.10 0.12 0.24] /Title (Audio visualizer: murmuration) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.10 0.12 0.24] /Title (Audio visualizer: murmuration) >> animation }
 ifelse
-/pkaudio use
 
 /W width def /H height def
 compact 1 eq {
@@ -54,7 +59,7 @@ compact 1 eq {
 } {
   /mnN 380 def
   /mnR 44 def
-  /mnWx 95 def /mnWy 26 def
+  /mnWx 95 W 360 div mul def /mnWy 26 H 180 div mul def   % (95 of 360 across, 26 of 180 up)
   /mnDot 2.1 def
 } ifelse
 /mnBase 0.25 def /mnK 1.4 def   % travel a second: 0.25 + 1.4 x the level
@@ -80,7 +85,7 @@ compact 1 eq {
 % Panel scenery, made once: sky bands from zenith to horizon, and reeds.
 /mnsky [ [0.10 0.12 0.24] [0.20 0.20 0.36] [0.42 0.32 0.46] [0.72 0.46 0.46] [0.93 0.66 0.48] ] def
 /mnreeds [
-  0 1 89 { /i exch def
+  0 1 W 4 div ceiling cvi 1 sub { /i exch def           % one every 4 across
     [ i 4 mul [ i 9 ] hash01 3 mul add  [ i 10 ] hash01 dup mul 14 mul 3 add ]
   } for
 ] def
@@ -173,6 +178,6 @@ compact 1 eq {
   } for
   compact 0 eq live not and {
     /Helvetica findfont 11 selectfont 1 setalpha 0.85 setgray
-    12 164 moveto (no audio feed) show
+    12 height 16 sub moveto (no audio feed) show
   } if
 } def
