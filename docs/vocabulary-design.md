@@ -498,3 +498,50 @@ ball cannot step over a thin pocket; and `worldremove` and
 `worldpocketclear`, native like the step, which wake the remaining balls
 so nothing is left resting on a ball that is gone. Not yet built:
 spinning balls, a radius per ball, moving pins or flippers.
+
+## Pachinko games (added for #363)
+
+`pkpachinko` is a different kind of library: not words for a film but a
+toolkit for one kind of program, a pachinko game to play, so that an agent
+can make its own board, art and rules in a short program. The pachinko
+widget (#311) took about 475 lines and several review rounds, most of it
+plumbing every game needs and gets wrong in the same places: the knob's
+press, hold and stream, the launch, payouts that fly from the pocket, the
+tray and its feeder, the ball count, and the condition under which the
+board may sleep. That is the library; the widget was rebuilt on it and
+draws the same pixels (3673 frames over five sessions, byte for byte),
+and it is now the board, the reels and the jackpot.
+
+- **A machine is a plain dictionary, kept by `step`,** as a pkphysics
+  world is, so checkpoints, seeks and rollbacks need nothing new. Its
+  state is capitalised keys a game reads (`/Hand`, `/World`, `/Level`).
+- **The board is data; the game is hooks; the look is a skin.** The board
+  (nails, spinners, bumpers, walls with a drawing style, pockets with a
+  role, a pay and a cup) is given once to `pachinkonew`. The game's logic
+  is in hooks the library calls from `step` with the events it saw
+  (`/OnPin`, `/OnPocket`, `/OnTick`) and a `/Busy` question. The drawing
+  is a fixed order of skin slots, each replaceable, with a palette for
+  the defaults: a theme is a palette, a new look replaces slots.
+- **Hooks and skin procedures run with no dictionary open,** given the
+  machine on the stack, as the rule for library words that run a
+  caller's procedure says. The library's own temporaries live in the
+  machine or in private dictionaries, never in the movie's, and a hook
+  that fails leaves the dictionary stack as the caller had it (tested).
+- **It reads the clock and draws,** which the other libraries do not
+  (decision 10). A game loop is a `step` movie's whole program: `now`,
+  `frame` and `dt` are the game's time, and a machine is not placed under
+  a time scope. What stays true is sleep: the library says `stepsettled`
+  only from its own state and the game's `/Busy`, and the default skin
+  reads the clock in the scene only while something moves, so a board at
+  rest is a still picture. Ambient motion uses the world's clock
+  (`/Time`), which stops while the machine sleeps.
+- **Conventions instead of options.** One mode name, `/jackpot`, lights
+  the default skin's lamps and banner; the standard 300 by 420 frame is
+  built in, and `/Frame false` hands the whole board to the game.
+
+`worldcountin` (balls in a box) went into pkphysics with it, for a tray's
+fill, a lane or a crowd round a target (#362). Rejected: hooks that
+receive a dictionary to `begin` (the rule above); a skin as a list of
+draw calls the game orders itself (the order is where the default look
+lives, and a game that needs another can replace a slot); a reel strip
+of any number of reels (three is what the reach logic means).
