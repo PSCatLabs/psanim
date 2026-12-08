@@ -46,7 +46,7 @@ release:
   tag_pattern: "v*"
   rc_policy: major-only
   tag_ruleset: false
-  registries: []
+  registries: ["npm", "crates.io"]
   site:
     workflow: .github/workflows/pages.yml
     deploys_on: release-tag
@@ -336,10 +336,13 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
 - **What a release is**: a GitHub Release with the CLI for macOS (Apple
   silicon) and Linux (x86_64), and the browser engine with its player, as
   archives with `SHA256SUMS`. A candidate is a GitHub pre-release and is
-  never the latest release. psanim is not on crates.io or any other
-  registry: it depends on PSCat by git, which crates.io does not accept.
-  Publishing is the `publish` job of `.github/workflows/release.yml`
-  making the drafted GitHub Release public; the tag runs the gate, builds
+  never the latest release. Publishing is the `publish` job of
+  `.github/workflows/release.yml`: it publishes the npm package `psanim`,
+  makes the drafted GitHub Release public, then publishes the crates
+  `psanim` and `psanim-cli` to crates.io (a candidate as its pre-release
+  version), each registry only once the owner has set it up
+  (`NPM_PUBLISH_ENABLED`, `CRATES_PUBLISH_ENABLED`; `docs/RELEASING.md`);
+  the tag runs the gate and the crates' `cargo publish --dry-run`, builds
   the archives and drafts the release first.
 - **Who applies what.** sdlcify applies the `release-*` protection of
   item 1 (the "release branches" ruleset, `docs/RELEASING.md`, "One-time

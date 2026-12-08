@@ -609,8 +609,9 @@ psanim then depended on PSCat.
   event, so it would be two PRs in two repositories.
 - **Pins and releases**: pswidget would pin psanim in `Cargo.lock` (Rust
   hosts) and copy a built `psanim.wasm` plus `psanim.js` for the web,
-  which is a second artifact to version by hand. psanim publishes no
-  release (roadmap: not on crates.io), so the pin would be a commit.
+  which is a second artifact to version by hand. Until psanim is on
+  crates.io (#4 publishes it once the owner turns that on), the pin
+  would be a commit.
   psanim names PSCat by crates.io version (`0.8.0`, so any 0.8.x), and
   Cargo ignores a dependency's lockfile, so pswidget's own lock could pick
   a later 0.8.x psanim never tested, unless pswidget pins PSCat too. Each
