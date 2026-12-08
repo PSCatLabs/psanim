@@ -35,12 +35,19 @@
 % and the strokes of the grid. At 30 fps that is about 4% of a core; the
 % macOS host's menu-bar view drew all 30 frames a second from a real song.
 % Silence is still, and the engine sleeps through it.
+%
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize). The grid, the mountains and the stars span its width, the
+%   horizon stays at 0.45 of its height, and the sun keeps its size. The
+%   menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Synthwave) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.02 0.0 0.08] /Title (Synthwave) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.02 0.0 0.08] /Title (Synthwave) >> animation }
 ifelse
-/pkaudio use
 
 /W width def /H height def
 % The geometry. Depths Z run from Zf (the far edge) to Zn (past the
@@ -51,7 +58,7 @@ compact 1 eq {
   /s0 2.5 def /sg 1.5 def /Ds 0.6 def              % stripes: units/s, units/s per level, lattice
   /thmin 0.3 def /thmax 1.4 def                 % stripe thickness at the top and the bottom
 } {
-  /yh 81 def /sunr 60 def /sunK 38 def
+  /yh 81 H 180 div mul def /sunr 60 def /sunK 38 def   % (the horizon 81 of 180 up)
   /Zf 10 def /Zn 0.9 def /v0 1.5 def /gv 3 def /Dl 0.5 def
   /s0 8 def /sg 9 def /Ds 1.2 def
   /thmin 1 def /thmax 5 def
@@ -146,7 +153,7 @@ compact 1 eq {
 } def
 
 /panelmtn {
-  /mh H yh sub 0.62 mul def
+  /mh H yh sub 0.62 mul 99 0.62 mul min def      % no taller than at 180 high
   /lv [ 15 -1 0 { bd exch get } for  0 1 15 { bd exch get } for ] def
   /mx W 32 div def
   newpath 0 yh moveto

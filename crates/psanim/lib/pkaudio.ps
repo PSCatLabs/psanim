@@ -31,6 +31,7 @@
 %   /name base k windphase -> phase    audiophase with its stop eased over the quiet hold
 %   /name base k t windphaseat -> phase    the same at time t
 %   d audiorise -> u                   how much of the last d s the sound was heard
+%   aspect short vizsize -> [w h]      a visualizer's canvas for a shape (before animation)
 %
 % The beats follow the music's tempo, found from the recorded bands, and
 % one placed where audio.level is not above /QuietLevel is left out; while
@@ -332,4 +333,28 @@
       /audio.level 1 0 audiophase /audio.level 1 0 now .aud sub 0 max audiophaseat sub .aud div 1 min
     end
   } ifelse
+} bind def
+
+% aspect short vizsize -> [w h]
+%   The canvas for a visualizer laid out to a shape (#352): aspect is the
+%   width over the height (a host passes its window's as /Aspect), short
+%   the short side's length in units. A wide shape keeps the height and
+%   grows the width, a tall one keeps the width and grows the height, so
+%   the short side is always short units and lines, text and circles stay
+%   the same size. aspect is held to 0.2 to 5, and the long side is
+%   rounded to whole units (as /Size needs). 2 180 vizsize is [360 180],
+%   the panel's size:
+%     /Aspect 2 param /shape exch def
+%     << /Size shape 180 vizsize ... >> animation
+%   Call it before animation, so load pkaudio first.
+/vizsize {
+  2 copy
+  dup type dup /integertype ne exch /realtype ne and
+  2 index type dup /integertype ne exch /realtype ne and or
+    { pop pop pop pop (vizsize takes the aspect and the short side: 2 180 vizsize) raise } if
+  0 le { pop pop pop (vizsize: the short side must be above 0) raise } if
+  0 le { pop pop (vizsize: the aspect is the width over the height, above 0) raise } if
+  exch 0.2 max 5 min
+  dup 1 ge { 1 index mul round cvi exch } { 1 index exch div round cvi } ifelse
+  2 array astore
 } bind def

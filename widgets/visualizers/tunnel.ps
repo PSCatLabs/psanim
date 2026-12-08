@@ -29,13 +29,18 @@
 % quiet frame reads only held levels, audioquiet and the beat count, so the
 % host sleeps. The timing is of the engine; it was not timed inside the
 % macOS host.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize); the rings are sized by its short side and sway across all of
+%   it. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: tunnel) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.02 0.03 0.06] /Title (Audio visualizer: tunnel) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.02 0.03 0.06] /Title (Audio visualizer: tunnel) >> animation }
 ifelse
-/pkaudio use
 << /Gate gate >> audiorules
 
 /tnfar 4.5 def          % where rings are launched, and the nearest they are drawn
@@ -188,7 +193,7 @@ ifelse
     } { pop } ifelse
     live not {
       /Helvetica findfont 11 selectfont 1 setalpha 0.6 setgray
-      12 164 moveto (no audio feed) show
+      12 height 16 sub moveto (no audio feed) show
     } if
   } if
 } def

@@ -56,13 +56,20 @@
 % declared 30 fps, which the macOS host held for the menu-bar view of a real
 % song (analysed from a file, not played aloud; 30 frames drawn a second,
 % `--timer --stats`). The panel was not timed open in the host.
+%
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the 32 bars spread across its width, and the floor, the
+%   bars' reach and the reflection's depth in proportion to its height.
+%   The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: spectrum) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.05 0.05 0.08] /Title (Audio visualizer: spectrum) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.05 0.05 0.08] /Title (Audio visualizer: spectrum) >> animation }
 ifelse
-/pkaudio use
 << /Gate gate /QuietFor 2.1 /BandEven 0.5 >> audiorules    % quiet for longer than a cap takes to fall: no jump to rest; lifts half the way (bandgains)
 
 /spn 16 def
@@ -139,9 +146,12 @@ ifelse
 } def
 
 % ------------------------------------------------------------------ panel
-/spx0 14 def /sppitch 10.375 def /spbw 8.4 def
-/spy0 50 def /sphmax 118 def             % the floor, the tallest bar
-/spdepth 44 def /spstrips 8 def          % the reflection's depth, in strips
+% Laid out for 360 by 180 and stretched to the panel's shape: across by
+% spkx (the bars fill the width less 14 at each side), up by spky.
+/spkx width 28 sub 332 div def /spky height 180 div def
+/spx0 14 def /sppitch 10.375 spkx mul def /spbw 8.4 spkx mul def
+/spy0 50 spky mul def /sphmax 118 spky mul def   % the floor, the tallest bar
+/spdepth 44 spky mul def /spstrips 8 def % the reflection's depth, in strips
 /spc0 [ 0.1 0.8 0.95 ] def               % cyan at the floor ...
 /spc1 [ 1.0 0.3 0.6 ] def                % ... pink at 70% of the top (music seldom goes higher)
 /spgrad 0.7 def
@@ -221,7 +231,7 @@ ifelse
     sppanel
     live not {
       /Helvetica findfont 11 selectfont 0.6 setgray
-      spx0 164 moveto (no audio feed) show
+      spx0 height 16 sub moveto (no audio feed) show
     } if
   } ifelse
 } def
