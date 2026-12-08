@@ -765,7 +765,7 @@ fn make_room<V>(map: &mut HashMap<Key, V>, used: impl Fn(&V) -> u64) {
 /// Keep `state` as generation `g`'s checkpoint, if `g` is due one and it
 /// is not kept already; past [`MAX_CHECKPOINTS`], every other one goes.
 fn keep(e: &mut Entry, g: u64, state: &[u8]) {
-    if g % e.every != 0 || e.checkpoints.iter().any(|c| c.0 == g) {
+    if !g.is_multiple_of(e.every) || e.checkpoints.iter().any(|c| c.0 == g) {
         return;
     }
     e.checkpoints.push((g, state.to_vec()));
@@ -875,7 +875,7 @@ impl Cache {
             state = step(&state, cols, rule, edge);
             done += len;
             g += 1;
-            if g % every == 0 {
+            if g.is_multiple_of(every) {
                 match store.as_mut().and_then(|s| s.entries.get_mut(&key)) {
                     Some(e) => keep(e, g, &state),
                     None => made.push((g, state.clone())),
