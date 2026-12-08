@@ -138,7 +138,12 @@ compact 1 eq {
   /rlg 16 bandgains rltaper def            % still in the quiet
   [ 0 1 rln {
       /rli exch def
-      [ 0 1 15 { dup rlcols exch get rln rli sub get exch rlg exch get liftlevel } for ]
+      % In the menu bar, ridge 3 and older read 1.5 s back or more: at the
+      % flip, from about when the sound fell quiet, which the grid's
+      % ridges sank flat over the hold. They stay flat (#329).
+      compact 1 eq rli 3 ge and { [ 16 { 0 } repeat ] } {
+        [ 0 1 15 { dup rlcols exch get rln rli sub get exch rlg exch get liftlevel } for ]
+      } ifelse
     } for ]
 } def
 
