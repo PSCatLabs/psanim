@@ -182,7 +182,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         let s = scale
         let size = NSSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s)
         if err == nil && !config.menubar.template {
-            // In a layer: an image set on the button costs a snapshot per Space.
+            // In a layer: an image set on the button costs a snapshot per replicant.
             let p = barPicture ?? BarPicture(button: button)
             barPicture = p
             p.show(img, size: size)

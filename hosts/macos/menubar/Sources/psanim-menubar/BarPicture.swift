@@ -2,8 +2,9 @@
 // the status item's button instead of as the button's image (#273).
 //
 // Each image set on the button costs AppKit a snapshot of the button for
-// every replicant of the item: one per Space's menu bar, kept off screen.
-// With ten Spaces that is 20 snapshots, 5 to 12 ms of CPU a picture. A
+// every replicant of the item: copies of it kept off screen, which look
+// tied to the Spaces. On a Mac with ten Spaces that was 20 snapshots, 5 to
+// 12 ms of CPU a picture. A
 // layer's contents change is not a display of the button, so it does not
 // update the replicants. They are brought up to date at most once a
 // second, and once more a second after the last picture, by marking the

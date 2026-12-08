@@ -636,8 +636,9 @@ each); or `--full-screen NAME [--screen N]` at launch.
   the pointer geometry stay as they were; the layer's view takes no
   clicks. The replicants are brought up to date by marking the button
   for display at most once a second, and once more a second after the
-  last picture, so a Space switched to shows a picture at most a second
-  old. Their snapshot draws the layer: for the same frame, it is byte
+  last picture, so the replicants are at most about a second behind
+  (what another Space, a second display or Mission Control then shows
+  was not seen). Their snapshot draws the layer: for the same frame, it is byte
   for byte the snapshot of the button with the picture as its image
   (20 by 20, 40 by 20, 36 by 18, 38 by 36 and 360 by 180 pixels at
   scale 1). Template images (the clocks, the visualizers' bars, the
@@ -645,8 +646,8 @@ each); or `--full-screen NAME [--screen N]` at launch.
   styling a plain layer does not have; they still pay the replicants.
   An error glyph goes on the button as before, with the layer cleared.
   The other levers measured did not lower the cost: the `CGImage` in
-  CoreGraphics' native byte order, a fixed item length, and fewer pixel
-  copies (the host's share is small). Frames whose pixels did not change
+  CoreGraphics' native byte order and a fixed item length; the host's
+  own share (pixel copies, the template pass) is about a tenth. Frames whose pixels did not change
   are not set, and frames the engine knows would not change are not
   rendered. An open popover's panel view is not a status item and costs
   little beside it. ("What was run", #273.)
@@ -912,7 +913,10 @@ Xcode; Swift Testing ships with them), one external display at scale
 
   Each change alone on the panel view, 60 s, against a before run
   straight after: native byte order 32.6%, fixed length 30.1%, layer
-  30.0%, before 30.1%. The second changed menu-bar run drew fewer frames
+  30.0%, before 30.1%. (The layer's 30.0% disagrees with "The menu-bar
+  picture in a layer" below, where a layer took the same view to about
+  4%; that build was not kept, so why it did not help was not
+  established. Perhaps it still redrew the button each frame.) The second changed menu-bar run drew fewer frames
   (1539 of 1800) and so used less; per picture it is the same. A
   separate pair of three runs a config before any change gave 14.8 and
   15.0% (menu bar), 31.3 and 28.6% (panel view), 20.2 and 20.9% (build
