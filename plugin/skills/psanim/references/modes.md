@@ -102,8 +102,9 @@ pulls back as the pattern spreads. `cellcount` counts the live cells.
 `cellrows` gives the whole history of an elementary rule at once, one row a
 generation: compute it in setup and show as many rows as the clock has
 reached. Each grid is capped (2048 x 2048 cells, about a billion cell
-updates a frame) and charged to the budgets; seeking far into a long film
-pays for every generation before it once.
+updates a frame) and charged to the budgets. A cold seek (`frame --at` far
+into a long film) pays for every generation before it, once: a render's
+threads share what each has computed.
 
 ## Persistent: paint over the last frame
 

@@ -762,6 +762,21 @@ fn make_room<V>(map: &mut HashMap<Key, V>, used: impl Fn(&V) -> u64) {
     }
 }
 
+/// Keep `state` as generation `g`'s checkpoint, if `g` is due one and it
+/// is not kept already; past [`MAX_CHECKPOINTS`], every other one goes.
+fn keep(e: &mut Entry, g: u64, state: &[u8]) {
+    if g % e.every != 0 || e.checkpoints.iter().any(|c| c.0 == g) {
+        return;
+    }
+    e.checkpoints.push((g, state.to_vec()));
+    e.checkpoints.sort_by_key(|c| c.0);
+    if e.checkpoints.len() > MAX_CHECKPOINTS {
+        e.every *= 2;
+        let every = e.every;
+        e.checkpoints.retain(|c| c.0 % every == 0);
+    }
+}
+
 impl Cache {
     /// The checkpoints this cache shares.
     pub fn states(&self) -> States {
@@ -807,15 +822,14 @@ impl Cache {
         }
         let recent = self.recent.get_mut(&key).expect("just made");
         recent.used = self.clock;
-        // Held while stepping: another movie that wants this grid waits,
-        // then starts from the checkpoints this one leaves.
-        let mut store = self.states.lock();
-        store.clock += 1;
-        let clock = store.clock;
-        if store.entries.get(&key).is_none_or(|e| e.base != base) {
-            make_room(&mut store.entries, |e| e.used);
+        let mut store = Some(self.states.lock());
+        let s = store.as_mut().expect("just locked");
+        s.clock += 1;
+        let clock = s.clock;
+        if s.entries.get(&key).is_none_or(|e| e.base != base) {
+            make_room(&mut s.entries, |e| e.used);
             let every = (CHECKPOINT_WORK / base.len().max(1) as u64).max(1);
-            store.entries.insert(
+            s.entries.insert(
                 key,
                 Entry {
                     base: base.to_vec(),
@@ -825,39 +839,61 @@ impl Cache {
                 },
             );
         }
-        let Store { entries, work, .. } = &mut *store;
-        let e = entries.get_mut(&key).expect("just made");
+        let e = s.entries.get_mut(&key).expect("just made");
         e.used = clock;
-        // The latest known state at or before n.
-        let mut from: (u64, &[u8]) = (0, &e.base);
-        for (g, s) in &e.checkpoints {
+        // The latest known state at or before n: the grid, a checkpoint,
+        // or one of this movie's own recent states.
+        let mut from: (u64, &[u8], bool) = (0, &e.base, true);
+        for (g, st) in &e.checkpoints {
             if *g <= n && *g > from.0 {
-                from = (*g, s);
+                from = (*g, st, true);
             }
         }
         for (g, st) in &recent.states {
             if *g <= n && *g >= from.0 {
-                from = (*g, st);
+                from = (*g, st, false);
             }
         }
-        let start = from.0;
-        let (mut g, mut state) = (from.0, from.1.to_vec());
+        let (start, mut state, shared) = (from.0, from.1.to_vec(), from.2);
+        let every = e.every;
+        // From a shared state, the lock is held while stepping: another
+        // movie that wants this grid waits, then starts from the
+        // checkpoints this one leaves, rather than doing the same work. From
+        // this movie's own state (a render in order) no one else would
+        // start there, so the others are not kept waiting.
+        if !shared {
+            store = None;
+        }
+        let len = base.len() as u64;
+        let (mut g, mut done, mut made, mut failed) = (start, 0u64, Vec::new(), None);
         while g < n {
-            charge(base.len() as u64, start)?;
+            if let Err(err) = charge(len, start) {
+                failed = Some(err);
+                break;
+            }
             state = step(&state, cols, rule, edge);
-            *work += base.len() as u64;
+            done += len;
             g += 1;
-            if g % e.every == 0 && !e.checkpoints.iter().any(|c| c.0 == g) {
-                e.checkpoints.push((g, state.clone()));
-                e.checkpoints.sort_by_key(|c| c.0);
-                if e.checkpoints.len() > MAX_CHECKPOINTS {
-                    e.every *= 2;
-                    let every = e.every;
-                    e.checkpoints.retain(|c| c.0 % every == 0);
+            if g % every == 0 {
+                match store.as_mut().and_then(|s| s.entries.get_mut(&key)) {
+                    Some(e) => keep(e, g, &state),
+                    None => made.push((g, state.clone())),
                 }
             }
         }
-        drop(store);
+        let mut s = store.unwrap_or_else(|| self.states.lock());
+        s.work += done;
+        // Another movie may have dropped the entry, or put another grid
+        // with the same key in its place, while this one stepped unlocked.
+        if let Some(e) = s.entries.get_mut(&key).filter(|e| e.base == base) {
+            for (g, st) in &made {
+                keep(e, *g, st);
+            }
+        }
+        drop(s);
+        if let Some(err) = failed {
+            return Err(err);
+        }
         recent.states.retain(|r| r.0 != n);
         recent.states.push((n, state.clone()));
         if recent.states.len() > RECENT {
@@ -947,7 +983,7 @@ fn charge(
         if c.cell_work > MAX_WORK {
             c.hint = Some(match seek {
                 Some((from, n, len)) => format!(
-                    "cellsteps: generation {n} starts from generation {from}, the nearest this renderer has computed, and that is {:.0} million cell updates, more than the {:.0} million one frame may do. Played in order a film pays only for the generations between frames; this frame is a cold seek (the first frame a render thread draws, `frame --at`, or a jump far ahead), which pays for every generation since {from}. Render from an earlier frame, ask for fewer generations a second, use a smaller grid, or compute the history in setup",
+                    "cellsteps: generation {n} starts from generation {from}, the nearest this renderer has, and costs {:.0} million cell updates; with this frame's other cellular automaton work that passes the cap of {:.0} million a frame. If this frame is a cold seek (the first frame a render thread draws, `frame --at`, or a jump far ahead), it pays for every generation since {from}, where played in order it would pay only for those since the last frame: render from an earlier frame. Otherwise ask for fewer generations a second, use smaller grids, or compute the history in setup",
                     (n - from) as f64 * len as f64 / 1e6,
                     MAX_WORK / 1e6
                 ),

@@ -218,9 +218,24 @@ fn a_cold_seek_over_the_cap_is_named_as_one() {
     for want in [
         "limitcheck",
         "generation 1100 starts from generation 0",
-        "1153 million cell updates",
-        "cold seek",
+        "costs 1153 million cell updates",
+        "If this frame is a cold seek",
     ] {
+        assert!(e.contains(want), "{want}: {e}");
+    }
+}
+
+#[test]
+fn the_cap_counts_every_grid_in_the_frame() {
+    // Two grids of 601 million updates each: neither alone is over the
+    // cap, together they are, and the error gives the call's own cost.
+    let src = format!(
+        "{HEAD}/a 2048 512 << /Seed 1 >> cellgrid def /b 2048 512 << /Seed 2 >> cellgrid def
+         /scene {{ a 2048 /life 573 cellsteps pop b 2048 /life 573 cellsteps pop }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap();
+    let e = m.render_at(0.0).unwrap_err().to_string();
+    for want in ["costs 601 million", "with this frame's other"] {
         assert!(e.contains(want), "{want}: {e}");
     }
 }

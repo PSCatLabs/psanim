@@ -355,13 +355,14 @@ mod tests {
         let (parallel, b) = cell_work(src, &picks, 4);
         assert_eq!(a, b);
         assert_eq!(serial, 8 * 199 * 256 * 256);
-        // Every worker counts into the states the first movie shares (so at
-        // least the serial work shows), and each of the other three starts
-        // from the checkpoints the first left, so pays at most an interval more. Before #94 each
-        // paid for its first frame's whole history (about 3.5x serial).
+        // Every worker counts into the states the first movie shares, so at
+        // least the serial work shows. The other three start from the
+        // checkpoints the first left, so each pays at most its own span
+        // and an interval more; before #94 each paid for its first
+        // frame's whole history (about 3.9x serial in all).
         assert!(
-            (serial..=serial + 3 * interval).contains(&parallel),
-            "{parallel} vs {serial}"
+            parallel >= serial && parallel < 2 * serial,
+            "{parallel} vs {serial} (interval {interval})"
         );
     }
 }
