@@ -1,7 +1,8 @@
 # Physics: balls, pins, walls and pockets (`pkphysics`)
 
 For anything where balls fall and bounce: a Galton board, a pachinko
-machine, a marble run, balls poured into a tray. `/pkphysics use` gives a
+machine ([play the one in `widgets/pachinko.ps`](https://pscatlabs.github.io/psanim/pachinko.html)), a marble run,
+balls poured into a tray. `/pkphysics use` gives a
 **world**: fixed pins, walls and pockets, and balls that fall under
 gravity, bounce off them and off each other, roll down rails, come to rest
 and drop into pockets. The stepping is native and deterministic; the
@@ -194,7 +195,9 @@ holds at most `/MaxBalls` balls (up to 4096), and a movie makes at most
 Two hundred balls fall through a lattice of pins into thirteen bins. Each
 bin's mouth is a pocket, so the counts build the histogram, the newest
 ball dropping into its stack; the curve is the normal with the counts' own
-mean and spread.
+mean and spread. The same world, with launched balls, sensor
+pockets and reels, is the [pachinko machine](https://pscatlabs.github.io/psanim/pachinko.html) you can play in a
+browser.
 
 ```postscript
 %!PS
