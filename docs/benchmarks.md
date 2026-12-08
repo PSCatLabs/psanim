@@ -114,6 +114,40 @@ byte the same, and the two EPYC 7763 runs agree with each other but differ
 from those in 35 of 46 MP4s. The stills match; x264 writes different
 bytes on that CPU.
 
+### Across runners
+
+Since #151's second part the films render on up to four runners at
+once (`.github/workflows/pages.yml`: plan, shards, assemble). Measured
+on pull request #399, 2026-12-08, every film rendered (the PR changed
+`build_gallery.sh`, which every key hashes):
+
+| Shard | CPU | Films | Render step | CPU s | Cores busy |
+|--:|---|--:|--:|--:|--:|
+| 1 | EPYC 9V74 | murmuration alone | 491 s | 516 | 0.26 |
+| 2 | EPYC 9V74 | 15 | 507 s | 1867 | 0.92 |
+| 3 | Xeon Platinum 8370C | 15 | 679 s | 2570 | 0.95 |
+| 4 | EPYC 7763 | 15 | 615 s | 2261 | 0.92 |
+
+The whole run ([48170933418](https://github.com/PSCatLabs/psanim/actions/runs/48170933418))
+took 14.2 minutes from start to the Pages artifact: about one minute
+before the shards render (plan 8 s; a shard's ffmpeg about 15 s and its
+CLI build about 30 s from the shared Rust cache), the slowest shard's
+11.3 minutes of render, and 1.8 minutes to assemble and build the site.
+The last single-runner run of the same main, the nightly
+[48109159392](https://github.com/PSCatLabs/psanim/actions/runs/48109159392)
+on an EPYC 9V74, took 34 minutes, 28.4 of them rendering (1701 s).
+
+The floor is the slowest shard: hosted runners differ by half again in
+speed, and the plan shares films by the previous run's CPU seconds, not
+by the CPU a shard draws. Murmuration alone took 491 s, so with #94
+(sheets and posters without replaying a stateful film) the other
+shards are the tail.
+
+With nothing to render (run
+[48173690976](https://github.com/PSCatLabs/psanim/actions/runs/48173690976),
+the same films from the cache), no shard starts and the run takes 3.4
+minutes, the assemble job's site build most of it.
+
 ## The cost of the model
 
 Measured while choosing the design (a small scene, 1280x720, one thread):

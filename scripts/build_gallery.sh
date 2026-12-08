@@ -6,6 +6,10 @@
 #   PREVIEW=1 scripts/build_gallery.sh         # half size, for a quick look
 #   NOGIF=1 scripts/build_gallery.sh           # no GIFs (what the published site uses)
 #   FORCE=1 scripts/build_gallery.sh           # render even what is up to date
+#   KEYS=1 scripts/build_gallery.sh            # print "NAME fresh" or "NAME stale" per piece; render nothing
+# KEYS=1 builds nothing either. With GALLERY_ENCODER=FILE it takes the encoder's identity
+# from FILE (what `ffmpeg -version` printed when it was saved) instead of running ffmpeg, so
+# a machine without ffmpeg can tell which pieces need rendering (the Pages workflow's plan job).
 # A piece is skipped when its outputs are there and were made from the same sources by the
 # same tools: site/gallery/<name>/.key holds a hash of every file in gallery/<name>/ (or under
 # its "% ReadRoot:" directory, for a piece that places other pieces), this
@@ -17,7 +21,16 @@
 set -euo pipefail
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
-cargo build --release -q -p psanim-cli
+keys=${KEYS:-}
+# The encoder file stands in for ffmpeg only when listing keys: a piece rendered here is
+# always keyed by the ffmpeg that encoded it.
+encoder=
+if [ -n "$keys" ]; then
+  encoder=${GALLERY_ENCODER:-}
+  # Without a record of the encoder, nothing can be known to be fresh.
+  if [ -n "$encoder" ] && [ ! -s "$encoder" ]; then encoder=; keys=nokey; fi
+fi
+[ -n "$keys" ] && [ -n "${GALLERY_ENGINE_ID:-}" ] || cargo build --release -q -p psanim-cli
 P=target/release/psanim
 scale=${PREVIEW:+--scale 0.5}
 # The key of one piece. Any file that cannot be read fails the build: a key made
@@ -25,12 +38,13 @@ scale=${PREVIEW:+--scale 0.5}
 film_key() {
   python3 - "$@" <<'PY'
 import hashlib, os, subprocess, sys
-engine, preview, nogif, script, piece = sys.argv[1:6]
+engine, preview, nogif, script, piece, encoder = sys.argv[1:7]
 h = hashlib.sha256()
 def add(label, data):
     h.update(label.encode() + b"\0" + hashlib.sha256(data).digest())
 add("engine", engine.encode()); add("preview", preview.encode()); add("nogif", nogif.encode())
-add("encoder", subprocess.run(["ffmpeg", "-version"], check=True, capture_output=True).stdout)
+add("encoder", open(encoder, "rb").read() if encoder else
+    subprocess.run(["ffmpeg", "-version"], check=True, capture_output=True).stdout)
 add("script", open(script, "rb").read())
 files = sorted(os.path.join(d, f) for d, _, fs in os.walk(piece) for f in fs)
 if not files:
@@ -55,7 +69,7 @@ for name in "${names[@]}"; do
   src=gallery/$name/$name.ps
   [ -f "$src" ] || { echo "no $src" >&2; exit 1; }
   out=site/gallery/$name
-  mkdir -p "$out"
+  [ -n "$keys" ] || mkdir -p "$out"
   # A piece that places other pieces as components names the directory above them,
   # relative to itself: "% ReadRoot: ..". Its key then covers every file under that root.
   sig=() keydir=gallery/$name
@@ -63,8 +77,9 @@ for name in "${names[@]}"; do
     keydir=$(cd "gallery/$name/$r" && pwd -P)
     sig+=(--read-root "$keydir")
   done
+  if [ "$keys" = nokey ]; then echo "$name stale"; continue; fi
   # Every file of the piece (source, data, recordings), by name and content.
-  key=$(film_key "$engine" "${PREVIEW:-}" "${NOGIF:-}" "$self" "$keydir")
+  key=$(film_key "$engine" "${PREVIEW:-}" "${NOGIF:-}" "$self" "$keydir" "$encoder")
   want=("$out/$name.mp4" "$out/poster.png" "$out/sheet.png" "$out/info.json" "$out/check.json" "$out/render.json" "$out/$name.ps")
   [ -n "${NOGIF:-}" ] || want+=("$out/$name.gif")
   fresh=1
@@ -72,6 +87,10 @@ for name in "${names[@]}"; do
     fresh=0
   fi
   for f in "${want[@]}"; do [ -s "$f" ] || fresh=0; done
+  if [ -n "$keys" ]; then
+    echo "$name $([ "$fresh" = 1 ] && echo fresh || echo stale)"
+    continue
+  fi
   if [ "$fresh" = 1 ]; then
     echo "== $name (up to date)"
     kept=$((kept + 1))
@@ -105,4 +124,4 @@ for name in "${names[@]}"; do
   echo "$key" > "$out/.key"
   rendered=$((rendered + 1))
 done
-echo "gallery: $rendered rendered, $kept up to date"
+[ -n "$keys" ] || echo "gallery: $rendered rendered, $kept up to date"
