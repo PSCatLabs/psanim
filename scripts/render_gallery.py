@@ -3,6 +3,19 @@
 
     scripts/render_gallery.py [name ...]     # every piece, or just the named ones
 
+The Pages workflow splits that over several runners (#151):
+
+    scripts/render_gallery.py --plan N               # which films need rendering, shared among <= N runners
+    scripts/render_gallery.py --results FILE name ...  # one runner: render these, keep its numbers in FILE
+    scripts/render_gallery.py --merge FILE ...       # timings.json and the summary from every runner's FILE
+
+--plan asks scripts/build_gallery.sh (KEYS=1) which films are out of date and
+gives them out longest first, each to the runner it would finish soonest on
+(its films' CPU seconds over GALLERY_SHARD_CORES, default 4, or its longest
+single-threaded film), using one runner per GALLERY_SHARD_MIN_SECONDS (default
+300) of estimated time at most. It writes `count` and `matrix` to
+GITHUB_OUTPUT. A film --merge finds in no runner's file was up to date.
+
 Each film is still made by scripts/build_gallery.sh (one call per film, with
 the same environment: NOGIF, PREVIEW, FORCE, GALLERY_ENGINE_ID), so a film's
 cache key and its files are exactly what that script alone would make. This
@@ -44,6 +57,7 @@ the limit and the films were last rendered on the same CPU.
 """
 import datetime
 import json
+import math
 import os
 import platform
 import statistics
@@ -72,13 +86,15 @@ def plan(names, previous, cores):
     for name in names:
         render = load(os.path.join(OUT, name, "render.json")) or {}
         info = (load(os.path.join(OUT, name, "info.json")) or {}).get("movie") or {}
+        before = previous.get(name) or {}
         if "threads" in render:
             single = render["threads"] == 1
         elif "mode" in info:
             single = info["mode"] != "pure"
+        elif before.get("threads"):
+            single = before["threads"] == 1
         else:
             single = False
-        before = previous.get(name) or {}
         if before.get("wall_seconds"):
             estimate = before["wall_seconds"]
         elif render.get("total_seconds"):
@@ -166,16 +182,93 @@ def run(films, cores, pure_lanes, single_lanes, jobs):
     return results, failed
 
 
-def main():
-    names = sys.argv[1:]
-    if not names:
-        names = sorted(d for d in os.listdir(os.path.join(ROOT, "gallery"))
-                       if os.path.isfile(os.path.join(ROOT, "gallery", d, f"{d}.ps")))
+def gallery_names():
+    return sorted(d for d in os.listdir(os.path.join(ROOT, "gallery"))
+                  if os.path.isfile(os.path.join(ROOT, "gallery", d, f"{d}.ps")))
+
+
+def github_output(**values):
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a") as f:
+            for k, v in values.items():
+                f.write(f"{k}={v}\n")
+
+
+def split(films, shards, cores, min_seconds):
+    """Share the films out among at most `shards` runners, longest first, each to the
+    runner it finishes soonest on. A runner's time is its films' CPU seconds over its
+    cores, or its longest single-threaded film if that is longer. Few films use fewer
+    runners: one per `min_seconds` of the total, since each costs minutes to set up."""
+    total = sum(f["weight"] for f in films)
+    n = max(1, min(shards, len(films), math.ceil(total / cores / min_seconds) if min_seconds > 0 else shards))
+    bins = [{"films": [], "cpu": 0.0, "longest": 0.0} for _ in range(n)]
+
+    def span(b, extra=None):
+        cpu = b["cpu"] + (extra["weight"] if extra else 0)
+        longest = max(b["longest"], extra["weight"] if extra and extra["single"] else 0)
+        return max(cpu / cores, longest)
+
+    for f in sorted(films, key=lambda f: -f["weight"]):
+        b = min(bins, key=lambda b: (span(b, f), b["cpu"]))
+        b["films"].append(f["name"])
+        b["cpu"] += f["weight"]
+        if f["single"]:
+            b["longest"] = max(b["longest"], f["weight"])
+    return [{"films": b["films"], "estimate": round(span(b))} for b in bins if b["films"]]
+
+
+def plan_shards(shards):
+    """`--plan N`: which films need rendering (scripts/build_gallery.sh with KEYS=1), and
+    how they are shared out among at most N runners."""
+    env = dict(os.environ, KEYS="1")
+    out = subprocess.run(["bash", BUILD], cwd=ROOT, env=env, check=True, capture_output=True, text=True).stdout
+    state = dict(line.split() for line in out.splitlines() if line.strip())
+    names = gallery_names()
+    stale = [n for n in names if state.get(n) != "fresh"]
+    previous = (load(TIMINGS) or {}).get("films") or {}
+    cores = int(os.environ.get("GALLERY_SHARD_CORES") or 4)
+    min_seconds = float(os.environ.get("GALLERY_SHARD_MIN_SECONDS") or 300)
+    films = []
+    for f in plan(stale, previous, cores):
+        before = previous.get(f["name"]) or {}
+        render = load(os.path.join(OUT, f["name"], "render.json")) or {}
+        if before.get("cpu_seconds"):
+            weight = before["cpu_seconds"]
+        elif render.get("total_seconds"):
+            weight = render["total_seconds"] * (3 if f["single"] else 1.3 * (render.get("threads") or cores))
+        else:
+            weight = None
+        films.append({"name": f["name"], "single": f["single"], "weight": weight})
+    # A film never measured is guessed as long as the longest known one, so it is not left to the end.
+    known = [f["weight"] for f in films if f["weight"]]
+    for f in films:
+        if not f["weight"]:
+            f["weight"] = max(known) if known else 600.0
+    bins = split(films, shards, cores, min_seconds)
+    matrix = {"include": [{"shard": i + 1, "films": " ".join(b["films"]), "estimate": b["estimate"]}
+                          for i, b in enumerate(bins)]}
+    print(f"gallery plan: {len(stale)} of {len(names)} films to render on {len(bins)} runner(s)")
+    for m in matrix["include"]:
+        print(f"  shard {m['shard']}: about {m['estimate']} s: {m['films']}")
+    github_output(count=len(bins), matrix=json.dumps(matrix, separators=(",", ":")))
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        lines = ["## Gallery plan", "", f"{len(stale)} of {len(names)} films to render on {len(bins)} runner(s), "
+                 f"at most {shards}; estimates from the previous run's CPU seconds on {cores} cores.", ""]
+        if bins:
+            lines += ["| shard | estimate s | films |", "|--:|--:|---|"]
+            lines += [f"| {m['shard']} | {m['estimate']} | {m['films']} |" for m in matrix["include"]]
+        with open(path, "a") as f:
+            f.write("\n".join(lines) + "\n")
+
+
+def render(names, shard=None):
+    """Render the named films side by side on this machine. Returns this machine's results."""
     cores = os.cpu_count() or 1
     pure_lanes = max(1, int(os.environ.get("GALLERY_PURE") or 1))
     single_lanes = max(1, int(os.environ.get("GALLERY_SINGLE") or max(1, cores - 1)))
     jobs = max(1, int(os.environ.get("GALLERY_JOBS") or 1 << 30))
-    limit = float(os.environ.get("GALLERY_REGRESSION") or 25)
     previous = (load(TIMINGS) or {}).get("films") or {}
 
     # Build once here, so the per-film calls find it built and do not queue on cargo's lock.
@@ -190,23 +283,39 @@ def main():
     wall = time.monotonic() - began
     if failed:
         sys.exit(1)
+    cpu = sum(r["cpu_seconds"] for r in results.values())
+    print(f"gallery: {sum(r['result'] == 'rendered' for r in results.values())} rendered, "
+          f"{sum(r['result'] == 'cached' for r in results.values())} up to date, {wall:.0f} s wall, {cpu:.0f} s CPU "
+          f"({round(cpu / (wall * cores), 2) if wall > 0 else None} of {cores} cores)", flush=True)
+    return {"shard": shard, "cores": cores, "cpu": model, "wall_seconds": round(wall, 1), "cpu_seconds": round(cpu, 1),
+            "lanes": {"pure": pure_lanes, "single": single_lanes, "jobs": jobs if jobs < 1 << 30 else None},
+            "films": results}
 
+
+def merge(machines, names, limit):
+    """timings.json and the step summary, from what each machine rendered. A film that no
+    machine ran was up to date (the plan left it out)."""
+    previous = (load(TIMINGS) or {}).get("films") or {}
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ran = {}
+    for m in machines:
+        for name, r in m["films"].items():
+            ran[name] = (r, m)
     entries = {}
     for name in names:
-        r = results[name]
+        r, m = ran.get(name, ({"result": "cached"}, None))
         render = load(os.path.join(OUT, name, "render.json")) or {}
         before = previous.get(name) or {}
         e = {"result": r["result"], "frames": render.get("frames"), "threads": render.get("threads"),
              "render_seconds": render.get("total_seconds"), "fps": render.get("frames_per_second")}
         if r["result"] == "rendered":
             e.update(wall_seconds=r["wall_seconds"], cpu_seconds=r["cpu_seconds"], started_at=r["started_at"],
-                     max_rss=r["max_rss"], cpu=model, measured=now, previous_cpu_seconds=before.get("cpu_seconds"),
-                     previous_cpu=before.get("cpu"))
+                     max_rss=r["max_rss"], cpu=m["cpu"], shard=m.get("shard"), measured=now,
+                     previous_cpu_seconds=before.get("cpu_seconds"), previous_cpu=before.get("cpu"))
         else:
             # Up to date: the numbers of the run that last rendered it, if any did.
             e.update({k: before.get(k) for k in ("wall_seconds", "cpu_seconds", "started_at", "max_rss", "cpu",
-                                                 "measured", "previous_cpu_seconds", "previous_cpu")})
+                                                 "shard", "measured", "previous_cpu_seconds", "previous_cpu")})
         entries[name] = e
     # Each rendered film's CPU seconds against its previous render, then against the median of its kind.
     ratios = {n: e["cpu_seconds"] / e["previous_cpu_seconds"] for n, e in entries.items()
@@ -224,8 +333,8 @@ def main():
     # A film of a few CPU seconds is left out: its timing is mostly noise.
     flagged = [n for n in names if entries[n].get("relative") and entries[n]["relative"] > 1 + limit / 100
                and entries[n]["cpu_seconds"] >= 10]
-    # The whole run slower, on the CPU the films were last rendered on.
-    same_cpu = [v for n, v in ratios.items() if entries[n].get("previous_cpu") == model]
+    # The whole run slower: films rendered on the CPU they were last rendered on.
+    same_cpu = [v for n, v in ratios.items() if entries[n].get("previous_cpu") == entries[n].get("cpu")]
     whole = statistics.median(same_cpu) if len(same_cpu) >= 5 else None
     run_slower = bool(whole and whole > 1 + limit / 100)
     # Films not in this run (a run of named films) keep their entries.
@@ -233,14 +342,20 @@ def main():
         if name not in entries and os.path.isfile(os.path.join(ROOT, "gallery", name, f"{name}.ps")):
             entries[name] = e
     rendered = [n for n in names if entries[n]["result"] == "rendered"]
-    cpu = sum(results[n]["cpu_seconds"] for n in names)
+    wall = max((m["wall_seconds"] for m in machines), default=0.0)
+    cpu = sum(m["cpu_seconds"] for m in machines)
+    shards = [{"shard": m.get("shard"), "films": len(m["films"]), "cores": m["cores"], "cpu": m["cpu"],
+               "wall_seconds": m["wall_seconds"], "cpu_seconds": m["cpu_seconds"],
+               "utilisation": round(m["cpu_seconds"] / (m["wall_seconds"] * m["cores"]), 2) if m["wall_seconds"] > 0 else None}
+              for m in machines]
+    models = sorted({m["cpu"] for m in machines})
     summary = {
-        "generated": now, "cores": cores, "cpu": model,
-        "lanes": {"pure": pure_lanes, "single": single_lanes, "jobs": jobs if jobs < 1 << 30 else None},
+        "generated": now, "cores": machines[0]["cores"] if len(machines) == 1 else None,
+        "cpu": models[0] if len(models) == 1 else (", ".join(models) or None),
+        "lanes": machines[0]["lanes"] if machines else None,
         "rendered": len(rendered), "cached": len(names) - len(rendered),
-        "wall_seconds": round(wall, 1), "cpu_seconds": round(cpu, 1),
-        # How busy the cores were: 1.0 is every core busy for the whole run.
-        "utilisation": round(cpu / (wall * cores), 2) if wall > 0 else None,
+        # The longest machine's time: the machines run at once.
+        "wall_seconds": round(wall, 1), "cpu_seconds": round(cpu, 1), "shards": shards,
         "median_ratio": round(median, 3) if median else None,
         "same_cpu_median_ratio": round(whole, 3) if whole else None, "run_slower": run_slower,
         "regression_percent": limit, "regressed": flagged, "run": names, "films": entries,
@@ -249,15 +364,32 @@ def main():
     with open(TIMINGS, "w") as f:
         json.dump(summary, f, indent=1)
         f.write("\n")
-    print(f"gallery: {len(rendered)} rendered, {len(names) - len(rendered)} up to date, "
-          f"{wall:.0f} s wall, {cpu:.0f} s CPU ({summary['utilisation']} of {cores} cores)")
     for name in flagged:
         e = entries[name]
         print(f"::warning::{name}: {e['cpu_seconds']:.0f} s CPU, was {e['previous_cpu_seconds']:.0f} s; "
               f"{100 * (e['relative'] - 1):.0f}% slower than the run's other films of its kind")
     if run_slower:
-        print(f"::warning::every film is slower: median {whole:.2f} times its previous CPU seconds, on the same CPU ({model})")
+        print(f"::warning::every film is slower: median {whole:.2f} times its previous CPU seconds, on the same CPU")
     step_summary(summary)
+
+
+def main():
+    args = sys.argv[1:]
+    limit = float(os.environ.get("GALLERY_REGRESSION") or 25)
+    if args[:1] == ["--plan"]:
+        plan_shards(int(args[1]))
+    elif args[:1] == ["--results"]:
+        # One runner of several: render its films, keep the numbers for --merge.
+        out, shard, names = args[1], int(os.environ.get("GALLERY_SHARD") or 0) or None, args[2:]
+        machine = render(names, shard)
+        with open(out, "w") as f:
+            json.dump(machine, f, indent=1)
+            f.write("\n")
+    elif args[:1] == ["--merge"]:
+        merge([load(p) for p in args[1:]], gallery_names(), limit)
+    else:
+        names = args or gallery_names()
+        merge([render(names)], names, limit)
 
 
 def step_summary(s):
@@ -271,10 +403,16 @@ def step_summary(s):
     lines = [
         "## Gallery render times", "",
         f"{s['rendered']} rendered, {s['cached']} up to date in {s['wall_seconds']:.0f} s "
-        f"({s['wall_seconds'] / 60:.1f} min) on {s['cores']} cores; {s['cpu_seconds']:.0f} s CPU, "
-        f"utilisation {s['utilisation']}. CPU: {s['cpu']}. Lanes: {s['lanes']['pure']} pure, "
-        f"{s['lanes']['single']} single-threaded" + (f", {s['lanes']['jobs']} in all" if s["lanes"]["jobs"] else "") + ".", "",
+        f"({s['wall_seconds'] / 60:.1f} min, the longest runner); {s['cpu_seconds']:.0f} s CPU in all.", "",
     ]
+    if s["shards"]:
+        lines += ["| runner | films | cores | CPU | wall s | CPU s | cores busy |", "|--:|--:|--:|---|--:|--:|--:|"]
+        lines += [f"| {m['shard'] or 1} | {m['films']} | {m['cores']} | {m['cpu']} | {m['wall_seconds']:.0f} | "
+                  f"{m['cpu_seconds']:.0f} | {num(m['utilisation'], '{:.2f}')} |" for m in s["shards"]]
+        if s["lanes"]:
+            lines += ["", f"Lanes on each runner: {s['lanes']['pure']} pure, {s['lanes']['single']} single-threaded"
+                      + (f", {s['lanes']['jobs']} in all" if s["lanes"]["jobs"] else "") + "."]
+        lines += [""]
     if s["run_slower"]:
         lines += [f"**The whole run is slower:** on the same CPU as before, the median film took "
                   f"{s['same_cpu_median_ratio']:.2f} times its previous CPU seconds.", ""]
@@ -288,8 +426,8 @@ def step_summary(s):
         lines += [f"**Slower by more than {s['regression_percent']:g}% than the run's other films:** "
                   + ", ".join(s["regressed"]), ""]
     lines += ["Film wall and CPU cover info, check, poster, sheet and video; cached films show the run that rendered them.", "",
-              "| film | result | frames | threads | video s | fps | started s | film wall s | film CPU s | vs median |",
-              "|---|---|--:|--:|--:|--:|--:|--:|--:|---|"]
+              "| film | result | runner | frames | threads | video s | fps | started s | film wall s | film CPU s | vs median |",
+              "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|---|"]
     films = sorted(((n, s["films"][n]) for n in s["run"]), key=lambda kv: -(kv[1].get("wall_seconds") or 0))
     for name, e in films:
         change = ""
@@ -300,7 +438,7 @@ def step_summary(s):
                 change = "not comparable"
             else:
                 change = "no baseline"
-        lines.append(f"| {name} | {e['result']} | {num(e['frames'], '{}')} | {num(e['threads'], '{}')} | "
+        lines.append(f"| {name} | {e['result']} | {num(e.get('shard') if e['result'] == 'rendered' else None, '{}')} | {num(e['frames'], '{}')} | {num(e['threads'], '{}')} | "
                      f"{num(e['render_seconds'])} | {num(e['fps'])} | {num(e.get('started_at'))} | {num(e.get('wall_seconds'))} | "
                      f"{num(e.get('cpu_seconds'))} | {change} |")
     with open(path, "a") as f:

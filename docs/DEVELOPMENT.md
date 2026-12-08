@@ -220,7 +220,15 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
 - Merging engine changes together still saves rendering: each one
   re-renders the gallery in the next nightly run and in its pull
   request's own Pages run.
-- The workflow renders through `scripts/render_gallery.py`, which runs
+- The films render on up to four runners at once (#151). A plan job asks
+  `scripts/build_gallery.sh` (`KEYS=1`) which films are out of date,
+  keyed with the `ffmpeg -version` the last run on main recorded in
+  `site/gallery/.encoder`, and `scripts/render_gallery.py --plan` shares
+  them out by the previous run's CPU seconds; only runners with films
+  start. An assemble job lays their films over the cache, saves it (main
+  only) and builds the site. A change to `build_gallery.sh` changes every
+  film's key, so the next run renders every film.
+- On each runner the workflow renders through `scripts/render_gallery.py`, which runs
   several films at once (single-threaded films beside the pure ones,
   longest first by the previous run's times) and calls
   `scripts/build_gallery.sh` once per film, so the cache keys and the
