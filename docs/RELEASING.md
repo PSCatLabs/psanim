@@ -524,7 +524,7 @@ These change repository settings. Steps 1 to 3 and 5 are the owner's
    ```
 
 4. **Protect the release branches** like `main`: a pull request and the
-   `test` check, no approvals, no force-pushes, no deletions, admins may
+   `ci-ok` check, no approvals, no force-pushes, no deletions, admins may
    bypass. `sdlcify` applies this ruleset (its Phase 4, item 8, because
    `SDLC.md` sets `release_branches.glob`) whenever it runs, and reads it
    back; it is not an owner step. The payload it sends is this one:
@@ -540,7 +540,7 @@ These change repository settings. Steps 1 to 3 and 5 are the owner's
        {"type": "deletion"},
        {"type": "non_fast_forward"},
        {"type": "pull_request", "parameters": {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": false, "require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false}},
-       {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false, "required_status_checks": [{"context": "test"}]}}
+       {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false, "required_status_checks": [{"context": "ci-ok"}]}}
      ],
      "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
    }

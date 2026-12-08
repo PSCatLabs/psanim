@@ -1,7 +1,7 @@
 # The quality gate (SDLC.md, `quality_gate`): format, lint, the whole
 # test suite and the FFI smoke test, on every pull request and every push
-# to main or a release-* branch, on Linux. Branch protection requires the
-# `test` job before a pull request can merge; it always runs.
+# to main or a release-* branch, on Linux. Branch protection requires one
+# check, `ci-ok` (#397), the last job here: it needs every other job.
 #
 # `test-macos` and `test-windows` (#2) run clippy and the whole test suite
 # on the other two platforms; `ffi-macos` (the macOS runner, slow to queue)
@@ -9,7 +9,7 @@
 # They run on every push to main or a release-* branch and every manual
 # run, but on a pull request only when the pull request can change what
 # they test (#226, #252): the `changes` job decides, and a pull request
-# that cannot shows the job as skipped, which passes the merge query.
+# that cannot shows the job as skipped, which `ci-ok` counts as passing.
 name: CI
 
 on:
@@ -232,3 +232,29 @@ jobs:
         run: |
           scripts/build_npm.sh --no-build --pack out/npm-pack
           node scripts/npm_smoke.mjs out/npm-pack/*.tgz
+
+  # The one required status check (#397), as PSCat's `ci-ok`. A job skipped by
+  # its path filter counts as passing; a job that failed or was cancelled, or
+  # a `changes` job that did not succeed (every job hanging off it is then
+  # skipped), fails this one. `if: always()` so it reports even when a job it
+  # needs failed: a skipped `ci-ok` would read as passing. Add every new job
+  # to `needs`, or it is not enforced.
+  ci-ok:
+    if: always()
+    needs:
+      - changes
+      - test
+      - test-macos
+      - test-windows
+      - ffi-macos
+      - wasm-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every needed job passed or was skipped by its path filter
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e '
+            .changes.result == "success"
+            and all(.[]; .result == "success" or .result == "skipped")' >/dev/null
