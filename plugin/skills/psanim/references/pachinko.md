@@ -94,7 +94,7 @@ the glass a tray of balls, the counter and the knob. You add the inside:
 |---|---|
 | `/Cup [x y]` | a cup whose floor's centre is x y: its three walls, and a 14 by 9 pocket in it |
 | `/Box [x y w h]` | a pocket without a cup (give one of the two) |
-| `/Role` | `/start`, `/win`, `/out`, `/foul`, or a name of your own; the hooks read it. Default: `/win` with a `/Pay`, else `/out` |
+| `/Role` | `/start`, `/win`, `/out`, `/foul`, or a name of your own; the hooks read it. Default: `/win` with a positive `/Pay`, else `/out` |
 | `/Pay n` | balls paid out from it, by the library, before `/OnPocket` |
 | `/Back true` | the ball comes back to hand |
 | `/Pass true` | a sensor: counted (and `/OnPocket` called), the ball goes on |
@@ -273,4 +273,4 @@ ball drains: they should be still.
 One frame shape is built in (the standard 300 by 420); another needs
 `/Frame false` and a skin of its own. One ball size; pins do not move;
 the game's state is yours to keep in `step`. Each machine makes two worlds
-(the board and the tray), and a movie may make 64.
+(the board and the tray; one with `/Tray false`), and a movie may make 64.
