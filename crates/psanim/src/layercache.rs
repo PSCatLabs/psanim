@@ -268,14 +268,25 @@ pub(crate) fn key_value(out: &mut Vec<u8>, v: &Value) -> Option<()> {
             out.extend_from_slice(&(a.len() as u64).to_le_bytes());
             for x in a {
                 key_value(out, x)?;
-                if out.len() > MAX_KEY_BYTES {
-                    return None;
-                }
             }
         }
         _ => return None,
     }
     Some(())
+}
+
+/// Two 64-bit FNV-1a hashes of `bytes` from different bases.
+fn hash128(bytes: &[u8]) -> [u8; 16] {
+    let mut h = [0xcbf2_9ce4_8422_2325u64, 0x6c62_272e_07bb_0142u64];
+    for b in bytes {
+        for x in &mut h {
+            *x = (*x ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    let mut out = [0u8; 16];
+    out[..8].copy_from_slice(&h[0].to_le_bytes());
+    out[8..].copy_from_slice(&h[1].to_le_bytes());
+    out
 }
 
 /// A canvas-sized layer's painted box, cropped out of its pixels.
@@ -314,6 +325,7 @@ fn full_key(i: &mut Interp, ctx: &Shared) -> Result<Vec<u8>, PsError> {
     let alpha = i.pop_f64()?;
     let (b, g, r) = (i.pop_f64()?, i.pop_f64()?, i.pop_f64()?);
     let m = i.pop_numbers()?;
+    let state = i.pop_value()?;
     let user = i.pop_value()?;
     let mut key = Vec::with_capacity(128);
     if key_value(&mut key, &user).is_none() || key.len() > MAX_KEY_BYTES {
@@ -326,6 +338,14 @@ fn full_key(i: &mut Interp, ctx: &Shared) -> Result<Vec<u8>, PsError> {
         );
     }
     key.push(0xff);
+    // The inherited state (dash, caps, joins, flatness, the font with its
+    // encoding, rand's seed, the instance) can be long: it goes in hashed,
+    // 128 bits, where the caller's key goes in whole.
+    let mut st = Vec::with_capacity(256);
+    if key_value(&mut st, &state).is_none() {
+        st.extend_from_slice(format!("{state:?}").as_bytes());
+    }
+    key.extend_from_slice(&hash128(&st));
     for x in m.iter().chain(&[r, g, b, alpha, width]) {
         key.extend_from_slice(&x.to_bits().to_le_bytes());
     }

@@ -226,9 +226,11 @@
 % picture, which runs nothing, leaves the interpreter as a drawn one does.
 /.cachestate {
   currentdash currentlinecap currentlinejoin currentmiterlimit currentflat
-  { currentfont } stopped { null null } {           % no font chosen yet
+  rrand
+  { currentfont } stopped { null null null } {           % no font chosen yet
     dup /FontName known { dup /FontName get } { null } ifelse
-    exch dup /FontMatrix known { /FontMatrix get } { pop null } ifelse
+    exch dup /FontMatrix known { dup /FontMatrix get exch } { null exch } ifelse
+    dup /Encoding known { /Encoding get } { pop null } ifelse
   } ifelse
   /.instid where { /.instid get } { 0 } ifelse
 } bind def
@@ -241,7 +243,7 @@
   .cacherect { gsave setmatrix 1 setalpha /Normal setblendmode .cachedraw grestore } if
 } bind def
 /cachedlayer {
-  exch [ exch .cachestate ]
+  exch [ .cachestate ]
   matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
   .cachelook { pop } { .cachemiss } ifelse .cacheplace
 } bind def

@@ -326,6 +326,14 @@ fn what_the_body_inherits_is_in_the_key() {
     ] {
         same_warm_and_cold(&scene(body), 6);
     }
+    // A font reencoded under the same name and size: (A) shows as B.
+    same_warm_and_cold(
+        &scene("/Helvetica findfont 20 scalefont dup length dict copy dup /Encoding 2 copy get 256 array copy dup 65 /B put put
+                /re exch def /Helvetica findfont 20 scalefont /pl exch def
+                frame 2 mod 0 eq { pl } { re } ifelse setfont
+                /k { 0 setgray 10 10 moveto (A) show } cachedlayer"),
+        4,
+    );
     // Two components alike in every setting, drawing different things under one key.
     let src = "<< /Size [200 100] /Duration 1 /FPS 4 /Background [0 0 0] >> animation
 /red << /Size [100 100] /Scene { /k { 1 0 0 setrgbcolor 20 20 60 60 rectfill } cachedlayer } >> component
@@ -346,6 +354,13 @@ fn rand_goes_on_as_if_the_body_had_not_run() {
     same_warm_and_cold(
         &scene("frame srand /k { 0 setgray 0 0 9 9 rectfill } cachedlayer rand 7 mod =="),
         3,
+    );
+    // A body that saves and restores the seed around its own draws.
+    same_warm_and_cold(
+        &scene(
+            "frame srand /k { rrand 0 setgray 0 0 rand 70 mod 10 add 20 rectfill srand } cachedlayer",
+        ),
+        4,
     );
 }
 
