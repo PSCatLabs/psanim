@@ -215,6 +215,23 @@
     1 setgray 1 setalpha /Normal setblendmode rectfill .maskend
   } if grestore
 } bind def
+% key proc cachedlayer: proc drawn once on a layer of its own, with no
+% clip, and kept by the engine under key (with the CTM, colour, alpha,
+% blend mode and line width it inherits); put down through the clip in
+% force, now and whenever the same key is asked for again (#171). A body
+% that reads the clock, an input or rand is drawn but not kept. It runs
+% inside save/restore, so a kept picture, which runs nothing, leaves the
+% interpreter as a drawn one does.
+/.cachemiss {
+  save exch gsave initclip rrand .cachebegin exec rrand .cacheend grestore restore
+} bind def
+/.cacheplace {
+  .cacherect { gsave setmatrix 1 setalpha /Normal setblendmode .cachedraw grestore } if
+} bind def
+/cachedlayer {
+  exch matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+  .cachelook { pop } { .cachemiss } ifelse .cacheplace
+} bind def
 % procA procB u crossfade: A, with B over it at opacity u.
 /crossfade {
   [ 4 1 roll 3 -1 roll /exec cvx 4 2 roll exch /faded cvx ] cvx exec

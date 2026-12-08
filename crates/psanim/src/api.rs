@@ -563,6 +563,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "layer",
+        "cachedlayer",
+        "key proc  cachedlayer  -",
+        "Draw proc once on a layer of its own, with no clip, keep its pixels under key, and put them down through the clip in force; the next call with the same key (this frame or any later one) only puts them down. For a textured stroke revealed through a clip that grows each frame (chalk, paint): the texture is built once, not once a frame. key is a number, name, string or an array of them that names everything proc draws from (a stroke's index and seed); the CTM, colour, alpha, blend mode, line width, viewport and component are added to it for you. The picture is the layer's composited at full opacity, as beginlayer ... 1 endlayer would give it. proc runs inside save/restore, so what it defines is forgotten, and must leave the stack as it found it. A proc that reads the clock, a signal or rand is drawn every time and never kept. A frame is the same whether its pictures were kept or not (seeking, threads, any budget); `psanim check` draws proc on every call and fails if a key gave two pictures. Each movie keeps up to 64 MiB, least recently used out first. Not inside a PSCat begingroup (groupnesting).",
+    ),
+    e(
+        "layer",
         "crossfade",
         "procA procB u  crossfade  -",
         "Draw A, then B over it at opacity u.",

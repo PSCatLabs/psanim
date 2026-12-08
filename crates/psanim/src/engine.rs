@@ -265,6 +265,24 @@ impl Meta {
     }
 }
 
+/// The bytes `cachedlayer` may keep for one movie unless the host says
+/// otherwise ([`Movie::set_layer_cache_bytes`]).
+pub const LAYER_CACHE_BUDGET: usize = crate::layercache::DEFAULT_BUDGET;
+
+/// What `cachedlayer` keeps for a movie and has done
+/// ([`Movie::layer_cache_stats`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayerCacheStats {
+    /// Bytes of pixels and keys kept now.
+    pub bytes: usize,
+    /// Pictures kept now.
+    pub entries: usize,
+    /// Lookups that found their key kept and put its pixels down.
+    pub hits: u64,
+    /// Lookups that drew the procedure (the first time, or not kept).
+    pub misses: u64,
+}
+
 /// A rendered frame: pixels borrowed from the movie, valid until the next
 /// render.
 #[derive(Clone, Copy, Debug)]
@@ -1136,6 +1154,36 @@ impl Movie {
     /// this error. Load the movie again to go on.
     pub fn poisoned(&self) -> Option<&Error> {
         self.poisoned.as_ref()
+    }
+
+    /// How many bytes of pixels `cachedlayer` may keep for this movie
+    /// (default [`LAYER_CACHE_BUDGET`], 64 MiB); the least recently used go
+    /// first. 0 keeps nothing: every `cachedlayer` draws its procedure. A
+    /// frame comes out the same at any budget, so this trades memory for
+    /// speed only. Each movie has its own: a render on n threads loads n
+    /// movies and may keep n budgets.
+    pub fn set_layer_cache_bytes(&mut self, bytes: usize) {
+        self.ctx.borrow_mut().layer_cache.set_budget(bytes);
+    }
+
+    /// Draw `cachedlayer`'s procedure even when its key's pixels are kept,
+    /// and fail the frame if they differ: a check that each key names
+    /// everything its procedure draws from. Slower; `psanim check` turns it
+    /// on.
+    pub fn set_layer_cache_verify(&mut self, on: bool) {
+        self.ctx.borrow_mut().layer_cache.verify = on;
+    }
+
+    /// What `cachedlayer` keeps now and has done so far.
+    pub fn layer_cache_stats(&self) -> LayerCacheStats {
+        let c = self.ctx.borrow();
+        let (hits, misses) = c.layer_cache.counts();
+        LayerCacheStats {
+            bytes: c.layer_cache.bytes(),
+            entries: c.layer_cache.len(),
+            hits,
+            misses,
+        }
     }
 
     /// Replace the value of signal `name` from now on: what a live host

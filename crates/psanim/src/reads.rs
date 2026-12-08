@@ -335,6 +335,9 @@ pub(crate) struct Reads {
     samples: Cell<u32>,
     /// A blur sample has begun (`set_offset`).
     sampling: Cell<bool>,
+    /// Every read of the clock or the inputs ever noted, never reset:
+    /// `cachedlayer` compares it around a body to tell one that read either.
+    seen: Cell<u64>,
 }
 
 impl Reads {
@@ -384,11 +387,18 @@ impl Reads {
     /// The program read the clock.
     pub fn note_time(&self) {
         self.time.set(true);
+        self.seen.set(self.seen.get() + 1);
+    }
+
+    /// How many reads of the clock or the inputs have been noted so far.
+    pub fn seen(&self) -> u64 {
+        self.seen.get()
     }
 
     /// Ask `probe` against `signals` at movie time `g`, keep it, and give
     /// the answer to the word.
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
+        self.seen.set(self.seen.get() + 1);
         let answer = probe.ask(signals, g);
         let count = match &probe {
             Probe::Since(name) => {

@@ -171,6 +171,9 @@ pub(crate) struct Ctx {
     /// States `cellsteps` has computed, kept across frames: the answer is
     /// a function of the operands alone, the cache only saves the work.
     pub cells: crate::ca::Cache,
+    /// The layers `cachedlayer` drew, kept across frames: each a function
+    /// of its key alone, so the cache only saves the drawing.
+    pub layer_cache: crate::layercache::LayerCache,
     /// The fixed parts of the worlds `worldnew` made, found again by their
     /// contents; they never change, so a rollback cannot leave one stale.
     /// A world's moving state is the program's (`crate::physics`).
@@ -326,6 +329,7 @@ impl Ctx {
             gust_work: 0.0,
             cell_work: 0.0,
             cells: crate::ca::Cache::default(),
+            layer_cache: crate::layercache::LayerCache::default(),
             worlds: Vec::new(),
             planes: Vec::new(),
             story_ids: 0,
@@ -553,6 +557,7 @@ impl Ctx {
         self.gust_work = 0.0;
         self.cell_work = 0.0;
         self.planes.clear();
+        self.layer_cache.begin_moment();
         self.beat_sides.clear();
         self.hint = None;
         self.failure = None;

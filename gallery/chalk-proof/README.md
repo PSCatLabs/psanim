@@ -25,13 +25,17 @@ time:
   frame is drawn whole, clipped to a fat outline (`trimpath`,
   `strokepath clip`) of the part covered in that frame. `dcchalk` is
   seeded per stroke, so the pieces drawn by successive frames are parts
-  of the same stroke and join exactly.
+  of the same stroke and join exactly. The stroke is drawn inside
+  `cachedlayer`, keyed by its seed: its chalk is built once, on its first
+  frame, and later frames put those pixels down through their own clip
+  (#171).
 - **`overlay`** draws the stick of chalk at the writing point, in the
   colour in use, moving to the next stroke during a lift. It is shown
   and never kept.
 
 Chalk is expensive (it is thousands of small fills), and the canvas
-persists, so the film renders in order on one thread: about a minute.
+persists, so the film renders in order on one thread: about ten seconds
+of drawing since `cachedlayer`, about half a minute before it.
 
 ## Render
 

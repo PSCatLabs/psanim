@@ -18,6 +18,8 @@
 %   - A stroke that takes more than one frame is drawn whole each frame,
 %     clipped to the part of it the chalk covered in that frame. The
 %     chalk's texture is seeded per stroke, so the pieces join exactly.
+%     `cachedlayer` builds that texture once, on the stroke's first frame,
+%     and puts its pixels down through each later frame's clip.
 %   - `overlay` shows the stick of chalk at the point being written and
 %     is never kept on the board.
 << /Size [1280 720] /Duration 37 /FPS 30 /Persist true
@@ -167,7 +169,7 @@ newpath 1168 268 moveto 1192 268 lineto 1192 292 lineto 1168 292 lineto 1168 268
             newpath subs i get exec
             L0 s sub e s sub div 0 1 clamp  L1 s sub e s sub div 0 1 clamp trimpath
             44 setlinewidth 1 setlinecap 1 setlinejoin strokepath clip
-            newpath subs i get exec o dcchalk
+            id 100 mul i add { newpath subs i get exec o dcchalk } cachedlayer
           grestore
         } ifelse
       } if
