@@ -817,8 +817,10 @@ menu or its panel, or `--full-screen NAME [--screen N]` at launch
 the widget, on its own movie handle with the panel's parameters, fed
 from the widget's feeds, so an audio feed is opened once and shared with
 the menu bar, the panel and a desktop window, which keep running (only
-the menu bar was run beside it). The
-picture keeps the movie's shape, letterboxed on black. Escape closes it;
+the menu bar was run beside it). It gives the movie the screen's shape
+as its `Aspect` param (#352): a visualizer that declares `/Aspect 2 param`
+is laid out to the screen and fills it; any other picture keeps the
+movie's shape, letterboxed on black. Escape closes it;
 the pointer hides after two seconds still; when another app becomes
 active the window drops to the normal level. `hosts/macos/README.md`
 ("Full screen") has the details and

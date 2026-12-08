@@ -266,9 +266,49 @@ light and dark menus). With 0 it is the panel: `/Size [360 180]` on a
 background of its own. The tests hold every file in the folder to these
 sizes.
 
-**The shared words.** Load `/pkaudio use` after `animation`. Its words
-are what every visualizer would otherwise write again, each a little
-differently:
+**The shape.** A full screen is seldom 2:1 (16:9, 16:10 and 21:9 are
+common), so a visualizer can take `/Aspect 2 param`, the panel's width
+over its height, and lay itself out to it (#352). pkaudio's
+`shape 180 vizsize` gives the canvas: the short side stays 180 units and
+the long side grows, so `/Aspect 1.777778` is 320 by 180, 21:9 is 420 by
+180, a tall 9:16 is 180 by 320, and 2 is the panel's own 360 by 180, the
+same bytes as a fixed size. Lines, text and circles drawn in units keep
+their size; the layout spreads things across the width and up the height
+(`width`, `height`, or factors such as `width 360 div`, which are exactly
+1 at 2:1, so the default picture does not move). The menu bar's view
+keeps its 40 by 20 whatever `/Aspect` says. A host that knows its
+window's shape passes it: the Mac app's full-screen window and the
+browser page's full screen give the screen's, and `psanim` takes
+`--param Aspect=1.777778`. A program that does not declare `/Aspect`
+ignores it and is shown in its own shape, letterboxed. The tests check
+each one that takes it at 16:9, 21:9 and 9:16. Which fill:
+
+| Visualizer | The shape |
+|---|---|
+| `bars` | fills: the bars spread across the width and rise up the height |
+| `spectrum` | fills: the 32 bars across the width, the floor and reach in proportion to the height |
+| `starfield` | fills: the field spread over all of it |
+| `synthwave` | fills: the grid, mountains and stars span the width, the horizon at 0.45 of the height, the sun its own size |
+| `tunnel` | fills: the rings sized by the short side, swaying across all of it |
+| `fire` | fills: cells of the same size, more columns when wider, more rows when taller |
+| `lasers` | fills: the rigs placed across all of it |
+| `murmuration` | fills: the sky, the reeds and the flock's wander spread over it |
+| `neon` | fills: the wall over all of it, the word in the middle, as large as at 2:1 if it fits |
+| `ridgelines` | fills: the range stretched to it |
+| `scope` | fills: the screen spread over it |
+| `waterfall` | fills: the wall's 32 columns across the width, its 24 rows up the height |
+| `goniometer` | stays 2:1: its figure is square by nature, beside the graticule and the correlation bar |
+| `pets` | stays 2:1: six pets on the floor, one a slot |
+| `twiddle` | stays 2:1: the kitchen set is a picture of its own proportions |
+| `harmonograph` | not yet: its figure could be centred in a wider field |
+| `orrery` | not yet: the system could be centred, its stars spread over the field |
+| `ink` | not yet: the paper and where blooms land are laid out for 360 by 180 |
+| `fractal` | not yet: its 180 by 90 cells are computed point by point, so a larger field costs in proportion |
+| `showcase` | not yet: it places each visualizer in a 2:1 box |
+
+**The shared words.** Load `/pkaudio use` after `animation`, or before
+it when the size comes from `vizsize`. Its words are what every
+visualizer would otherwise write again, each a little differently:
 
 | Word | What it gives |
 |---|---|
@@ -289,6 +329,7 @@ differently:
 | `/audio.level 0.4 1 windphase`, `... t windphaseat` | the same, coasting to its stop over the quiet hold instead of halting when `audioquiet` turns true |
 | `0.3 audiorise` | how much of the last 0.3 s the sound was heard, 0 to 1: 0 in a quiet, rising over 0.3 s when the sound comes back, to bring a picture up from its rest |
 | `<< /Gate 0.1 >> audiorules` | change the rules, in setup; `/Gate audiorule` reads one back |
+| `shape 180 vizsize` | the canvas for a shape (`/Aspect`): 180 on the short side, `[360 180]` at 2:1 |
 
 A live feed has onsets, not beats: on a piano rag nearly every note is
 an onset. pkaudio's beats follow the music's tempo, found from the

@@ -1,6 +1,8 @@
 // A widget full screen (issue #309): a borderless window the size of one
 // screen, black around the movie's picture, which keeps its shape
-// (letterboxed). Escape closes it; the pointer hides after two seconds
+// (letterboxed). The movie is given the screen's shape as its `Aspect`
+// parameter (#352): a visualizer that takes it is laid out to the screen
+// and fills it; one that does not keeps its own shape. Escape closes it; the pointer hides after two seconds
 // still. It is one more surface of the widget, on a movie handle of its
 // own, fed from the widget's feeds like the panel, so an audio feed is
 // never opened twice. The picture is rendered at the window's pixel size,
@@ -110,6 +112,7 @@ final class FullScreen: NSObject, NSWindowDelegate {
         // learns it (a wide movie at the screen's height could be past the
         // engine's limit on a side), then `loaded` opens it at the fitted size.
         surface = Surface(kind: .fullscreen, widget: config, host: host, heightPx: FullScreen.probeHeight)
+        surface.hostParams = ["Aspect": FullScreenGeometry.aspectParam(screen: frame.size)]
         budget = FrameBudget(fps: config.fps ?? 30)
         super.init()
         window.owner = self
@@ -161,9 +164,13 @@ final class FullScreen: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Whether the movie is the screen's shape (it took `Aspect`): then it
+    /// is stretched to the whole window, not fitted a pixel short.
+    private var fillsScreen: Bool { FullScreenGeometry.fills(aspect: aspect, screen: screen.frame.size) }
+
     /// Where the picture is in the view: the movie's shape, fitted.
     private var pictureRect: CGRect {
-        guard let a = aspect else { return view.bounds }
+        guard let a = aspect, !fillsScreen else { return view.bounds }
         return DesktopGeometry.fit(a, in: view.bounds)
     }
 
@@ -183,8 +190,10 @@ final class FullScreen: NSObject, NSWindowDelegate {
         // The pacer's rate: the config's `fps`, never above the movie's /FPS.
         budget = FrameBudget(fps: surface.pacer?.fps ?? 30)
         let a = meta.aspect.map { CGFloat($0) }
-        guard a != aspect else { return }
+        let reshaped = a != aspect
         aspect = a
+        view.imageLayer.contentsGravity = fillsScreen ? .resize : .resizeAspect
+        guard reshaped else { return }
         // The first load was a small one: opened again at the fitted size.
         let r = renderSize()
         if abs(r.width - meta.pixelWidth) > 1 || abs(r.height - meta.pixelHeight) > 1 { applySize() }
@@ -243,7 +252,16 @@ final class FullScreen: NSObject, NSWindowDelegate {
         }
         screen = s
         window.setFrame(s.frame, display: true)
-        applySize()
+        // A screen of another shape: the movie opened again for it (a
+        // visualizer that takes `Aspect` lays itself out anew).
+        let shape = FullScreenGeometry.aspectParam(screen: s.frame.size)
+        if surface.hostParams["Aspect"] != shape {
+            surface.hostParams["Aspect"] = shape
+            surface.load()
+        } else {
+            view.imageLayer.contentsGravity = fillsScreen ? .resize : .resizeAspect
+            applySize()
+        }
     }
 
     func windowDidChangeBackingProperties(_ notification: Notification) { applySize() }

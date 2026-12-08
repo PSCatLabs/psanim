@@ -570,6 +570,41 @@ fn bad_rules_are_explained() {
     }
 }
 
+/// `vizsize` (#352): the panel's canvas for a shape, the short side kept,
+/// the long side rounded to whole units; 2:1 is the panel's own 360 by 180.
+#[test]
+fn vizsize_keeps_the_short_side_and_fits_the_shape() {
+    for (aspect, want) in [
+        ("2", (360, 180)),
+        ("1.777778", (320, 180)),
+        ("1.6", (288, 180)),
+        ("2.388889", (430, 180)),
+        ("1", (180, 180)),
+        ("0.5625", (180, 320)),
+        ("10", (900, 180)),
+        ("0.01", (180, 900)),
+    ] {
+        let src = format!(
+            "/pkaudio use << /Size {aspect} 180 vizsize /Duration 1 >> animation /scene {{ }} def"
+        );
+        let m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{aspect}: {e}"));
+        assert_eq!((m.meta().width, m.meta().height), want, "{aspect}");
+    }
+    for (args, want) in [
+        ("0 180", "the aspect"),
+        ("-1 180", "the aspect"),
+        ("2 0", "the short side"),
+        ("(wide) 180", "takes the aspect and the short side"),
+        ("2 /tall", "takes the aspect and the short side"),
+    ] {
+        let src = format!("/pkaudio use << /Size {args} vizsize >> animation /scene {{ }} def");
+        let err = Movie::load(&src, &Options::default())
+            .map(|_| ())
+            .expect_err(args);
+        assert!(err.to_string().contains(want), "{args}: {err}");
+    }
+}
+
 /// Visualizers placed side by side (the showcase) each run by the rules
 /// their own file set: a component's `audiorules` is its own, and the
 /// movie's stand for a component that sets none.
@@ -592,6 +627,16 @@ fn each_component_keeps_its_own_audio_rules() {
 }
 
 fn load_visualizer(path: &Path, compact: bool, signals: Signals) -> Movie {
+    load_visualizer_shaped(path, compact, None, signals)
+}
+
+/// With `/Aspect` set when `aspect` is given (#352).
+fn load_visualizer_shaped(
+    path: &Path,
+    compact: bool,
+    aspect: Option<f64>,
+    signals: Signals,
+) -> Movie {
     let mut opts = Options {
         signals,
         ..Options::default()
@@ -600,6 +645,9 @@ fn load_visualizer(path: &Path, compact: bool, signals: Signals) -> Movie {
         "Compact".into(),
         Param::Number(if compact { 1.0 } else { 0.0 }),
     );
+    if let Some(a) = aspect {
+        opts.params.insert("Aspect".into(), Param::Number(a));
+    }
     let src = std::fs::read_to_string(path).unwrap();
     Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
@@ -616,11 +664,25 @@ fn every_visualizer_sleeps_through_silence() {
         .into_iter()
         .filter(|p| !p.ends_with("showcase.ps"))
     {
-        for compact in [true, false] {
-            let name = format!("{} (compact {compact})", path.display());
-            let mut m = load_visualizer(&path, compact, fixture());
+        // A visualizer that lays itself out to a shape (/Aspect, #352)
+        // sleeps at a wide and a tall one too; the menu bar's view keeps
+        // its size whatever /Aspect says.
+        let fills = std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("/Aspect 2 param");
+        let mut shapes = vec![(true, None, (40, 20)), (false, None, (360, 180))];
+        if fills {
+            shapes.extend([
+                (true, Some(16.0 / 9.0), (40, 20)),
+                (false, Some(16.0 / 9.0), (320, 180)),
+                (false, Some(21.0 / 9.0), (420, 180)),
+                (false, Some(9.0 / 16.0), (180, 320)),
+            ]);
+        }
+        for (compact, aspect, want) in shapes {
+            let name = format!("{} (compact {compact}, aspect {aspect:?})", path.display());
+            let mut m = load_visualizer_shaped(&path, compact, aspect, fixture());
             let size = (m.meta().width, m.meta().height);
-            let want = if compact { (40, 20) } else { (360, 180) };
             assert_eq!(size, want, "{name}");
             let asleep = m
                 .render_at(31.0)
@@ -638,6 +700,37 @@ fn every_visualizer_sleeps_through_silence() {
             m.render_at(10.0).unwrap();
             assert!(!m.unchanged_at(10.5), "{name} sleeps through music");
         }
+    }
+}
+
+/// The visualizers the issue named lay themselves out to the shape a host
+/// passes (#352); `docs/widgets-guide/writing.md`, "The shape", lists the
+/// rest and why.
+#[test]
+fn the_named_visualizers_fill_the_shape() {
+    let filling: Vec<String> = visualizers()
+        .iter()
+        .filter(|p| {
+            std::fs::read_to_string(p)
+                .unwrap()
+                .contains("/Aspect 2 param")
+        })
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    for want in ["bars", "spectrum", "starfield", "synthwave", "tunnel"] {
+        assert!(filling.iter().any(|f| f == want), "{want} takes /Aspect");
+    }
+    let docs = std::fs::read_to_string(root().join("docs/widgets-guide/writing.md")).unwrap();
+    let start = docs
+        .find("**The shape.**")
+        .expect("writing.md has \"The shape\"");
+    let section = &docs[start..start + docs[start..].find("\n\n**").unwrap_or(docs.len() - start)];
+    for p in visualizers() {
+        let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(
+            section.contains(&format!("`{name}`")),
+            "writing.md, \"The shape\", says whether {name} fills"
+        );
     }
 }
 

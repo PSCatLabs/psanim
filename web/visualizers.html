@@ -155,14 +155,37 @@ function show(i, announce = false) {
   restartJudging();
 }
 
+// --- the shape (#352) ---
+// In full screen the visualizer is given the screen's shape as its Aspect param (the width over the
+// height): one that takes it lays itself out to fill the screen; one that does not ignores it and keeps
+// its own 2:1, letterboxed. Out of full screen it has none, so it is its own 2:1.
+const FILL_TOLERANCE = 0.01;          // a shape this near the stage's fills it (a canvas is whole units, a hair off)
+function wantedAspect() {
+  if (!fullscreenElement()) return null;
+  const sw = stage.clientWidth, sh = stage.clientHeight;
+  return sw > 0 && sh > 0 ? Math.round((sw / sh) * 1e6) / 1e6 : null;
+}
+
+/** Give the widget the shape it should have; true when that reopens it (its load fits it again). */
+function applyShape() {
+  if (w.fetching) return false;       // a program on its way opens with the params as they are then
+  const a = wantedAspect();
+  const want = a ? JSON.stringify({ Aspect: a }) : null;
+  if ((w.getAttribute("params") ?? null) === want) return false;
+  if (want) w.setAttribute("params", want); else w.removeAttribute("params");
+  return true;
+}
+
 // --- the size ---
 function fitBox() {
-  // The picture's shape (2:1 for the visualizers), as large as the stage allows.
+  // The picture's shape (2:1 for the visualizers, the screen's for one laid out to it in full screen),
+  // as large as the stage allows.
   const ar = w.meta ? w.meta.width / w.meta.height : 2;
-  stage.style.setProperty("--aspect", String(ar));
+  if (!fullscreenElement()) stage.style.setProperty("--aspect", String(ar));
   const sw = stage.clientWidth, sh = stage.clientHeight;
-  const cssW = Math.max(1, Math.min(sw, sh * ar));
-  return { ar, cssW, cssH: cssW / ar };
+  const fills = sw > 0 && sh > 0 && Math.abs(ar - sw / sh) / (sw / sh) <= FILL_TOLERANCE;
+  const cssW = fills ? sw : Math.max(1, Math.min(sw, sh * ar));
+  return { ar, cssW, cssH: fills ? sh : cssW / ar };
 }
 
 /** The most pixels wide the picture may be, whatever the computer: what the stage fills, within the limits. */
@@ -182,6 +205,7 @@ function wantedScale(name, unitsWide = w.meta?.width ?? 360, ar = w.meta ? w.met
 
 function applyFit() {
   if (!w.meta) return;
+  if (applyShape()) return;           // reopened at the new shape: its psanim-load fits it
   const { cssW } = fitBox();
   w.style.width = `${Math.floor(cssW)}px`;
   const want = wantedScale(names[current]);
@@ -392,7 +416,8 @@ if (!(stage.requestFullscreen || stage.webkitRequestFullscreen)) $("full").disab
 $("full").addEventListener("click", toggleFull);
 for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(ev, () => {
   $("full").textContent = fullscreenElement() ? "Leave full screen" : "Full screen";
-  applyFit();
+  // Once the stage has its new size (the resize observer's path), so the shape given is the screen's.
+  clearTimeout(fitTimer); fitTimer = setTimeout(applyFit, 120);
   flash(names[current]);
 });
 
