@@ -190,11 +190,13 @@ final class FullScreen: NSObject, NSWindowDelegate {
         // The pacer's rate: the config's `fps`, never above the movie's /FPS.
         budget = FrameBudget(fps: surface.pacer?.fps ?? 30)
         let a = meta.aspect.map { CGFloat($0) }
-        let reshaped = a != aspect
         aspect = a
         view.imageLayer.contentsGravity = fillsScreen ? .resize : .resizeAspect
-        guard reshaped else { return }
-        // The first load was a small one: opened again at the fitted size.
+        // The first load was a small one, or a reload for another screen
+        // kept the old pixel size: opened again at the fitted size. (A
+        // movie that ignores `Aspect` keeps its shape across a reload for a
+        // screen of another shape, so this is checked whether or not the
+        // shape changed.)
         let r = renderSize()
         if abs(r.width - meta.pixelWidth) > 1 || abs(r.height - meta.pixelHeight) > 1 { applySize() }
     }

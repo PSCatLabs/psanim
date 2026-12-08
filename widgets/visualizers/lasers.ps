@@ -168,7 +168,7 @@ ifelse
       } for
       1 setgray inten setalpha 19 0 2 1 rectfill 1 setalpha     % the lamp goes out with the beams
     } {
-      /L 420 def
+      /L W dup mul H dup mul add sqrt 17 add 420 max def   % past the far corner (420 at 2:1)
       % a wash of light on each beat
       0.8 0.9 1 setrgbcolor inten kick mul 0.07 mul setalpha 0 0 W H rectfill
       0 1 9 {
