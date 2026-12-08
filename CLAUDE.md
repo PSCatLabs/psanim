@@ -48,6 +48,10 @@ current state lives"). Never commit a status or handoff note.
 - **Docs are tested**: every `postscript` fence in `skills/` and `docs/`
   runs as a movie (`crates/psanim/tests/docs.rs`). Mark a fragment that
   cannot run alone as `postscript partial`.
+- **The plugin** (`plugin/`, `psanim mcp` in `src/mcp.rs` of the CLI):
+  `plugin/skills/psanim/` is a committed copy of `skills/psanim/`. After
+  editing the skill, run `scripts/sync_plugin_skill.sh`; a test fails
+  until you do. `plugin/README.md` says the rest.
 - **Generated, not committed**: `site/` (docs site and rendered films),
   `web/psanim.wasm`, `out/`. Rebuild with `scripts/build_gallery.sh`,
   `scripts/build_wasm.sh`, `scripts/build_site.py`.

@@ -6,6 +6,7 @@
 
 mod args;
 mod encode;
+mod mcp;
 mod scan;
 
 use std::io::Write;
@@ -55,6 +56,7 @@ psanim: programmable animation in PostScript
 
 USAGE
   psanim <command> <program.ps> [options]
+  (the program `-` is read from stdin)
 
 COMMANDS
   info     Show what the program declares: size, duration, frames, mode, parameters.
@@ -69,6 +71,8 @@ COMMANDS
   catalog  List the ready-made elements a movie can place as components.
            `psanim catalog spinner` prints one's source; --sheet -o a.png
            draws them all on one contact sheet.
+  mcp      Serve check, sheet, frame, render and api as MCP tools on stdin and
+           stdout, for agents (`psanim mcp --help`).
   help     This text.
 
 SELECTING FRAMES
@@ -149,6 +153,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let rest = &argv[1..];
+    if command == "mcp" {
+        return mcp::run(rest);
+    }
     let result = match command.as_str() {
         "help" | "--help" | "-h" => {
             out!("{HELP}");
@@ -212,6 +219,9 @@ fn parse(rest: &[String], known: &[&str]) -> Result<Common, Fail> {
 }
 
 fn name_of(path: &Path) -> String {
+    if path == Path::new("-") {
+        return "movie".to_string();
+    }
     path.file_stem()
         .map_or_else(|| "movie".to_string(), |s| s.to_string_lossy().into_owned())
 }

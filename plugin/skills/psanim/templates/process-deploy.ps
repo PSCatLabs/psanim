@@ -1,0 +1,25 @@
+%!PS
+% Test content for process.ps: the content of the process brief that the
+% blind reviews of issue #108 judged (a deployment in six steps, the key
+% step third, a rollback from the last step to the fourth; ASCII text);
+% midnight theme.
+% `psanim check process-deploy.ps` runs process.ps with this content.
+/tpl (process.ps) component
+/film /tpl << /Params <<
+  /look /midnight
+  /heading (How a change reaches production)
+  /steps [
+    [ (commit) (A developer pushes a change to the main branch.) ]
+    [ (build) (The pipeline compiles the code and packages it.) ]
+    [ (test) (Automated tests run against the new package.) ]
+    [ (stage) (The package is deployed to a copy of production.) ]
+    [ (approve) (A release manager checks staging and signs off.) ]
+    [ (release) (The package goes out to every user.) ]
+  ]
+  /key 2
+  /why (A failing test stops the change before any user can see it.)
+  /pathback [ 5 3 (rollback) (If errors rise after release, the previous package is restored.) ]
+  /summary (Every change passes the same six gates on its way to users.)
+>> >> instance
+<< /Size [1280 720] /Duration /film componentduration /FPS 30 >> animation
+/scene { /film << /After /hold >> place } def

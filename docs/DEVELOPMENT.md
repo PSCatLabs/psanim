@@ -29,8 +29,14 @@ Working and tested on macOS (Apple silicon):
 - `crates/psanim`: engine. Pure, stateful (`step`) and persistent
   (`/Persist`, with optional `overlay`) movies; motion blur; params,
   signals, events; budgets; structured errors with PostScript backtraces.
-- `crates/psanim-cli`: `info check frame sheet render bench api`.
+- `crates/psanim-cli`: `info check frame sheet render bench api`, and
+  `mcp` (`src/mcp.rs`), the same commands as MCP tools for agents.
   MP4, WebM, GIF, PNG sequence exercised.
+- `plugin/`: the Claude Code and Codex plugin (the skill, copied from
+  `skills/psanim/` by `scripts/sync_plugin_skill.sh`, and a launcher that
+  finds or downloads psanim and runs `psanim mcp`), listed by the
+  marketplaces in `.claude-plugin/` and `.agents/plugins/`.
+  `plugin/README.md`; the release side is `docs/RELEASING.md`, "The plugin".
 - `crates/psanim-wasm` + `web/`: browser engine, `<psanim-player>`,
   playground. Exercised in Node and Chromium.
 - `npm/` + `scripts/build_npm.sh`: the browser engine and elements as the npm

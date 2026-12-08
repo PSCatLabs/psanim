@@ -58,6 +58,16 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
 - Preview small while iterating: `--scale 0.5` on any command. `psanim
   bench movie.ps` times full-size frames; `psanim info` prints what the
   movie declares; `psanim help` lists every option.
+
+**Installing.** This skill ships in the psanim plugin for Claude Code
+and Codex (`/plugin marketplace add PSCatLabs/psanim`, then `/plugin
+install psanim@psanim`; `plugin/README.md` in the repository). The
+plugin adds the psanim MCP server, whose tools are the loop above:
+`check`, `sheet` (a PNG you can look at), `frame`, `start_render` with
+`render_status` / `render_result` / `cancel_render`, and `api`. Pass
+the movie as `source` or `path`. When the tools are there, use them; the
+command line works the same and is what the commands above show. Without
+the plugin, build psanim from the repository and put it on `PATH`.
 - A persistent movie (`/Persist true`) repaints from frame 0 for every
   `check`, `sheet` and `frame`: expect each to cost the film up to that
   moment.

@@ -90,6 +90,39 @@ roll the site back). That deploy does not wait for the `release`
 approval. A candidate's tag builds the site as a check and deploys
 nothing.
 
+## The plugin
+
+The Claude Code and Codex plugin (`plugin/`, `plugin/README.md`) is
+installed straight from the repository's default branch, `main`, through
+the marketplaces in `.claude-plugin/` and `.agents/plugins/`. It ships no
+binary of its own: its launcher downloads the CLI archive of one release,
+the tag in `plugin/psanim-release`, checks it against that release's
+`SHA256SUMS`, and runs `psanim mcp` from it. So:
+
+- **The plugin's version is the release it runs.** `plugin/plugin.json`
+  (Codex), `plugin/.claude-plugin/plugin.json` (Claude Code) and the pin
+  `plugin/psanim-release` say the same version; `scripts/release.sh` sets
+  all three with the workspace version, and
+  `crates/psanim-cli/tests/plugin.rs` fails if they disagree, if the
+  workspace is newer than the plugin, or if the pin names a release older
+  than 0.3.0, the first with `psanim mcp`.
+- **`release.yml` checks the server**: in `binaries`, each built
+  `psanim` must print `psanim-mcp X.Y.Z` for `psanim mcp --version` and
+  answer an MCP `initialize`. The archives are unchanged: the server is a
+  command of the same binary.
+- **`main` must carry the pin forward** (step 5 below), since the
+  marketplace reads `main`, not the release branch. Until it does, a new
+  install keeps downloading the previous release. A candidate's pin stays
+  on its release branch; `main` names finals only.
+- Between a release and that step, `main` may name a release that is not
+  published yet (it did for 0.3.0, the first with the server): the
+  launcher then says the release has no `SHA256SUMS` and that psanim can
+  be built from source.
+
+Prebuilt archives exist for macOS on Apple silicon and Linux x86_64 with
+glibc 2.28 or newer, so the plugin downloads only there; on any other
+platform its launcher says to build psanim and put it on `PATH`.
+
 ## Cutting a release
 
 ### 1. The release branch
@@ -186,17 +219,22 @@ else
   git show "origin/release-${V%.*}:CHANGELOG.md" > CHANGELOG.md
 fi
 rm section.md
+# The plugin installs from main: point it at this release (any final, a
+# patch included, unless main already names a newer one).
+sed -i.bak "s/^  \"version\": \".*\",\$/  \"version\": \"$V\",/" plugin/plugin.json plugin/.claude-plugin/plugin.json
+sed -i.bak "s/^v[0-9].*/v$V/" plugin/psanim-release
+rm plugin/plugin.json.bak plugin/.claude-plugin/plugin.json.bak plugin/psanim-release.bak
 # After X.Y.0 only: the version line under [workspace.package], then the lock,
 # and the npm package's version line (a test checks they agree).
 sed -i.bak '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' Cargo.toml && rm Cargo.toml.bak
 cargo update --workspace     # rewrites only the workspace members' entries in Cargo.lock
 awk -v v="X.Y.0" '/^  "version": / && !done {print "  \"version\": \"" v "\","; done=1; next} {print}' npm/package.json > npm/package.json.new && mv npm/package.json.new npm/package.json
-git add CHANGELOG.md Cargo.toml Cargo.lock npm/package.json
+git add CHANGELOG.md Cargo.toml Cargo.lock npm/package.json plugin/plugin.json plugin/.claude-plugin/plugin.json plugin/psanim-release
 git commit -m "release: $V, brought forward to main"
 ```
 
 Read the diff before opening the pull request: `CHANGELOG.md` gains one
-section and loses nothing. Keep the title: `cliff.toml` skips `release:
+section and loses nothing, and the plugin's three files name `$V`. Keep the title: `cliff.toml` skips `release:
 X.Y.Z` commits, so the next changelog does not list it.
 
 ## Fixes and patches

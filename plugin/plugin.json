@@ -1,0 +1,34 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "psanim",
+  "version": "0.3.0",
+  "description": "Animation as code: write PostScript movies, check them, look at contact sheets and render MP4, WebM or GIF with the psanim engine. The psanim agent skill plus the psanim MCP server. Uses your installed psanim, or downloads the prebuilt one from the project's GitHub releases on first start (macOS on Apple silicon, Linux x86_64).",
+  "author": {
+    "name": "Jerome Banks",
+    "url": "https://github.com/jeromebanks"
+  },
+  "homepage": "https://github.com/PSCatLabs/psanim",
+  "repository": "https://github.com/PSCatLabs/psanim",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "postscript",
+    "animation",
+    "motion-graphics",
+    "video",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "psanim",
+        "shortDescription": "Animation as code in PostScript",
+        "developerName": "Jerome Banks",
+        "category": "Design",
+        "websiteURL": "https://github.com/PSCatLabs/psanim",
+        "composerIcon": "./.claude-plugin/icon.png",
+        "logo": "./.claude-plugin/icon.png",
+        "defaultPrompt": "Make a short looping animation with psanim: check it, show me a contact sheet, and render it to a GIF."
+      }
+    }
+  }
+}

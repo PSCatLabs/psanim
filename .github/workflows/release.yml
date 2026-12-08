@@ -229,6 +229,16 @@ jobs:
           echo "$got"
           [ "$got" = "psanim $VERSION" ] || { echo "::error::expected 'psanim $VERSION'"; exit 1; }
           "target/$TARGET/release/psanim" check examples/hello.ps
+      # The MCP server the plugin starts (`psanim mcp`, plugin/) says its
+      # version, which the plugin's launcher checks, and answers initialize.
+      - name: The binary serves MCP
+        run: |
+          got=$("target/$TARGET/release/psanim" mcp --version)
+          [ "$got" = "psanim-mcp $VERSION" ] || { echo "::error::expected 'psanim-mcp $VERSION', got '$got'"; exit 1; }
+          reply=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' |
+            "target/$TARGET/release/psanim" mcp)
+          echo "$reply" | head -c 300; echo
+          case "$reply" in *'"serverInfo":{"name":"psanim"'*) ;; *) echo "::error::psanim mcp did not answer initialize"; exit 1 ;; esac
       - name: No symbol needs a glibc newer than ${{ matrix.glibc }}
         if: matrix.glibc
         env:

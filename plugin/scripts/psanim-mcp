@@ -1,0 +1,35 @@
+#!/bin/sh
+# psanim plugin launcher entry point. The plugin manifests and the
+# SessionStart hook run this file, scripts/psanim-mcp with no extension, so
+# one entry serves every OS (the layout is PSCat's, issue #866 there):
+#
+#   macOS, Linux     the host runs this file (it needs its exec bit), which
+#                    hands over to psanim-mcp.sh, the launcher itself
+#   Windows          the host finds psanim-mcp.cmd beside it instead (Claude
+#                    Code through cross-spawn, Codex through the which crate),
+#                    which asks psanim-mcp.ps1 for the program to run
+#   Git Bash, MSYS2  runs this file, which asks psanim-mcp.ps1 the same way
+#
+# Arguments, stdin and stdout pass through untouched (stdout is the MCP
+# channel); see psanim-mcp.sh for the modes (--locate, --hook).
+HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) || HERE=$(dirname "$0")
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*)
+    ps1=$(cygpath -w "$HERE/psanim-mcp.ps1" 2>/dev/null) || ps1=$HERE/psanim-mcp.ps1
+    q=
+    for a in "$@"; do q="$q \"$a\""; done
+    run_ps1() {
+      env -u PSModulePath PSANIM_LAUNCH_ARGS="$q" powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1" "$@" </dev/null
+    }
+    case "${1:-}" in
+      --hook|--locate) run_ps1 "$@"; exit $? ;;
+    esac
+    out=$(run_ps1 --exe | tr -d '\r') || exit 1
+    exe=$(printf '%s\n' "$out" | sed -n 's/^E|//p')
+    root=$(printf '%s\n' "$out" | sed -n 's/^R|//p')
+    [ -n "$exe" ] || exit 1
+    exe=$(cygpath -u "$exe" 2>/dev/null || printf '%s' "$exe")
+    if [ -n "$root" ]; then exec "$exe" mcp --out-root "$root"; fi
+    exec "$exe" mcp ;;
+esac
+exec sh "$HERE/psanim-mcp.sh" "$@"
