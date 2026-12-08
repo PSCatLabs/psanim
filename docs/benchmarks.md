@@ -257,6 +257,35 @@ stroke: a persistent movie draws each stroke once, so the cost sits in
 the load and the frames where strokes appear. The drychalk row of
 "PSCat's libraries, per frame" above predates this move.
 
+## Kept stroke rasters: `cachedlayer` (#171)
+
+Chalk Proof reveals a stroke that spans several frames by drawing it
+whole on each of them, clipped to what the chalk covered. Since #171 it
+wraps that drawing in `cachedlayer`: the chalk is built once and its
+pixels are put down through each later frame's clip. Measured on
+2026-12-07 with `psanim bench <film> --count 1110` (every frame,
+persistent, one thread), "before" being `main` at `6913e11` with its own
+Chalk Proof and "after" being the #171 branch with the edited film.
+Machine: Apple M4 (10 cores, 16 GB), macOS 27.2, Rust 1.100.1. The
+machine was shared, with load averages 12 to 23 while gallery renders
+ran. Read the ratios, not the absolute times.
+
+| Chalk Proof | Mean frame | Whole film (mean x 1110) |
+|---|---|---|
+| before, three runs (1 alone, 2 alternated with after) | 29.8, 32.7, 34.5 ms | 33 to 38 s |
+| after, three runs | 3.76, 3.82, 3.93 ms | 4.2 to 4.4 s |
+| floor: each stroke drawn once, on its last frame (wrong picture) | 3.48 ms | 3.9 s |
+
+That is about 8 to 9 times faster, close to the floor, where the only
+cost left is the strokes themselves and the board. The film is not byte
+for byte the same: chalk drawn on a transparent layer and put down
+rounds differently from chalk laid straight on the board. On the last
+frame 16,483 of 921,600 pixels differ, by at most 24 levels, along stroke
+grain. Two blind before-and-after reviews, labels swapped, scored the
+versions the same (6.5 of 10 each) and saw no difference at normal size.
+No other film uses the word, and the whole gallery's other films hash
+the same frame for frame.
+
 ## What these numbers are not
 
 - Not a comparison with other animation systems: none was run.
