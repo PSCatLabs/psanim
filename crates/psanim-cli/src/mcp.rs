@@ -217,18 +217,18 @@ fn parse_num(o: &NumOpt, from: &str, v: &str) -> Result<u64, String> {
     Ok(n)
 }
 
-/// `std::fs::canonicalize`, without Windows' verbatim prefix where the
-/// plain path means the same (`\\?\C:\x` is `C:\x`). Every root and path
-/// the server compares comes from here, so they agree; the server starts
-/// psanim in one of them, and shows them to the agent (#2).
+/// `std::fs::canonicalize`, without Windows' verbatim prefix on a drive
+/// path (`\\?\C:\x` is `C:\x`): psanim started in a verbatim directory
+/// could not read a file there by a relative name (#2). Every root and path
+/// the server compares comes from here, so a root and a path inside it are
+/// spelled alike whatever their length; Rust's file calls add the prefix
+/// back where a long path needs it. UNC paths keep theirs.
 fn canonicalize(p: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     let c = std::fs::canonicalize(p)?;
     #[cfg(windows)]
     if let Some(rest) = c.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
         let b = rest.as_bytes();
-        // A drive path short enough to need no prefix; UNC and long paths
-        // keep theirs.
-        if rest.len() < 260 && b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" {
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\" {
             return Ok(PathBuf::from(rest));
         }
     }

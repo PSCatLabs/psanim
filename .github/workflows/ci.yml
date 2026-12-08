@@ -59,7 +59,12 @@ jobs:
   # the wasm crate, the same engine and manifests, the web player (web/,
   # whose modules the smoke imports), the movies it opens (hello.ps, the
   # pkphysics determinism fixture), its scripts, the npm package (npm/)
-  # and this file. Every other event says yes to both.
+  # and this file. `test-macos` and `test-windows` run the whole suite,
+  # which reads nearly the whole tree (the docs, skills, films and
+  # examples as movies, the plugin's manifests), so they are skipped only
+  # when every file changed is one no test reads: the Pages and release
+  # workflows, SDLC.md, the Swift host (hosts/macos/menubar/, ffi-macos
+  # tests it) and .claude/. Every other event says yes to all three.
   # The pull request's checkout is its merge commit with main, so the
   # first parent is the base and the diff is exactly what would merge.
   changes:
@@ -96,8 +101,8 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
-          re='^(crates/|Cargo\.(toml|lock)$|plugin/|scripts/|web/|widgets/|\.gitattributes$|\.github/workflows/ci\.yml$)'
-          if printf '%s\n' "$files" | grep -Eq "$re"; then platforms=true; else platforms=false; fi
+          re='^(\.github/workflows/(pages|release)\.yml$|SDLC\.md$|hosts/macos/menubar/|\.claude/)'
+          if printf '%s\n' "$files" | grep -Evq "$re"; then platforms=true; else platforms=false; fi
           echo "test-macos and test-windows needed: $platforms"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
 

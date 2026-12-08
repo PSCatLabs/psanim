@@ -33,8 +33,8 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 4. **What CI gates the merge (#226, #252, #2).** The `test` job (required),
    `test-macos`, `test-windows`, `ffi-macos` and `wasm-smoke` must pass;
    `test-macos` and `test-windows` show as skipped on a pull request that
-   changes only docs, films or skills (no crate, manifest, plugin, script,
-   `web/` or `widgets/` file), `ffi-macos` on
+   changes only files no test reads (the Pages and release workflows,
+   `SDLC.md`, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
    a pull request that cannot change the FFI, the macOS host or the
    engine, `wasm-smoke` on one that cannot change the wasm crate, the
    engine, `web/` or its scripts, and skipped passes. **The Pages `build` check is not a merge gate**, except for a

@@ -417,7 +417,9 @@ fn the_explainer_templates_check_clean() {
             .filter(|w| !w.starts_with("the code before `animation` takes "))
             .collect();
         assert!(warnings.is_empty(), "{}: {warnings:?}", path.display());
-        let preamble = json["movie"]["preamble_ms"].as_f64().unwrap_or(0.0);
+        let preamble = json["movie"]["preamble_ms"]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{}: no preamble_ms: {json}", path.display()));
         assert!(
             preamble < 500.0,
             "{}: preamble {preamble} ms",

@@ -12,10 +12,10 @@ scripts/build_wasm.sh && node scripts/wasm_smoke.mjs     # the browser build
 `--release` matters: the tests render thousands of frames.
 
 CI runs the first two on Linux, macOS and Windows (jobs `test`,
-`test-macos`, `test-windows`), the format check on Linux, and fails a
-job that lacks ffmpeg (with the encoders the renders use) or node, since
-the tests that need them pass by skipping without them
-(`scripts/ci_tools_check.sh`). [The roadmap](roadmap.md), "Platform",
+`test-macos`, `test-windows`) and the format check on Linux. On macOS
+and Windows it fails the job if ffmpeg (with the encoders the renders
+use) or node is missing, since the tests that need them pass by skipping
+without them (`scripts/ci_tools_check.sh`). [The roadmap](roadmap.md), "Platform",
 says what runs where.
 
 ## What is tested, and where

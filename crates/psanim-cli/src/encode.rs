@@ -218,7 +218,7 @@ impl Encoder {
                     .args(["-filter_complex", &a.filter()])
                     .args(["-map", "0:v", "-map", "[a]"]);
                 match format {
-                    // twoloop, ffmpeg's default AAC coder before 9.1: 9.1's
+                    // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
                     // new default (nmr) never finishes some sounds (the
                     // tests' 192k mono clicks, cut 0.4 s in, spin forever),
                     // so the render would hang (#2).

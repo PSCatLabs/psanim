@@ -49,16 +49,18 @@ What psanim does not do today, stated plainly, and what would come next.
 
 - Developed on macOS (Apple silicon). CI (`.github/workflows/ci.yml`,
   #2) runs clippy and the whole test suite, `cargo test --release`, on
-  three platforms, each with ffmpeg and node, and fails a job that lacks
-  either (`scripts/ci_tools_check.sh`), so no test passes by skipping:
-  Linux (`test`: ubuntu-26.04, x86_64, ffmpeg 8.0), macOS (`test-macos`:
+  three platforms, each with ffmpeg and node; on macOS and Windows a
+  step before the tests fails the job if ffmpeg, ffprobe, an encoder the
+  renders use or node is missing (`scripts/ci_tools_check.sh`), so no
+  test passes there by skipping. Linux (`test`: ubuntu-26.04, x86_64, ffmpeg 8.0), macOS (`test-macos`:
   macos-26, arm64, ffmpeg 9.1 from Homebrew) and Windows (`test-windows`:
   Windows Server 2025, x86_64, the MSVC toolchain, ffmpeg 9.1 from
   gyan.dev). The format check and the C smoke test run on Linux; the C
   smoke test and the Swift host on macOS (`ffi-macos`). Not run anywhere:
   Intel macOS, Linux or Windows on ARM, and the C smoke test on Windows
-  (it needs a POSIX C compiler). Measured on the runners of 2026-12-08:
-  `test` about 4 to 6 minutes, `test-macos` 5 to 7, `test-windows` about 10.
+  (it needs a POSIX C compiler). Images, versions and times are what the
+  `-latest` runners had on 2026-12-08 (the jobs ask for the latest image
+  and ffmpeg, not these): `test` about 4 to 6 minutes, `test-macos` 5 to 7, `test-windows` about 10.
 - On Windows: building from a git checkout needs symlinks checked out as
   links (`git clone -c core.symlinks=true`, with Developer Mode on or as
   administrator), because the catalog compiles the visualizers in through
