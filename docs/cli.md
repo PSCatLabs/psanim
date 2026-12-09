@@ -159,7 +159,8 @@ not at all: the CLI writes it under a hidden name (`.psanim-PID-N.tmp.EXT`)
 in the same directory and renames it into place when it is complete, so a
 reader, or a second run writing the same name, sees the old file or the new
 one, never a truncated or mixed one. A render or write that fails removes
-its temporary file and leaves an existing target as it was. A PNG sequence
+its temporary file and leaves an existing target as it was (each output
+is its own: a failed poster does not undo the video written before it). A PNG sequence
 is atomic frame by frame, not as a directory. A target that exists and is
 not a regular file (`/dev/null`) is written in place; a symlink is followed
 and stays a link. A run killed outright (Ctrl-C, SIGKILL, power) can leave its

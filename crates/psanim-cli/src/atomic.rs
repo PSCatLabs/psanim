@@ -27,8 +27,8 @@ pub struct Staged {
 impl Staged {
     /// Reserve a temporary name beside `target`, which keeps its extension
     /// (ffmpeg picks the container by it). The directory exists already.
-    pub fn create(target: &Path) -> io::Result<Staged> {
-        let target = resolve(target);
+    pub fn create(requested: &Path) -> io::Result<Staged> {
+        let target = resolve(requested);
         let existing = fs::metadata(&target);
         if existing.as_ref().is_ok_and(|m| !m.is_file()) {
             return Ok(Staged { target, tmp: None });
@@ -45,8 +45,12 @@ impl Staged {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let ext = target
+        // The extension asked for, not the referent's: it names the format.
+        // A very long one is left off, to keep the name within the
+        // filesystem's limit (no format has one).
+        let ext = requested
             .extension()
+            .filter(|e| e.len() <= 16)
             .map(|e| format!(".{}", e.to_string_lossy()))
             .unwrap_or_default();
         loop {
@@ -119,15 +123,25 @@ pub fn write(target: &Path, bytes: &[u8]) -> io::Result<()> {
     staged.commit()
 }
 
-/// The file a symlink points to; a path that is not a link, or whose link
-/// does not resolve, as it is.
+/// Where a symlink leads, however many links deep, also when the last one
+/// points at nothing yet; a path that is not a link as it is.
 fn resolve(path: &Path) -> PathBuf {
-    match fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => {
-            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let mut path = path.to_path_buf();
+    for _ in 0..40 {
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => match fs::read_link(&path) {
+                Ok(to) => {
+                    path = match path.parent() {
+                        Some(dir) => dir.join(to),
+                        None => to,
+                    }
+                }
+                Err(_) => break,
+            },
+            _ => break,
         }
-        _ => path.to_path_buf(),
     }
+    path
 }
 
 /// Rename `from` over `to`. On Windows the rename can fail for a moment

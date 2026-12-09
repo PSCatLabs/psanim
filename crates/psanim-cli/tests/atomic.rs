@@ -339,6 +339,43 @@ fn a_device_and_a_symlink_are_written_as_before() {
     );
     assert!(fs::read(&real).unwrap().starts_with(PNG_MAGIC));
     assert_eq!(listing(&d), ["link.png", "real.png", "red.ps"]);
+
+    // A link to a file that is not there yet creates it, and stays a link.
+    let (dangling, later) = (d.join("dangling.png"), d.join("later.png"));
+    std::os::unix::fs::symlink("later.png", &dangling).unwrap();
+    ok(&psanim(&[&"frame", &red, &"-o", &dangling]));
+    assert!(
+        fs::symlink_metadata(&dangling)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(fs::read(&later).unwrap().starts_with(PNG_MAGIC));
+
+    // A video through a link whose referent has another name still takes
+    // its container from the name asked for.
+    let (vlink, store) = (d.join("v.mp4"), d.join("store.bin"));
+    std::os::unix::fs::symlink("store.bin", &vlink).unwrap();
+    ok(&psanim(&[&"render", &red, &"-o", &vlink]));
+    assert!(
+        fs::symlink_metadata(&vlink)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(&fs::read(&store).unwrap()[4..8], b"ftyp");
+    assert_eq!(
+        listing(&d),
+        [
+            "dangling.png",
+            "later.png",
+            "link.png",
+            "real.png",
+            "red.ps",
+            "store.bin",
+            "v.mp4"
+        ]
+    );
 }
 
 /// A Unix file the user cannot write is not replaced by a rename either.
