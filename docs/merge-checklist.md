@@ -42,10 +42,14 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    engine, `web/` or its scripts, `msrv` (`cargo check` on the `rust-version`
    in `Cargo.toml`, #244) on one that changes no Rust source, manifest,
    lock file or widget, and skipped passes. **The Pages checks (`plan`, `shard N`, `tools`, `assemble`) are not a merge gate**, except for a
-   pull request that changes a film or the catalog (`gallery/`,
-   `crates/psanim/catalog/`): that one waits for the Pages build, unless
-   the blind review (item 2) rendered every changed film with the
-   branch's binary, which stands in for it. Everywhere else, treat a
+   pull request that changes a film, the catalog or a widget (`gallery/`,
+   `crates/psanim/catalog/`, `widgets/`; the catalog reaches the
+   visualizers through a symlink into `widgets/`, which a path filter does
+   not follow, so `pages.yml` lists `widgets/**` itself, #443): that one
+   waits for the Pages build, unless the blind review (item 2) rendered
+   every changed film with the branch's binary, which stands in for it (a
+   change under `widgets/` alone changes no film: the site build is what
+   it waits for). Everywhere else, treat a
    queued or running Pages build as passing for the work-issue skill's
    step 8.12 query, so do not wait on it with `gh pr checks --watch`
    (that watches every check). A Pages build that has already **failed**

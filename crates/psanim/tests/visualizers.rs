@@ -792,6 +792,43 @@ fn the_showcase_takes_the_shape_and_its_solos_fill_it() {
     assert_eq!((m.meta().width, m.meta().height), (40, 20));
 }
 
+/// A solo that keeps its 2:1 in a tall panel (the pets) sits centred between
+/// bars, and its name, a lower third, goes in the bar just under the picture
+/// rather than to the bottom of the screen (#443). At 16:9 the name is where
+/// it was.
+#[test]
+fn the_showcase_name_of_a_centred_solo_follows_its_picture() {
+    let path = root().join("widgets/visualizers/showcase.ps");
+    // The name's amber bar, in the first column: `1 0.79 0.3`.
+    let amber = |px: &[u8], w: usize, x: usize, y: usize| {
+        let p = &px[(y * w + x) * 4..(y * w + x) * 4 + 3];
+        p[0] > 200 && p[1] > 150 && p[2] < 120
+    };
+    let mut m = load_visualizer(&path, false, Some(9.0 / 16.0), fixture());
+    let f = m.render_at(47.0).unwrap();
+    let (w, h) = (180usize, 320usize);
+    // The pets' picture is 90 rows tall, rows 115 to 205; the name's bar is
+    // in rows 209 to 230, just under it, and nowhere else.
+    assert!(
+        amber(f.premultiplied, w, 1, 220),
+        "the name's bar sits under the picture"
+    );
+    assert!(
+        (0..h)
+            .filter(|y| !(209..231).contains(y))
+            .all(|y| !amber(f.premultiplied, w, 1, y)),
+        "nothing of the name on the picture or at the bottom of the screen"
+    );
+    // At 16:9 the bar below the picture is too shallow: the name stays at the bottom.
+    let mut m = load_visualizer(&path, false, Some(16.0 / 9.0), fixture());
+    let f = m.render_at(47.0).unwrap();
+    let (w, h) = (320usize, 180usize);
+    assert!(
+        (h - 30..h - 8).any(|y| amber(f.premultiplied, w, 1, y)),
+        "16:9 keeps the name at the bottom"
+    );
+}
+
 /// Every visualizer but the showcase is compiled in (`psanim::catalog::VISUALIZERS`)
 /// as the file says, so the showcase, and any movie, can place it by name
 /// (`/viz-NAME`) in a host that reads no files.
