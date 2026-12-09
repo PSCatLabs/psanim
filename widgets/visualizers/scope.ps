@@ -11,11 +11,13 @@
 %     what it was less 18 dB a second), so a quiet passage is magnified, up
 %     to 40 times (the original's limit), and a loud one is not; a window
 %     that would still run off the screen is scaled to fit (95% of the
-%     height). On real music with a wide dynamic range it is mostly that fit
-%     that sets the size, so the trace fills the screen; the held gain is
-%     what keeps it from being magnified past that in a lull, and breathing
-%     between passages. The level is a decibel scale, so a peak hold that
-%     falls in level falls in decibels;
+%     height). The held peak is the loudest moment, a note's attack, and
+%     the window seldom lands on one: between attacks the wave is about
+%     12 dB below it (a quarter of its height). Scaled for the attack, the
+%     trace lay nearly flat; so the gain expects a window a quarter of the
+%     held peak's height (sccrest), and an attack that lands in a window
+%     is caught by the fit. The level is a decibel scale, so a peak hold
+%     that falls in level falls in decibels;
 %   the glow and the trace brighten with the level, which is held for 0.3 s
 %     (pkaudio's heldsignal), as the original's brightness follows the energy.
 % In silence (audioquiet) the beam rests: a flat line on the centre, the
@@ -67,7 +69,7 @@ ifelse
 /scn 128 def                           % points a channel has
 /scmaxgain 40 def                      % the most the gain may be
 /scfill 0.75 def                       % how much of the screen the held peak fills
-/sccrest 1.2 def                         % a sound's peak against its level's sine, about
+/sccrest 0.3 def                       % a window's peak against the held level's sine, about
 /scfall 0.3 def                        % how fast the gain's memory falls: level a second, 18 dB
 /scstep 0.1 def                        % seconds between the readings of that memory
 /screach 12 def                        % readings of it: 1.2 s
@@ -92,7 +94,7 @@ ifelse
 % limit where it is very quiet. The level is a decibel scale (docs/audio.md,
 % "One scale"): 1 + 20 log10(a)/60, so a is 10 to the (level - 1) times 3.
 /scgain {
-  screcent 1 sub 3 mul 10 exch exp  sccrest mul     % the loudest peak to expect
+  screcent 1 sub 3 mul 10 exch exp  sccrest mul     % the window's peak to expect
   scfill exch div  1 max scmaxgain min
 } def
 

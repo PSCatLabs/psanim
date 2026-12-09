@@ -14,7 +14,7 @@
 %
 % /Compact 1 (the menu bar): sixteen thin bars in white, for a template image.
 % /Compact 0 (the panel): coloured bars with falling caps, the level under
-%   them and a light that flashes on each beat
+%   them and a light named "beat" that flashes amber on each beat
 %   (`beatpulse`: Maple Leaf Rag has an onset about six times a second, a
 %   beat two, so the light follows the pulse and does not flicker). Reading
 %   beats costs the panel 0.28 ms a frame against 0.17 ms for onsets (psanim
@@ -58,8 +58,16 @@ ifelse
     } for
     0.35 setgray x0 18 width 44 sub 4 rectfill
     0.85 setgray x0 18 live { /audio.level signal gatelevel } { 0 } ifelse width 44 sub mul 4 rectfill
-    live { 0.2 beatpulse } { 0 } ifelse 0.8 mul 0.2 add setgray
-    width 15 sub height 12 sub 5 0 360 arc fill
+    % The beat light, named: a ring at rest, lit amber on each beat.
+    /bp live { 0.2 beatpulse } { 0 } ifelse def
+    /Helvetica findfont 7 selectfont 0.45 setgray
+    width 23 sub (beat) stringwidth pop sub height 14.5 sub moveto (beat) show
+    0.8 setlinewidth newpath width 15 sub height 12 sub 4.6 0 360 arc closepath stroke
+    bp 0 gt {
+      1 0.72 0.3 setrgbcolor bp setalpha
+      newpath width 15 sub height 12 sub 5 0 360 arc fill
+      1 setalpha
+    } if
     live not {
       /Helvetica findfont 11 selectfont 0.6 setgray
       x0 height 16 sub moveto (no audio feed) show
