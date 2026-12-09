@@ -47,6 +47,8 @@ pub struct Cached {
     /// Milliseconds to render it (one tick's worth, for a sequential movie).
     pub millis: f64,
     pub flat: Vec<u8>,
+    /// The text it drew, when the movie records text.
+    pub text: Vec<psanim::DrawnText>,
 }
 
 /// The change between a frame and the next.
@@ -163,6 +165,7 @@ impl Scanner {
         let time = frame.time;
         raster::flatten_onto(frame.premultiplied, self.matte, &mut flat);
         let mut millis = started.elapsed().as_secs_f64() * 1e3;
+        let text = movie.frame_text();
         if self.sequential {
             millis /= movie.last_frame_ticks().max(1) as f64;
         }
@@ -184,6 +187,7 @@ impl Scanner {
             time,
             millis,
             flat,
+            text,
         });
         Ok(())
     }

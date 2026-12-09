@@ -48,9 +48,20 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   compare it with the kept picture), and the frame times `check` prints
   for it are uncached: they say nothing of what a render costs. Time such
   a film with `psanim bench`.
-- `check` samples 16 frames; a single blank frame where one section ends
-  and the next has not begun, or an error in a branch taken only at
-  t = 31, needs `check --all`.
+- `check` samples 16 frames, and the frames around each storyboard beat
+  start, so a blank frame where one beat ends and the next has not begun
+  is a warning (declare an intended dip with `/Cuts [t]`). A beat with no
+  transition into it is a cut the storyboard means: not reported. A blank
+  between sections that are not beats, or an error in a branch taken only
+  at t = 31, needs `check --all`.
+- `check` reads the text the sampled frames draw and warns, with the
+  frame and the time, on a character the font has no glyph for (a byte
+  above 127 in a findfont font: type UTF-8 in a `face` instead), on text
+  held past an edge of the canvas, and on type too small to read (an em
+  under 1.2% of the canvas's shorter side; aim for 3% for a label). Text
+  sliding in or growing is not judged until it holds still. Declare what
+  is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
+  for a miniature's or a device's tiny labels.
 - A contact sheet shows *composition over time*. Useful forms: `--at
   2,7.5,12` (named moments), `--count 16 --cols 4 --thumb 480` (legible
   thumbnails). A 24-up sheet hides small type: look at one full-size

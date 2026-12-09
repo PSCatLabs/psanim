@@ -79,8 +79,8 @@ mod vocab;
 
 pub use catalog::CATALOG;
 pub use engine::{
-    Budget, Frame, LAYER_CACHE_BUDGET, LayerCacheStats, Meta, Mode, MotionBlur, Movie, Options,
-    PREAMBLE_WARN_SECONDS, PRELUDE, Printed, Scale, StringSnapshot,
+    Beat, Budget, DrawnText, Frame, LAYER_CACHE_BUDGET, LayerCacheStats, Meta, Mode, MotionBlur,
+    Movie, Options, PREAMBLE_WARN_SECONDS, PRELUDE, Printed, Scale, StringSnapshot,
 };
 pub use error::{Error, Phase, TraceLine};
 pub use ops::TRANSITIONS;

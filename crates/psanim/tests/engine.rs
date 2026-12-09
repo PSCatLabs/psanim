@@ -2496,3 +2496,86 @@ fn a_clip_shorter_than_its_transitions_in_and_out_is_refused() {
     .unwrap_or_else(|e| panic!("{e}"));
     m.render_at(1.0).unwrap_or_else(|e| panic!("{e}"));
 }
+
+#[test]
+fn the_storyboard_beats_are_in_the_meta() {
+    let source = "[ /a 2 [0.5 /dissolve] /b 3 /c 1 ] storyboard
+<< /Size [64 48] /Duration storylength /FPS 10 >> animation
+/scene { /a { 0 0 64 48 rectfill } inbeat /b { 0 0 64 48 rectfill } inbeat /c { } inbeat } def";
+    let m = Movie::load(source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let beats: Vec<(&str, f64, f64, bool)> = m
+        .meta()
+        .beats
+        .iter()
+        .map(|b| (b.name.as_str(), b.start, b.end, b.transition_in))
+        .collect();
+    assert_eq!(
+        beats,
+        [
+            ("a", 0.0, 2.0, false),
+            ("b", 1.5, 4.5, true),
+            ("c", 4.5, 5.5, false)
+        ]
+    );
+    assert_eq!(m.meta().to_json()["beats"][1]["name"], "b");
+    // A movie with no storyboard has no beats.
+    assert!(load("/scene { } def").meta().beats.is_empty());
+}
+
+#[test]
+fn frame_text_is_in_canvas_units_with_y_up() {
+    let mut m = Movie::load(
+        "<< /Size [200 100] /Duration 1 /FPS 10 >> animation
+/scene { /Helvetica findfont 20 scalefont setfont 10 60 moveto (Hi) show } def",
+        &Options {
+            scale: Scale::Factor(2.0),
+            ..Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    // Off by default.
+    m.render_frame(0).unwrap();
+    assert!(m.frame_text().is_empty());
+    m.set_text_check(true);
+    for k in [0, 1] {
+        m.render_frame(k).unwrap();
+        let text = m.frame_text();
+        // One string a frame: each frame's record starts empty.
+        assert_eq!(text.len(), 1, "{text:?}");
+        let t = &text[0];
+        assert_eq!((t.text.as_str(), t.font.as_str()), ("Hi", "Helvetica"));
+        assert!((t.size - 20.0).abs() < 1e-6, "{t:?}");
+        assert!((t.bbox[0] - 10.0).abs() < 1e-6, "{t:?}");
+        assert!(
+            t.bbox[1] < 60.0 && t.bbox[3] > 60.0 && t.bbox[3] < 100.0,
+            "{t:?}"
+        );
+    }
+}
+
+#[test]
+fn frame_text_holds_its_place_when_the_raster_height_is_rounded() {
+    // 101 units at scale 0.5 is a 51-pixel raster, not 50.5: y is flipped
+    // about the raster's own height.
+    let source = "<< /Size [200 101] /Duration 1 /FPS 10 >> animation
+/scene { /Helvetica findfont 20 scalefont setfont 10 60 moveto (Hi) show } def";
+    let boxes: Vec<[f64; 4]> = [1.0, 0.5]
+        .into_iter()
+        .map(|f| {
+            let mut m = Movie::load(
+                source,
+                &Options {
+                    scale: Scale::Factor(f),
+                    ..Options::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            m.set_text_check(true);
+            m.render_frame(0).unwrap();
+            m.frame_text()[0].bbox
+        })
+        .collect();
+    for (a, b) in boxes[0].iter().zip(boxes[1]) {
+        assert!((a - b).abs() < 0.01, "{boxes:?}");
+    }
+}
