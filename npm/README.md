@@ -42,7 +42,7 @@ The page must be served over HTTP (not opened as a file).
 | `psanim/widget` | registers `<psanim-widget>`: a movie that keeps running, with live inputs (the clock, the pointer, signals and events from your code, sound) and no controls |
 | `psanim/player` | registers `<psanim-player>`: play, pause and a scrubber, with the engine's own error panel |
 | `psanim` | the engine for your own code: `loadEngine()`, `PsAnim`, `PsAnimError` |
-| `psanim/psanim.wasm` | the engine's module, a file (about 16 MB, 7 MB compressed) |
+| `psanim/psanim.wasm` | the engine's module, a file (about 17.5 MB, 7.4 MB compressed) |
 
 `<psanim-widget>` takes `entry` (a catalog entry by name) or `src` (the URL
 of a `.ps` program of your own), `params` (JSON), `time`, `fps`,

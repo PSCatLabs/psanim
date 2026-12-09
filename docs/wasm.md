@@ -18,9 +18,39 @@ scripts/build_wasm.sh                        # writes web/psanim.wasm
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
 small C ABI and the module has **no imports**, so it instantiates with
-`WebAssembly.instantiate(bytes, {})`. Size: about 16 MB, 7 MB gzipped
-(16.4 MB and 7.1 MB as `scripts/build_wasm.sh` reported in December 2026);
-most of that is PSCat's embedded fonts and libraries.
+`WebAssembly.instantiate(bytes, {})`. Size: about 17.5 MB, 7.4 MB gzipped
+(17.5 MB and 7.4 MB as `scripts/build_wasm.sh` reported with Rust 1.96.1
+at `0243493` in December 2026, all eleven pk libraries and the catalog
+compiled in; the `wasm-smoke` job, on Linux with Rust 1.100.1, built 17.4 MB
+and 7.4 MB gzipped). Most of it is PSCat's embedded fonts and libraries. The pk
+libraries are a small part: their sources are 229 KB (64 KB gzipped), and the
+same module built with every `crates/psanim/lib/*.ps` emptied is 17.23 MB
+(7.35 MB gzipped), so they cost 0.23 MB (65 KB gzipped). The size recorded
+before, 16.4 MB and 7.1 MB, was recorded in `de3821e` (4 December 2026), with nine
+libraries; what else grew between the two (pkaudio, pkphysics, the
+visualizers, a PSCat version) was not separated.
+
+## The pk libraries in the browser
+
+`/pkmotion use` and the rest need no file: the libraries are compiled into
+the module, and the browser engine has no file system to find them in.
+`scripts/wasm_smoke.mjs` (the `wasm-smoke` job in CI) runs a movie from
+each of these and checks a picture or a value, not that the call returned:
+
+| Library | What the smoke test checks |
+|---|---|
+| pkdiagram (with pkstage, pkmotion, pktype's faces and kinetic type, the explainer from `skills/psanim/references/explain.md`) | the film fills with ink as boxes, edges and notes arrive (at 0 s, 3 s and 7.5 s); a frame is a function of its time; seeking back draws the early film again |
+| pkmotion | `/pop` is absent before its time, partly drawn at 1.1 s and whole after it |
+| pktype | `typingplan` and `typedat` type `git push origin main`, slip and backspace included, as the native engine does at seven times |
+| pkaudio | from a recorded pulse every half second, `audiobeats` reads 11 and `audiotempo` rounds to 120 bpm at 6 s, as the native engine reads them (11 and 119.98) from the same readings in a `--signals` CSV; silence reads as quiet |
+| pkphysics | the step prints the native engine's bits (the golden file in `crates/psanim/tests/physics/`) |
+
+Not run in a browser page: those checks are in Node, as the rest of the
+smoke test. The playground (`site/playground.html`, built by
+`scripts/build_site.py`) offers five movies from the library chapters (pkdiagram and
+pkcode from the explainers' chapter, then pktype, pkmotion and pkphysics),
+taken from the chapters' own text so they are the ones the test suite runs; all five were
+opened and drawn in the engine in Node.
 
 ## From npm
 

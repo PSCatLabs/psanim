@@ -150,6 +150,86 @@ engine.open(physics("determinism.ps"));
 engine.takePrinted();
 engine.render(4);
 assert.equal(engine.takePrinted(), physics("determinism.txt"), "pkphysics steps to the native engine's bits");
+// The pk libraries (#41): compiled into the module with include_str!, so a
+// movie that says `/pkmotion use` needs no file. Each one runs here, and
+// what is checked is a picture or a value, not that the call returned.
+const inked = (f) => { // pixels that are not the frame's first pixel (the background)
+  let n = 0;
+  for (let k = 4; k < f.data.length; k += 4) {
+    if (f.data[k] !== f.data[0] || f.data[k + 1] !== f.data[1] || f.data[k + 2] !== f.data[2]) n++;
+  }
+  return n;
+};
+// pkdiagram, with pkstage, pkmotion and pktype (their faces and text): the
+// docs' explainer (skills/psanim/references/explain.md, "Putting them in a film").
+const explainer = `%!PS
+<< /Size [640 360] /Duration 8 /FPS 30 >> animation
+/pkdiagram use
+/g canvasbox 10 vmin inset 0.3 splity exch pop 3 14 vmin cols def
+/a g 0 get def /b g 1 get def /c g 2 get def
+/head canvasbox 10 vmin inset 0.2 splity pop def
+/scene {
+  ground
+  {
+    1.0 { /title 26 face /fg ink head /w boxpoint moveto
+          (How a frame is made) /words 0.08 /rise kinetic } then
+    0.6 { /pop { (program) a /surface node } entering } then
+    0.6 { /pop { (clock) b /surface node } entering
+          a b << /Draw 0.2 0.8 /cubic-inout tween >> edge } then
+    1.0 { /pop { (picture) c << /Fill /accent /Ink /bg >> node } entering
+          b c << /Draw 0.2 0.8 /cubic-inout tween /Pulse 1 2 pulsetrain >> edge } then
+    0.5 wait
+    2.0 { /body 15 face /accent ink
+          (no memory between frames) b /n 0 0.8 ramp note } then
+  } script
+} def
+`;
+const film = engine.open(explainer);
+assert.equal(film.pixel_width, 640);
+const bare = inked(engine.render(0));
+const half = inked(engine.render(3));
+const full = inked(engine.render(7.5));
+assert.ok(bare < half && half < full, `pkdiagram builds up: ${bare} < ${half} < ${full} inked pixels`);
+assert.ok(full > 5000, "boxes, edges and text are drawn");
+assert.deepEqual(Uint8Array.from(engine.render(3).data), Uint8Array.from(engine.render(3).data), "and a frame is a function of its time");
+assert.equal(inked(engine.render(0)), bare, "seeking back draws the early film again");
+assert.equal(engine.takePrinted(), "", "a library prints nothing of its own");
+// pkmotion's named motions: absent before the time, the shape after, a part of it between.
+engine.open("<< /Size [64 36] /Duration 3 /FPS 10 /Background [0 0 0] >> animation /pkmotion use " +
+  "/scene { 1 /pop { 1 0 0 setrgbcolor 8 4 48 28 rectfill } enters } def");
+assert.equal(inked(engine.render(0.5)), 0, "before /pop's time: nothing");
+const midpop = inked(engine.render(1.1));
+const settled = inked(engine.render(2.5));
+assert.equal(settled, 48 * 28, "after it: the shape, whole");
+assert.ok(midpop > 0 && midpop < settled, `/pop is under way at 1.1 s: ${midpop} of ${settled} pixels`);
+// pktype: the typing plan is seeded, so these strings are the native engine's.
+engine.open("<< /Size [64 36] /Duration 6 /FPS 30 >> animation /pktype use " +
+  "/line (git push origin main) 11 << /Think 0.4 /Slips [5] >> typingplan def " +
+  "/scene { line now typedat print (|) print 0 0 64 36 rectfill } def");
+const typed = [0, 0.5, 1.5, 2, 3, 4.5, 6].map((t) => { engine.render(t); return engine.takePrinted(); });
+assert.deepEqual(typed, ["|", "g|", "git |", "git pi|", "git p|", "git push origin main|", "git push origin main|"],
+  "typing a line, slip and all, as the native engine types it");
+// pkaudio: beats from a recorded signal, as the native engine finds them (11 beats and a
+// tempo near 120 bpm by 6 s, from a pulse every half second: the same data, as a --signals
+// CSV, gave exactly this natively).
+engine.open("<< /Size [64 36] /Duration 8 /FPS 10 /Background [0 0 0] >> animation /pkaudio use " +
+  "/scene { audiobeats =only ( ) print audioquiet { 1 } { 0 } ifelse =only ( ) print audiotempo round cvi =only " +
+  "0 0 64 36 rectfill } def");
+for (let k = 0; k <= 160; k++) {
+  const t = k * 0.05;
+  const level = 0.05 + 0.85 * Math.exp(-(t % 0.5) * 10);
+  engine.recordSignal("audio.level", t, level);
+  engine.recordSignalBank("audio.band", t, [level, level * 0.5, level * 0.25, level * 0.1]);
+  if (k > 0 && k % 10 === 0) engine.event("audio.onset", t);
+}
+engine.render(3);
+assert.match(engine.takePrinted(), /^\d+ 0 /, "a pulse every half second is not quiet");
+engine.render(6);
+assert.equal(engine.takePrinted(), "11 0 120", "pkaudio follows the tempo as the native engine does");
+engine.open("<< /Size [64 36] /Duration 8 /FPS 10 >> animation /pkaudio use /scene { audioquiet { 1 } { 0 } ifelse =only 0 0 64 36 rectfill } def");
+for (let k = 0; k <= 80; k++) { engine.recordSignal("audio.level", k * 0.1, 0); engine.recordSignalBank("audio.band", k * 0.1, [0, 0, 0, 0]); }
+engine.render(6);
+assert.equal(engine.takePrinted(), "1", "silence for seconds reads as quiet");
 engine.close();
 
 console.log(`wasm ok: ${(bytes.length / 1e6).toFixed(1)} MB, hello.ps at ${perFrame.toFixed(2)} ms/frame`);
