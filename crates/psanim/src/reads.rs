@@ -319,6 +319,54 @@ impl Probe {
         }
     }
 
+    /// Feed what tells this read from another into `h`: its kind, names
+    /// and numbers (as bits), so that reads of one signal at many offsets
+    /// do not share a bucket of the dedupe index.
+    fn hash_into(&self, h: &mut impl Hasher) {
+        std::mem::discriminant(self).hash(h);
+        let bits = |h: &mut _, v: &f64| v.to_bits().hash(h);
+        match self {
+            Probe::Signal(n) | Probe::Since(n) | Probe::Count(n) | Probe::Has(n) => n.hash(h),
+            Probe::Ago(n, v) | Probe::Floor(n, v) | Probe::At(n, v) => {
+                n.hash(h);
+                bits(h, v);
+            }
+            Probe::Series(n, v, k) => {
+                n.hash(h);
+                bits(h, v);
+                k.hash(h);
+            }
+            Probe::Between(n, a, b, k) => {
+                n.hash(h);
+                bits(h, a);
+                bits(h, b);
+                k.hash(h);
+            }
+            Probe::Bank(n, k) => {
+                n.hash(h);
+                k.hash(h);
+            }
+            Probe::Window(a, b) => {
+                a.hash(h);
+                b.hash(h);
+            }
+            Probe::OnsetPulse(d) | Probe::QuietSince(d) => bits(h, d),
+            Probe::Quiet(a, b) => {
+                bits(h, a);
+                bits(h, b);
+            }
+            Probe::Place(p) => {
+                bits(h, &p.at);
+                bits(h, &p.speed);
+                bits(h, &p.dur);
+            }
+            // pkaudio's rules: rare, a few a frame; their text tells them apart.
+            Probe::Beat(..) | Probe::Phase(..) | Probe::Gains(..) | Probe::Rise(..) => {
+                format!("{self:?}").hash(h)
+            }
+        }
+    }
+
     /// The inputs the read depends on: each name, and whether it is an
     /// event track. Each of pkaudio's beat words reads the onsets, the
     /// producer's beats, the bands (the tempo) and the level (an accent, a
@@ -485,10 +533,7 @@ impl Reads {
         // alike, as they did now.
         let key = {
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            std::mem::discriminant(&probe).hash(&mut h);
-            for (name, _) in probe.names() {
-                name.hash(&mut h);
-            }
+            probe.hash_into(&mut h);
             offset.to_bits().hash(&mut h);
             answer.hash_into(&mut h);
             h.finish()
