@@ -18,12 +18,21 @@ pub(crate) struct TimeScope {
     /// except under `delayed`, which only shifts the clock: there the
     /// window shortens but the loop stays the loop it was.
     pub cycle: f64,
+    /// Its time follows the movie's clock, so reading it is a read of the
+    /// clock. False under `attime` and `timewindow`, whose time is given,
+    /// and in every scope opened inside them (#181).
+    pub live: bool,
 }
 
 impl TimeScope {
-    /// A scope whose loop is its window.
+    /// A scope whose loop is its window, on the movie's clock.
     pub fn window(t: f64, dur: f64) -> Self {
-        TimeScope { t, dur, cycle: dur }
+        TimeScope {
+            t,
+            dur,
+            cycle: dur,
+            live: true,
+        }
     }
 
     /// Local time as a fraction of the loop: 1 is one whole period.
@@ -407,6 +416,12 @@ impl Ctx {
         self.movie_window()
     }
 
+    /// The movie's (or the component's) clock as a scope to open
+    /// (`globally`): not a read itself; reading the scope is.
+    pub fn movie_scope(&self) -> TimeScope {
+        self.movie_window()
+    }
+
     /// The movie's (or the component's) clock, unnoted: for its length,
     /// which does not change with time.
     fn movie_window(&self) -> TimeScope {
@@ -442,10 +457,45 @@ impl Ctx {
         }
     }
 
-    /// The innermost time scope: local time and window. A read of the clock.
+    /// The innermost time scope: local time and window. A read of the
+    /// clock, unless the scope's time is given (`attime`, `timewindow`):
+    /// then only a read that `cachedlayer` must see.
     pub fn scope(&self) -> TimeScope {
-        self.reads.note_time();
+        let s = self.top_scope();
+        if s.live {
+            self.reads.note_time();
+        } else {
+            self.reads.note_fixed_time();
+        }
+        s
+    }
+
+    /// The innermost scope, for opening one inside it whose time follows
+    /// from it (`delayed`, `looped`, ...): not a read, since the new scope
+    /// inherits whether its time is the clock's, and reading it is.
+    pub fn scope_unread(&self) -> TimeScope {
         self.top_scope()
+    }
+
+    /// `during`, `after`, `before`: the innermost scope, and whether its
+    /// time is in `[a, b)`. At the top of the movie's own scene what is
+    /// kept is only that answer (a probe, as `place` keeps), so a scene
+    /// whose window holds still sleeps until it opens or closes; the body's
+    /// own reads of its clock count. Anywhere else it is a read of the
+    /// innermost clock.
+    pub fn scope_within(&self, a: f64, b: f64) -> (TimeScope, bool) {
+        if self.scopes.len() <= 1 && self.comps.is_empty() {
+            let s = self.top_scope();
+            let within = self.reads.ask(
+                crate::reads::Probe::Window(a.to_bits(), b.to_bits()),
+                &self.signals,
+                s.t,
+            ) == crate::reads::Answer::Bool(true);
+            (s, within)
+        } else {
+            let s = self.scope();
+            (s, s.t >= a && s.t < b)
+        }
     }
 
     fn top_scope(&self) -> TimeScope {

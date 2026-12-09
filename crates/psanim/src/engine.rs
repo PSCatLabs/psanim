@@ -1310,6 +1310,24 @@ impl Movie {
                 asleep.inputs = Some((signals.clone(), self.inputs));
             }
         }
+        drop(asleep);
+        drop(ctx);
+        if same {
+            // Asleep: the spare pages kept for layers wait for the next
+            // drawn frame. Above a few megabytes (a canvas the size of a
+            // screen) they go now, so that many widgets resting in one
+            // process do not each hold their layers' worth (#181); smaller
+            // ones stay, so a clock that wakes once a second allocates none.
+            let mut c = self.ctx.borrow_mut();
+            let bytes: usize = c
+                .spares
+                .iter()
+                .map(|(p, _)| p.width() as usize * p.height() as usize * 4)
+                .sum();
+            if bytes > SPARE_IDLE_BYTES {
+                c.spares = Vec::new();
+            }
+        }
         same
     }
 
@@ -2113,6 +2131,10 @@ const CHECKPOINTS_PAST_DURATION: usize = 4;
 /// is drawn (which runs those ticks anyway) and the sleep starts over.
 const SETTLED_ASKS: u64 = 65_536;
 
+/// The most bytes of spare layer pages a movie keeps while it sleeps
+/// ([`Movie::unchanged_at`]): 8 MiB, a 1920 by 1080 page.
+const SPARE_IDLE_BYTES: usize = 8 << 20;
+
 /// A live host sleeping on a settled step (#358), since the last frame
 /// drawn.
 #[derive(Default)]
@@ -2674,6 +2696,27 @@ impl Declaration {
 mod tests {
     use super::*;
     use crate::ops::test_panic;
+
+    /// #181: a sleeping movie gives back its spare layer pages above
+    /// [`SPARE_IDLE_BYTES`], and keeps smaller ones; either way the next
+    /// frame is drawn the same.
+    #[test]
+    fn a_sleeping_movie_drops_large_spare_pages() {
+        let scene = |w: u32, h: u32| {
+            format!(
+                "<< /Size [{w} {h}] /Duration 2 /FPS 10 >> animation
+                 /scene {{ 0.5 {{ 1 0 0 setrgbcolor 0 0 20 20 rectfill }} faded }} def"
+            )
+        };
+        for ((w, h), dropped) in [((2000, 1200), true), ((200, 100), false)] {
+            let mut m = Movie::load(&scene(w, h), &Options::default()).unwrap();
+            let first = m.render_at(0.0).unwrap().premultiplied.to_vec();
+            assert!(!m.ctx.borrow().spares.is_empty());
+            assert!(m.unchanged_at(1.0));
+            assert_eq!(m.ctx.borrow().spares.is_empty(), dropped, "{w}x{h}");
+            assert_eq!(m.render_at(1.0).unwrap().premultiplied, &first[..]);
+        }
+    }
 
     const SPIN: &str = "<< /Size [64 48] /Duration 1 /FPS 10 >> animation
         /scene { 32 24 translate now 90 mul rotate 0.9 0.3 0.1 setrgbcolor -10 -10 20 20 rectfill } def";

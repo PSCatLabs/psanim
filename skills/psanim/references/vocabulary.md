@@ -802,6 +802,12 @@ Stop with an error whose message is the program's own: `(--param style must be /
 
 The value of the host's signal name at the current movie time; 0 if there is none.
 
+### `signalfloor`
+
+`/name step  signalfloor  num`
+
+`/name signal` rounded down to a multiple of step (positive): `/clock 1 signalfloor` is the time of day in whole seconds. To a live host it is a read that changes only when the rounded value does, so a frame that reads a signal only this way sleeps between steps (`Movie::unchanged_at`) though the host sets the signal every frame: a clock showing whole seconds draws once a second.
+
 ### `sinceevent`
 
 `/name  sinceevent  seconds`

@@ -725,6 +725,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "signalfloor",
+        "/name step  signalfloor  num",
+        "`/name signal` rounded down to a multiple of step (positive): `/clock 1 signalfloor` is the time of day in whole seconds. To a live host it is a read that changes only when the rounded value does, so a frame that reads a signal only this way sleeps between steps (`Movie::unchanged_at`) though the host sets the signal every frame: a clock showing whole seconds draws once a second.",
+    ),
+    e(
+        "input",
         "sinceevent",
         "/name  sinceevent  seconds",
         "Seconds since the most recent event on track name; a million if there has been none.",

@@ -204,6 +204,8 @@ fn a_body_that_reads_the_clock_or_rand_is_drawn_but_not_kept() {
         "/k { 0 0 1 setrgbcolor 10 10 now 40 mul 10 add 20 rectfill } cachedlayer",
         "/k { 0 0 1 setrgbcolor 10 10 rand 40 mod 10 add 20 rectfill } cachedlayer",
         "/k { 0 0 1 setrgbcolor 10 10 /x signal 40 mul 10 add 20 rectfill } cachedlayer",
+        // A given time (#181) is not the clock, but the body follows it.
+        "frame 2 mod { /k { 0 0 1 setrgbcolor 10 10 now 40 mul 10 add 20 rectfill } cachedlayer } attime",
     ] {
         let src = scene(body);
         let mut m = load(&src, None);

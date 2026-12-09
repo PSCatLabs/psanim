@@ -103,7 +103,14 @@
 
 /scene {
   panel 1 eq { /bg role 0 0 width height 28 rrect fill } if
-  /tod start sig daytime def
+  % On a signal, read only as finely as the picture shows (half seconds
+  % for the blinking colons, whole seconds, or minutes), so a live host
+  % draws once per visible change (#181).
+  /tod sig null eq { start sig daytime } {
+    sig dup type /stringtype eq { cvn } if
+    blink 1 eq { 0.5 } { showsec 1 eq { 1 } { 60 } ifelse } ifelse signalfloor
+    dup 86400 div floor 86400 mul sub
+  } ifelse def
   tod clockparts /fr exch def /ss exch def /mm exch def /hr exch def
   hours 12 eq { hr 12 mod dup 0 eq { pop 12 } if /hr exch def } if
   /tens hours 12 eq hr 10 lt and { -1 } { hr 10 idiv } ifelse def

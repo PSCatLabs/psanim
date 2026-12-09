@@ -6,10 +6,16 @@
 //! reads them, so it records the reads as they happen:
 //!
 //! - **The clock.** Every read of the moment (`now`, `progress`,
-//!   `globaltime`, `frame`, `stepnow`, each time scope, a component's clock,
-//!   `signaltime`, `realtime`) passes through an accessor of [`Ctx`] that
-//!   sets one flag. A frame that set it changes whenever the time does.
-//! - **The inputs.** Each `signal`, `signalago`, `signalat`, `signalseries`,
+//!   `globaltime`, `frame`, `stepnow`, a scope that decides by the time
+//!   what runs, a component's clock, `signaltime`, `realtime`) passes
+//!   through an accessor of [`Ctx`] that sets one flag. A frame that set it
+//!   changes whenever the time does. Opening a scope that only shifts the
+//!   clock (`delayed`, `looped`, ...) is not a read; reading inside it is.
+//!   Under `attime` and `timewindow` the time is given, and reading it is
+//!   not a read of the clock (#181).
+//! - **Windows.** `during`, `after` and `before` at the top of the movie's
+//!   scene keep only whether their window is open: a probe.
+//! - **The inputs.** Each `signal`, `signalfloor`, `signalago`, `signalat`, `signalseries`,
 //!   `signalbetween`, `signalbank`, `sinceevent`, `eventcount` and
 //!   `hassignal` is kept as
 //!   a probe with the answer it gave. Asking again later, against the
@@ -51,6 +57,8 @@
 //! [`Ctx`]: crate::ctx::Ctx
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use crate::audio;
 use crate::ctx::last_step_at;
@@ -63,6 +71,11 @@ use crate::signals::Signals;
 /// as it did before).
 pub(crate) const MAX_PROBES: usize = 4096;
 
+/// The most numbers the kept reads of one frame hold in all (a series or
+/// a bank keeps every reading, to be compared exactly): past it, as past
+/// [`MAX_PROBES`], the frame is never called unchanged.
+const MAX_VALUES: usize = 1 << 20;
+
 /// One read of the host's inputs.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Probe {
@@ -70,6 +83,9 @@ pub(crate) enum Probe {
     Signal(String),
     /// `/name dt signalago`.
     Ago(String, f64),
+    /// `/name step signalfloor`: the value at the moment, rounded down to a
+    /// multiple of step (positive), so the read changes only when that does.
+    Floor(String, f64),
     /// `/name t signalat`: a fixed time, so only the track matters.
     At(String, f64),
     /// `/name span n signalseries`.
@@ -102,6 +118,11 @@ pub(crate) enum Probe {
     /// and how even, now or (`bandgainsat`) at a movie time, no later than
     /// now.
     Gains(usize, PeakRule, f64, f64, Option<f64>),
+    /// `during`, `after` or `before` at the top of the movie's scene:
+    /// whether the movie's clock is in `[a, b)` (the bounds as bits, so a
+    /// NaN bound compares as itself; `after` has no end, `before` no
+    /// start).
+    Window(u64, u64),
     /// `place` at the top of the movie's scene: whether the instance is
     /// drawn at all (its time is its own to read, and reading it counts).
     Place(Placing),
@@ -198,19 +219,38 @@ pub(crate) enum Answer {
 }
 
 impl Answer {
-    /// The answer as bits, so that equal means the program saw the same
-    /// thing (NaN included); a series is kept as a hash of its readings.
-    fn fingerprint(&self) -> u64 {
+    /// Whether the program saw exactly the same thing: compared bit for
+    /// bit (a NaN equals itself, -0 is not 0), every reading of a series.
+    fn same(&self, other: &Answer) -> bool {
+        match (self, other) {
+            (Answer::Real(a), Answer::Real(b)) => a.to_bits() == b.to_bits(),
+            (Answer::Int(a), Answer::Int(b)) => a == b,
+            (Answer::Bool(a), Answer::Bool(b)) => a == b,
+            (Answer::Reals(a), Answer::Reals(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+            }
+            _ => false,
+        }
+    }
+
+    /// How many numbers it holds.
+    fn values(&self) -> usize {
         match self {
-            Answer::Real(v) => v.to_bits(),
-            Answer::Int(n) => *n as u64,
-            Answer::Bool(b) => u64::from(*b),
+            Answer::Reals(vs) => vs.len(),
+            _ => 1,
+        }
+    }
+
+    fn hash_into(&self, h: &mut impl Hasher) {
+        match self {
+            Answer::Real(v) => v.to_bits().hash(h),
+            Answer::Int(n) => n.hash(h),
+            Answer::Bool(b) => b.hash(h),
             Answer::Reals(vs) => {
-                let mut h = 0xcbf2_9ce4_8422_2325u64 ^ vs.len() as u64;
+                vs.len().hash(h);
                 for v in vs {
-                    h = (h ^ v.to_bits()).wrapping_mul(0x0100_0000_01b3);
+                    v.to_bits().hash(h);
                 }
-                h
             }
         }
     }
@@ -225,6 +265,9 @@ impl Probe {
         match self {
             Probe::Signal(name) => Answer::Real(signals.value(name, g).unwrap_or(0.0)),
             Probe::Ago(name, dt) => Answer::Real(signals.value(name, g - dt).unwrap_or(0.0)),
+            Probe::Floor(name, step) => {
+                Answer::Real((signals.value(name, g).unwrap_or(0.0) / step).floor() * step)
+            }
             Probe::At(name, t) => Answer::Real(signals.value(name, *t).unwrap_or(0.0)),
             Probe::Series(name, span, n) => Answer::Reals(
                 signals
@@ -271,7 +314,56 @@ impl Probe {
                 let t = at.map_or(g, |t| t.min(g));
                 Answer::Reals(listen::band_gains(signals, *n, *rule, *lift, *even, t))
             }
+            Probe::Window(a, b) => Answer::Bool(g >= f64::from_bits(*a) && g < f64::from_bits(*b)),
             Probe::Place(p) => Answer::Bool(p.phase(g).1 != PlacePhase::Hidden),
+        }
+    }
+
+    /// Feed what tells this read from another into `h`: its kind, names
+    /// and numbers (as bits), so that reads of one signal at many offsets
+    /// do not share a bucket of the dedupe index.
+    fn hash_into(&self, h: &mut impl Hasher) {
+        std::mem::discriminant(self).hash(h);
+        let bits = |h: &mut _, v: &f64| v.to_bits().hash(h);
+        match self {
+            Probe::Signal(n) | Probe::Since(n) | Probe::Count(n) | Probe::Has(n) => n.hash(h),
+            Probe::Ago(n, v) | Probe::Floor(n, v) | Probe::At(n, v) => {
+                n.hash(h);
+                bits(h, v);
+            }
+            Probe::Series(n, v, k) => {
+                n.hash(h);
+                bits(h, v);
+                k.hash(h);
+            }
+            Probe::Between(n, a, b, k) => {
+                n.hash(h);
+                bits(h, a);
+                bits(h, b);
+                k.hash(h);
+            }
+            Probe::Bank(n, k) => {
+                n.hash(h);
+                k.hash(h);
+            }
+            Probe::Window(a, b) => {
+                a.hash(h);
+                b.hash(h);
+            }
+            Probe::OnsetPulse(d) | Probe::QuietSince(d) => bits(h, d),
+            Probe::Quiet(a, b) => {
+                bits(h, a);
+                bits(h, b);
+            }
+            Probe::Place(p) => {
+                bits(h, &p.at);
+                bits(h, &p.speed);
+                bits(h, &p.dur);
+            }
+            // pkaudio's rules: rare, a few a frame; their text tells them apart.
+            Probe::Beat(..) | Probe::Phase(..) | Probe::Gains(..) | Probe::Rise(..) => {
+                format!("{self:?}").hash(h)
+            }
         }
     }
 
@@ -283,6 +375,7 @@ impl Probe {
         match self {
             Probe::Signal(n)
             | Probe::Ago(n, _)
+            | Probe::Floor(n, _)
             | Probe::At(n, _)
             | Probe::Series(n, _, _)
             | Probe::Between(n, _, _, _)
@@ -301,7 +394,7 @@ impl Probe {
                 vec![(audio::LEVEL, false)]
             }
             Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
-            Probe::Place(_) => Vec::new(),
+            Probe::Place(_) | Probe::Window(..) => Vec::new(),
         }
     }
 }
@@ -313,7 +406,7 @@ struct Entry {
     /// The motion-blur sample's offset from the frame's time (0 without
     /// blur): the movie's clock read `time + offset` when it was asked.
     offset: f64,
-    answer: u64,
+    answer: Answer,
     /// For `sinceevent`: the last event's time (its bits) and how many
     /// events had landed by then, so that inside a promised steady window
     /// (`steadyfor`) the read counts as the same while that is still the
@@ -327,6 +420,11 @@ struct Entry {
 pub(crate) struct Reads {
     time: Cell<bool>,
     entries: RefCell<Vec<Entry>>,
+    /// The kept entries by a hash of what they are (probe, offset and
+    /// answer): a read already kept is not kept again.
+    index: RefCell<HashMap<u64, Vec<usize>>>,
+    /// How many numbers the kept answers hold.
+    values: Cell<usize>,
     overflow: Cell<bool>,
     /// The blur sample being drawn: its offset from the frame's time.
     offset: Cell<f64>,
@@ -350,6 +448,8 @@ impl Reads {
     pub fn reset(&self) {
         self.time.set(false);
         self.entries.borrow_mut().clear();
+        self.index.borrow_mut().clear();
+        self.values.set(0);
         self.overflow.set(false);
         self.offset.set(0.0);
         self.sample_steady.set(None);
@@ -395,6 +495,13 @@ impl Reads {
         self.seen.set(self.seen.get() + 1);
     }
 
+    /// The program read the time of a scope whose time is given (`attime`):
+    /// not a read of the clock, but one `cachedlayer` must see, since the
+    /// body's picture follows that time.
+    pub fn note_fixed_time(&self) {
+        self.seen.set(self.seen.get() + 1);
+    }
+
     /// How many reads of the clock or the inputs have been noted so far.
     pub fn seen(&self) -> u64 {
         self.seen.get()
@@ -412,23 +519,43 @@ impl Reads {
             }
             _ => None,
         };
+        // Past the cap the frame is never called unchanged: nothing more
+        // is kept, or hashed.
+        if self.overflow.get() {
+            return answer;
+        }
         let mut entries = self.entries.borrow_mut();
         let offset = self.offset.get();
-        let fingerprint = answer.fingerprint();
-        // The same read twice in a row (a scene reading one signal in two
-        // places) is kept once; only when it answered the same, so that no
-        // read hides another that saw something different.
-        let repeat = entries.last().is_some_and(|e| {
-            e.probe == probe && e.offset.to_bits() == offset.to_bits() && e.answer == fingerprint
+        // A read already kept (a scene reading one signal in two places,
+        // or a loop going round several) is kept once; only when it
+        // answered the same, so that no read hides another that saw
+        // something different. Asked again later the two would answer
+        // alike, as they did now.
+        let key = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            probe.hash_into(&mut h);
+            offset.to_bits().hash(&mut h);
+            answer.hash_into(&mut h);
+            h.finish()
+        };
+        let mut index = self.index.borrow_mut();
+        let repeat = index.get(&key).is_some_and(|bucket| {
+            bucket.iter().any(|&k| {
+                let e = &entries[k];
+                e.probe == probe && e.offset.to_bits() == offset.to_bits() && e.answer.same(&answer)
+            })
         });
         if !repeat {
-            if entries.len() >= MAX_PROBES {
+            let values = self.values.get() + answer.values();
+            if entries.len() >= MAX_PROBES || values > MAX_VALUES {
                 self.overflow.set(true);
             } else {
+                self.values.set(values);
+                index.entry(key).or_default().push(entries.len());
                 entries.push(Entry {
                     probe,
                     offset,
-                    answer: fingerprint,
+                    answer: answer.clone(),
                     count,
                 });
             }
@@ -442,7 +569,11 @@ impl Reads {
         Log {
             time: self.time.get(),
             steady: self.steady.get(),
-            entries: std::mem::take(&mut *self.entries.borrow_mut()),
+            entries: {
+                self.index.borrow_mut().clear();
+                self.values.set(0);
+                std::mem::take(&mut *self.entries.borrow_mut())
+            },
             complete: !self.overflow.get(),
         }
     }
@@ -508,7 +639,7 @@ impl Log {
                     let (now_at, now_n) = signals.last_event_at(name, g);
                     now_n == n && now_at.map(f64::to_bits) == at
                 }
-                _ => e.probe.ask(signals, g).fingerprint() == e.answer,
+                _ => e.probe.ask(signals, g).same(&e.answer),
             }
         })
     }
@@ -585,9 +716,10 @@ impl Drawn {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameReads {
     /// It read the clock: `now`, `progress`, `globaltime`, `frame`, a time
-    /// scope, a component's clock and the like.
+    /// scope that decides by the time what runs, a component's clock and
+    /// the like.
     pub time: bool,
-    /// The signals it read (`signal`, `signalago`, `signalat`, `signalseries`,
+    /// The signals it read (`signal`, `signalfloor`, `signalago`, `signalat`, `signalseries`,
     /// `signalbetween`, `hassignal`), by name, sorted; a bank read with
     /// `signalbank` is listed by its prefix (`audio.band`).
     pub signals: Vec<String>,
@@ -596,4 +728,22 @@ pub struct FrameReads {
     /// False when it read more than the engine keeps track of, in which
     /// case the frame is never called unchanged.
     pub complete: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Answer;
+
+    /// #181: answers are compared bit for bit, every reading of a series.
+    #[test]
+    fn answers_compare_exactly() {
+        let nan = f64::NAN;
+        assert!(Answer::Real(nan).same(&Answer::Real(nan)));
+        assert!(!Answer::Real(0.0).same(&Answer::Real(-0.0)));
+        let a = Answer::Reals(vec![1.0, 2.0, 3.0]);
+        assert!(a.same(&Answer::Reals(vec![1.0, 2.0, 3.0])));
+        assert!(!a.same(&Answer::Reals(vec![1.0, 2.0, 3.0 + f64::EPSILON * 4.0])));
+        assert!(!a.same(&Answer::Reals(vec![1.0, 2.0])));
+        assert!(!Answer::Int(1).same(&Answer::Real(1.0)));
+    }
 }

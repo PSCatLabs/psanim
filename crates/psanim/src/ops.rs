@@ -926,9 +926,15 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".during", |i, ctx| {
         let body = pop_proc(i, ctx, "during")?;
         let (b, a) = (i.pop_f64()?, i.pop_f64()?);
-        let s = ctx.borrow().scope();
-        if s.t >= a && s.t < b {
-            push_scope(ctx, TimeScope::window(s.t - a, b - a))?;
+        let (s, within) = ctx.borrow().scope_within(a, b);
+        if within {
+            push_scope(
+                ctx,
+                TimeScope {
+                    live: s.live,
+                    ..TimeScope::window(s.t - a, b - a)
+                },
+            )?;
             i.push_value(&body)?;
             i.push_bool(true);
         } else {
@@ -939,9 +945,15 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".after", |i, ctx| {
         let body = pop_proc(i, ctx, "after")?;
         let a = i.pop_f64()?;
-        let s = ctx.borrow().scope();
-        if s.t >= a {
-            push_scope(ctx, TimeScope::window(s.t - a, (s.dur - a).max(0.0)))?;
+        let (s, within) = ctx.borrow().scope_within(a, f64::INFINITY);
+        if within {
+            push_scope(
+                ctx,
+                TimeScope {
+                    live: s.live,
+                    ..TimeScope::window(s.t - a, (s.dur - a).max(0.0))
+                },
+            )?;
             i.push_value(&body)?;
             i.push_bool(true);
         } else {
@@ -952,9 +964,15 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".before", |i, ctx| {
         let body = pop_proc(i, ctx, "before")?;
         let b = i.pop_f64()?;
-        let s = ctx.borrow().scope();
-        if s.t < b {
-            push_scope(ctx, TimeScope::window(s.t, b))?;
+        let (s, within) = ctx.borrow().scope_within(f64::NEG_INFINITY, b);
+        if within {
+            push_scope(
+                ctx,
+                TimeScope {
+                    live: s.live,
+                    ..TimeScope::window(s.t, b)
+                },
+            )?;
             i.push_value(&body)?;
             i.push_bool(true);
         } else {
@@ -965,7 +983,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".delayed", |i, ctx| {
         let body = pop_proc(i, ctx, "delayed")?;
         let d = i.pop_f64()?;
-        let s = ctx.borrow().scope();
+        let s = ctx.borrow().scope_unread();
         push_scope(
             ctx,
             // A pure shift of the clock: the window shortens (so `progress`
@@ -975,6 +993,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 t: s.t - d,
                 dur: s.dur - d,
                 cycle: s.cycle,
+                live: s.live,
             },
         )?;
         i.push_value(&body)?;
@@ -983,13 +1002,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".timescaled", |i, ctx| {
         let body = pop_proc(i, ctx, "timescaled")?;
         let k = i.pop_f64()?;
-        let s = ctx.borrow().scope();
+        let s = ctx.borrow().scope_unread();
         push_scope(
             ctx,
             TimeScope {
                 t: s.t * k,
                 dur: s.dur * k.abs(),
                 cycle: s.cycle * k.abs(),
+                live: s.live,
             },
         )?;
         i.push_value(&body)?;
@@ -1005,8 +1025,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "looped: the period must be positive",
             );
         }
-        let s = ctx.borrow().scope();
-        push_scope(ctx, TimeScope::window(s.t.rem_euclid(p), p))?;
+        let s = ctx.borrow().scope_unread();
+        push_scope(
+            ctx,
+            TimeScope {
+                live: s.live,
+                ..TimeScope::window(s.t.rem_euclid(p), p)
+            },
+        )?;
         i.push_value(&body)?;
         Ok(())
     });
@@ -1020,23 +1046,32 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "pingpong: the period must be positive",
             );
         }
-        let s = ctx.borrow().scope();
+        let s = ctx.borrow().scope_unread();
         let phase = s.t.rem_euclid(2.0 * p);
         let t = if phase < p { phase } else { 2.0 * p - phase };
-        push_scope(ctx, TimeScope::window(t, p))?;
+        push_scope(
+            ctx,
+            TimeScope {
+                live: s.live,
+                ..TimeScope::window(t, p)
+            },
+        )?;
         i.push_value(&body)?;
         Ok(())
     });
     reg(interp, ctx, ".attime", |i, ctx| {
         let body = pop_proc(i, ctx, "attime")?;
         let t = i.pop_f64()?;
-        let s = ctx.borrow().scope();
+        // Its time is given, not the clock's: only its window is the
+        // outer scope's, and that is not a read.
+        let s = ctx.borrow().scope_unread();
         push_scope(
             ctx,
             TimeScope {
                 t,
                 dur: s.dur,
                 cycle: s.cycle,
+                live: false,
             },
         )?;
         i.push_value(&body)?;
@@ -1045,26 +1080,33 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, ".timewindow", |i, ctx| {
         let body = pop_proc(i, ctx, "timewindow")?;
         let (dur, t) = (i.pop_f64()?, i.pop_f64()?);
-        push_scope(ctx, TimeScope::window(t, dur))?;
+        push_scope(
+            ctx,
+            TimeScope {
+                live: false,
+                ..TimeScope::window(t, dur)
+            },
+        )?;
         i.push_value(&body)?;
         Ok(())
     });
     reg(interp, ctx, ".globally", |i, ctx| {
         let body = pop_proc(i, ctx, "globally")?;
-        let clock = ctx.borrow().movie_clock();
+        let clock = ctx.borrow().movie_scope();
         push_scope(ctx, clock)?;
         i.push_value(&body)?;
         Ok(())
     });
     reg(interp, ctx, ".reversed", |i, ctx| {
         let body = pop_proc(i, ctx, "reversed")?;
-        let s = ctx.borrow().scope();
+        let s = ctx.borrow().scope_unread();
         push_scope(
             ctx,
             TimeScope {
                 t: s.dur - s.t,
                 dur: s.dur,
                 cycle: s.cycle,
+                live: s.live,
             },
         )?;
         i.push_value(&body)?;
@@ -1124,7 +1166,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 }
                 i.push_value(&pair[1])?;
                 let body = pop_proc(i, ctx, "sequence")?;
-                push_scope(ctx, TimeScope::window(s.t - start, dur))?;
+                push_scope(
+                    ctx,
+                    TimeScope {
+                        live: s.live,
+                        ..TimeScope::window(s.t - start, dur)
+                    },
+                )?;
                 i.push_value(&body)?;
                 i.push_bool(true);
                 return Ok(());
@@ -1146,7 +1194,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "reel takes an array of [dur proc] and [dur /transition]",
             );
         };
-        let t = ctx.borrow().scope().t;
+        let s = ctx.borrow().scope();
+        let t = s.t;
         let plan = match plan_reel(i, &items, true) {
             Ok(p) => p,
             Err(msg) => return fail(ctx, PsError::Rangecheck, msg),
@@ -1179,7 +1228,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 if !next_lead {
                     i.push_value(clip.body)?;
                     let body = pop_proc(i, ctx, "reel")?;
-                    push_scope(ctx, TimeScope::window(t - clip.start, clip.dur))?;
+                    push_scope(
+                        ctx,
+                        TimeScope {
+                            live: s.live,
+                            ..TimeScope::window(t - clip.start, clip.dur)
+                        },
+                    )?;
                     i.push_value(&body)?;
                     i.push_int(1);
                     return Ok(());
@@ -2269,6 +2324,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, "signal", |i, ctx| {
         let name = i.pop_name()?;
         let v = ctx.borrow().ask(Probe::Signal(name));
+        push_answer(i, v)
+    });
+    // /name step signalfloor -> v     the signal now, rounded down to a
+    // multiple of step: a read that changes only when that does (#181).
+    reg(interp, ctx, "signalfloor", |i, ctx| {
+        let step = i.pop_f64()?;
+        let name = i.pop_name()?;
+        if !(step.is_finite() && step > 0.0) {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "signalfloor wants a positive step: /clock 1 signalfloor",
+            );
+        }
+        let v = ctx.borrow().ask(Probe::Floor(name, step));
         push_answer(i, v)
     });
     // /name dt signalago -> v     the signal dt seconds before now.
