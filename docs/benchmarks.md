@@ -243,13 +243,16 @@ Conditions, all of them:
   this table and the next. The script wraps the driver's
   `frame` call and records, for every frame the widget draws, the
   `ms` the Worker reports: the engine's time for the steps and the
-  render, which is what `psanim bench` times, and not the
+  render, and the conversion of the frame to straight RGBA that the
+  wasm's `render` does and native `render_frame` does not (a 300x420
+  frame: not measured apart), and not the
   `putImageData`. It also records the page's side of the call (the round
   trip) and the gaps between the page's own animation frames. The
   Worker's clock reads in steps of 0.1 ms.
 - **The stream.** `Auto=1`, the knob held for ever. Frames from movie
-  second 10 on are timed: 600 of them, 20 seconds, the same frames in
-  both arms (native: `--from 10 --count 600 -j 1 --scale 1`, the same
+  second 10 on are timed: 600 of them, 20 seconds, the same window in
+  both arms (the one run in which the widget skipped a frame times the
+  next frame in its place) (native: `--from 10 --count 600 -j 1 --scale 1`, the same
   program text). The widget skips no frame in 11 of 12 runs (the other
   skipped one in 600), so each run times every frame of its window.
 - **The balls.** The world's count, measured over the same 600 frames in
@@ -274,8 +277,8 @@ figures are shown, in round order):
 
 | Stream | Chrome median | Chrome p95 | Chrome max | Native median | Native p95 | Chrome / native |
 |---|---|---|---|---|---|---|
-| Starfall, default | 4.8, 4.7, 4.8 | 5.3, 5.3, 5.4 | 20.7, 6.0, 14.6 | 3.24, 3.81, 3.27 | 5.7, 6.4, 5.7 | 1.48, 1.23, 1.47 |
-| **Starfall, 30 balls** | **5.1, 5.1, 5.1** | 6.0, 6.0, 6.1 | 17.4, 6.3, 6.5 | 3.64, 3.71, 3.63 | 6.0, 6.2, 6.2 | 1.40, 1.37, 1.40 |
+| Starfall, default | 4.8, 4.7, 4.8 | 5.3, 5.3, 5.4 | 20.7, 6.0, 14.6 | 3.24, 3.81, 3.27 | 5.7, 6.3, 5.7 | 1.48, 1.23, 1.47 |
+| **Starfall, 30 balls** | **5.1, 5.1, 5.1** | 6.0, 6.0, 6.1 | 17.4, 6.3, 6.5 | 3.64, 3.71, 3.63 | 6.0, 6.2, 6.1 | 1.40, 1.37, 1.40 |
 | Abyss, default | 6.0, 6.0, 6.0 | 6.3, 6.3, 6.3 | 7.0, 10.8, 25.1 | 4.17, 4.29, 4.15 | 8.0, 8.0, 7.1 | 1.44, 1.40, 1.44 |
 | **Abyss, 30 balls** | **8.0, 8.0, 8.0** | 8.3, 8.4, 8.3 | 43.7, 12.9, 15.7 | 5.59, 5.56, 5.54 | 9.6, 9.2, 9.0 | 1.43, 1.44, 1.45 |
 
@@ -328,8 +331,8 @@ Reading it, and what this is not:
 - **The ratio is the page as played against `psanim bench` flat out.**
   The widget asks for a frame 30 times a second, so its engine rests
   between frames; `bench` renders back to back. The 1.4 to 1.5 times is
-  everything that differs (wasm against native code, and a paced Worker
-  against a hot loop), not the wasm's cost alone.
+  everything that differs (wasm against native code, the pixel
+  conversion, and a paced Worker against a hot loop), not the wasm's cost alone.
 - **One machine, one browser.** An M4 is a fast machine; the figures say
   nothing of a phone or an x86 laptop, of Firefox or Safari, or of a
   page with a visible window and a GPU compositor. The Chromium here is

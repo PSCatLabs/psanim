@@ -25,7 +25,8 @@
 // A dense stream: Starfall's `Interval` param; Abyss has none, so the script patches the machine's
 // /Launcher in a copy, and fails if the text does not match.
 import { createServer } from "node:http";
-import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdtemp } from "node:fs/promises";
+import { rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -62,6 +63,7 @@ const SCENE = "/scene { m pachinkoscene } def";
 const PROBE = "/scene { m pachinkoscene (B ) print now =only ( ) print m /World get worldcount =only ( ) print " +
   "m /Hand get =only ( ) print m /Tray known { m /Tray get dup null eq { pop 0 } { worldcount } ifelse } { 0 } ifelse = } def";
 const dir = await mkdtemp(join(tmpdir(), "bench-chrome-"));
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));   // whatever fails, from here on
 const configs = [];
 for (const game of GAMES) {
   const text = await readFile(join(root, "widgets", game + ".ps"), "utf8");
@@ -188,7 +190,7 @@ function summarize(r, frames) {
   const gaps = r.gaps.filter(([t]) => t >= t0 && t <= t1).map(([, g]) => g);
   const distinct = [...new Set(all.map((x) => x.ms))].sort((a, b) => a - b);
   return {
-    frames: all.length, skipped_frames: all.length - contiguous.length - 1,
+    frames: all.length, skipped_frames: Math.round((all[all.length - 1].at - all[0].at) * FPS) + 1 - all.length,
     engine_ms: stats(all.map((x) => x.ms)), engine_ms_unskipped: stats(contiguous.map((x) => x.ms)),
     round_trip_ms: stats(all.map((x) => x.round)),
     raf_gap_ms: { ...stats(gaps), over_20ms: gaps.filter((g) => g > 20).length },
@@ -198,7 +200,7 @@ function summarize(r, frames) {
 }
 
 function nativeBench(c) {
-  const first = Math.round(FROM * FPS);
+  const first = Math.ceil(FROM * FPS - 1e-9);
   const out = execFileSync(BIN, ["bench", c.file, ...cliParams(c.params), "--scale", String(SCALE), "--from", String(FROM),
     "--count", String(FRAMES), "-j", "1", "--json"], { encoding: "utf8", maxBuffer: 1 << 26 });
   const j = JSON.parse(out.trim().split("\n").pop());
@@ -248,9 +250,8 @@ try {
     }
   }
 } finally {
-  await browser.close();
+  await browser.close().catch(() => {});
   server.close();
-  await rm(dir, { recursive: true, force: true });
 }
 if (opt("json")) await writeFile(opt("json"), JSON.stringify(results, null, 1));
 console.log(JSON.stringify(results));
