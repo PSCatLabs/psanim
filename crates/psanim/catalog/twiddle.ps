@@ -238,7 +238,7 @@ tw-track /audio eq { /pkaudio use } if
     tw-shine aload pop setrgbcolor
     /Helvetica-Bold findfont /zf exch def
     [ [1.12 2.42 0.28 (z)] [1.38 2.74 0.36 (z)] [1.68 3.1 0.46 (Z)] ] {
-      /zi 1 index 2 get 0.28 sub 0.18 div 0.4 mul def   % 0, 0.4, 1.0 s after he drops off
+      /zi 1 index 2 get 0.28 sub 0.18 div 0.4 mul def   % 0, 0.18, 0.4 s after he drops off
       zt zi ge { aload pop exch zf exch scalefont setfont 3 1 roll moveto show } { pop } ifelse
     } forall
   } if

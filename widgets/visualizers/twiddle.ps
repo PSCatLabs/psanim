@@ -147,6 +147,18 @@ compact 0 eq {
   matrix currentmatrix 5 1 roll
   4 2 roll translate scale 1 0 moveto 0 0 1 0 360 arc closepath setmatrix
 } def
+% x y rx ry e  eyepath  -   a closed subpath: an oval at e 1, the box round
+%   it at e 0 (his closed eye), and between them a squarer oval each step
+/eyepath {
+  /ee exch 0.001 max def /ery exch def /erx exch def /ecy exch def /ecx exch def
+  0 15 345 {
+    /a exch def
+    a cos dup abs ee exp exch 0 lt { neg } if erx mul ecx add
+    a sin dup abs ee exp exch 0 lt { neg } if ery mul ecy add
+    a 0 eq { moveto } { lineto } ifelse
+  } for
+  closepath
+} def
 /compactscene {
   1 setgray
   /beat quiet { 0 } { 0.3 beatpulse } ifelse def
@@ -176,7 +188,15 @@ compact 0 eq {
           ex 0.8 add -0.6 lineto ex 0.8 lineto ex 0.8 sub -0.6 lineto closepath
         } forall
       } {
-        drowsy { -3.2 0.2 1.5 0.9 oval  3.2 0.2 1.5 0.9 oval }
+        drowsy {
+          % half shut, and closing over the rest of the quiet hold (from
+          % about 0.25 s after quietsince, when he turns drowsy, until 0.15 s
+          % before audioquiet turns true), into the asleep lines (#384)
+          /ec now quietsince sub 0.25 sub /QuietFor audiorule 0.4 sub div 0 max 1 min def
+          [-1 1] { /es exch def
+            3.2 0.1 ec mul add es mul  0.2 0.1 ec mul add  1.5 0.2 ec mul add  0.9 0.2 ec mul sub  1 ec sub eyepath
+          } forall
+        }
         { -3.2 0.6 1.5 2 oval  3.2 0.6 1.5 2 oval } ifelse
       } ifelse
     } ifelse
