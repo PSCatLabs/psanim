@@ -11,17 +11,23 @@
 //!   closes (`attach`), and the kill terminates the job. Closing the
 //!   handle is a kill too, so what a call started never outlives the call,
 //!   or the server (if it dies, the system closes the handle). A process
-//!   the child starts is in the job from birth. The one gap is a process
-//!   it starts in the few microseconds between its creation and `attach`:
-//!   psanim starts none then (ffmpeg comes after the movie has loaded).
+//!   the child starts is in the job from birth, and the child itself is
+//!   created suspended (`prepare`) and let run only once it is in the job
+//!   (`attach`), so it cannot start anything before that.
 
 use std::process::{Child, Command};
 
-/// Before spawning: make the child the leader of a group of its own (Unix).
+/// Before spawning: make the child the leader of a group of its own (Unix),
+/// or create it suspended (Windows). `attach` must follow the spawn.
 pub fn prepare(cmd: &mut Command) {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd, 0);
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        cmd,
+        windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
+    );
+    #[cfg(not(any(unix, windows)))]
     let _ = cmd;
 }
 
@@ -31,15 +37,16 @@ pub struct Group {
     job: Option<windows::Job>,
 }
 
-/// Right after spawning: put the child in its group. When the system
-/// refuses (a Job Object cannot be made or joined), the kill reaches the
-/// child alone, as it did before.
+/// Right after spawning: put the child in its group (and, on Windows, let
+/// it run). When the system refuses (a Job Object cannot be made or
+/// joined), the kill reaches the child alone, as it did before.
 pub fn attach(child: &Child) -> Group {
     #[cfg(windows)]
     {
-        Group {
-            job: windows::Job::holding(child),
-        }
+        let job = windows::Job::holding(child);
+        // Whether or not it is held, the child must run.
+        windows::resume(child);
+        Group { job }
     }
     #[cfg(not(windows))]
     {
@@ -82,6 +89,21 @@ mod windows {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject,
     };
+
+    // ntdll is always loaded; windows-sys has no binding for this one.
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtResumeProcess(process: HANDLE) -> i32;
+    }
+
+    /// Let a child created suspended (`prepare`) run.
+    pub fn resume(child: &Child) {
+        // SAFETY: the process handle is the child's own, open for as long
+        // as `child` is.
+        unsafe {
+            NtResumeProcess(child.as_raw_handle() as HANDLE);
+        }
+    }
 
     /// A Job Object that kills every process in it when it is closed.
     pub struct Job(HANDLE);
@@ -151,9 +173,11 @@ mod tests {
 
     /// `cmd /c ping`, which keeps running for two minutes: cmd.exe is the
     /// child, ping.exe the process it starts, which a plain kill of cmd.exe
-    /// leaves running.
+    /// leaves running. Created suspended, as `prepare` has it; `attach`
+    /// lets it run.
     fn spawn_cmd_with_ping() -> Child {
         let mut cmd = Command::new("cmd.exe");
+        prepare(&mut cmd);
         cmd.raw_arg("/d /c ping -n 120 127.0.0.1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -199,6 +223,7 @@ mod tests {
     #[test]
     fn a_kill_reaches_what_the_child_started() {
         let mut plain = spawn_cmd_with_ping();
+        windows::resume(&plain);
         let stray = ping_of(plain.id());
         let _ = plain.kill();
         let _ = plain.wait();
