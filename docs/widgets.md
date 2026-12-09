@@ -886,11 +886,13 @@ display (ranges are two runs):
 At 2880 by 1440 twiddle was past 30 ms in both runs, and ink, lasers,
 starfield and orrery in one of the two (the first two columns are one
 run, the others two); the seven others took 3.4 to 11.7 ms in one run.
-Ridgelines was measured again after #429 changed it (three runs that
-agreed, load average 13 to 17, with bars beside it: 0.28, 0.64 and 1.4 ms,
-12% to 40% over the first runs' 0.25, 0.50 and 1.0, so some of its rise
-is the load and the rest the taper and the lifts of #328 and #329); the
-rest are the files before #329. The host's own figures below for
+Bars and ridgelines were measured again after #329 changed them (two
+runs that agreed, load average 4); the rest are the files before #329.
+Ridgelines' row was measured once more after #429 (three runs that agreed,
+load average 13 to 17: a busier Mac, as the bars run beside it shows, 0.28,
+0.64 and 1.4 ms against the 0.25, 0.50 and 1.0 above, which were not
+redone), so it is not a like-for-like step; the file's header has the cost
+of #429's taper measured in one run. The host's figures below for
 ridgelines predate #429.
 Several cannot hold 30 frames a second at full size, so the host chooses
 the size: the fitted size in the screen's pixels, at most 2880 by 1440
