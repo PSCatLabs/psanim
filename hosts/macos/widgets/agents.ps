@@ -1,0 +1,165 @@
+%!PS
+% agents: Claude Code agents starting and finishing, for the macOS
+% menu-bar host (#177). The host's `file` feed (hosts/macos/README.md,
+% "The agent visualizer") tails the lines hosts/agents/hook.zsh writes and
+% sets, under the feed's name (/Feed, `agents`):
+%   agents.running     agents running now
+%   agents.started     agents started in the feed's last `window` seconds
+%   agents.finished    agents finished in it
+%   agents.slots       how many agents are drawn at once (the feed's `slots`)
+%   agents.slot.K      slot K: 0 empty, 1 running, 2 its agent finished
+%   agents.since.K     the movie time slot K's agent started
+%   agents.until.K     the movie time it finished
+% and the event tracks agents.start and agents.finish.
+%
+% /Compact 1 (the menu bar): an orb. Idle, a quiet grey ring. Working, an
+%   amber orb that breathes, with a satellite circling it for each running
+%   agent; a satellite pops out when its agent starts, and when it
+%   finishes it flies off in green and a green ring bursts from the orb.
+% /Compact 0 (the panel): a card with the count, and a lane for each slot:
+%   a token that pops in when its agent starts, the time it has run, and
+%   on finish the token slides off along the lane in green.
+/Compact 0 param /compact exch def      % 1: the menu-bar view
+/Feed (agents) param /feed exch def     % the file feed's name: the signals' prefix
+/Window 10 param /win exch def          % the feed's `window`, for the panel's words
+compact 1 eq
+  { << /Size [24 20] /Duration 3600 /FPS 15 /Background /transparent /Title (Agents) >> animation }
+  { << /Size [360 216] /Duration 3600 /FPS 15 /Background /transparent /Title (Agents) >> animation }
+ifelse
+/pkchart use
+
+% (suffix) sig -> v       the feed's signal feed.suffix
+/sname { feed (.) strcat exch strcat cvn } def
+/sig { sname signal } def
+% (suffix) n bank -> [v ...]
+/bank { exch sname exch signalbank } def
+
+/amber [1.0 0.62 0.04] def
+/green [0.19 0.82 0.35] def
+/idle [0.55 0.55 0.57] def
+/rgb { aload pop setrgbcolor } def
+/disc { 0 360 arc fill } def
+/ring { 0 360 arc stroke } def
+% x a b -> x clamped to [a, b]
+/clip01 { 0 max 1 min } def
+% t -> eased 0..1 (a quick start that settles)
+/easeout { clip01 1 exch sub dup mul 1 exch sub } def
+
+/popin 0.35 def     % seconds a new agent takes to appear
+/leave 1.2 def      % seconds a finished agent takes to leave
+
+/readfeed {
+  /now signaltime def
+  /n (running) sig cvi def
+  /ns (slots) sig cvi 1 max 32 min def
+  /st (slot) ns bank def
+  /si (since) ns bank def
+  /un (until) ns bank def
+  /fin feed (.finish) strcat cvn sinceevent def
+  % how far each finished agent is through leaving; any still moving?
+  /moving false def
+  0 1 ns 1 sub { /k exch def
+    st k get 2 eq { now un k get sub leave lt { /moving true def } if } if
+  } for
+} def
+
+% --- the menu bar ---------------------------------------------------------
+/menubar {
+  readfeed
+  /cx 12 def /cy 10 def
+  % a green ring bursts from the orb when an agent finishes
+  fin 0.9 lt {
+    /p fin 0.9 div def
+    gsave green rgb 1 p sub setalpha 1.6 1 p sub mul 0.3 add setlinewidth
+    cx cy 4 p easeout 5.5 mul add ring grestore
+  } if
+  n 0 gt {
+    /b now 360 mul 2.4 div sin 0.5 mul 0.5 add def
+    gsave amber rgb 0.18 b 0.14 mul add setalpha cx cy 5.4 disc grestore
+    amber rgb cx cy 2.9 b 0.5 mul add disc
+  } {
+    idle rgb 1.2 setlinewidth cx cy 3.4 ring
+  } ifelse
+  % the satellites: one per running agent, and the ones leaving
+  /spin now 50 mul def
+  0 1 ns 1 sub { /k exch def
+    /ang 90 k 360 mul ns div sub spin sub def
+    st k get 1 eq {
+      /r now si k get sub popin div easeout 7.2 mul def
+      amber rgb cx ang cos r mul add cy ang sin r mul add 1.7 disc
+    } if
+    st k get 2 eq {
+      /p now un k get sub leave div def
+      p 1 lt {
+        /r 7.2 p easeout 6 mul add def
+        gsave green rgb 1 p sub setalpha
+        cx ang cos r mul add cy ang sin r mul add 1.7 disc grestore
+      } if
+    } if
+  } for
+  % idle, nothing moving: the picture holds until a signal or event changes
+  n 0 eq fin 0.9 ge and moving not and { 3600 steadyfor } if
+} def
+
+% --- the panel ------------------------------------------------------------
+% seconds -> (m:ss), or (h:mm:ss) past an hour
+/two { cvi dup 10 lt { (0) exch 0 fmtnum strcat } { 0 fmtnum } ifelse } def
+/hms {
+  cvi 0 max /s exch def
+  s 3600 ge { s 3600 idiv 0 fmtnum (:) strcat s 3600 mod 60 idiv two strcat }
+            { s 60 idiv 0 fmtnum } ifelse
+  (:) strcat s 60 mod two strcat
+} def
+
+/panelview {
+  readfeed
+  canvasbox 3 inset << /Title (Agents) /Size 12 >> panel
+  aload pop /bh exch def /bw exch def /by exch def /bx exch def
+  % the count, large: amber while agents work
+  /top by bh add def
+  n 0 gt { amber rgb } { /muted ink } ifelse
+  /title 30 face bx top 28 sub moveto n 0 fmtnum show
+  /muted ink /body 12 face ( running) show
+  /muted ink /body 10 face
+  bx bw add top 13 sub moveto
+  (in the last ) win 0 fmtnum strcat ( s) strcat showright
+  bx bw add top 27 sub moveto
+  (started) sig 0 fmtnum ( started, ) strcat (finished) sig 0 fmtnum strcat ( finished) strcat showright
+  % the lanes
+  /lt0 top 40 sub def
+  /lh lt0 by sub ns div def
+  /tr lh 0.3 mul 5 min def
+  /x0 bx tr add 2 add def
+  /x1 bx bw add 44 sub def
+  0 1 ns 1 sub { /k exch def
+    /y lt0 k 0.5 add lh mul sub def
+    % the lane
+    gsave /line ink 0.5 setalpha 0.8 setlinewidth [1 3] 0 setdash
+    x0 y moveto x1 y lineto stroke grestore
+    st k get 1 eq {
+      /age now si k get sub def
+      /p age popin div easeout def
+      % how long it has run: a bar that fills over ten minutes, a light
+      % running along it so a working lane is seen to work
+      /len age 600 div sqrt clip01 x1 x0 sub mul def
+      gsave amber rgb 0.35 setalpha x0 y tr 0.35 mul sub len tr 0.7 mul rectfill grestore
+      /gx now 0.9 mul dup floor sub len mul x0 add def
+      gsave amber rgb 0.8 setalpha gx y 1.6 disc grestore
+      amber rgb x0 y tr p mul disc
+      /muted ink /body 10 face x1 bx bw add x1 sub add y 3.5 sub moveto age hms showright
+    } if
+    st k get 2 eq {
+      /dt now un k get sub def
+      /p dt leave div def
+      p 1 lt {
+        gsave green rgb 1 p sub setalpha
+        x0 p easeout x1 x0 sub mul add y tr disc
+        /body 10 face bx bw add y 3.5 sub moveto un k get si k get sub hms showright
+        grestore
+      } if
+    } if
+  } for
+  n 0 eq fin leave ge and moving not and { 3600 steadyfor } if
+} def
+
+/scene { compact 1 eq { menubar } { panelview } ifelse } def

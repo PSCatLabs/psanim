@@ -53,6 +53,10 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var audioFeed: AudioFeed?
     private var audioLog = AudioLog()
     private var statsRows = 0
+    /// The file feeds (agents), and the events they give the movies.
+    private var fileFeeds: [String: FileFeedState] = [:]
+    private var filePollers: [FilePoller] = []
+    private var events = EventLog()
 
     /// `deskIndex`: this widget's place among the desktop widgets.
     init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn) {
@@ -80,10 +84,20 @@ final class Widget: NSObject, NSPopoverDelegate {
                 // The bank's size is a constant signal; the rest are recorded per row.
                 recorded.remove(name)
                 signals["\(name).bands"] = Double(feed.bands)
-                let a = AudioFeed(name: name, config: feed, fileURL: host.audioFileURL(feed), widget: config.name)
+                let a = AudioFeed(name: name, config: feed, fileURL: host.feedFileURL(feed), widget: config.name)
                 a.onReadings = { [weak self] rows, onsets in self?.audioReadings(rows, onsets) }
                 a.onStatus = { [weak self] why in self?.audioStatus(name, why) }
                 audioFeed = a
+            case .file:
+                let path = host.feedFileURL(feed)?.path ?? ""
+                fileFeeds[name] = FileFeedState(config: feed)
+                let p = FilePoller(signal: name, config: feed, path: path, widget: config.name)
+                p.onResult = { [weak self, weak p] r, wall, at, run in
+                    guard let p else { return }
+                    guard run == p.run, let self else { p.finish(keep: false); return }   // from before a stop
+                    p.finish(keep: self.fileResult(name, r, wall: wall, at: at))
+                }
+                filePollers.append(p)
             case .command, .http:
                 let p = FeedPoller(signal: name, config: feed, widget: config.name)
                 p.onResult = { [weak self, weak p] n, r, at, run in
@@ -170,17 +184,17 @@ final class Widget: NSObject, NSPopoverDelegate {
             return waveBanks
         }
         if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
-            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
+            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
         }
-        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
+        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
         // The panel's first frame is drawn before its window can be
         // visible: until then the popover has nothing to show, no size.
         if popover.isShown, let panel,
            panel.framesDrawn == 0 || panelImage.window?.occlusionState.contains(.visible) == true
         {
-            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
+            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
         }
-        fullScreen?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
+        fullScreen?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
     }
 
     private func showBar(_ img: CGImage, _ err: MovieError?) {
@@ -209,6 +223,7 @@ final class Widget: NSObject, NSPopoverDelegate {
     func startFeeds() {
         pollers.forEach { $0.start() }
         systemPollers.forEach { $0.start() }
+        filePollers.forEach { $0.start() }
         audioFeed?.start()
     }
 
@@ -219,7 +234,54 @@ final class Widget: NSObject, NSPopoverDelegate {
         log.markGap(at: CACurrentMediaTime() - t0)
         pollers.forEach { $0.stop() }
         systemPollers.forEach { $0.stop() }
+        filePollers.forEach { $0.stop() }
         audioFeed?.stop()
+    }
+
+    /// A file feed's poll: its new lines, read at `wall` (seconds since
+    /// 1970) and `at` (CACurrentMediaTime). Lines put the agents in the
+    /// tracker; those that came while the widget was open, and not late
+    /// (after a sleep), are events too. Every poll moves the tracker's
+    /// clock on (its counts span a window) and sets the signals. Answers
+    /// whether the lines were taken.
+    private func fileResult(_ name: String, _ r: Result<[String], FeedError>, wall: Double, at: CFTimeInterval) -> Bool {
+        guard var f = fileFeeds[name] else { return false }
+        let now = CACurrentMediaTime() - t0
+        var taken = false
+        switch r {
+        case .success(let lines):
+            feedErrors[name] = nil
+            taken = true
+            let readAt = at - t0
+            // Lines stamped earlier than this were written while the feed
+            // was not reading (before the widget opened, or during a sleep).
+            let late = readAt - max(2, 3 * f.config.every)
+            for l in lines {
+                guard let line = AgentLine.parse(l) else { continue }
+                let t = f.clock.widgetTime(line, wallNow: wall, now: readAt)
+                f.queue.append((line, t, f.config.replay || t >= late))
+            }
+        case .failure(let e):
+            failed(name, e.message)
+        }
+        // Lines due by now (a replay's are due at their recorded times).
+        var changed = false
+        while let (line, t, live) = f.queue.first, t <= now {
+            f.queue.removeFirst()
+            for e in f.tracker.apply(line, at: t, events: live) {
+                events.append("\(name).\(e.name)", t: e.t)
+                changed = true
+            }
+        }
+        f.tracker.advance(now: now)
+        fileFeeds[name] = f
+        for (k, v) in f.tracker.signals(prefix: name, now: now) where signals[k] != v {
+            signals[k] = v
+            changed = true
+        }
+        if changed { markAllDirty() }
+        updateStatus()
+        return taken
     }
 
     /// Audio rows and onsets, timed on CACurrentMediaTime's clock.
@@ -484,7 +546,11 @@ final class Widget: NSObject, NSPopoverDelegate {
         var lines: [String] = []
         // Recorded signals are what the widget draws, often many: only
         // their errors are listed.
-        for (name, v) in signals.sorted(by: { $0.key < $1.key }) {
+        // A file feed's slot banks are for the movie: only its counts are listed.
+        let banks = fileFeeds.keys.flatMap { n in ["slot", "since", "until", "slots"].map { "\(n).\($0)" } }
+        for (name, v) in signals.sorted(by: { $0.key < $1.key })
+            where !banks.contains(where: { name == $0 || name.hasPrefix($0 + ".") })
+        {
             lines.append("\(name) = \(formatNumber(v))\(feedErrors[name].map { "  (stale: \($0))" } ?? "")")
         }
         for (name, e) in feedErrors.sorted(by: { $0.key < $1.key }) where signals[name] == nil {
@@ -535,5 +601,21 @@ final class Widget: NSObject, NSPopoverDelegate {
         desk?.close()
         fullScreen?.close()
         if let item { NSStatusBar.system.removeStatusItem(item) }
+    }
+}
+
+/// One file feed's state on the main thread: the agents it has seen, the
+/// clock that puts its lines on the widget's, and lines not yet due (a
+/// replay's, each at its time), with whether each is an event.
+struct FileFeedState {
+    let config: FeedConfig
+    var tracker: AgentTracker
+    var clock: AgentClock
+    var queue: [(AgentLine, Double, Bool)] = []
+
+    init(config: FeedConfig) {
+        self.config = config
+        tracker = AgentTracker(slots: config.slots, window: config.window, stale: config.stale)
+        clock = AgentClock(replay: config.replay)
     }
 }

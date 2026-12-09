@@ -23,7 +23,7 @@ enum RenderOnce {
         for w in config.widgets {
             var signals: [String: Double] = [:]
             var log = SignalLog()
-            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock && feed.feed != .audio {
+            for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed != .clock && feed.feed != .audio && feed.feed != .file {
                 if feed.feed == .system {
                     // Seeded as the app's Widget.init does; sampleSystem polls it.
                     if let v = feed.initial {
@@ -42,6 +42,7 @@ enum RenderOnce {
                 if feed.record, let v = signals.removeValue(forKey: name) { log.append(name, t: 0, value: v) }
             }
             sampleSystem(w, until: elapsed, into: &log, held: &signals)
+            let fileEvents = readFiles(w, in: config, until: elapsed, held: &signals)
             var audioFailed = false
             let audio = analyzeAudio(w, in: config, until: elapsed, held: &signals, failed: &audioFailed)
             let clockNames = w.signals.filter { $0.value.feed == .clock }.map(\.key)
@@ -80,6 +81,7 @@ enum RenderOnce {
                             movie.setSignalBank(audio.prefix + ".wave.l", audio.wave.left)
                             movie.setSignalBank(audio.prefix + ".wave.r", audio.wave.right)
                         }
+                        for e in fileEvents { movie.event(e.name, at: pacer.movieTime(e.t)) }
                         if let latest = log.latestTime {
                             movie.setSignal("sampletime", pacer.movieTime(latest))
                             movie.setSignal("samplestart", pacer.movieTime(log.samplesStart))
@@ -140,6 +142,43 @@ enum RenderOnce {
         return mismatches == 0 && unwritten == 0 ? 0 : 1
     }
 
+    /// The widget's file feeds as the app would have them `until` seconds
+    /// after it opened: a replay's lines up to then, or a live file's
+    /// whole tail with the widget opened `until` seconds ago (lines from
+    /// before that set who is running but are not events). Sets the
+    /// signals in `held`; answers the events.
+    static func readFiles(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double])
+        -> [(name: String, t: Double)]
+    {
+        var events: [(name: String, t: Double)] = []
+        for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed == .file {
+            let path = config.feedFileURL(feed)?.path ?? ""
+            let read = feed.replay ? LineTail.readAll(path) : LineTail.read(path, after: nil).map(\.lines)
+            var tracker = AgentTracker(slots: feed.slots, window: feed.window, stale: feed.stale)
+            var clock = AgentClock(replay: feed.replay)
+            let wall = Date().timeIntervalSince1970
+            switch read {
+            case .success(let lines):
+                var count = 0
+                for l in lines {
+                    guard let line = AgentLine.parse(l) else { continue }
+                    let t = clock.widgetTime(line, wallNow: wall, now: until)
+                    if t > until { break }
+                    count += 1
+                    for e in tracker.apply(line, at: t, events: feed.replay || t >= 0) {
+                        events.append(("\(name).\(e.name)", e.t))
+                    }
+                }
+                tracker.advance(now: until)
+                print("  \(w.name): file \(name): \(count) lines to t=\(formatNumber(until)) s, \(tracker.runningCount) running, \(events.count) events")
+            case .failure(let e):
+                print("  \(w.name): file \(name): \(e.message)")
+            }
+            for (k, v) in tracker.signals(prefix: name, now: until) { held[k] = v }
+        }
+        return events
+    }
+
     /// The widget's audio feed from a file, analyzed from the file's start
     /// to `until` seconds as the app would have heard it by then (the rows
     /// whose windows are complete; a file that loops goes round), and the
@@ -152,7 +191,7 @@ enum RenderOnce {
     {
         guard let (name, feed) = config.audioFeed(w) else { return nil }
         held["\(name).bands"] = Double(feed.bands)
-        guard let url = config.audioFileURL(feed) else {
+        guard let url = config.feedFileURL(feed) else {
             print("  \(w.name): audio \(name): the microphone is not opened by --render-once")
             return nil
         }

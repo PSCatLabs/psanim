@@ -71,6 +71,17 @@ public enum FeedKind: String, Decodable {
     /// Sound, from the microphone or a file (`file`): the audio contract's
     /// signals under the feed's name as prefix (docs/audio.md).
     case audio
+    /// A JSON-lines file (`file`) another program appends to, tailed every
+    /// `every` seconds (default 0.5) and read by its `format`: `agents`,
+    /// the lines hosts/agents/hook.zsh writes from Claude Code's hooks,
+    /// as signals and events under the feed's name as prefix.
+    case file
+}
+
+/// How a `file` feed reads its lines.
+public enum FileFormat: String, Decodable {
+    /// Claude Code agents starting and finishing (hosts/agents/hook.zsh).
+    case agents
 }
 
 public struct FeedConfig: Decodable, Equatable {
@@ -109,10 +120,23 @@ public struct FeedConfig: Decodable, Equatable {
     public var play: Bool
     /// An `audio` feed from a file: start again at its end (default true).
     public var loop: Bool
+    /// A `file` feed: how its lines are read (default `agents`).
+    public var format: FileFormat
+    /// A `file` feed: the seconds the `started` and `finished` counts span (default 10).
+    public var window: Double
+    /// A `file` feed: how many agents are drawn at once (default 8, 1 to 32).
+    public var slots: Int
+    /// A `file` feed: play the file from its first line at the widget's
+    /// start, at the pace it was written, instead of following its end.
+    public var replay: Bool
+    /// A `file` feed: seconds after which an agent still running is
+    /// forgotten (its session died without saying so; default 7200).
+    public var stale: Double
 
     enum CodingKeys: String, CodingKey {
         case feed, command, url, path, every, timeout, cwd, map, initial, metric, interface, record
         case file, bands, play, loop
+        case format, window, slots, replay, stale
         case otherwise = "default"
     }
 
@@ -122,7 +146,7 @@ public struct FeedConfig: Decodable, Equatable {
         command = try c.decodeIfPresent(String.self, forKey: .command)
         url = try c.decodeIfPresent(String.self, forKey: .url)
         path = try c.decodeIfPresent(String.self, forKey: .path)
-        every = try c.decodeIfPresent(Double.self, forKey: .every) ?? (feed == .system ? 1 : 60)
+        every = try c.decodeIfPresent(Double.self, forKey: .every) ?? (feed == .system ? 1 : feed == .file ? 0.5 : 60)
         timeout = try c.decodeIfPresent(Double.self, forKey: .timeout) ?? min(30, max(1, every))
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         map = try c.decodeIfPresent([String: Double].self, forKey: .map) ?? [:]
@@ -135,11 +159,18 @@ public struct FeedConfig: Decodable, Equatable {
         bands = try c.decodeIfPresent(Int.self, forKey: .bands) ?? AudioContract.defaultBands
         play = try c.decodeIfPresent(Bool.self, forKey: .play) ?? true
         loop = try c.decodeIfPresent(Bool.self, forKey: .loop) ?? true
+        format = try c.decodeIfPresent(FileFormat.self, forKey: .format) ?? .agents
+        window = try c.decodeIfPresent(Double.self, forKey: .window) ?? 10
+        slots = try c.decodeIfPresent(Int.self, forKey: .slots) ?? 8
+        replay = try c.decodeIfPresent(Bool.self, forKey: .replay) ?? false
+        stale = try c.decodeIfPresent(Double.self, forKey: .stale) ?? 7200
         switch feed {
         case .command where command == nil:
             throw DecodingError.dataCorruptedError(forKey: .command, in: c, debugDescription: "a command feed needs `command`")
         case .http where url == nil:
             throw DecodingError.dataCorruptedError(forKey: .url, in: c, debugDescription: "an http feed needs `url`")
+        case .file where file?.isEmpty != false:
+            throw DecodingError.dataCorruptedError(forKey: .file, in: c, debugDescription: "a file feed needs `file`, a path")
         case .system where metric == nil:
             throw DecodingError.dataCorruptedError(
                 forKey: .metric, in: c,
@@ -168,17 +199,41 @@ public struct FeedConfig: Decodable, Equatable {
                 throw DecodingError.dataCorruptedError(forKey: .file, in: c, debugDescription: "`file` is a path")
             }
         } else {
-            let given = [CodingKeys.file, .bands, .play, .loop].filter { c.contains($0) }
+            let given = [CodingKeys.bands, .play, .loop].filter { c.contains($0) } + (feed == .file || !c.contains(.file) ? [] : [.file])
             if let k = given.first {
                 throw DecodingError.dataCorruptedError(
-                    forKey: k, in: c, debugDescription: "`\(k.stringValue)` is for an audio feed")
+                    forKey: k, in: c, debugDescription: "`\(k.stringValue)` is for an audio feed\(k == .file ? " or a file feed" : "")")
+            }
+        }
+        if feed == .file {
+            if record {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .record, in: c, debugDescription: "a file feed sets its signals; it does not record them")
+            }
+            if initial != nil {
+                throw DecodingError.dataCorruptedError(forKey: .initial, in: c, debugDescription: "a file feed has no `initial`")
+            }
+            if !(window > 0 && window <= 3600) {
+                throw DecodingError.dataCorruptedError(forKey: .window, in: c, debugDescription: "`window` is above 0 and at most 3600 seconds")
+            }
+            if !(1...32).contains(slots) {
+                throw DecodingError.dataCorruptedError(forKey: .slots, in: c, debugDescription: "`slots` is 1 to 32")
+            }
+            if !(stale > 0) {
+                throw DecodingError.dataCorruptedError(forKey: .stale, in: c, debugDescription: "`stale` is above 0 seconds")
+            }
+        } else {
+            let given = [CodingKeys.format, .window, .slots, .replay, .stale].filter { c.contains($0) }
+            if let k = given.first {
+                throw DecodingError.dataCorruptedError(
+                    forKey: k, in: c, debugDescription: "`\(k.stringValue)` is for a file feed")
             }
         }
         if record && feed == .clock {
             throw DecodingError.dataCorruptedError(forKey: .record, in: c, debugDescription: "a clock feed is not recorded")
         }
         // A system reading is cheap, so it may be taken more often than a command.
-        let least = feed == .system ? 0.25 : 1
+        let least = feed == .system ? 0.25 : feed == .file ? 0.1 : 1
         if !(every >= least && every <= 86400) {
             throw DecodingError.dataCorruptedError(
                 forKey: .every, in: c, debugDescription: "`every` is \(formatNumber(least)) to 86400 seconds")
@@ -260,7 +315,9 @@ public struct WidgetConfig: Decodable, Equatable {
         if timeoutMs <= 0 {
             throw DecodingError.dataCorruptedError(forKey: .timeoutMs, in: c, debugDescription: "`timeout_ms` is above 0")
         }
-        let forced = timeMode(asked: time, recorded: signals.values.contains(where: \.record), widget: name)
+        // A file feed's events are stamped with the widget's clock, which
+        // only `run` keeps in step, as a recorded signal's readings are.
+        let forced = timeMode(asked: time, recorded: signals.values.contains { $0.record || $0.feed == .file }, widget: name)
         time = forced.mode
         if let note = forced.note { FileHandle.standardError.write(Data((note + "\n").utf8)) }
     }
@@ -343,8 +400,8 @@ public struct HostConfig: Decodable, Equatable {
         widget.signals.first { $0.value.feed == .audio }.map { ($0.key, $0.value) }
     }
 
-    /// An audio feed's file, resolved against the config's directory.
-    public func audioFileURL(_ feed: FeedConfig) -> URL? {
+    /// An audio or file feed's file, resolved against the config's directory.
+    public func feedFileURL(_ feed: FeedConfig) -> URL? {
         guard let s = feed.file else { return nil }
         let expanded = (s as NSString).expandingTildeInPath
         if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
