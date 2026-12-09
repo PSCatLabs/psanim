@@ -67,7 +67,13 @@
 
 /scene {
   panel 1 eq { /bg role 0 0 width height height 7 div rrect fill } if
-  /tod start sig daytime def
+  % On a signal, read only as finely as the text shows (seconds or
+  % minutes), so a still sign draws once per visible change (#181).
+  /tod sig null eq { start sig daytime } {
+    sig dup type /stringtype eq { cvn } if
+    showsec 1 eq { 1 } { 60 } ifelse signalfloor
+    dup 86400 div floor 86400 mul sub
+  } ifelse def
   /txt tod fmtday showsec 1 eq { } { 0 5 getinterval } ifelse def
   /n 0 def txt text
   /period n gap cvi add def

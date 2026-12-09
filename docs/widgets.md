@@ -394,20 +394,31 @@ psanim owns every word that reads the clock or the host's inputs, so it
 records the reads as the frame runs (`crates/psanim/src/reads.rs`):
 
 - **The clock.** `now`, `progress`, `globaltime`, `frame`, `stepnow`,
-  `signaltime`, `realtime`, every time scope (`during`, `delayed`, a
-  reel's clip, a storyboard's beat), a component's clock, the particles,
-  `wiggle` and the other words that read the moment all go through a few
-  accessors of the engine's context, which set one flag. The clock fields
-  are private to that context, so a new word that reads them goes through
-  an accessor or does not compile. `span` and `duration` are lengths, not
-  reads of the clock. Reading the clock is coarse on purpose: a scene
-  that opens a time scope reads it even if nothing in the scope would
-  change, and draws every frame, as before.
+  `signaltime`, `realtime`, a time scope that decides by the time what
+  runs (a reel's clip, a storyboard's beat, `sequence`), a component's
+  clock, the particles, `wiggle` and the other words that read the
+  moment all go through a few accessors of the engine's context, which
+  set one flag. The clock fields are private to that context, so a new
+  word that reads them goes through an accessor or does not compile.
+  `span` and `duration` are lengths, not reads of the clock. Opening a
+  scope that only shifts or bends the clock (`delayed`, `timescaled`,
+  `looped`, `pingpong`, `reversed`, `globally`) is not a read; reading
+  the time inside it is. Inside `attime` and `timewindow` the time is
+  given, not the clock's, so reading it there is not a read of the clock
+  either (#181).
+- **Windows.** `during`, `after` and `before` in the movie's own scene
+  keep only whether their window is open, as placing does: a still body
+  sleeps until the window opens or closes. Nested in another scope or
+  inside a component they read the clock.
 - **Placing a component** in the movie's own scene keeps only whether the instance is drawn (before its `/At`, past its end), not the clock: its own reads count, so a still instance sleeps (inside a time scope or another component, placing reads the clock).
-- **The inputs.** `signal`, `signalago`, `signalat`, `signalseries`,
+- **The inputs.** `signal`, `signalfloor`, `signalago`, `signalat`, `signalseries`,
   `signalbetween`, `hassignal`, `sinceevent` and `eventcount` are each
-  kept with the answer they gave (a series as a hash), up to 4096 reads
-  a frame. To decide, the engine asks each again, against the signals and
+  kept with the answer they gave (a series with every reading, compared
+  exactly), up to 4096 different reads a frame: a read already kept with
+  the same answer (a loop going round a few signals) is kept once.
+  `signalfloor` keeps the value rounded down to its step, so a clock
+  showing whole seconds reads a new value once a second though the host
+  sets the signal every frame. To decide, the engine asks each again, against the signals and
   events as they are now and at the new time, exactly as the word would.
   So `/build signal` on a held value answers the same at any time;
   `/click eventcount` stays the same until a click lands; `/click
@@ -437,7 +448,7 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   frame, and checks the pixels match at every frame.
 
 Anything unknown is a change: no frame drawn yet, a failed frame, a
-poisoned movie, a frame that read more than 4096 inputs. Motion blur is
+poisoned movie, a frame that read more than 4096 different inputs. Motion blur is
 covered (each sample's reads are asked at that sample's time). A test
 (`crates/psanim/tests/sleep.rs`) renders anyway every time the engine
 says a frame is unchanged and checks the pixels are equal, on small
@@ -456,20 +467,48 @@ read the clock and render as before. In the macOS host (`--timer
 --stats`, fixed feeds) the green build light at 15 fps rendered 297
 frames before and 1 after (`hosts/macos/README.md`).
 
+Clocks (#181), measured in the macOS host (`--timer --stats`, 30 fps,
+seven clocks on the `clock` feed in one process, 59 s from 5 s after
+launch, 22d6aa8 against this change), frames drawn a second:
+
+| Clock | Before | After | Pixels changed, before |
+|---|---|---|---|
+| `clock-digital`, seconds, no blink | 29.5 | 1.00 | 1.0 |
+| `clock-digital`, blinking colons | 30.0 | 2.00 | 2.0 |
+| `clock-digital`, minutes, no blink | 30.0 | 0.02 (one a minute) | 0 |
+| `clock-ledsign`, `/Scroll 0` | 30.0 | 1.00 | 1.0 |
+| `clock-ledsign`, scrolling | 30.0 | 30.0 | 14.0 |
+| `clock-analog` | 30.0 | 30.0 | 7.7 |
+| `clock-morph` | 30.0 | 30.0 | 19.0 |
+
+After, none of the frames drawn had the same pixels as the one before:
+each was a visible change, and each still clock drew as many as its
+picture changed before.
+
 What it relies on: a frame is a function of its time and inputs, which
 is the contract of a pure movie. A frame that reads a file, or keeps
 state in global VM from one frame to the next, is assumed unchanged when
-those change. Skipped frames print nothing.
+those change. Skipped frames print nothing: a frame the host skips runs
+no PostScript, so it adds nothing to `psanim_output` (`take_output`)
+and no text warnings; a host that shows the output sees it only from
+frames it drew. A movie that prints every frame for a log should not
+expect a line per tick from a sleeping widget.
+
+A sleeping movie gives back its spare layer pages once they pass 8 MiB
+(a screen-sized canvas holds a few), so many widgets resting in one
+process do not each hold their layers' worth; smaller ones stay, so a
+clock that wakes once a second allocates none.
 
 What it does not do:
 
-- **Clocks still draw at their fps.** The catalog's clocks read the
-  `clock` signal, which the host sets to the second with its fraction
-  every frame, so every frame reads a new value. A digital clock showing
-  whole seconds still draws at its `fps`. Sleeping through that needs the
-  host to feed a coarser clock, or the program to declare how coarse its
-  picture is (a `/Wake` rate: "my picture changes at most once a second"),
-  which trusts the author; neither is built.
+- **Clocks that move within a second draw at their fps.** The `clock`
+  signal is set to the second with its fraction every frame. The digital
+  clock and the LED sign with `/Scroll 0` read it with `signalfloor`, as
+  finely as they show it, so they draw once per visible change (#181):
+  in the macOS host at 30 fps, see the measurement below. The analog
+  clock (its gliding minute hand, the second hand's overshoot), the
+  morphing clock (its melt) and a scrolling LED sign move within the
+  second and still draw at their `fps`.
 - **Comparing pixels after rendering** costs the render and saves only
   the copy to the canvas. The macOS host does it anyway, so an identical
   image is never set on the menu-bar button.

@@ -71,18 +71,144 @@ fn a_still_scene_sleeps_and_one_that_reads_the_clock_does_not() {
 }
 
 #[test]
-fn span_and_duration_are_not_reads_of_the_clock_but_scopes_are() {
+fn span_and_duration_are_not_reads_of_the_clock() {
     let mut m = load(
         "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
          /scene { span duration add pop 0 0 8 8 rectfill } def",
     );
     assert!(check(&mut m, 0.0, 1.0, |_| {}));
-    // A time scope reads the clock to decide what runs.
+}
+
+fn scoped(scene: &str) -> Movie {
+    load(&format!(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /scene {{ {scene} }} def"
+    ))
+}
+
+/// #181: opening a time scope that only shifts or bends the clock is not
+/// a read of it; reading the time inside is.
+#[test]
+fn a_scope_that_only_shifts_the_clock_is_not_a_read_of_it() {
+    for scope in [
+        "1 { X } delayed",
+        "2 { X } timescaled",
+        "0.7 { X } looped",
+        "0.7 { X } pingpong",
+        "{ X } reversed",
+        "{ X } globally",
+        "1 { span pop X } delayed",
+        "1 { 0.5 { X } delayed } delayed",
+    ] {
+        let still = scope.replace('X', "0 0 8 8 rectfill");
+        let mut m = scoped(&still);
+        for (t0, t1) in [(0.0, 1.5), (1.5, 3.9), (3.9, 0.2)] {
+            assert!(check(&mut m, t0, t1, |_| {}), "{still} {t0} -> {t1}");
+        }
+        assert!(!reads(&m).time, "{still}");
+        let moving = scope.replace('X', "now 3 mul 0 4 4 rectfill");
+        let mut m = scoped(&moving);
+        assert!(!check(&mut m, 0.0, 1.5, |_| {}), "{moving}");
+        assert!(reads(&m).time, "{moving}");
+    }
+}
+
+/// #181: `attime` and `timewindow` give their time: reading it inside is
+/// not a read of the clock, unless the time given came from the clock.
+#[test]
+fn a_given_time_is_not_a_read_of_the_clock() {
+    for scope in [
+        "1.25 { X } attime",
+        "0.5 2 { X } timewindow",
+        "1.25 { 0.25 { X } delayed } attime",
+        "1.25 { 0.5 { X } looped } attime",
+        "1.25 { 1 2 { X } during } attime",
+        "1.25 { 1 { X } after } attime",
+        "1.25 { [ 1 { 0 0 2 2 rectfill } 1 { X } ] sequence } attime",
+    ] {
+        let s = scope.replace('X', "now 3 mul 0 4 4 rectfill progress pop");
+        let mut m = scoped(&s);
+        for (t0, t1) in [(0.0, 1.5), (1.5, 3.9), (3.9, 0.2)] {
+            assert!(check(&mut m, t0, t1, |_| {}), "{s} {t0} -> {t1}");
+        }
+        assert!(!reads(&m).time, "{s}");
+    }
+    // A time taken from the clock moves.
+    for s in [
+        "now { now 3 mul 0 4 4 rectfill } attime",
+        "1 { globaltime 3 mul 0 4 4 rectfill } attime",
+        "1 { { now 3 mul 0 4 4 rectfill } globally } attime",
+        "1 { frame 0 4 4 rectfill } attime",
+    ] {
+        let mut m = scoped(s);
+        assert!(!check(&mut m, 0.0, 1.5, |_| {}), "{s}");
+        assert!(reads(&m).time, "{s}");
+    }
+    // A component placed at a given time still reads its own clock.
     let mut m = load(
-        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
-         /scene { 1 { 0 0 8 8 rectfill } delayed } def",
+        "<< /Size [32 16] /Duration 4 /FPS 10 >> animation
+         /ticker << /Size [10 10] /Duration 2 /Scene { now 5 mul 0 5 5 rectfill } >> component
+         /scene { 1 { /ticker << /Box [0 0 16 16] >> place } attime } def",
     );
-    assert!(!check(&mut m, 0.0, 1.5, |_| {}));
+    for (t0, t1) in [(0.0, 1.5), (1.5, 3.9)] {
+        check(&mut m, t0, t1, |_| {});
+    }
+}
+
+/// #181: `during`, `after` and `before` in the movie's own scene keep only
+/// whether their window is open, so a still body sleeps until the window
+/// opens or closes; a body that reads its clock does not.
+#[test]
+fn a_window_in_the_scene_sleeps_until_it_opens_or_closes() {
+    for (scope, edges) in [
+        ("1 2.5 { X } during", &[1.0, 2.5][..]),
+        ("1 { X } after", &[1.0][..]),
+        ("2.5 { X } before", &[2.5][..]),
+    ] {
+        let still = scope.replace('X', "0 0 8 8 rectfill span pop");
+        let mut m = scoped(&still);
+        // Within one side of every edge: asleep. Across one: awake.
+        let times = [0.0, 0.5, 0.95, 1.0, 1.05, 2.0, 2.45, 2.5, 2.55, 3.5];
+        for w in times.windows(2) {
+            let (t0, t1) = (w[0], w[1]);
+            let crosses = edges.iter().any(|&e| (t0 < e) != (t1 < e));
+            assert_eq!(
+                check(&mut m, t0, t1, |_| {}),
+                !crosses,
+                "{still} {t0} -> {t1}"
+            );
+        }
+        assert!(!reads(&m).time, "{still}");
+        let moving = scope.replace('X', "now 3 mul 0 4 4 rectfill");
+        let mut m = scoped(&moving);
+        assert!(!check(&mut m, 1.2, 1.3, |_| {}), "{moving}");
+    }
+    // Nested, or inside another scope: a read of the clock.
+    for s in [
+        "1 3 { 0.5 1 { 0 0 8 8 rectfill } during } during",
+        "0.5 { 1 3 { 0 0 8 8 rectfill } during } delayed",
+    ] {
+        let mut m = scoped(s);
+        for w in [0.0, 3.6, 2.0, 1.2, 1.4, 1.6].windows(2) {
+            check(&mut m, w[0], w[1], |_| {});
+        }
+        assert!(reads(&m).time, "{s}");
+    }
+}
+
+/// #181: under motion blur each sample asks its window at its own time, so
+/// a frame whose shutter straddles an edge is drawn.
+#[test]
+fn a_blurred_window_wakes_when_a_sample_crosses_its_edge() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 /MotionBlur 4 /Shutter 0.5 >> animation
+         /scene { 1 2 { 0 0 8 8 rectfill } during } def",
+    );
+    for w in [0.5, 0.9, 0.98, 1.02, 1.5, 1.97, 2.1].windows(2) {
+        check(&mut m, w[0], w[1], |_| {});
+    }
+    // Wholly inside: asleep.
+    assert!(check(&mut m, 1.2, 1.6, |_| {}));
 }
 
 #[test]
@@ -578,11 +704,27 @@ fn a_failed_frame_is_never_unchanged() {
     );
 }
 
+/// #181: a read already kept is not kept again, wherever it came, so a
+/// loop going round two signals sleeps instead of reaching the cap.
+#[test]
+fn a_loop_over_signals_keeps_each_read_once() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
+         /scene { 0 1 5000 { pop /level signal pop /other signal pop } for
+                  /level signal 0 0 setrgbcolor 0 0 4 4 rectfill } def",
+    );
+    m.set_signal("level", 0.5);
+    assert!(check(&mut m, 0.0, 1.0, |_| {}));
+    assert!(reads(&m).complete);
+    assert!(!check(&mut m, 1.0, 1.0, |m| m.set_signal("other", 1.0)));
+    assert!(!check(&mut m, 1.0, 1.0, |m| m.set_signal("level", 0.75)));
+}
+
 #[test]
 fn a_frame_that_reads_too_much_is_always_drawn() {
     let mut m = load(
         "<< /Size [16 8] /Duration 4 /FPS 10 >> animation
-         /scene { 0 1 5000 { /s exch def /level signal pop /other signal pop } for 0 0 4 4 rectfill } def",
+         /scene { 0 1 5000 { /level exch 1000 div signalago pop } for 0 0 4 4 rectfill } def",
     );
     pixels(&mut m, 0.0);
     assert!(!reads(&m).complete);
@@ -780,4 +922,84 @@ fn a_frame_reading_64_bands_sleeps_when_none_changed() {
         &changed
     )));
     assert!(check(&mut m, 1.2, 1.2, |_| {}));
+}
+
+/// #181: the catalog's still clocks read the `clock` signal only as finely
+/// as they show it (`signalfloor`), so a host that sets it every frame
+/// gets one drawn frame per visible change.
+#[test]
+fn a_clock_on_the_signal_sleeps_until_its_picture_changes() {
+    // (entry, params, clock values each frame, whether each is unchanged
+    // from the one before)
+    type Case = (
+        &'static str,
+        &'static [(&'static str, f64)],
+        &'static [(f64, bool)],
+    );
+    let cases: &[Case] = &[
+        (
+            "clock-digital",
+            &[],
+            &[
+                (3600.1, false),
+                (3600.3, true),
+                (3600.49, true),
+                (3600.5, false),
+                (3600.9, true),
+                (3601.0, false),
+            ],
+        ),
+        (
+            "clock-digital",
+            &[("Blink", 0.0)],
+            &[
+                (3600.1, false),
+                (3600.6, true),
+                (3600.99, true),
+                (3601.0, false),
+            ],
+        ),
+        (
+            "clock-digital",
+            &[("Blink", 0.0), ("Seconds", 0.0)],
+            &[
+                (3600.0, false),
+                (3601.0, true),
+                (3659.9, true),
+                (3660.0, false),
+            ],
+        ),
+        (
+            "clock-ledsign",
+            &[("Scroll", 0.0)],
+            &[(3600.1, false), (3600.8, true), (3601.0, false)],
+        ),
+        // Scrolling moves on the movie's clock: never asleep.
+        ("clock-ledsign", &[], &[(3600.1, false), (3600.2, false)]),
+    ];
+    for (name, params, steps) in cases {
+        let mut opts = Options {
+            scale: psanim::Scale::Factor(0.25),
+            ..Options::default()
+        };
+        opts.params
+            .insert("Signal".into(), Param::Text("clock".into()));
+        for (k, v) in *params {
+            opts.params.insert((*k).into(), Param::Number(*v));
+        }
+        let mut m = Movie::load(psanim::catalog::source(name).unwrap(), &opts).unwrap();
+        let mut t = 1.0;
+        for (i, &(clock, want)) in steps.iter().enumerate() {
+            let t0 = t;
+            t += 0.1;
+            let same = if i == 0 {
+                m.set_signal("clock", clock);
+                pixels(&mut m, t);
+                false
+            } else {
+                check(&mut m, t0, t, |m| m.set_signal("clock", clock))
+            };
+            assert_eq!(same, want, "{name} {params:?} at clock {clock}");
+        }
+    }
 }

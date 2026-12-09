@@ -224,6 +224,25 @@ In the browser player the host sets `mousex`, `mousey` (canvas units) and
 `mousedown` before each frame; the same program runs offline with those
 signals read from a file, or 0.
 
+### Sleeping as a live widget
+
+A live host (a page's widget, the macOS menu bar) skips a frame when the
+engine says it would draw the same picture: it read no clock, and every
+signal and event it read answers as before. To let a widget sleep:
+
+- Read a signal no finer than the picture shows: `/clock 1 signalfloor`
+  is the time of day in whole seconds, so a clock showing seconds draws
+  once a second though the host sets `clock` every frame.
+- A still thing inside `during`, `after` or `before` in the scene, or in
+  any scope that only shifts the clock (`delayed`, `looped`), sleeps;
+  reading `now` or `progress` inside does not.
+- **It sleeps wrongly** when the picture depends on anything the engine
+  does not see: state kept in global VM or in a dictionary from one frame
+  to the next, a string written into inside a procedure body (strings
+  are not restored between frames), a file read in the scene. Keep such
+  state out of a widget's scene, or read the clock (`now pop`) in it so
+  it always draws.
+
 ## Time of day
 
 A movie must not read the wall clock: it is a pure function of its own
