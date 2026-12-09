@@ -207,7 +207,8 @@ reading after it, among those that have read since (0 when there has
 been no gap, as in `--render-once`). A window read from `samplestart` on
 joins only readings that follow each other. A signal read less often
 than the others (a longer `every`, or a rate's first value one interval
-late) moves `samplestart` on when its first reading comes. `widgets/monitor.ps` starts its sparklines there, so after a lock
+late) moves `samplestart` on when its first reading comes; until then
+its track holds its last reading from before the gap. `widgets/monitor.ps` starts its sparklines there, so after a lock
 they begin again at the right of the card and fill in. A reading taken
 before the stop and delivered after it is dropped. Recording needs `"time":
 "run"`: on a loop the movie's clock goes back, and a reading earlier than
