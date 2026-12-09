@@ -814,3 +814,121 @@ fn check_names_the_procedure_that_left_an_operand() {
     );
     assert_eq!(result["error"]["stack"], serde_json::json!(["7"]));
 }
+
+/// `render --poster` and `--contact-sheet` write the bytes `frame` and
+/// `sheet` would, for a movie of each mode, without the film being played
+/// again for them (#403).
+#[test]
+fn render_writes_the_poster_and_sheet_frame_and_sheet_would() {
+    let movies = [
+        (
+            "still_pure",
+            "<< /Size [64 48] /Duration 2 /FPS 10 >> animation
+/scene { 1 0 0 setrgbcolor now 20 mul 10 20 20 rectfill } def"
+                .to_string(),
+        ),
+        (
+            "still_stateful",
+            "<< /Size [64 48] /Duration 2 /FPS 10 >> animation
+/x 0 def /v 1 def
+/step { /x x v add def x 50 gt x 0 lt or { /v v neg def } if } def
+/scene { 0 0 1 setrgbcolor x 14 20 20 rectfill } def"
+                .to_string(),
+        ),
+        (
+            "still_persistent",
+            "<< /Size [64 48] /Duration 2 /FPS 10 /Persist true /Background [1 1 1] >> animation
+/scene { 0 setgray 0.1 setalpha now 30 mul 10 8 30 rectfill } def"
+                .to_string(),
+        ),
+    ];
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let run = |args: &[&std::ffi::OsStr]| {
+        let (code, r, stderr) = run_raw(args);
+        assert_eq!(code, 0, "{args:?}: {r} {stderr}");
+        r
+    };
+    for (name, source) in &movies {
+        let ps = movie(name, source);
+        let file = |what: &str| dir.join(format!("{name}_{what}"));
+        let (frames, poster, sheet) = (file("frames"), file("poster.png"), file("sheet.png"));
+        let _ = std::fs::remove_dir_all(&frames);
+        let r = run(&[
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            frames.as_os_str(),
+            "--poster".as_ref(),
+            poster.as_os_str(),
+            "--poster-at".as_ref(),
+            "1.25".as_ref(),
+            "--contact-sheet".as_ref(),
+            sheet.as_os_str(),
+            "--count".as_ref(),
+            "5".as_ref(),
+            "--thumb".as_ref(),
+            "40".as_ref(),
+            "--cols".as_ref(),
+            "3".as_ref(),
+        ]);
+        assert_eq!(r["poster"]["frame"], 12, "{name}: {r}");
+        assert_eq!(
+            r["contact_sheet"]["frames"],
+            serde_json::json!([0, 5, 10, 14, 19]),
+            "{r}"
+        );
+        let (want_poster, want_sheet) = (file("want_poster.png"), file("want_sheet.png"));
+        run(&[
+            "frame".as_ref(),
+            ps.as_os_str(),
+            "--at".as_ref(),
+            "1.25".as_ref(),
+            "-o".as_ref(),
+            want_poster.as_os_str(),
+        ]);
+        run(&[
+            "sheet".as_ref(),
+            ps.as_os_str(),
+            "--count".as_ref(),
+            "5".as_ref(),
+            "--thumb".as_ref(),
+            "40".as_ref(),
+            "--cols".as_ref(),
+            "3".as_ref(),
+            "-o".as_ref(),
+            want_sheet.as_os_str(),
+        ]);
+        let read = |p: &PathBuf| std::fs::read(p).unwrap();
+        assert!(
+            read(&poster) == read(&want_poster),
+            "{name}: the poster differs from `frame`'s"
+        );
+        assert!(
+            read(&sheet) == read(&want_sheet),
+            "{name}: the sheet differs from `sheet`'s"
+        );
+        assert!(
+            read(&poster) == read(&frames.join("frame_00012.png")),
+            "{name}"
+        );
+    }
+    // Flags that need another flag, and a poster outside the frames rendered.
+    let ps = movie("still_usage", &format!("{HEAD}{SCENE}"));
+    let out = dir.join("still_usage_frames");
+    for extra in [
+        &["--poster-at", "0.5"][..],
+        &["--count", "4"][..],
+        &["--poster", "p.png", "--poster-at", "0.9", "--to", "0.5"][..],
+    ] {
+        let mut all: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        all.extend(extra.iter().map(|a| std::ffi::OsStr::new(*a)));
+        let (code, r, _) = run_raw(&all);
+        assert_eq!(code, 2, "{extra:?}: {r}");
+        assert_eq!(r["error"]["kind"], "usage", "{extra:?}: {r}");
+    }
+}

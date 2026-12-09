@@ -38,7 +38,7 @@ is kept per command; past that the text ends with
 |---|---|---|
 | `--at T[,T...]` | times in seconds | frame, sheet |
 | `--frame K[,K...]` | frame indices | frame, sheet |
-| `--count N` | N frames spread evenly (12 for sheet, 16 for check) | sheet, check |
+| `--count N` | N frames spread evenly (12 for sheet, 16 for check) | sheet, check, render with `--contact-sheet` |
 | `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
 | `--all` | every frame | check |
@@ -78,6 +78,30 @@ a header ending in `!` is an event track. `--audio FILE` and
 quality (lower is better; default 16 for MP4, 28 for WebM). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
+
+### A poster and a contact sheet in the same run
+
+`render --poster FILE.png --poster-at T` also writes the frame at T
+seconds (default 0), and `render --contact-sheet FILE.png` (with
+`--count`, `--cols`, `--thumb`) the contact sheet of the frames rendered.
+They are the bytes `psanim frame --at T` and `psanim sheet` would write
+of the same movie, with the same options. The poster is one of the
+video's own frames, so it is at the video's size (`frame` defaults to
+scale 1, as `render` does), and it must be one of the frames rendered
+(`--from`/`--to`). The sheet's frames are drawn at thumbnail size,
+since a frame drawn small is not the same pixels as a large one scaled
+down, by a second copy of the movie on a thread beside the video's.
+
+What this saves is a stateful or persistent movie's replay: `frame` and
+`sheet` each play such a movie from the start to reach their frames, on
+one core. Here the poster costs nothing, and the sheet runs on a core
+the video leaves idle. The gallery's build uses it
+(`scripts/build_gallery.sh`).
+
+```sh
+psanim render film.ps -o film.mp4 --poster poster.png --poster-at 12 \
+  --contact-sheet sheet.png --count 12 --thumb 400
+```
 
 ### A soundtrack
 
