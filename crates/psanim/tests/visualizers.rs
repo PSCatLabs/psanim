@@ -728,7 +728,14 @@ fn the_named_visualizers_fill_the_shape() {
         })
         .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
-    for want in ["bars", "spectrum", "starfield", "synthwave", "tunnel"] {
+    for want in [
+        "bars",
+        "spectrum",
+        "starfield",
+        "synthwave",
+        "tunnel",
+        "harmonograph",
+    ] {
         assert!(filling.iter().any(|f| f == want), "{want} takes /Aspect");
     }
     let docs = std::fs::read_to_string(root().join("docs/widgets-guide/writing.md")).unwrap();
