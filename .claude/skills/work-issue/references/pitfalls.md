@@ -655,6 +655,10 @@ earlier run's files; resume decisions are made from GitHub state
   it deletes other runs' files, and an unset or wrong variable turns the glob
   into something far worse. Remove only a directory you created (`rm -rf
   "<exact dir>"`) once the run is finished.
+- **psanim: the identity check is `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4`**
+  (`docs/merge-checklist.md`, before-merge item 1): every film, widget and
+  visualizer with a frozen binary and the branch's, frame by frame, as a
+  table. Do not write a one-off sweep script.
 - **Step 5.5's `rebase origin/main` is a no-op when the branch is already up
   to date.** Do not treat "Current branch is up to date" as a problem.
 - **Run the gate in the foreground when the last one took under ~60 s**
