@@ -65,7 +65,8 @@ COMMANDS
            the heaviest frame. The first thing to run on a new or edited program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
   sheet    Render several frames onto one labelled contact sheet PNG.
-  render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs.
+  render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
+           --poster and --contact-sheet, write a still and a sheet in the same run.
   bench    Time loading and rendering, per frame and on all cores.
   api      Print the animation vocabulary. `psanim api tween` shows one word.
   catalog  List the ready-made elements a movie can place as components.
@@ -78,7 +79,7 @@ COMMANDS
 SELECTING FRAMES
   --at T[,T...]       times in seconds          (frame, sheet)
   --frame K[,K...]    frame indices             (frame, sheet)
-  --count N           N frames spread evenly    (sheet; default 12)
+  --count N           N frames spread evenly    (sheet, render --contact-sheet; default 12)
   --from T --to T     a time range       (sheet, render, check, bench)
   --seam N            the last N frames then the first N: a loop's join   (sheet)
   --sweep N           scan exactly N runs of frames for pops, on any machine (check)
@@ -108,6 +109,10 @@ OUTPUT
   --crf N             video quality, lower is better (default 16 for mp4, 28 for webm)
   --cols N            contact sheet columns (default 4)
   --thumb PX          contact sheet thumbnail width (default 320)
+  --poster FILE.png   also write one of the render's frames, as `frame` would  (render)
+  --poster-at T       the poster's time in seconds (default 0)                  (render)
+  --contact-sheet FILE.png  also write the sheet `sheet` would of the same frames,
+                      drawn at thumbnail size on a thread beside the video  (render)
 
 SAFETY
   --untrusted         for programs you did not write: bounded steps, time and
@@ -437,8 +442,68 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
         .clone()
         .unwrap_or_else(|| format!("{}_sheet.png", name_of(&path)).into());
     let started = Instant::now();
+    let made = contact_sheet(
+        first,
+        &source,
+        &opts,
+        &frames,
+        c.threads,
+        cols,
+        thumb,
+        &name_of(&path),
+        &mut printed,
+    );
+    // What was printed is the best clue to a frame that failed, too.
+    report_printed(&printed, c.json);
+    let made = made?;
+    write_file(&out, &made.png)?;
+    let elapsed = started.elapsed().as_secs_f64();
+    if c.json {
+        outln!(
+            "{}",
+            json!({"ok": true, "output": out, "frames": frames, "width": made.width, "height": made.height,
+                   "seconds": elapsed, "printed": printed.text, "output_truncated": printed.truncated})
+        );
+    } else if !c.quiet {
+        eprintln!(
+            "wrote {} ({} frames, {}x{}, {:.2} s)",
+            out.display(),
+            frames.len(),
+            made.width,
+            made.height,
+            elapsed
+        );
+    }
+    Ok(())
+}
+
+/// A contact sheet, encoded.
+struct SheetPng {
+    png: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+/// The contact sheet of `frames` of the movie `first` (loaded from
+/// `source` with `opts`, at thumbnail size), composed and encoded: what
+/// `psanim sheet` writes, and `render --contact-sheet` too, so the two are
+/// the same bytes. What the frames print is appended to `printed`, also
+/// when one fails.
+#[allow(clippy::too_many_arguments)]
+fn contact_sheet(
+    first: Movie,
+    source: &str,
+    opts: &Options,
+    frames: &[u64],
+    threads: usize,
+    cols: usize,
+    thumb: u32,
+    name: &str,
+    printed: &mut psanim::Printed,
+) -> Result<SheetPng, Fail> {
+    let meta = first.meta().clone();
     let mut stills = Vec::new();
-    let rendered = render_frames_from(first, &source, &opts, &frames, c.threads, |f: Rendered| {
+    render_frames_from(first, source, opts, frames, threads, |f: Rendered| {
         stills.push(Still {
             index: f.index,
             time: f.time,
@@ -448,39 +513,49 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
         });
         printed.append(&f.printed);
         Ok(())
-    });
-    // What was printed is the best clue to a frame that failed, too.
-    report_printed(&printed, c.json);
-    rendered?;
-    let title = sheet::default_title(&meta, &name_of(&path));
+    })?;
+    let title = sheet::default_title(&meta, name);
     let page =
         sheet::compose(&stills, cols, thumb, Some(&title), matte(&meta)).map_err(Fail::Output)?;
     let png = psanim::encode_png(&page).map_err(|e| Fail::Output(e.to_string()))?;
-    write_file(&out, &png)?;
-    let elapsed = started.elapsed().as_secs_f64();
-    if c.json {
-        outln!(
-            "{}",
-            json!({"ok": true, "output": out, "frames": frames, "width": page.width(), "height": page.height(),
-                   "seconds": elapsed, "printed": printed.text, "output_truncated": printed.truncated})
-        );
-    } else if !c.quiet {
-        eprintln!(
-            "wrote {} ({} frames, {}x{}, {:.2} s)",
-            out.display(),
-            frames.len(),
-            page.width(),
-            page.height(),
-            elapsed
-        );
-    }
-    Ok(())
+    Ok(SheetPng {
+        png,
+        width: page.width(),
+        height: page.height(),
+    })
 }
 
 fn cmd_render(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &["from", "to", "crf", "audio", "audio-offset"])?;
+    let c = parse(
+        rest,
+        &[
+            "from",
+            "to",
+            "crf",
+            "audio",
+            "audio-offset",
+            "poster",
+            "poster-at",
+            "contact-sheet",
+            "count",
+            "cols",
+            "thumb",
+        ],
+    )?;
     let (path, source) = c.source().map_err(usage)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
+    if c.has("poster-at") && !c.has("poster") {
+        return Err(usage("--poster-at needs --poster FILE.png"));
+    }
+    for flag in ["count", "cols", "thumb"] {
+        if c.has(flag) && !c.has("contact-sheet") {
+            return Err(usage(format!("--{flag} needs --contact-sheet FILE.png")));
+        }
+    }
+    let poster_at: f64 = c.extra_num("poster-at").map_err(usage)?.unwrap_or(0.0);
+    let thumb: u32 = c.extra_num("thumb").map_err(usage)?.unwrap_or(320);
+    let cols: usize = c.extra_num("cols").map_err(usage)?.unwrap_or(4);
+    let count: usize = c.extra_num("count").map_err(usage)?.unwrap_or(12);
     let out = c
         .output
         .clone()
@@ -524,6 +599,22 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let (first, end) = range(&c, &meta)?;
     let frames: Vec<u64> = (first..end).collect();
     let threads = effective_threads(&meta, c.threads, frames.len());
+    // The poster: one of the frames this render draws, kept as `frame`
+    // would write it, so a film that cannot seek is not played again.
+    let poster = match c.extra.get("poster") {
+        Some(file) => {
+            let index = meta.frame_at(poster_at);
+            if !(first..end).contains(&index) {
+                return Err(usage(format!(
+                    "--poster-at {poster_at} is frame {index}, outside the frames rendered ({first} to {})",
+                    end - 1
+                )));
+            }
+            Some((PathBuf::from(file), index))
+        }
+        None => None,
+    };
+    let mut poster_png: Option<(Vec<u8>, f64)> = None;
     let crf: Option<u32> = c.extra_num("crf").map_err(usage)?;
     // The soundtrack covers the same span as the frames: it starts at the
     // first frame's time and lasts as long as the frames do.
@@ -558,7 +649,23 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // A progress line is for a person at a terminal; in a pipe or a log it
     // is noise, so only the final summary is printed there.
     let show = !c.quiet && !c.json && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    // The contact sheet renders at thumbnail size, on a thread of its own
+    // beside the video: a movie that renders on one thread leaves the other
+    // cores idle, so on an idle machine the sheet adds little wall time
+    // (it is still a pass through the movie, at the small size).
+    let sheet_job = c
+        .extra
+        .get("contact-sheet")
+        .map(|file| SheetJob::start(&c, &path, &source, &opts, file, &meta, thumb, cols, count))
+        .transpose()?;
     let rendered = render_frames_from(movie, &source, &opts, &frames, threads, |f: Rendered| {
+        if poster.as_ref().is_some_and(|(_, k)| *k == f.index) {
+            let page =
+                psanim::Page::from_premultiplied_rgba8(f.width, f.height, f.premultiplied.clone())
+                    .ok_or("the poster frame is not a valid page size")?;
+            let png = psanim::encode_png(&page).map_err(|e| e.to_string())?;
+            poster_png = Some((png, f.time));
+        }
         raster::flatten_onto(&f.premultiplied, matte, &mut flat);
         encoder.write(&flat, || {
             psanim::Page::from_premultiplied_rgba8(f.width, f.height, f.premultiplied.clone())
@@ -593,6 +700,18 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         eprintln!();
     }
     report_printed(&printed, c.json);
+    let poster_json = match (&poster, poster_png) {
+        (Some((file, index)), Some((png, time))) => {
+            write_file(file, &png)?;
+            Some(json!({"output": file, "frame": index, "time": time}))
+        }
+        _ => None,
+    };
+    let sheet_json = match sheet_job {
+        Some(job) => Some(job.finish()?),
+        None => None,
+    };
+    // Every output written, the sheet's wait included.
     let total_secs = started.elapsed().as_secs_f64();
     let bytes = if format == Format::PngSequence {
         0
@@ -612,7 +731,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                    "seconds_of_video": total as f64 / meta.fps, "threads": threads,
                    "render_seconds": render_secs, "total_seconds": total_secs,
                    "frames_per_second": total as f64 / render_secs.max(1e-9), "bytes": bytes,
-                   "printed": printed.text, "output_truncated": printed.truncated})
+                   "printed": printed.text, "output_truncated": printed.truncated,
+                   "poster": poster_json, "contact_sheet": sheet_json})
         );
     } else if !c.quiet {
         eprintln!(
@@ -639,8 +759,121 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 String::new()
             }
         );
+        if let Some(p) = &poster_json {
+            eprintln!(
+                "wrote {} (poster, frame {})",
+                p["output"].as_str().unwrap_or_default(),
+                p["frame"]
+            );
+        }
+        if let Some(s) = &sheet_json {
+            eprintln!(
+                "wrote {} (contact sheet, {} frames, {}x{})",
+                s["output"].as_str().unwrap_or_default(),
+                s["frames"].as_array().map_or(0, Vec::len),
+                s["width"],
+                s["height"]
+            );
+        }
     }
     Ok(())
+}
+
+/// `render --contact-sheet`: the sheet `psanim sheet` would make of the
+/// same frames, rendered on a thread beside the video from a movie of its
+/// own at thumbnail size (a frame's pixels depend on the size it is drawn
+/// at, so the video's frames, scaled down, would not be the same sheet).
+struct SheetJob {
+    handle: Option<std::thread::JoinHandle<Result<(SheetPng, f64), Fail>>>,
+    /// Raised when the job is dropped unfinished (the video failed), so the
+    /// sheet's render stops too.
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    output: PathBuf,
+    frames: Vec<u64>,
+}
+
+impl SheetJob {
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        c: &Common,
+        path: &Path,
+        source: &str,
+        opts: &Options,
+        file: &str,
+        meta: &Meta,
+        thumb: u32,
+        cols: usize,
+        count: usize,
+    ) -> Result<SheetJob, Fail> {
+        // The frames `psanim sheet --count N` picks over the same range.
+        let (first, end) = range(c, meta)?;
+        let frames: Vec<u64> = sheet::spread(end - first, count)
+            .into_iter()
+            .map(|k| k + first)
+            .collect();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // The video's options at the sheet's size: `--scale`, `--width` and
+        // `--height` size the video, so the sheet is what `psanim sheet`
+        // makes without them.
+        let mut opts = opts.clone();
+        opts.scale = Scale::Width(thumb);
+        opts.interrupt = Some(stop.clone());
+        let (source, name, threads, picks) =
+            (source.to_string(), name_of(path), c.threads, frames.clone());
+        // A deep PostScript recursion overflows the stack, which no guard
+        // catches: the sheet gets the main thread's 8 MiB, as `psanim sheet`
+        // has, not a spawned thread's default.
+        let spawned = std::thread::Builder::new()
+            .name("psanim-sheet".into())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let started = Instant::now();
+                let mut first = Movie::load(&source, &opts)?;
+                // What the program prints, the video's render reports already.
+                let _ = first.take_printed();
+                let mut printed = psanim::Printed::default();
+                let made = contact_sheet(
+                    first,
+                    &source,
+                    &opts,
+                    &picks,
+                    threads,
+                    cols,
+                    thumb,
+                    &name,
+                    &mut printed,
+                )?;
+                Ok((made, started.elapsed().as_secs_f64()))
+            });
+        let handle = spawned
+            .map_err(|e| Fail::Output(format!("cannot start the contact sheet's thread: {e}")))?;
+        Ok(SheetJob {
+            handle: Some(handle),
+            stop,
+            output: PathBuf::from(file),
+            frames,
+        })
+    }
+
+    /// Wait for the sheet, write it, and say what was written.
+    fn finish(mut self) -> Result<serde_json::Value, Fail> {
+        let handle = self.handle.take().expect("a sheet job is finished once");
+        let (made, seconds) = match handle.join() {
+            Ok(result) => result?,
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
+        write_file(&self.output, &made.png)?;
+        Ok(
+            json!({"output": self.output, "frames": self.frames, "width": made.width,
+                  "height": made.height, "seconds": seconds}),
+        )
+    }
+}
+
+impl Drop for SheetJob {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// What the program printed while a render ran (`==`, `print`), on stderr as

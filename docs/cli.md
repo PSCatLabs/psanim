@@ -38,7 +38,7 @@ is kept per command; past that the text ends with
 |---|---|---|
 | `--at T[,T...]` | times in seconds | frame, sheet |
 | `--frame K[,K...]` | frame indices | frame, sheet |
-| `--count N` | N frames spread evenly (12 for sheet, 16 for check) | sheet, check |
+| `--count N` | N frames spread evenly (12 for sheet, 16 for check) | sheet, check, render with `--contact-sheet` |
 | `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
 | `--all` | every frame | check |
@@ -78,6 +78,34 @@ a header ending in `!` is an event track. `--audio FILE` and
 quality (lower is better; default 16 for MP4, 28 for WebM). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
+
+### A poster and a contact sheet in the same run
+
+`render --poster FILE.png --poster-at T` also writes the frame at T
+seconds (default 0), and `render --contact-sheet FILE.png` (with
+`--count`, `--cols`, `--thumb`) the contact sheet of the frames rendered.
+They are the bytes `psanim frame --at T` and `psanim sheet` would write
+of the same movie, with the same options, except that `--scale`,
+`--width` and `--height` size the video, so they apply to the poster
+(as they would to `frame`) and not to the sheet, which is what `sheet`
+makes without them. The poster is one of the video's own frames, so it
+must be one of the frames rendered (`--from`/`--to`). The sheet's frames
+are drawn at thumbnail size, since a frame drawn small is not the same
+pixels as a large one scaled down, by a second copy of the movie on a
+thread beside the video's. `--max-memory-mb` caps the whole process,
+so the two copies share it.
+
+What this saves is for a stateful or persistent movie, which `frame`
+and `sheet` each play from the start, on one core, to reach their
+frames. Here the poster costs nothing. The sheet is still a pass
+through the movie at thumbnail size, but it runs beside the video, on a
+core such a movie leaves idle when nothing else is running. The
+gallery's build uses both (`scripts/build_gallery.sh`).
+
+```sh
+psanim render film.ps -o film.mp4 --poster poster.png --poster-at 12 \
+  --contact-sheet sheet.png --count 12 --thumb 400
+```
 
 ### A soundtrack
 

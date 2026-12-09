@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Render every gallery piece: the film (MP4 and GIF), a poster frame, a contact sheet, and
-# its metadata. Output goes to site/gallery/<name>/ (ignored by git: every
+# its metadata. The poster and the sheet come from the MP4's render (`psanim render
+# --poster --contact-sheet`). Output goes to site/gallery/<name>/ (ignored by git: every
 # file there is reproducible from the source with the commands below).
 #   scripts/build_gallery.sh [name ...]        # all pieces, or just the named ones
 #   PREVIEW=1 scripts/build_gallery.sh         # half size, for a quick look
@@ -105,15 +106,20 @@ for name in "${names[@]}"; do
   # The poster: the frame named by a "% Poster: SECONDS" comment, else 60% through.
   at=$(sed -n 's/^% *Poster: *\([0-9.]*\).*/\1/p' "$src" | head -1)
   [ -n "$at" ] || at=$(python3 -c "import json;print(json.load(open('$out/info.json'))['movie']['duration']*0.6)")
-  $P frame "$src" ${sig[@]+"${sig[@]}"} --at "$at" -o "$out/poster.png" -q
-  # A small still for docs/gallery.md, which is kept in git.
-  mkdir -p docs/img/gallery
-  ffmpeg -v error -y -i "$out/poster.png" -vf scale=480:-2 -q:v 4 "docs/img/gallery/$name.jpg"
-  $P sheet "$src" ${sig[@]+"${sig[@]}"} -o "$out/sheet.png" --count 12 --cols 4 --thumb 400 -q
   # A piece with a soundtrack names it: "% Audio: FILE" (beside it). Only the MP4 carries it.
   aud=()
   for f in $(sed -n 's/^% *Audio: *\([^ ]*\).*/\1/p' "$src"); do aud+=(--audio "gallery/$name/$f"); done
-  $P render "$src" ${sig[@]+"${sig[@]}"} ${aud[@]+"${aud[@]}"} -o "$out/$name.mp4" $scale --json > "$out/render.json"
+  # The MP4, with the poster and the contact sheet made in the same run (#403): the
+  # poster is one of the video's own frames, so a film that cannot seek is not played
+  # again for it, and the sheet renders at its own size on a thread beside the video.
+  # They are the bytes `psanim frame --at` and `psanim sheet` would write (with PREVIEW
+  # the poster is the half-size video's frame).
+  $P render "$src" ${sig[@]+"${sig[@]}"} ${aud[@]+"${aud[@]}"} -o "$out/$name.mp4" $scale \
+    --poster "$out/poster.png" --poster-at "$at" \
+    --contact-sheet "$out/sheet.png" --count 12 --cols 4 --thumb 400 --json > "$out/render.json"
+  # A small still for docs/gallery.md, which is kept in git.
+  mkdir -p docs/img/gallery
+  ffmpeg -v error -y -i "$out/poster.png" -vf scale=480:-2 -q:v 4 "docs/img/gallery/$name.jpg"
   # An animated GIF too: 480 wide at 20 fps keeps it a few megabytes. NOGIF=1 leaves it out
   # (the published site does: the GIFs are about half its size).
   if [ -z "${NOGIF:-}" ]; then

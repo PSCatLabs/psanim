@@ -22,8 +22,8 @@ cache key and its files are exactly what that script alone would make. This
 script only decides which films run side by side, and measures them.
 
 Why side by side: a film whose frames depend on earlier frames (a persistent or
-stateful movie) renders on one thread, and its contact sheet and poster replay
-it from the start, so on its own it leaves every other core idle. A pure film
+stateful movie) renders on one thread (two while its contact sheet renders beside
+the video, #403), so on its own it leaves the other cores idle. A pure film
 renders on every core. So films run in two lanes: up to GALLERY_PURE pure films
 (default 1), and beside them up to GALLERY_SINGLE single-threaded ones (default
 one less than the cores; every core once no pure film is left), and never more
