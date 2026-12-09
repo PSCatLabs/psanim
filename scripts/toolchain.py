@@ -52,15 +52,19 @@ def check(root=ROOT):
         return re.findall(pattern, text)
 
     # ci.yml: `rustup toolchain install X` and `rustup default X`, X a
-    # literal version. Jobs that take it from a variable (the msrv job) are
-    # not read; one that says `stable` is wrong.
+    # literal version. The one exception is the msrv job, which installs
+    # "$msrv" (the workspace's rust-version) and selects it through
+    # RUSTUP_TOOLCHAIN; any other variable, or `stable`, is wrong.
     ci = ".github/workflows/ci.yml"
-    for verb in (r"rustup toolchain install", r"rustup default"):
-        found = literals(ci, verb + r"\s+(\S+)")
-        literal = [v for v in found if not v.startswith(('"$', "$"))]
-        if len(literal) < 2:
-            bad.append(f"{ci}: expected `{verb} <version>` in several jobs, found {found}")
-        bad += [f"{ci}: `{verb} {v}`, but SDLC.md's toolchain is {want}" for v in literal if v != want]
+    install = literals(ci, r"rustup toolchain install\s+(\S+)")
+    default = literals(ci, r"rustup default\s+(\S+)")
+    if len([v for v in install if v == want]) < 2:
+        bad.append(f"{ci}: expected `rustup toolchain install {want}` in several jobs, found {install}")
+    bad += [f"{ci}: `rustup toolchain install {v}`, but SDLC.md's toolchain is {want}"
+            for v in install if v != want and v != '"$msrv"']
+    bad += [f"{ci}: `rustup default {v}`, but SDLC.md's toolchain is {want}" for v in default if v != want]
+    if install.count('"$msrv"') != 1:
+        bad.append(f"{ci}: expected the msrv job's one `rustup toolchain install \"$msrv\"`, found {install}")
     # release.yml: RELEASE_TOOLCHAIN, installed by name everywhere else.
     rel = ".github/workflows/release.yml"
     found = literals(rel, r'RELEASE_TOOLCHAIN:\s*"?([^"\s]+)"?')
@@ -70,14 +74,18 @@ def check(root=ROOT):
     for v in literals(rel, r"rustup (?:toolchain install|default)\s+(\S+)"):
         if v.strip('"') != "$RELEASE_TOOLCHAIN":
             bad.append(f"{rel}: installs {v}, not $RELEASE_TOOLCHAIN")
-    # pages.yml: reads the pin, never a channel or a number of its own.
+    # pages.yml: reads the pin, never a channel or a number of its own. The
+    # plan and the tools job each take it from scripts/toolchain.py; the
+    # shards install the number the plan reports.
     pages = ".github/workflows/pages.yml"
     text = "\n".join(l for l in (root / pages).read_text().split("\n") if not l.lstrip().startswith("#"))
-    if "scripts/toolchain.py" not in text:
-        bad.append(f"{pages}: does not read the toolchain with scripts/toolchain.py")
-    for v in re.findall(r"rustup (?:toolchain install|default)\s+(\S+)", text):
-        if v not in ('"$RUST"', '"$pin"'):
-            bad.append(f"{pages}: installs {v}, not the pin from scripts/toolchain.py")
+    if text.count("pin=$(python3 scripts/toolchain.py)") != 2 or len(re.findall(r"^\s*pin=", text, re.M)) != 2:
+        bad.append(f"{pages}: the plan and tools jobs must each have exactly `pin=$(python3 scripts/toolchain.py)` and no other `pin=`")
+    if len(re.findall(r"RUST: \$\{\{ needs\.plan\.outputs\.rust \}\}", text)) != 1 or len(re.findall(r"^\s*RUST:", text, re.M)) != 1:
+        bad.append(f"{pages}: the shards must install the plan's output (`RUST: ${{{{ needs.plan.outputs.rust }}}}`)")
+    installs = re.findall(r"rustup (?:toolchain install|default)\s+(\S+)", text)
+    if sorted(installs) != sorted(['"$pin"'] * 4 + ['"$RUST"'] * 2):
+        bad.append(f"{pages}: expected the pin (plan, tools) and the plan's version (shards) installed, found {installs}")
     if bad:
         print("\n".join(bad), file=sys.stderr)
         sys.exit(f"toolchain: the workflows disagree with SDLC.md's toolchain ({want}); docs/DEVELOPMENT.md, \"Moving the toolchain\"")
