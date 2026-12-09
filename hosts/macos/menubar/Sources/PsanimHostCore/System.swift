@@ -411,7 +411,9 @@ public enum SystemReader {
 /// what they need, then each signal's value against the reading before.
 public struct SystemGroup {
     public let signals: [(name: String, feed: FeedConfig)]
-    private let metrics: [SystemMetric]
+    /// What the signals read: a caller that samples on another thread
+    /// (`BoundedCall`) passes it to `SystemReader.sample`, then the sample to `values`.
+    public let metrics: [SystemMetric]
     private var prev: SystemSample?
 
     public init(signals: [(name: String, feed: FeedConfig)]) {
@@ -422,6 +424,13 @@ public struct SystemGroup {
     /// Take a sample and give each signal's value.
     public mutating func poll(now: Double = ProcessInfo.processInfo.systemUptime) -> [(String, SystemValue)] {
         values(SystemReader.sample(metrics, now: now))
+    }
+
+    /// Every signal failed with `error` (a reading that timed out): the
+    /// last sample is forgotten, so the next rate is over one interval.
+    public mutating func failAll(_ error: FeedError) -> [(String, SystemValue)] {
+        prev = nil
+        return signals.map { ($0.name, .failure(error)) }
     }
 
     /// Each signal's value for `sample`, which becomes the previous one.

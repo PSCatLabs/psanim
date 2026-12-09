@@ -8,6 +8,9 @@
 %   net_in        bytes a second received; net_out, sent
 %   battery       charge, percent; charging, 1 or 0 (unset on a Mac without one)
 %   sampletime    set by the host: the movie time of the newest reading
+%   samplestart   set by the host: the movie time of the first reading after
+%                 the last gap (the feeds stop while the Mac sleeps or the
+%                 screen is locked); 0, or unset, when there has been none
 % Every window of the past is read with `signalbetween` on times counted
 % back from `sampletime`, never from the clock, so the engine knows a frame
 % would repeat until a reading comes, and the host sleeps through it.
@@ -33,12 +36,15 @@ ifelse
 /has { hassignal st 0 ge and } def
 % /name latest -> v       its newest reading
 /latest { st st 2 signalbetween 1 get } def
+% where the readings resume after the last gap; 0 when there has been none
+/ss { /samplestart hassignal { /samplestart signal } { 0 } ifelse } def
 % /name w hist -> [v ...] from     its readings over the last w seconds (or
-%   since the first reading, at movie time 0), one a step, and where the
-%   first sits as a fraction of the window (sparkline's /From)
+%   since the first reading, at movie time 0, or since the last gap, so no
+%   line is drawn across a sleep), one a step, and where the first sits as
+%   a fraction of the window (sparkline's /From)
 /hist {
   /hw exch def /hn exch def
-  /ht0 st hw sub 0 max def
+  /ht0 st hw sub 0 max ss max def
   /hk st ht0 sub step div floor cvi def
   hk 1 ge {
     hn st hk step mul sub st hk 1 add signalbetween
@@ -47,10 +53,11 @@ ifelse
 } def
 % [v ...] -> hi     the largest
 /peak { 0 exch { max } forall } def
-% bytes/s -> (text)
+% bytes/s -> (text)     the unit chosen from the rounded value, so 999.7
+%   KB/s reads 1.0 MB/s, not 1000 KB/s
 /fmtrate {
-  dup 1e3 lt { 0 fmtnum ( B/s) strcat } {
-    dup 1e6 lt { 1e3 div (KB/s) } { dup 1e9 lt { 1e6 div (MB/s) } { 1e9 div (GB/s) } ifelse } ifelse
+  dup 999.5 lt { 0 fmtnum ( B/s) strcat } {
+    dup 999.5e3 lt { 1e3 div (KB/s) } { dup 999.5e6 lt { 1e6 div (MB/s) } { 1e9 div (GB/s) } ifelse } ifelse
     exch dup 9.95 lt { 1 } { 0 } ifelse fmtnum ( ) strcat exch strcat
   } ifelse
 } def

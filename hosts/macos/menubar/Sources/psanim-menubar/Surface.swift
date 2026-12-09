@@ -257,7 +257,8 @@ final class Surface {
         // Recorded readings at their times on the movie's clock (the
         // widget's clock through the time mode: `run` keeps them in order),
         // and `sampletime`, the newest one's, for a window that moves only
-        // when a reading comes (`signalbetween`), so the frame can sleep.
+        // when a reading comes (`signalbetween`), so the frame can sleep;
+        // `samplestart`, the first after the last gap in them.
         var readings = cursor.take(from: log).map { ($0.name, p.movieTime($0.t), $0.value) }
         if let meta, let s = pointerOnScreen?(),
            let q = DesktopGeometry.pointerAnywhere(s.point, picture: s.picture,
@@ -278,7 +279,11 @@ final class Surface {
             waveBanks = wave()
         }
         var signals = signals
-        if let latest = log.latestTime { signals.append(("sampletime", p.movieTime(latest))) }
+        if let latest = log.latestTime {
+            signals.append(("sampletime", p.movieTime(latest)))
+            // Where the readings resume after the last gap (sleep, a lock).
+            signals.append(("samplestart", p.movieTime(log.samplesStart)))
+        }
         inflight = true
         let gen = generation
         let template = kind == .menubar && surfaceConfig.template

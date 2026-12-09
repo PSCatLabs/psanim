@@ -322,6 +322,85 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     #expect(c3.take(from: l2).map(\.value) == [7, 8])
 }
 
+@Test func aGapIsMarkedAtTheFirstReadingAfterIt() {
+    var log = SignalLog()
+    log.append("x", t: 1, value: 1)
+    #expect(log.continuousSince == nil)
+    #expect(log.samplesStart == 0)   // no gap yet: from the widget's start
+    log.markGap(at: 2)
+    // Sampled before the stop, delivered after: still before the gap.
+    log.append("x", t: 1.5, value: 2)
+    #expect(log.samplesStart == 0)
+    log.markGap(at: 3)               // a second stop before any reading keeps the first
+    log.append("x", t: 10, value: 3)
+    #expect(log.continuousSince == 10)
+    log.append("x", t: 11, value: 4)
+    #expect(log.samplesStart == 10)  // later readings do not move it
+    log.markGap(at: 12)
+    #expect(log.samplesStart == 10)  // until one comes after the next gap
+    log.append("x", t: 20, value: 5)
+    #expect(log.samplesStart == 20)
+}
+
+// MARK: a call with a time limit
+
+@Test func aBoundedCallGivesAnAnswerInTime() {
+    let call = BoundedCall(label: "test.bounded.fast")
+    guard case .done(let v) = call.run(timeout: 5, { 42 }) else { Issue.record("not done"); return }
+    #expect(v == 42)
+    #expect(!call.busy)
+}
+
+@Test func aHungCallTimesOutAndNoneStartsUntilItReturns() {
+    let call = BoundedCall(label: "test.bounded.hung")
+    let release = DispatchSemaphore(value: 0)
+    let returned = DispatchSemaphore(value: 0)
+    // Blocked until released: a wedged Mach or IOKit call.
+    let first = call.run(timeout: 0.05) { () -> Int in
+        release.wait()
+        returned.signal()
+        return 1
+    }
+    guard case .timedOut = first else { Issue.record("expected a timeout, got \(first)"); return }
+    #expect(call.busy)
+    // While it hangs nothing else starts, and the answer is immediate.
+    let started = ManagedAtomicFlag()
+    let second = call.run(timeout: 5) { () -> Int in started.set(); return 2 }
+    guard case .stillRunning = second else { Issue.record("expected stillRunning, got \(second)"); return }
+    release.signal()
+    returned.wait()
+    // The late call has returned (its answer dropped): the next one runs.
+    var third: BoundedCall.Outcome<Int> = .stillRunning
+    for _ in 0..<100 {
+        third = call.run(timeout: 5) { 3 }
+        if case .stillRunning = third { Thread.sleep(forTimeInterval: 0.01) } else { break }
+    }
+    guard case .done(let v) = third else { Issue.record("expected done, got \(third)"); return }
+    #expect(v == 3)
+    #expect(!started.isSet)
+}
+
+/// A flag set from another thread.
+private final class ManagedAtomicFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+@Test func aTimedOutReadingFailsEverySignalAndForgetsTheLastSample() throws {
+    var group = SystemGroup(signals: [("c", try feed(#"{"feed": "system", "metric": "cpu"}"#))])
+    var s = SystemSample(time: 0)
+    s.cpu = [CPUTicks(user: 0, system: 0, idle: 0, nice: 0)]
+    _ = group.values(s)
+    let r = group.failAll(FeedError("slow"))
+    #expect(r.count == 1 && r[0].0 == "c" && r[0].1 == .failure(FeedError("slow")))
+    // The next sample is a first one again: no rate over the hang.
+    s.time = 5
+    s.cpu = [CPUTicks(user: 10, system: 0, idle: 10, nice: 0)]
+    #expect(group.values(s)[0].1 == .pending)
+}
+
 extension SystemValue {
     var isFailure: Bool {
         if case .failure = self { return true }

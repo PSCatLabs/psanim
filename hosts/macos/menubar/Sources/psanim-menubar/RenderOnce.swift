@@ -80,7 +80,10 @@ enum RenderOnce {
                             movie.setSignalBank(audio.prefix + ".wave.l", audio.wave.left)
                             movie.setSignalBank(audio.prefix + ".wave.r", audio.wave.right)
                         }
-                        if let latest = log.latestTime { movie.setSignal("sampletime", pacer.movieTime(latest)) }
+                        if let latest = log.latestTime {
+                            movie.setSignal("sampletime", pacer.movieTime(latest))
+                            movie.setSignal("samplestart", pacer.movieTime(log.samplesStart))
+                        }
                         for (k, v) in frameSig { movie.setSignal(k, v) }
                         var f = try movie.render(at: at)
                         if template { f.pixels = Images.templatePixels(f) }

@@ -163,7 +163,7 @@ A feed:
 | `command`, `cwd` | The command line and its working directory. |
 | `url`, `path` | The endpoint (http or https only), and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). Bodies over 1 MB are refused. |
 | `every` | Seconds between polls (default 60, a `system` feed 1; 1 to 86400, a `system` feed from 0.25). A poll still running when the next is due is not overlapped. |
-| `timeout` | Seconds a poll may take in all (default `every`, between 1 and 30; at most 600 if given). Past it a command's whole process group is killed (TERM, then KILL half a second later), so the other processes of a pipeline go too, and an HTTP request is cancelled. |
+| `timeout` | Seconds a poll may take in all (default `every`, between 1 and 30; at most 600 if given). Past it a command's whole process group is killed (TERM, then KILL half a second later), so the other processes of a pipeline go too, and an HTTP request is cancelled. A `system` reading (a Mach or IOKit call, which cannot be cancelled) that takes longer, the longest `timeout` of the feeds read with it, fails each of their signals with a reason in the panel and on stderr; no new reading starts until it returns, and its answer is dropped. `--render-once` reads without a limit. |
 | `map` | Text to number. Signals are numbers, so text output must be mapped. A number is read as a number unless the map names it. The text is trimmed and one pair of quotes is removed; it is looked up exactly, then ignoring case; `true` and `false` are 1 and 0. |
 | `default` | The value for text the map does not name. Without it, such text is an error. |
 | `initial` | The value before the first poll answers. |
@@ -185,7 +185,9 @@ statistics, sysctl, IOKit power sources), never a command:
 | `battery`, `charging` | The internal battery's charge, percent, and 1 while it charges (`IOPSCopyPowerSourcesInfo`). On a Mac without a battery the signals are left unset (the program's `hassignal` says false), and this is said once on stderr, not as an error each second. |
 
 The signals of one widget's `system` feeds with the same `every` are read
-together, once an interval, from one timer. `cpu`, `cores` and the network
+together, once an interval, from one timer. A reading, of a `system`,
+command or HTTP feed, carries the time it was taken (a command's or a
+request's when it finished), not the time the app's main thread got it. `cpu`, `cores` and the network
 rates need two readings, so they are first set one interval after the
 start (and after a wake, since the reading before a sleep is dropped).
 
@@ -194,7 +196,16 @@ the time it came, and the host sets one more signal, `sampletime`, to the
 movie time of the newest reading. A program that reads its window of the
 past with `signalbetween` from `sampletime` back, rather than from `now`,
 reads no clock, so the engine can tell that a frame would repeat until a
-reading comes (see "Wasted frames" below). Recording needs `"time":
+reading comes (see "Wasted frames" below). The feeds stop while the Mac
+sleeps, its screen is locked or the session is switched, while the
+widget's clock runs on, so the readings have a gap, and a movie reading
+between two readings either side of it would draw a straight line across
+it. The host sets `samplestart` to the movie time of the first reading
+after the last gap (0 when there has been none, as in `--render-once`);
+a window read from `samplestart` on joins only readings that follow each
+other. `widgets/monitor.ps` starts its sparklines there, so after a lock
+they begin again at the right of the card and fill in. A reading taken
+before the stop and delivered after it is dropped. Recording needs `"time":
 "run"`: on a loop the movie's clock goes back, and a reading earlier than
 a track's newest starts the track again; held, the clock stops at the
 movie's end, so every later reading would have one time. So a widget
@@ -236,7 +247,8 @@ number.
 
 `widgets/monitor.ps` reads the `system` signals the example config names
 (`cpu`, `core`, `memory`, `memory_used`, `memory_total`, `pressure`,
-`net_in`, `net_out`, `battery`, `charging`) and `sampletime`. With
+`net_in`, `net_out`, `battery`, `charging`), `sampletime` and
+`samplestart`. With
 `/Compact 1` (the menu bar, a template image) it draws a sparkline of the
 last 30 seconds of CPU and the CPU share as a number, 56 by 20 points. In
 the panel (360 by 226) it draws four cards with pkchart's `panel`,
