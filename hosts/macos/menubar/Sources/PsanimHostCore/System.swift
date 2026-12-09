@@ -136,17 +136,24 @@ public func countedByDefault(_ name: String) -> Bool {
     }
 }
 
-/// The bytes between two readings of one counter. The counters are
-/// 64-bit, but this process is given only their low 32 bits (macOS 27.2:
-/// `NET_RT_IFLIST2` gives `netstat`, a system binary, the whole count), so
-/// a counter wraps every 4 GB. A step back by more than half that range,
-/// from the top of it to the bottom, is a wrap; any other step back is a
-/// reset (a new interface of the same name) and counts nothing.
-public func counterDelta(_ a: UInt64, _ b: UInt64) -> UInt64 {
+/// The fastest a counted interface carries, bytes a second (10 Gbit/s
+/// Ethernet; the Thunderbolt bridge is not counted by default).
+public let fastestLink = 1.25e9
+
+/// The bytes between two readings of one counter, `dt` seconds apart. The
+/// counters are 64-bit, but this process is given only their low 32 bits
+/// (macOS 27.2: `NET_RT_IFLIST2` gives `netstat`, a system binary, the
+/// whole count), so a counter wraps every 4 GB. A step back between two
+/// 32-bit values is a wrap when the bytes across it are no more than
+/// `fastestLink` could carry in `dt`; otherwise, or from a value that
+/// needs more than 32 bits, it is a reset (a new interface of the same
+/// name) and counts nothing.
+public func counterDelta(_ a: UInt64, _ b: UInt64, dt: Double) -> UInt64 {
     if b >= a { return b - a }
     let range: UInt64 = 1 << 32
-    if a < range && a - b > range / 2 { return range - a + b }
-    return 0
+    guard a < range else { return 0 }
+    let wrapped = range - a + b
+    return Double(wrapped) <= fastestLink * dt ? wrapped : 0
 }
 
 /// Bytes a second in and out between two readings, over the interfaces
@@ -160,8 +167,8 @@ public func netRates(_ prev: [String: NetCounters], _ cur: [String: NetCounters]
     var din: UInt64 = 0, dout: UInt64 = 0
     for (name, b) in cur where interface.map({ name == $0 }) ?? countedByDefault(name) {
         guard let a = prev[name] else { continue }
-        din += counterDelta(a.bytesIn, b.bytesIn)
-        dout += counterDelta(a.bytesOut, b.bytesOut)
+        din += counterDelta(a.bytesIn, b.bytesIn, dt: dt)
+        dout += counterDelta(a.bytesOut, b.bytesOut, dt: dt)
     }
     return (Double(din) / dt, Double(dout) / dt)
 }

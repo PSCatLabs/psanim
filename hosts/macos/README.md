@@ -181,7 +181,7 @@ statistics, sysctl, IOKit power sources), never a command:
 | `memory` | Memory used, percent of RAM: app memory, wired and compressed, as Activity Monitor's "Memory Used" counts it (`host_statistics64`, `hw.memsize`). |
 | `memory_used`, `memory_total` | The same and the RAM, in bytes. |
 | `pressure` | Memory pressure, 0 normal, 1 warning, 2 critical (`kern.memorystatus_vm_pressure_level`). |
-| `net_in`, `net_out` | Bytes a second received and sent, over the last interval, summed over the interfaces other than loopback and the virtual ones (64-bit counters from `sysctl` `NET_RT_IFLIST2`). An interface that appears, or whose counter goes back, adds nothing that interval, except a wrap: this process is given only the low 32 bits of each counter (on macOS 27.2; `netstat -ib` shows the whole count), so a counter steps back every 4 GB, and a step back of more than 2 GB from near the top is counted as the bytes up to the wrap and after it. An interval over which more than 4 GB crosses one interface reads low. The virtual interfaces left out carry traffic that a physical one carries too, or AirDrop's: `utun`, `ipsec` and `ppp` (VPN tunnels), `gif` and `stf` (IPv6 tunnels), `bridge` (the Thunderbolt bridge, a VM's bridge), `vmenet`, `awdl` and `llw`, each followed by its number. `interface` reads any one of them. |
+| `net_in`, `net_out` | Bytes a second received and sent, over the last interval, summed over the interfaces other than loopback and the virtual ones (64-bit counters from `sysctl` `NET_RT_IFLIST2`). An interface that appears, or whose counter goes back, adds nothing that interval, except a wrap: this process is given only the low 32 bits of each counter (on macOS 27.2; `netstat -ib` shows the whole count), so a counter steps back every 4 GB. A step back is counted as a wrap, the bytes up to it and after it, when that many bytes could cross a 10 Gbit/s link in the interval; otherwise it is a reset. An interval over which more than 4 GB crosses one interface reads low. The virtual interfaces left out carry traffic that a physical one carries too, or AirDrop's: `utun`, `ipsec` and `ppp` (VPN tunnels), `gif` and `stf` (IPv6 tunnels), `bridge` (the Thunderbolt bridge, a VM's bridge), `vmenet`, `awdl` and `llw`, each followed by its number. `interface` reads any one of them. |
 | `battery`, `charging` | The internal battery's charge, percent, and 1 while it charges (`IOPSCopyPowerSourcesInfo`). On a Mac without a battery the signals are left unset (the program's `hassignal` says false), and this is said once on stderr, not as an error each second. |
 
 The signals of one widget's `system` feeds with the same `every` are read
@@ -201,10 +201,13 @@ sleeps, its screen is locked or the session is switched. Under a lock
 the widget's clock runs on (in system sleep it may stop, not measured),
 so the readings have a gap, and a movie reading
 between two readings either side of it would draw a straight line across
-it. The host sets `samplestart` to the movie time of the first reading
-after the last gap (0 when there has been none, as in `--render-once`);
-a window read from `samplestart` on joins only readings that follow each
-other. `widgets/monitor.ps` starts its sparklines there, so after a lock
+it. The host sets `samplestart` to the movie time from which the readings
+after the last gap start: the latest of each recorded signal's first
+reading after it, among those that have read since (0 when there has
+been no gap, as in `--render-once`). A window read from `samplestart` on
+joins only readings that follow each other. A signal read less often
+than the others (a longer `every`, or a rate's first value one interval
+late) moves `samplestart` on when its first reading comes. `widgets/monitor.ps` starts its sparklines there, so after a lock
 they begin again at the right of the card and fill in. A reading taken
 before the stop and delivered after it is dropped. Recording needs `"time":
 "run"`: on a loop the movie's clock goes back, and a reading earlier than
@@ -703,13 +706,15 @@ Xcode; Swift Testing ships with them), one external display at scale
   over the interfaces they ride on, and read when named), and a widget
   with a recorded signal running whatever `time` it names. The group sampling this Mac now waits
   twice as long each time, up to 10 s, until the CPU and network rates
-  have a value, instead of once for 0.2 s. The rest of #186 added 5:
-  a gap in the recorded readings marked at the first reading after it
-  (a reading sampled before the stop not ending it); a call with a time
+  have a value, instead of once for 0.2 s. The rest of #186 added 6:
+  a gap in the recorded readings marked at each signal's first reading
+  after it (a reading sampled before the stop not ending it, a slower
+  signal moving it on); a call with a time
   limit giving its answer, and one blocked on a semaphore timing out,
   starting nothing while it hangs and running again once it returns; a
   timed-out `system` reading failing every signal and forgetting the
-  last sample; and a network counter wrapping at 2^32.
+  last sample; and a network counter wrapping at 2^32 (3 GB across a wrap in 600 s
+  counted, 4 GB in a second taken for a reset).
 - For #186, on the same Mac (Tailscale disconnected, so no VPN
   interface carried traffic): `--render-once` with `net_in` and
   `net_out` read `every` 60 s and then 600 s (one rate over the whole

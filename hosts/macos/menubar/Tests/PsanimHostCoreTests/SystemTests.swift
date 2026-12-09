@@ -131,10 +131,12 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     let r = netRates(a, b, dt: 2)!
     #expect(r.bytesIn == 2500)     // (1000 to the wrap + 4000) / 2
     #expect(r.bytesOut == 500)
-    #expect(counterDelta(top, 4000) == 5000)
-    #expect(counterDelta(9000, 100) == 0)                      // a small step back: a reset
-    #expect(counterDelta(1 << 40, 100) == 0)                   // a 64-bit count going back: a reset
-    #expect(counterDelta(3_000_000_000, 2_000_000_000) == 0)   // back by less than half the range
+    #expect(counterDelta(top, 4000, dt: 1) == 5000)
+    #expect(counterDelta(9000, 100, dt: 1) == 0)                     // 4 GB in a second: a reset
+    #expect(counterDelta(1 << 40, 100, dt: 600) == 0)                // a 64-bit count going back: a reset
+    // 3 GB across a wrap in 600 s (5 MB/s): a wrap, though the step back is under half the range.
+    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 600) == 3_000_000_000)
+    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 1) == 0)  // 3 GB in a second: a reset
 }
 
 @Test func virtualInterfacesAreLeftOutOfTheSum() {
@@ -354,6 +356,20 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     #expect(log.samplesStart == 10)  // until one comes after the next gap
     log.append("x", t: 20, value: 5)
     #expect(log.samplesStart == 20)
+}
+
+@Test func aSlowerSignalMovesTheGapToItsFirstReading() {
+    var log = SignalLog()
+    log.append("mem", t: 1, value: 1)
+    log.append("net", t: 1, value: 1)
+    log.markGap(at: 5)
+    log.append("mem", t: 30, value: 2)     // read every second: back at once
+    #expect(log.samplesStart == 30)
+    log.append("mem", t: 31, value: 2)
+    log.append("net", t: 90, value: 3)     // read every minute: its first rate a minute on
+    #expect(log.samplesStart == 90)        // so net is not joined across the gap
+    log.append("net", t: 150, value: 3)
+    #expect(log.samplesStart == 90)
 }
 
 // MARK: a call with a time limit

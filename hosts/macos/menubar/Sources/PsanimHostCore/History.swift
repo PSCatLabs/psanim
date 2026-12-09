@@ -18,11 +18,15 @@ public struct SignalLog {
     public private(set) var lastSeq = 0
     /// The time of the newest reading, for the `sampletime` signal.
     public private(set) var latestTime: Double?
-    /// The time of the first reading after the last gap (`markGap`), for
-    /// the `samplestart` signal: readings before it are not joined to
-    /// those after. nil until a gap has been marked and a reading has come.
+    /// Where the readings after the last gap (`markGap`) start, for the
+    /// `samplestart` signal: the latest of each signal's first reading
+    /// after it, among the signals that have read since, so no signal that
+    /// has resumed is joined across the gap. nil until a gap has been
+    /// marked and a reading has come.
     public private(set) var continuousSince: Double?
     private var gapAt: Double?
+    /// Each signal's first reading after the gap at `gapAt`.
+    private var resumed: [String: Double] = [:]
     private var counts: [String: Int] = [:]
 
     public init(perSignal: Int = 300) { self.perSignal = max(1, perSignal) }
@@ -35,20 +39,24 @@ public struct SignalLog {
         readings.append(Reading(seq: lastSeq, name: name, t: t, value: value))
         counts[name, default: 0] += 1
         latestTime = max(latestTime ?? t, t)
-        if let g = gapAt, t >= g {
-            continuousSince = t
-            gapAt = nil
+        if let g = gapAt, t >= g, resumed[name] == nil {
+            resumed[name] = t
+            continuousSince = resumed.values.max()
         }
         // Dropped in batches, so an append is cheap on average.
         if readings.count >= 2 * capacity { compact() }
     }
 
-    /// The feeds stopped at `t` (sleep, a screen lock): the next reading
-    /// at or after `t` starts a continuous run, and a movie should not draw
-    /// a line from the readings before it. A reading stamped before `t`
-    /// (sampled before the stop, delivered after) does not end the gap.
+    /// The feeds stopped at `t` (sleep, a screen lock): each signal's next
+    /// reading at or after `t` starts its continuous run, and a movie
+    /// should not draw a line from the readings before it. A reading
+    /// stamped before `t` (sampled before the stop, delivered after) does
+    /// not end the gap. A second stop before any reading keeps the first.
     public mutating func markGap(at t: Double) {
-        if gapAt == nil { gapAt = t }
+        if gapAt == nil || !resumed.isEmpty {
+            gapAt = t
+            resumed = [:]
+        }
     }
 
     /// Where the readings a movie may join start: the first reading after
