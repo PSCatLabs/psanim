@@ -7,7 +7,8 @@
 # There is no prebuilt psanim for Windows, so nothing is downloaded: the
 # launcher uses $env:PSANIM_MCP_BIN, psanim.exe on PATH, or
 # %USERPROFILE%\.cargo\bin\psanim.exe, whichever has the `mcp` command
-# first. Untested: psanim has no Windows CI.
+# first. CI runs it on Windows (crates/psanim-cli/tests/plugin.rs,
+# launcher_windows), directly and through psanim-mcp.cmd.
 #
 # Output root: the first existing directory of the plugin's output_dir
 # option (--plugin-out-root=DIR), `out-root = DIR` in

@@ -44,55 +44,43 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("twiddle", include_str!("../catalog/twiddle.ps")),
 ];
 
+/// One visualizer: its name and its source, read from the directory
+/// `build.rs` found (`catalog/visualizers`, through the symlink, or
+/// `widgets/visualizers` where a checkout has no symlinks).
+macro_rules! viz {
+    ($name:literal) => {
+        (
+            $name,
+            include_str!(concat!(env!("PSANIM_VISUALIZERS_DIR"), "/", $name, ".ps")),
+        )
+    };
+}
+
 /// The audio visualizers of `widgets/visualizers/`, compiled in so that a
 /// movie can place one as a component by name in every host, the browser
 /// and the Mac's included, which read no files: `/neon /viz-neon component`.
 /// They are not catalog entries (`psanim catalog` does not list them); the
 /// showcase, which places the others, is not among them.
 pub const VISUALIZERS: &[(&str, &str)] = &[
-    ("bars", include_str!("../catalog/visualizers/bars.ps")),
-    ("fire", include_str!("../catalog/visualizers/fire.ps")),
-    ("fractal", include_str!("../catalog/visualizers/fractal.ps")),
-    (
-        "goniometer",
-        include_str!("../catalog/visualizers/goniometer.ps"),
-    ),
-    (
-        "harmonograph",
-        include_str!("../catalog/visualizers/harmonograph.ps"),
-    ),
-    ("ink", include_str!("../catalog/visualizers/ink.ps")),
-    ("lasers", include_str!("../catalog/visualizers/lasers.ps")),
-    (
-        "murmuration",
-        include_str!("../catalog/visualizers/murmuration.ps"),
-    ),
-    ("neon", include_str!("../catalog/visualizers/neon.ps")),
-    ("orrery", include_str!("../catalog/visualizers/orrery.ps")),
-    ("pets", include_str!("../catalog/visualizers/pets.ps")),
-    (
-        "ridgelines",
-        include_str!("../catalog/visualizers/ridgelines.ps"),
-    ),
-    ("scope", include_str!("../catalog/visualizers/scope.ps")),
-    (
-        "spectrum",
-        include_str!("../catalog/visualizers/spectrum.ps"),
-    ),
-    (
-        "starfield",
-        include_str!("../catalog/visualizers/starfield.ps"),
-    ),
-    (
-        "synthwave",
-        include_str!("../catalog/visualizers/synthwave.ps"),
-    ),
-    ("tunnel", include_str!("../catalog/visualizers/tunnel.ps")),
-    ("twiddle", include_str!("../catalog/visualizers/twiddle.ps")),
-    (
-        "waterfall",
-        include_str!("../catalog/visualizers/waterfall.ps"),
-    ),
+    viz!("bars"),
+    viz!("fire"),
+    viz!("fractal"),
+    viz!("goniometer"),
+    viz!("harmonograph"),
+    viz!("ink"),
+    viz!("lasers"),
+    viz!("murmuration"),
+    viz!("neon"),
+    viz!("orrery"),
+    viz!("pets"),
+    viz!("ridgelines"),
+    viz!("scope"),
+    viz!("spectrum"),
+    viz!("starfield"),
+    viz!("synthwave"),
+    viz!("tunnel"),
+    viz!("twiddle"),
+    viz!("waterfall"),
 ];
 
 /// The source of a catalog entry, by name, or of a visualizer, by its name

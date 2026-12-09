@@ -500,6 +500,76 @@ fn have_ffmpeg() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// The processes a render job started under the server `server` (psanim and
+/// ffmpeg, which write into the server's scratch directory, named for its
+/// pid), as `pid name` lines. None when the platform's tool is missing.
+fn job_processes(server: u32) -> Option<Vec<String>> {
+    let pattern = format!("psanim-mcp-{server}-");
+    #[cfg(unix)]
+    let out = Command::new("pgrep")
+        .args(["-fl", &pattern])
+        .output()
+        .ok()?;
+    #[cfg(windows)]
+    let out = Command::new("powershell.exe")
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!(
+            r#"Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe' or Name='psanim.exe'" | Where-Object {{ $_.CommandLine -like '*{pattern}*' }} | ForEach-Object {{ "$($_.ProcessId) $($_.Name)" }}"#
+        ))
+        .output()
+        .ok()?;
+    #[cfg(not(any(unix, windows)))]
+    return None;
+    #[cfg(any(unix, windows))]
+    {
+        // pgrep exits 1 for no match; PowerShell exits 0 with no output.
+        Some(
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect(),
+        )
+    }
+}
+
+/// Wait until a render job's ffmpeg is running under `server`: a cancel
+/// that lands before ffmpeg has started proves nothing.
+fn wait_for_ffmpeg(server: u32) {
+    let started = Instant::now();
+    loop {
+        match job_processes(server) {
+            None => return,
+            Some(p) if p.iter().any(|l| l.to_lowercase().contains("ffmpeg")) => return,
+            Some(p) => {
+                assert!(
+                    started.elapsed() < Duration::from_secs(60),
+                    "the render started no ffmpeg: {p:?}"
+                );
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Wait until nothing a render job started is left under `server`.
+fn wait_until_none(server: u32) {
+    let started = Instant::now();
+    loop {
+        let Some(left) = job_processes(server) else {
+            return;
+        };
+        if left.is_empty() {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "still running after the job was stopped: {left:?}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn wait_for(c: &mut Client, job: &str, state: &str) -> Value {
     let started = Instant::now();
     loop {
@@ -555,7 +625,7 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
         json!({"source": MOVIE, "out_path": "b.gif"}),
     );
     assert!(msg.contains("busy"), "{msg}");
-    std::thread::sleep(Duration::from_millis(500));
+    wait_for_ffmpeg(c.child.id());
     let (t, _) = c.call_ok("cancel_render", json!({"job_id": job}));
     assert_eq!(facts(&t)["state"], "cancelled");
     let msg = c.call_err("render_result", json!({"job_id": job}));
@@ -564,18 +634,8 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
     assert!(!ws.join("long.mp4").exists());
     // Nothing the job started (ffmpeg writes into the server's scratch
     // directory, named for its pid) outlives the cancel.
-    #[cfg(unix)]
-    {
-        let pattern = format!("psanim-mcp-{}-", c.child.id());
-        let left = Command::new("pgrep").args(["-f", &pattern]).output();
-        if let Ok(out) = left {
-            assert!(
-                out.stdout.is_empty(),
-                "still running after cancel: {}",
-                String::from_utf8_lossy(&out.stdout)
-            );
-        }
-    }
+    let server = c.child.id();
+    wait_until_none(server);
     let leftovers: Vec<_> = std::fs::read_dir(&ws)
         .unwrap()
         .filter_map(|e| e.ok())
@@ -656,5 +716,38 @@ fn closing_stdin_stops_a_render_and_the_server() {
         "{:?}",
         started.elapsed()
     );
+    assert!(!ws.join("long.mp4").exists());
+}
+
+/// The render job's time limit stops ffmpeg too, not psanim alone.
+#[test]
+fn a_render_job_over_its_time_limit_leaves_no_ffmpeg() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("jobtimeout");
+    let mut c = Client::start(&ws, &["--job-timeout", "15"]);
+    let long = "<< /Size [320 240] /Duration 6000 /FPS 30 >> animation
+/scene { 0 1 200 { pop 1 0 0 setrgbcolor 0 0 320 240 rectfill } for } def";
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": long, "out_path": "long.mp4"}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    let server = c.child.id();
+    wait_for_ffmpeg(server);
+    let started = Instant::now();
+    loop {
+        let (t, _) = c.call_ok("render_status", json!({"job_id": job}));
+        let f = facts(&t);
+        if f["state"] != "running" {
+            assert_eq!(f["state"], "failed", "{f}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(90), "{f}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    wait_until_none(server);
     assert!(!ws.join("long.mp4").exists());
 }

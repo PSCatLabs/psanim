@@ -53,6 +53,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::group;
+
 /// Protocol revisions this server speaks, newest first: the ones real
 /// clients were seen to ask for (Claude Code 2.1.337 asks for 2025-11-25,
 /// Codex 0.170 for 2025-06-18). A client asking for another well-formed
@@ -1077,10 +1079,9 @@ fn run_child(
     limit: Duration,
 ) -> Result<ChildOut, ToolError> {
     let mut cmd = Command::new(&cfg.exe);
-    // A process group of its own, so a kill reaches what it started too
-    // (ffprobe and ffmpeg for a render), not psanim alone.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    // A group of its own, so a kill reaches what it started too (ffprobe
+    // and ffmpeg for a render), not psanim alone.
+    group::prepare(&mut cmd);
     let mut child = cmd
         .args(args)
         .current_dir(cwd)
@@ -1093,6 +1094,7 @@ fn run_child(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| ToolError(format!("cannot run {}: {e}", cfg.exe.display())))?;
+    let group = group::attach(&child);
     let feeder = match (stdin, child.stdin.take()) {
         (Some(bytes), Some(mut pipe)) => {
             let bytes = bytes.to_vec();
@@ -1112,11 +1114,11 @@ fn run_child(
             Err(e) => break Err(ToolError(format!("waiting for psanim: {e}"))),
         }
         if cancel.load(Ordering::SeqCst) {
-            kill_group(&mut child);
+            group.kill(&mut child);
             break Err("cancelled".into());
         }
         if started.elapsed() > limit {
-            kill_group(&mut child);
+            group.kill(&mut child);
             break Err(ToolError(format!(
                 "stopped after the server's {}s limit (--timeout, --job-timeout); render less (fewer frames, a smaller size, a shorter range) or ask whoever started the server for more",
                 limit.as_secs()
@@ -1135,22 +1137,6 @@ fn run_child(
         stdout,
         stderr,
     })
-}
-
-/// Kill a child and its process group (what it started), then reap it.
-fn kill_group(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    {
-        // The group's id is the child's pid (`process_group(0)` above).
-        let _ = Command::new("kill")
-            .arg("-KILL")
-            .arg(format!("-{}", child.id()))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// The JSON a `--json` command printed, if it succeeded; its error report

@@ -57,24 +57,28 @@ What psanim does not do today, stated plainly, and what would come next.
   macos-26, arm64, ffmpeg 9.1 from Homebrew) and Windows (`test-windows`:
   Windows Server 2025, x86_64, the MSVC toolchain, ffmpeg 9.1 from
   gyan.dev). The format check and the C smoke test run on Linux; the C
-  smoke test and the Swift host on macOS (`ffi-macos`). Not run anywhere:
-  Intel macOS, Linux or Windows on ARM, and the C smoke test on Windows
-  (it needs a POSIX C compiler). Images, versions and times are what the
+  smoke test and the Swift host on macOS (`ffi-macos`); the C smoke test
+  on Windows, built with MSVC (`scripts/ffi_smoke.ps1`, a step of
+  `test-windows`, #393). Not run anywhere: Intel macOS, Linux or Windows
+  on ARM. Images, versions and times are what the
   `-latest` runners had on 2026-12-08 (the jobs ask for the latest image
   and ffmpeg, not these): `test` 4 to 6 minutes, `test-macos` 5 to 7,
   `test-windows` 5 to 10 (the low end with a warm build cache).
 - On Windows: CI checks the repository out with symlinks as links
-  (`core.symlinks true`), because the catalog compiles the visualizers in
-  through one (`crates/psanim/catalog/visualizers`); a checkout that
-  writes the link as a plain file has not been built, and is not
-  expected to build. A path in a PostScript string is
-  written with `/`, since `\` is an escape there. Not tested on Windows:
-  the plugin's launcher (the tests drive the POSIX script, not
-  `psanim-mcp.cmd` or `.ps1`), and the MCP server's handling of symlinks
-  under its roots and of the processes a cancelled job leaves (those
-  parts of `tests/mcp.rs` are Unix-only). The MCP server's cancel and
-  time limit kill psanim alone, where on macOS and Linux they kill its
-  process group (the ffmpeg it started too).
+  (`core.symlinks true`) and runs the tests there, then builds `psanim`
+  from a checkout that has none (`core.symlinks false`: the catalog's
+  `crates/psanim/catalog/visualizers` is a plain file then, and
+  `build.rs` reads the visualizers from `widgets/visualizers/` instead;
+  with neither it stops and says what to do) (#393). A path in a
+  PostScript string is written with `/`, since `\` is an escape there.
+  The plugin's launcher, `psanim-mcp.cmd` and `.ps1` (and the Git Bash
+  entry, `psanim-mcp`), is tested on the runner. The MCP server's cancel
+  and time limit put the child `psanim` in a Job Object that kills what it
+  holds when closed, so the ffmpeg a render started dies with it, as the
+  process group does on macOS and Linux; tests of the Job Object and of a
+  cancelled and a timed-out render run there (#393). Not tested on
+  Windows: the MCP server's handling of symlinks under its roots (that
+  part of `tests/mcp.rs` is Unix-only).
 - `psanim render --audio` asks ffmpeg for its `twoloop` AAC coder: 9.1's
   new default (`nmr`) never finished some sounds, which hung the render
   on macOS and Windows (#2).

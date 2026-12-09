@@ -215,8 +215,8 @@ fn the_marketplaces_list_the_plugin() {
 
 // --- the launcher (macOS and Linux) ---------------------------------------------
 
-// A POSIX shell script: Windows runs psanim-mcp.cmd / .ps1, which these
-// tests do not drive.
+// A POSIX shell script: Windows runs psanim-mcp.cmd / .ps1, which the
+// module after this one drives.
 #[cfg(unix)]
 mod launcher {
     use super::*;
@@ -446,5 +446,309 @@ mod launcher {
             instructions.contains(&ws.display().to_string()),
             "{instructions}"
         );
+    }
+}
+
+// --- the launcher (Windows) -------------------------------------------------------
+
+// What a host does on Windows: Claude Code and Codex find psanim-mcp.cmd
+// beside the extensionless name and start it; psanim-mcp.cmd asks
+// psanim-mcp.ps1 which psanim.exe to run and where to write, then runs
+// `psanim.exe mcp` itself. Git Bash runs the extensionless script, which
+// asks psanim-mcp.ps1 the same way. There is no prebuilt psanim for Windows,
+// so the launcher only finds one: PSANIM_MCP_BIN, PATH, %USERPROFILE%\.cargo\bin.
+#[cfg(windows)]
+mod launcher_windows {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    /// A directory for one launcher run, and the environment that keeps the
+    /// launcher from finding a psanim anywhere but where the test says. The
+    /// environment is otherwise the machine's: PowerShell needs SystemRoot
+    /// and the rest.
+    struct Sandbox {
+        dir: PathBuf,
+    }
+
+    impl Sandbox {
+        fn new(name: &str) -> Sandbox {
+            let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("plugin-win-{name}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            for d in ["home", "appdata", "ws", "other"] {
+                std::fs::create_dir_all(dir.join(d)).unwrap();
+            }
+            Sandbox { dir }
+        }
+
+        fn environ<'a>(&self, c: &'a mut Command) -> &'a mut Command {
+            c.current_dir(self.dir.join("ws"))
+                .env("USERPROFILE", self.dir.join("home"))
+                .env("APPDATA", self.dir.join("appdata"))
+                .env_remove("PSANIM_MCP_BIN")
+        }
+
+        /// `psanim-mcp.cmd ARGS`, as a host starts it.
+        fn cmd(&self, args: &[&str]) -> Command {
+            let mut c = Command::new(script("psanim-mcp.cmd"));
+            c.args(args);
+            self.environ(&mut c);
+            c
+        }
+
+        /// `psanim-mcp.ps1 ARGS` in PowerShell, as the .cmd runs it.
+        fn ps1(&self, args: &[&str]) -> Command {
+            let mut c = Command::new("powershell.exe");
+            c.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(script("psanim-mcp.ps1"))
+            .args(args)
+            .stdin(Stdio::null());
+            self.environ(&mut c);
+            c
+        }
+
+        /// `sh psanim-mcp ARGS`: the extensionless entry, in Git Bash.
+        fn sh(&self, args: &[&str]) -> Command {
+            let mut c = Command::new("sh");
+            // With `/`, which sh's dirname and cd read (a host starting the
+            // hook command from sh has it so).
+            let entry = script("psanim-mcp");
+            c.arg(entry.to_str().unwrap().replace('\\', "/")).args(args);
+            self.environ(&mut c);
+            c
+        }
+    }
+
+    /// A path as the tests compare them: Windows ignores case and the
+    /// direction of the slashes, and a canonical path may carry `\\?\`.
+    fn norm(p: &str) -> String {
+        p.trim()
+            .trim_start_matches(r"\\?\")
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+
+    /// A launcher file, by a plain path: cmd.exe cannot start a script from
+    /// a `\\?\` path, which `canonicalize` gives on Windows.
+    fn script(name: &str) -> PathBuf {
+        let root = repo();
+        let root = root.to_str().unwrap();
+        PathBuf::from(root.strip_prefix(r"\\?\").unwrap_or(root))
+            .join("plugin/scripts")
+            .join(name)
+    }
+
+    fn bin() -> &'static str {
+        env!("CARGO_BIN_EXE_psanim")
+    }
+
+    /// Whether a psanim with `mcp` is on PATH, where the launcher looks too:
+    /// a machine with one cannot test the launcher's not finding any.
+    fn psanim_on_path() -> bool {
+        Command::new("psanim.exe")
+            .args(["mcp", "--version"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    fn out(mut c: Command) -> (bool, String, String) {
+        let o = c.stdin(Stdio::null()).output().unwrap();
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    }
+
+    #[test]
+    fn the_cmd_and_the_ps1_locate_psanim_and_the_hook_stays_quiet() {
+        let sb = Sandbox::new("locate");
+        let launchers: [(&str, Command, Command); 3] = [
+            (
+                "psanim-mcp.cmd",
+                {
+                    let mut c = sb.cmd(&["--locate"]);
+                    c.env("PSANIM_MCP_BIN", bin());
+                    c
+                },
+                {
+                    let mut c = sb.cmd(&["--hook"]);
+                    c.env("PSANIM_MCP_BIN", bin());
+                    c
+                },
+            ),
+            (
+                "psanim-mcp.ps1",
+                {
+                    let mut c = sb.ps1(&["--locate"]);
+                    c.env("PSANIM_MCP_BIN", bin());
+                    c
+                },
+                {
+                    let mut c = sb.ps1(&["--hook"]);
+                    c.env("PSANIM_MCP_BIN", bin());
+                    c
+                },
+            ),
+            (
+                "psanim-mcp (sh)",
+                {
+                    let mut c = sb.sh(&["--locate"]);
+                    c.env("PSANIM_MCP_BIN", bin());
+                    c
+                },
+                {
+                    let mut c = sb.sh(&["--hook"]);
+                    c.env("PSANIM_MCP_BIN", bin());
+                    c
+                },
+            ),
+        ];
+        for (name, locate, hook) in launchers {
+            let (ok, stdout, stderr) = out(locate);
+            assert!(ok, "{name} --locate: {stderr}");
+            assert_eq!(norm(&stdout), norm(bin()), "{name} --locate: {stderr}");
+            let (ok, stdout, stderr) = out(hook);
+            assert!(ok, "{name} --hook: {stderr}");
+            assert!(
+                stdout.trim().is_empty(),
+                "{name} --hook found psanim: {stdout}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_launchers_say_so_when_psanim_is_missing() {
+        if psanim_on_path() {
+            eprintln!("skipped: a psanim is on PATH, where the launcher looks");
+            return;
+        }
+        let sb = Sandbox::new("missing");
+        let nothing = sb.dir.join("home").join("nothing.exe");
+        let nothing = nothing.to_str().unwrap();
+        for (name, mk) in [
+            ("cmd", Sandbox::cmd as fn(&Sandbox, &[&str]) -> Command),
+            ("ps1", Sandbox::ps1),
+            ("sh", Sandbox::sh),
+        ] {
+            // The hook tells the user and the agent, as JSON on stdout.
+            let mut c = mk(&sb, &["--hook"]);
+            c.env("PSANIM_MCP_BIN", nothing);
+            let (ok, stdout, stderr) = out(c);
+            assert!(ok, "{name} --hook: {stderr}");
+            let v: Value = serde_json::from_str(stdout.trim())
+                .unwrap_or_else(|e| panic!("{name} --hook: {e}: {stdout} / {stderr}"));
+            let msg = v["systemMessage"].as_str().unwrap();
+            assert!(msg.contains("psanim"), "{name}: {msg}");
+            assert_eq!(v["hookSpecificOutput"]["hookEventName"], "SessionStart");
+            // Locating fails, and says what to do on stderr.
+            let mut c = mk(&sb, &["--locate"]);
+            c.env("PSANIM_MCP_BIN", nothing);
+            let (ok, stdout, stderr) = out(c);
+            assert!(!ok, "{name} --locate found {stdout}");
+            assert!(stderr.contains("psanim not found"), "{name}: {stderr}");
+            assert!(stdout.trim().is_empty(), "{name}: {stdout}");
+            // A program that is not psanim is not accepted as it.
+            let mut c = mk(&sb, &["--locate"]);
+            c.env("PSANIM_MCP_BIN", r"C:\Windows\System32\whoami.exe");
+            let (ok, _, _) = out(c);
+            assert!(!ok, "{name}: whoami.exe taken for psanim");
+        }
+    }
+
+    /// The server a launcher starts answers `initialize`; its instructions
+    /// name the output root it was given.
+    fn instructions_from(mut c: Command, who: &str) -> String {
+        let mut child = c
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}}}}}}"#
+        )
+        .unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let v: Value = serde_json::from_str(text.lines().next().unwrap_or(""))
+            .unwrap_or_else(|e| panic!("{who}: {e}: {text} / {err}"));
+        assert_eq!(v["result"]["serverInfo"]["name"], "psanim", "{who}: {text}");
+        v["result"]["instructions"].as_str().unwrap().to_string()
+    }
+
+    fn says(instructions: &str, dir: &Path) -> bool {
+        let want = norm(dir.to_str().unwrap());
+        instructions
+            .split_whitespace()
+            .any(|w| norm(w.trim_matches(|c| c == ',' || c == '.')).starts_with(&want))
+    }
+
+    #[test]
+    fn the_launchers_start_the_server_in_the_output_root_they_choose() {
+        let sb = Sandbox::new("serve");
+        let ws = sb.dir.join("ws");
+        let other = sb.dir.join("other");
+        let project = format!("--plugin-project-dir={}", ws.display());
+        let outroot = format!("--plugin-out-root={}", other.display());
+        for (name, mk) in [
+            ("cmd", Sandbox::cmd as fn(&Sandbox, &[&str]) -> Command),
+            ("sh", Sandbox::sh),
+        ] {
+            // The project, as a host passes it.
+            let mut c = mk(&sb, &[&project]);
+            c.env("PSANIM_MCP_BIN", bin());
+            let said = instructions_from(c, name);
+            assert!(says(&said, &ws), "{name}: no {} in {said}", ws.display());
+
+            // The plugin's own option beats the project; a conf file sits between.
+            let mut c = mk(&sb, &[&project, &outroot]);
+            c.env("PSANIM_MCP_BIN", bin());
+            let said = instructions_from(c, name);
+            assert!(
+                says(&said, &other),
+                "{name}: no {} in {said}",
+                other.display()
+            );
+
+            // No option: the working directory (ws), here with a conf file
+            // naming another.
+            let conf = sb.dir.join("appdata").join("psanim");
+            std::fs::create_dir_all(&conf).unwrap();
+            std::fs::write(
+                conf.join("plugin.conf"),
+                format!("out-root = {}\n", other.display()),
+            )
+            .unwrap();
+            let mut c = mk(&sb, &[&project]);
+            c.env("PSANIM_MCP_BIN", bin());
+            let said = instructions_from(c, name);
+            assert!(
+                says(&said, &other),
+                "{name} conf: no {} in {said}",
+                other.display()
+            );
+            std::fs::remove_file(conf.join("plugin.conf")).unwrap();
+            let mut c = mk(&sb, &[]);
+            c.env("PSANIM_MCP_BIN", bin());
+            let said = instructions_from(c, name);
+            assert!(
+                says(&said, &ws),
+                "{name} cwd: no {} in {said}",
+                ws.display()
+            );
+        }
     }
 }

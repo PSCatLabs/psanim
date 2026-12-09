@@ -6,6 +6,7 @@
 
 mod args;
 mod encode;
+mod group;
 mod mcp;
 mod scan;
 

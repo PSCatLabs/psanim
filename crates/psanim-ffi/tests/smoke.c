@@ -1,6 +1,7 @@
 /*
  * The C smoke test for the static library: `scripts/ffi_smoke.sh` builds
- * and runs it (CI does, on Linux and macOS).
+ * and runs it (CI does, on Linux and macOS), and `scripts/ffi_smoke.ps1`
+ * with MSVC on Windows (CI does).
  *
  *   smoke                 open the catalog's digital clock with params,
  *                         render t=1, check size and pixels, an error
@@ -13,6 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "psanim.h"
 
@@ -44,9 +48,16 @@ static void *const exported[] = {
     } while (0)
 
 static double seconds(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    return (double)now.QuadPart / (double)freq.QuadPart;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+#endif
 }
 
 /* The clock at the menu bar's height on a 2x screen: 22 pt, 44 px. */

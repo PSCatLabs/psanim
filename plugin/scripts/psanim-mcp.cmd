@@ -7,7 +7,8 @@ rem path. stdout is the MCP channel: nothing here writes to it.
 rem
 rem There is no prebuilt psanim for Windows: build it from source
 rem (cargo build --release -p psanim-cli) and put psanim.exe on PATH, or set
-rem PSANIM_MCP_BIN. Untested: psanim has no Windows CI.
+rem PSANIM_MCP_BIN. CI runs it on Windows (crates/psanim-cli/tests/plugin.rs,
+rem launcher_windows): --locate, --hook, and a server started through it.
 setlocal
 set "PSModulePath="
 if /i "%~1"=="--hook" goto ps1
