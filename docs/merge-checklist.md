@@ -11,7 +11,13 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 1. **Decide whether the change is visible**: a film, the gallery,
    anything that renders differently. Byte-identical renders from the old
    and the new binary are evidence that nothing moved (as for a PSCat
-   version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version").
+   version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version"). Run
+   `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4` for it, with the
+   frozen binary as OLD_BIN: every film, widget and visualizer rendered by
+   both and compared frame by frame, with a table of the frames, pixels and
+   largest channel difference that moved (`--help` for a subset, `--fps`,
+   `--scale`; put the table in the pull request body; it exits 1 when
+   anything differs). Not in CI.
 2. **A visible change gets the blind before-and-after review** in
    `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,
