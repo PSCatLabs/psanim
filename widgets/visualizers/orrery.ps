@@ -51,17 +51,35 @@
 % planets and their orbits, and a fifth the comets. The timing is of the
 % engine, not of the macOS host. Silence is a still frame, and the host
 % sleeps through it (the folder's test checks it).
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize). The system fills it along its long side, seen from higher
+%   up on a squarer panel and from lower on a wider one, turned on its side
+%   on a tall one; the stars are spread over all of it (#387). The menu bar
+%   keeps 40 by 20.
 /Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: orrery) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.015 0.02 0.045] /Title (Audio visualizer: orrery) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.015 0.02 0.045] /Title (Audio visualizer: orrery) >> animation }
 ifelse
-/pkaudio use
 << /BandEven 0.5 >> audiorules    % bandgains lift a quiet band half the way (#329)
 
 /W width def /H height def
-/ocx W 2 div def  /ocy H 2 div def
-/sq 0.5 def                         % an orbit's height against its width
+% The system is laid out along the panel's long side: on a tall panel it is
+% turned on its side (otall), drawn in a frame OW long and OH across. The
+% orbits are seen from higher up the squarer the panel (sq, an orbit's
+% height against its width: 0.5 at 2:1, 0.3 to 0.85), and the whole system
+% scaled (ok) to fill the frame as it fills 360 by 180. Planets, the sun and
+% the comets' heads keep their size. The menu bar keeps its own layout.
+/otall compact 0 eq H W gt and def
+/OW W H max def  /OH W H min def
+/ocx OW 2 div def  /ocy OH 2 div def
+compact 0 eq
+  { /sq OH OW div 0.3 max 0.85 min def  /ok OW 360 div OH 360 sq mul div min def }
+  { /sq 0.5 def /ok 1 def }
+ifelse
 
 % ---------------------------------------------------------------- the system
 % Which bands are drawn, and where: the panel has all sixteen, the menu bar
@@ -77,7 +95,7 @@ compact 1 eq {
   /rx0 24 def /rxd 9.5 def /sun0 5.5 def /sunk 3.5 def
   /rp0 0.9 def /rpk 1.8 def
 } ifelse
-/rxof [ 0 1 np 1 sub { rxd mul rx0 add } for ] def
+/rxof [ 0 1 np 1 sub { rxd mul rx0 add ok mul } for ] def
 /names [ 0 1 15 { (audio.band.) exch 3 string cvs strcat cvn } for ] def
 
 % The drift (degrees a second while there is sound) and the speed-up
@@ -189,7 +207,7 @@ compact 1 eq {
   oease /ce exch def
   [ cn 21 ] hash01 360 mul /ca exch def
   ca 180 add [ cn 22 ] hash01 0.5 sub 70 mul add /cb exch def
-  /cr ocx 5 sub def
+  /cr compact 0 eq { 175 ok mul } { ocx 5 sub } ifelse def   % the ring the comets cross
   ca cos cr mul 1 ce sub mul  cb cos cr mul ce mul add /cx exch def
   ca sin cr mul 1 ce sub mul  cb sin cr mul ce mul add /cy exch def
   % the chord's length and its normal; the bow is sin of the way along it
@@ -270,14 +288,16 @@ compact 1 eq {
     } forall
     1 setalpha
   } if
+  otall { gsave W 0 translate 90 rotate } if    % a tall panel: the system on its side
   orbits
   % the planets behind the sun (higher up the page), the sun, those before it
   0 1 np 1 sub { dup th exch get sin 0 gt { planet } { pop } ifelse } for
   sun
   0 1 np 1 sub { dup th exch get sin 0 gt not { planet } { pop } ifelse } for
   compact 0 eq { quiet not live and { comets } if } if
+  otall { grestore } if
   compact 0 eq live not and {
     /Helvetica findfont 11 selectfont 0.6 setgray
-    12 164 moveto (no audio feed) show
+    12 height 16 sub moveto (no audio feed) show
   } if
 } def
