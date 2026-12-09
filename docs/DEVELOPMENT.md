@@ -142,8 +142,8 @@ What an orchestrating session adds, as the owner asked on 2026-11-27:
 5. A merge waits for `ci-ok`, the one required check, which covers `test`,
    `test-macos`, `test-windows`, `ffi-macos`, `wasm-smoke` and `msrv` (the
    workspace checked on the `rust-version` in `Cargo.toml`), not for the
-   Pages build, except for a change to a film or the catalog; after a
-   merge, whoever merged cancels the merged branch's own Pages run (both in
+   Pages build, except for a change to a film, the catalog or a widget
+   (`widgets/`); after a merge, whoever merged cancels the merged branch's own Pages run (both in
    `docs/merge-checklist.md`).
 6. After a release (`docs/RELEASING.md`), or a manual Pages run, check
    the live site: count the films, request each video, and fetch a
@@ -197,14 +197,18 @@ predate the change, then file them (that is where #141 came from).
 `.github/workflows/pages.yml` renders the gallery on a pull request that
 can change a film (no deploy; its `paths` filter: the gallery, the engine,
 CLI and browser-engine sources, the manifests, the render and site
-scripts, the workflow; a docs-only pull request starts no run), nightly on `main` (no deploy; this run keeps the film cache
+scripts, the workflow, and `widgets/`, which the site reads and the
+catalog reaches through a symlink a path filter does not follow, #443; a
+docs-only pull request starts no run), nightly on `main` (no deploy; this run keeps the film cache
 current, because only runs on `main` save a cache other refs can read),
 and on a release tag; it deploys on a final release tag and on a manual
 run. The comment at the top of the workflow has the trade-off. Each film
 is cached under a key made from its files,
 the render script and options, `ffmpeg -version` and an engine id (the
 git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
-`Cargo.toml`, `src`, `lib` and `catalog`).
+`Cargo.toml`, `src`, `lib` and `catalog`; the visualizers in `widgets/`
+are in the binary through a symlink, which the hash does not follow, and no
+film places one).
 
 - A change to gallery files only: the films that changed are rendered
   and the rest skipped. Measured: 3 of 45 rendered, six minutes. A
@@ -216,7 +220,7 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
 - A release changes the version in `Cargo.toml`, which is in the engine
   id, so a release tag renders every film again before it deploys.
 - A merge does not wait for the pull request's Pages run, except for a
-  film or the catalog (`docs/merge-checklist.md`), and the run is wasted
+  film, the catalog or a widget (`docs/merge-checklist.md`), and the run is wasted
   once it merges: cancel it.
 - Merging engine changes together still saves rendering: each one
   re-renders the gallery in the next nightly run and in its pull

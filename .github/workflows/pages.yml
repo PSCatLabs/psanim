@@ -18,12 +18,16 @@
 # A pull request that can change a film builds without deploying, so a film
 # that stops rendering is caught before it merges (#226). The `paths` below
 # are what the film cache key covers (the engine id further down, and each
-# film's own files), the scripts that render or build the site, the browser
-# engine (only this workflow compiles it) and this file. A pull request that
-# touches none of them (docs, skills, tests, examples, the macOS host, other
-# workflows) starts no run. Its docs pages are still built: by the nightly
+# film's own files), what the site build reads besides the docs (the
+# visualizers and the pachinko program of widgets/, which the catalog also
+# reaches through the symlink crates/psanim/catalog/visualizers: a filter
+# does not follow a symlink, so widgets/ is listed itself, #443), the scripts
+# that render or build the site, the browser engine (only this workflow
+# compiles it) and this file. The tag and nightly triggers have no filter.
+# A pull request that touches none of them (docs, skills, tests, examples,
+# the macOS host, other workflows) starts no run. Its docs pages are still built: by the nightly
 # run on main, and by the tag run before any release deploys. The Pages
-# build is not a merge gate except for a film or the catalog
+# build is not a merge gate except for a film, the catalog or a widget
 # (docs/merge-checklist.md).
 #
 # The film cache. A cache saved by a run is restorable only by runs on the
@@ -58,6 +62,7 @@ on:
       - "crates/psanim/src/**"
       - "crates/psanim/lib/**"
       - "crates/psanim/catalog/**"
+      - "widgets/**"
       - "crates/psanim/Cargo.toml"
       - "crates/psanim-cli/src/**"
       - "crates/psanim-cli/Cargo.toml"
@@ -119,6 +124,10 @@ jobs:
         # What the binary is built from: the engine and CLI sources, the
         # libraries and catalog compiled into it, and the manifests. Not the
         # tests or examples: a change to those renders nothing differently.
+        # The tree of crates/psanim/catalog holds the visualizers as a symlink
+        # (to widgets/visualizers), so a change to one does not change the id.
+        # No film places a visualizer, so no film's key needs it (#443); one
+        # that does must add HEAD:widgets/visualizers here.
         run: |
           id=$(git rev-parse HEAD:Cargo.lock HEAD:Cargo.toml \
                  HEAD:crates/psanim/Cargo.toml HEAD:crates/psanim/src HEAD:crates/psanim/lib HEAD:crates/psanim/catalog \

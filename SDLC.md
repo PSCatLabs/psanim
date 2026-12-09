@@ -291,7 +291,7 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   Rust sources, widgets, the manifests or the lock file; skipped
   passes). The Pages
   `build` is not a merge gate, except for a pull request that changes a
-  film or the catalog, and runs on a pull request only when a film can
+  film, the catalog or a widget (`widgets/`), and runs on a pull request only when a film can
   change (`pages.yml`'s `paths`). A queued or running Pages build counts
   as passing for the merge-ready query; a failed one blocks.
   `docs/merge-checklist.md` (before-merge item 4) has the commands.
