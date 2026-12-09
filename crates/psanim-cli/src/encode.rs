@@ -7,6 +7,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
+use crate::atomic::{self, Staged};
+
 /// The container/codec an output path asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -161,15 +163,45 @@ pub struct FrameShape {
 
 /// Where frames go.
 pub enum Encoder {
-    Ffmpeg {
-        child: Child,
-        stdin: Option<ChildStdin>,
-        log: PathBuf,
-    },
-    Pngs {
-        dir: PathBuf,
-        count: u64,
-    },
+    Ffmpeg(FfmpegJob),
+    Pngs { dir: PathBuf, count: u64 },
+}
+
+/// An ffmpeg process writing a video to a temporary file beside the
+/// target: [`Encoder::finish`] moves the file into place once ffmpeg has
+/// exited cleanly. Dropped before that (a frame failed, a later step
+/// failed) it stops ffmpeg and removes the file, so the target is never a
+/// half-written video.
+pub struct FfmpegJob {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    log: PathBuf,
+    /// The temporary file ffmpeg writes. Declared last: removed after
+    /// ffmpeg is gone (`Drop` runs first), as Windows cannot remove a file
+    /// a process still holds.
+    staged: Option<Staged>,
+    exited: bool,
+}
+
+impl Drop for FfmpegJob {
+    fn drop(&mut self) {
+        if !self.exited {
+            // Closing the pipe ends ffmpeg by itself; kill it only if it
+            // does not (and a launcher that runs the real ffmpeg, as some
+            // Windows installs have, is not left holding the file).
+            drop(self.stdin.take());
+            let patience = std::time::Instant::now();
+            while patience.elapsed() < std::time::Duration::from_secs(3) {
+                if self.child.try_wait().map_or(true, |s| s.is_some()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_file(&self.log);
+        }
+    }
 }
 
 impl Encoder {
@@ -268,37 +300,56 @@ impl Encoder {
             }
             Format::PngSequence => unreachable!("handled above"),
         }
-        cmd.arg(out);
+        // ffmpeg writes beside the target under a name of its own, which is
+        // renamed into place when it has finished (`-y` overwrites the empty
+        // file that holds the name).
+        let staged =
+            Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+        cmd.arg(staged.path());
         let log = std::env::temp_dir().join(format!("psanim-ffmpeg-{}.log", std::process::id()));
         let log_file =
             std::fs::File::create(&log).map_err(|e| format!("cannot create a log file: {e}"))?;
-        let mut child = cmd
+        let mut child = match cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(log_file)
             .spawn()
-            .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+        {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = std::fs::remove_file(&log);
+                return Err(format!("cannot start ffmpeg: {e}"));
+            }
+        };
         let stdin = child.stdin.take();
-        Ok(Encoder::Ffmpeg { child, stdin, log })
+        Ok(Encoder::Ffmpeg(FfmpegJob {
+            child,
+            stdin,
+            log,
+            staged: Some(staged),
+            exited: false,
+        }))
     }
 
     /// Add one frame. `rgba` is opaque RGBA for video; for a PNG sequence
     /// `png` is called to get the encoded file (which keeps transparency).
     pub fn write(&mut self, rgba: &[u8], png: impl FnOnce() -> Vec<u8>) -> Result<(), String> {
         match self {
-            Encoder::Ffmpeg { stdin, log, .. } => {
-                let pipe = stdin
+            Encoder::Ffmpeg(job) => {
+                let log = &job.log;
+                let pipe = job
+                    .stdin
                     .as_mut()
                     .ok_or("the encoder has already been closed")?;
                 pipe.write_all(rgba).map_err(|e| {
-                    let said = std::fs::read_to_string(&*log).unwrap_or_default();
+                    let said = std::fs::read_to_string(log).unwrap_or_default();
                     format!("ffmpeg stopped accepting frames ({e}): {}", said.trim())
                 })
             }
             Encoder::Pngs { dir, count } => {
                 let path = dir.join(format!("frame_{:05}.png", *count));
                 *count += 1;
-                std::fs::write(&path, png())
+                atomic::write(&path, &png())
                     .map_err(|e| format!("cannot write {}: {e}", path.display()))
             }
         }
@@ -307,21 +358,26 @@ impl Encoder {
     /// Finish the file. For video this waits for ffmpeg to exit.
     pub fn finish(self) -> Result<(), String> {
         match self {
-            Encoder::Ffmpeg {
-                mut child,
-                stdin,
-                log,
-            } => {
-                drop(stdin);
-                let status = child
+            Encoder::Ffmpeg(mut job) => {
+                drop(job.stdin.take());
+                let status = job
+                    .child
                     .wait()
                     .map_err(|e| format!("waiting for ffmpeg: {e}"))?;
-                let said = std::fs::read_to_string(&log).unwrap_or_default();
-                let _ = std::fs::remove_file(&log);
-                if status.success() {
-                    Ok(())
-                } else {
-                    Err(format!("ffmpeg failed ({status}): {}", said.trim()))
+                job.exited = true;
+                let said = std::fs::read_to_string(&job.log).unwrap_or_default();
+                let _ = std::fs::remove_file(&job.log);
+                if !status.success() {
+                    return Err(format!("ffmpeg failed ({status}): {}", said.trim()));
+                }
+                match job.staged.take() {
+                    Some(staged) => {
+                        let target = staged.target().to_path_buf();
+                        staged
+                            .commit()
+                            .map_err(|e| format!("cannot write {}: {e}", target.display()))
+                    }
+                    None => Ok(()),
                 }
             }
             Encoder::Pngs { dir, count } => remove_stale_frames(&dir, count),
