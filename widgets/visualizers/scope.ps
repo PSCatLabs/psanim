@@ -86,38 +86,50 @@ compact 1 eq
   { /scx 12 def /scy height 2 div def /schh 70 height 180 div mul def /scw width 24 sub def }
 ifelse
 
-% o screcent -> the loudest the sound had been lately, as a level, as of o
-% seconds ago: each reading counts for what it was less the fall since.
-% Rises at once.
+% The loudest the sound has been lately, as a level: each reading counts for
+% what it was less the fall since. Rises at once.
 /screcent {
-  /scago exch def
   0
   0 1 screach 1 sub {
     /scj exch def
-    /audio.level scj scstep mul scago add signalago  scj scstep mul scfall mul sub max
+    /audio.level scj scstep mul signalago  scj scstep mul scfall mul sub max
+  } for
+} def
+% t screcentat -> the same as of the fixed moment t (a quiet frame may ask)
+/screcentat {
+  /scat exch def
+  0
+  0 1 screach 1 sub {
+    /scj exch def
+    /audio.level scat scj scstep mul sub signalat  scj scstep mul scfall mul sub max
   } for
 } def
 
-% o scgainat -> the gain for that, as of o seconds ago: 1 where the loudest
-% sound fills the screen, up to the limit where it is very quiet. The level is
-% a decibel scale (docs/audio.md, "One scale"): 1 + 20 log10(a)/60, so a is 10
-% to the (level - 1) times 3.
-/scgainat {
-  screcent 1 sub 3 mul 10 exch exp  sccrest mul     % the window's peak to expect
+% The gain for a loudest level: 1 where the loudest sound fills the screen, up to
+% the limit where it is very quiet. The level is a decibel scale (docs/audio.md,
+% "One scale"): 1 + 20 log10(a)/60, so a is 10 to the (level - 1) times 3.
+/scgainfor {
+  1 sub 3 mul 10 exch exp  sccrest mul              % the window's peak to expect
   scfill exch div  1 max scmaxgain min
 } def
-/scgain { 0 scgainat } def
+/scgain { screcent scgainfor } def
 
 % The gain the corner writes. The trace's own gain follows the last 1.2 s of
 % level, which moves with every note, so written to the digit it changes every
 % frame. The label is the geometric mean of the gain as of six moments 0.2 s
-% apart, counted back from the last half second (so it is the same for every
-% frame of that half second), set to the nearest step of a scope's 1-2-5 knob.
-% Over the fixture it changes three times in 38 s, and a steady passage holds it.
+% apart, back from a moment t on a grid of half seconds, set to the nearest step
+% of a scope's 1-2-5 knob. While the sound plays t is the last grid moment, so
+% the label is the same for every frame of that half second; in the quiet it is
+% the grid moment at which the quiet began (a fixed moment, so the frame still
+% sleeps), which is the label the last frame before the quiet wrote. Over the
+% fixture it changes three times in 38 s, and a steady passage holds it.
 /scsteps [ 1 2 5 10 20 40 ] def
+/scquietfor 1.5 def                    % pkaudio's /QuietFor, which scope leaves as it is
+/scgrid5 { 0.5 div floor 0.5 mul } def
+% t sclabelgain -> the step
 /sclabelgain {
-  signaltime dup 0.5 div floor 0.5 mul sub /scfr exch def
-  0  0 1 5 { 0.2 mul scfr add scgainat log add } for  6 div  /scgl exch def
+  /sct exch def
+  0  0 1 5 { 0.2 mul sct exch sub screcentat scgainfor log add } for  6 div  /scgl exch def
   /scbest 1 def  /scbd 99 def
   scsteps { /scrg exch def  scrg log scgl sub abs dup scbd lt { /scbd exch def /scbest scrg def } { pop } ifelse } forall
   scbest
@@ -207,16 +219,14 @@ ifelse
   /audio.wave.l.0 hassignal {
     audioquiet {
       scflat 0.5 sctrace
-      % the gain written just before the quiet: the level has then been at or
-      % below /QuietLevel for 1.5 s, so the readings the label averages are at
-      % the limit (or near it, and the label's step is the limit's), and the
-      % label does not change at the flip
-      compact 0 eq { (L+R  x) scmaxgain 8 string cvs strcat scnote } if
+      % the gain as of the moment the quiet began (a fixed moment, so this frame
+      % reads no clock), which is what the last frame before it wrote
+      compact 0 eq { (L+R  x) quietsince scquietfor add 0.0001 sub scgrid5 sclabelgain 8 string cvs strcat scnote } if
     } {
       scmeasure
       /scb /audio.level 6 0.05 heldsignal def
       0.5 scb 0.5 mul add sctrace
-      compact 0 eq { (L+R  x) sclabelgain 8 string cvs strcat scnote } if
+      compact 0 eq { (L+R  x) signaltime scgrid5 sclabelgain 8 string cvs strcat scnote } if
     } ifelse
   } {
     % No waveforms from this host: nothing here changes with time, so it sleeps.
