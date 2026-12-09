@@ -945,6 +945,10 @@ pub(crate) fn rise(s: &Signals, gate: f64, hold: f64, d: f64, g: f64) -> f64 {
     let to = r.partition_point(|x| x.0 <= g);
     let hold = hold.max(0.0);
     let from = r.partition_point(|x| x.0 < g - d - hold);
+    // A reading after g: the level between readings leans toward it. With
+    // none (the feed has ended or stalled) the last level stands, so the
+    // sound that was heard goes on being, and its rise stays where it was.
+    let ahead = to < r.len();
     // The start of the run of readings above the gate that reaches g: walk
     // back while each is within the hold of the one after it. A run that
     // reaches the span's edge (so is over d old, or the one before it is
@@ -954,13 +958,16 @@ pub(crate) fn rise(s: &Signals, gate: f64, hold: f64, d: f64, g: f64) -> f64 {
         if start.is_some_and(|n| n - x.0 > hold) {
             break;
         }
-        if start.is_none() && g - x.0 > hold {
+        if start.is_none() && g - x.0 > hold && ahead {
             return 0.0;
         }
         start = Some(x.0);
     }
-    // None: not quiet by a look ahead to a reading not yet in.
-    start.map_or(0.0, |t| ((g - t) / d).clamp(0.0, 1.0))
+    // None: heard by a look ahead to a reading not yet in (0), or by the
+    // last level standing since before the span (1).
+    start.map_or(if ahead { 0.0 } else { 1.0 }, |t| {
+        ((g - t) / d).clamp(0.0, 1.0)
+    })
 }
 
 /// What `bandgains` follows each band with (#328): a peak that rises at
@@ -1788,6 +1795,12 @@ mod tests {
         assert!(!quiet(&l, 0.1, 1.5, 4.09), "it reads above the gate early");
         assert_eq!(rise(&l, 0.1, 1.5, 1.0, 4.09), 0.0);
         assert!((rise(&l, 0.1, 1.5, 1.0, 4.2) - 0.1).abs() < 1e-9);
+        // A feed that ends on sound: its last level stands, and so does the
+        // rise (it does not fall to 0 once the hold has passed).
+        let e = level_spans(&[(0.0, 10.01)], 10.0);
+        for g in [5.0, 10.0, 11.4, 11.51, 12.0, 30.0] {
+            assert_eq!(rise(&e, 0.1, 1.5, 0.3, g), 1.0, "at {g}");
+        }
         // A level a host sets stands heard.
         let mut h = Signals::default();
         h.set(audio::LEVEL, 0.5);

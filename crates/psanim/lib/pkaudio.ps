@@ -321,7 +321,8 @@
 %   was. 0 while audioquiet (reading nothing that changes, so a quiet frame
 %   can sleep), and 1 from d seconds after the restart: a dip shorter than
 %   /QuietFor is no quiet, so it leaves the rise at 1. For a picture that
-%   comes up from its rest instead of jumping. d must be above 0.
+%   comes up from its rest instead of jumping. d must be above 0, and is
+%   seconds, not minutes (a live feed keeps its newest readings).
 /audiorise {
   dup type dup /integertype ne exch /realtype ne and { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
   dup 0 le { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
