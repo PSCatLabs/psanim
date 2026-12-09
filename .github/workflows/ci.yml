@@ -6,7 +6,8 @@
 # `test-macos` and `test-windows` (#2) run clippy and the whole test suite
 # on the other two platforms (`test-windows` also the C smoke test, #393);
 # `ffi-macos` (the macOS runner, slow to queue) the FFI and the menu-bar
-# host; `wasm-smoke` the browser engine in Node.
+# host; `wasm-smoke` the browser engine in Node
+# and the playground in headless Chromium (#457).
 # They run on every push to main or a release-* branch and every manual
 # run, but on a pull request only when the pull request can change what
 # they test (#226, #252): the `changes` job decides, and a pull request
@@ -54,6 +55,13 @@ jobs:
       # tests, never alongside them (both use target/release).
       - name: FFI smoke (C)
         run: scripts/ffi_smoke.sh
+      # The library examples the playground takes from the chapters
+      # (scripts/build_site.py, LIBRARY_EXAMPLES, #457): each is found and
+      # runs natively. Only the Pages build runs build_site.py. After the
+      # tests, which build target/release/psanim it runs. `wasm-smoke` loads
+      # the same examples in a browser.
+      - name: Playground library examples
+        run: python3 scripts/playground_check.py
 
   # Whether a pull request can change what `ffi-macos` tests: the FFI crate,
   # the macOS host and the agents hook it tests (hosts/agents/), the engine
@@ -62,8 +70,9 @@ jobs:
   # manifests, the smoke script and this file. And what `wasm-smoke` tests:
   # the wasm crate, the same engine and manifests, the web player (web/,
   # whose modules the smoke imports), the movies it opens (hello.ps, the
-  # pkphysics determinism fixture), its scripts, the npm package (npm/)
-  # and this file. And what `msrv` tests: the Rust sources of every crate
+  # pkphysics determinism fixture), its scripts, the npm package (npm/),
+  # the playground it opens (scripts/build_site.py, scripts/site/ and docs/img/, and the
+  # chapters whose movies it offers, skills/psanim/references/) and this file. And what `msrv` tests: the Rust sources of every crate
   # (crates/), the visualizers the catalog compiles in (widgets/), the
   # workspace manifests and this file. `test-macos` and `test-windows` run
   # the whole suite, which reads nearly the whole tree (the docs, skills, films and
@@ -104,7 +113,7 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
           echo "ffi=$ffi" >> "$GITHUB_OUTPUT"
-          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs)$|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
@@ -245,7 +254,14 @@ jobs:
   # cliff.toml. Named
   # `wasm-smoke`, not `wasm`, so a check name never means two jobs. The
   # elements' own Node tests (web/test) run in `test`, inside cargo test
-  # (crates/psanim/tests/web.rs). Not a required check.
+  # (crates/psanim/tests/web.rs). The playground page, built alone, then opened
+  # in Playwright's headless Chromium (scripts/browser_smoke.mjs
+  # --playground-only, #457): each library example loads in the wasm engine,
+  # in a Worker, and draws a frame. Only that part of browser_smoke.mjs: the
+  # rest times frames, which a shared runner would make flaky (run it where a
+  # browser is). Playwright is pinned and installed outside the checkout, its
+  # browser cached by version. `ci-ok` needs this job as before. Not a
+  # required check itself.
   wasm-smoke:
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
@@ -270,6 +286,32 @@ jobs:
         run: |
           scripts/build_npm.sh --no-build --pack out/npm-pack
           node scripts/npm_smoke.mjs out/npm-pack/*.tgz
+      # The playground page alone (not the site: no gallery, no analytics),
+      # with the engine just built and every library example in it.
+      - name: Playground page
+        run: python3 scripts/playground_check.py --site out/playground
+      - name: Playwright
+        env:
+          PLAYWRIGHT_VERSION: "1.65.2"
+        run: |
+          mkdir "$RUNNER_TEMP/playwright"
+          cd "$RUNNER_TEMP/playwright"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          echo "PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" >> "$GITHUB_ENV"
+      - name: Chromium, cached
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ env.PLAYWRIGHT_VERSION }}
+      # The browser is skipped when the cache has it; its system libraries
+      # are installed every time.
+      - name: Chromium and its system libraries
+        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium
+      - name: Playground in headless Chromium
+        timeout-minutes: 5
+        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only chromium
 
   # The oldest Rust the README promises (#244): `cargo check` of the whole
   # workspace on the toolchain `rust-version` names in the workspace

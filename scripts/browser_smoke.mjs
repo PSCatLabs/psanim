@@ -1,11 +1,19 @@
 // Smoke test of <psanim-player> in real browsers: the Worker, printed output,
 // the time budget, an error's text, the main-thread fallback, `src` with
-// autoplay, and removing and re-adding the element. Not part of CI (it needs
-// browsers); docs/wasm.md says what was last run, and where.
+// autoplay, and removing and re-adding the element. And, with --playground,
+// the playground page loading each library example (#457). CI runs only the
+// playground part, in Playwright's headless Chromium (the `wasm-smoke` job:
+// the page checks above time frames, which a shared runner would make flaky);
+// docs/wasm.md says what was last run of the rest, and where.
 //
 //   scripts/build_wasm.sh
 //   node scripts/browser_smoke.mjs chromium webkit         # through Playwright
 //   node scripts/browser_smoke.mjs safari                  # the installed Safari
+//
+//   scripts/build_wasm.sh && scripts/playground_check.py --site out/playground
+//   node scripts/browser_smoke.mjs --playground out/playground chromium
+//       adds the playground page's checks to the page checks (Playwright's
+//       browsers only); --playground-only runs just those
 //
 // The checks run inside the page and are posted back to this script, so any
 // browser that can open a URL can run them. Names:
@@ -26,11 +34,12 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { extname, join, normalize, sep } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".ps": "text/plain" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".ps": "text/plain",
+  ".css": "text/css", ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon" };
 
 // A movie whose frames past 2 s run long. The loop takes about a second on a
 // laptop, and its 20 million iterations are under the engine's own step
@@ -249,8 +258,11 @@ function serve() {
       const r = JSON.parse(body);
       return String(r.run) === String(runId) ? onReport(r) : undefined;
     }
-    const path = normalize(join(root, url.pathname));
-    if (!path.startsWith(join(root, "web") + sep)) {
+    // The playground page and what it loads (scripts/playground_check.py --site DIR).
+    const inSite = playground && url.pathname.startsWith("/site/");
+    const base = inSite ? playground : join(root, "web");
+    const path = inSite ? normalize(join(playground, url.pathname.slice("/site/".length))) : normalize(join(root, url.pathname));
+    if (!path.startsWith(join(base) + sep)) {
       res.writeHead(404);
       return res.end();
     }
@@ -274,10 +286,85 @@ function reported(ms) {
   });
 }
 
+/**
+ * The playground page (scripts/playground_check.py --site DIR) in this browser, once per library
+ * example: opened at /playground.html#<title>, which loads it as a visitor's link would. Each
+ * must load in the engine (the wasm, in a Worker), draw a frame half way through that is not
+ * one colour, and leave no error in the page, its console or its requests. The state is polled,
+ * not waited for as events, because the page's own script has run before this one can listen.
+ */
+async function playgroundChecks(browser, url) {
+  const titles = JSON.parse(await readFile(join(playground, "library-examples.json"), "utf8"));
+  const out = [{ name: "the playground lists library examples", ok: titles.length > 0, note: `${titles.length} of them` }];
+  for (const title of titles) {
+    const problems = [];
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    page.on("pageerror", (e) => problems.push("page error: " + e.message));
+    page.on("console", (m) => { if (m.type() === "error") problems.push("console: " + m.text()); });
+    page.on("response", (r) => { if (r.status() >= 400) problems.push(`${r.status()} for ${r.url()}`); });
+    page.on("requestfailed", (r) => problems.push(`request failed: ${r.url()}`));
+    let note = "";
+    try {
+      await page.goto(`${url}/site/playground.html#${encodeURIComponent(title)}`);
+      note = await page.evaluate(async (title) => {
+        const player = document.getElementById("player");
+        const src = document.getElementById("src");
+        const until = async (f, ms) => {
+          const end = performance.now() + ms;
+          while (performance.now() < end) { if (f()) return true; await new Promise((r) => setTimeout(r, 50)); }
+          return false;
+        };
+        const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+        const select = document.getElementById("ex");
+        ok(select.value === title, `the example picked is ${JSON.stringify(select.value)}`);
+        ok(src.value.startsWith("%!PS") && src.value.length > 200, "the editor does not hold the example's program");
+        const err = () => player.shadowRoot.querySelector(".err")?.textContent ?? "";
+        ok(await until(() => player.meta || err(), 30000), "the movie did not open in 30 s");
+        ok(!err(), "the engine reported: " + err().slice(0, 300));
+        const m = player.meta;
+        ok(m.duration > 0, "no duration");
+        ok(player.thread === "worker", `the movie runs on thread ${player.thread}, not in a Worker`);
+        player.pause();   // the page autoplays; a playing clock would draw other times over the one asked for
+        const t = m.duration * 0.5;
+        ok((await player.seek(t)) === true, `no frame drawn at ${t} s: ${err().slice(0, 300)}`);
+        // A Worker's canvas shows its frame in the page a frame or more later, longer on a slow
+        // machine: read it back until it has ink, for a few seconds.
+        const readInk = () => {
+          const c = document.createElement("canvas");
+          c.width = player.canvas.width; c.height = player.canvas.height;
+          const g = c.getContext("2d");
+          g.drawImage(player.canvas, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 4; i < d.length; i += 4) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) n++;
+          return [n, c.width * c.height];
+        };
+        let [ink, all] = readInk();
+        const end = performance.now() + 5000;
+        while (ink <= 50 && performance.now() < end) {
+          await new Promise((r) => requestAnimationFrame(r));
+          [ink, all] = readInk();
+        }
+        ok(ink > 50, `the frame at ${t} s is one colour (${ink} pixels differ from the first)`);
+        ok(!err(), "the engine reported: " + err().slice(0, 300));
+        return `${m.width}x${m.height}, ${m.duration} s; ${ink} of ${all} pixels inked after a seek to ${t} s`;
+      }, title);
+    } catch (e) {
+      problems.unshift(String(e?.message ?? e).split("\n")[0]);
+    }
+    await page.close();
+    out.push({ name: `playground loads: ${title}`, ok: problems.length === 0, note: problems.length ? problems.join(" | ") : note });
+  }
+  return out;
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
   const test = `${url}/test.html?run=${++runId}`;
+  if (playgroundOnly && !["chromium", "firefox", "webkit"].includes(name)) {
+    throw new NotRun("--playground-only runs in Playwright's browsers only");
+  }
   if (name === "safari") {
     const wait = reported(120_000);
     try {
@@ -301,11 +388,17 @@ async function run(name, url) {
     throw new NotRun(e.message);
   }
   try {
-    const page = await (await browser.newContext({ viewport: { width: 400, height: 400 } })).newPage();
-    const wait = reported(120_000);
-    wait.catch(() => {});   // handled below, unless goto throws first
-    await page.goto(test);
-    const r = await wait;
+    let r = { ua: "(the page checks were not run)", results: [] };
+    if (!playgroundOnly) {
+      const page = await (await browser.newContext({ viewport: { width: 400, height: 400 } })).newPage();
+      const wait = reported(120_000);
+      wait.catch(() => {});   // handled below, unless goto throws first
+      await page.goto(test);
+      r = await wait;
+    }
+    if (playground) {
+      r.results.push(...(await playgroundChecks(browser, url)));
+    }
     r.version = `${name} ${browser.version()}`;
     return r;
   } finally {
@@ -313,7 +406,19 @@ async function run(name, url) {
   }
 }
 
-const wanted = process.argv.slice(2);
+const args = process.argv.slice(2);
+let playground = null;
+let playgroundOnly = false;
+const wanted = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--playground") playground = resolve(args[++i] ?? "");
+  else if (args[i] === "--playground-only") playgroundOnly = true;
+  else wanted.push(args[i]);
+}
+if (playgroundOnly && !playground) {
+  console.error("--playground-only needs --playground DIR (scripts/playground_check.py --site DIR makes it)");
+  process.exit(2);
+}
 const names = wanted.length ? wanted : ["chromium", "firefox", "webkit"];
 const server = await serve();
 const url = `http://127.0.0.1:${server.address().port}`;
