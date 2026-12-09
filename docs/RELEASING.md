@@ -69,7 +69,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 
 | Job | What it does | Permissions |
 |---|---|---|
-| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
+| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1; `SDLC.md`'s `toolchain`, which `RELEASE_TOOLCHAIN` in `release.yml` repeats, and `docs/DEVELOPMENT.md`, "Moving the toolchain", says how to move it). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
 | `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
 | `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
@@ -469,6 +469,17 @@ so the release does not find out: `verify` builds with the pinned
 needs a newer Rust fails `msrv`; raise `rust-version` deliberately, in a
 pull request that says why, or pick a dependency version that fits. The
 README ("Build") and the tester announcements quote the number.
+
+**The toolchain.** The release builds with the toolchain `SDLC.md` pins
+(`toolchain`; `RELEASE_TOOLCHAIN` in `release.yml` repeats it, and CI's
+`scripts/toolchain.py --check` fails when they differ), and so does the
+Pages build, so a new Rust release changes nothing about either. Moving
+the pin (`docs/DEVELOPMENT.md`, "Moving the toolchain") renders every film
+again, because the compiler is part of the engine id: do it in a pull
+request of its own and not in the days before a release, so a nightly run
+on `main` has saved the films under the new compiler before a final tag's
+Pages run needs them. A candidate and a final release are built with the
+same pin.
 
 The binary's crate is `psanim-cli` because `psanim` is the library's name:
 `cargo install psanim` fails (a library has no binary to install). Both
