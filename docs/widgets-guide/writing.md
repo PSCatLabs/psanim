@@ -278,7 +278,8 @@ their size; the layout spreads things across the width and up the height
 1 at 2:1, so the default picture does not move). The menu bar's view
 keeps its 40 by 20 whatever `/Aspect` says. A host that knows its
 window's shape passes it: the Mac app's full-screen window and the
-browser page's full screen give the screen's, and `psanim` takes
+browser page's full screen give the screen's, a Mac desktop window with
+`"resize": "free"` gives its own (#388), and `psanim` takes
 `--param Aspect=1.777778`. A program that does not declare `/Aspect`
 ignores it and is shown in its own shape, letterboxed. The tests check
 each one that takes it at 16:9, 21:9 and 9:16. Which fill:

@@ -166,6 +166,10 @@ final class Desk: NSObject, NSWindowDelegate {
     private let positions: Positions
     /// Width over height of the movie's canvas, once loaded.
     private(set) var aspect: CGFloat?
+    /// The same, of a load that was given no `Aspect` (the movie's own
+    /// shape; nil until there is one): a `free` window within a hair of it
+    /// passes none either.
+    private var ownAspect: CGFloat?
     private var units = CGSize(width: 1, height: 1)
     /// Where the widget is meant to be (and what is saved); the window
     /// shows it kept on a screen.
@@ -263,7 +267,15 @@ final class Desk: NSObject, NSWindowDelegate {
             pointerUse.note(r)
             if !pointerUse.watching { surface.watchReads = false }
         }
+        // A free window of a size already chosen opens at its shape.
+        surface.hostParams["Aspect"] = shapeParam()
         surface.load()
+    }
+
+    /// The `Aspect` the movie is given for the window's shape (#388), if
+    /// any: only a `free` window has one of its own.
+    private func shapeParam() -> String? {
+        DesktopGeometry.shapeParam(box: box, mode: config.desktop.resize, own: ownAspect, given: boxGiven)
     }
 
     /// The window level: floating above other windows, or just above the
@@ -299,6 +311,7 @@ final class Desk: NSObject, NSWindowDelegate {
         units = CGSize(width: max(meta.unitWidth, 1), height: max(meta.unitHeight, 1))
         let first = aspect == nil
         aspect = meta.aspect.map { CGFloat($0) }
+        if surface.hostParams["Aspect"] == nil { ownAspect = aspect }
         if first, let a = aspect {
             // The configured height at the movie's shape, or the given box,
             // within the size limits.
@@ -318,6 +331,12 @@ final class Desk: NSObject, NSWindowDelegate {
                 column.report(index: index, height: size.height)
             }
             showPlacement()
+        } else if !first, config.desktop.resize == .free {
+            // A movie laid out anew for the window's shape is another
+            // shape than the one the size was worked out for: opened again
+            // at the size that fills the window (if it is not already).
+            let r = DesktopGeometry.renderSize(box: box, aspect: aspect, scale: scale)
+            if !DesktopGeometry.isLoadedAt(r, pixelWidth: meta.pixelWidth, pixelHeight: meta.pixelHeight) { applySize() }
         }
     }
 
@@ -353,7 +372,9 @@ final class Desk: NSObject, NSWindowDelegate {
     /// when it fits, else (a resize not yet re-rendered) fitted.
     func layoutImage() {
         let b = view.bounds
-        let r = shownPixels.map { DesktopGeometry.imageRect(pixels: $0, scale: scale, bounds: b) } ?? b
+        // Stretched over the window only when the movie took its shape.
+        let mode: ResizeMode = config.desktop.resize == .free && surface.hostParams["Aspect"] != nil ? .free : .aspect
+        let r = shownPixels.map { DesktopGeometry.imageRect(pixels: $0, scale: scale, bounds: b, mode: mode) } ?? b
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         view.imageLayer.frame = r
@@ -390,12 +411,22 @@ final class Desk: NSObject, NSWindowDelegate {
                               screen: screen ?? screenSize, scale: scale)
     }
 
-    /// Open the movie at the pixel size that fills the window.
+    /// Open the movie at the pixel size that fills the window, and, in a
+    /// `free` window, laid out to its shape (`Aspect`, #388): opened again
+    /// when the shape changed, as full screen is for another screen.
     private func applySize() {
         reloadTimer?.invalidate()
         reloadTimer = nil
+        let shape = shapeParam()
+        let reshaped = surface.hostParams["Aspect"] != shape
+        surface.hostParams["Aspect"] = shape
         let r = DesktopGeometry.renderSize(box: box, aspect: aspect, scale: scale)
-        surface.setSize(width: r.width, height: r.height)
+        // A free window whose movie already is the size that fills it (a
+        // visualizer's canvas, rounded to units, is a hair off the box's
+        // shape, which can flip the width asked for) is not opened again.
+        if !reshaped, config.desktop.resize == .free, !surface.isLoading, let m = surface.meta,
+           DesktopGeometry.isLoadedAt(r, pixelWidth: m.pixelWidth, pixelHeight: m.pixelHeight) { return }
+        surface.setSize(width: r.width, height: r.height, reload: reshaped)
     }
 
     /// Save the intended place (never one a display change forced).
@@ -668,7 +699,10 @@ final class Desk: NSObject, NSWindowDelegate {
     func stats() -> String {
         let vis = hidden ? "hidden" : (window.occlusionState.contains(.visible) ? "visible" : "occluded")
         let f = window.frame
-        return "\(floats ? "floating" : "desktop")[\(vis) \(Int(f.width))x\(Int(f.height))pt at \(Int(f.minX)),\(Int(f.maxY))\(locked ? " locked" : "")]"
+        // What it is rendered at, and the shape it was given (if any).
+        let drawn = surface.meta.map { " rendering \($0.pixelWidth)x\($0.pixelHeight)px" } ?? ""
+        let shape = surface.hostParams["Aspect"].map { " Aspect \($0)" } ?? ""
+        return "\(floats ? "floating" : "desktop")[\(vis) \(Int(f.width))x\(Int(f.height))pt at \(Int(f.minX)),\(Int(f.maxY))\(locked ? " locked" : "")\(drawn)\(shape) loads \(surface.generation)]"
     }
 
     var lastError: MovieError? { surface.lastError }

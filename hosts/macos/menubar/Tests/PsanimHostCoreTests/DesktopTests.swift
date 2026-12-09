@@ -604,3 +604,107 @@ private func defaultAt(_ s: CGSize) -> CGRect { DesktopGeometry.defaultFrame(ind
     #expect(names(q.readings(at: 0.03, CGPoint(x: 6, y: 5))) ==
         ["pointerx -0.98 6.0", "pointery -0.98 5.0", "pointerx 0.03 6.0", "pointery 0.03 5.0"])
 }
+
+// MARK: a free window's shape (#388)
+
+@Test func onlyAFreeWindowPassesItsShape() {
+    let wide = CGSize(width: 640, height: 270)
+    // The shape, to six places, as the full-screen window passes the screen's.
+    #expect(DesktopGeometry.shapeParam(box: wide, mode: .free, own: nil, given: true) == "2.370370")
+    #expect(DesktopGeometry.shapeParam(box: CGSize(width: 320, height: 568), mode: .free, own: 2, given: false) == "0.563380")
+    // An `aspect` window keeps the movie's shape and a `fixed` one never
+    // changes: nothing is passed, at any box, so what they load is unchanged.
+    for box in [wide, CGSize(width: 360, height: 180), CGSize(width: 16, height: 900), CGSize(width: 1, height: 1)] {
+        for own in [nil, 2.0] as [CGFloat?] {
+            for given in [true, false] {
+                #expect(DesktopGeometry.shapeParam(box: box, mode: .aspect, own: own, given: given) == nil)
+                #expect(DesktopGeometry.shapeParam(box: box, mode: .fixed, own: own, given: given) == nil)
+            }
+        }
+    }
+    // No box yet.
+    #expect(DesktopGeometry.shapeParam(box: .zero, mode: .free, own: nil, given: true) == nil)
+}
+
+@Test func aFreeWindowOfTheMoviesOwnShapeLoadsAsBefore() {
+    // The first load has no shape to pass yet when the size is not chosen.
+    #expect(DesktopGeometry.shapeParam(box: CGSize(width: 360, height: 180), mode: .free, own: nil, given: false) == nil)
+    // Once the movie's own shape is known, a window of it (to 1%) passes none:
+    // no load again for nothing, and the default picture is the one it was.
+    #expect(DesktopGeometry.shapeParam(box: CGSize(width: 360, height: 180), mode: .free, own: 2, given: false) == nil)
+    #expect(DesktopGeometry.shapeParam(box: CGSize(width: 720, height: 359), mode: .free, own: 2, given: false) == nil)
+    #expect(DesktopGeometry.shapeParam(box: CGSize(width: 720, height: 340), mode: .free, own: 2, given: false) == "2.117647")
+    // A window of a chosen size passes it even when it is 2:1.
+    #expect(DesktopGeometry.shapeParam(box: CGSize(width: 360, height: 180), mode: .free, own: nil, given: true) == "2.000000")
+}
+
+@Test func aFreeWindowStaysWithinTheShapesAVisualizerTakes() {
+    // A sliver of a window: the shape is passed as it is. A visualizer holds
+    // it to 0.2 to 5 (`vizsize`), so its picture is not that shape and is
+    // fitted, not stretched.
+    let sliver = CGSize(width: 16, height: 900)
+    #expect(DesktopGeometry.shapeParam(box: sliver, mode: .free, own: 2, given: false) == "0.017778")
+    let picture = CGSize(width: 36, height: 180)   // 0.2: a canvas of 36 by 180 units
+    let r = DesktopGeometry.imageRect(pixels: picture, scale: 1, bounds: CGRect(origin: .zero, size: sliver), mode: .free)
+    #expect(r.size.width == 16 && abs(r.size.height - 80) < 0.001)
+}
+
+/// What the library makes of `wanted` for a movie of shape `m`: the width
+/// given, or the height, and the other from the shape.
+private func loaded(_ wanted: (width: Int?, height: Int), shape m: CGFloat) -> CGSize {
+    if let w = wanted.width { return CGSize(width: CGFloat(w), height: (CGFloat(w) / m).rounded()) }
+    return CGSize(width: (CGFloat(wanted.height) * m).rounded(), height: CGFloat(wanted.height))
+}
+
+@Test func aVisualizerLaidOutToAFreeWindowFillsIt() {
+    // A visualizer takes /Aspect and makes a canvas 180 units on the short
+    // side and the long side rounded to whole units (`vizsize`): the shape
+    // is a hair off the window's. The window shows it over the whole of it.
+    for (w, h, scale) in [(640.0, 270.0, 2.0), (800, 450, 2), (900, 380, 1), (320, 568, 2), (500, 500, 2), (1200, 300, 1),
+                          (333, 777, 2), (700, 291, 2)] as [(CGFloat, CGFloat, CGFloat)]
+    {
+        let box = CGSize(width: w, height: h)
+        let a = w / h
+        #expect(DesktopGeometry.shapeParam(box: box, mode: .free, own: 2, given: false) != nil)
+        let canvas = a >= 1 ? CGSize(width: (180 * a).rounded(), height: 180) : CGSize(width: 180, height: (180 / a).rounded())
+        let m = canvas.width / canvas.height
+        let wanted = DesktopGeometry.renderSize(box: box, aspect: m, scale: scale)
+        let px = loaded(wanted, shape: m)
+        #expect(DesktopGeometry.isLoadedAt(wanted, pixelWidth: Int(px.width), pixelHeight: Int(px.height)))
+        let r = DesktopGeometry.imageRect(pixels: px, scale: scale, bounds: CGRect(origin: .zero, size: box), mode: .free)
+        // Within a point of the window all round, or stretched to all of it.
+        #expect(r.width >= w - 1 && r.height >= h - 1, "\(box) at \(scale): \(r)")
+        // Crisp: never more than a pixel or so from 1:1.
+        #expect(abs(px.width / scale - w) <= w * 0.011 && abs(px.height / scale - h) <= h * 0.011)
+    }
+    // The same window of a movie that ignores the shape: fitted, not stretched.
+    let box = CGSize(width: 640, height: 270)
+    let wanted = DesktopGeometry.renderSize(box: box, aspect: 2, scale: 2)
+    let px = loaded(wanted, shape: 2)
+    let fitted = DesktopGeometry.imageRect(pixels: px, scale: 2, bounds: CGRect(origin: .zero, size: box), mode: .free)
+    #expect(fitted.size == CGSize(width: 540, height: 270))
+    // An `aspect` window never stretches.
+    let almost = CGSize(width: 840, height: 360)   // 420x180 units at 2x
+    let off = DesktopGeometry.imageRect(pixels: almost, scale: 2, bounds: CGRect(x: 0, y: 0, width: 424, height: 180), mode: .aspect)
+    #expect(off != CGRect(x: 0, y: 0, width: 424, height: 180))
+    #expect(DesktopGeometry.imageRect(pixels: almost, scale: 2, bounds: CGRect(x: 0, y: 0, width: 424, height: 180), mode: .free)
+        == CGRect(x: 0, y: 0, width: 424, height: 180))
+}
+
+@Test func aMovieOfAnotherShapeIsOpenedAgainAtTheSizeThatFills() {
+    // Loaded by height before its shape is known (a box of 500 by 200 at 2x):
+    // 400 pixels high.
+    let box = CGSize(width: 500, height: 200)
+    let first = DesktopGeometry.renderSize(box: box, aspect: nil, scale: 2)
+    #expect(first.width == nil && first.height == 400)
+    // The movie is 3:1 (laid out to a shape, or its own): by height it is
+    // 1200 wide, past the window, so it is loaded again by the width.
+    let wide = DesktopGeometry.renderSize(box: box, aspect: 3, scale: 2)
+    #expect(wide.width == 1000 && !DesktopGeometry.isLoadedAt(wide, pixelWidth: 1200, pixelHeight: 400))
+    // 5:2, the window's own: the size it was loaded at.
+    #expect(DesktopGeometry.isLoadedAt(DesktopGeometry.renderSize(box: box, aspect: 2.5, scale: 2),
+                                       pixelWidth: 1000, pixelHeight: 400))
+    // Within a pixel is the size.
+    #expect(DesktopGeometry.isLoadedAt((width: 800, height: 400), pixelWidth: 801, pixelHeight: 1))
+    #expect(!DesktopGeometry.isLoadedAt((width: nil, height: 400), pixelWidth: 1000, pixelHeight: 398))
+}

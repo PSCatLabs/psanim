@@ -75,6 +75,7 @@ The panel has a Quit button. Other flags:
 |---|---|
 | `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). A `file` feed is read at once: a replay's lines up to `--at`, or a live file's tail as if the widget had opened `--at` seconds ago. Exits 1 if a widget failed without `"expect_error": true`, or if an image could not be written. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
 | `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
+| `--desktop-box WxH` | With `--render-once`, repeatable: also draws each desktop or floating widget with `"resize": "free"` as its window shows it in a box of W by H points (2x, transparent around the picture, and over a light and a dark desktop), as `NAME-desktop-WxH.png`, through the same shape, size and placement code as the window (it always passes the shape; the app passes none to a window within 1% of the movie's own shape, which loads that shape anyway). For checking a free window at several shapes without the screen. |
 | `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped, and per surface `ms R/I/M`: the mean milliseconds per frame drawn in that second spent in the movie's render, making the `CGImage`, and on the main thread. |
 | `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. A full-screen window is drawn even while macOS counts it as covered (as it does under the lock), so its frames can be timed there. |
 | `--open-panel NAME` | Diagnostics. Opens that widget's panel at launch, as a click would. |
@@ -147,12 +148,12 @@ The `desktop` block (used when `place` has `desktop` or `floating`):
 | Key | Meaning |
 |---|---|
 | `height` | Height in points. Default: the panel's `height` (or 120). The width follows the movie's shape. |
-| `size` | `[width, height]` in points instead: a box the movie is fitted into, its shape kept. Give `size` or `height`, not both. |
+| `size` | `[width, height]` in points instead: a box the movie is fitted into, its shape kept (with `resize` `free`, a movie that takes `Aspect` is laid out to the box's shape, see "Resizing"). Give `size` or `height`, not both. |
 | `params` | Parameters over the widget's and the panel's: the desktop view starts as the panel's view. A catalog clock wants `"Panel": 0` here, to draw its digits on nothing rather than on its rounded panel. |
 | `shadow` | `true` gives the window a shadow. Default `false`: nothing around the movie's own pixels. |
 | `spaces` | `"all"` (the default): on every Space. `"current"`: on the Space it opened on. |
 | `click_through` | `true`: the window ignores the mouse, and clicks go to whatever is below. It cannot then be moved, resized or given its menu: place it first (or give `position`), then set this. Only with `"menubar"` in `place` too (the config is refused otherwise): the menu-bar item's panel is then the way to quit. |
-| `resize` | `"aspect"` (the default): resizing keeps the movie's shape. `"free"`: any box, the movie fitted inside it and transparent around. `"fixed"`: not resizable. |
+| `resize` | `"aspect"` (the default): resizing keeps the movie's shape. `"free"`: any box; a movie that takes `/Aspect` (a visualizer) is laid out to the box's shape and fills it, any other is fitted inside it and transparent around. `"fixed"`: not resizable. |
 | `position` | `[x, y]`: the top-left corner's first place, in points from the top-left of the main display. Without it a widget starts at the top right of the primary display (the one with the menu bar in System Settings' arrangement), each further one below the last, by its real height and a 20-point gap. Once the widget is moved or resized, the remembered place wins. |
 
 A feed:
@@ -563,6 +564,29 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   rather than reaching the movie; on a small widget the band is
   narrower (a sixth of its short side). `resize` `fixed` or a lock
   gives the whole window to the movie.
+- **The shape of a `free` window (#388).** A window with `resize` `free`
+  gives its movie its own shape as the `Aspect` parameter
+  (`DesktopGeometry.shapeParam`: the width over the height to six
+  places, over any `Aspect` the config's parameters give), as the
+  full-screen window gives the screen's (#352): when it opens with a
+  chosen size (`size`, or one remembered), and again, when a resize
+  pauses (0.3 s) or ends, if the shape changed. The movie is then opened
+  again (a stateful visualizer starts afresh, as it does at each new
+  size) at the size that fills the window. A visualizer that declares
+  `/Aspect 2 param` lays itself out to the shape
+  (`docs/widgets-guide/writing.md`, "The shape"; it holds the shape to
+  0.2 to 5, and a window past that has the picture fitted inside it); a
+  movie that does not ignores it and is fitted in the window, as before
+  (and, being opened again whenever the shape changes, restarts like any
+  other at a new size).
+  A picture that took the shape and is within 1% of it
+  (`FullScreenGeometry.fills`) is stretched over the whole window
+  rather than drawn 1:1, so no bar a pixel or two wide is left along an
+  edge. A window of the movie's own shape (to 1%), which is every
+  `free` window that has not been resized, passes no `Aspect` and loads
+  as it always did. `resize` `aspect` and `fixed` windows pass none, and
+  the panel has none to pass: it is not resizable, and its picture is
+  the movie's own shape at the configured height.
 - **Remembered.** Position (the top-left corner), size, the lock,
   whether it is hidden (`"hidden": true`) and "Keep in Front"
   (`"front": true` or `false`, written only once chosen) are kept per

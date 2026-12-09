@@ -205,7 +205,10 @@ next. Then:
   resize arrow there. Holding **Command** over a widget shows its outline
   and a handle in the bottom-right corner, which you can Command-drag.
   It keeps its shape unless the config says `"resize": "free"`, and is
-  drawn again sharp at the new size a moment after you stop.
+  drawn again sharp at the new size a moment after you stop. A free
+  window is given its shape as the `Aspect` param, so a visualizer that
+  takes it is laid out to fill the window, as it fills the screen
+  full screen; any other widget is fitted inside.
 - **Right-click** (or Control-click) it for its menu (next list).
 
 The right-click menu of a desktop widget:

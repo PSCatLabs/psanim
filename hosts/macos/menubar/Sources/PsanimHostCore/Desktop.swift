@@ -581,17 +581,58 @@ public enum DesktopGeometry {
     /// view fits (to a point: the pixels were rounded), so it stays crisp;
     /// else (a resize not yet drawn at the new size, growing or shrinking)
     /// scaled to fit.
-    public static func imageRect(pixels: CGSize, scale: CGFloat, bounds: CGRect) -> CGRect {
+    ///
+    /// In a `free` window a picture of the window's shape within
+    /// `FullScreenGeometry.fillTolerance` (a visualizer laid out to the
+    /// window's `Aspect` is a hair off it, #388) is stretched over the
+    /// whole of it, as full screen does, so no bar a pixel or two wide is
+    /// left along one edge.
+    public static func imageRect(pixels: CGSize, scale: CGFloat, bounds: CGRect, mode: ResizeMode = .aspect) -> CGRect {
         let s = max(scale, 1)
         let pts = CGSize(width: pixels.width / s, height: pixels.height / s)
         guard pts.width > 0, pts.height > 0 else { return bounds }
         let fitted = fit(pts.width / pts.height, in: bounds)
-        if abs(pts.width - fitted.width) <= 1 && abs(pts.height - fitted.height) <= 1 {
+        let stretch = mode == .free && FullScreenGeometry.fills(aspect: pts.width / pts.height, screen: bounds.size)
+        // Stretching takes the whole window; else 1:1 when it is the size of
+        // what it fits to.
+        if stretch { return bounds }
+        let target = fitted
+        if abs(pts.width - target.width) <= 1 && abs(pts.height - target.height) <= 1 {
             let o = snap(CGPoint(x: bounds.minX + (bounds.width - pts.width) / 2,
                                  y: bounds.minY + (bounds.height - pts.height) / 2), scale: s)
             return CGRect(origin: o, size: pts)
         }
-        return fitted
+        return target
+    }
+
+    // MARK: a free window's shape (#388)
+
+    /// The `Aspect` parameter a window passes its movie, the way the
+    /// full-screen window passes the screen's (#352): the window's own
+    /// shape, so a visualizer that declares `/Aspect 2 param` lays itself
+    /// out to fill it. Only a `free` window has a shape of its own (an
+    /// `aspect` window keeps the movie's, a `fixed` one never changes), so
+    /// the others get none: nothing they load changes.
+    ///
+    /// `own` is the shape of a load that was given no `Aspect`: when the
+    /// window is within `fillTolerance` of it, none is passed either (the
+    /// movie is already that shape: no reload for nothing). It is nil
+    /// until such a load is known, and then `given` says whether the box
+    /// is the intended one already (a configured or remembered `size`),
+    /// not yet the placeholder before the movie's shape is known.
+    public static func shapeParam(box: CGSize, mode: ResizeMode, own: CGFloat?, given: Bool) -> String? {
+        guard mode == .free, box.width > 0, box.height > 0 else { return nil }
+        if let own { return FullScreenGeometry.fills(aspect: own, screen: box) ? nil : FullScreenGeometry.aspectParam(screen: box) }
+        return given ? FullScreenGeometry.aspectParam(screen: box) : nil
+    }
+
+    /// Whether a movie loaded at `pixelWidth` by `pixelHeight` is the size
+    /// `renderSize` asks for (to a pixel): if not, it is opened again. A
+    /// load that took the window's `Aspect` has a shape of its own, which
+    /// the size asked for was not worked out from.
+    public static func isLoadedAt(_ wanted: (width: Int?, height: Int), pixelWidth: Int, pixelHeight: Int) -> Bool {
+        if let w = wanted.width { return abs(w - pixelWidth) <= 1 }
+        return abs(wanted.height - pixelHeight) <= 1
     }
 
     /// The pointer at `point` (view coordinates, y up) in the movie's
