@@ -162,8 +162,9 @@ one, never a truncated or mixed one. A render or write that fails removes
 its temporary file and leaves an existing target as it was. A PNG sequence
 is atomic frame by frame, not as a directory. A target that exists and is
 not a regular file (`/dev/null`) is written in place; a symlink is followed
-and stays a link. A run killed outright (SIGKILL, power) can leave its
-`.psanim-*` file behind; it is safe to delete.
+and stays a link. A run killed outright (Ctrl-C, SIGKILL, power) can leave its
+`.psanim-*` file behind; it is safe to delete. The directory must be
+writable (it was enough before that the file was).
 
 ### LED grids at true size
 

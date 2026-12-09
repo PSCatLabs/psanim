@@ -186,7 +186,17 @@ pub struct FfmpegJob {
 impl Drop for FfmpegJob {
     fn drop(&mut self) {
         if !self.exited {
+            // Closing the pipe ends ffmpeg by itself; kill it only if it
+            // does not (and a launcher that runs the real ffmpeg, as some
+            // Windows installs have, is not left holding the file).
             drop(self.stdin.take());
+            let patience = std::time::Instant::now();
+            while patience.elapsed() < std::time::Duration::from_secs(3) {
+                if self.child.try_wait().map_or(true, |s| s.is_some()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
             let _ = self.child.kill();
             let _ = self.child.wait();
             let _ = std::fs::remove_file(&self.log);

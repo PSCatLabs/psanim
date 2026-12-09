@@ -29,8 +29,16 @@ impl Staged {
     /// (ffmpeg picks the container by it). The directory exists already.
     pub fn create(target: &Path) -> io::Result<Staged> {
         let target = resolve(target);
-        if fs::metadata(&target).is_ok_and(|m| !m.is_file()) {
+        let existing = fs::metadata(&target);
+        if existing.as_ref().is_ok_and(|m| !m.is_file()) {
             return Ok(Staged { target, tmp: None });
+        }
+        // A file the user may not write is not replaced either (a rename
+        // would not ask the file, only its directory). Windows says so
+        // itself: its rename refuses a read-only file.
+        #[cfg(unix)]
+        if existing.is_ok() {
+            OpenOptions::new().write(true).open(&target)?;
         }
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = target
@@ -86,7 +94,14 @@ impl Staged {
 impl Drop for Staged {
     fn drop(&mut self) {
         if let Some(tmp) = self.tmp.take() {
-            let _ = fs::remove_file(tmp);
+            // On Windows a process that is still closing the file (ffmpeg
+            // behind a launcher shim) can hold it a moment longer.
+            for _ in 0..if cfg!(windows) { 40 } else { 1 } {
+                if fs::remove_file(&tmp).is_ok() || !tmp.exists() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
         }
     }
 }
@@ -116,19 +131,25 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 /// Rename `from` over `to`. On Windows the rename can fail for a moment
-/// when another process holds `to` open or is replacing it too, so it is
-/// tried again for a few seconds before it is called an error.
+/// when another process holds `to` open (without sharing delete) or is
+/// replacing it too, so it is tried again for a few seconds before it is
+/// called an error.
 pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let mut tries = 0u64;
     loop {
         match fs::rename(from, to) {
-            Err(e) if cfg!(windows) && tries < 100 && retryable(&e) && !to.is_dir() => {
+            Err(e) if cfg!(windows) && tries < 100 && retryable(&e) && !refused(to) => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis((5 * tries).min(50)));
             }
             other => return other,
         }
     }
+}
+
+/// A target no wait will make writable: a directory or a read-only file.
+fn refused(to: &Path) -> bool {
+    fs::metadata(to).is_ok_and(|m| m.is_dir() || m.permissions().readonly())
 }
 
 /// An error a Windows rename returns while the target is busy.

@@ -340,3 +340,51 @@ fn a_device_and_a_symlink_are_written_as_before() {
     assert!(fs::read(&real).unwrap().starts_with(PNG_MAGIC));
     assert_eq!(listing(&d), ["link.png", "real.png", "red.ps"]);
 }
+
+/// A Unix file the user cannot write is not replaced by a rename either.
+#[cfg(unix)]
+#[test]
+fn a_read_only_output_is_refused_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("readonly");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let out = d.join("f.png");
+    fs::write(&out, b"old").unwrap();
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o444)).unwrap();
+    // Root writes anything: then there is nothing to refuse.
+    if fs::OpenOptions::new().write(true).open(&out).is_err() {
+        assert!(!psanim(&[&"frame", &red, &"-o", &out]).status.success());
+        assert_eq!(fs::read(&out).unwrap(), b"old");
+        assert_eq!(listing(&d), ["f.png", "red.ps"]);
+    }
+}
+
+/// A reader that holds the file without sharing delete, as some viewers do,
+/// blocks a rename on Windows until it lets go: the CLI waits for it.
+#[cfg(windows)]
+#[test]
+fn an_output_held_without_delete_sharing_is_replaced_once_released() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = scratch("held-no-delete");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let out = d.join("f.png");
+    ok(&psanim(&[&"frame", &red, &"-o", &out]));
+    let old = fs::read(&out).unwrap();
+    // FILE_SHARE_READ only.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&out)
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(held);
+    });
+    let blue = movie(&d, "blue.ps", "0 0 1", None);
+    ok(&psanim(&[&"frame", &blue, &"-o", &out]));
+    release.join().unwrap();
+    let new = fs::read(&out).unwrap();
+    assert_ne!(old, new);
+    assert!(new.starts_with(PNG_MAGIC));
+    assert_eq!(listing(&d), ["blue.ps", "f.png", "red.ps"]);
+}
