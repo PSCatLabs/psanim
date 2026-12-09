@@ -127,7 +127,8 @@ ifelse
 % is the last live frame's, with no offset (#438: an offset of 0.0001 s stepped
 % the label once when the reading fell on the grid. Checked on a 30 fps lattice,
 % which holds every half second; a host whose frames fall between moments can
-% still step once, when a half second falls in the last gap). Over the fixture
+% still step once, when a half second falls in the last gap, and so can a
+% reading within a rounding error of a half second). Over the fixture
 % it changes three times in 38 s, and a steady passage holds it.
 /scsteps [ 1 2 5 10 20 40 ] def
 /scquietfor 1.5 def                    % pkaudio's /QuietFor, which scope leaves as it is
