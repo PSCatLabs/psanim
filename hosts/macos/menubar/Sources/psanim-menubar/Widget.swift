@@ -591,7 +591,10 @@ final class Widget: NSObject, NSPopoverDelegate {
             audioPart = "; audio rows \(rows) newest \(age) ago"
         }
         let fullPart = fullScreen.map { "; \($0.stats()) \(s($0.surface))" } ?? ""
-        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(fullPart)\(audioPart)"
+        // Each file feed: agents running, and events given so far.
+        let filePart = fileFeeds.sorted { $0.key < $1.key }
+            .map { "; \($0.key) running \($0.value.tracker.runningCount) events \(events.lastSeq)" }.joined()
+        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(fullPart)\(audioPart)\(filePart)"
     }
 
     func close() {
