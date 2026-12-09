@@ -255,7 +255,8 @@ final class Widget: NSObject, NSPopoverDelegate {
             let readAt = at - t0
             // Lines stamped earlier than this were written while the feed
             // was not reading (before the widget opened, or during a sleep).
-            let late = readAt - max(2, 3 * f.config.every)
+            // Never before the widget opened (time 0): those were read back.
+            let late = max(0, readAt - max(2, 3 * f.config.every))
             for l in lines {
                 guard let line = AgentLine.parse(l) else { continue }
                 let t = f.clock.widgetTime(line, wallNow: wall, now: readAt)

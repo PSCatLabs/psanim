@@ -409,9 +409,10 @@ hierarchy). Three parts:
   (when its agent started and finished, in movie time); and it gives the
   movie an event on `agents.start` and `agents.finish` for each start and
   finish, at the time the hook wrote it. Each running agent holds a slot;
-  a finished agent keeps its slot until another needs it (two seconds at
-  least, while a waiting agent's turn comes), so the widget can draw it
-  leaving. A widget with a file feed runs (`time` becomes `run`), since
+  a finished agent keeps its slot until another needs it, so the widget can
+  draw it leaving and then as done: a new agent takes the first empty slot,
+  else at once the one whose agent finished first; an agent waiting for a
+  slot (more running than slots) takes a finished one after two seconds. A widget with a file feed runs (`time` becomes `run`), since
   its events are on the widget's clock.
 - **The widget**. In the menu bar (24 by 20 points, in colour, not a
   template): a grey ring when no agent runs; an amber orb that breathes
@@ -424,8 +425,10 @@ hierarchy). Three parts:
   finishes of the last `window` seconds, and a lane per slot: its token
   grows in, a light runs along the lane while the agent works, and the
   time it has run is at the right; on finish the token slides to the
-  lane's end in green and the lane stays, marked "done" with the time it
-  ran, for 60 s (`/Done`) or until another agent needs the slot. Idle, it
+  lane's end in green and the lane stays with the time it ran ("ran 0:08"),
+  bright while it counts among the finished of the last `window` seconds
+  (`/Window`, which should match the feed's) and dim after, for 60 s
+  (`/Done`) or until another agent needs the slot. Idle, it
   promises its picture with `steadyfor` until the next thing that would
   change it, so the engine sleeps through its frames.
 
@@ -450,7 +453,7 @@ When it opens, the feed reads the last megabyte of the file, from a line's
 start, to learn who is running; those lines, and any written while the
 feed was stopped (sleep, a lock), set who is running but are not events,
 so a widget does not burst for the past. A line is an event when it is
-read within three polls (at least 2 s) of being written. Lines are read
+read within three polls (at least 2 s) of being written, and was written after the widget opened. Lines are read
 again, never lost, when a read is dropped: the place read to moves on
 only once the main thread has taken them. A start never followed by its
 stop or its session's end (a session killed) is forgotten after `stale`
