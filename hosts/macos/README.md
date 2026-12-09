@@ -415,13 +415,19 @@ hierarchy). Three parts:
   its events are on the widget's clock.
 - **The widget**. In the menu bar (24 by 20 points, in colour, not a
   template): a grey ring when no agent runs; an amber orb that breathes
-  while any does, with a satellite circling it per running agent, popping
-  out when the agent starts and flying off in green when it finishes, as a
-  green ring bursts from the orb. In the panel (360 by 216): the count,
-  the starts and finishes of the last `window` seconds, and a lane per
-  slot whose token pops in, shows how long its agent has run, and slides
-  off along the lane in green when it finishes. Idle, it reads no clock,
-  so the engine sleeps through its frames.
+  while any does, with a satellite circling it per running agent, growing
+  in place when the agent starts and flying off in green when it
+  finishes, as a green ring bursts from the orb. For 8 s after the last
+  finish (`/Afterglow`) a green ring stays round the orb, or the idle ring
+  is green, fading to grey, so a glance a few seconds late still sees that
+  one just finished. In the panel (360 by 216): the count, the starts and
+  finishes of the last `window` seconds, and a lane per slot: its token
+  grows in, a light runs along the lane while the agent works, and the
+  time it has run is at the right; on finish the token slides to the
+  lane's end in green and the lane stays, marked "done" with the time it
+  ran, for 60 s (`/Done`) or until another agent needs the slot. Idle, it
+  promises its picture with `steadyfor` until the next thing that would
+  change it, so the engine sleeps through its frames.
 
 The hook events, from Claude Code's hooks reference
 (<https://code.claude.com/docs/en/hooks>, read 2026-12-08, Claude Code
