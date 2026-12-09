@@ -222,8 +222,8 @@ without building or rendering.
   the PSCat version or the compiler: every film is rendered again
   (`docs/benchmarks.md`, "The Pages gallery render", has how long). A
   change to tests, docs, the MCP server or a manifest's comments is not.
-- A release's version bump is not in the engine id, so a release tag
-  reuses the films main's nightly run rendered.
+- A release's version bump is not in the engine id, so a release tag's
+  run can reuse the films in main's cache (not yet seen on a tag).
 - A merge does not wait for the pull request's Pages run, except for a
   film or the catalog (`docs/merge-checklist.md`), and the run is wasted
   once it merges: cancel it.

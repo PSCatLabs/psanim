@@ -32,8 +32,9 @@
 # deploys nothing) and a manual run on main. Pull requests and tag runs
 # restore from it. The first nightly run after a merge that changed the
 # engine (scripts/engine_id.py says what counts) renders every film again.
-# A release's version bump does not: the version is not part of the engine
-# id, so a release tag's run reuses main's films.
+# A release's version bump does not change it: the version is not part of
+# the engine id, so a release tag's run can reuse main's films (not yet
+# seen on a tag).
 #
 # The films are rendered on several runners at once (#151). A plan job
 # restores the film cache and asks scripts/build_gallery.sh (KEYS=1) which
@@ -66,6 +67,8 @@ on:
       - "widgets/visualizers/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - ".cargo/**"
+      - "rust-toolchain*"
       - "scripts/build_gallery.sh"
       - "scripts/engine_id.py"
       - "scripts/render_gallery.py"

@@ -101,39 +101,60 @@ def strip_test_module(text):
     return "\n".join(lines[:i]) + "\n"
 
 
-INCLUDE = re.compile(r"\b(include_str|include_bytes|include)!\s*\(\s*(.*?)\)\s*[,;)]")
-LITERAL = re.compile(r'^"([^"\\]*)"$')
+INCLUDE = re.compile(r"\b(?:include_str|include_bytes|include)!")
+# What may follow one: a string literal in parentheses, over any lines.
+LITERAL = re.compile(r'\s*\(\s*"([^"\\]*)"\s*\)')
 # The one computed include: the visualizers, from build.rs's directory (the
 # catalog symlink, hashed above, or widgets/visualizers where it points).
 VISUALIZERS = 'include_str!(concat!(env!("PSANIM_VISUALIZERS_DIR"), "/", $name, ".ps"))'
 
 
 def check_includes(path, text, hashed):
-    """Every file a source compiles in must be hashed too. An include of
-    something else, or one this script cannot read, stops it."""
-    for m in INCLUDE.finditer(text.replace(VISUALIZERS, "")):
-        arg = m.group(2).strip()
-        lit = LITERAL.match(arg)
+    """Every file a source compiles in must be hashed too. Every include
+    macro outside a comment line is read; one whose argument is not a plain string literal (other
+    than the visualizers'), or that names a file not hashed, stops the
+    script, so a new kind of input cannot slip past it."""
+    text = text.replace(VISUALIZERS, "")
+    for m in INCLUDE.finditer(text):
+        # A comment line naming the macro compiles nothing. (Only whole
+        # lines: a mention after code on the same line stops the script.)
+        if text[text.rfind("\n", 0, m.start()) + 1:m.start()].lstrip().startswith("//"):
+            continue
+        lit = LITERAL.match(text, m.end())
         if not lit:
-            sys.exit(f"engine_id: {path} includes {arg!r}; say in scripts/engine_id.py what that reads")
+            snippet = text[m.start():m.start() + 80].split("\n")[0]
+            sys.exit(f"engine_id: {path} has {snippet!r}; say in scripts/engine_id.py what that reads")
         target = (path.parent / lit.group(1)).resolve()
         if target not in hashed:
             sys.exit(f"engine_id: {path} includes {target}, which is not among the engine id's inputs")
-    if re.search(r"#\[path\b", text):
+    if re.search(r"#!?\[\s*path\b", text):
         sys.exit(f"engine_id: {path} has a #[path] module; say in scripts/engine_id.py what it reads")
 
 
-def mcp_is_separate(root):
-    """True while the only way into mcp.rs is `mcp::run(` in main.rs."""
-    for f in sorted((root / "crates/psanim-cli/src").rglob("*.rs")):
-        if f.name == "mcp.rs":
+def mcp_is_separate(texts):
+    """True while mcp.rs cannot change what any other command does: the only
+    reference to it is `mcp::run(` in main.rs, `mod mcp` carries no
+    attribute (no #[macro_use]), it defines no macro, and every impl in it is
+    for a type it defines itself. `texts` maps a CLI source's name to the
+    text that is compiled (test modules cut)."""
+    for name, text in texts.items():
+        if name == "mcp.rs":
             continue
-        text = f.read_text()
-        uses = re.findall(r"\bmcp::[A-Za-z_]*\(?|\buse\s+(?:crate::|self::)?mcp\b", text)
-        if f.name == "main.rs":
-            if uses != ["mcp::run("]:
-                return False
-        elif uses:
+        uses = re.findall(r"\bmcp::[A-Za-z_]*\(?|\buse\s+(?:crate::|self::|super::)?mcp\b", text)
+        if uses != (["mcp::run("] if name == "main.rs" else []):
+            return False
+    main = texts.get("main.rs", "")
+    if not re.search(r"^mod mcp;$", main, re.M) or re.search(r"#\[[^\]]*\]\s*mod mcp\b", main):
+        return False
+    mcp = texts.get("mcp.rs", "")
+    if "macro_rules!" in mcp or "#[macro_export]" in mcp:
+        return False
+    own = set(re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|union|type)\s+([A-Za-z_]\w*)", mcp, re.M))
+    for m in re.finditer(r"^\s*impl\b(?:\s*<[^{]*?>)?\s+([^{]*?)\s*(?:where\b[^{]*)?\{", mcp, re.M):
+        head = m.group(1)
+        target = head.split(" for ")[-1].strip()
+        base = re.match(r"&?\s*(?:mut\s+)?([A-Za-z_]\w*)", target)
+        if not base or base.group(1) not in own:
             return False
     return True
 
@@ -152,15 +173,26 @@ def version_free(path, data):
     return json.dumps(doc, sort_keys=True).encode()
 
 
-def lock_without_versions(data):
-    """Cargo.lock without the workspace members' own versions (the packages
-    with no source). Every dependency stays with its version and checksum:
-    a PSCat release or any other crate moving changes the id."""
+def lock_without_versions(data, members):
+    """Cargo.lock without the workspace members' own versions. Every other
+    package stays with its version and checksum: a PSCat release or any
+    other crate moving changes the id. A package with no source that is not
+    a member (a path or [patch] PSCat) has no checksum standing for its
+    files, so the script stops rather than miss a change to them."""
     doc = tomllib.loads(data.decode())
     for p in doc.get("package", []):
-        if "source" not in p:
-            p.pop("version", None)
+        if "source" in p:
+            continue
+        if p["name"] not in members:
+            sys.exit(f"engine_id: Cargo.lock has {p['name']} from a path; its files are not among the engine id's inputs")
+        p.pop("version", None)
     return json.dumps(doc, sort_keys=True).encode()
+
+
+def workspace_members(root):
+    """The package names of the workspace's members."""
+    ws = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
+    return {tomllib.loads((root / m / "Cargo.toml").read_text())["package"]["name"] for m in ws["members"]}
 
 
 def compiler():
@@ -183,25 +215,33 @@ def inputs(root):
     files += [root / f for f in FILES]
     files = sorted(files, key=lambda p: p.relative_to(root).as_posix())
     hashed = {f.resolve() for f in files}
-    skip_mcp = mcp_is_separate(root)
+    # What the compiler sees of each source: the test module cut.
+    compiled = {}
+    for f in files:
+        if f.suffix == ".rs":
+            compiled[f] = strip_test_module(f.read_bytes().decode())
+    cli = root / "crates/psanim-cli/src"
+    skip_mcp = mcp_is_separate({f.relative_to(cli).as_posix(): t for f, t in compiled.items()
+                                if f.is_relative_to(cli)})
     for f in files:
         rel = f.relative_to(root).as_posix()
-        data = f.read_bytes()
-        if f.suffix == ".rs":
-            text = data.decode()
-            check_includes(f, text, hashed)
-            if rel == MCP and skip_mcp:
-                continue
-            data = strip_test_module(text).encode()
+        if rel == MCP and skip_mcp:
+            continue
+        if f in compiled:
+            check_includes(f, compiled[f], hashed)
+            data = compiled[f].encode()
+        else:
+            data = f.read_bytes()
         out.append((rel, sha(data)))
     if not skip_mcp:
-        out.append(("note", sha(b"mcp.rs is reached from outside `mcp::run`, so it is hashed")))
+        out.append(("note", sha(b"mcp.rs can reach other commands, so it is hashed")))
     for f in OPTIONAL:
         p = root / f
         out.append((f, sha(p.read_bytes()) if p.exists() else "absent"))
     for f in MANIFESTS:
         out.append((f, sha(version_free(f, (root / f).read_bytes()))))
-    out.append(("Cargo.lock", sha(lock_without_versions((root / "Cargo.lock").read_bytes()))))
+    out.append(("Cargo.lock", sha(lock_without_versions((root / "Cargo.lock").read_bytes(),
+                                                        workspace_members(root)))))
     # The compiler, and the C library the float functions (sin, exp, pow)
     # come from on Linux. Both are of the machine that computes the id, which
     # in the Pages workflow is a runner like the ones that render.
