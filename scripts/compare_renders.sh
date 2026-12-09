@@ -17,6 +17,9 @@
 #   --seconds S    how long each widget runs (default 40: widgets run for ever, and the
 #                  visualizers' fixture is 38 s long). Films run their declared duration.
 #   --keep DIR     keep the frames of every piece that differs, in DIR/NAME/{old,new}/.
+#   --old-root DIR render OLD_BIN's side from this checkout of the old commit (`git worktree
+#                  add DIR COMMIT`), not from this tree: a binary older than a source change
+#                  (a new key a film uses) fails on this tree's films, and that row is FAILED.
 #   --list         print the pieces, and stop.
 #
 # OLD_BIN is a frozen binary (CLAUDE.md, "Fresh-agent runs": copy one to out/bin/), never
@@ -46,52 +49,61 @@ WIDGET_SIGNALS=(
 
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 root="$(cd "$(dirname "$0")/.." && pwd)"
+caller=$PWD   # relative paths in the arguments are the caller's
 cd "$root" || exit 2
 
 usage() { sed -n '2,/^set -u/{/^set -u/d;s/^# \{0,1\}//;p;}' "$self"; }
 
 # --- one piece: render with both binaries, compare, write one result line ---------------
+# Each piece gets its own directories (made by mktemp, so no two pieces or sides can share a
+# file name), each render's exit status is checked, and frames are read only after both exited.
 if [ "${1:-}" = "--job" ]; then
   name=$2 src=$3
-  slug=$(printf '%s' "$name" | tr '/' '_')
-  dir="$TMP/work/$slug"
-  mkdir -p "$dir/old" "$dir/new"
-  args=()
-  if [ "$src" != - ]; then
-    sdir=$(dirname "$src")
-    for r in $(sed -n 's/^% *ReadRoot: *\([^ ]*\).*/\1/p' "$src"); do
-      args+=(--read-root "$(cd "$sdir/$r" && pwd -P)")
-    done
-    sig=$(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$src" | head -1)
-    if [ -n "$sig" ]; then
-      args+=(--signals "$sdir/$sig")
-    else
-      for row in "${WIDGET_SIGNALS[@]}"; do
-        read -r glob csv <<< "$row"
-        case $src in $glob) args+=(--signals "$csv"); break;; esac
-      done
-    fi
-    case $src in widgets/*) args+=(--duration "$SECONDS_W");; esac
-    [ -n "$FPS" ] && args+=(--fps "$FPS")
-    [ -n "$SCALE" ] && args+=(--scale "$SCALE")
-  fi
+  dir=$(mktemp -d "$TMP/work/piece.XXXXXX") && mkdir "$dir/old" "$dir/new" || exit 0
+  result=$(mktemp "$TMP/results/row.XXXXXX") || exit 0
   fail=""
   for side in old new; do
-    bin=$OLD; [ $side = new ] && bin=$NEW
-    if [ "$src" = - ]; then
-      "$bin" catalog --sheet -o "$dir/$side/frame_00000.png" > "$dir/$side.log" 2>&1 || fail="$side: $(tail -1 "$dir/$side.log")"
+    bin=$OLD base=$root
+    if [ $side = old ]; then
+      [ -n "$OLD_ROOT" ] && base=$OLD_ROOT
     else
-      "$bin" render "$src" ${args[@]+"${args[@]}"} -o "$dir/$side/" -q -j 1 > "$dir/$side.log" 2>&1 || fail="$side: $(tail -1 "$dir/$side.log")"
+      bin=$NEW
     fi
-    [ -n "$fail" ] && break
+    # The piece as the side's own checkout has it (the same relative path under its root).
+    if ! [ "$src" = - ] && ! [ -f "$base/$src" ]; then fail="$side: $src is not in $base"; break; fi
+    (
+      cd "$base" || exit 1
+      args=()
+      if [ "$src" != - ]; then
+        sdir=$(dirname "$src")
+        for r in $(sed -n 's/^% *ReadRoot: *\([^ ]*\).*/\1/p' "$src"); do
+          args+=(--read-root "$(cd "$sdir/$r" && pwd -P)")
+        done
+        sig=$(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$src" | head -1)
+        if [ -n "$sig" ]; then
+          args+=(--signals "$sdir/$sig")
+        else
+          for row in "${WIDGET_SIGNALS[@]}"; do
+            read -r glob csv <<< "$row"
+            case $src in $glob) args+=(--signals "$csv"); break;; esac
+          done
+        fi
+        case $src in widgets/*) args+=(--duration "$SECONDS_W");; esac
+        [ -n "$FPS" ] && args+=(--fps "$FPS")
+        [ -n "$SCALE" ] && args+=(--scale "$SCALE")
+        "$bin" render "$src" ${args[@]+"${args[@]}"} -o "$dir/$side/" -q -j 1
+      else
+        "$bin" catalog --sheet -o "$dir/$side/frame_00000.png"
+      fi
+    ) > "$dir/$side.log" 2>&1 || { fail="$side: $(tail -1 "$dir/$side.log")"; break; }
   done
   if [ -n "$fail" ]; then
-    printf '%s\t-\t-\t-\t-\tFAILED %s\n' "$name" "$fail" > "$TMP/results/$slug"
+    printf '%s\t-\t-\t-\t-\tFAILED %s\n' "$name" "$fail" > "$result"
     echo "  $name: FAILED" >&2
   else
     # frames, differing, pixels, max, first-differing
-    res=$(python3 -I "$root/scripts/compare_frames.py" "$dir/old" "$dir/new") || res=$'-\t-\t-\t-\tcompare failed'
-    printf '%s\t%s\n' "$name" "$res" > "$TMP/results/$slug"
+    res=$(python3 -I "$root/scripts/compare_frames.py" "$dir/old" "$dir/new") || res=$'-\t-\t-\t-\tFAILED the comparison'
+    printf '%s\t%s\n' "$name" "$res" > "$result"
     differing=$(printf '%s' "$res" | cut -f2)
     if [ "$differing" != 0 ] && [ -n "${KEEP:-}" ]; then
       mkdir -p "$KEEP/$name" && cp -R "$dir/old" "$dir/new" "$KEEP/$name/"
@@ -105,16 +117,18 @@ fi
 # --- the run ------------------------------------------------------------------------------
 ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 JOBS=$((ncpu / 2)); [ "$JOBS" -ge 1 ] || JOBS=1
-FPS="" SCALE="" SECONDS_W=40 KEEP="" LIST=0
+FPS="" SCALE="" SECONDS_W=40 KEEP="" OLD_ROOT="" LIST=0
 pos=() pats=()
 while [ $# -gt 0 ]; do
   case $1 in
     -h|--help) usage; exit 0;;
-    -j) JOBS=${2:?-j needs a number}; shift 2;;
-    --fps) FPS=${2:?--fps needs a number}; shift 2;;
-    --scale) SCALE=${2:?--scale needs a number}; shift 2;;
-    --seconds) SECONDS_W=${2:?--seconds needs a number}; shift 2;;
-    --keep) KEEP=${2:?--keep needs a directory}; shift 2;;
+    -j|--fps|--scale|--seconds|--keep|--old-root)
+      [ $# -ge 2 ] || { echo "compare_renders: $1 needs a value" >&2; exit 2; }
+      case $1 in
+        -j) JOBS=$2;; --fps) FPS=$2;; --scale) SCALE=$2;; --seconds) SECONDS_W=$2;;
+        --keep) KEEP=$2;; --old-root) OLD_ROOT=$2;;
+      esac
+      shift 2;;
     --list) LIST=1; shift;;
     -*) echo "compare_renders: unknown option $1 (see --help)" >&2; exit 2;;
     *) pos+=("$1"); shift;;
@@ -122,11 +136,14 @@ while [ $# -gt 0 ]; do
 done
 [ ${#pos[@]} -ge 2 ] || { usage >&2; exit 2; }
 pats=("${pos[@]:2}")
-abspath() { (cd "$(dirname "$1")" && printf '%s/%s' "$(pwd -P)" "$(basename "$1")"); }
+abspath() { (cd "$caller" && cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename "$1")"); }
 OLD=$(abspath "${pos[0]}") NEW=$(abspath "${pos[1]}")
 for b in "$OLD" "$NEW"; do [ -x "$b" ] || { echo "compare_renders: $b is not an executable" >&2; exit 2; }; done
 case $JOBS in ''|*[!0-9]*|0) echo "compare_renders: -j needs a positive number" >&2; exit 2;; esac
-[ -z "$KEEP" ] || KEEP=$(mkdir -p "$KEEP" && cd "$KEEP" && pwd -P)
+[ -z "$KEEP" ] || KEEP=$(cd "$caller" && mkdir -p "$KEEP" && cd "$KEEP" && pwd -P)
+if [ -n "$OLD_ROOT" ]; then
+  OLD_ROOT=$(cd "$caller" && cd "$OLD_ROOT" 2>/dev/null && pwd -P) || { echo "compare_renders: --old-root is not a directory" >&2; exit 2; }
+fi
 
 T=$'\t'
 # The pieces: "name<TAB>source" (the catalog sheet has no source).
@@ -162,7 +179,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-export TMP OLD NEW FPS SCALE SECONDS_W KEEP
+export TMP OLD NEW FPS SCALE SECONDS_W KEEP OLD_ROOT root
 
 echo "compare_renders: ${#picked[@]} pieces, -j $JOBS, old $OLD, new $NEW" >&2
 t0=$(date +%s)

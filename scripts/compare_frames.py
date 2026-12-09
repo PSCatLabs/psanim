@@ -33,6 +33,9 @@ def read_png(path):
             head = struct.unpack(">IIBBBBB", body)
         elif kind == b"IDAT":
             idat.append(body)
+        elif kind in (b"tRNS", b"PLTE"):
+            print(f"{path}: unsupported PNG ({kind.decode()} chunk)", file=sys.stderr)
+            sys.exit(2)
     w, h, depth, ctype, _, _, interlace = head
     if depth != 8 or ctype not in SPP or interlace:
         print(f"{path}: unsupported PNG (depth {depth}, colour type {ctype}, interlace {interlace})", file=sys.stderr)
