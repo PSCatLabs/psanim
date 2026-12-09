@@ -149,6 +149,268 @@ fn a_declared_cut_is_not_reported() {
     assert!(!abrupt(&json, "warnings").is_empty(), "{json}");
 }
 
+/// Three beats; /b draws nothing on its first frame (t = 1.1 s, frame
+/// 33, which no default sample is), so one blank frame sits between two
+/// that draw.
+const HOLE: &str = "
+[ /a 1.1 /b 1 /c 0.9 ] storyboard
+<< /Size [640 360] /Duration storylength /FPS 30 /Background [1 1 1] CUTS >> animation
+/scene {
+  /a { 1 0 0 setrgbcolor 100 100 200 100 rectfill } inbeat
+  /b { now 0.02 lt not { 0 1 0 setrgbcolor 100 100 200 100 rectfill } if } inbeat
+  /c { 0 0 1 setrgbcolor 100 100 200 100 rectfill now 50 mul 300 add 100 20 20 rectfill } inbeat
+} def";
+
+#[test]
+fn a_blank_frame_at_a_beat_start_is_found_without_all() {
+    let json = run("hole", &HOLE.replace("CUTS", ""), &[]);
+    // No sample is the blank frame ...
+    assert!(
+        json["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["frame"] != 33),
+        "{json}"
+    );
+    // ... but the frames around the beat start are looked at.
+    let warnings = strings(&json, "warnings");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("blank frame [33] (t=1.10s) where storyboard beat /b starts")),
+        "{warnings:?}"
+    );
+    // The cut into /c, a beat with no transition, is the storyboard's own.
+    let json = run("hole_all", &HOLE.replace("CUTS", ""), &["--all"]);
+    assert!(abrupt(&json, "warnings").is_empty(), "{json}");
+    assert!(
+        strings(&json, "notes")
+            .iter()
+            .any(|n| n.contains("where a storyboard beat starts with no transition")),
+        "{json}"
+    );
+    // A dip declared in /Cuts is not reported.
+    let json = run("hole_cut", &HOLE.replace("CUTS", "/Cuts [1.1]"), &[]);
+    let warnings = strings(&json, "warnings");
+    assert!(
+        !warnings.iter().any(|w| w.contains("blank frame")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_beat_window_does_not_cost_a_stateful_sample_its_pop() {
+    // A stateful movie can only go forward. Frame 24 is sampled and its
+    // window starts at 22; a beat starts at 25 and its window at 23. Taken
+    // in the order of their first frames, the sample still has frame 22,
+    // and the pop after frame 24 is judged either way.
+    let body = "<< /Size [640 360] /Duration 4.1 /FPS 30 /Background [0.05 0.05 0.1] /Step /step >> animation
+/step { } def
+/scene {
+  0 1 39 { /i exch def i 40 div 0.6 1 sethsbcolor i 15 mul now 150 mul add i 8 mul 10 add 22 14 rectfill } for
+  now 0.83 ge { 1 1 1 setrgbcolor 300 172 12 12 rectfill } if } def";
+    let board = "[ /a 0.9 [0.06666666666666667 /dissolve] /b 3.2666666666666666 ] storyboard\n";
+    let flags = ["--count", "6", "--sweep", "0"];
+    let plain = run("stateful_pop", body, &flags);
+    let boarded = run("stateful_pop_beats", &format!("{board}{body}"), &flags);
+    for json in [&plain, &boarded] {
+        let notes = abrupt(json, "notes");
+        assert!(notes.iter().any(|n| n.contains("after frame 24")), "{json}");
+    }
+}
+
+#[test]
+fn a_declared_dip_is_clean_however_many_frames_are_sampled() {
+    for extra in [&[][..], &["--all"][..], &["--count", "90"][..]] {
+        let json = run("dip", &HOLE.replace("CUTS", "/Cuts [1.1]"), extra);
+        let warnings = strings(&json, "warnings");
+        assert!(
+            !warnings.iter().any(|w| w.contains("blank")),
+            "{extra:?}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_beat_whose_drawing_meets_the_next_is_clean() {
+    let json = run(
+        "nohole",
+        &HOLE.replace("now 0.02 lt not", "true").replace("CUTS", ""),
+        &[],
+    );
+    assert!(strings(&json, "warnings").is_empty(), "{json}");
+}
+
+#[test]
+fn a_byte_with_no_glyph_is_reported_with_its_frame() {
+    // 0357 is .notdef in StandardEncoding: it draws nothing.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 40 scalefont setfont
+  40 180 moveto (na\\357ve) show  now 100 mul 40 add 60 moveto (ok) show } def";
+    let warnings = check("noglyph", source, &[]);
+    assert!(
+        warnings.iter().any(|w| w.starts_with(
+            "frame 0 (t=0.00s): (na?ve) in /Helvetica has a character the font has no glyph for"
+        )),
+        "{warnings:?}"
+    );
+    // UTF-8 in a byte font is reported once, by the older warning.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 40 scalefont setfont
+  now 1 ge { 40 180 moveto (2\u{3c0}r) show } if  now 100 mul 40 add 60 moveto (ok) show } def";
+    let warnings = check("utf8", source, &[]);
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("/Helvetica")).count(),
+        1,
+        "{warnings:?}"
+    );
+    // ... with the frame a sample first drew it in.
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.ends_with("(first drawn in a sampled frame at frame 31, t=1.03s)")),
+        "{warnings:?}"
+    );
+    // A byte with no glyph in the same font is still its own warning.
+    let both = source.replace("(ok) show", "(ok) show 40 120 moveto (na\\357ve) show");
+    let warnings = check("utf8_and_byte", &both, &[]);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("(na?ve) in /Helvetica has a character")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn text_held_past_an_edge_is_reported_and_text_on_its_way_is_not() {
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  560 300 moveto (Axis label) show
+  now 300 mul 100 sub 100 moveto (sliding) show
+  -500 50 moveto (parked) show
+  20 200 moveto (inside) show } def";
+    let warnings = check("edge", source, &[]);
+    let edge: Vec<&String> = warnings
+        .iter()
+        .filter(|w| w.contains("runs past"))
+        .collect();
+    assert_eq!(edge.len(), 1, "{warnings:?}");
+    assert!(
+        edge[0]
+            .starts_with("frame 0 (t=0.00s): the text (Axis label) runs past the right edge by 48"),
+        "{edge:?}"
+    );
+}
+
+#[test]
+fn type_too_small_to_read_is_reported_and_growing_type_is_not() {
+    let source = "
+<< /Size [1280 720] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray
+  /Helvetica findfont 8 scalefont setfont 100 300 moveto (tiny footnote) show
+  /Helvetica findfont 30 scalefont setfont 100 400 moveto (Big enough) show
+  /Helvetica findfont now 40 mul 1 add scalefont setfont 100 500 moveto (growing) show } def";
+    let warnings = check("small", source, &[]);
+    let small: Vec<&String> = warnings
+        .iter()
+        .filter(|w| w.starts_with("type too small"))
+        .collect();
+    assert_eq!(small.len(), 1, "{warnings:?}");
+    assert!(
+        small[0].contains("(tiny footnote) at 8.0 from t=0.00s"),
+        "{small:?}"
+    );
+    assert!(
+        !small[0].contains("growing") && !small[0].contains("Big"),
+        "{small:?}"
+    );
+}
+
+#[test]
+fn text_clipped_away_is_not_judged() {
+    // Drawn half off the right edge, but clipped to a band it is not in:
+    // nothing of it shows.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray gsave 0 50 640 100 rectclip
+  /Helvetica findfont 30 scalefont setfont 600 20 moveto (hidden) show
+  /Helvetica findfont 4 scalefont setfont 20 20 moveto (tiny hidden) show grestore
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("clipped", source, &[]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] KEYS >> animation
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont 560 300 moveto (Axis label) show
+  /Helvetica findfont 3 scalefont setfont 100 100 moveto (miniature) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("undeclared", &source.replace("KEYS", ""), &[]);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    // The floor is the movie's own: type under it still warns.
+    let warnings = check(
+        "floor",
+        &source.replace("KEYS", "/TypeFloor 3 /Bleed [0 2]"),
+        &[],
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let warnings = check(
+        "floor4",
+        &source.replace("KEYS", "/TypeFloor 4 /Bleed [0 2]"),
+        &[],
+    );
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("its /TypeFloor"),
+        "{warnings:?}"
+    );
+    // A bleed elsewhere in the film does not excuse this one.
+    let warnings = check(
+        "bleed_elsewhere",
+        &source.replace("KEYS", "/TypeFloor 3 /Bleed [5 6]"),
+        &[],
+    );
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("runs past the right edge"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn bad_type_floor_or_bleed_is_an_error() {
+    let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (key, value) in [
+        ("TypeFloor", "-1"),
+        ("TypeFloor", "(big)"),
+        ("Bleed", "[1]"),
+        ("Bleed", "[3 2]"),
+    ] {
+        let path = dir.join(format!("bad{key}.ps"));
+        std::fs::write(
+            &path,
+            format!("<< /Size [64 64] /Duration 1 /{key} {value} >> animation /scene {{ }} def"),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("check")
+            .arg(&path)
+            .output()
+            .expect("psanim runs");
+        assert!(!out.status.success(), "{key} {value}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(&format!("/{key}")),
+            "{key} {value}"
+        );
+    }
+}
+
 #[test]
 fn bad_cuts_are_an_error() {
     let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));

@@ -189,6 +189,14 @@ pub struct Meta {
     /// Moments (seconds) where the movie cuts on purpose: `check` does not
     /// report the abrupt change there.
     pub cuts: Vec<f64>,
+    /// The smallest em (canvas units) the movie means to draw: `check`
+    /// reports held type only under it, instead of under its own floor.
+    pub type_floor: Option<f64>,
+    /// Spans of time `[start, end]` (seconds) where text crosses the
+    /// canvas's edge on purpose: `check` does not report it there.
+    pub bleed: Vec<[f64; 2]>,
+    /// The storyboard's beats, in order (empty without a `storyboard`).
+    pub beats: Vec<Beat>,
     pub mode: Mode,
     /// Simulation ticks per second, for a stateful or persistent movie.
     pub tick_rate: f64,
@@ -205,6 +213,35 @@ pub struct Meta {
     pub preamble_seconds: Option<f64>,
     /// The code before `animation` printed something.
     pub preamble_printed: bool,
+}
+
+/// A beat of a movie's storyboard (`storyboard`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beat {
+    pub name: String,
+    /// Seconds: where the beat starts and ends. A beat with a transition
+    /// into it starts where the transition does.
+    pub start: f64,
+    pub end: f64,
+    /// A transition leads into the beat; without one the picture cuts to it.
+    pub transition_in: bool,
+}
+
+/// Text a frame drew ([`Movie::frame_text`]), in canvas units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnText {
+    /// The characters as PSCat read them; U+FFFD where a font that reads
+    /// bytes has no glyph at the byte.
+    pub text: String,
+    /// The font's name.
+    pub font: String,
+    /// The em in canvas units (for a Type 1 or Type 3 font, the height of
+    /// its glyph cell).
+    pub size: f64,
+    /// The string's box, `[x0, y0, x1, y1]` with y up: its glyphs'
+    /// advances by the face's ascent and descent, not their ink. The clip
+    /// is not applied.
+    pub bbox: [f64; 4],
 }
 
 /// A preamble slower than this many seconds is worth a warning: it runs
@@ -254,6 +291,9 @@ impl Meta {
             "background": self.background,
             "loop": self.looping,
             "cuts": self.cuts,
+            "type_floor": self.type_floor,
+            "bleed": self.bleed,
+            "beats": self.beats.iter().map(|b| serde_json::json!({"name": b.name, "start": b.start, "end": b.end, "transition_in": b.transition_in})).collect::<Vec<_>>(),
             "mode": self.mode.name(),
             "tick_rate": self.tick_rate,
             "motion_blur": self.motion_blur.map(|m| serde_json::json!({"samples": m.samples, "shutter": m.shutter})),
@@ -419,6 +459,8 @@ pub struct Movie {
     /// UTF-8 text shown in a font that reads bytes, one per font, kept
     /// across runs (PSCat forgets its findings when the next run starts).
     byte_font_text: ByteFontReport,
+    /// Text recording is on ([`Movie::set_text_check`]).
+    text_check: bool,
     /// The panic that stopped this movie, if one did: every later call that
     /// would run PostScript returns it instead (see [`catch_panic`]).
     poisoned: Option<Error>,
@@ -507,6 +549,44 @@ fn collect_byte_font_text(interp: &Interp, into: &mut ByteFontReport, lines: boo
             no_glyph: f.no_glyph,
         });
     }
+}
+
+/// The storyboard's beats, from the prelude's `.pk` after setup: each
+/// beat's span (`/beats`) and whether a transition leads into it
+/// (`/beatx`), in the order they start.
+fn storyboard_beats(interp: &Interp) -> Vec<Beat> {
+    let Some(Value::Dict(pk)) = interp.lookup(".pk") else {
+        return Vec::new();
+    };
+    let get = |key: &str| {
+        pk.iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| match v {
+                Value::Dict(d) => Some(d.clone()),
+                _ => None,
+            })
+    };
+    let (Some(spans), beatx) = (get("beats"), get("beatx").unwrap_or_default()) else {
+        return Vec::new();
+    };
+    let mut beats: Vec<Beat> = spans
+        .iter()
+        .filter_map(|(name, span)| {
+            let span = span.as_numbers()?;
+            let (&start, &end) = (span.first()?, span.get(1)?);
+            let transition_in = beatx.iter().any(|(k, v)| {
+                k == name && matches!(v, Value::Dict(d) if d.iter().any(|(k, _)| k == "in"))
+            });
+            Some(Beat {
+                name: name.clone(),
+                start,
+                end,
+                transition_in,
+            })
+        })
+        .collect();
+    beats.sort_by(|a, b| a.start.total_cmp(&b.start));
+    beats
 }
 
 /// The vocabulary's native operators that a program is likely to shadow
@@ -831,6 +911,7 @@ impl Movie {
         }
         let mut byte_font_text = ByteFontReport::default();
         collect_byte_font_text(&interp, &mut byte_font_text, true);
+        let beats = storyboard_beats(&interp);
         // `reelduration` guessed which names were transitions; everything is
         // defined now, so a wrong guess is an error, not a longer film.
         crate::ops::check_measured_reels(&interp, &ctx).map_err(|msg| {
@@ -952,6 +1033,9 @@ impl Movie {
                 background: decl.background,
                 looping: decl.looping,
                 cuts: decl.cuts,
+                type_floor: decl.type_floor,
+                bleed: decl.bleed,
+                beats,
                 mode,
                 tick_rate,
                 motion_blur: decl.motion_blur,
@@ -983,6 +1067,7 @@ impl Movie {
             output: setup_output,
             output_truncated: setup_truncated,
             byte_font_text,
+            text_check: false,
             kept: None,
             overlay,
             last_ticks: 0,
@@ -1419,6 +1504,9 @@ impl Movie {
     /// [`Movie::draw`], with what the frame printed attached to its error,
     /// and what it read kept for [`Movie::unchanged_at`].
     fn draw_reporting(&mut self, index: u64, time: f64) -> Result<bool, Error> {
+        if self.text_check {
+            self.interp.clear_shown_text();
+        }
         self.last_drawn = None;
         self.frame_settled = None;
         self.ctx.borrow().reads.reset();
@@ -1776,6 +1864,52 @@ impl Movie {
             ));
         }
         out
+    }
+
+    /// Record the text each frame draws, for [`Movie::frame_text`]; off by
+    /// default. Recording changes no pixels.
+    pub fn set_text_check(&mut self, on: bool) {
+        self.interp.set_text_recording(on);
+        self.text_check = on;
+    }
+
+    /// The text the last frame drew, in drawing order, when
+    /// [`Movie::set_text_check`] is on (empty otherwise): each string with
+    /// its font, size and box in canvas units. For a stateful or persistent
+    /// movie it includes what the ticks run to reach the frame drew. Text
+    /// drawn in a layer is where it was drawn, before the layer was placed;
+    /// text a `cachedlayer` put down from its keep is not listed.
+    pub fn frame_text(&self) -> Vec<DrawnText> {
+        // PSCat's device y runs down from the raster's own (rounded) height.
+        let s = self.meta.scale;
+        let ph = f64::from(self.meta.pixel_height);
+        self.interp
+            .shown_text()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| DrawnText {
+                size: t.size / s,
+                bbox: [
+                    t.bbox[0] / s,
+                    (ph - t.bbox[3]) / s,
+                    t.bbox[2] / s,
+                    (ph - t.bbox[1]) / s,
+                ],
+                text: t.text,
+                font: t.font,
+            })
+            .collect()
+    }
+
+    /// The fonts [`Movie::text_warnings`] already names for UTF-8 text
+    /// shown in a font that reads bytes.
+    pub fn byte_text_fonts(&self) -> Vec<String> {
+        self.byte_font_text
+            .fonts
+            .iter()
+            .map(|f| f.font.clone())
+            .chain(self.byte_font_text.more.iter().cloned())
+            .collect()
     }
 
     pub fn take_printed(&mut self) -> Printed {
@@ -2489,6 +2623,8 @@ struct Declaration {
     background: Option<[f64; 3]>,
     looping: bool,
     cuts: Vec<f64>,
+    type_floor: Option<f64>,
+    bleed: Vec<[f64; 2]>,
     scene: String,
     step: Option<String>,
     step_declared: bool,
@@ -2507,6 +2643,8 @@ const DECLARATION_KEYS: &[&str] = &[
     "Description",
     "Loop",
     "Cuts",
+    "TypeFloor",
+    "Bleed",
     "Scene",
     "Step",
     "StepRate",
@@ -2536,6 +2674,8 @@ impl Declaration {
             background: Some([0.0, 0.0, 0.0]),
             looping: false,
             cuts: Vec::new(),
+            type_floor: None,
+            bleed: Vec::new(),
             scene: "scene".into(),
             step: Some("step".into()),
             step_declared: false,
@@ -2609,6 +2749,31 @@ impl Declaration {
                         .filter(|c| c.iter().all(|t| t.is_finite() && *t >= 0.0))
                         .ok_or_else(|| {
                             bad("Cuts", "an array of times in seconds, like [4 12.5]")
+                        })?;
+                }
+                "TypeFloor" => {
+                    d.type_floor = Some(
+                        v.as_f64()
+                            .filter(|f| f.is_finite() && *f >= 0.0)
+                            .ok_or_else(|| {
+                                bad("TypeFloor", "a size in canvas units, 0 or more, like 8")
+                            })?,
+                    );
+                }
+                "Bleed" => {
+                    d.bleed = v
+                        .as_numbers()
+                        .filter(|b| {
+                            b.len() % 2 == 0
+                                && b.iter().all(|t| t.is_finite() && *t >= 0.0)
+                                && b.chunks(2).all(|p| p[0] <= p[1])
+                        })
+                        .map(|b| b.chunks(2).map(|p| [p[0], p[1]]).collect())
+                        .ok_or_else(|| {
+                            bad(
+                                "Bleed",
+                                "an array of time spans in seconds, start then end, like [51 55]",
+                            )
                         })?;
                 }
                 "Persist" => {

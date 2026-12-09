@@ -96,7 +96,10 @@ Render them from the repository's root; the files land where `-o` says
   clock's digits melting, the fireworks' flashes), which `psanim check
   --all` would report as pops. They are declared in `/Cuts`, as the frames
   they follow, one list per shape, and must be listed again if the
-  storyboard is retimed.
+  storyboard is retimed. The films' own type is a miniature's, and the
+  strip under the title runs off both edges: `/TypeFloor 2` and `/Bleed`
+  over the title beat say so, so `psanim check` does not report them as
+  type too small to read or text cut off.
 - **Chosen by a blind look.** A reviewer with no context watched the first
   cut and said what it was and what confused it: the opening frame was
   half empty, the orrery was pillarboxed and slow, the pills naming each
