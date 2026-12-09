@@ -33,7 +33,7 @@
 % background there so the set leads.
 %
 % The escape-time loop runs once for every cell, 16,200 of them on the
-% panel, up to 40 times each: far too much for the interpreter (a 90x45
+% panel at 2:1, up to 40 times each: far too much for the interpreter (a 90x45
 % grid drawn cell by cell took 42 ms a frame). PSCat's `kernelimage`
 % compiles the per-cell procedure and paints its colours as an image, and
 % the compact's grid comes back as numbers from `kernelarray`. The cell
@@ -43,8 +43,8 @@
 % /Compact 1 (the menu bar): a 40x20 set, one cell a point, in white: the
 %   inside nearly solid, the rim outside it as opacity, brightest at the
 %   edge of the set, so the shape reads at that size.
-% /Compact 0 (the panel): 180x90 cells, two points each, in twiddle's
-%   psychedelic palette.
+% /Compact 0 (the panel): 180x90 cells at 2:1, two points each, in
+%   twiddle's psychedelic palette.
 % /Form -1 (the default) picks the form from the beats; 0 to 3 holds one.
 %
 % Cost, `psanim bench` over the fixture's music on an Apple M4 that was busy
@@ -57,19 +57,34 @@
 % about 1 ms of CPU a frame more than bars.ps; the panel was not timed in
 % the host (it was occluded on the test machine). Silence is still, and
 % the host sleeps through it.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), its cells two units square, so the set is as large as at 2:1
+%   and the rings reach further along the long side (#387). The cost goes
+%   with the cells, the short side staying 180 units: 16:9 and 9:16 have
+%   14,400 to the 16,200 of 2:1, 21:9 18,900, and vizsize's widest, 900 by
+%   180, 40,500. `psanim bench` over the fixture's music, one thread, Apple
+%   M4 busy (load about 28), median a frame of three interleaved runs with
+%   bars beside it: 2:1 2.3 to 2.4 ms, 16:9 2.1 to 4.4 ms, 9:16 2.2 to 3.4
+%   ms, 7:3 2.5 to 3.1 ms, 3:1 3.0 to 3.2 ms, 900 by 180 4.4 to 5.2 ms
+%   (bars 0.26 to 0.63 ms), so no shape is capped. The menu bar keeps 40
+%   by 20.
 /Compact 0 param /compact exch def
 /Form -1 param cvi /fform exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: fractal) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.06 0.0 0.17] /Title (Audio visualizer: fractal) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.06 0.0 0.17] /Title (Audio visualizer: fractal) >> animation }
 ifelse
-/pkaudio use
 << /Gate gate >> audiorules
 
-% The grid: y runs -1 to 1 over its height, x as far as the width takes it.
-/fgw compact 1 eq { 40 } { 180 } ifelse def
-/fgh compact 1 eq { 20 } { 90 } ifelse def
+% The grid: -1 to 1 over its short side, the long side as far as it takes
+% it. The panel's cells are two units square whatever its shape.
+/fgw compact 1 eq { 40 } { width 2 div round cvi } ifelse def
+/fgh compact 1 eq { 20 } { height 2 div round cvi } ifelse def
+/fgs fgw fgh min 2 div def             % cells from the middle to the short side's edge
 /fiter 40 def                          % at most this many steps a cell
 /fesc 16 def                           % |z|^2 past this has escaped
 % [power folds] for each form (0 folds: no kaleidoscope)
@@ -97,8 +112,8 @@ ifelse
 %   Compiled by kernelimage and kernelarray, so it does only arithmetic.
 /fcell {
   /fj exch def /fi exch def
-  /fx fi 0.5 add fgw 2 div sub fgh 2 div div def
-  /fy fj 0.5 add fgh 2 div sub fgh 2 div div def
+  /fx fi 0.5 add fgw 2 div sub fgs div def
+  /fy fj 0.5 add fgh 2 div sub fgs div def
   /fzr fx fa mul fy fb mul sub def
   /fzi fx fb mul fy fa mul add def
   ffo 0 gt {
@@ -266,6 +281,6 @@ ifelse
   fdraw
   compact 0 eq live not and {
     /Helvetica findfont 11 selectfont 0.6 setgray
-    12 164 moveto (no audio feed) show
+    12 height 16 sub moveto (no audio feed) show
   } if
 } def

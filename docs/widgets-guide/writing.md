@@ -245,7 +245,7 @@ The clone has no music in it: bring a song of your own.
 
 `waterfall.ps` (a spectrogram falling down the screen) is the one to read for a wall of cells, rows born on a fixed 1/12 s lattice, the loudest reading in each row, drawn as one rectangle a cell and skipping the dark ones (its header has the cost), and for a rest picture that is not a pop: `QuietFor` is set a little over the wall's length, so the wall is already dark when `audioquiet` turns true.
 
-`showcase.ps` places all the others, first together in a grid of five by four, then one at a time full screen, each named, with a different transition into each, then the grid again, for ever. It is the one to read for placing visualizers as components (`/viz-` names, and `instance` with /Params for one that needs a parameter), for a reel inside a looping component (a host on the audio feed runs its clock past the end, so the show loops by itself), and for a seamless round: it ends as the dissolve back to the built grid does, and only the first round, which the movie knows from its own clock, shows the cast arriving. It is the one visualizer that does not sleep in silence: it changes scene on its own clock. It places each with `/At now sc.now sub /After /run`, so every visualizer runs on the movie's own clock and hears the sound at the moment the host plays it, as its own file would. The grid draws all nineteen every frame: a median of 17.7 ms a frame at the panel's 360 wide and 62 ms at 1920 wide, against 33 ms for the neon solo at 1920 (`psanim bench` over the fixture, 4 to 7 s and 10 to 13 s, one thread, on an Apple M4).
+`showcase.ps` places all the others, first together in a grid (five by four at 2:1, the columns and rows that fit another shape best), then one at a time full screen (each solo a second instance made at the shape, #387), each named, with a different transition into each, then the grid again, for ever. It is the one to read for placing visualizers as components (`/viz-` names, and `instance` with /Params for one that needs a parameter), for a reel inside a looping component (a host on the audio feed runs its clock past the end, so the show loops by itself), and for a seamless round: it ends as the dissolve back to the built grid does, and only the first round, which the movie knows from its own clock, shows the cast arriving. It is the one visualizer that does not sleep in silence: it changes scene on its own clock. It places each with `/At now sc.now sub /After /run`, so every visualizer runs on the movie's own clock and hears the sound at the moment the host plays it, as its own file would. The grid draws all nineteen every frame: a median of 17.7 ms a frame at the panel's 360 wide and 62 ms at 1920 wide, against 33 ms for the neon solo at 1920 (`psanim bench` over the fixture, 4 to 7 s and 10 to 13 s, one thread, on an Apple M4).
 
 `fire.ps` (the Doom fire: heat rising from a floor fed by the spectrum, torn into tongues, flaring on each beat) is the one to read for a simulation done without `step`: a cell shows the floor's held bands as they were a moment ago (`heldbetween`: one grid of the past, gated and held), as long ago as the noise there says, less its height times that noise, the noise carried up by `audiophase`; and for a field of 1800 cells drawn as one indexed `image`, its grid chosen by `psanim bench` (its header has the sweep).
 
@@ -298,14 +298,14 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `ridgelines` | fills: the range stretched to it |
 | `scope` | fills: the screen spread over it |
 | `waterfall` | fills: the wall's 32 columns across the width, its 24 rows up the height |
+| `harmonograph` | fills: the figure's two swings spread to the width and the height |
+| `ink` | fills: the paper is the shape, the blooms land all over it, each its own size |
+| `orrery` | fills: the system along the long side (on its side when tall), seen from higher up on a squarer screen, the stars over all of it |
+| `fractal` | fills: cells of the same size, the set as large, the rings further out; the cost goes with the cells, about twice 2:1's at the widest, 900 by 180, with 2.5 times the cells (the numbers are in its header) |
+| `showcase` | fills: the grid of 2:1 tiles in the columns and rows that fit largest, and each solo made at the shape (those that stay 2:1 centred in it) |
 | `goniometer` | stays 2:1: its figure is square by nature, beside the graticule and the correlation bar |
 | `pets` | stays 2:1: six pets on the floor, one a slot |
 | `twiddle` | stays 2:1: the kitchen set is a picture of its own proportions |
-| `harmonograph` | not yet: its figure could be centred in a wider field |
-| `orrery` | not yet: the system could be centred, its stars spread over the field |
-| `ink` | not yet: the paper and where blooms land are laid out for 360 by 180 |
-| `fractal` | not yet: its 180 by 90 cells are computed point by point, so a larger field costs in proportion |
-| `showcase` | not yet: it places each visualizer in a 2:1 box |
 
 **The shared words.** Load `/pkaudio use` after `animation`, or before
 it when the size comes from `vizsize`. Its words are what every

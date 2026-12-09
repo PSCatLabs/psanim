@@ -74,13 +74,19 @@
 % from a file, not played aloud; `--timer --stats`, 12 s): the menu-bar view
 % drew every one of the 30 frames a second, skipped none. The panel's cost
 % was not measured open in the host.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), and the figure's two swings fill it, each pendulum's to its
+%   own side, so a wide screen draws a wide figure and a tall one a tall
+%   figure (#387). The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: harmonograph) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.03 0.025 0.04] /Title (Audio visualizer: harmonograph) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.03 0.025 0.04] /Title (Audio visualizer: harmonograph) >> animation }
 ifelse
-/pkaudio use
 << /Gate gate >> audiorules
 
 % The ratios by the gap between the two bands, 2 to 7 bands: [pendulum across, pendulum up].
@@ -94,7 +100,8 @@ ifelse
 
 compact 1 eq
   { /hgcx 20 def /hgcy 10 def /hgax 17.5 def /hgay 8.5 def /hgturns 1 def /hgppc 14 def /hgdk 0 def }
-  { /hgcx 180 def /hgcy 90 def /hgax 150 def /hgay 74 def /hgturns 3 def /hgppc 24 def /hgdk 1 def }
+  { /hgcx width 2 div def /hgcy height 2 div def                % the figure fills the panel, 30 in from the sides and 16 from the top and bottom
+    /hgax hgcx 30 sub def /hgay hgcy 16 sub def /hgturns 3 def /hgppc 24 def /hgdk 1 def }
 ifelse
 
 % The names of the bands, made once.

@@ -728,7 +728,17 @@ fn the_named_visualizers_fill_the_shape() {
         })
         .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
-    for want in ["bars", "spectrum", "starfield", "synthwave", "tunnel"] {
+    for want in [
+        "bars",
+        "spectrum",
+        "starfield",
+        "synthwave",
+        "tunnel",
+        "harmonograph",
+        "ink",
+        "orrery",
+        "fractal",
+    ] {
         assert!(filling.iter().any(|f| f == want), "{want} takes /Aspect");
     }
     let docs = std::fs::read_to_string(root().join("docs/widgets-guide/writing.md")).unwrap();
@@ -743,6 +753,43 @@ fn the_named_visualizers_fill_the_shape() {
             "writing.md, \"The shape\", says whether {name} fills"
         );
     }
+}
+
+/// The showcase lays itself out to the shape too (#387): its panel is the
+/// shape, and a solo is a second instance made at it, so neon (the first)
+/// fills the screen to its left edge instead of standing letterboxed.
+#[test]
+fn the_showcase_takes_the_shape_and_its_solos_fill_it() {
+    let path = root().join("widgets/visualizers/showcase.ps");
+    for (aspect, want) in [
+        (None, (360, 180)),
+        (Some(16.0 / 9.0), (320, 180)),
+        (Some(9.0 / 16.0), (180, 320)),
+    ] {
+        let mut m = load_visualizer(&path, false, aspect, fixture());
+        assert_eq!((m.meta().width, m.meta().height), want, "{aspect:?}");
+        // 12 s in: neon's solo, past the zoom in from the grid. Its wall
+        // reaches the top and the bottom rows, where a 2:1 picture fitted
+        // into the shape would leave bars.
+        let f = m.render_at(12.0).unwrap();
+        let (w, h) = (want.0 as usize, want.1 as usize);
+        for y in [1, h - 2] {
+            let lit = (0..w)
+                .filter(|x| {
+                    f.premultiplied[(y * w + x) * 4..(y * w + x) * 4 + 3]
+                        .iter()
+                        .any(|&c| c > 8)
+                })
+                .count();
+            assert!(
+                lit > w / 2,
+                "{aspect:?}: neon's wall fills row {y} ({lit} of {w})"
+            );
+        }
+    }
+    // The menu bar keeps 40 by 20.
+    let m = load_visualizer(&path, true, Some(16.0 / 9.0), fixture());
+    assert_eq!((m.meta().width, m.meta().height), (40, 20));
 }
 
 /// Every visualizer but the showcase is compiled in (`psanim::catalog::VISUALIZERS`)
