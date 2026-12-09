@@ -301,10 +301,10 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `harmonograph` | fills: the figure's two swings spread to the width and the height |
 | `ink` | fills: the paper is the shape, the blooms land all over it, each its own size |
 | `orrery` | fills: the system along the long side (on its side when tall), seen from higher up on a squarer screen, the stars over all of it |
+| `fractal` | fills: cells of the same size, the set as large, the rings further out; the cost goes with the cells (on one thread, 2.3 ms at 2:1, 2.1 at 16:9, 4.4 at the widest, 900 by 180) |
 | `goniometer` | stays 2:1: its figure is square by nature, beside the graticule and the correlation bar |
 | `pets` | stays 2:1: six pets on the floor, one a slot |
 | `twiddle` | stays 2:1: the kitchen set is a picture of its own proportions |
-| `fractal` | not yet: its 180 by 90 cells are computed point by point, so a larger field costs in proportion |
 | `showcase` | not yet: it places each visualizer in a 2:1 box |
 
 **The shared words.** Load `/pkaudio use` after `animation`, or before

@@ -737,6 +737,7 @@ fn the_named_visualizers_fill_the_shape() {
         "harmonograph",
         "ink",
         "orrery",
+        "fractal",
     ] {
         assert!(filling.iter().any(|f| f == want), "{want} takes /Aspect");
     }
