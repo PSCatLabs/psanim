@@ -9,6 +9,10 @@ cargo fmt --all -- --check
 scripts/build_wasm.sh && node scripts/wasm_smoke.mjs     # the browser build
 ```
 
+The player in real browsers is not in CI: `scripts/build_wasm.sh && node
+scripts/browser_smoke.mjs chromium webkit safari` (or `firefox`; the script's
+header says what it needs, and [Browser](wasm.md) what was last run).
+
 `--release` matters: the tests render thousands of frames.
 
 CI runs the first two on Linux, macOS and Windows (jobs `test`,

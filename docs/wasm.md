@@ -2,11 +2,12 @@
 
 Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
-as the native build. Tested in Node 24, in Chrome and in Playwright's
-WebKit build (through Playwright); not yet tested in Firefox or in Safari
-itself. Its API, here and in the npm package, is **Experimental**
-([STABILITY.md](STABILITY.md)): a release may change it until a release
-lists it as Stable.
+as the native build. The engine was run in Node 24; the player in Chrome,
+Safari 27.2 and Playwright's WebKit build; **not yet in Firefox** (see "What was run
+for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
+player's checks in a browser. Its API, here and in the npm package, is
+**Experimental** ([STABILITY.md](STABILITY.md)): a release may change it
+until a release lists it as Stable.
 
 ## Build
 
@@ -129,9 +130,33 @@ each frame's line and the error. The widgets demo still drew all eight
 widgets in Workers. In Playwright's WebKit 27.2 (not Safari) a smaller
 set passed: the Worker, setup and frame prints, the 800 ms timeout and a
 seek after it, a PostScript error's `printed`, and `thread="main"`; the
-longest animation-frame gap during the slow frame was 39 ms. Not run:
-Firefox (Playwright's build would not start on this machine) and Safari
-itself.
+longest animation-frame gap during the slow frame was 39 ms.
+
+`node scripts/browser_smoke.mjs chromium webkit safari` runs one set of
+checks in the page itself and prints what passed: a Worker draws a frame,
+setup and frame text arrive as `psanim-print`, a PostScript error's text
+and printed output, a frame stopped at a 300 ms `timeout` (a loop of 20
+million iterations, under the engine's 50-million-step limit: it takes
+about 1 s here) with the page's animation frames never more than 400 ms
+apart (the check's limit), a seek that starts a new Worker,
+`thread="main"`, `src` with `autoplay`, and removing and re-adding the
+player. It passed in Playwright's headless Chromium 159 (stopped after
+301 ms, longest animation-frame gap 17 ms) and WebKit 27.2, and in **Safari 27.2**
+itself (opened with `open -a Safari`, on a Mac, the page served from
+`127.0.0.1`; this run was of the script before it gained its check that
+the tab is visible and its exactly-once check on the setup text, and a
+rerun of the final script waited on a locked screen, where the tab stays
+hidden): the Worker-drawn canvas read back as drawn, the slow frame
+was stopped after 302 ms, and the longest animation-frame gap was 18 ms.
+In Playwright's WebKit a canvas a Worker draws on is blank in the page
+and in its screenshots, even in a six-line page with no psanim in it, so
+that run could not check pixels (the script says "NOT VERIFIED"); Safari
+could. Not run: **Firefox**. Playwright's Firefox (Nightly 159) exits at
+start-up on this machine: headless with "Could not find profile folder",
+headed with exit code 1 and no stated reason. A release Firefox was not
+installed here. Run `node scripts/browser_smoke.mjs firefox` where it
+starts, or install Firefox and open the page that `node
+scripts/browser_smoke.mjs url` prints.
 
 Or drive the engine directly (`web/psanim.js`):
 
