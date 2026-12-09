@@ -258,7 +258,8 @@ workspace `Cargo.toml`, `cargo update -p pscat`, then the suite
 whole list). Before merging, render a 16-frame sheet of every gallery
 film and the catalog sheet with the old binary and the new one and
 compare the files: byte-identical sheets are the evidence that nothing
-moved, and a differing one tells you which film to look at. (psanim
+moved, and a differing one tells you which film to look at.
+`scripts/compare_renders.sh` does it for every film and widget, every frame. (psanim
 writes its PNGs without PSCat's `Software` text chunk, so a new PSCat
 version alone does not change a byte.) A move that changes nothing
 visible is still an hour of rendering. The PSCat session says when it
