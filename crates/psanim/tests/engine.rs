@@ -547,6 +547,55 @@ fn a_printing_preamble_is_warned_about_and_printed_once() {
     assert_eq!(m.meta().preamble_warning(), None);
 }
 
+/// A component whose setup prints, made above `animation` so the movie's
+/// length can read `componentduration` (#90).
+const PRINTING_COMPONENT: &str =
+    "/c << /Size [64 48] /Duration 2 /Setup { (component says hi) = } /Scene { } >> component\n";
+
+#[test]
+fn a_component_that_prints_in_setup_is_not_the_preamble_printing() {
+    let src = format!(
+        "{PRINTING_COMPONENT}<< /Size [64 48] /Duration /c componentduration /FPS 10 >> animation\n/scene {{ }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap();
+    assert!(!m.meta().preamble_printed);
+    assert_eq!(m.meta().preamble_warning(), None);
+    assert_eq!(m.meta().to_json()["preamble_printed"], false);
+    // It still ran in both passes, and the text is shown once, by the real one.
+    assert_eq!(m.take_output(), "component says hi\n");
+    // Another instance of it, and one a component sets up in its turn.
+    let src = format!(
+        "{PRINTING_COMPONENT}/d /c << >> instance\n\
+         /outer << /Size [64 48] /Duration 1 /Setup {{ /inner /c << >> instance (outer) = }} /Scene {{ }} >> component\n\
+         {HEAD}/scene {{ }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap();
+    assert!(!m.meta().preamble_printed);
+    assert_eq!(m.meta().preamble_warning(), None);
+    assert_eq!(
+        m.take_output(),
+        "component says hi\ncomponent says hi\ncomponent says hi\nouter\n"
+    );
+}
+
+#[test]
+fn a_preamble_that_prints_is_still_warned_about_beside_a_component() {
+    // Its own printing before, between and after the component's.
+    for src in [
+        format!("(mine) =\n{PRINTING_COMPONENT}{HEAD}/scene {{ }} def"),
+        format!("{PRINTING_COMPONENT}(mine) =\n{HEAD}/scene {{ }} def"),
+        format!("{PRINTING_COMPONENT}/d /c << >> instance (mine) =\n{HEAD}/scene {{ }} def"),
+    ] {
+        let m = Movie::load(&src, &Options::default()).unwrap();
+        assert!(m.meta().preamble_printed, "{src}");
+        assert!(m.meta().preamble_warning().is_some(), "{src}");
+    }
+    // Printing after `animation` is not the preamble's, with or without one.
+    let src = format!("{PRINTING_COMPONENT}{HEAD}(later) =\n/scene {{ }} def");
+    let m = Movie::load(&src, &Options::default()).unwrap();
+    assert!(!m.meta().preamble_printed);
+}
+
 #[test]
 fn globally_reads_movie_time_inside_a_scope() {
     assert_eq!(

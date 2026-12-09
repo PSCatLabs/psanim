@@ -315,7 +315,10 @@ once for real. Definitions are free; a table built in a loop, a library
 `use`, or a `print` above `animation` is paid for twice (and `check`
 warns when that code prints or takes more than 50 ms). Move it below
 `animation`. Only `storyboard` and the arrays `reelduration` reads need to
-be above it. What it prints is shown once.
+be above it. What it prints is shown once. A component's setup is the
+exception to the print rule: a movie whose length is `/c componentduration`
+must make the instance above `animation`, and what that setup prints (a
+debug report) is not warned about (its time still counts).
 
 ## `check` says cover 0 but the frame is not empty
 

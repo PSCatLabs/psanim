@@ -326,7 +326,10 @@ Full reasoning in `docs/architecture.md`.
    `animation` therefore runs twice; keep it to definitions. The probe's
    printing is dropped (the real pass prints once), and `check` warns when
    that code prints or takes over 50 ms (`Meta::preamble_warning`; the
-   host passes `Options::clock` because the engine keeps no clock). Not
+   host passes `Options::clock` because the engine keeps no clock). What a
+   component's setup prints does not count (`.comppush` / `.comppop` mark
+   the outermost setup in the probe; #90): a movie as long as its
+   instance has to make it above `animation`. Not
    removed: letting `animation` size the canvas in place would also have
    to rebuild the interpreter's scale, seed and the `width` / `height`
    the preamble sees, which is a larger change than the warning.

@@ -33,6 +33,10 @@
 /tu-bbp << /Name (Busy beaver: 4 states, 2 symbols) /Table tu-beaver
   /Slow 1.7 /Fast 0.14 /Ramp 0.74 /Lead 3.4 /Tail 5.5
   /Expect << /Steps 107 /Ones 13 /Tape (10111111111111) >> >> def
+% --param report=1 has each print its result (the instances are made once, here: the film's
+% length depends on them, and the printing of a component's setup is not the preamble's)
+tu-addp /Report tu-report put
+tu-bbp /Report tu-report put
 /tu-add /turing << /Params tu-addp >> instance
 /tu-bb /turing << /Params tu-bbp >> instance
 
@@ -48,12 +52,6 @@
    /Title (A Turing machine at work)
    /Description (A paper tape, a head that reads, stamps and erases, a state dial and a program card with the rule in use lit: unary addition turns 2 + 3 into five marks, then the four-state busy beaver runs 107 steps from a blank tape and halts with 13 marks. The machine simulates its table; nothing is keyframed.)
 >> animation
-
-% --param report=1: make them again, after the declaration so it prints once, saying what they did
-tu-report {
-  tu-addp /Report true put /tu-add /turing << /Params tu-addp >> instance
-  tu-bbp /Report true put /tu-bb /turing << /Params tu-bbp >> instance
-} if
 
 % ---- the captions above the machine -------------------------------------------------------
 % [ from to (heading) (detail) ], on the film's clock

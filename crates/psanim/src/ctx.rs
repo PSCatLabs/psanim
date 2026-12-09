@@ -83,6 +83,12 @@ pub(crate) struct Ctx {
     /// True while the program is run only to find its `animation`
     /// declaration: `animation` then stops it.
     pub probing: bool,
+    /// While probing: how much the program had printed when the outermost
+    /// component's setup began (`None` outside one), and how many bytes
+    /// component setups have printed in all. `probe` does not count them
+    /// as the preamble printing.
+    pub setup_print_from: Option<usize>,
+    pub setup_printed: usize,
     /// The dictionary given to `animation`, once it has run.
     pub decl: Option<Value>,
 
@@ -303,6 +309,8 @@ impl Ctx {
         Ctx {
             running: Running::Setup,
             probing: false,
+            setup_print_from: None,
+            setup_printed: 0,
             decl: None,
             width: 1280.0,
             height: 720.0,

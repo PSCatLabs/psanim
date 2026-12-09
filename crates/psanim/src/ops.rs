@@ -2096,6 +2096,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let seed = i.pop_int()?;
         let dur = i.pop_f64()?;
         let t = i.pop_f64()?;
+        let printed = i.captured_stdout().len();
         let mut c = ctx.borrow_mut();
         if c.comps.len() >= crate::ctx::MAX_COMPS {
             c.hint = Some(format!(
@@ -2109,6 +2110,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         } else {
             1.0
         };
+        // The probe tells a preamble that prints from a component whose
+        // setup does (see `Meta::preamble_warning`): note where the
+        // outermost one starts.
+        if c.probing && c.comps.is_empty() {
+            c.setup_print_from = Some(printed);
+        }
         c.comps.push(crate::ctx::Comp {
             t,
             dur,
@@ -2181,10 +2188,16 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         c.replace_scope(TimeScope::window(t, dur));
         Ok(())
     });
-    reg(interp, ctx, ".comppop", |_, ctx| {
+    reg(interp, ctx, ".comppop", |i, ctx| {
+        let printed = i.captured_stdout().len();
         let mut c = ctx.borrow_mut();
         if c.comps.pop().is_some() {
             c.pop_scope();
+            if c.comps.is_empty()
+                && let Some(from) = c.setup_print_from.take()
+            {
+                c.setup_printed += printed.saturating_sub(from);
+            }
         }
         Ok(())
     });

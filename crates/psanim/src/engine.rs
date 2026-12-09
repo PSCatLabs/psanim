@@ -211,7 +211,10 @@ pub struct Meta {
     /// pass, which runs it a second time. `None` when no clock was given
     /// in [`Options`] or the program does not call `animation`.
     pub preamble_seconds: Option<f64>,
-    /// The code before `animation` printed something.
+    /// The code before `animation` printed something, not counting what
+    /// the setup of a component (`component`, `instance`) printed: a movie
+    /// whose length depends on an instance has to make it above
+    /// `animation`, and its debug report is not the preamble's.
     pub preamble_printed: bool,
 }
 
@@ -2568,8 +2571,9 @@ struct Probed {
     /// Seconds the program's code before `animation` took, when a clock
     /// was given and `animation` was called.
     seconds: Option<f64>,
-    /// That code printed something. (The text is dropped with the
-    /// probe's interpreter: the real pass prints it again, once.)
+    /// That code printed something other than a component's setup does.
+    /// (The text is dropped with the probe's interpreter: the real pass
+    /// prints it again, once.)
     printed: bool,
 }
 
@@ -2601,9 +2605,11 @@ fn probe(source: &str, options: &Options) -> Result<Probed, Error> {
         .map(|(clock, started)| clock() - started);
     let decl = ctx.borrow_mut().decl.take();
     let called = decl.is_some();
+    // What component setups printed is theirs, not the preamble's.
+    let component_printed = ctx.borrow().setup_printed;
     Ok(Probed {
         seconds: seconds.filter(|_| called),
-        printed: called && !interp.captured_stdout().is_empty(),
+        printed: called && interp.captured_stdout().len() > component_printed,
         decl,
     })
 }
