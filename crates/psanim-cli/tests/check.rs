@@ -149,6 +149,139 @@ fn a_declared_cut_is_not_reported() {
     assert!(!abrupt(&json, "warnings").is_empty(), "{json}");
 }
 
+/// Three beats; /b draws nothing on its first frame (t = 1.1 s, frame
+/// 33, which no default sample is), so one blank frame sits between two
+/// that draw.
+const HOLE: &str = "
+[ /a 1.1 /b 1 /c 0.9 ] storyboard
+<< /Size [640 360] /Duration storylength /FPS 30 /Background [1 1 1] CUTS >> animation
+/scene {
+  /a { 1 0 0 setrgbcolor 100 100 200 100 rectfill } inbeat
+  /b { now 0.02 lt not { 0 1 0 setrgbcolor 100 100 200 100 rectfill } if } inbeat
+  /c { 0 0 1 setrgbcolor 100 100 200 100 rectfill now 50 mul 300 add 100 20 20 rectfill } inbeat
+} def";
+
+#[test]
+fn a_blank_frame_at_a_beat_start_is_found_without_all() {
+    let json = run("hole", &HOLE.replace("CUTS", ""), &[]);
+    // No sample is the blank frame ...
+    assert!(
+        json["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["frame"] != 33),
+        "{json}"
+    );
+    // ... but the frames around the beat start are looked at.
+    let warnings = strings(&json, "warnings");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("blank frame [33] (t=1.10s) where storyboard beat /b starts")),
+        "{warnings:?}"
+    );
+    // The cut into /c, a beat with no transition, is the storyboard's own.
+    let json = run("hole_all", &HOLE.replace("CUTS", ""), &["--all"]);
+    assert!(abrupt(&json, "warnings").is_empty(), "{json}");
+    assert!(
+        strings(&json, "notes")
+            .iter()
+            .any(|n| n.contains("where a storyboard beat starts with no transition")),
+        "{json}"
+    );
+    // A dip declared in /Cuts is not reported.
+    let json = run("hole_cut", &HOLE.replace("CUTS", "/Cuts [1.1]"), &[]);
+    let warnings = strings(&json, "warnings");
+    assert!(
+        !warnings.iter().any(|w| w.contains("blank frame")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_beat_whose_drawing_meets_the_next_is_clean() {
+    let json = run(
+        "nohole",
+        &HOLE.replace("now 0.02 lt not", "true").replace("CUTS", ""),
+        &[],
+    );
+    assert!(strings(&json, "warnings").is_empty(), "{json}");
+}
+
+#[test]
+fn a_byte_with_no_glyph_is_reported_with_its_frame() {
+    // 0357 is .notdef in StandardEncoding: it draws nothing.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 40 scalefont setfont
+  40 180 moveto (na\\357ve) show  now 100 mul 40 add 60 moveto (ok) show } def";
+    let warnings = check("noglyph", source, &[]);
+    assert!(
+        warnings.iter().any(|w| w.starts_with(
+            "frame 0 (t=0.00s): (na?ve) in /Helvetica has a character the font has no glyph for"
+        )),
+        "{warnings:?}"
+    );
+    // UTF-8 in a byte font is reported once, by the older warning.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 40 scalefont setfont
+  40 180 moveto (2\u{3c0}r) show  now 100 mul 40 add 60 moveto (ok) show } def";
+    let warnings = check("utf8", source, &[]);
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("/Helvetica")).count(),
+        1,
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn text_held_past_an_edge_is_reported_and_text_on_its_way_is_not() {
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  560 300 moveto (Axis label) show
+  now 300 mul 100 sub 100 moveto (sliding) show
+  -500 50 moveto (parked) show
+  20 200 moveto (inside) show } def";
+    let warnings = check("edge", source, &[]);
+    let edge: Vec<&String> = warnings
+        .iter()
+        .filter(|w| w.contains("runs past"))
+        .collect();
+    assert_eq!(edge.len(), 1, "{warnings:?}");
+    assert!(
+        edge[0]
+            .starts_with("frame 0 (t=0.00s): the text (Axis label) runs past the right edge by 48"),
+        "{edge:?}"
+    );
+}
+
+#[test]
+fn type_too_small_to_read_is_reported_and_growing_type_is_not() {
+    let source = "
+<< /Size [1280 720] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray
+  /Helvetica findfont 8 scalefont setfont 100 300 moveto (tiny footnote) show
+  /Helvetica findfont 30 scalefont setfont 100 400 moveto (Big enough) show
+  /Helvetica findfont now 40 mul 1 add scalefont setfont 100 500 moveto (growing) show } def";
+    let warnings = check("small", source, &[]);
+    let small: Vec<&String> = warnings
+        .iter()
+        .filter(|w| w.starts_with("type too small"))
+        .collect();
+    assert_eq!(small.len(), 1, "{warnings:?}");
+    assert!(
+        small[0].contains("(tiny footnote) at 8.0 from t=0.00s"),
+        "{small:?}"
+    );
+    assert!(
+        !small[0].contains("growing") && !small[0].contains("Big"),
+        "{small:?}"
+    );
+}
+
 #[test]
 fn bad_cuts_are_an_error() {
     let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));

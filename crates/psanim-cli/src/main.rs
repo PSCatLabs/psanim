@@ -9,6 +9,7 @@ mod encode;
 mod group;
 mod mcp;
 mod scan;
+mod text;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -62,8 +63,10 @@ USAGE
 COMMANDS
   info     Show what the program declares: size, duration, frames, mode, parameters.
   check    Load the program and render a sample of frames small. Reports errors,
-           blank frames, a movie that never moves, abrupt jumps, and the cost of
-           the heaviest frame. The first thing to run on a new or edited program.
+           blank frames (around each storyboard beat start too), a movie that
+           never moves, abrupt jumps, text cut off, too small or with no glyph,
+           and the cost of the heaviest frame. The first thing to run on a new
+           or edited program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
   sheet    Render several frames onto one labelled contact sheet PNG.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
@@ -900,6 +903,14 @@ struct Sample {
     motion: f64,
 }
 
+/// A frame with less than this fraction of its pixels away from its most
+/// common colour shows nothing.
+const BLANK_COVERAGE: f64 = 0.002;
+/// The most storyboard beat starts `check` looks around.
+const MAX_BEATS: usize = 64;
+/// How long looking around the beat starts may take, in milliseconds.
+const BEAT_BUDGET_MS: f64 = 2000.0;
+
 fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["count", "from", "to", "all", "sweep"])?;
     let (path, source) = c.source().map_err(usage)?;
@@ -911,6 +922,9 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // A `cachedlayer` whose key does not name its whole picture is found
     // here: its procedure is drawn again on every use and compared.
     movie.set_layer_cache_verify(true);
+    // The text each frame draws, for the text checks: off-canvas, too
+    // small, a character with no glyph.
+    movie.set_text_check(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
     let count = if c.has("all") {
@@ -925,6 +939,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let matte = matte(&meta);
     let (w, h) = (meta.pixel_width as usize, meta.pixel_height as usize);
     let mut samples: Vec<Sample> = Vec::new();
+    let mut drawn_text: Vec<text::Drawn> = Vec::new();
     let mut flat = Vec::new();
     let mut next = Vec::new();
     // A pure movie's strings after setup, to compare with after its frames.
@@ -936,7 +951,54 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // the figure is the cost of one frame.)
     let last = end - 1;
     let mut scan = scan::Scanner::new(&movie, matte, last);
-    for &index in &picks {
+    // The frames around each storyboard beat start, where one beat ends and
+    // the next begins: a frame that neither draws is found there without
+    // `--all` (which looks at every frame anyway). The first beat starts
+    // the film, so it has no boundary.
+    let beat_starts: Vec<(u64, &psanim::Beat)> = if c.has("all") {
+        Vec::new()
+    } else {
+        meta.beats
+            .iter()
+            .filter_map(|b| {
+                let f = (b.start * meta.fps - 1e-6).ceil().max(0.0) as u64;
+                (f > first + 1 && f + 2 < end).then_some((f, b))
+            })
+            .take(MAX_BEATS)
+            .collect()
+    };
+    // Samples and beat windows in the order of their frames: a movie whose
+    // frames depend on the ones before cannot go back.
+    let mut jobs: Vec<(u64, Option<usize>)> = picks.iter().map(|&p| (p, None)).collect();
+    jobs.extend(
+        beat_starts
+            .iter()
+            .enumerate()
+            .map(|(i, (f, _))| (f - 2, Some(i))),
+    );
+    jobs.sort_by_key(|j| j.0);
+    let mut beat_frames: Vec<Vec<(u64, f64, bool)>> = vec![Vec::new(); beat_starts.len()];
+    let mut beat_ms = 0.0;
+    let mut beats_skipped = 0;
+    for (index, beat) in jobs {
+        if let Some(i) = beat {
+            // Bounded like the sweep: frames this slow look at fewer beats.
+            if beat_ms > BEAT_BUDGET_MS {
+                beats_skipped += 1;
+                continue;
+            }
+            let started = Instant::now();
+            let f = beat_starts[i].0;
+            scan.window(&mut movie, f - 2, f + 2, None)?;
+            for k in f - 2..=f + 2 {
+                if let Some(cached) = scan.get(k) {
+                    let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
+                    beat_frames[i].push((k, cached.time, blank));
+                }
+            }
+            beat_ms += started.elapsed().as_secs_f64() * 1e3;
+            continue;
+        }
         // A pure movie's pops are looked for by the sweep below; its
         // samples need only the next frame. Another movie is looked at
         // around each sample, which costs little beside reaching it.
@@ -951,6 +1013,15 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             )?;
         }
         let Some(f) = scan.get(index) else { continue };
+        // The text it drew, and whether the next frame drew it in the
+        // same place: text checks judge text that holds still.
+        let next = scan.get(index + 1).map(|n| n.text.clone());
+        drawn_text.push(text::Drawn {
+            index,
+            time: f.time,
+            text: f.text.clone(),
+            next,
+        });
         samples.push(Sample {
             index,
             time: f.time,
@@ -991,7 +1062,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // A run of blank frames at the very start or end is a fade from or to
     // the ground, which is how films open and close: a note. Blank frames
     // in the middle, or nothing but blank frames, are a warning.
-    let is_blank = |s: &Sample| s.stats.coverage < 0.002;
+    let is_blank = |s: &Sample| s.stats.coverage < BLANK_COVERAGE;
     let lead = samples.iter().take_while(|s| is_blank(s)).count();
     let trail = samples.iter().rev().take_while(|s| is_blank(s)).count();
     let mut notes: Vec<String> = Vec::new();
@@ -1055,12 +1126,63 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         notes.push(format!("the scan for pops covered {chunks} stretches of frames, as many as fit about 3 s on this machine; `--sweep {chunks}` repeats this scan anywhere, and `--all` scans every frame"));
     }
     // A cut the movie declares (`/Cuts [t ...]`) is not reported: the pair
-    // whose later frame is within a frame of it.
+    // whose later frame is within a frame of it. Nor is the start of a
+    // storyboard beat with no transition into it, where the storyboard
+    // cuts by design.
     let slack = 1.0 / meta.fps + 1e-6;
-    let marked = |frame: u64| {
+    let declared = |frame: u64| {
         let t = meta.time_of(frame + 1);
         meta.cuts.iter().any(|c| (c - t).abs() <= slack)
     };
+    let marked = |frame: u64| {
+        let t = meta.time_of(frame + 1);
+        declared(frame)
+            || meta
+                .beats
+                .iter()
+                .skip(1)
+                .any(|b| !b.transition_in && (b.start - t).abs() <= slack)
+    };
+    let mut intended_blanks = 0;
+    // A blank frame or two where one beat ends and the next begins, with
+    // pictures on both sides of it: the beats' spans do not meet.
+    for (i, frames) in beat_frames.iter().enumerate() {
+        let blank: Vec<&(u64, f64, bool)> = frames
+            .iter()
+            .filter(|(k, _, b)| {
+                *b && frames.iter().any(|(j, _, b)| j < k && !b)
+                    && frames.iter().any(|(j, _, b)| j > k && !b)
+            })
+            .collect();
+        // A sampled frame already reported as blank is not reported again.
+        let reported = |k: u64| samples.iter().any(|s| s.index == k && is_blank(s));
+        let blank: Vec<_> = blank
+            .into_iter()
+            .filter(|(k, _, _)| !reported(*k))
+            .collect();
+        let Some(&&(k0, t0, _)) = blank.first() else {
+            continue;
+        };
+        if blank
+            .iter()
+            .any(|(k, _, _)| declared(k.saturating_sub(1)) || declared(*k))
+        {
+            intended_blanks += 1;
+            continue;
+        }
+        let (_, beat) = beat_starts[i];
+        let list: Vec<u64> = blank.iter().map(|b| b.0).collect();
+        warnings.push(format!(
+            "blank frame{} {list:?} (t={t0:.2}s) where storyboard beat /{} starts at {:.2}s: the frames either side draw, this draws nothing. The beat before ends before /{} draws: check that the two `inbeat` bodies cover their whole spans (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` (`psanim sheet --frame {},{},{}` to see it)",
+            if list.len() == 1 { "" } else { "s" },
+            beat.name,
+            beat.start,
+            beat.name,
+            k0.saturating_sub(1),
+            k0,
+            list.last().copied().unwrap_or(k0) + 1
+        ));
+    }
     let mut intended = 0;
     // Whole-frame cuts among the samples: the mean difference is enough for
     // a change that fills the frame.
@@ -1177,8 +1299,26 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     }
     if intended > 0 {
         notes.push(format!(
-            "{intended} abrupt change{} at the declared /Cuts not reported",
-            if intended == 1 { "" } else { "s" }
+            "{intended} abrupt change{} at the declared /Cuts{} not reported",
+            if intended == 1 { "" } else { "s" },
+            if meta.beats.len() > 1 {
+                " or where a storyboard beat starts with no transition"
+            } else {
+                ""
+            }
+        ));
+    }
+    if intended_blanks > 0 {
+        notes.push(format!(
+            "{intended_blanks} blank frame{} at a storyboard beat start, at the declared /Cuts, not reported",
+            if intended_blanks == 1 { "" } else { "s" }
+        ));
+    }
+    if beats_skipped > 0 {
+        notes.push(format!(
+            "frames this slow left the frames around {beats_skipped} of {} storyboard beat starts unchecked (the look takes about {:.0} s); `--all` checks every frame",
+            beat_starts.len(),
+            BEAT_BUDGET_MS / 1e3
         ));
     }
     // A loop's join, measured directly whatever was sampled: the step from
@@ -1257,6 +1397,9 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // Text that did not draw as written: a character no font has, UTF-8 in
     // a font that reads bytes. Said once each, whichever frames drew it.
     warnings.extend(movie.text_warnings());
+    // Text the sampled frames drew: a character with no glyph, a string
+    // cut off at an edge, type too small to read.
+    warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
     let printed = movie.take_printed();
     if c.json {
         outln!(

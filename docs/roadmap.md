@@ -177,9 +177,11 @@ agent with the report it came from (summarised in
 7. **Motion**: vector motions when a pivot is given (no rasterization);
    motion along the text's own axis under rotation; per-contour
    `morphpath`.
-8. **Diagnostics**: `check` warning on text drawn outside the canvas,
-   and on type below a legible size; marking intended cuts so `check --all` can be fully clean;
-   naming the procedure that left operands on the stack.
+8. **Diagnostics**. Done: a `stackleft` names the procedure that left
+   the operands (#18); `check` warns on text held past the canvas's edge, on type
+   below a legible size and on a character with no glyph, looks around each
+   storyboard beat start for a blank frame, and takes `/Cuts` and a beat
+   with no transition as intended cuts (#38).
 9. **A review loop.** Blind review found what authors did not (holds
    that are not holds, dead time, faint text) and authors score
    themselves 7 to 8 whatever the film. `check` could measure some of it

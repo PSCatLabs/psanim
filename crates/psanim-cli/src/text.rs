@@ -1,0 +1,173 @@
+//! What `psanim check` makes of the text the sampled frames drew: a
+//! character with no glyph, text partly off the canvas, type too small to
+//! read at the size the movie renders.
+//!
+//! The text comes from PSCat's record of what `show` painted
+//! ([`psanim::Movie::frame_text`]): each string's box is its glyphs'
+//! advances by the face's ascent and descent, in the coordinates it was
+//! drawn in. Only text that holds still is judged for its place and size,
+//! the same string, font and box in the frame after: text sliding in from
+//! an edge, or growing as it enters, is on its way somewhere.
+
+use std::collections::BTreeMap;
+
+use psanim::{DrawnText, Meta};
+
+/// The text one sampled frame drew, and the next frame's, if it was drawn.
+pub struct Drawn {
+    pub index: u64,
+    pub time: f64,
+    pub text: Vec<DrawnText>,
+    pub next: Option<Vec<DrawnText>>,
+}
+
+/// The smallest em `check` takes as legible, in pixels of the movie's own
+/// size (canvas units, what `render` writes by default): below it a
+/// capital is about 7 pixels tall.
+pub const MIN_EM_PX: f64 = 10.0;
+/// The smallest em `check` takes as legible on a large canvas, as a
+/// fraction of its shorter side (1.5 vmin: about 11 at 1280x720, 16 at
+/// 1920x1080). The skill asks for 3 vmin for a label; this floor is half
+/// that, for type nobody can read.
+pub const MIN_EM_VMIN: f64 = 0.015;
+/// How far past an edge a box may reach before its text is taken as cut
+/// off, as a fraction of the em: the box holds the face's whole ascent and
+/// descent, and a glyph's ink rarely fills it.
+const EDGE_SLACK: f64 = 0.25;
+/// The most strings a warning lists.
+const LIST: usize = 5;
+
+/// The string as a warning shows it: `?` for a character with no glyph,
+/// long ones cut.
+fn shown(text: &str) -> String {
+    let t: String = text.trim().replace('\u{FFFD}', "?");
+    if t.chars().count() > 40 {
+        format!("{}...", t.chars().take(37).collect::<String>())
+    } else {
+        t
+    }
+}
+
+/// The text is drawn again in the next frame, in the same place and size
+/// (to half a canvas unit: a slow drift is still on its way).
+fn held(t: &DrawnText, next: &[DrawnText]) -> bool {
+    next.iter().any(|n| {
+        n.text == t.text
+            && n.font == t.font
+            && (n.size - t.size).abs() <= 0.005 * t.size
+            && n.bbox.iter().zip(t.bbox).all(|(a, b)| (a - b).abs() <= 0.5)
+    })
+}
+
+/// The smallest legible em on this canvas, in canvas units.
+pub fn min_em(meta: &Meta) -> f64 {
+    MIN_EM_PX.max(MIN_EM_VMIN * f64::from(meta.width.min(meta.height)))
+}
+
+/// Warnings about the sampled frames' text. `byte_fonts` are the fonts
+/// already named for UTF-8 shown in a font that reads bytes, which this
+/// does not report again.
+pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String> {
+    let (w, h) = (f64::from(meta.width), f64::from(meta.height));
+    let floor = min_em(meta);
+    let mut warnings = Vec::new();
+    // Per font: the first string with a character it has no glyph for.
+    let mut no_glyph: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
+    // Per string: the first frame it was cut off at an edge.
+    let mut cut: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
+    // Per string: the first frame it was too small.
+    let mut small: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
+    for d in drawn {
+        for t in &d.text {
+            if t.text.contains('\u{FFFD}') && !byte_fonts.contains(&t.font) {
+                no_glyph.entry(&t.font).or_insert((d, t));
+            }
+            if t.text.trim().is_empty() || !d.next.as_ref().is_some_and(|n| held(t, n)) {
+                continue;
+            }
+            let [x0, y0, x1, y1] = t.bbox;
+            let area = (x1 - x0) * (y1 - y0);
+            let inside = (x1.min(w) - x0.max(0.0)).max(0.0) * (y1.min(h) - y0.max(0.0)).max(0.0);
+            // Mostly on the canvas: a string parked off it, or drawn in a
+            // layer that is placed elsewhere, is not a cut-off one.
+            if area <= 0.0 || inside * 2.0 < area {
+                continue;
+            }
+            let over = (-x0).max(x1 - w).max(-y0).max(y1 - h);
+            // A string larger than the canvas bleeds off it on purpose.
+            let fits = x1 - x0 <= w && y1 - y0 <= h;
+            if fits && over > EDGE_SLACK * t.size {
+                cut.entry(&t.text).or_insert((d, t));
+            }
+            if t.size < floor && t.text.chars().any(char::is_alphanumeric) {
+                small.entry(&t.text).or_insert((d, t));
+            }
+        }
+    }
+    for (font, (d, t)) in no_glyph.iter().take(LIST) {
+        warnings.push(format!(
+            "frame {} (t={:.2}s): ({}) in /{font} has a character the font has no glyph for (shown as ?), so it draws nothing there. A byte above 127 means what the font's encoding says, not Latin-1: type the character as UTF-8 in a face that reads it (`face`, or `/{font} findfont unicodefont`), or keep to characters the font has",
+            d.index,
+            d.time,
+            shown(&t.text),
+        ));
+    }
+    let mut cuts: Vec<_> = cut.values().collect();
+    cuts.sort_by_key(|(d, _)| d.index);
+    for (d, t) in cuts.iter().take(LIST) {
+        let [x0, y0, x1, y1] = t.bbox;
+        let mut edges = Vec::new();
+        for (over, edge) in [
+            (-x0, "left"),
+            (x1 - w, "right"),
+            (-y0, "bottom"),
+            (y1 - h, "top"),
+        ] {
+            if over > EDGE_SLACK * t.size {
+                edges.push(format!("the {edge} edge by {over:.0}"));
+            }
+        }
+        warnings.push(format!(
+            "frame {} (t={:.2}s): the text ({}) runs past {} (canvas units; its box x {x0:.0}..{x1:.0}, y {y0:.0}..{y1:.0} on a {w:.0}x{h:.0} canvas), and holds there: part of it is cut off. Move it in, set it smaller or fit it to a box",
+            d.index,
+            d.time,
+            shown(&t.text),
+            edges.join(" and "),
+        ));
+    }
+    if cuts.len() > LIST {
+        warnings.push(format!(
+            "and {} more strings cut off at an edge",
+            cuts.len() - LIST
+        ));
+    }
+    if !small.is_empty() {
+        let mut list: Vec<_> = small.values().collect();
+        list.sort_by_key(|(d, _)| d.index);
+        let named: Vec<String> = list
+            .iter()
+            .take(LIST)
+            .map(|(d, t)| {
+                format!(
+                    "({}) at {:.1} from t={:.2}s",
+                    shown(&t.text),
+                    t.size,
+                    d.time
+                )
+            })
+            .collect();
+        warnings.push(format!(
+            "type too small to read at the movie's size ({}x{} pixels): {}{}. An em under {floor:.0} units (the larger of {MIN_EM_PX:.0} pixels and {:.1}% of the canvas's shorter side) cannot be read in the film; set it larger (3% of the shorter side reads well), or leave it out",
+            meta.width,
+            meta.height,
+            named.join(", "),
+            if list.len() > LIST {
+                format!(", and {} more", list.len() - LIST)
+            } else {
+                String::new()
+            },
+            MIN_EM_VMIN * 100.0,
+        ));
+    }
+    warnings
+}

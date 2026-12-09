@@ -14,7 +14,7 @@ working directory.
 | Command | Does |
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
-| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames, no motion, abrupt changes, a loop that does not close, strings written by a frame, and timings. |
+| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs. |
@@ -218,7 +218,9 @@ Warnings: every frame blank; blank frames in the middle; a slow start or
 early end; nothing moves; a cut (a change that fills the frame); a write
 into a string made in setup; for a `/Loop true` movie, a join whose step
 is larger than the steps beside it and than the film's other big steps;
-code before `animation` that prints or takes more than 50 ms. Under
+code before `animation` that prints or takes more than 50 ms; a blank
+frame where a storyboard beat starts; text with a character the font has
+no glyph for, text cut off at an edge, and type too small to read. Under
 `--all`, also every local abrupt change. Notes (not problems): opening
 from or closing to the background; local abrupt changes in the default
 scan; frequent small changes taken as an effect; a join excused as a beat.
@@ -288,7 +290,45 @@ does not report an abrupt change, of either kind, in the pair of frames
 whose later frame is within a frame of one of those times, in any mode,
 and a note counts how many it left out. That makes `check --all` clean for
 a film whose only abrupt changes are its own cuts. Nothing else reads the
-times.
+times. A storyboard cuts between two beats unless a transition is written
+between them, so the start of a beat with no transition into it counts as a
+declared cut too.
+
+**Around the beat starts.** A single blank frame where one storyboard beat
+ends and the next begins (the two `inbeat` bodies do not meet) falls
+between the sampled frames. So `check` also renders the five frames around
+each beat start (the first beat's excepted, at most 64 of them), and warns
+on a blank frame there with drawn frames on both sides, naming the frame,
+the time and the beat. A dip to the background on purpose is declared with
+`/Cuts [t]`. The look is bounded like the scan for pops: past about 2
+seconds the remaining beats are left out and a note says how many; `--all`
+looks at every frame and skips it.
+
+**Text.** `check` records the text each sampled frame draws (PSCat's
+record of what `show` painted: the string, its font, its em and its box)
+and reports three things, each with the frame and the time:
+
+- a character the font has no glyph for. A byte above 127 in a font that
+  reads bytes means what the font's encoding says: in StandardEncoding
+  `\351` is Ø and `\357` is nothing at all. The blank is reported; UTF-8
+  shown in such a font is reported once, by the warning that says so.
+- text that runs past an edge of the canvas by more than a quarter of its
+  em and holds there (the same string, font and box in the frame after),
+  with most of its box on the canvas. Text sliding in or out, text parked
+  off the canvas, and a string larger than the canvas (a bleed) are not
+  reported.
+- type too small to read, held still: an em under 10 pixels or 1.5% of
+  the canvas's shorter side, whichever is larger (11 units at 1280x720, 16
+  at 1920x1080), at the movie's own size, which is what `render` writes by
+  default. At 10 pixels a capital is about 7 pixels tall. That is a floor
+  for type nobody can read; a label reads well from 3% of the shorter side.
+
+The box is the glyphs' advances by the face's ascent and descent, not their
+ink, in the coordinates the text was drawn in: the clip is not applied, and
+text drawn in a layer that is then moved or warped is judged where it was
+drawn. A stateful
+or persistent movie's text is what the frame and the ticks run to reach it
+drew.
 
 Three more rules keep intended motion out of the report. A spike with
 another spike within three tiles in the pair before or after is motion
