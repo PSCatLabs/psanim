@@ -34,10 +34,11 @@
 # same ref, plus every ref can restore main's. So only runs on main save it:
 # a nightly scheduled run (it renders what main changed that day and
 # deploys nothing) and a manual run on main. Pull requests and tag runs
-# restore from it. A release changes Cargo.toml's version, which is part of
-# the engine id, so a release tag's run renders every film again (about an
-# hour, before the deploy); so does the first nightly run after a merge
-# that changed the engine.
+# restore from it. The first nightly run after a merge that changed the
+# engine (scripts/engine_id.py says what counts) renders every film again.
+# A release's version bump does not change it: the version is not part of
+# the engine id, so a release tag's run can reuse main's films (not yet
+# seen on a tag).
 #
 # The films are rendered on several runners at once (#151). A plan job
 # restores the film cache and asks scripts/build_gallery.sh (KEYS=1) which
@@ -60,6 +61,9 @@ on:
     paths:
       - "gallery/**"
       - "crates/psanim/src/**"
+      - "crates/psanim/build.rs"
+      - "crates/psanim-cli/build.rs"
+      - "fonts/**"
       - "crates/psanim/lib/**"
       - "crates/psanim/catalog/**"
       - "widgets/**"
@@ -69,7 +73,10 @@ on:
       - "crates/psanim-wasm/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - ".cargo/**"
+      - "rust-toolchain*"
       - "scripts/build_gallery.sh"
+      - "scripts/engine_id.py"
       - "scripts/render_gallery.py"
       - "scripts/build_site.py"
       - "scripts/build_wasm.sh"
@@ -102,6 +109,7 @@ jobs:
     outputs:
       newest: ${{ steps.newest.outputs.newest }}
       engine: ${{ steps.engine.outputs.id }}
+      rust: ${{ steps.rust.outputs.version }}
       count: ${{ steps.plan.outputs.count }}
       # The cache entry the plan was made from, which the other jobs restore
       # too (the computed key when there was none).
@@ -119,20 +127,26 @@ jobs:
                    { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
           echo "newest final release: $newest; this tag: $TAG"
           echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # The newest stable compiler, which the shards then install by its
+      # number (a stable released between the jobs cannot split them): its
+      # version is part of the engine id.
+      - name: Rust
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
       - name: The engine's identity
         id: engine
-        # What the binary is built from: the engine and CLI sources, the
-        # libraries and catalog compiled into it, and the manifests. Not the
-        # tests or examples: a change to those renders nothing differently.
-        # The tree of crates/psanim/catalog holds the visualizers as a symlink
-        # (to widgets/visualizers), so a change to one does not change the id.
-        # No film places a visualizer, so no film's key needs it (#443); one
-        # that does must add HEAD:widgets/visualizers here.
+        # Everything that can change what the binary draws or writes for a
+        # film (scripts/engine_id.py lists each input and why): the engine,
+        # library, catalog and visualizer sources, the CLI's render paths, the
+        # manifests and Cargo.lock without psanim's own version, the compiler
+        # and the C library. Not tests, docs, examples, the MCP server or the
+        # version number: a change to those renders nothing differently.
         run: |
-          id=$(git rev-parse HEAD:Cargo.lock HEAD:Cargo.toml \
-                 HEAD:crates/psanim/Cargo.toml HEAD:crates/psanim/src HEAD:crates/psanim/lib HEAD:crates/psanim/catalog \
-                 HEAD:crates/psanim-cli/Cargo.toml HEAD:crates/psanim-cli/src | sha256sum | cut -d' ' -f1)
-          echo "id=$id" >> "$GITHUB_OUTPUT"
+          python3 scripts/engine_id.py --explain
+          echo "id=$(python3 scripts/engine_id.py)" >> "$GITHUB_OUTPUT"
       # Films rendered by an earlier run. A film is rendered again only when
       # its own files, the engine's sources, the build script or ffmpeg
       # changed (scripts/build_gallery.sh keeps a key beside each one); the
@@ -203,15 +217,30 @@ jobs:
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Rust
+        env:
+          RUST: ${{ needs.plan.outputs.rust }}
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: build
           save-if: false
       - name: Build the CLI
         run: cargo build --release -p psanim-cli
+      # The films are keyed with the plan's engine id: stop if this runner
+      # built from anything else (a compiler, a C library or a build
+      # environment the plan did not see).
+      - name: Same engine as the plan
+        env:
+          PLANNED: ${{ needs.plan.outputs.engine }}
+        run: |
+          here=$(python3 scripts/engine_id.py)
+          if [ "$here" != "$PLANNED" ]; then
+            python3 scripts/engine_id.py --explain
+            echo "::error::this runner's engine id $here is not the plan's $PLANNED"
+            exit 1
+          fi
       - name: Restore rendered films
         uses: actions/cache/restore@v4
         with:
