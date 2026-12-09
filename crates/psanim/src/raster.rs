@@ -348,11 +348,30 @@ fn box_radius(sigma: f64, w: usize, h: usize) -> Option<usize> {
     Some((ideal.round() as usize).clamp(1, w.max(h)))
 }
 
+/// How many pixels three box passes of radius `r` spread light.
+fn kernel_reach(r: usize) -> usize {
+    3 * r
+}
+
+/// How far past a motion's box its source is read when the motion is
+/// blurred by `sigma` pixels on a `w` by `h` image (#418): the old rule,
+/// `ceil(3 sigma) + 1`, or the kernel's reach where that is further. The
+/// kernel's radius is at least 1, so below a third of a pixel it spreads
+/// three pixels where the old rule kept two; above that the old rule is
+/// never shorter, so large blurs read the same box as before.
+pub fn motion_reach(sigma: f64, w: usize, h: usize) -> f64 {
+    if sigma.is_nan() || sigma <= 0.0 {
+        return 0.0;
+    }
+    let spread = box_radius(sigma, w, h).map_or(0, kernel_reach);
+    ((sigma * 3.0).ceil() + 1.0).max(spread as f64)
+}
+
 /// The part of a `w` by `h` image a blur of box radius `r` can change
 /// when what is drawn lies in `ink`: `ink` grown by the kernel's reach
 /// (three passes of `r`), on the image.
 fn blur_reach(ink: [usize; 4], w: usize, h: usize, r: usize) -> [usize; 4] {
-    let reach = 3 * r;
+    let reach = kernel_reach(r);
     [
         ink[0].saturating_sub(reach),
         ink[1].saturating_sub(reach),
@@ -987,6 +1006,37 @@ mod tests {
                 assert_eq!(loose, whole, "loose box, {at:?} sigma {sigma}");
             }
         }
+    }
+
+    #[test]
+    fn a_motions_source_box_holds_the_whole_kernel_and_no_more_than_before() {
+        // #418: the old rule, ceil(3 sigma) + 1, kept two pixels below a
+        // third of a pixel, where the kernel spreads three.
+        let old = |s: f64| (s * 3.0).ceil() + 1.0;
+        assert_eq!(motion_reach(0.0, 64, 64), 0.0);
+        assert_eq!(motion_reach(-1.0, 64, 64), 0.0);
+        assert_eq!(motion_reach(f64::NAN, 64, 64), 0.0);
+        // No blur is drawn at all up to 0.05: the old rule stands.
+        assert_eq!(motion_reach(0.04, 64, 64), old(0.04));
+        assert_eq!(motion_reach(0.05, 64, 64), old(0.05));
+        for (w, h) in [(64, 64), (2, 1), (1, 1)] {
+            for k in 1..=4000 {
+                let s = f64::from(k) * 0.0025;
+                let reach = motion_reach(s, w, h);
+                let spread = box_radius(s, w, h).map_or(0, kernel_reach) as f64;
+                assert!(reach >= spread, "sigma {s} on {w}x{h}: {reach} < {spread}");
+                if s > 1.0 / 3.0 {
+                    assert_eq!(reach, old(s), "sigma {s} on {w}x{h}: the box grew");
+                }
+            }
+            for s in [1.0 / 3.0 + 1e-9, 2.0 / 3.0, 1.936, 1.937, 2.958, 2.959] {
+                assert_eq!(motion_reach(s, w, h), old(s), "sigma {s}");
+            }
+        }
+        // Just below a third of a pixel the box gains the kernel's third pixel.
+        assert_eq!(motion_reach(0.06, 64, 64), 3.0);
+        assert_eq!(motion_reach(1.0 / 3.0, 64, 64), 3.0);
+        assert_eq!(old(1.0 / 3.0), 2.0);
     }
 
     #[test]

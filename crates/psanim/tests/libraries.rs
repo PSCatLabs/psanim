@@ -252,6 +252,83 @@ fn a_clip_that_is_not_a_whole_pixel_box_is_left_as_it_was() {
     assert!(now == before, "an unclipped motion changed");
 }
 
+/// A 60 by 60 movie whose scene is `scene`, with a motion `/soft` that
+/// only blurs, by `blur` units (one unit is one pixel here).
+fn soft_movie(blur: f64, scene: &str) -> Movie {
+    Movie::load(
+        &format!(
+            "<< /Size [60 60] /Duration 1 /FPS 10 /Background [0 0 0] >> animation /pkmotion use
+             motions /soft {{ pop << /blur {blur} >> }} put /scene {{ {scene} }} def"
+        ),
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_blurred_motion_keeps_its_whole_fringe_at_any_blur() {
+    // #418: a blur under a third of a pixel still spreads three pixels
+    // (the kernel's radius is at least 1), and its outermost fringe pixel
+    // was cut. A motion's blur is the same as the plain blur's, at every
+    // size, small or large.
+    let square = "1 1 1 setrgbcolor 20 20 20 20 rectfill";
+    for blur in [
+        0.06,
+        0.1,
+        0.2,
+        0.3,
+        1.0 / 3.0,
+        0.34,
+        0.5,
+        1.0,
+        2.0,
+        4.0,
+        8.0,
+    ] {
+        let moved = pixels(
+            &mut soft_movie(blur, &format!("0.5 /soft {{ {square} }} motion")),
+            0.0,
+        );
+        let plain = pixels(
+            &mut soft_movie(blur, &format!("{blur} {{ {square} }} blurred")),
+            0.0,
+        );
+        assert!(moved == plain, "blur {blur}: the motion's fringe differs");
+    }
+    // The small end by value, on all four sides of the square (pixels
+    // 20..40 each way), from four pixels out to two in: nothing, then 1/27
+    // of the edge's light three pixels out.
+    let mut m = soft_movie(0.2, &format!("0.5 /soft {{ {square} }} motion"));
+    let f = m.render_at(0.0).unwrap();
+    let red = |x: u32, y: u32| f.premultiplied[((y * 60 + x) * 4) as usize];
+    let ramp = [0, 9, 38, 94, 161, 217];
+    let left: Vec<u8> = (16..22).map(|x| red(x, 30)).collect();
+    let right: Vec<u8> = (38..44).rev().map(|x| red(x, 30)).collect();
+    let top: Vec<u8> = (16..22).map(|y| red(30, y)).collect();
+    let bottom: Vec<u8> = (38..44).rev().map(|y| red(30, y)).collect();
+    for side in [left, right, top, bottom] {
+        assert_eq!(side, ramp);
+    }
+}
+
+#[test]
+fn a_large_motion_blur_is_unchanged() {
+    // #418 widened the source box only where the old rule was short; a
+    // blur of 4 pixels renders as it did before (values from main at
+    // 238be3e).
+    let mut m = soft_movie(
+        4.0,
+        "0.5 /soft { 1 1 1 setrgbcolor 20 20 20 20 rectfill } motion",
+    );
+    let f = m.render_at(0.0).unwrap();
+    let row: Vec<u8> = (12..22)
+        .map(|x| f.premultiplied[((30 * 60 + x) * 4) as usize])
+        .collect();
+    assert_eq!(row, [12, 19, 29, 41, 57, 74, 94, 115, 135, 156]);
+    let light: u64 = f.premultiplied.chunks(4).map(|p| u64::from(p[0])).sum();
+    assert_eq!(light, 101_924);
+}
+
 #[test]
 fn a_box_clip_settles_into_place_with_no_jump() {
     // The body is drawn under the box, so its edge is the clip's own while
