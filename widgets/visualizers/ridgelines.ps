@@ -3,12 +3,16 @@
 % one moment's sixteen bands, smoothed into a curve; the newest stands at
 % the front and the rest recede behind it, each older ridge a little higher
 % up and a little narrower, so the sound flows away like a range of hills.
-% Each ridge is filled in the background's colour (a faint tint of its
+% In the panel a ridge's two ends come down to the front ridge's baseline,
+% so the back ridges' flanks slope away behind the nearer ones (a back
+% ridge kept on its own baseline ended above them in a flat stub, and
+% their ends made a stair beside the range). Each ridge is filled in the background's colour (a faint tint of its
 % own) before its crest is stroked, so a nearer ridge hides what is behind
 % it. The technique is the gallery film `ridgelines`'s (a stack of closed
 % shapes drawn back to front); the look is not an album cover's: bass at the
 % left, treble at the right, a navy night, crests going from amber in front
-% through teal to indigo at the back, in a serif italic.
+% through teal to indigo at the back. No title while the music plays: a
+% note in a serif italic only for a quiet ("quiet") or no feed.
 %
 % It reads only the audio contract's names (docs/audio.md), so it runs from
 % a --signals CSV, the microphone or a file:
@@ -99,6 +103,13 @@ compact 1 eq {
 /rlnames [ 0 1 15 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
 /rlpx 18 array def
 /rlpy 18 array def
+/rlbl 18 array def                     % each point's baseline
+% How far up to its own baseline each point of a ridge stands, from the front
+% ridge's: in the panel the ends of a ridge come down to the front's
+% baseline, so a back ridge's flanks slope down behind the nearer ones
+% instead of ending in a flat stub above them (a stair of them, stroked
+% plainly). The menu bar's ridges keep a level baseline.
+/rldrop compact 1 eq { [ 18 { 1 } repeat ] } { [ 0 1 17 { rlxf exch get 180 mul sin 0.5 exp } for ] } ifelse def
 
 % ---- the history ----
 % -> [ ridge0 ... ridgeN ]    each ridge the 16 gated bands
@@ -191,9 +202,10 @@ compact 1 eq {
   0 1 17 {
     /rlj exch def
     rlpx rlj rlcx rlhw sub rlhw 2 mul rlxf rlj get mul add put
+    rlbl rlj  rlyb rlyb rlbase0 sub 1 rldrop rlj get sub mul sub  put
     rlpy rlj
-      rlj 0 eq rlj 17 eq or { rlyb } {
-        rlyb rlv rlj 1 sub get 1.15 exp rlamp mul rlenv rlj get mul add
+      rlj 0 eq rlj 17 eq or { rlbl rlj get } {
+        rlbl rlj get rlv rlj 1 sub get 1.15 exp rlamp mul rlenv rlj get mul add
       } ifelse
     put
   } for
@@ -206,10 +218,11 @@ compact 1 eq {
   0 1 16 {
     /rli1 exch def
     /rli0 rli1 1 sub 0 max def  /rli2 rli1 1 add def  /rli3 rli1 2 add 17 min def
+    /rlbm rlbl rli1 get rlbl rli2 get min def
     rlpx rli1 get  rlpx rli2 get rlpx rli0 get sub 6 div add
-    rlpy rli1 get  rlpy rli2 get rlpy rli0 get sub 6 div add  rlyb max
+    rlpy rli1 get  rlpy rli2 get rlpy rli0 get sub 6 div add  rlbm max
     rlpx rli2 get  rlpx rli3 get rlpx rli1 get sub 6 div sub
-    rlpy rli2 get  rlpy rli3 get rlpy rli1 get sub 6 div sub  rlyb max
+    rlpy rli2 get  rlpy rli3 get rlpy rli1 get sub 6 div sub  rlbm max
     rlpx rli2 get rlpy rli2 get curveto
   } for
 } def
@@ -297,7 +310,7 @@ compact 1 eq {
         rlrs rlri get rlpulse rlpanel
       } { pop } ifelse
     } for
-    rllive { audioquiet { (ridgelines: quiet) } { (ridgelines) } ifelse } { (no audio feed) } ifelse
-    rlnote
+    % A note only when there is nothing to watch: the range is its own title.
+    rllive { audioquiet { (quiet) rlnote } if } { (no audio feed) rlnote } ifelse
   } ifelse
 } def

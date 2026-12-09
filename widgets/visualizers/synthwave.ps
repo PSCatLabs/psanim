@@ -152,11 +152,12 @@ compact 1 eq {
   grestore
 } def
 
-/panelmtn {
-  /mh H yh sub 0.62 mul 99 0.62 mul min def      % no taller than at 180 high
-  /lv [ 15 -1 0 { bd exch get } for  0 1 15 { bd exch get } for ] def
-  /mx W 32 div def
-  newpath 0 yh moveto
+% The ridge, from the left edge to the right: filled down to the horizon,
+% and only the ridge itself stroked, so the rim does not run down the
+% screen's edges. The stroke starts and ends a little past them, so the
+% glow's ends are off screen.
+/mtnridge {
+  -3 yh 1.5 add lv 0 get mh mul 0.5 mul add moveto
   0 yh 1.5 add lv 0 get mh mul 0.5 mul add lineto
   0 1 31 {
     /mi exch def
@@ -166,8 +167,15 @@ compact 1 eq {
     } if
   } for
   W yh 1.5 add lv 31 get mh mul 0.5 mul add lineto
-  W yh lineto closepath
-  mtnfill aload pop setrgbcolor gsave fill grestore
+  W 3 add yh 1.5 add lv 31 get mh mul 0.5 mul add lineto
+} def
+/panelmtn {
+  /mh H yh sub 0.62 mul 99 0.62 mul min def      % no taller than at 180 high
+  /lv [ 15 -1 0 { bd exch get } for  0 1 15 { bd exch get } for ] def
+  /mx W 32 div def
+  newpath mtnridge W 3 add yh lineto -3 yh lineto closepath
+  mtnfill aload pop setrgbcolor fill
+  newpath mtnridge
   kick 0.5 mul rim kickc mixc
   0.25 setalpha 4.5 setlinewidth gsave stroke grestore
   1 setalpha 1.3 setlinewidth stroke
