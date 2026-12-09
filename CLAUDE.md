@@ -28,10 +28,10 @@ current state lives"). Never commit a status or handoff note.
 - **Build and test**: `cargo build --release`, `cargo test --release`,
   `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`,
   `bash scripts/ffi_smoke.sh` (after the tests). CI
-  (`.github/workflows/ci.yml`, job `test`) runs the same, with
-  `fmt --check`: `quality_gate` in `SDLC.md`. The required check is the
-  aggregate job `ci-ok`, which needs every CI job: add a new job to its
-  `needs`.
+  (`.github/workflows/ci.yml`) runs the same, with `fmt --check`, in its
+  job `test`: `quality_gate` in `SDLC.md`. The required check is the
+  aggregate job `ci-ok`, which needs `test` and every other CI job: add a
+  new job to its `needs`.
 - **To author or debug a movie**, use the skill in `skills/psanim/`
   (also linked at `.claude/skills/psanim`). Always `psanim check`, then
   look at a `psanim sheet`.
