@@ -189,6 +189,12 @@ pub struct Meta {
     /// Moments (seconds) where the movie cuts on purpose: `check` does not
     /// report the abrupt change there.
     pub cuts: Vec<f64>,
+    /// The smallest em (canvas units) the movie means to draw: `check`
+    /// reports held type only under it, instead of under its own floor.
+    pub type_floor: Option<f64>,
+    /// Spans of time `[start, end]` (seconds) where text crosses the
+    /// canvas's edge on purpose: `check` does not report it there.
+    pub bleed: Vec<[f64; 2]>,
     /// The storyboard's beats, in order (empty without a `storyboard`).
     pub beats: Vec<Beat>,
     pub mode: Mode,
@@ -285,6 +291,8 @@ impl Meta {
             "background": self.background,
             "loop": self.looping,
             "cuts": self.cuts,
+            "type_floor": self.type_floor,
+            "bleed": self.bleed,
             "beats": self.beats.iter().map(|b| serde_json::json!({"name": b.name, "start": b.start, "end": b.end, "transition_in": b.transition_in})).collect::<Vec<_>>(),
             "mode": self.mode.name(),
             "tick_rate": self.tick_rate,
@@ -1025,6 +1033,8 @@ impl Movie {
                 background: decl.background,
                 looping: decl.looping,
                 cuts: decl.cuts,
+                type_floor: decl.type_floor,
+                bleed: decl.bleed,
                 beats,
                 mode,
                 tick_rate,
@@ -2612,6 +2622,8 @@ struct Declaration {
     background: Option<[f64; 3]>,
     looping: bool,
     cuts: Vec<f64>,
+    type_floor: Option<f64>,
+    bleed: Vec<[f64; 2]>,
     scene: String,
     step: Option<String>,
     step_declared: bool,
@@ -2630,6 +2642,8 @@ const DECLARATION_KEYS: &[&str] = &[
     "Description",
     "Loop",
     "Cuts",
+    "TypeFloor",
+    "Bleed",
     "Scene",
     "Step",
     "StepRate",
@@ -2659,6 +2673,8 @@ impl Declaration {
             background: Some([0.0, 0.0, 0.0]),
             looping: false,
             cuts: Vec::new(),
+            type_floor: None,
+            bleed: Vec::new(),
             scene: "scene".into(),
             step: Some("step".into()),
             step_declared: false,
@@ -2732,6 +2748,31 @@ impl Declaration {
                         .filter(|c| c.iter().all(|t| t.is_finite() && *t >= 0.0))
                         .ok_or_else(|| {
                             bad("Cuts", "an array of times in seconds, like [4 12.5]")
+                        })?;
+                }
+                "TypeFloor" => {
+                    d.type_floor = Some(
+                        v.as_f64()
+                            .filter(|f| f.is_finite() && *f >= 0.0)
+                            .ok_or_else(|| {
+                                bad("TypeFloor", "a size in canvas units, 0 or more, like 8")
+                            })?,
+                    );
+                }
+                "Bleed" => {
+                    d.bleed = v
+                        .as_numbers()
+                        .filter(|b| {
+                            b.len() % 2 == 0
+                                && b.iter().all(|t| t.is_finite() && *t >= 0.0)
+                                && b.chunks(2).all(|p| p[0] <= p[1])
+                        })
+                        .map(|b| b.chunks(2).map(|p| [p[0], p[1]]).collect())
+                        .ok_or_else(|| {
+                            bad(
+                                "Bleed",
+                                "an array of time spans in seconds, start then end, like [51 55]",
+                            )
                         })?;
                 }
                 "Persist" => {

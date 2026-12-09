@@ -234,6 +234,13 @@ fn a_byte_with_no_glyph_is_reported_with_its_frame() {
         1,
         "{warnings:?}"
     );
+    // ... with the frame a sample first drew it in.
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.ends_with("(first drawn in a sampled frame at frame 0, t=0.00s)")),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -280,6 +287,86 @@ fn type_too_small_to_read_is_reported_and_growing_type_is_not() {
         !small[0].contains("growing") && !small[0].contains("Big"),
         "{small:?}"
     );
+}
+
+#[test]
+fn text_clipped_away_is_not_judged() {
+    // Drawn half off the right edge, but clipped to a band it is not in:
+    // nothing of it shows.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray gsave 0 50 640 100 rectclip
+  /Helvetica findfont 30 scalefont setfont 600 20 moveto (hidden) show
+  /Helvetica findfont 4 scalefont setfont 20 20 moveto (tiny hidden) show grestore
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("clipped", source, &[]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] KEYS >> animation
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont 560 300 moveto (Axis label) show
+  /Helvetica findfont 3 scalefont setfont 100 100 moveto (miniature) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("undeclared", &source.replace("KEYS", ""), &[]);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    // The floor is the movie's own: type under it still warns.
+    let warnings = check(
+        "floor",
+        &source.replace("KEYS", "/TypeFloor 3 /Bleed [0 2]"),
+        &[],
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let warnings = check(
+        "floor4",
+        &source.replace("KEYS", "/TypeFloor 4 /Bleed [0 2]"),
+        &[],
+    );
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("its /TypeFloor"),
+        "{warnings:?}"
+    );
+    // A bleed elsewhere in the film does not excuse this one.
+    let warnings = check(
+        "bleed_elsewhere",
+        &source.replace("KEYS", "/TypeFloor 3 /Bleed [5 6]"),
+        &[],
+    );
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("runs past the right edge"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn bad_type_floor_or_bleed_is_an_error() {
+    let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (key, value) in [
+        ("TypeFloor", "-1"),
+        ("TypeFloor", "(big)"),
+        ("Bleed", "[1]"),
+        ("Bleed", "[3 2]"),
+    ] {
+        let path = dir.join(format!("bad{key}.ps"));
+        std::fs::write(
+            &path,
+            format!("<< /Size [64 64] /Duration 1 /{key} {value} >> animation /scene {{ }} def"),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("check")
+            .arg(&path)
+            .output()
+            .expect("psanim runs");
+        assert!(!out.status.success(), "{key} {value}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(&format!("/{key}")),
+            "{key} {value}"
+        );
+    }
 }
 
 #[test]

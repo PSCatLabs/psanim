@@ -18,18 +18,53 @@ pub struct Drawn {
     pub index: u64,
     pub time: f64,
     pub text: Vec<DrawnText>,
+    /// For each string, whether its box on the canvas shows marks
+    /// ([`shows`]).
+    pub shows: Vec<bool>,
     pub next: Option<Vec<DrawnText>>,
 }
 
-/// The smallest em `check` takes as legible, in pixels of the movie's own
-/// size (canvas units, what `render` writes by default): below it a
-/// capital is about 7 pixels tall.
-pub const MIN_EM_PX: f64 = 10.0;
-/// The smallest em `check` takes as legible on a large canvas, as a
-/// fraction of its shorter side (1.5 vmin: about 11 at 1280x720, 16 at
-/// 1920x1080). The skill asks for 3 vmin for a label; this floor is half
-/// that, for type nobody can read.
-pub const MIN_EM_VMIN: f64 = 0.015;
+/// Whether the part of `t`'s box on the canvas holds more than one colour
+/// in the frame `flat` (RGBA, `w` by `h` pixels): text clipped away, faded
+/// out or covered leaves its box one flat colour, and is not judged for
+/// its place or size.
+pub fn shows(flat: &[u8], w: usize, h: usize, meta: &Meta, t: &DrawnText) -> bool {
+    let s = meta.scale;
+    let ch = f64::from(meta.height);
+    let px = |v: f64, n: usize| (v.max(0.0) as usize).min(n);
+    let (x0, x1) = (
+        px((t.bbox[0] * s).floor(), w),
+        px((t.bbox[2] * s).ceil(), w),
+    );
+    let (y0, y1) = (
+        px(((ch - t.bbox[3]) * s).floor(), h),
+        px(((ch - t.bbox[1]) * s).ceil(), h),
+    );
+    let mut first: Option<[u8; 3]> = None;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * w + x) * 4;
+            let Some(p) = flat.get(i..i + 3) else {
+                return false;
+            };
+            let c = [p[0] >> 4, p[1] >> 4, p[2] >> 4];
+            match first {
+                None => first = Some(c),
+                Some(f) if f != c => return true,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// The smallest em `check` takes as legible, as a fraction of the canvas's
+/// shorter side: 1.2 vmin, 8.6 units at 1280x720 (a capital about 6
+/// pixels tall), 13 at 1920x1080. The skill asks for 3 vmin for a label;
+/// this floor is well under it, for type nobody can read. It is a fraction,
+/// not pixels: a widget's small canvas is drawn at its host's scale (twice
+/// on a Retina screen), so a canvas unit is not an output pixel.
+pub const MIN_EM_VMIN: f64 = 0.012;
 /// How far past an edge a box may reach before its text is taken as cut
 /// off, as a fraction of the em: the box holds the face's whole ascent and
 /// descent, and a glyph's ink rarely fills it.
@@ -59,9 +94,11 @@ fn held(t: &DrawnText, next: &[DrawnText]) -> bool {
     })
 }
 
-/// The smallest legible em on this canvas, in canvas units.
+/// The smallest legible em on this canvas, in canvas units: the movie's
+/// own `/TypeFloor`, if it declares one.
 pub fn min_em(meta: &Meta) -> f64 {
-    MIN_EM_PX.max(MIN_EM_VMIN * f64::from(meta.width.min(meta.height)))
+    meta.type_floor
+        .unwrap_or(MIN_EM_VMIN * f64::from(meta.width.min(meta.height)))
 }
 
 /// Warnings about the sampled frames' text. `byte_fonts` are the fonts
@@ -78,11 +115,15 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
     // Per string: the first frame it was too small.
     let mut small: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
     for d in drawn {
-        for t in &d.text {
+        for (i, t) in d.text.iter().enumerate() {
             if t.text.contains('\u{FFFD}') && !byte_fonts.contains(&t.font) {
                 no_glyph.entry(&t.font).or_insert((d, t));
             }
-            if t.text.trim().is_empty() || !d.next.as_ref().is_some_and(|n| held(t, n)) {
+            let shown_here = d.shows.get(i).copied().unwrap_or(false);
+            if t.text.trim().is_empty()
+                || !shown_here
+                || !d.next.as_ref().is_some_and(|n| held(t, n))
+            {
                 continue;
             }
             let [x0, y0, x1, y1] = t.bbox;
@@ -96,7 +137,8 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
             let over = (-x0).max(x1 - w).max(-y0).max(y1 - h);
             // A string larger than the canvas bleeds off it on purpose.
             let fits = x1 - x0 <= w && y1 - y0 <= h;
-            if fits && over > EDGE_SLACK * t.size {
+            let bleeds = meta.bleed.iter().any(|[a, b]| *a <= d.time && d.time <= *b);
+            if fits && !bleeds && over > EDGE_SLACK * t.size {
                 cut.entry(&t.text).or_insert((d, t));
             }
             if t.size < floor && t.text.chars().any(char::is_alphanumeric) {
@@ -128,11 +170,13 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
             }
         }
         warnings.push(format!(
-            "frame {} (t={:.2}s): the text ({}) runs past {} (canvas units; its box x {x0:.0}..{x1:.0}, y {y0:.0}..{y1:.0} on a {w:.0}x{h:.0} canvas), and holds there: part of it is cut off. Move it in, set it smaller or fit it to a box",
+            "frame {} (t={:.2}s): the text ({}) runs past {} (canvas units; its box x {x0:.0}..{x1:.0}, y {y0:.0}..{y1:.0} on a {w:.0}x{h:.0} canvas), and holds there: part of it is cut off. Move it in, set it smaller or fit it to a box; text the framing crops on purpose (a camera move, a strip running off the edge) is declared with `/Bleed [{:.1} {:.1}]` in `animation`, spans of seconds",
             d.index,
             d.time,
             shown(&t.text),
             edges.join(" and "),
+            d.time.floor(),
+            d.time.ceil(),
         ));
     }
     if cuts.len() > LIST {
@@ -157,7 +201,7 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
             })
             .collect();
         warnings.push(format!(
-            "type too small to read at the movie's size ({}x{} pixels): {}{}. An em under {floor:.0} units (the larger of {MIN_EM_PX:.0} pixels and {:.1}% of the canvas's shorter side) cannot be read in the film; set it larger (3% of the shorter side reads well), or leave it out",
+            "type too small to read on a {}x{} canvas: {}{}. An em under {floor:.1} units ({}) cannot be read in the film; set it larger (3% of the shorter side reads well) or leave it out. Type meant as texture (a miniature, a device's labels) is declared with `/TypeFloor size` in `animation`, the smallest em the movie means to draw",
             meta.width,
             meta.height,
             named.join(", "),
@@ -166,7 +210,11 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
             } else {
                 String::new()
             },
-            MIN_EM_VMIN * 100.0,
+            if meta.type_floor.is_some() {
+                "its /TypeFloor".to_string()
+            } else {
+                format!("{:.1}% of the canvas's shorter side", MIN_EM_VMIN * 100.0)
+            },
         ));
     }
     warnings

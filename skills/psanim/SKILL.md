@@ -58,9 +58,10 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   frame and the time, on a character the font has no glyph for (a byte
   above 127 in a findfont font: type UTF-8 in a `face` instead), on text
   held past an edge of the canvas, and on type too small to read (an em
-  under 1.5% of the canvas's shorter side or 10 pixels at the movie's
-  size; aim for 3% for a label). Text sliding in or growing is not
-  judged until it holds still.
+  under 1.2% of the canvas's shorter side; aim for 3% for a label). Text
+  sliding in or growing is not judged until it holds still. Declare what
+  is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
+  for a miniature's or a device's tiny labels.
 - A contact sheet shows *composition over time*. Useful forms: `--at
   2,7.5,12` (named moments), `--count 16 --cols 4 --thumb 480` (legible
   thumbnails). A 24-up sheet hides small type: look at one full-size

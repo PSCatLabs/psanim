@@ -1019,6 +1019,11 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         drawn_text.push(text::Drawn {
             index,
             time: f.time,
+            shows: f
+                .text
+                .iter()
+                .map(|t| text::shows(&f.flat, w, h, &meta, t))
+                .collect(),
             text: f.text.clone(),
             next,
         });
@@ -1396,7 +1401,23 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let mean_ms = samples.iter().map(|s| s.millis).sum::<f64>() / samples.len().max(1) as f64;
     // Text that did not draw as written: a character no font has, UTF-8 in
     // a font that reads bytes. Said once each, whichever frames drew it.
-    warnings.extend(movie.text_warnings());
+    // Each names its font (`shown in /Font,`): say where a sampled frame
+    // first drew text in it, so a scene's text has a frame and a time.
+    warnings.extend(movie.text_warnings().into_iter().map(|w| {
+        let first = drawn_text.iter().find_map(|d| {
+            d.text
+                .iter()
+                .any(|t| w.contains(&format!(" shown in /{}, ", t.font)))
+                .then_some(d)
+        });
+        match first {
+            Some(d) => format!(
+                "{w} (first drawn in a sampled frame at frame {}, t={:.2}s)",
+                d.index, d.time
+            ),
+            None => w,
+        }
+    }));
     // Text the sampled frames drew: a character with no glyph, a string
     // cut off at an edge, type too small to read.
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
@@ -1410,6 +1431,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "slowest_frame": slowest.map(|s| json!({"frame": s.index, "ms": s.millis})),
                 "loop_seam": seam.map(|(join, typical)| json!({"step": join, "typical_step": typical})),
                 "pop_scan": {"pairs_judged": covered, "pairs_possible": possible, "stretches": if c.has("all") || meta.mode != psanim::Mode::Pure { serde_json::Value::Null } else { chunks.into() }, "sized_by": if c.has("all") { "all" } else if fixed.is_some() { "flag" } else { "time" }, "ms": (sweep_ms * 10.0).round() / 10.0},
+                "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "ms": (beat_ms * 10.0).round() / 10.0},
                 "warnings": warnings, "notes": notes, "printed": printed.text,
                 "output_truncated": printed.truncated,
                 "samples": samples.iter().map(|s| json!({
@@ -1468,6 +1490,17 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             format!(" ({sweep_ms:.0} ms)")
         }
     );
+    if !beat_starts.is_empty() {
+        outln!(
+            "  looked at the frames around {} storyboard beat start{} ({beat_ms:.0} ms)",
+            beat_starts.len() - beats_skipped,
+            if beat_starts.len() - beats_skipped == 1 {
+                ""
+            } else {
+                "s"
+            }
+        );
+    }
     if let Some((join, typical)) = seam {
         outln!("  loop join: step {join:.4} against {typical:.4} beside it");
     }
