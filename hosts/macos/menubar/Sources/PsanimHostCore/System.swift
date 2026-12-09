@@ -109,12 +109,17 @@ public func pressureLevel(_ raw: Int32) -> Double {
     raw >= 4 ? 2 : raw >= 2 ? 1 : 0
 }
 
-/// One interface's byte counters (64-bit).
+/// One interface's byte and packet counters.
 public struct NetCounters: Equatable, Sendable {
     public var bytesIn: UInt64, bytesOut: UInt64
-    public init(bytesIn: UInt64, bytesOut: UInt64) {
+    /// The packets, which tell a reset (they go back too) from a byte
+    /// counter's wrap (they go on).
+    public var packetsIn: UInt64, packetsOut: UInt64
+    public init(bytesIn: UInt64, bytesOut: UInt64, packetsIn: UInt64 = 0, packetsOut: UInt64 = 0) {
         self.bytesIn = bytesIn
         self.bytesOut = bytesOut
+        self.packetsIn = packetsIn
+        self.packetsOut = packetsOut
     }
 }
 
@@ -143,15 +148,16 @@ public let fastestLink = 1.25e9
 /// The bytes between two readings of one counter, `dt` seconds apart. The
 /// counters are 64-bit, but this process is given only their low 32 bits
 /// (macOS 27.2: `NET_RT_IFLIST2` gives `netstat`, a system binary, the
-/// whole count), so a counter wraps every 4 GB. A step back between two
-/// 32-bit values is a wrap when the bytes across it are no more than
-/// `fastestLink` could carry in `dt`; otherwise, or from a value that
-/// needs more than 32 bits, it is a reset (a new interface of the same
-/// name) and counts nothing.
-public func counterDelta(_ a: UInt64, _ b: UInt64, dt: Double) -> UInt64 {
+/// whole count), so a byte counter wraps every 4 GB. A step back between
+/// two 32-bit values is a wrap when the interface's packet counter went
+/// on (`packetsBack` false) and the bytes across it are no more than
+/// `fastestLink` could carry in `dt`. Otherwise it is a reset (a new
+/// interface of the same name starts its counters, packets too, at 0) and
+/// counts nothing.
+public func counterDelta(_ a: UInt64, _ b: UInt64, dt: Double, packetsBack: Bool) -> UInt64 {
     if b >= a { return b - a }
     let range: UInt64 = 1 << 32
-    guard a < range else { return 0 }
+    guard a < range, !packetsBack else { return 0 }
     let wrapped = range - a + b
     return Double(wrapped) <= fastestLink * dt ? wrapped : 0
 }
@@ -167,8 +173,8 @@ public func netRates(_ prev: [String: NetCounters], _ cur: [String: NetCounters]
     var din: UInt64 = 0, dout: UInt64 = 0
     for (name, b) in cur where interface.map({ name == $0 }) ?? countedByDefault(name) {
         guard let a = prev[name] else { continue }
-        din += counterDelta(a.bytesIn, b.bytesIn, dt: dt)
-        dout += counterDelta(a.bytesOut, b.bytesOut, dt: dt)
+        din += counterDelta(a.bytesIn, b.bytesIn, dt: dt, packetsBack: b.packetsIn < a.packetsIn)
+        dout += counterDelta(a.bytesOut, b.bytesOut, dt: dt, packetsBack: b.packetsOut < a.packetsOut)
     }
     return (Double(din) / dt, Double(dout) / dt)
 }
@@ -399,7 +405,9 @@ public enum SystemReader {
                     let h2 = raw.loadUnaligned(fromByteOffset: off, as: if_msghdr2.self)
                     if h2.ifm_flags & IFF_LOOPBACK == 0, if_indextoname(UInt32(h2.ifm_index), &name) != nil {
                         let n = String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                        out[n] = NetCounters(bytesIn: h2.ifm_data.ifi_ibytes, bytesOut: h2.ifm_data.ifi_obytes)
+                        let d = h2.ifm_data
+                        out[n] = NetCounters(bytesIn: d.ifi_ibytes, bytesOut: d.ifi_obytes,
+                                             packetsIn: d.ifi_ipackets, packetsOut: d.ifi_opackets)
                     }
                 }
                 off += msglen

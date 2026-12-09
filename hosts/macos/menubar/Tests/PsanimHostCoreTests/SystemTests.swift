@@ -115,28 +115,32 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
 }
 
 @Test func networkCountersThatResetOrAppearAddNothing() {
-    let a = ["en0": NetCounters(bytesIn: 9000, bytesOut: 9000)]
-    let b = ["en0": NetCounters(bytesIn: 100, bytesOut: 9100),         // in reset, out +100
+    let a = ["en0": NetCounters(bytesIn: 9000, bytesOut: 9000, packetsIn: 90, packetsOut: 90)]
+    let b = ["en0": NetCounters(bytesIn: 100, bytesOut: 9100, packetsIn: 1, packetsOut: 91),   // in reset, out +100
              "en5": NetCounters(bytesIn: 1 << 40, bytesOut: 1 << 40)]   // new: its whole count is not a rate
     let r = netRates(a, b, dt: 1)!
     #expect(r.bytesIn == 0)
     #expect(r.bytesOut == 100)
+    // Over a minute too: the packets went back with the bytes, so a reset, not a wrap.
+    #expect(netRates(a, b, dt: 60)!.bytesIn == 0)
 }
 
 @Test func aCounterThatWrapsAt32BitsCountsWhatPassed() {
     let top: UInt64 = (1 << 32) - 1000
     // Seen on macOS 27.2: the counters this process gets wrap at 2^32.
-    let a = ["en1": NetCounters(bytesIn: top, bytesOut: 5000)]
-    let b = ["en1": NetCounters(bytesIn: 4000, bytesOut: 6000)]
+    let a = ["en1": NetCounters(bytesIn: top, bytesOut: 5000, packetsIn: 100, packetsOut: 10)]
+    let b = ["en1": NetCounters(bytesIn: 4000, bytesOut: 6000, packetsIn: 105, packetsOut: 11)]
     let r = netRates(a, b, dt: 2)!
     #expect(r.bytesIn == 2500)     // (1000 to the wrap + 4000) / 2
     #expect(r.bytesOut == 500)
-    #expect(counterDelta(top, 4000, dt: 1) == 5000)
-    #expect(counterDelta(9000, 100, dt: 1) == 0)                     // 4 GB in a second: a reset
-    #expect(counterDelta(1 << 40, 100, dt: 600) == 0)                // a 64-bit count going back: a reset
+    #expect(counterDelta(top, 4000, dt: 1, packetsBack: false) == 5000)
+    #expect(counterDelta(top, 4000, dt: 1, packetsBack: true) == 0)              // packets back too: a reset
+    #expect(counterDelta(9000, 100, dt: 1, packetsBack: false) == 0)             // 4 GB in a second: a reset
+    #expect(counterDelta(9000, 100, dt: 60, packetsBack: true) == 0)             // a reset over a minute
+    #expect(counterDelta(1 << 40, 100, dt: 600, packetsBack: false) == 0)        // a 64-bit count going back
     // 3 GB across a wrap in 600 s (5 MB/s): a wrap, though the step back is under half the range.
-    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 600) == 3_000_000_000)
-    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 1) == 0)  // 3 GB in a second: a reset
+    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 600, packetsBack: false) == 3_000_000_000)
+    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 1, packetsBack: false) == 0)  // 3 GB in a second
 }
 
 @Test func virtualInterfacesAreLeftOutOfTheSum() {
