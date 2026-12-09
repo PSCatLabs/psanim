@@ -19,7 +19,8 @@
 # Nothing else from the payload is kept: no prompt, no answer, no paths.
 #
 # The file is $PSANIM_AGENTS_FILE, else ~/.local/state/psanim/agents.jsonl.
-# Past 4 MB it is renamed to agents.jsonl.1 (one old file kept).
+# Past 4 MB it is renamed to agents.jsonl.1 (one old file kept), under a
+# lock on agents.jsonl.lock.
 #
 # Fast and harmless: zsh builtins only (no process started), each line
 # written with one append, and it always exits 0, so it can never block or
@@ -89,8 +90,15 @@
 
   file=${PSANIM_AGENTS_FILE:-$HOME/.local/state/psanim/agents.jsonl}
   [[ -d ${file:h} ]] || mkdir -p ${file:h}
-  if [[ -f $file ]] && zstat -A size +size $file && (( size[1] > 4194304 )); then
-    mv -f $file $file.1
+  # The rotation and the append under one lock (file.lock, made if
+  # missing), so two hooks at the threshold cannot both rename: the second
+  # would replace the first's .1 before the feed has read it. A lock not
+  # had within a second still appends, without rotating.
+  : >> $file.lock
+  if zsystem flock -t 1 -f lockfd $file.lock; then
+    if [[ -f $file ]] && zstat -A size +size $file && (( size[1] > 4194304 )); then
+      mv -f $file $file.1
+    fi
   fi
   print -r -- $line >> $file
 } 2>/dev/null

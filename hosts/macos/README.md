@@ -400,7 +400,7 @@ hierarchy). Three parts:
   with the repository on an external disk, and 0.18 s for a 3 MB payload,
   which it reads 64 KB at a time and searches whole, since JSON keeps no
   order), writes each line with one append, and exits 0 whatever happens, so it cannot block or fail the
-  agent. Past 4 MB the file is renamed to `agents.jsonl.1`.
+  agent. Past 4 MB the file is renamed to `agents.jsonl.1`, under a lock (`agents.jsonl.lock`, `zsystem flock`) so that two hooks at the threshold cannot both rename.
 - **The feed**: `"feed": "file"` tails the file every half second and
   reads its lines by `format` `agents`. Under the feed's name as prefix
   (`agents`) it sets `agents.running` (agents running now),
