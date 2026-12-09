@@ -61,11 +61,20 @@ FILES = [
 ]
 # Files that change the build when they are there, absent today.
 OPTIONAL = [
+    "crates/psanim-cli/build.rs",  # Cargo runs one if it is there (env!, cfg)
     ".cargo/config.toml",   # rustflags (target-cpu and the like) change codegen
     ".cargo/config",
     "rust-toolchain.toml",  # the compiler
     "rust-toolchain",
 ]
+# Directories that change what the binary draws when they are there, absent
+# today: PSCat reads a font catalog from ./fonts/catalog (the gallery is
+# rendered from the repository's root), and font packs from fonts/packs.
+OPTIONAL_TREES = ["fonts"]
+# Environment that changes what Cargo builds. Read where the id is computed;
+# the Pages shards compute it again after building, with their own
+# environment, and stop when it differs from the plan's.
+BUILD_ENV = re.compile(r"^(RUSTFLAGS|RUSTC_WRAPPER|RUSTC_BOOTSTRAP|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_.*|CARGO_PROFILE_.*|CARGO_TARGET_.*|CARGO_UNSTABLE_.*)$")
 # Manifests, parsed, so a comment does not count. The version is dropped
 # (see version_free).
 MANIFESTS = ["Cargo.toml", "crates/psanim/Cargo.toml", "crates/psanim-cli/Cargo.toml"]
@@ -97,6 +106,11 @@ def strip_test_module(text):
     closes = [j for j, l in enumerate(rest) if l == "}"]
     nonblank = [j for j, l in enumerate(rest) if l.strip()]
     if len(closes) != 1 or not nonblank or closes[0] != nonblank[-1]:
+        return text
+    # rustfmt indents everything inside the module. A line at column 0
+    # before its close is the inside of a multi-line string, or code after
+    # a string that only looked like the module; either way, keep it all.
+    if any(l and not l[0].isspace() for l in rest[:closes[0]]):
         return text
     return "\n".join(lines[:i]) + "\n"
 
@@ -135,7 +149,8 @@ def mcp_is_separate(texts):
     """True while mcp.rs cannot change what any other command does: the only
     reference to it is `mcp::run(` in main.rs, `mod mcp` carries no
     attribute (no #[macro_use]), it defines no macro, and every impl in it is
-    for a type it defines itself. `texts` maps a CLI source's name to the
+    for a struct, enum or union it defines itself (not a `type` alias, which
+    can name another module's type). `texts` maps a CLI source's name to the
     text that is compiled (test modules cut)."""
     for name, text in texts.items():
         if name == "mcp.rs":
@@ -149,7 +164,7 @@ def mcp_is_separate(texts):
     mcp = texts.get("mcp.rs", "")
     if "macro_rules!" in mcp or "#[macro_export]" in mcp:
         return False
-    own = set(re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|union|type)\s+([A-Za-z_]\w*)", mcp, re.M))
+    own = set(re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|union)\s+([A-Za-z_]\w*)", mcp, re.M))
     for m in re.finditer(r"^\s*impl\b(?:\s*<[^{]*?>)?\s+([^{]*?)\s*(?:where\b[^{]*)?\{", mcp, re.M):
         head = m.group(1)
         target = head.split(" for ")[-1].strip()
@@ -173,6 +188,10 @@ def version_free(path, data):
     return json.dumps(doc, sort_keys=True).encode()
 
 
+# The workspace members whose sources and manifests are hashed above.
+COVERED = {"psanim", "psanim-cli"}
+
+
 def lock_without_versions(data, members):
     """Cargo.lock without the workspace members' own versions. Every other
     package stays with its version and checksum: a PSCat release or any
@@ -180,6 +199,23 @@ def lock_without_versions(data, members):
     a member (a path or [patch] PSCat) has no checksum standing for its
     files, so the script stops rather than miss a change to them."""
     doc = tomllib.loads(data.decode())
+    # What the CLI is built from: every package it depends on, directly or
+    # not (dev-dependencies too, which only over-counts). A member there
+    # other than the covered two has sources this script does not hash.
+    by_name = {}
+    for p in doc.get("package", []):
+        by_name.setdefault(p["name"], []).append(p)
+    reach, todo = set(), ["psanim-cli"]
+    while todo:
+        n = todo.pop()
+        if n in reach:
+            continue
+        reach.add(n)
+        for p in by_name.get(n, []):
+            todo += [d.split()[0] for d in p.get("dependencies", [])]
+    stray = sorted((reach & members) - COVERED)
+    if stray:
+        sys.exit(f"engine_id: the CLI is built from {', '.join(stray)}, whose sources are not among the engine id's inputs")
     for p in doc.get("package", []):
         if "source" in p:
             continue
@@ -190,9 +226,16 @@ def lock_without_versions(data, members):
 
 
 def workspace_members(root):
-    """The package names of the workspace's members."""
+    """The package names of the workspace's members (Cargo's member globs
+    expanded, its excludes left out)."""
     ws = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
-    return {tomllib.loads((root / m / "Cargo.toml").read_text())["package"]["name"] for m in ws["members"]}
+    excluded = {(root / e).resolve() for e in ws.get("exclude", [])}
+    names = set()
+    for pattern in ws["members"]:
+        for d in sorted(root.glob(pattern)):
+            if (d / "Cargo.toml").is_file() and d.resolve() not in excluded:
+                names.add(tomllib.loads((d / "Cargo.toml").read_text())["package"]["name"])
+    return names
 
 
 def compiler():
@@ -238,6 +281,13 @@ def inputs(root):
     for f in OPTIONAL:
         p = root / f
         out.append((f, sha(p.read_bytes()) if p.exists() else "absent"))
+    for t in OPTIONAL_TREES:
+        base = root / t
+        found = sorted(Path(d) / f for d, _, fs in os.walk(base, followlinks=True) for f in fs)
+        for f in found:
+            out.append((f.relative_to(root).as_posix(), sha(f.read_bytes())))
+        if not found:
+            out.append((t, "absent"))
     for f in MANIFESTS:
         out.append((f, sha(version_free(f, (root / f).read_bytes()))))
     out.append(("Cargo.lock", sha(lock_without_versions((root / "Cargo.lock").read_bytes(),
@@ -246,6 +296,8 @@ def inputs(root):
     # come from on Linux. Both are of the machine that computes the id, which
     # in the Pages workflow is a runner like the ones that render.
     out.append(("rustc", compiler()))
+    env = sorted(f"{k}={v}" for k, v in os.environ.items() if BUILD_ENV.match(k))
+    out.append(("build environment", sha("\n".join(env).encode()) if env else "none"))
     libc = os.confstr("CS_GNU_LIBC_VERSION") if "CS_GNU_LIBC_VERSION" in os.confstr_names else None
     out.append(("platform", f"{platform.system()} {platform.machine()} {libc or 'no glibc'}"))
     # This script: a change to what it hashes is a change to the id.

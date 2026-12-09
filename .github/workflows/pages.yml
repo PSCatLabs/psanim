@@ -58,6 +58,8 @@ on:
       - "gallery/**"
       - "crates/psanim/src/**"
       - "crates/psanim/build.rs"
+      - "crates/psanim-cli/build.rs"
+      - "fonts/**"
       - "crates/psanim/lib/**"
       - "crates/psanim/catalog/**"
       - "crates/psanim/Cargo.toml"
@@ -103,6 +105,7 @@ jobs:
     outputs:
       newest: ${{ steps.newest.outputs.newest }}
       engine: ${{ steps.engine.outputs.id }}
+      rust: ${{ steps.rust.outputs.version }}
       count: ${{ steps.plan.outputs.count }}
       # The cache entry the plan was made from, which the other jobs restore
       # too (the computed key when there was none).
@@ -120,12 +123,15 @@ jobs:
                    { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
           echo "newest final release: $newest; this tag: $TAG"
           echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      # The compiler the shards build with: its version is part of the
-      # engine id.
+      # The newest stable compiler, which the shards then install by its
+      # number (a stable released between the jobs cannot split them): its
+      # version is part of the engine id.
       - name: Rust
+        id: rust
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
       - name: The engine's identity
         id: engine
         # Everything that can change what the binary draws or writes for a
@@ -207,15 +213,30 @@ jobs:
       - name: ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Rust
+        env:
+          RUST: ${{ needs.plan.outputs.rust }}
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: build
           save-if: false
       - name: Build the CLI
         run: cargo build --release -p psanim-cli
+      # The films are keyed with the plan's engine id: stop if this runner
+      # built from anything else (a compiler, a C library or a build
+      # environment the plan did not see).
+      - name: Same engine as the plan
+        env:
+          PLANNED: ${{ needs.plan.outputs.engine }}
+        run: |
+          here=$(python3 scripts/engine_id.py)
+          if [ "$here" != "$PLANNED" ]; then
+            python3 scripts/engine_id.py --explain
+            echo "::error::this runner's engine id $here is not the plan's $PLANNED"
+            exit 1
+          fi
       - name: Restore rendered films
         uses: actions/cache/restore@v4
         with:

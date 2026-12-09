@@ -206,7 +206,9 @@ the render script and options, `ffmpeg -version` and an engine id
 (`scripts/engine_id.py`, which lists each input and why: the engine's
 `src`, `lib`, `catalog` with the visualizers it links to and `build.rs`,
 the CLI's `src` but its MCP server, the manifests and `Cargo.lock`
-without psanim's own version, `rustc -V` and the C library). The
+without psanim's own version, `rustc -V`, the C library and the build
+environment; each shard computes it again after building and stops if it
+differs from the plan's). The
 `mod tests` at the end of a source file is left out, as a release build
 leaves it out; the script hashes the whole file when that module is not
 in the shape `rustfmt` gives it, and stops when a source compiles in a
