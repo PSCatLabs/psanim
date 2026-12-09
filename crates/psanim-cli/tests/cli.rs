@@ -184,6 +184,31 @@ fn check_does_not_warn_about_definitions_before_animation() {
     assert_eq!(preamble_warning(&r), None);
 }
 
+#[test]
+fn check_does_not_warn_about_a_component_that_prints_in_setup() {
+    // A movie whose length is its component's makes the instance above
+    // `animation`; the instance's debug report is not the preamble's.
+    let component =
+        "/c << /Size [64 48] /Duration 1 /Setup { (report) = } /Scene { } >> component\n";
+    let r = run_json(
+        "preamble_component",
+        &format!(
+            "{component}<< /Size [64 48] /Duration /c componentduration /FPS 10 >> animation\n{SCENE}"
+        ),
+        &["check", "--count", "2"],
+    );
+    assert_eq!(preamble_warning(&r), None);
+    assert_eq!(r["movie"]["preamble_printed"], false);
+    assert_eq!(r["printed"], "report\n");
+    // The movie's own printing above `animation` still warns.
+    let r = run_json(
+        "preamble_component_and_own",
+        &format!("{component}(hello) =\n{HEAD}{SCENE}"),
+        &["check", "--count", "2"],
+    );
+    assert!(preamble_warning(&r).is_some());
+}
+
 /// Run `psanim <args...>` with `--json` and return the exit code, the last
 /// line of stdout parsed, and stderr (which must hold no panic).
 fn run_raw(args: &[&std::ffi::OsStr]) -> (i32, serde_json::Value, String) {

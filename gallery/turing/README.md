@@ -79,8 +79,8 @@ never halts.
   landed. A cell that had a mark and lost it keeps a faint smudge.
 - The instances are made above the declaration, because the film's length
   depends on theirs. Code above `animation` runs twice, so `--param
-  report=1` makes them again below the declaration, and the report prints
-  once.
+  report=1` passes `/Report true` to both: a component's setup is not
+  counted as the preamble printing, and the report prints once.
 
 ## Render
 

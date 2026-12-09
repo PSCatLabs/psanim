@@ -272,7 +272,11 @@ is harmless for definitions, but a loop that builds a table, or a `print`,
 is paid for twice. `check` times the first pass and warns when that code
 prints or takes more than 50 ms (`PREAMBLE_WARN_SECONDS` in the engine);
 the fix is to move it below `animation`. What it prints is shown once (the
-first pass's output is dropped). `info --json` and `check --json` report
+first pass's output is dropped). A component's setup is the exception to
+the printing rule: a movie whose length is a component's
+(`/c componentduration`) has to make the instance above `animation`, so what
+that setup prints (a debug report) does not count, though it still runs in
+both passes and its time counts toward the 50 ms. `info --json` and `check --json` report
 `preamble_ms` and `preamble_printed` in `movie`.
 
 **Abrupt change.** Two kinds. A change that fills the frame (a cut) is a

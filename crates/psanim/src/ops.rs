@@ -2066,6 +2066,39 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // --- components (native halves; see prelude.ps) ----------------------
+    // .setupbegin / .setupend -    bracket one instance's setup (`.mkinst`).
+    //                           In the probe pass only, what the setup prints
+    //                           is not the program's own printing: `check`
+    //                           does not count it toward the preamble
+    //                           printing (#90), a movie as long as its
+    //                           instance having to make it above `animation`.
+    //                           What the program printed before is noted, and
+    //                           the output captured so far is dropped as the
+    //                           outermost setup ends. (The scene and a
+    //                           second pass are not bracketed: they print as
+    //                           they did.)
+    reg(interp, ctx, ".setupbegin", |i, ctx| {
+        let mut c = ctx.borrow_mut();
+        if c.probing {
+            if c.setup_depth == 0 && !i.captured_stdout().is_empty() {
+                c.own_printed = true;
+            }
+            c.setup_depth += 1;
+        }
+        Ok(())
+    });
+    reg(interp, ctx, ".setupend", |i, ctx| {
+        let mut c = ctx.borrow_mut();
+        if c.probing && c.setup_depth > 0 {
+            c.setup_depth -= 1;
+            if c.setup_depth == 0 {
+                // Also forgets a capture that hit its limit, which would
+                // hide the program's own printing after it.
+                i.capture_stdout();
+            }
+        }
+        Ok(())
+    });
     // t dur seed params unit rect .comppush -    open a component's clock:
     //                                  its movie time t of dur, its seed,
     //                                  the values its `param` lookups get
