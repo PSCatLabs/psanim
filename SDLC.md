@@ -286,6 +286,9 @@ waits for the owner's environment approval. Rule (d) applies to these steps.
   `wasm-smoke`
   (the browser engine in Node, #252: runs on a pull request only when it
   can change the wasm crate, the engine, `web/` or its scripts; skipped
+  passes) and `msrv` (`cargo check` of the workspace on the `rust-version`
+  in `Cargo.toml`, #244: runs on a pull request only when it can change
+  Rust sources, widgets, the manifests or the lock file; skipped
   passes). The Pages
   `build` is not a merge gate, except for a pull request that changes a
   film or the catalog, and runs on a pull request only when a film can

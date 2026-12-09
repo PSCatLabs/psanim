@@ -123,7 +123,8 @@ reproducible.
    Only pscat's entry in `Cargo.lock` should move; `git diff Cargo.lock`
    shows whether anything else did.
 2. Run the gate on the pinned toolchain (`quality_gate` in `SDLC.md`),
-   `cargo build` on the MSRV (`rust-version` in `Cargo.toml`), the wasm
+   `cargo check --locked --workspace` on the MSRV (`rust-version` in
+   `Cargo.toml`; CI's `msrv` job does it), the wasm
    build (`scripts/build_wasm.sh`) and `cargo publish --dry-run -p psanim`.
 3. Render a 16-frame sheet of every gallery film, and the catalog sheet,
    with the old binary and the new one, and compare the files
