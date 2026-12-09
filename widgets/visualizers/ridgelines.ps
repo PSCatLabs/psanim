@@ -3,16 +3,12 @@
 % one moment's sixteen bands, smoothed into a curve; the newest stands at
 % the front and the rest recede behind it, each older ridge a little higher
 % up and a little narrower, so the sound flows away like a range of hills.
-% In the panel each crest fades into the night over the outer sixth of
-% either end, and a hill is filled down to its own baseline only: kept
-% plain, the back ridges' ends stood out beside the range as a stair of
-% flat stubs. Each ridge is filled in the background's colour (a faint
-% tint of its own) before its crest is stroked, so a nearer ridge hides
-% what is behind it. The technique is the gallery film `ridgelines`'s (a stack of closed
+% Each ridge is filled in the background's colour (a faint tint of its
+% own) before its crest is stroked, so a nearer ridge hides what is behind
+% it. The technique is the gallery film `ridgelines`'s (a stack of closed
 % shapes drawn back to front); the look is not an album cover's: bass at the
 % left, treble at the right, a navy night, crests going from amber in front
-% through teal to indigo at the back. No title while the music plays: a
-% note in a serif italic only for a quiet ("quiet") or no feed.
+% through teal to indigo at the back, in a serif italic.
 %
 % It reads only the audio contract's names (docs/audio.md), so it runs from
 % a --signals CSV, the microphone or a file:
@@ -52,11 +48,8 @@
 % half the paint (24 fills and strokes); compact 0.31 ms. With the lifts
 % (#328) 2.85 ms and 0.34 ms, against 2.56 and 0.31 without, the same run.
 % With the taper and the menu bar's four ridges (#329): panel 2.96 ms, compact
-% 0.31 ms (against 2.84 and 0.34 in the same run, three interleaved runs
-% each). Fading the crests' ends (#385, twelve short strokes at each end of
-% each ridge): panel 6.5 ms against 3.6 ms without, two interleaved runs on
-% a busy M4 (bars 0.33 ms). Well inside the 33 ms of the declared 30 fps,
-% about 20% of a core while music plays. Silence sleeps.
+% 0.31 ms (against 2.84 and 0.34 in the same run, three interleaved runs each). Well inside the 33 ms
+% of the declared 30 fps, about 8% of a core while music plays. Silence sleeps.
 %
 % /Compact 1 (the menu bar): four ridges in white, half a second apart, each lower
 % than the last in the panel's way, so that 20 pixels do not tangle. The background is
@@ -207,22 +200,18 @@ compact 1 eq {
 } def
 
 % The crest as a path: Catmull-Rom through the 18 points, as Beziers, never
-% dipping below the baseline. a b rlcrestpart: the piece from point a to b.
-/rlcrest { 0 17 rlcrestpart } def
-/rlcrestpart {
-  /rlpb exch def /rlpa exch def
-  rlpx rlpa get rlpy rlpa get moveto
-  rlpa 1 rlpb 1 sub { rlseg curveto } for
-} def
-% i rlseg -> x1 y1 x2 y2 x3 y3    the Bezier from point i to point i + 1
-/rlseg {
-  /rli1 exch def
-  /rli0 rli1 1 sub 0 max def  /rli2 rli1 1 add def  /rli3 rli1 2 add 17 min def
-  rlpx rli1 get  rlpx rli2 get rlpx rli0 get sub 6 div add
-  rlpy rli1 get  rlpy rli2 get rlpy rli0 get sub 6 div add  rlyb max
-  rlpx rli2 get  rlpx rli3 get rlpx rli1 get sub 6 div sub
-  rlpy rli2 get  rlpy rli3 get rlpy rli1 get sub 6 div sub  rlyb max
-  rlpx rli2 get rlpy rli2 get
+% dipping below the baseline.
+/rlcrest {
+  rlpx 0 get rlpy 0 get moveto
+  0 1 16 {
+    /rli1 exch def
+    /rli0 rli1 1 sub 0 max def  /rli2 rli1 1 add def  /rli3 rli1 2 add 17 min def
+    rlpx rli1 get  rlpx rli2 get rlpx rli0 get sub 6 div add
+    rlpy rli1 get  rlpy rli2 get rlpy rli0 get sub 6 div add  rlyb max
+    rlpx rli2 get  rlpx rli3 get rlpx rli1 get sub 6 div sub
+    rlpy rli2 get  rlpy rli3 get rlpy rli1 get sub 6 div sub  rlyb max
+    rlpx rli2 get rlpy rli2 get curveto
+  } for
 } def
 
 % The panel's colours by depth u (0 front, 1 back): crests amber, then teal,
@@ -245,61 +234,19 @@ compact 1 eq {
   /rlcc rlu 1.5 exp 0.55 mul  rlu rlcrestcolor  rlbg  between def     % the crest, fogged
   /rlfill 0.05 rlbg rlcc between def                                 % the hill: the night, tinted
   rlf 0.5 mul 1 rlu sub mul  rlcc  [ 1 1 1 ]  between /rlcc exch def  % lit by an onset
-  % The hill is filled down to its baseline only (a nearer ridge covers
-  % what is below it), so no block of tint stands under the range and no
-  % fill's edge steps down beside it.
   rlcrest
   gsave
-    closepath
+    rlpx 17 get -2 lineto rlpx 0 get -2 lineto closepath
     rlfill aload pop setrgbcolor rlborn setalpha fill
   grestore
   % The farthest slot lets go of the picture.
   1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlborn mul setalpha
+  rlcc aload pop setrgbcolor
   1.5 rlu 0.8 mul sub setlinewidth
   1 setlinejoin
-  % The crest fades into the night over its first and last rlfade pieces,
-  % where it lies near its baseline: stroked plainly, the ends of the back
-  % ridges stood out as a stair of flat stubs beside the range. The middle
-  % is one stroke; each end piece is stroked in quarters, each a step
-  % nearer the night.
-  newpath rlfade 17 rlfade sub rlcrestpart
-  rlcc aload pop setrgbcolor stroke
-  0 1 rlfade 1 sub { dup 4 mul neg rlfade 4 mul 1 sub add -1 rlfadeseg } for   % the left end
-  17 rlfade sub 1 16 { dup 17 rlfade sub sub 4 mul 1 rlfadeseg } for          % the right end
+  stroke
   1 setalpha
 } def
-/rlfade 3 def                          % the pieces at each end of a crest that fade
-% x0 y0 x1 y1 x2 y2 x3 y3 rlsplit -> the Bezier's first half, then its second (de Casteljau)
-/rlsplit {
-  /rly3 exch def /rlx3 exch def /rly2 exch def /rlx2 exch def
-  /rly1 exch def /rlx1 exch def /rly0 exch def /rlx0 exch def
-  /rlxa rlx0 rlx1 add 2 div def  /rlya rly0 rly1 add 2 div def
-  /rlxb rlx1 rlx2 add 2 div def  /rlyq rly1 rly2 add 2 div def
-  /rlxc rlx2 rlx3 add 2 div def  /rlyc rly2 rly3 add 2 div def
-  /rlxd rlxa rlxb add 2 div def  /rlyd rlya rlyq add 2 div def
-  /rlxe rlxb rlxc add 2 div def  /rlye rlyq rlyc add 2 div def
-  /rlxm rlxd rlxe add 2 div def  /rlym rlyd rlye add 2 div def
-  rlx0 rly0 rlxa rlya rlxd rlyd rlxm rlym
-  rlxm rlym rlxe rlye rlxc rlyc rlx3 rly3
-} def
-% i k d rlfadeseg -    piece i of the crest in quarters, left to right: the
-%   first k steps from the crest's colour toward the night, each next one d more
-/rlfadeseg {
-  /rlfd exch def /rlfk exch def
-  dup rlpx exch get exch dup rlpy exch get exch rlseg      % x0 y0 x1 y1 x2 y2 x3 y3
-  rlsplit 8 array astore /rlfr exch def                    % its halves
-  rlsplit 8 array astore /rlf2 exch def 8 array astore /rlf1 exch def
-  rlfr aload pop rlsplit 8 array astore /rlf4 exch def 8 array astore /rlf3 exch def
-  [ rlf1 rlf2 rlf3 rlf4 ] /rlfqs exch def                  % the quarters, left to right
-  0 1 3 {
-    /rlfj exch def
-    rlfk rlfd rlfj mul add rlfstep
-    newpath rlfqs rlfj get aload pop 8 -2 roll moveto curveto stroke
-  } for
-} def
-% k rlfstep -    the crest's colour k steps (of 4 rlfade) toward the night
-/rlfstep { 0.5 add rlfade 4 mul div 0.7 exp  rlcc rlbg between aload pop setrgbcolor } def
-
 
 % The menu bar's ridge: white, clipped out of what comes after.
 /rlmini {
@@ -350,7 +297,7 @@ compact 1 eq {
         rlrs rlri get rlpulse rlpanel
       } { pop } ifelse
     } for
-    % A note only when there is nothing to watch: the range is its own title.
-    rllive { audioquiet { (quiet) rlnote } if } { (no audio feed) rlnote } ifelse
+    rllive { audioquiet { (ridgelines: quiet) } { (ridgelines) } ifelse } { (no audio feed) } ifelse
+    rlnote
   } ifelse
 } def

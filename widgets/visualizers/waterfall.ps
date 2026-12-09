@@ -19,10 +19,6 @@
 %                  from the newest reading as the others slide; the menu
 %                  bar's rows are one pixel, so it steps a whole row at a
 %                  time to keep them crisp.
-%   the panel's    a note fades over the three rows after it (each keeps
-%   release        0.6 of the one before, as the bars fall over 0.16 s),
-%                  so a short note is not a hard stripe with a dark gap
-%                  after it; the rows stay crisp.
 %   silence        (audioquiet) the wall is dark and still. That frame reads
 %                  no clock, so the host sleeps through it. No feed at all:
 %                  the same, and "no audio feed".
@@ -37,8 +33,8 @@
 %
 % The rows are the recorded past, so nothing is kept in state. The wall is
 % 2 s long, and the oldest sample on it is up to 2.05 s old (the wall and
-% the 0.05 s the newest row ends before now), so QuietFor is set to 2.2 s
-% (in the panel 2.45 s, as its release reads three rows further back): when audioquiet turns true, the whole wall is already quiet, and the rest
+% the 0.05 s the newest row ends before now), so QuietFor is set to 2.2 s:
+% when audioquiet turns true, the whole wall is already quiet, and the rest
 % picture (dark) is the same picture, not a pop.
 %
 % Cost: rows x columns cells, each a rectangle, and a cell too dim to show is
@@ -53,8 +49,7 @@
 % analysed from the file, `--timer --stats`; about 40% of them unchanged in
 % pixels, as the rows step 12 times a second, and so not presented). The
 % panel was not timed open in the host. At 30 fps the panel is about 5% of
-% a core. The panel's release (#385) adds little: 2.0 ms against 1.9 ms
-% without, three interleaved runs each, the same busy M4 (bars 0.33 ms).
+% a core.
 %
 % /Compact 1 (the menu bar): 20 rows of 20 columns in white on nothing,
 %   loudness as opacity. A faint line at the top where rows enter, at rest.
@@ -73,12 +68,8 @@ compact 1 eq
   { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.01 0.03 0.03] /Title (Audio visualizer: waterfall) >> animation }
 ifelse
 % The wall shows up to 2.05 s of the past (24 rows at 12 a second, and the
-% read lag), and the panel reads wfext rows further back (its release):
-% quiet for a little longer than that and every row on it is dark.
-/wfrelk compact 1 eq { 0 } { 3 } ifelse def   % rows of release (the panel's)
-/wfext wfrelk def                      % rows read before the wall's oldest
-/wfrel 0.6 def                         % what a row keeps of the row before it
-<< /Gate gate /QuietFor 2.2 wfext 12 div add >> audiorules
+% read lag): quiet for a little longer than that and every row on it is dark.
+<< /Gate gate /QuietFor 2.2 >> audiorules
 
 /wfrate 12 def                         % rows a second
 /wfsub 2 def                           % readings a row spans, less one (3 readings per row)
@@ -170,8 +161,8 @@ ifelse
 } def
 
 % The bands the wall's rows are made of: for every band the readings on the
-% fixed grid from the start of wfext rows before row 1 to the newest row's
-% end. Sets wfrd (an array of them) and wfj (the newest row's number).
+% fixed grid from row 1's start to the newest row's end. Sets wfrd (an
+% array of them) and wfj (the newest row's number).
 /wfread {
   signaltime wflag sub wfrate mul /wfpos exch def
   wfpos floor cvi /wfj exch def
@@ -179,7 +170,7 @@ ifelse
   /wfrd [
     0 1 wfbands 1 sub {
       wfnames exch get
-      wfj wfn sub wfext sub wfrate div  wfj wfrate div  wfn wfext add wfsub mul 1 add  signalbetween
+      wfj wfn sub wfrate div  wfj wfrate div  wfn wfsub mul 1 add  signalbetween
     } for
   ] def
 } def
@@ -194,40 +185,14 @@ ifelse
   wfloud
 } def
 
-% [16 levels] of row r (1 is the oldest on the wall, wfn the newest; down
-% to 1 - wfext for the rows read before it): the loudest of its own
-% readings. A row that ends before the movie began is empty.
-/wfrowraw {
-  /wfr exch def
-  wfj wfn sub wfr add 0 gt {
-    /wfr wfr wfext add def
-    [ 0 1 wfbands 1 sub { wfr 1 sub wfsub mul wfr wfsub mul wfpeak } for ]
-  } { [ wfbands { 0 } repeat ] } ifelse
-} def
-% [16 levels] of row r as shown (r from wfrelk - wfext + 1): each band the
-% loudest of the row and the wfrelk rows before it, each wfrel less than
-% the next. In the panel a note fades over the rows after it (about 0.2 s)
-% instead of stopping at a hard edge, as the bars fall over 0.16 s. It
-% reads only rows fixed on the grid, so a row's look never changes as it
-% falls.
+% [16 levels] of row r (1 is the oldest, wfn the newest)
 /wfrowvals {
   /wfr exch def
-  /wfv wfraw wfr 1 sub wfext add get def
-  wfrelk 0 gt {
-    /wfv [ wfv aload pop ] def
-    1 1 wfrelk {
-      /wfi exch def
-      /wfo wfraw wfr 1 sub wfext add wfi sub get def
-      /wfm wfrel wfi exp def
-      0 1 wfbands 1 sub { /wfb exch def wfv wfb wfv wfb get wfo wfb get wfm mul max put } for
-    } for
-  } if
-  wfv
+  [ 0 1 wfbands 1 sub { wfr 1 sub wfsub mul wfr wfsub mul wfpeak } for ]
 } def
 
 /wfdraw {
   wfread
-  /wfraw [ 1 wfext sub 1 wfn { wfrowraw } for ] def
   % Rows from the oldest up; row r's top is below the wall's top by the
   % rows newer than it and the fraction the wall has slid.
   % A row that ends before the movie began is empty (earlier than any
@@ -242,14 +207,12 @@ ifelse
     } if
   } for
   % The row now being made: the newest reading of each band against the
-  % grid's last, as tall as the wall has slid, and the release of the rows
-  % before it, as it will have once it is made.
+  % grid's last, as tall as the wall has slid.
   wffrac 0 gt wfj 0 ge and {
     [ 0 1 wfbands 1 sub {
         /wfk exch def
         wfrd wfk get dup length 1 sub get
         wfnames wfk get wflag signalago max wfloud
-        1 1 wfrelk { /wfi exch def wfraw wfn wfext add wfi sub get wfk get wfrel wfi exp mul max } for
       } for ]
     wfytop wffrac wfrowh mul sub  wffrac wfrowh mul  wfrow
   } if
