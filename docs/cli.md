@@ -154,6 +154,17 @@ longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other
 files there are left alone.
 
+Every file `-o`, `--poster` and `--contact-sheet` name is written whole or
+not at all: the CLI writes it under a hidden name (`.psanim-PID-N.tmp.EXT`)
+in the same directory and renames it into place when it is complete, so a
+reader, or a second run writing the same name, sees the old file or the new
+one, never a truncated or mixed one. A render or write that fails removes
+its temporary file and leaves an existing target as it was. A PNG sequence
+is atomic frame by frame, not as a directory. A target that exists and is
+not a regular file (`/dev/null`) is written in place; a symlink is followed
+and stays a link. A run killed outright (SIGKILL, power) can leave its
+`.psanim-*` file behind; it is safe to delete.
+
 ### LED grids at true size
 
 The catalog's `/ledmatrix` has a raw mode for driving real LEDs: with `Raw`
