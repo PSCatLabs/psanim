@@ -1404,11 +1404,10 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // Each names its font (`shown in /Font,`): say where a sampled frame
     // first drew text in it, so a scene's text has a frame and a time.
     warnings.extend(movie.text_warnings().into_iter().map(|w| {
-        let first = drawn_text.iter().find_map(|d| {
+        let first = drawn_text.iter().find(|d| {
             d.text
                 .iter()
                 .any(|t| w.contains(&format!(" shown in /{}, ", t.font)))
-                .then_some(d)
         });
         match first {
             Some(d) => format!(
