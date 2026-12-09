@@ -3,8 +3,8 @@
 A 37 second film (1280x720, 30 fps, 1110 frames): Pythagoras proved on a
 green chalkboard. A square of side a + b is drawn, a tilted square of
 side c inside it, and the four triangles left over are shaded. Then the
-area is written two ways, 2ab is struck from both sides, and the result
-is boxed. A stick of chalk follows the writing.
+area is written two ways, 2ab is struck from both sides, the result is
+boxed and signed Q.E.D. A stick of chalk follows the writing.
 
 ## PSCat's chalk, animated
 
@@ -29,6 +29,13 @@ time:
   `cachedlayer`, keyed by its seed: its chalk is built once, on its first
   frame, and later frames put those pixels down through their own clip
   (#171).
+- **Hatching with the side of the stick.** The shading uses `/Tilt` and
+  `/Side`, so a stripe is a broad grainy mark rather than a line. Its
+  ends are pulled in from the sides of the triangle by more than the
+  mark's half width, so it stays inside the lines, and `/Twice` (the
+  film's own key, which `dcchalk` ignores) draws it a second time under
+  another seed, which fills the gaps one pass leaves. The tilted square's
+  sides use a steady hand (`/Hand 0.15`), so they stay straight.
 - **`overlay`** draws the stick of chalk at the writing point, in the
   colour in use, moving to the next stroke during a lift. It is shown
   and never kept.
