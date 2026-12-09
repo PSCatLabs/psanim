@@ -4,6 +4,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import PsanimHostCore
 import UniformTypeIdentifiers
 
 enum Images {
@@ -77,6 +78,22 @@ enum Images {
             cornerWidth: barW / 2, cornerHeight: barW / 2, transform: nil))
         ctx.fillPath()
         ctx.fillEllipse(in: CGRect(x: (s - barW) / 2, y: s * 0.22, width: barW, height: barW))
+        return ctx.makeImage()
+    }
+
+    /// `pic` drawn in a transparent window of `box` points at `scale`,
+    /// where `DesktopGeometry.imageRect` puts it (as the desktop window
+    /// shows it), for `--render-once`.
+    static func window(_ pic: CGImage, box: CGSize, scale: CGFloat, mode: ResizeMode) -> CGImage? {
+        let w = max(1, Int((box.width * scale).rounded())), h = max(1, Int((box.height * scale).rounded()))
+        guard let ctx = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: rgb, bitmapInfo: rgbaInfo.rawValue)
+        else { return nil }
+        let r = DesktopGeometry.imageRect(pixels: CGSize(width: pic.width, height: pic.height), scale: scale,
+                                          bounds: CGRect(origin: .zero, size: box), mode: mode)
+        ctx.interpolationQuality = .high
+        ctx.draw(pic, in: CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale))
         return ctx.makeImage()
     }
 

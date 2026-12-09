@@ -5,6 +5,8 @@
 // past the first sample, since a rate needs two), in real time. An `audio`
 // feed from a file is analyzed from its start to `--at`, at once; one from
 // the microphone is not opened (no permission prompt in a headless run).
+// `--desktop-box WxH` adds each free-resize desktop widget as its window
+// would show it in a box of that many points (#388).
 import CoreGraphics
 import Foundation
 import PsanimHostCore
@@ -15,7 +17,7 @@ enum RenderOnce {
     /// real bar; here there is none.
     static let barPoints = 20.0
 
-    static func run(_ config: HostConfig, out: URL, at elapsed: Double) -> Int32 {
+    static func run(_ config: HostConfig, out: URL, at elapsed: Double, desktopBoxes: [CGSize] = []) -> Int32 {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         print("psanim-menubar --render-once: library \(Movie.version), \(config.widgets.count) widget(s), t=\(formatNumber(elapsed)) s")
         var mismatches = 0
@@ -48,6 +50,29 @@ enum RenderOnce {
             let clockNames = w.signals.filter { $0.value.feed == .clock }.map(\.key)
             let frameSig = frameSignals(signals, clockNames: clockNames)
             var failed = audioFailed
+            // The movie fed everything this widget's feeds gave by `elapsed`,
+            // and drawn at that time.
+            func frame(_ movie: Movie, _ meta: MovieMeta) throws -> Frame {
+                var pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
+                let at = pacer.next(elapsed: elapsed) ?? 0
+                for r in log.window { movie.recordSignal(r.name, at: pacer.movieTime(r.t), r.value) }
+                if let audio {
+                    for r in audio.rows {
+                        movie.recordSignalBank(audio.prefix + ".band", at: pacer.movieTime(r.t), r.bands)
+                        movie.recordSignal(audio.prefix + ".level", at: pacer.movieTime(r.t), r.level)
+                    }
+                    for t in audio.onsets { movie.event(audio.prefix + ".onset", at: pacer.movieTime(t)) }
+                    movie.setSignalBank(audio.prefix + ".wave.l", audio.wave.left)
+                    movie.setSignalBank(audio.prefix + ".wave.r", audio.wave.right)
+                }
+                for e in fileEvents { movie.event(e.name, at: pacer.movieTime(e.t)) }
+                if let latest = log.latestTime {
+                    movie.setSignal("sampletime", pacer.movieTime(latest))
+                    movie.setSignal("samplestart", pacer.movieTime(log.samplesStart))
+                }
+                for (k, v) in frameSig { movie.setSignal(k, v) }
+                return try movie.render(at: at)
+            }
             let surfaces: [(SurfaceKind, SurfaceConfig, [Double])] = [
                 (.menubar, w.menubar, [2, 1]),
                 (.panel, w.panel, [2]),
@@ -69,25 +94,7 @@ enum RenderOnce {
                         let meta = try movie.load(
                             entry: program.entry, source: program.source,
                             params: w.params(for: surface), height: px, timeoutMs: w.timeoutMs)
-                        var pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
-                        let at = pacer.next(elapsed: elapsed) ?? 0
-                        for r in log.window { movie.recordSignal(r.name, at: pacer.movieTime(r.t), r.value) }
-                        if let audio {
-                            for r in audio.rows {
-                                movie.recordSignalBank(audio.prefix + ".band", at: pacer.movieTime(r.t), r.bands)
-                                movie.recordSignal(audio.prefix + ".level", at: pacer.movieTime(r.t), r.level)
-                            }
-                            for t in audio.onsets { movie.event(audio.prefix + ".onset", at: pacer.movieTime(t)) }
-                            movie.setSignalBank(audio.prefix + ".wave.l", audio.wave.left)
-                            movie.setSignalBank(audio.prefix + ".wave.r", audio.wave.right)
-                        }
-                        for e in fileEvents { movie.event(e.name, at: pacer.movieTime(e.t)) }
-                        if let latest = log.latestTime {
-                            movie.setSignal("sampletime", pacer.movieTime(latest))
-                            movie.setSignal("samplestart", pacer.movieTime(log.samplesStart))
-                        }
-                        for (k, v) in frameSig { movie.setSignal(k, v) }
-                        var f = try movie.render(at: at)
+                        var f = try frame(movie, meta)
                         if template { f.pixels = Images.templatePixels(f) }
                         image = Images.image(f)
                     } catch let e as MovieError {
@@ -131,6 +138,16 @@ enum RenderOnce {
                     }
                 }
             }
+            // A free-resize desktop window, as it shows the movie in each box (#388).
+            if w.windowPlace != nil, w.desktop.resize == .free {
+                for box in desktopBoxes {
+                    switch desktop(w, in: config, box: box, scale: 2, out: out, frame: frame) {
+                    case .some(true): break
+                    case .some(false): failed = true
+                    case .none: unwritten += 1
+                    }
+                }
+            }
             if failed != w.expectError {
                 mismatches += 1
                 print("  \(w.name): \(w.expectError ? "expected an error, got none" : "unexpected error")")
@@ -140,6 +157,81 @@ enum RenderOnce {
         if unwritten > 0 { print("\(unwritten) image(s) not written to \(out.path)") }
         if mismatches == 0 && unwritten == 0 { print("ok") }
         return mismatches == 0 && unwritten == 0 ? 0 : 1
+    }
+
+    /// A free-resize desktop widget in a window of `box` points at `scale`,
+    /// as `Desk` shows it: opened at the window's height, then again at the
+    /// size that fills it once the movie's shape is known, given the
+    /// window's shape as `Aspect` (the same `DesktopGeometry` calls), and
+    /// drawn where `imageRect` puts it in a transparent window. Written as
+    /// `NAME-desktop-WxH.png` and over a light and a dark desktop. True when
+    /// it drew, false for a movie error, nil when a file was not written.
+    static func desktop(_ w: WidgetConfig, in config: HostConfig, box: CGSize, scale: CGFloat, out: URL,
+                        frame: (Movie, MovieMeta) throws -> Frame) -> Bool? {
+        let base = "\(w.name)-desktop-\(Int(box.width))x\(Int(box.height))"
+        var params = w.desktopParams
+        let shape = DesktopGeometry.shapeParam(box: box, mode: .free, own: nil, given: true)
+        if let shape { params["Aspect"] = shape }
+        var image: CGImage?
+        var error: MovieError?
+        var loaded = ""
+        do {
+            let program = try Program.of(w, in: config)
+            func open(_ size: (width: Int?, height: Int)) throws -> (Movie, MovieMeta) {
+                let m = try Movie()
+                do {
+                    return (m, try m.load(entry: program.entry, source: program.source, params: params,
+                                          height: size.height, width: size.width, timeoutMs: w.timeoutMs))
+                } catch {
+                    m.close()
+                    throw error
+                }
+            }
+            var (movie, meta) = try open(DesktopGeometry.renderSize(box: box, aspect: nil, scale: scale))
+            defer { movie.close() }
+            // As `Desk.loaded` does: the size that fills the window for the shape it took.
+            if let a = meta.aspect {
+                let wanted = DesktopGeometry.renderSize(box: box, aspect: CGFloat(a), scale: scale)
+                if !DesktopGeometry.isLoadedAt(wanted, pixelWidth: meta.pixelWidth, pixelHeight: meta.pixelHeight) {
+                    movie.close()
+                    (movie, meta) = try open(wanted)
+                }
+            }
+            let f = try frame(movie, meta)
+            loaded = "\(f.width)x\(f.height) px, Aspect \(shape ?? "none")"
+            if let pic = Images.image(f) {
+                image = Images.window(pic, box: box, scale: scale, mode: .free)
+            }
+        } catch let e as MovieError {
+            error = e
+            image = Images.errorImage(height: Int(box.height * scale))
+        } catch {
+            image = nil
+        }
+        guard let img = image else {
+            print("  \(base): no image")
+            return false
+        }
+        var files = ["\(base).png"]
+        do {
+            try Images.writePNG(img, to: out.appendingPathComponent("\(base).png"))
+            for (bgName, bg) in [("light", (0.93, 0.93, 0.93)), ("dark", (0.16, 0.16, 0.17))] {
+                if let c = Images.composite(img, over: bg, template: false) {
+                    let name = "\(base)-on-\(bgName).png"
+                    try Images.writePNG(c, to: out.appendingPathComponent(name))
+                    files.append(name)
+                }
+            }
+        } catch {
+            print("  \(base): could not write: \(error)")
+            return nil
+        }
+        if let e = error {
+            print("  \(base): ERROR \(e.kind): \(e.message.split(separator: "\n").first ?? "") -> \(files.joined(separator: ", "))")
+            return false
+        }
+        print("  \(base): \(loaded) in a \(Int(box.width * scale))x\(Int(box.height * scale)) window -> \(files.joined(separator: ", "))")
+        return true
     }
 
     /// The widget's file feeds as the app would have them `until` seconds

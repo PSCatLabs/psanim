@@ -100,7 +100,8 @@ final class Surface {
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
     /// Parameters the host itself gives, over the config's: the
-    /// full-screen window's shape as `Aspect` (#352).
+    /// full-screen window's shape as `Aspect` (#352), and a free-resize
+    /// desktop window's (#388).
     var hostParams: [String: String] = [:]
 
     /// The parameters this surface loads with.
@@ -127,13 +128,14 @@ final class Surface {
     }
 
     /// Load at `width` pixels wide when given, else `height` high (the
-    /// height is also the error glyph's).
-    func setSize(width: Int?, height: Int) {
-        guard (width != widthPx || height != heightPx), !gaveUp else { return }
+    /// height is also the error glyph's). `reload`: load even at the size
+    /// it has (a parameter in `hostParams` changed).
+    func setSize(width: Int?, height: Int, reload: Bool = false) {
+        guard (width != widthPx || height != heightPx || reload), !gaveUp else { return }
         let same = width != nil && width == widthPx
         widthPx = width
         heightPx = height
-        if !same { load() }
+        if !same || reload { load() }
     }
 
     /// An event now (`elapsed` on the widget's clock), at that movie time.

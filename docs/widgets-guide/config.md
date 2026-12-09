@@ -263,12 +263,12 @@ Used when `place` has `desktop` or `floating`.
 | Key | What it does |
 |---|---|
 | `height` | Height in points. Default: the panel's height (or 120). |
-| `size` | `[width, height]` in points instead: a box the widget is fitted into, keeping its shape. Give `size` or `height`, not both. |
+| `size` | `[width, height]` in points instead: a box the widget is fitted into, keeping its shape (with `"resize": "free"` a visualizer fills the box instead). Give `size` or `height`, not both. |
 | `params` | Settings for this view, over the widget's and the panel's. A catalog clock wants `"Panel": 0` here, to float its digits with no box behind them. |
 | `shadow` | `true` gives the window a shadow. Default `false`. |
 | `spaces` | `"all"` (the default): on every Space (desktop) of Mission Control. `"current"`: only on the Space it opened on. |
 | `click_through` | `true`: clicks go through the widget to whatever is below it. It can no longer be moved, resized or right-clicked, so place it first. Only allowed for a widget that is also in the menu bar, whose panel can still quit the app. |
-| `resize` | `"aspect"` (the default): resizing keeps its shape. `"free"`: any shape, the widget fitted inside. `"fixed"`: cannot be resized. |
+| `resize` | `"aspect"` (the default): resizing keeps its shape. `"free"`: any shape; a visualizer is laid out to the window's shape and fills it (it takes the shape as its `Aspect` param, [The shape](writing.md#writing-a-visualizer)), any other widget is fitted inside. `"fixed"`: cannot be resized. |
 | `position` | `[x, y]`: where its top-left corner starts, in points from the top-left of the main display. Once you move it, the place you chose wins. |
 
 ### A feed
