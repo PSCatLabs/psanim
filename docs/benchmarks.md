@@ -100,9 +100,11 @@ run) took 2082 s on a CPU it did not record (not an EPYC 7763: its MP4s
 match the other CPUs', below), so it compares runners, not schedules.
 
 With the cores busy 96% of the run, more lanes cannot help. What is left
-is less work (a stateful film's contact sheet and poster replay it from
-the start: murmuration's whole build is 2.5 times its video render,
-chalk-proof's 3.9) or more runners.
+is less work (a stateful film's contact sheet and poster replayed it from
+the start: murmuration's whole build was 2.5 times its video render,
+chalk-proof's 3.9; since #403 the poster comes from the video's run and
+the sheet renders beside it, "The poster and sheet in the video's run",
+below) or more runners.
 
 The films are the same. `scripts/build_gallery.sh` is unchanged, so
 every film's cache key is too. Every key, poster, contact sheet and
@@ -139,14 +141,39 @@ on an EPYC 9V74, took 34 minutes, 28.4 of them rendering (1701 s).
 
 The floor is the slowest shard: hosted runners differ by half again in
 speed, and the plan shares films by the previous run's CPU seconds, not
-by the CPU a shard draws. Murmuration alone took 491 s, so with #94
-(sheets and posters without replaying a stateful film) the other
-shards are the tail.
+by the CPU a shard draws. Murmuration alone took 491 s; since #403 (below) the other shards are
+the tail.
 
 With nothing to render (run
 [48173690976](https://github.com/PSCatLabs/psanim/actions/runs/48173690976),
 the same films from the cache), no shard starts and the run takes 3.4
 minutes, the assemble job's site build most of it.
+
+### The poster and sheet in the video's run
+
+Since #403 `build_gallery.sh` makes a film's poster and contact sheet in
+the MP4's `psanim render` (`--poster`, `--contact-sheet`): the poster is
+the video's own frame, and the sheet renders at its 400-px size on a
+second thread beside the video. Before, `frame` and `sheet` each played a
+stateful or persistent film from the start, one after the other.
+`check` is still its own pass. Murmuration's shard, every film rendered:
+
+| Run | CPU | Video render | Whole build, wall | CPU s | Whole / video |
+|---|---|--:|--:|--:|--:|
+| [48194902541](https://github.com/PSCatLabs/psanim/actions/runs/48194902541) (before) | EPYC 9V74 | 211.9 s | 532 s | 557 | 2.51 |
+| [48193635126](https://github.com/PSCatLabs/psanim/actions/runs/48193635126) (before) | EPYC 9V45 | 150.9 s | 353 s | 374 | 2.34 |
+| [48201591135](https://github.com/PSCatLabs/psanim/actions/runs/48201591135) (after, PR #412) | EPYC 7763 | 245.4 s | 391 s | 572 | 1.59 |
+
+The runners drew different CPUs, so the ratio is the comparison: the
+build went from about 2.4 times the video to 1.6. What is left beyond the
+video is mostly `check`: on an Apple M4 with main's binary, murmuration's
+`check` took 77.6 s, `frame` 35.1 s, `sheet` 77.4 s and the video 200.6 s,
+one after another. The
+CPU seconds do not fall, since the sheet is still a pass through the
+film; the wall time does. In that run murmuration's shard was no longer
+the slowest: the tail was a 15-film shard on a Xeon Platinum 8370C (647 s
+of render). The other shards took 437 s (16 films) and 440 s (14 films),
+both on a Xeon 6975P-C.
 
 ## The cost of the model
 
