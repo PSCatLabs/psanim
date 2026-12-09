@@ -169,10 +169,15 @@ compact 1 eq {
   W yh 1.5 add lv 31 get mh mul 0.5 mul add lineto
   W 3 add yh 1.5 add lv 31 get mh mul 0.5 mul add lineto
 } def
-/panelmtn {
+% The mountains' numbers, set before the stars and the ridge are drawn: the
+% tallest, the 32 levels across (mirrored, bass in the middle) and the width of a
+% band.
+/mtnsetup {
   /mh H yh sub 0.62 mul 99 0.62 mul min def      % no taller than at 180 high
   /lv [ 15 -1 0 { bd exch get } for  0 1 15 { bd exch get } for ] def
   /mx W 32 div def
+} def
+/panelmtn {
   newpath mtnridge W 3 add yh lineto -3 yh lineto closepath
   mtnfill aload pop setrgbcolor fill
   newpath mtnridge
@@ -188,14 +193,22 @@ compact 1 eq {
       treble 0.7 0.3 now 120 240 stw mul add mul sph 360 mul add sin mul add mul
       1 min 0.85 mul 0.5 0.5 stw mul add mul 0.15 add
     } ifelse /sb exch def
-    kick 0.4 mul starc kickc mixc
-    sb setalpha
-    /ss 0.7 stw 0.8 mul add def
-    sx ss 2 div sub sy ss 2 div sub ss ss rectfill
-    sb 0.5 gt stw 0.5 gt and {
-      0.5 setlinewidth
-      sx 2.2 sub sy moveto sx 2.2 add sy lineto stroke
-      sx sy 2.2 sub moveto sx sy 2.2 add lineto stroke
+    % The stars are the sky's, behind the range: one fades out as the taller of
+    % the two peaks beside it rises to within 12 of its height, so none shows
+    % in a gap between the peaks or through the ridge's glow.
+    /smb sx mx div 0.5 sub floor cvi def
+    /sridge lv smb 0 max 31 min get  lv smb 1 add 0 max 31 min get  max mh mul yh 1.5 add add def
+    /sb sb sy sridge sub 12 div 0 max 1 min mul def
+    sb 0 gt {
+      kick 0.4 mul starc kickc mixc
+      sb setalpha
+      /ss 0.7 stw 0.8 mul add def
+      sx ss 2 div sub sy ss 2 div sub ss ss rectfill
+      sb 0.5 gt stw 0.5 gt and {
+        0.5 setlinewidth
+        sx 2.2 sub sy moveto sx 2.2 add sy lineto stroke
+        sx sy 2.2 sub moveto sx sy 2.2 add lineto stroke
+      } if
     } if
   } forall
   1 setalpha
@@ -239,6 +252,7 @@ compact 1 eq {
 
 /paneldraw {
   gsave newpath 0 yh W H yh sub rectclip skysh shfill grestore
+  mtnsetup
   panelstars
   panelsun
   panelmtn
