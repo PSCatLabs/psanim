@@ -38,7 +38,8 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".ps": "text/plain" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".ps": "text/plain",
+  ".css": "text/css", ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon" };
 
 // A movie whose frames past 2 s run long. The loop takes about a second on a
 // laptop, and its 20 million iterations are under the engine's own step
@@ -324,18 +325,27 @@ async function playgroundChecks(browser, url) {
         ok(m.duration > 0, "no duration");
         const t = m.duration * 0.5;
         ok((await player.seek(t)) === true, `no frame drawn at ${t} s: ${err().slice(0, 300)}`);
-        // A Worker's canvas shows its frame in the page a frame or two later.
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const c = document.createElement("canvas");
-        c.width = player.canvas.width; c.height = player.canvas.height;
-        const g = c.getContext("2d");
-        g.drawImage(player.canvas, 0, 0);
-        const d = g.getImageData(0, 0, c.width, c.height).data;
-        let ink = 0;
-        for (let i = 4; i < d.length; i += 4) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) ink++;
+        // A Worker's canvas shows its frame in the page a frame or more later, longer on a slow
+        // machine: read it back until it has ink, for a few seconds.
+        const readInk = () => {
+          const c = document.createElement("canvas");
+          c.width = player.canvas.width; c.height = player.canvas.height;
+          const g = c.getContext("2d");
+          g.drawImage(player.canvas, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 4; i < d.length; i += 4) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) n++;
+          return [n, c.width * c.height];
+        };
+        let [ink, all] = readInk();
+        const end = performance.now() + 5000;
+        while (ink <= 50 && performance.now() < end) {
+          await new Promise((r) => requestAnimationFrame(r));
+          [ink, all] = readInk();
+        }
         ok(ink > 50, `the frame at ${t} s is one colour (${ink} pixels differ from the first)`);
         ok(!err(), "the engine reported: " + err().slice(0, 300));
-        return `${m.width}x${m.height}, ${m.duration} s; ${ink} of ${c.width * c.height} pixels inked at ${t} s`;
+        return `${m.width}x${m.height}, ${m.duration} s; ${ink} of ${all} pixels inked after a seek to ${t} s`;
       }, title);
     } catch (e) {
       problems.unshift(String(e?.message ?? e).split("\n")[0]);
@@ -350,6 +360,9 @@ class NotRun extends Error {}
 
 async function run(name, url) {
   const test = `${url}/test.html?run=${++runId}`;
+  if (playgroundOnly && !["chromium", "firefox", "webkit"].includes(name)) {
+    throw new NotRun("--playground-only runs in Playwright's browsers only");
+  }
   if (name === "safari") {
     const wait = reported(120_000);
     try {

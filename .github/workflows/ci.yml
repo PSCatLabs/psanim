@@ -71,7 +71,7 @@ jobs:
   # the wasm crate, the same engine and manifests, the web player (web/,
   # whose modules the smoke imports), the movies it opens (hello.ps, the
   # pkphysics determinism fixture), its scripts, the npm package (npm/),
-  # the playground it opens (scripts/build_site.py and scripts/site/, and the
+  # the playground it opens (scripts/build_site.py, scripts/site/ and docs/img/, and the
   # chapters whose movies it offers, skills/psanim/references/) and this file. And what `msrv` tests: the Rust sources of every crate
   # (crates/), the visualizers the catalog compiles in (widgets/), the
   # workspace manifests and this file. `test-macos` and `test-windows` run
@@ -113,7 +113,7 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
           echo "ffi=$ffi" >> "$GITHUB_OUTPUT"
-          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
@@ -310,6 +310,7 @@ jobs:
       - name: Chromium and its system libraries
         run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium
       - name: Playground in headless Chromium
+        timeout-minutes: 5
         run: node scripts/browser_smoke.mjs --playground out/playground --playground-only chromium
 
   # The oldest Rust the README promises (#244): `cargo check` of the whole

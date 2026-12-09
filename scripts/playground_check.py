@@ -54,7 +54,10 @@ def check_native(found):
         print(f"playground: {site.PSANIM} is not built (cargo build --release)", file=sys.stderr)
         return 2
     clash = sorted({t for t, _ in found} & other_titles())
-    failed = [f"{t}: the title is also another playground example's, which it would replace" for t in clash]
+    failed = []
+    for t in clash:
+        print(f"  FAIL {t}: the title is also another playground example's, which it would replace")
+        failed.append(t)
     with tempfile.TemporaryDirectory() as tmp:
         for i, (title, movie) in enumerate(found):
             src = Path(tmp) / f"example{i}.ps"
