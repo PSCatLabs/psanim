@@ -2,8 +2,8 @@
 
 Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
-as the native build. The player was run in Node 24, Chrome, Safari 27.2
-and Playwright's WebKit build; **not yet in Firefox** (see "What was run
+as the native build. The engine was run in Node 24; the player in Chrome,
+Safari 27.2 and Playwright's WebKit build; **not yet in Firefox** (see "What was run
 for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
 player's checks in a browser. Its API, here and in the npm package, is
 **Experimental** ([STABILITY.md](STABILITY.md)): a release may change it
@@ -143,7 +143,10 @@ apart (the check's limit), a seek that starts a new Worker,
 player. It passed in Playwright's headless Chromium 159 (stopped after
 301 ms, longest animation-frame gap 17 ms) and WebKit 27.2, and in **Safari 27.2**
 itself (opened with `open -a Safari`, on a Mac, the page served from
-`127.0.0.1`): the Worker-drawn canvas read back as drawn, the slow frame
+`127.0.0.1`; this run was of the script before it gained its check that
+the tab is visible and its exactly-once check on the setup text, and a
+rerun of the final script waited on a locked screen, where the tab stays
+hidden): the Worker-drawn canvas read back as drawn, the slow frame
 was stopped after 302 ms, and the longest animation-frame gap was 18 ms.
 In Playwright's WebKit a canvas a Worker draws on is blank in the page
 and in its screenshots, even in a six-line page with no psanim in it, so
