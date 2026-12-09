@@ -30,10 +30,10 @@
 # same ref, plus every ref can restore main's. So only runs on main save it:
 # a nightly scheduled run (it renders what main changed that day and
 # deploys nothing) and a manual run on main. Pull requests and tag runs
-# restore from it. A release changes Cargo.toml's version, which is part of
-# the engine id, so a release tag's run renders every film again (about an
-# hour, before the deploy); so does the first nightly run after a merge
-# that changed the engine.
+# restore from it. The first nightly run after a merge that changed the
+# engine (scripts/engine_id.py says what counts) renders every film again.
+# A release's version bump does not: the version is not part of the engine
+# id, so a release tag's run reuses main's films.
 #
 # The films are rendered on several runners at once (#151). A plan job
 # restores the film cache and asks scripts/build_gallery.sh (KEYS=1) which
@@ -56,15 +56,18 @@ on:
     paths:
       - "gallery/**"
       - "crates/psanim/src/**"
+      - "crates/psanim/build.rs"
       - "crates/psanim/lib/**"
       - "crates/psanim/catalog/**"
       - "crates/psanim/Cargo.toml"
       - "crates/psanim-cli/src/**"
       - "crates/psanim-cli/Cargo.toml"
       - "crates/psanim-wasm/**"
+      - "widgets/visualizers/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build_gallery.sh"
+      - "scripts/engine_id.py"
       - "scripts/render_gallery.py"
       - "scripts/build_site.py"
       - "scripts/build_wasm.sh"
@@ -114,16 +117,23 @@ jobs:
                    { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
           echo "newest final release: $newest; this tag: $TAG"
           echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # The compiler the shards build with: its version is part of the
+      # engine id.
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - name: The engine's identity
         id: engine
-        # What the binary is built from: the engine and CLI sources, the
-        # libraries and catalog compiled into it, and the manifests. Not the
-        # tests or examples: a change to those renders nothing differently.
+        # Everything that can change what the binary draws or writes for a
+        # film (scripts/engine_id.py lists each input and why): the engine,
+        # library, catalog and visualizer sources, the CLI's render paths, the
+        # manifests and Cargo.lock without psanim's own version, the compiler
+        # and the C library. Not tests, docs, examples, the MCP server or the
+        # version number: a change to those renders nothing differently.
         run: |
-          id=$(git rev-parse HEAD:Cargo.lock HEAD:Cargo.toml \
-                 HEAD:crates/psanim/Cargo.toml HEAD:crates/psanim/src HEAD:crates/psanim/lib HEAD:crates/psanim/catalog \
-                 HEAD:crates/psanim-cli/Cargo.toml HEAD:crates/psanim-cli/src | sha256sum | cut -d' ' -f1)
-          echo "id=$id" >> "$GITHUB_OUTPUT"
+          python3 scripts/engine_id.py --explain
+          echo "id=$(python3 scripts/engine_id.py)" >> "$GITHUB_OUTPUT"
       # Films rendered by an earlier run. A film is rendered again only when
       # its own files, the engine's sources, the build script or ffmpeg
       # changed (scripts/build_gallery.sh keeps a key beside each one); the

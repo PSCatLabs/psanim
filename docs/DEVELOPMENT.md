@@ -202,19 +202,28 @@ current, because only runs on `main` save a cache other refs can read),
 and on a release tag; it deploys on a final release tag and on a manual
 run. The comment at the top of the workflow has the trade-off. Each film
 is cached under a key made from its files,
-the render script and options, `ffmpeg -version` and an engine id (the
-git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
-`Cargo.toml`, `src`, `lib` and `catalog`).
+the render script and options, `ffmpeg -version` and an engine id
+(`scripts/engine_id.py`, which lists each input and why: the engine's
+`src`, `lib`, `catalog` with the visualizers it links to and `build.rs`,
+the CLI's `src` but its MCP server, the manifests and `Cargo.lock`
+without psanim's own version, `rustc -V` and the C library). The
+`mod tests` at the end of a source file is left out, as a release build
+leaves it out; the script hashes the whole file when that module is not
+in the shape `rustfmt` gives it, and stops when a source compiles in a
+file it does not hash. `KEYS=hash scripts/build_gallery.sh`, with
+`GALLERY_ENGINE_ID` and `GALLERY_ENCODER` set, prints every film's key
+without building or rendering.
 
 - A change to gallery files only: the films that changed are rendered
   and the rest skipped. Measured: 3 of 45 rendered, six minutes. A
   change to docs only starts no pull-request run; the nightly run on
   `main` and the release tag's run build its pages.
-- A change to the engine, the libraries, the catalog or the PSCat pin:
-  every film is rendered again (`docs/benchmarks.md`, "The Pages
-  gallery render", has how long).
-- A release changes the version in `Cargo.toml`, which is in the engine
-  id, so a release tag renders every film again before it deploys.
+- A change to the engine, the libraries, the catalog, the visualizers,
+  the PSCat version or the compiler: every film is rendered again
+  (`docs/benchmarks.md`, "The Pages gallery render", has how long). A
+  change to tests, docs, the MCP server or a manifest's comments is not.
+- A release's version bump is not in the engine id, so a release tag
+  reuses the films main's nightly run rendered.
 - A merge does not wait for the pull request's Pages run, except for a
   film or the catalog (`docs/merge-checklist.md`), and the run is wasted
   once it merges: cancel it.

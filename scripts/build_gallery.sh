@@ -8,15 +8,17 @@
 #   NOGIF=1 scripts/build_gallery.sh           # no GIFs (what the published site uses)
 #   FORCE=1 scripts/build_gallery.sh           # render even what is up to date
 #   KEYS=1 scripts/build_gallery.sh            # print "NAME fresh" or "NAME stale" per piece; render nothing
-# KEYS=1 builds nothing either. With GALLERY_ENCODER=FILE it takes the encoder's identity
+#   KEYS=hash scripts/build_gallery.sh         # print "NAME KEY" per piece (the key described below); render nothing
+# KEYS=1 and KEYS=hash build nothing either. With GALLERY_ENCODER=FILE it takes the encoder's identity
 # from FILE (what `ffmpeg -version` printed when it was saved) instead of running ffmpeg, so
 # a machine without ffmpeg can tell which pieces need rendering (the Pages workflow's plan job).
 # A piece is skipped when its outputs are there and were made from the same sources by the
 # same tools: site/gallery/<name>/.key holds a hash of every file in gallery/<name>/ (or under
 # its "% ReadRoot:" directory, for a piece that places other pieces), this
 # script, the options above, the encoder (`ffmpeg -version`) and the engine (the binary's
-# hash, or GALLERY_ENGINE_ID when that is set: the published site's build sets it from the
-# engine's sources, which is stable across machines where a binary's bytes need not be).
+# hash, or GALLERY_ENGINE_ID when that is set: the published site's build sets it to
+# scripts/engine_id.py's hash of everything that can reach a film from the engine's side,
+# which is stable across machines where a binary's bytes need not be).
 # Nothing is skipped while PSCAT_LIB, PSCAT_HOME or PSCAT_ROOT is set: PSCat then reads
 # libraries from disk, which no key here covers.
 set -euo pipefail
@@ -81,6 +83,7 @@ for name in "${names[@]}"; do
   if [ "$keys" = nokey ]; then echo "$name stale"; continue; fi
   # Every file of the piece (source, data, recordings), by name and content.
   key=$(film_key "$engine" "${PREVIEW:-}" "${NOGIF:-}" "$self" "$keydir" "$encoder")
+  if [ "$keys" = hash ]; then echo "$name $key"; continue; fi
   want=("$out/$name.mp4" "$out/poster.png" "$out/sheet.png" "$out/info.json" "$out/check.json" "$out/render.json" "$out/$name.ps")
   [ -n "${NOGIF:-}" ] || want+=("$out/$name.gif")
   fresh=1

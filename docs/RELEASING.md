@@ -89,8 +89,9 @@ The draft exists before the approval prompt, so review it (assets, notes,
 checksums) before approving.
 
 The final tag also deploys the site (`.github/workflows/pages.yml`): it
-renders the gallery from the tag (the version is part of the film cache's
-key, so every film renders again, about an hour) and deploys it, if the
+renders the gallery from the tag (the version is not part of the film
+cache's key, so it reuses the films main's cache holds and renders only
+those whose sources differ) and deploys it, if the
 tag is the newest final release (a patch to an older series does not
 roll the site back). That deploy does not wait for the `release`
 approval. A candidate's tag builds the site as a check and deploys
