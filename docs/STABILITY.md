@@ -90,8 +90,9 @@ release may add a word whose name a movie already uses for its own.
   anti-aliasing, font rasterising, colour handling and PSCat version
   moves all touch them. A film looks the same; it is not byte-identical.
   Compare renders by eye or with a tolerance, never by hash, across
-  versions. What is kept: the same movie gives the same frames *within one
-  build*.
+  versions. What is kept: within one build, the same movie with the
+  same options, parameters, seed and inputs (audio, clock and events)
+  gives the same frame for the same time.
 - **What `check` judges.** Its findings and their thresholds (blank,
   still, pop, loop seam) are heuristics and are tuned; the JSON keys that
   carry them are Stable, the verdict for a given movie is not.

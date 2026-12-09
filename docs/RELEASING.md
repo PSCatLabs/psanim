@@ -441,7 +441,7 @@ and the tarball is still on the release, installable with
    gh variable set NPM_PUBLISH_ENABLED --body true -R PSCatLabs/psanim
    ```
 
-The first release after that publishes through the workflow, at the owner's
+The first final release after that publishes through the workflow, at the owner's
 approval of the `release` environment like everything else. Then check
 `npm view <name> dist-tags` (`latest` is the release; candidates never
 appear) and that the package's npm page shows the provenance badge.

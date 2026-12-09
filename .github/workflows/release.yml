@@ -478,7 +478,11 @@ jobs:
             echo
             echo "The CLI archives are for macOS (Apple silicon) and Linux (x86_64, glibc 2.28 or newer)."
             echo "\`psanim-web-$VERSION.zip\` holds the browser engine and the player (docs/wasm.md)."
-            echo "\`$(basename assets/*.tgz)\` is the npm package of the same files, as published to npm once the owner has enabled that (docs/wasm.md, docs/RELEASING.md)."
+            if [ "$PRERELEASE" = true ]; then
+              echo "\`$(basename assets/*.tgz)\` is the npm package of the same files. A release candidate is not published to npm: install it from this asset's URL (docs/RELEASING.md, \"Testing a candidate\")."
+            else
+              echo "\`$(basename assets/*.tgz)\` is the npm package of the same files, as published to npm once the owner has enabled that (docs/wasm.md, docs/RELEASING.md)."
+            fi
             echo "Check a download against \`SHA256SUMS\`."
           } >> notes.md
           cat notes.md
