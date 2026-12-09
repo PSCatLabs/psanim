@@ -240,7 +240,8 @@ def workspace_members(root):
 
 def compiler():
     """`rustc -V`: a new compiler may generate different floating-point code
-    (the Pages workflow installs the newest stable). RUSTC names another."""
+    (the Pages workflow installs the pinned one, scripts/toolchain.py).
+    RUSTC names another."""
     return subprocess.run([os.environ.get("RUSTC", "rustc"), "-V"], check=True,
                           capture_output=True, text=True).stdout.strip()
 

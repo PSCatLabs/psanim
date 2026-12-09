@@ -269,26 +269,25 @@ The Pages workflow (the plan job and the `tools` job) installs exactly that,
 and each shard installs the number the plan reports and recomputes the
 engine id; a new stable Rust therefore changes no film's key (the engine
 id includes `rustc -V`) and renders nothing again. `ci.yml` and
-`release.yml` (`RELEASE_TOOLCHAIN`) spell the number out, because a
-workflow step has no checkout to read it from before it installs Rust;
-`python3 scripts/toolchain.py --check`, a step of CI's `test` job, fails a
+`release.yml` (`RELEASE_TOOLCHAIN`) spell the number out, in each job
+and on three operating systems; `python3 scripts/toolchain.py --check`, a step of CI's `test` job, fails a
 pull request in which any of them differs from `SDLC.md`.
 
 To move it, in a pull request of its own:
 
 1. Change `toolchain` in `SDLC.md`, every `1.100.1` in `ci.yml` and
    `RELEASE_TOOLCHAIN` in `release.yml` (the check says which one you
-   missed), and the number the docs quote (`grep -rn 1.100.1 README.md
-   docs/`; the dated measurements in `docs/benchmarks.md` stay as they
-   were).
+   missed), and the number quoted elsewhere (`grep -rn 1.100.1 SDLC.md
+   README.md docs/`, `SDLC.md`'s Lifecycle step 5 among them; the dated
+   measurements in `docs/benchmarks.md` stay as they were).
 2. Run the gate on the new version (`RUSTUP_TOOLCHAIN=<new> cargo clippy
    --all-targets -- -D warnings`, then the rest of `quality_gate`) and fix
    what a newer clippy finds in the same pull request.
 3. **Expect every film to render again.** The compiler is in the engine
    id, so the pull request's own Pages run (a change to `SDLC.md` starts
    one) and the first nightly run on `main` after the merge render all
-   films: about an hour of runner time (`docs/benchmarks.md`, "The Pages
-   gallery render"). Merge it by itself, and cancel the merged branch's
+   films (`docs/benchmarks.md`, "The Pages gallery render", has how long:
+   14 minutes on four shards in the run it measured). Merge it by itself, and cancel the merged branch's
    Pages run as for any merge (`docs/merge-checklist.md`); the nightly
    run on `main` saves the new cache.
 4. A new compiler can generate different floating-point code, so a film

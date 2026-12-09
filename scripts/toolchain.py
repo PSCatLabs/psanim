@@ -11,11 +11,11 @@ does not change the engine id (scripts/engine_id.py hashes `rustc -V`) and
 does not render every film again. Moving the pin does: docs/DEVELOPMENT.md,
 "Moving the toolchain".
 
-ci.yml and release.yml still spell the number out, because a workflow step
-cannot read this file before it has a checkout and a Python on every
-runner; `--check` (run by the `test` job in ci.yml) fails the build when
-any of them differs, and when a workflow stops installing a toolchain in
-the shape the check reads.
+ci.yml and release.yml still spell the number out (release.yml once, in
+its workflow-level `env`; ci.yml in each of its jobs, on three operating
+systems), so `--check` (run by the
+`test` job in ci.yml) fails the build when any of them differs, and when a
+workflow stops installing a toolchain in the shape the check reads.
 """
 import re
 import sys
