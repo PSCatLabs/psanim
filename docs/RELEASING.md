@@ -459,6 +459,16 @@ Two crates publish (#4), at the same version as the release:
 | [`psanim`](https://crates.io/crates/psanim) | the engine, a library (`docs/rust.md`); it compiles in the pk libraries and the catalog, the visualizers included | `cargo add psanim` |
 | [`psanim-cli`](https://crates.io/crates/psanim-cli) | the command-line tool; its binary is `psanim` | `cargo install psanim-cli --locked` |
 
+**The minimum Rust.** Both crates declare `rust-version = "1.88"` (the
+workspace `Cargo.toml`), and `cargo install psanim-cli --locked` needs a
+Rust that new. CI's `msrv` job (#244) runs `cargo check --locked --workspace`
+on that version on every pull request that can change what it checks,
+so the release does not find out: `verify` builds with the pinned
+1.100.1 and would not notice. A dependency or language feature that
+needs a newer Rust fails `msrv`; raise `rust-version` deliberately, in a
+pull request that says why, or pick a dependency version that fits. The
+README ("Build") and the tester announcements quote the number.
+
 The binary's crate is `psanim-cli` because `psanim` is the library's name:
 `cargo install psanim` fails (a library has no binary to install). Both
 names were free on crates.io on 2026-12-07 (its API answered 404 for

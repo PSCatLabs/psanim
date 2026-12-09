@@ -32,14 +32,16 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
 4. **What CI gates the merge (#226, #252, #2, #397).** The `ci-ok` job is the
    one required check: it needs `changes`, `test`, `test-macos`,
-   `test-windows`, `ffi-macos` and `wasm-smoke` (and every CI job added
+   `test-windows`, `ffi-macos`, `wasm-smoke` and `msrv` (and every CI job added
    later), so all of them must pass;
    `test-macos` and `test-windows` show as skipped on a pull request that
    changes only files no test reads (the Pages and release workflows,
    `SDLC.md`, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
    a pull request that cannot change the FFI, the macOS host or the
    engine, `wasm-smoke` on one that cannot change the wasm crate, the
-   engine, `web/` or its scripts, and skipped passes. **The Pages checks (`plan`, `shard N`, `tools`, `assemble`) are not a merge gate**, except for a
+   engine, `web/` or its scripts, `msrv` (`cargo check` on the `rust-version`
+   in `Cargo.toml`, #244) on one that changes no Rust source, manifest,
+   lock file or widget, and skipped passes. **The Pages checks (`plan`, `shard N`, `tools`, `assemble`) are not a merge gate**, except for a
    pull request that changes a film or the catalog (`gallery/`,
    `crates/psanim/catalog/`): that one waits for the Pages build, unless
    the blind review (item 2) rendered every changed film with the

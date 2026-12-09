@@ -140,7 +140,8 @@ What an orchestrating session adds, as the owner asked on 2026-11-27:
    `docs/merge-checklist.md`, which the skill reads before every merge;
    a session merging by hand follows it too.
 5. A merge waits for `ci-ok`, the one required check, which covers `test`,
-   `test-macos`, `test-windows`, `ffi-macos` and `wasm-smoke`, not for the
+   `test-macos`, `test-windows`, `ffi-macos`, `wasm-smoke` and `msrv` (the
+   workspace checked on the `rust-version` in `Cargo.toml`), not for the
    Pages build, except for a change to a film or the catalog; after a
    merge, whoever merged cancels the merged branch's own Pages run (both in
    `docs/merge-checklist.md`).

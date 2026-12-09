@@ -10,6 +10,8 @@
 # run, but on a pull request only when the pull request can change what
 # they test (#226, #252): the `changes` job decides, and a pull request
 # that cannot shows the job as skipped, which `ci-ok` counts as passing.
+# `msrv` (#244) checks the workspace with the `rust-version` in Cargo.toml,
+# the oldest Rust the README promises, on the same terms.
 name: CI
 
 on:
@@ -59,12 +61,14 @@ jobs:
   # the wasm crate, the same engine and manifests, the web player (web/,
   # whose modules the smoke imports), the movies it opens (hello.ps, the
   # pkphysics determinism fixture), its scripts, the npm package (npm/)
-  # and this file. `test-macos` and `test-windows` run the whole suite,
-  # which reads nearly the whole tree (the docs, skills, films and
+  # and this file. And what `msrv` tests: the Rust sources of every crate
+  # (crates/), the visualizers the catalog compiles in (widgets/), the
+  # workspace manifests and this file. `test-macos` and `test-windows` run
+  # the whole suite, which reads nearly the whole tree (the docs, skills, films and
   # examples as movies, the plugin's manifests), so they are skipped only
   # when every file changed is one no test reads: the Pages and release
   # workflows, SDLC.md, the Swift host (hosts/macos/menubar/, ffi-macos
-  # tests it) and .claude/. Every other event says yes to all three.
+  # tests it) and .claude/. Every other event says yes to all four.
   # The pull request's checkout is its merge commit with main, so the
   # first parent is the base and the diff is exactly what would merge.
   changes:
@@ -74,6 +78,7 @@ jobs:
       ffi: ${{ steps.diff.outputs.ffi }}
       wasm: ${{ steps.diff.outputs.wasm }}
       platforms: ${{ steps.diff.outputs.platforms }}
+      msrv: ${{ steps.diff.outputs.msrv }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
@@ -85,12 +90,12 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" != pull_request ]; then
-            { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; } >> "$GITHUB_OUTPUT"; exit 0
+            { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; echo "msrv=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           # A diff that cannot be made runs the job: never skip by accident.
           if ! files=$(git diff --name-only --no-renames HEAD^1 HEAD); then
             echo "::warning::could not diff the pull request; running every platform job"
-            { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; } >> "$GITHUB_OUTPUT"; exit 0
+            { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; echo "msrv=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           printf '%s\n' "$files"
           re='^(crates/psanim-ffi/|hosts/macos/|widgets/|crates/psanim/(src|lib|catalog|tests/physics)/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
@@ -105,6 +110,10 @@ jobs:
           if printf '%s\n' "$files" | grep -Evq "$re"; then platforms=true; else platforms=false; fi
           echo "test-macos and test-windows needed: $platforms"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          re='^(crates/|widgets/|Cargo\.(toml|lock)$|\.github/workflows/ci\.yml$)'
+          if printf '%s\n' "$files" | grep -Eq "$re"; then msrv=true; else msrv=false; fi
+          echo "msrv needed: $msrv"
+          echo "msrv=$msrv" >> "$GITHUB_OUTPUT"
 
   # The gate's clippy and whole test suite on macOS (#2). Not the format
   # check, which `test` runs and which reads the same on every platform,
@@ -233,6 +242,35 @@ jobs:
           scripts/build_npm.sh --no-build --pack out/npm-pack
           node scripts/npm_smoke.mjs out/npm-pack/*.tgz
 
+  # The oldest Rust the README promises (#244): `cargo check` of the whole
+  # workspace on the toolchain `rust-version` names in the workspace
+  # Cargo.toml, read from there so raising it raises this job with it, and
+  # `--locked`, so it checks the dependency versions the lock holds (a
+  # dependency that needs a newer Rust fails here, not in a user's build).
+  # Not the gate: no fmt, clippy or tests (their lints and dev-dependencies
+  # are the pinned toolchain's business, and the tests would double the
+  # time), and no rust-cache, a cold check takes about a minute. To raise the
+  # minimum, change `rust-version` in Cargo.toml and say why in the pull
+  # request; README.md ("Build") and docs/RELEASING.md say it too.
+  msrv:
+    needs: changes
+    if: needs.changes.outputs.msrv == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust, at the declared minimum
+        run: |
+          msrv=$(sed -n 's/^rust-version[[:space:]]*=[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' Cargo.toml | head -n 1)
+          test -n "$msrv" || { echo "::error::no rust-version in Cargo.toml"; exit 1; }
+          echo "rust-version: $msrv"
+          rustup toolchain install "$msrv" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
+      - name: Check the workspace
+        run: |
+          rustc --version
+          cargo check --locked --workspace
+
   # The one required status check (#397), as PSCat's `ci-ok`. A job skipped by
   # its path filter counts as passing; a job that failed or was cancelled, or
   # a `changes` job that did not succeed (every job hanging off it is then
@@ -248,6 +286,7 @@ jobs:
       - test-windows
       - ffi-macos
       - wasm-smoke
+      - msrv
     runs-on: ubuntu-latest
     steps:
       - name: Every needed job passed or was skipped by its path filter

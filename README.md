@@ -158,7 +158,10 @@ repository's marketplace ([For agents](#for-agents)). Video output needs
 psanim builds against PSCat 0.8.0 from crates.io, which Cargo fetches;
 `Cargo.lock` records the version. To build against a local PSCat
 checkout, see [psanim and PSCat](docs/pscat-integration.md#building-against-a-local-pscat-checkout).
-Rust 1.88 or later.
+Rust 1.88 or later: the `rust-version` in `Cargo.toml`, which CI's `msrv`
+job checks the workspace with (`cargo +1.88 check --locked --workspace`),
+so a dependency that needs a newer Rust fails a pull request, not your
+build. The gate and the releases use the pinned 1.100.1.
 
 ```sh
 cargo build --release                # target/release/psanim
