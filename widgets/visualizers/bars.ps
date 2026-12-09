@@ -8,13 +8,15 @@
 %   audio.level                      the whole sound's level
 % The producer does not smooth; pkaudio does, from the recorded past: a bar
 % rises at once and falls over 0.16 s (`4 0.04 bandheld`), and the panel's
-% caps fall over 0.6 s (`6 0.1 bandheld`). Levels below /Gate rest at the
-% bottom, so a quiet room shows still bars, not jitter. Before any sound has
-% come (no feed), the bars rest and the panel says so.
+% caps fall over 0.3 s (`6 0.05 bandheld`), each in its bar's pale tint and
+% fading as it parts from the bar, so a cap never hangs bright over a low
+% bar. Levels below /Gate rest at the bottom, so a quiet room shows still
+% bars, not jitter. Before any sound has come (no feed), the bars rest and
+% the panel says so.
 %
 % /Compact 1 (the menu bar): sixteen thin bars in white, for a template image.
 % /Compact 0 (the panel): coloured bars with falling caps, the level under
-%   them and a light named "beat" that flashes amber on each beat
+%   them (named "level") and a light named "beat" that flashes amber on each beat
 %   (`beatpulse`: Maple Leaf Rag has an onset about six times a second, a
 %   beat two, so the light follows the pulse and does not flicker). Reading
 %   beats costs the panel 0.28 ms a frame against 0.17 ms for onsets (psanim
@@ -50,14 +52,19 @@ ifelse
     0 1 n 1 sub {
       /k exch def
       /v live { k 4 0.04 bandheld } { 0 } ifelse def
-      /cap live { k 6 0.1 bandheld } { 0 } ifelse def
-      k n 1 sub div 0.7 mul 0.65 0.95 sethsbcolor
+      /cap live { k 6 0.05 bandheld } { 0 } ifelse def
+      k n 1 sub div 0.7 mul /hue exch def
+      hue 0.65 0.95 sethsbcolor
       x0 k bw gap add mul add y0 bw v hmax mul 2 max rectfill
-      0.9 setgray
+      hue 0.3 1 sethsbcolor                    % a cap is its bar's pale tint,
+      1  cap v sub 0.3 div 0 max 1 min 0.8 mul  sub setalpha   % fading as it parts from the bar
       x0 k bw gap add mul add y0 cap hmax mul add 2 add bw 2 rectfill
+      1 setalpha
     } for
     0.35 setgray x0 18 width 44 sub 4 rectfill
     0.85 setgray x0 18 live { /audio.level signal gatelevel } { 0 } ifelse width 44 sub mul 4 rectfill
+    /Helvetica findfont 7 selectfont 0.45 setgray
+    x0 9 moveto (level) show
     % The beat light, named: a ring at rest, lit amber on each beat.
     /bp live { 0.2 beatpulse } { 0 } ifelse def
     /Helvetica findfont 7 selectfont 0.45 setgray

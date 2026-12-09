@@ -44,7 +44,11 @@
 %
 % /Compact 1 (the menu bar): the trace alone, white, with a dim glow.
 % /Compact 0 (the panel): a green phosphor on a graticule, with the gain
-%   written in the corner.
+%   written in the corner: the trace's gain as it has been over the last two
+%   seconds or so, to the nearest of 1, 2, 5, 10, 20 and 40, so it holds still
+%   for a steady passage (the trace's own gain, to the digit, changed every
+%   frame). A moment's fit to the screen can draw the trace at a lower gain
+%   than the label says.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
 % it as a noise reference: 0.17 ms panel, 0.05 ms compact): the panel 0.75 ms
@@ -52,7 +56,9 @@
 % draws a flat line and sleeps. Well inside the 33 ms of the declared 30 fps,
 % which the macOS host held for the menu-bar view of a real song (analysed
 % from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
-% The panel was not timed open in the host.
+% The panel was not timed open in the host. The label's own 72 reads of the past
+% (sclabelgain) cost about 0.2 ms a frame more (medians of three runs of bench on a
+% busy Mac, about 1.2 ms before and 1.4 after, so a rough figure).
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize), the screen spread over all of it. The menu bar keeps 40 by 20.
@@ -80,22 +86,41 @@ compact 1 eq
   { /scx 12 def /scy height 2 div def /schh 70 height 180 div mul def /scw width 24 sub def }
 ifelse
 
-% The loudest the sound has been lately, as a level: each reading counts for
-% what it was less the fall since. Rises at once.
+% o screcent -> the loudest the sound had been lately, as a level, as of o
+% seconds ago: each reading counts for what it was less the fall since.
+% Rises at once.
 /screcent {
+  /scago exch def
   0
   0 1 screach 1 sub {
     /scj exch def
-    /audio.level scj scstep mul signalago  scj scstep mul scfall mul sub max
+    /audio.level scj scstep mul scago add signalago  scj scstep mul scfall mul sub max
   } for
 } def
 
-% The gain for that: 1 where the loudest sound fills the screen, up to the
-% limit where it is very quiet. The level is a decibel scale (docs/audio.md,
-% "One scale"): 1 + 20 log10(a)/60, so a is 10 to the (level - 1) times 3.
-/scgain {
+% o scgainat -> the gain for that, as of o seconds ago: 1 where the loudest
+% sound fills the screen, up to the limit where it is very quiet. The level is
+% a decibel scale (docs/audio.md, "One scale"): 1 + 20 log10(a)/60, so a is 10
+% to the (level - 1) times 3.
+/scgainat {
   screcent 1 sub 3 mul 10 exch exp  sccrest mul     % the window's peak to expect
   scfill exch div  1 max scmaxgain min
+} def
+/scgain { 0 scgainat } def
+
+% The gain the corner writes. The trace's own gain follows the last 1.2 s of
+% level, which moves with every note, so written to the digit it changes every
+% frame. The label is the geometric mean of the gain as of six moments 0.2 s
+% apart, counted back from the last half second (so it is the same for every
+% frame of that half second), set to the nearest step of a scope's 1-2-5 knob.
+% Over the fixture it changes three times in 38 s, and a steady passage holds it.
+/scsteps [ 1 2 5 10 20 40 ] def
+/sclabelgain {
+  signaltime dup 0.5 div floor 0.5 mul sub /scfr exch def
+  0  0 1 5 { 0.2 mul scfr add scgainat log add } for  6 div  /scgl exch def
+  /scbest 1 def  /scbd 99 def
+  scsteps { /scrg exch def  scrg log scgl sub abs dup scbd lt { /scbd exch def /scbest scrg def } { pop } ifelse } forall
+  scbest
 } def
 
 % The points as the screen's: the mix of the two channels, each a height from
@@ -182,15 +207,16 @@ ifelse
   /audio.wave.l.0 hassignal {
     audioquiet {
       scflat 0.5 sctrace
-      % the gain the last frame before the quiet showed: by then the level
-      % has been at or below /QuietLevel for longer than the gain's memory,
-      % so it is the limit, and the label does not change at the flip
+      % the gain written just before the quiet: the level has then been at or
+      % below /QuietLevel for 1.5 s, so the readings the label averages are at
+      % the limit (or near it, and the label's step is the limit's), and the
+      % label does not change at the flip
       compact 0 eq { (L+R  x) scmaxgain 8 string cvs strcat scnote } if
     } {
       scmeasure
       /scb /audio.level 6 0.05 heldsignal def
       0.5 scb 0.5 mul add sctrace
-      compact 0 eq { (L+R  x) scg round cvi 8 string cvs strcat scnote } if
+      compact 0 eq { (L+R  x) sclabelgain 8 string cvs strcat scnote } if
     } ifelse
   } {
     % No waveforms from this host: nothing here changes with time, so it sleeps.
