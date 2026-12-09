@@ -23,8 +23,9 @@
 %   largest (five by four at 2:1, three by seven at 9:16), and each solo is
 %   a second instance of the visualizer made at the shape, so the ones that
 %   fill it (docs/widgets-guide/writing.md, "The shape") fill the screen and
-%   the rest are shown in their own shape, centred (#387). The menu bar
-%   keeps 40 by 20.
+%   the rest are shown in their own shape, centred (#387), and in a tall
+%   panel (9:16) their name goes in the bar just under the picture (#443).
+%   The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Aspect 2 param /shape exch def       % the panel's width over its height
 /Hold 8 param /hold exch def          % seconds each visualizer has the screen
@@ -132,12 +133,27 @@ sc.wide {
   % the name, a lower third: up after the transition in, until the one out
   /a now tr sub 0.35 div 0 max 1 min hold tr sub now sub 0.35 div 0 max 1 min min def
   a 0 gt {
+    % The picture of one that keeps its 2:1 in a tall panel sits centred with
+    % deep bars above and below it, and the name goes with it: in the bar
+    % just under the picture, not at the bottom of the screen and not over the
+    % picture (#443). The box fits the declared size (componentsize) as large
+    % as it goes, centred. Only when the bar below holds the name's band (42
+    % units, from 16 to 58 up) and a gap of 8 (66 units): at 16:9 and 21:9 the
+    % bar is too shallow and the name stays where it always was.
+    /cx_ 0 def /cy_ 0 def
+    sc.wide {
+      m sc.soloname componentsize /ph_ exch def /pw_ exch def
+      sc.W pw_ div sc.H ph_ div min /fit_ exch def
+      sc.H ph_ fit_ mul sub 2 div dup 66 ge { 66 sub /cy_ exch def sc.W pw_ fit_ mul sub 2 div /cx_ exch def } { pop } ifelse
+    } if
+    gsave cx_ cy_ translate
     /Helvetica-Bold 26 selectfont m 20 string cvs stringwidth pop /nw exch def
     0.02 0.02 0.04 setrgbcolor 0.82 a mul setalpha 0 16 nw 112 add 42 rectfill
     1 0.79 0.3 setrgbcolor a setalpha 0 16 5 42 rectfill
     18 29 moveto m 20 string cvs show
     0.8 0.82 0.88 setrgbcolor /Helvetica-Bold 14 selectfont
     (  ) show k 1 add 3 string cvs show ( / 19) show
+    grestore
     1 setalpha
   } if
 } def

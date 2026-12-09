@@ -315,14 +315,13 @@ blooms pile up over some seconds) are judged again every 30 frames, so a
 size can change later than the table shows. The Mac host's numbers are in
 [Full screen](mac.md#full-screen).
 
-**Fit and fill.** The visualizers are written for a 2:1 picture (360 by 180
-units), and the page keeps that shape, letterboxed: 60 pixel bars on a
-1920 by 1080 screen, 90 on 1440 by 900, 280 at each side of a 3440 by 1440
-one. None was changed to fill the screen: a program's shape is its own
-`/Size`, and a widget has no way to ask a program for another. A visualizer
-that should fill would have to take its size as a setting and the widget
-would have to pass the element's shape. That is a follow-up, not done
-here.
+**Fit and fill.** Out of full screen a visualizer is a 2:1 picture (360 by 180
+units), and the page keeps that shape. In full screen the page gives the
+widget the screen's shape as its `Aspect` param (section 8 above), and a
+visualizer that takes it lays itself out to the screen and fills it. The
+three that keep their own 2:1 (the goniometer, the pets and the twiddle)
+stay a centred picture with black bars. Which visualizer does which is the
+table in [The shape](writing.md#writing-a-visualizer) (#352, #387).
 
 ## Every attribute
 
