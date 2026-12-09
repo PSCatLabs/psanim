@@ -29,7 +29,7 @@ import { readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, sep } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -39,7 +39,7 @@ const RUNS = Number(opt("runs", 3));
 const FRAMES = Number(opt("frames", 600));
 const FROM = Number(opt("from", 10));
 const SCALE = Number(opt("scale", 1));
-const BIN = join(root, opt("bin", "target/release/psanim"));
+const BIN = resolve(root, opt("bin", "target/release/psanim"));
 const GAMES = opt("games", "pachinko,abyss").split(",");
 const STREAMS = opt("streams", "default,dense").split(",");
 const FPS = 30;

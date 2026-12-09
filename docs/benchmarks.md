@@ -228,8 +228,8 @@ a browser and runs `psanim bench` on the same programs beside it.
 Conditions, all of them:
 
 - **Machine and tools.** Apple M4 (4 performance and 6 efficiency
-  cores), 16 GB, macOS 27.2.1, measured 2026-12-08 with other agents'
-  builds and renders running (the 1-minute load average read 6 to 17).
+  cores), 16 GB, macOS 27.2.1, measured 2026-12-08 on a shared
+  machine (the 1-minute load average read 6 to 17 at the start of a run).
   Rust 1.100.1 (the toolchain `SDLC.md` pins), `main` at `6e26c0a`,
   `scripts/build_wasm.sh` (a 17.4 MB module) and `cargo build --release`.
   Browser: Playwright 1.65.2's headless Chromium, "Chrome Headless Shell"
@@ -237,7 +237,10 @@ Conditions, all of them:
   animation frames follow a 60 Hz timer, not a display's vsync.
 - **The page.** `<psanim-widget time="run" fps="30" scale="1">` with the
   engine in the widget's Worker (the default), 300x420 pixels, in a
-  headless page of its own, one per run. The script wraps the driver's
+  headless page of its own, one per run. The site's pachinko page puts
+  the widget in a slot up to 400 pixels wide, which the widget scales to
+  about 1.33 pixels a unit on a 1x display and 2 on a 2x one: between
+  this table and the next. The script wraps the driver's
   `frame` call and records, for every frame the widget draws, the
   `ms` the Worker reports: the engine's time for the steps and the
   render, which is what `psanim bench` times, and not the
@@ -250,8 +253,9 @@ Conditions, all of them:
   program text). The widget skips no frame in 11 of 12 runs (the other
   skipped one in 600), so each run times every frame of its window.
 - **The balls.** The world's count, measured over the same 600 frames in
-  the browser and natively, which agree frame for frame (the replay is
-  deterministic in wasm). The widgets' default stream is about 13 balls
+  the browser and natively, which agree in every statistic (minimum,
+  median, mean, p95, maximum) of the world's, the hand's and the tray's
+  count, as a deterministic replay should. The widgets' default stream is about 13 balls
   on Starfall's board and 10 on Abyss's, so the 30-ball stream is a
   denser one: `Interval=0.1` on Starfall; on Abyss, which has no such
   param, a copy with its `/Launcher` `/Interval` at 0.07 and `Start=1000`,
@@ -293,8 +297,11 @@ are not recorded), and reads 3.2 to 3.8 and 4.2 to 4.3 ms today: compare
 the ratios, not the absolute times. Thirty balls instead of 13 add 0.3 ms
 in Chrome on Starfall (3.2 to 3.6 ms native), so the balls are not most of
 that frame. Abyss gains 2.0 ms (1.4 native) from 10 balls to 33, and its
-tray goes from 77 to 185 balls too; which of the two costs it was not
-measured, and neither was where the rest of either frame goes.
+tray goes from 77 to 185 balls too. A native-only check separates them:
+the default stream with `--param Start=1000` (a full tray, still 10 balls on the
+board) took 4.96, 4.79 and 4.85 ms against 4.12, 4.01 and 3.98 with the
+default `Start=100`, so about 0.8 of that 1.4 ms is the tray. Where the
+rest of either frame goes was not measured.
 
 At scale 2 (what a page on a 2x display asks for, 600x840 pixels), the
 same script, three rounds:
@@ -306,7 +313,7 @@ same script, three rounds:
 | Abyss, default | 12.1, 12.1, 12.1 | 8.27, 8.35, 8.43 | 1.46, 1.45, 1.44 |
 | Abyss, 30 balls | 14.8, 14.7, 14.8 | 10.35, 10.16, 10.32 | 1.43, 1.45, 1.43 |
 
-The same frame takes 1.6 to 2 times as long at twice the pixels. Abyss at
+The same frame takes 1.6 to 2 times as long at four times the pixels. Abyss at
 30 balls is the one stream where the page's animation frames began to
 drop: 17, 216 and 126 gaps of more than 20 ms in the three runs (the
 others had at most 2).
@@ -318,6 +325,11 @@ Reading it, and what this is not:
   more (Starfall's second round read 3.81 against 3.24 and 3.27 for the
   default stream), so the ratio moves with the native arm. A first
   build with Rust 1.96.1 gave the same Chrome medians to 0.1 ms.
+- **The ratio is the page as played against `psanim bench` flat out.**
+  The widget asks for a frame 30 times a second, so its engine rests
+  between frames; `bench` renders back to back. The 1.4 to 1.5 times is
+  everything that differs (wasm against native code, and a paced Worker
+  against a hot loop), not the wasm's cost alone.
 - **One machine, one browser.** An M4 is a fast machine; the figures say
   nothing of a phone or an x86 laptop, of Firefox or Safari, or of a
   page with a visible window and a GPU compositor. The Chromium here is
