@@ -73,7 +73,7 @@ The panel has a Quit button. Other flags:
 
 | Flag | What it does |
 |---|---|
-| `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). Exits 1 if a widget failed without `"expect_error": true`, or if an image could not be written. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
+| `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). A `file` feed is read at once: a replay's lines up to `--at`, or a live file's tail as if the widget had opened `--at` seconds ago. Exits 1 if a widget failed without `"expect_error": true`, or if an image could not be written. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
 | `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
 | `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped, and per surface `ms R/I/M`: the mean milliseconds per frame drawn in that second spent in the movie's render, making the `CGImage`, and on the main thread. |
 | `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. A full-screen window is drawn even while macOS counts it as covered (as it does under the lock), so its frames can be timed there. |
@@ -159,7 +159,7 @@ A feed:
 
 | Key | Meaning |
 |---|---|
-| `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. `system`: the machine's `metric`, below. `audio`: sound, analyzed into the audio contract's signals ("The audio feed" below). |
+| `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. `system`: the machine's `metric`, below. `audio`: sound, analyzed into the audio contract's signals ("The audio feed" below). `file`: a JSON-lines file another program appends to, tailed ("The agent visualizer" below). |
 | `command`, `cwd` | The command line and its working directory. |
 | `url`, `path` | The endpoint (http or https only), and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). Bodies over 1 MB are refused. |
 | `every` | Seconds between polls (default 60, a `system` feed 1; 1 to 86400, a `system` feed from 0.25). A poll still running when the next is due is not overlapped. |
@@ -169,6 +169,7 @@ A feed:
 | `initial` | The value before the first poll answers. |
 | `metric`, `interface` | A `system` feed: what it reads (below), and for `net_in` and `net_out` one interface (`en0`, or a virtual one such as `utun4`) instead of the sum below. |
 | `file`, `bands`, `play`, `loop` | An `audio` feed: a sound file instead of the microphone, how many bands (default 16, 1 to 64), whether a file is played aloud (default true) and whether it starts again at its end (default true). |
+| `file`, `format`, `window`, `slots`, `replay`, `stale` | A `file` feed: the file (relative to the config file, `~` expanded), how its lines are read (`agents`, the only format so far and the default), the seconds its `started` and `finished` counts span (default 10), how many agents are drawn at once (default 8, 1 to 32), whether to play the file from its first line at the widget's start instead of following its end (default false), and the seconds after which an agent still running is forgotten (default 7200). Its `every` defaults to 0.5 (at least 0.1). |
 | `record` | Keep every reading with its time, so the movie can read the past (`signalago`, `signalseries`, `signalbetween`), instead of holding the latest value. Default true for a `system` feed, false otherwise. The host keeps the last 300 readings of each recorded signal and gives them to a movie it loads later (the panel, a reload). |
 
 A `system` feed's `metric`, read through the host's APIs (Mach host
@@ -382,6 +383,119 @@ With `--stats`, each line ends with the audio rows of the last second
 `"play": false`, since it is a loud sine tone: one bar lit at a time,
 crossing from left to right in 16 seconds. To see and hear music, point
 its `file` at a song and drop `"play": false`.
+
+## The agent visualizer
+
+`widgets/agents.ps` shows Claude Code agents starting and finishing (#177,
+a first pass: one machine, the subagents of any session on it, no
+hierarchy). Three parts:
+
+- **The hook**, `hosts/agents/hook.zsh`. Claude Code runs it on four
+  hook events and it appends one JSON line per event to
+  `~/.local/state/psanim/agents.jsonl` (or `$PSANIM_AGENTS_FILE`): the
+  wall-clock time, the event, the session, and the agent's id and type, or
+  for a launch its short description (cut to 80 characters). Nothing else
+  from the payload: no prompt, no answer, no paths. It is zsh with
+  builtins only (no process started; 7 to 10 ms a call, measured on an M4
+  with the repository on an external disk, and 0.18 s for a 3 MB payload,
+  which it reads 64 KB at a time and searches whole, since JSON keeps no
+  order), writes each line with one append, and exits 0 whatever happens, so it cannot block or fail the
+  agent. Past 4 MB the file is renamed to `agents.jsonl.1`, under a lock (`agents.jsonl.lock`, `zsystem flock`) so that two hooks at the threshold cannot both rename.
+- **The feed**: `"feed": "file"` tails the file every half second and
+  reads its lines by `format` `agents`. Under the feed's name as prefix
+  (`agents`) it sets `agents.running` (agents running now),
+  `agents.started` and `agents.finished` (in the last `window` seconds),
+  `agents.slots`, and per slot K the bank `agents.slot.K` (0 empty, 1
+  running, 2 its agent finished), `agents.since.K` and `agents.until.K`
+  (when its agent started and finished, in movie time); and it gives the
+  movie an event on `agents.start` and `agents.finish` for each start and
+  finish, at the time the hook wrote it. Each running agent holds a slot;
+  a finished agent keeps its slot until another needs it, so the widget can
+  draw it leaving and then as done: a new agent takes the first empty slot,
+  else at once the one whose agent finished first; an agent waiting for a
+  slot (more running than slots) takes a finished one after two seconds. A widget with a file feed runs (`time` becomes `run`), since
+  its events are on the widget's clock.
+- **The widget**. In the menu bar (24 by 20 points, in colour, not a
+  template): a grey ring when no agent runs; an amber orb that breathes
+  while any does, with a satellite circling it per running agent, growing
+  in place when the agent starts and flying off in green when it
+  finishes, as a green ring bursts from the orb. For 8 s after the last
+  finish (`/Afterglow`) a green ring stays round the orb, or the idle ring
+  is green, fading to grey, so a glance a few seconds late still sees that
+  one just finished. In the panel (360 by 216): the count, the starts and
+  finishes of the last `window` seconds, and a lane per slot: its token
+  grows in, a light runs along the lane while the agent works, and the
+  time it has run is at the right; on finish the token slides to the
+  lane's end in green and the lane stays with the time it ran ("ran 0:08"),
+  bright while it counts among the finished of the last `window` seconds
+  (`/Window`, which should match the feed's) and dim after, for 60 s
+  (`/Done`) or until another agent needs the slot. Idle, it
+  promises its picture with `steadyfor` until the next thing that would
+  change it, so the engine sleeps through its frames.
+
+The hook events, from Claude Code's hooks reference
+(<https://code.claude.com/docs/en/hooks>, read 2026-12-08, Claude Code
+2.1.339) and seen in a headless run:
+
+| Event | What it marks | What the hook keeps |
+|---|---|---|
+| `PreToolUse`, matcher `Agent` | An Agent tool call about to launch a subagent (the tool is `Agent`, not `Task`). | `tool_input.subagent_type` and `tool_input.description`; `agent_id`, the calling agent, as `parent` when a subagent launches one. Not `tool_input.prompt`. |
+| `SubagentStart` | A subagent starts. It also fires when a subagent resumes, and each time an agent-team teammate handles a message. | `agent_id`, `agent_type`. |
+| `SubagentStop` | A subagent finished responding. It can fire more than once for one agent (seen: a second time with `stop_hook_active` true), and for Claude Code's internal agents, which have no start. | `agent_id`, `agent_type`. Not `last_assistant_message` or the transcript path. |
+| `SessionEnd` | The session ends: its agents still running are finished. | `reason`. |
+
+The feed takes a start for an agent already running, or a stop for one
+not running, as nothing. A start for an agent that finished (a resume)
+is a new start. The docs say the built-in `web-fetch` subagent runs
+`SubagentStart` and `SubagentStop` hooks from managed settings only, so it
+is not shown.
+
+When it opens, the feed reads the last megabyte of the file, from a line's
+start, to learn who is running; those lines, and any written while the
+feed was stopped (sleep, a lock), set who is running but are not events,
+so a widget does not burst for the past. A line is an event when it is
+read within three polls (at least 2 s) of being written, and was written after the widget opened. Lines are read
+again, never lost, when a read is dropped: the place read to moves on
+only once the main thread has taken them. When the hook has renamed the
+file, the lines added to the old one since the last read (now
+`agents.jsonl.1`) are read before the new file. A replay reads the whole
+recording, up to 16 MB. A start never followed by its
+stop or its session's end (a session killed) is forgotten after `stale`
+seconds.
+
+**Installing the hook** (the owner's step: nothing here edits a settings
+file). Add the four entries of `hosts/agents/settings-example.json` to
+the `hooks` of `~/.claude/settings.json` (every project) or a project's
+`.claude/settings.json`, with `/path/to/psanim` replaced by the
+checkout's absolute path. They are synchronous with a 5 s timeout: the
+docs say an `async` hook still running when a `claude -p` session ends is
+killed, and the hook takes milliseconds. Then:
+
+```sh
+hosts/macos/build.sh
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/agents.json --stats
+```
+
+and start Claude Code sessions that use agents. With `--stats` each line
+ends with the agents running and the events given so far. To try it
+with no hook, `examples/agents-replay.json` replays `hosts/agents/sample.jsonl`
+(a made-up 31-second session of nine agents, two sessions, a repeated
+stop and a session's end finishing an agent that never stopped) from the
+widget's start:
+
+```sh
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/agents-replay.json
+hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/agents-replay.json --render-once out/agents --at 12
+```
+
+To try the hook alone without touching your settings, give a headless
+session a settings file of its own and a file of its own (`--settings`
+adds to your settings for that session only):
+
+```sh
+PSANIM_AGENTS_FILE=/tmp/agents.jsonl claude -p --settings my-hooks.json --allowedTools Agent \
+  'Launch three subagents in parallel with the Agent tool; each replies "ok".'
+```
 
 ## On the desktop
 
@@ -1022,7 +1136,53 @@ Xcode; Swift Testing ships with them), one external display at scale
   6 s and were stopped by PID; the screen was locked, so they paused and
   wrote nothing.
 
+- Issue #177 (the agent visualizer): `swift test` adds 13 tests: the
+  hook's lines parsed (and lines cut short, unknown events, a stop with
+  no agent refused); the tracker (a repeated start and an unknown or
+  repeated stop changing nothing, the counts leaving the window with time
+  alone, lines from the past giving no events, a session's end finishing
+  its agents only, more agents than slots waiting and taking a finished
+  agent's slot after it lingers, stale agents forgotten); the clock; the
+  tail (a missing file, a partial last line, a dropped read made again
+  from the same place, a renamed and replaced file, a file cut short, the
+  first read starting at a line, a rotation's late lines read from the
+  old file first, a replay past one read's megabyte); a batch giving the
+  slots playback gives; `hosts/agents/sample.jsonl` replayed
+  (who runs at 0.05, 1, 4, 12, 29 and 40 s; nine starts and nine
+  finishes); the event log; the config (defaults, `time` becoming `run`,
+  twelve mistakes refused); and the hook run on 25 crafted payloads with
+  `PATH` empty (so builtins only): a prompt holding `"description":"..."`,
+  an answer holding `"agent_id":"..."`, a 200 KB answer before the agent's
+  id, newlines, `\u` escapes, emoji and
+  descriptions cut at every place among escapes and surrogate pairs; every
+  line written parses, has only the hook's keys, and holds none of the
+  prompt or answer text, and an unwritable file still exits 0. The
+  self-test renders the replay at 1 s (three agents running) and a file
+  feed whose file does not exist (idle, no error). Existing widgets: the
+  base commit's host and this one rendered `selftest`, `widgets`, `eyes`,
+  `visualizer-file`, `pachinko` and `desktop` with `--render-once`; all
+  117 images are byte-identical except the clocks' and the monitors'
+  (the time of day and the machine's counters). Live, with the screen
+  locked so with `--timer`: the host on a scratch file, and a headless
+  `claude -p --settings` session (Claude Code 2.1.339, a settings file
+  in a scratch directory, `PSANIM_AGENTS_FILE` there, no settings file of
+  the owner's changed: its checksum was the same before and after)
+  launching three subagents. `--stats` read 0 running before (the file's
+  earlier session, read back, gave no events), then 3 running with 3
+  events, then 2, 1 and 0 with 6 events, though each agent's
+  `SubagentStop` came two or three times.
+
 ## Not verified, and limits
+
+- **The agent visualizer (#177) was not seen on screen.** The screen was
+  locked, so its frames were read from `--stats` and its look from
+  `--render-once` stills; the owner's check is to install the hook and
+  watch the menu bar through a session that runs agents. Not tried:
+  background agents, agent teams (their `SubagentStart` per message),
+  several sessions at once beyond the sample's two, and more agents than
+  slots outside the tests. The
+  widget draws no text from the lines: a description is kept in the file
+  for a later pass, since signals are numbers.
 
 - **The pause and resume of the feeds (#186) was not run live**: the
   screen was locked during every app run, and `--timer` ignores the

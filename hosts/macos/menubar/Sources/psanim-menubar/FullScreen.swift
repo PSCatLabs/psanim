@@ -221,12 +221,12 @@ final class FullScreen: NSObject, NSWindowDelegate {
     }
 
     func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
-              audio: AudioLog, wave: () -> AudioWaveBanks?)
+              audio: AudioLog, wave: () -> AudioWaveBanks?, events: EventLog = EventLog())
     {
         guard !closed, window.isVisible else { return }
         // The first frame is drawn before the window can count as visible.
         guard surface.framesDrawn == 0 || drawWhenOccluded || window.occlusionState.contains(.visible) else { return }
-        surface.tick(now: now, elapsed: elapsed, signals: signals, log: log, audio: audio, wave: wave)
+        surface.tick(now: now, elapsed: elapsed, signals: signals, log: log, audio: audio, wave: wave, events: events)
     }
 
     // MARK: the pointer

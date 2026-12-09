@@ -250,6 +250,8 @@ public enum FeedFetcher {
             return .failure(FeedError("a system feed is read by its group"))
         case .audio:
             return .failure(FeedError("an audio feed streams; it is not polled"))
+        case .file:
+            return .failure(FeedError("a file feed is tailed by its poller"))
         }
     }
 }

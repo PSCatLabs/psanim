@@ -1,0 +1,13 @@
+{
+  "widgets": [
+    {
+      "name": "agents",
+      "source": "../widgets/agents.ps",
+      "time": "run",
+      "fps": 15,
+      "menubar": { "params": { "Compact": 1 } },
+      "panel": { "height": 216 },
+      "signals": { "agents": { "feed": "file", "file": "../../agents/sample.jsonl", "replay": true } }
+    }
+  ]
+}

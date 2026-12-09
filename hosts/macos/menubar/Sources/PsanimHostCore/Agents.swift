@@ -1,0 +1,370 @@
+// The `file` feed's agents format (#177): a JSON-lines file that
+// hosts/agents/hook.zsh appends to from Claude Code's hooks, tailed and
+// turned into which agents are running, which just started and which just
+// finished. hosts/macos/README.md, "The agent visualizer", is the guide.
+import Foundation
+
+/// One line of the agents file, as the hook writes it.
+public struct AgentLine: Equatable, Sendable {
+    public enum Kind: String, Sendable {
+        /// An Agent tool call about to launch a subagent (its description).
+        case launch = "PreToolUse"
+        case start = "SubagentStart"
+        case stop = "SubagentStop"
+        case sessionEnd = "SessionEnd"
+    }
+
+    /// Wall-clock seconds (since 1970) when the hook ran.
+    public var t: Double
+    public var kind: Kind
+    public var session: String
+    /// The subagent's id (`agent_id`); empty for a launch or a session's end.
+    public var agent: String
+    /// The agent's type (`agent_type`, or the launch's `subagent_type`).
+    public var type: String
+    /// The launch's short description.
+    public var desc: String
+
+    public init(t: Double, kind: Kind, session: String, agent: String = "", type: String = "", desc: String = "") {
+        self.t = t
+        self.kind = kind
+        self.session = session
+        self.agent = agent
+        self.type = type
+        self.desc = desc
+    }
+
+    /// A line of the file, or nil for one that is not an agent event (a
+    /// blank line, a line cut short, an event this format does not use).
+    public static func parse(_ line: String) -> AgentLine? {
+        guard let data = line.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let t = (obj["t"] as? NSNumber)?.doubleValue, t.isFinite,
+              let kind = (obj["event"] as? String).flatMap(Kind.init(rawValue:))
+        else { return nil }
+        let s = { (k: String) in obj[k] as? String ?? "" }
+        let l = AgentLine(t: t, kind: kind, session: s("session"), agent: s("agent"), type: s("type"), desc: s("desc"))
+        if (kind == .start || kind == .stop) && l.agent.isEmpty { return nil }
+        return l
+    }
+}
+
+/// Where a tail of a file has read to: the file (by inode), the offset of
+/// the next byte, and a last line not yet ended by a newline.
+public struct TailPosition: Equatable, Sendable {
+    public var inode: UInt64
+    public var offset: UInt64
+    public var partial: Data
+
+    public init(inode: UInt64 = 0, offset: UInt64 = 0, partial: Data = Data()) {
+        self.inode = inode
+        self.offset = offset
+        self.partial = partial
+    }
+}
+
+/// Reading the new lines of a file that is only appended to (and now and
+/// then replaced: the hook renames it past 4 MB). Blocking: call it off
+/// the main thread. Pure in its position: the caller keeps the position
+/// and passes it back, so a read whose lines are dropped (a feed stopped
+/// while it ran) is simply read again.
+public enum LineTail {
+    /// The most read in one call; the rest waits for the next.
+    public static let maxBytes = 1 << 20
+    /// A line longer than this is not an event: it is dropped.
+    public static let maxLine = 64 * 1024
+
+    /// The complete lines after `position` and the position after them.
+    /// `position` nil starts at the last `initialBytes` of the file, from
+    /// a line's start (the whole file when it is smaller). A missing file
+    /// has no lines. Another file at the path (a new inode) is read from
+    /// its start, once the old one, renamed to `path.1` by the hook's
+    /// rotation, has been read to its end; a file shorter than the offset
+    /// is read from its start.
+    public static func read(_ path: String, after position: TailPosition?, initialBytes: UInt64 = 1 << 20)
+        -> Result<(lines: [String], next: TailPosition), FeedError>
+    {
+        var st = stat()
+        if stat(path, &st) != 0 {
+            if errno == ENOENT { return .success(([], TailPosition())) }
+            return .failure(FeedError("cannot read \(path): \(String(cString: strerror(errno)))"))
+        }
+        let inode = UInt64(st.st_ino)
+        let size = UInt64(max(0, st.st_size))
+        if let p = position, p.inode == inode, p.offset <= size {
+            return chunk(path, from: p, size: size, skipFirst: false)
+        }
+        // Rotated: the lines written to the old file after the last read
+        // come first, from where it is now.
+        if let p = position, p.inode != 0 {
+            var old = stat()
+            let rotated = path + ".1"
+            if stat(rotated, &old) == 0, UInt64(old.st_ino) == p.inode, p.offset < UInt64(max(0, old.st_size)) {
+                return chunk(rotated, from: p, size: UInt64(max(0, old.st_size)), skipFirst: false)
+            }
+        }
+        if position == nil && size > initialBytes {
+            // Most likely the middle of a line: from the next one.
+            return chunk(path, from: TailPosition(inode: inode, offset: size - initialBytes), size: size, skipFirst: true)
+        }
+        return chunk(path, from: TailPosition(inode: inode), size: size, skipFirst: false)
+    }
+
+    /// The lines of `path` from `pos` (at most `maxBytes`), and where they end.
+    private static func chunk(_ path: String, from start: TailPosition, size: UInt64, skipFirst: Bool)
+        -> Result<(lines: [String], next: TailPosition), FeedError>
+    {
+        var pos = start
+        if pos.offset >= size { return .success(([], pos)) }
+        guard let h = FileHandle(forReadingAtPath: path) else {
+            return .failure(FeedError("cannot open \(path)"))
+        }
+        defer { try? h.close() }
+        let data: Data
+        do {
+            try h.seek(toOffset: pos.offset)
+            data = try h.read(upToCount: Int(min(UInt64(maxBytes), size - pos.offset))) ?? Data()
+        } catch {
+            return .failure(FeedError("cannot read \(path): \(error.localizedDescription)"))
+        }
+        pos.offset += UInt64(data.count)
+        var buf = pos.partial + data
+        if skipFirst {
+            if let nl = buf.firstIndex(of: 0x0A) { buf = buf[(nl + 1)...] } else { buf = Data() }
+        }
+        var lines: [String] = []
+        var at = buf.startIndex
+        while let nl = buf[at...].firstIndex(of: 0x0A) {
+            let bytes = buf[at..<nl]
+            if bytes.count <= maxLine { lines.append(String(decoding: bytes, as: UTF8.self)) }
+            at = nl + 1
+        }
+        let rest = buf[at...]
+        // A last line too long to be an event is dropped up to its end.
+        pos.partial = rest.count <= maxLine ? Data(rest) : Data()
+        return .success((lines, pos))
+    }
+
+    /// The most of a recording a replay reads.
+    public static let maxReplayBytes: UInt64 = 16 << 20
+
+    /// Every line of a file, from its start (at most `maxReplayBytes`), for a replay.
+    public static func readAll(_ path: String) -> Result<[String], FeedError> {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return .failure(FeedError("no file \(path)")) }
+        let size = min(UInt64(max(0, st.st_size)), maxReplayBytes)
+        var pos = TailPosition(inode: UInt64(st.st_ino))
+        var lines: [String] = []
+        while pos.offset < size {
+            switch chunk(path, from: pos, size: size, skipFirst: false) {
+            case .success(let r):
+                if r.next.offset == pos.offset { return .success(lines) }   // the file shrank
+                lines += r.lines
+                pos = r.next
+            case .failure(let e):
+                return .failure(e)
+            }
+        }
+        // A last line with no newline is a line too, in a recording.
+        let last = String(decoding: pos.partial, as: UTF8.self)
+        return .success(lines + (last.isEmpty ? [] : [last]))
+    }
+}
+
+/// Which agents are running, from the agents file's lines, on the
+/// widget's clock (seconds since it opened). Each running agent holds one
+/// of a fixed number of slots, for the widget to draw as a lane or a
+/// token; a finished agent's slot keeps its finish time until another
+/// agent needs the slot, so the widget can draw it leaving.
+public struct AgentTracker: Sendable {
+    public enum SlotState: Double, Sendable {
+        case empty = 0, running = 1, finished = 2
+    }
+
+    public struct Slot: Equatable, Sendable {
+        public var state: SlotState = .empty
+        /// When its agent started, and finished (0 while running).
+        public var since: Double = 0
+        public var until: Double = 0
+        var key = ""
+    }
+
+    struct Running: Sendable {
+        var since: Double
+        var slot: Int?
+        var session: String
+    }
+
+    public let window: Double
+    /// An agent running for longer than this is forgotten (most likely its
+    /// session died without its SubagentStop or SessionEnd).
+    public let stale: Double
+    /// Seconds a finished agent keeps its slot before a waiting one takes it.
+    public let linger: Double
+    public private(set) var slots: [Slot]
+    private var running: [String: Running] = [:]
+    /// Running agents with no slot (more than the slots), oldest first.
+    private var waiting: [String] = []
+    private var starts: [Double] = []
+    private var finishes: [Double] = []
+
+    public init(slots: Int = 8, window: Double = 10, stale: Double = 7200, linger: Double = 2) {
+        self.slots = Array(repeating: Slot(), count: max(1, slots))
+        self.window = window
+        self.stale = stale
+        self.linger = linger
+    }
+
+    public var runningCount: Int { running.count }
+
+    /// Apply one line at widget time `t`. With `events` (a line that came
+    /// while the widget was open, not one read back from before) it
+    /// answers the events to give the movie: `start` and `finish`, each
+    /// at its time. A repeated SubagentStart for a running agent (Claude
+    /// Code sends one when a subagent resumes, and for each message an
+    /// agent-team teammate handles) and a SubagentStop for an agent not
+    /// running (a second stop, or one of Claude Code's internal agents,
+    /// which have no start) change nothing.
+    public mutating func apply(_ line: AgentLine, at t: Double, events: Bool) -> [(name: String, t: Double)] {
+        let key = line.session + "/" + line.agent
+        switch line.kind {
+        case .launch:
+            return []
+        case .start:
+            guard running[key] == nil else { return [] }
+            running[key] = Running(since: t, slot: nil, session: line.session)
+            starts.append(t)
+            if let s = freeSlot(now: t, force: true) {
+                place(key, in: s)
+            } else {
+                waiting.append(key)
+            }
+            return events ? [("start", t)] : []
+        case .stop:
+            guard running[key] != nil else { return [] }
+            finish(key, at: t)
+            return events ? [("finish", t)] : []
+        case .sessionEnd:
+            let keys = running.filter { $0.value.session == line.session }.map(\.key).sorted()
+            for k in keys { finish(k, at: t) }
+            return events ? keys.map { _ in ("finish", t) } : []
+        }
+    }
+
+    /// Time passes: forget stale agents, give a waiting agent a slot whose
+    /// agent finished more than `linger` ago, and drop counts older than
+    /// the window.
+    public mutating func advance(now: Double) {
+        for (k, r) in running where now - r.since > stale {
+            running[k] = nil
+            waiting.removeAll { $0 == k }
+            if let s = r.slot { slots[s] = Slot() }
+        }
+        while let k = waiting.first, let s = freeSlot(now: now, force: false) {
+            waiting.removeFirst()
+            place(k, in: s)
+        }
+        starts.removeAll { $0 < now - window }
+        finishes.removeAll { $0 < now - window }
+    }
+
+    /// The signals at widget time `now`, under `prefix`: `running`,
+    /// `started` and `finished` (in the last `window` seconds), `slots`,
+    /// and per slot K `slot.K` (0 empty, 1 running, 2 finished),
+    /// `since.K` and `until.K`.
+    public func signals(prefix p: String, now: Double) -> [(String, Double)] {
+        var out: [(String, Double)] = [
+            ("\(p).running", Double(running.count)),
+            ("\(p).started", Double(starts.filter { $0 >= now - window && $0 <= now }.count)),
+            ("\(p).finished", Double(finishes.filter { $0 >= now - window && $0 <= now }.count)),
+            ("\(p).slots", Double(slots.count)),
+        ]
+        for (i, s) in slots.enumerated() {
+            out.append(("\(p).slot.\(i)", s.state.rawValue))
+            out.append(("\(p).since.\(i)", s.since))
+            out.append(("\(p).until.\(i)", s.until))
+        }
+        return out
+    }
+
+    private mutating func finish(_ key: String, at t: Double) {
+        guard let r = running.removeValue(forKey: key) else { return }
+        finishes.append(t)
+        waiting.removeAll { $0 == key }
+        if let s = r.slot {
+            slots[s].state = .finished
+            slots[s].until = max(t, slots[s].since)
+        }
+    }
+
+    private mutating func place(_ key: String, in s: Int) {
+        guard let since = running[key]?.since else { return }
+        slots[s] = Slot(state: .running, since: since, until: 0, key: key)
+        running[key]?.slot = s
+    }
+
+    /// An empty slot, else (with `force`, or once its agent finished
+    /// `linger` ago) the one whose agent finished first.
+    private func freeSlot(now: Double, force: Bool) -> Int? {
+        if let i = slots.firstIndex(where: { $0.state == .empty }) { return i }
+        let done = slots.indices.filter { slots[$0].state == .finished && (force || now - slots[$0].until >= linger) }
+        return done.min { slots[$0].until < slots[$1].until }
+    }
+}
+
+/// Events for the movies, each with its time on the widget's clock and a
+/// sequence number, so each movie handle is given each event once.
+public struct EventLog: Sendable {
+    public struct Event: Equatable, Sendable {
+        public var seq: Int
+        public var name: String
+        public var t: Double
+    }
+
+    public let keep: Int
+    public private(set) var events: [Event] = []
+    public private(set) var lastSeq = 0
+
+    public init(keep: Int = 64) { self.keep = max(1, keep) }
+
+    public mutating func append(_ name: String, t: Double) {
+        lastSeq += 1
+        events.append(Event(seq: lastSeq, name: name, t: t))
+        if events.count >= 2 * keep { events.removeFirst(events.count - keep) }
+    }
+
+    public var isEmpty: Bool { events.isEmpty }
+}
+
+/// Which events one movie handle has been given; a new handle is given
+/// every event the log keeps.
+public struct EventCursor: Equatable, Sendable {
+    public private(set) var through = 0
+    public init() {}
+
+    public mutating func take(from log: EventLog) -> [EventLog.Event] {
+        let after = through
+        through = log.lastSeq
+        return log.events.filter { $0.seq > after }
+    }
+}
+
+/// A file feed's lines on the widget's clock. Live, a line's wall-clock
+/// time is mapped through the moment of the read (`wallNow` and the
+/// widget time `now` then), never later than `now`. A replay maps the
+/// recording's first line to the widget's time 0.
+public struct AgentClock: Sendable {
+    public var replay: Bool
+    public private(set) var replayBase: Double?
+
+    public init(replay: Bool) { self.replay = replay }
+
+    public mutating func widgetTime(_ line: AgentLine, wallNow: Double, now: Double) -> Double {
+        if replay {
+            let base = replayBase ?? line.t
+            replayBase = base
+            return line.t - base
+        }
+        return min(now, now - (wallNow - line.t))
+    }
+}

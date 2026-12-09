@@ -67,6 +67,20 @@
       "expect_error": true
     },
     {
+      "name": "agents",
+      "source": "../widgets/agents.ps",
+      "time": "run",
+      "menubar": { "params": { "Compact": 1 } },
+      "panel": { "height": 216 },
+      "signals": { "agents": { "feed": "file", "file": "../../agents/sample.jsonl", "replay": true } }
+    },
+    {
+      "name": "agents-no-file",
+      "source": "../widgets/agents.ps",
+      "menubar": { "params": { "Compact": 1 } },
+      "signals": { "agents": { "feed": "file", "file": "no-such-agents.jsonl" } }
+    },
+    {
       "name": "monitor",
       "source": "../widgets/monitor.ps",
       "time": "run",

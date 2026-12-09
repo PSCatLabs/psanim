@@ -113,3 +113,115 @@ final class SystemPoller {
         DispatchQueue.main.async { [weak self] in self?.onResult?(r, at, run) }
     }
 }
+
+/// Tails a `file` feed's JSON-lines file every `every` seconds on a
+/// background queue and hands each poll's new lines to the main thread,
+/// with the wall-clock and widget-clock times of the read, so the lines'
+/// wall-clock times can be put on the widget's clock. The position read
+/// to moves on only when the main thread takes the lines (`commit`): lines
+/// from a poll that is dropped (a stop came before they were delivered) or
+/// a read that timed out are read again, never lost. No poll starts while
+/// one's lines wait for the main thread, so none is read twice. A replay
+/// reads the whole file once, at the first poll.
+final class FilePoller {
+    let signal: String
+    let config: FeedConfig
+    let path: String
+    private let queue: DispatchQueue
+    private let reader: BoundedCall
+    private var timer: DispatchSourceTimer?
+    private let lock = NSLock()
+    // Under `lock`: where the next read starts, whether a poll's lines
+    // wait for the main thread, and whether the replay has been read.
+    private var position: TailPosition?
+    private var waiting = false
+    private var replayRead = false
+    /// On the main thread: the poll's lines (or why there are none), the
+    /// wall-clock time (seconds since 1970) and CACurrentMediaTime of the
+    /// read, and the run it belongs to (`run`). Call `commit` to keep them.
+    var onResult: ((Result<[String], FeedError>, Double, Double, Int) -> Void)?
+    /// Changes at every start and stop, as `FeedPoller.run` does.
+    private(set) var run = 0
+    private var pendingNext: TailPosition??
+
+    init(signal: String, config: FeedConfig, path: String, widget: String) {
+        self.signal = signal
+        self.config = config
+        self.path = path
+        let label = "psanim.file.\(widget).\(signal)"
+        queue = DispatchQueue(label: label, qos: .utility)
+        reader = BoundedCall(label: label + ".read")
+    }
+
+    func start() {
+        guard timer == nil else { return }
+        run += 1
+        let r = run
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now(), repeating: config.every, leeway: .milliseconds(Int(config.every * 100)))
+        t.setEventHandler { [weak self] in self?.poll(run: r) }
+        timer = t
+        t.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+        run += 1
+    }
+
+    /// On the main thread, for the result just delivered: keep its lines
+    /// (move the position past them) or not (read them again).
+    func finish(keep: Bool) {
+        lock.lock()
+        if keep, let next = pendingNext {
+            if config.replay { replayRead = true } else { position = next }
+        }
+        pendingNext = nil
+        waiting = false
+        lock.unlock()
+    }
+
+    private func poll(run: Int) {
+        lock.lock()
+        if waiting {
+            lock.unlock()
+            return
+        }
+        let from = position
+        let replay = config.replay
+        let done = replayRead
+        lock.unlock()
+        let path = self.path
+        let timeout = config.timeout
+        let result: Result<[String], FeedError>
+        var next: TailPosition??
+        if replay && done {
+            result = .success([])
+            next = .some(nil)
+        } else {
+            switch reader.run(timeout: timeout, { () -> Result<([String], TailPosition?), FeedError> in
+                if replay { return LineTail.readAll(path).map { ($0, nil) } }
+                return LineTail.read(path, after: from).map { ($0.lines, $0.next) }
+            }) {
+            case .done(.success(let r)):
+                result = .success(r.0)
+                next = .some(r.1)
+            case .done(.failure(let e)):
+                result = .failure(e)
+            case .timedOut, .stillRunning:
+                result = .failure(FeedError("reading \(path) took over \(formatNumber(timeout)) s; waiting for it to return"))
+            }
+        }
+        let wall = Date().timeIntervalSince1970
+        let at = CACurrentMediaTime()
+        lock.lock()
+        waiting = true
+        pendingNext = next
+        lock.unlock()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.onResult?(result, wall, at, run)
+        }
+    }
+}

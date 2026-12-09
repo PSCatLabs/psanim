@@ -275,7 +275,7 @@ Used when `place` has `desktop` or `floating`.
 
 | Key | What it does |
 |---|---|
-| `feed` | The kind: `clock`, `command`, `http`, `system` or `audio` (next section). |
+| `feed` | The kind: `clock`, `command`, `http`, `system`, `audio` or `file` (next section). |
 | `command` | For `command`: what to run, as you would type it in Terminal. |
 | `cwd` | For `command`: the folder to run it in. |
 | `url` | For `http`: the web address (http or https) to fetch JSON from. |
@@ -287,7 +287,7 @@ Used when `place` has `desktop` or `floating`.
 | `initial` | The number before the first answer comes. |
 | `metric` | For `system`: what to read (below). |
 | `interface` | For `system` with `net_in` or `net_out`: one network interface, such as `en0`, instead of all of them. |
-| `file` | For `audio`: a sound file to play and follow, instead of the microphone. |
+| `file` | For `audio`: a sound file to play and follow, instead of the microphone. For `file`: the file to follow. |
 | `bands` | For `audio`: how many bars of frequencies (default 16, 1 to 64). |
 | `play` | For `audio` with a `file`: `false` keeps it silent (default `true`). |
 | `loop` | For `audio` with a `file`: `false` stops at its end (default `true`: it starts again). |
@@ -305,6 +305,7 @@ name gets a feed that sets it.
 | `http` | A value from a JSON web address, every `every` seconds. | `{ "feed": "http", "url": "https://example.com/status.json", "path": "builds.0.state", "map": { "ok": 0, "broken": 100 } }` |
 | `system` | One of the Mac's own counters (`metric`, next table), every second. | `{ "feed": "system", "metric": "cpu" }` |
 | `audio` | Sound, as a loudness and a bank of frequency bars. | `{ "feed": "audio" }` |
+| `file` | Lines another program adds to a file. The one kind so far is Claude Code's agents starting and finishing, written by a hook: see [the agent visualizer](../../hosts/macos/README.md#the-agent-visualizer) for the widget, the hook and how to install it. | `{ "feed": "file", "file": "~/.local/state/psanim/agents.jsonl" }` |
 
 When a command fails (it exits with an error, runs out of time, or prints
 a word the map does not have), or a web address does not answer, the

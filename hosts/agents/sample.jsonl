@@ -1,0 +1,28 @@
+{"t":1796000000.4,"event":"PreToolUse","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","type":"Explore","desc":"Find the feed code"}
+{"t":1796000000.42,"event":"PreToolUse","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","type":"Explore","desc":"Find the widget tests"}
+{"t":1796000000.44,"event":"PreToolUse","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","type":"general-purpose","desc":"Read the hooks docs"}
+{"t":1796000000.5,"event":"SubagentStart","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a1f0c2","type":"Explore"}
+{"t":1796000000.61,"event":"SubagentStart","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a2b7d9","type":"Explore"}
+{"t":1796000000.72,"event":"SubagentStart","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a3e4f1","type":"general-purpose"}
+{"t":1796000004.1,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a2b7d9","type":"Explore"}
+{"t":1796000004.16,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a2b7d9","type":"Explore"}
+{"t":1796000006.0,"event":"PreToolUse","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","type":"Plan","desc":"Plan the change"}
+{"t":1796000006.2,"event":"SubagentStart","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a4c8e2","type":"Plan"}
+{"t":1796000009.0,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a1f0c2","type":"Explore"}
+{"t":1796000010.9,"event":"PreToolUse","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","type":"general-purpose","desc":"Review the tail"}
+{"t":1796000010.92,"event":"PreToolUse","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","type":"general-purpose","desc":"Review the tracker"}
+{"t":1796000010.94,"event":"PreToolUse","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","type":"general-purpose","desc":"Review the widget"}
+{"t":1796000011.0,"event":"SubagentStart","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a5d1b3","type":"general-purpose"}
+{"t":1796000011.15,"event":"SubagentStart","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a6f9a7","type":"general-purpose"}
+{"t":1796000011.3,"event":"SubagentStart","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a7c3e5","type":"general-purpose"}
+{"t":1796000014.0,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a3e4f1","type":"general-purpose"}
+{"t":1796000016.0,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a4c8e2","type":"Plan"}
+{"t":1796000018.0,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a5d1b3","type":"general-purpose"}
+{"t":1796000019.2,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a6f9a7","type":"general-purpose"}
+{"t":1796000020.5,"event":"PreToolUse","session":"8a2d7e44-61c3-4f0a-b8d2-5e9c3a1f7b26","type":"Explore","desc":"Survey the repo"}
+{"t":1796000020.6,"event":"SubagentStart","session":"8a2d7e44-61c3-4f0a-b8d2-5e9c3a1f7b26","agent":"b1a2c3","type":"Explore"}
+{"t":1796000022.0,"event":"SubagentStop","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","agent":"a7c3e5","type":"general-purpose"}
+{"t":1796000023.0,"event":"SubagentStart","session":"8a2d7e44-61c3-4f0a-b8d2-5e9c3a1f7b26","agent":"b2d4e6","type":"general-purpose"}
+{"t":1796000026.0,"event":"SubagentStop","session":"8a2d7e44-61c3-4f0a-b8d2-5e9c3a1f7b26","agent":"b1a2c3","type":"Explore"}
+{"t":1796000030.0,"event":"SessionEnd","session":"8a2d7e44-61c3-4f0a-b8d2-5e9c3a1f7b26","reason":"other"}
+{"t":1796000031.0,"event":"SessionEnd","session":"3f6c1a52-0b1e-4d55-9a7e-2c1f0e9d4b10","reason":"other"}

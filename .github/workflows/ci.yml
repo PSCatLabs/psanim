@@ -56,8 +56,9 @@ jobs:
         run: scripts/ffi_smoke.sh
 
   # Whether a pull request can change what `ffi-macos` tests: the FFI crate,
-  # the macOS host, the engine it wraps (sources, the libraries and catalog
-  # compiled in, which the host's widgets use; its manifest), the workspace
+  # the macOS host and the agents hook it tests (hosts/agents/), the engine
+  # it wraps (sources, the libraries and catalog compiled in, which the
+  # host's widgets use; its manifest), the workspace
   # manifests, the smoke script and this file. And what `wasm-smoke` tests:
   # the wasm crate, the same engine and manifests, the web player (web/,
   # whose modules the smoke imports), the movies it opens (hello.ps, the
@@ -99,7 +100,7 @@ jobs:
             { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; echo "msrv=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           printf '%s\n' "$files"
-          re='^(crates/psanim-ffi/|hosts/macos/|widgets/|crates/psanim/(src|lib|catalog|tests/physics)/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-ffi/|hosts/macos/|hosts/agents/|widgets/|crates/psanim/(src|lib|catalog|tests/physics)/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
           echo "ffi=$ffi" >> "$GITHUB_OUTPUT"

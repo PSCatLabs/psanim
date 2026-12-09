@@ -65,6 +65,8 @@ final class Surface {
     /// Which audio readings, and the audio feed's prefix (`audio`), if any.
     private var audioCursor = AudioCursor()
     private let audioPrefix: String?
+    /// Which of the widget's events (a file feed's) the movie has been given.
+    private var eventCursor = EventCursor()
     private(set) var lastError: MovieError?
     /// Frames rendered.
     private(set) var framesDrawn = 0
@@ -200,6 +202,7 @@ final class Surface {
                     self.lastPixels = nil
                     self.cursor = RecordCursor()   // a new handle: give it the whole window
                     self.audioCursor = AudioCursor()
+                    self.eventCursor = EventCursor()
                     self.pointerRec = PointerRecorder()
                     self.eventNames = []
                     self.eventRound = nil
@@ -236,7 +239,7 @@ final class Surface {
 
     /// One display-link tick while this surface is visible.
     func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
-              audio: AudioLog = AudioLog(), wave: () -> AudioWaveBanks? = { nil })
+              audio: AudioLog = AudioLog(), wave: () -> AudioWaveBanks? = { nil }, events: EventLog = EventLog())
     {
         if loading || gaveUp { return }
         if let r = retry {
@@ -278,6 +281,10 @@ final class Surface {
             audioOnsets = a.onsets.map { p.movieTime($0) }
             waveBanks = wave()
         }
+        // A file feed's events (an agent started, one finished), each at
+        // its time; a new handle is given every event the log keeps.
+        let newEvents = events.isEmpty ? [] : eventCursor.take(from: events).map { ($0.name, p.movieTime($0.t)) }
+        for (name, _) in newEvents { eventNames.insert(name) }
         var signals = signals
         if let latest = log.latestTime {
             signals.append(("sampletime", p.movieTime(latest)))
@@ -305,6 +312,7 @@ final class Surface {
                     movie.setSignalBank(prefix + ".wave.r", w.right)
                 }
             }
+            for (name, t) in newEvents { movie.event(name, at: t) }
             for (k, v) in signals { movie.setSignal(k, v) }
             // The engine knows this frame would be the picture already
             // shown (it read no clock, or the same time, and none of the
