@@ -246,10 +246,10 @@ jobs:
   # workspace on the toolchain `rust-version` names in the workspace
   # Cargo.toml, read from there so raising it raises this job with it, and
   # `--locked`, so it checks the dependency versions the lock holds (a
-  # dependency that needs a newer Rust fails here, not in a user's build).
+  # dependency that needs a newer Rust fails here, not at a release).
   # Not the gate: no fmt, clippy or tests (their lints and dev-dependencies
   # are the pinned toolchain's business, and the tests would double the
-  # time), and no rust-cache, a cold check takes about a minute. To raise the
+  # time), and no rust-cache: a check alone is cheap. To raise the
   # minimum, change `rust-version` in Cargo.toml and say why in the pull
   # request; README.md ("Build") and docs/RELEASING.md say it too.
   msrv:
