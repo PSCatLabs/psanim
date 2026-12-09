@@ -719,7 +719,9 @@ Xcode; Swift Testing ships with them), one external display at scale
   start-up). 600 s, before the wrap fix: 0 in (the Wi-Fi counter, which
   this process gets as 32 bits, wrapped in the interval: a probe read
   555,512,832 where `netstat` read 387,102,591,418, the same modulo
-  2^32) and 47.3 KB/s out against 47.1. The menu-bar app with `--timer
+  2^32) and 47.3 KB/s out against 47.1; after it, 679 KB/s in and 43.4
+  KB/s out against 672 and 43.2 over 611.9 s (no wrap fell in that
+  interval: the wrap itself is checked by the unit test). The menu-bar app with `--timer
   --stats` ran a monitor and a monitor whose `system` feeds had a
   `timeout` of 0.000001 s for about 250 s, eight `yes` processes loading
   the CPU, and was stopped by PID: the monitor drew 249 frames, one a
