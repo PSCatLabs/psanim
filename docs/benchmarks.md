@@ -218,6 +218,132 @@ Chromium, one thread, `scripts/wasm_smoke.mjs` and the playground:
 | the playground's pointer example (300 strokes) | 640x360 | 2.5 ms |
 | gallery/epicycles | 640x360 | 14 ms |
 
+## Pachinko in a browser (#392)
+
+#363 asked that about 30 balls stay at about 4 ms a frame in Chrome. PR
+#379 had measured only natively (Starfall 2.59 ms, Abyss 3.60 ms, the
+default held stream). `scripts/bench_chrome.mjs` measures both games in
+a browser and runs `psanim bench` on the same programs beside it.
+
+Conditions, all of them:
+
+- **Machine and tools.** Apple M4 (4 performance and 6 efficiency
+  cores), 16 GB, macOS 27.2.1, measured 2026-12-08 on a shared
+  machine (the 1-minute load average read 6 to 17 at the start of a run).
+  Rust 1.100.1 (the toolchain `SDLC.md` pins), `main` at `6e26c0a`,
+  `scripts/build_wasm.sh` (a 17.4 MB module) and `cargo build --release`.
+  Browser: Playwright 1.65.2's headless Chromium, "Chrome Headless Shell"
+  159.0.8154.6 (the browser CI runs), never a desktop Chrome. Its
+  animation frames follow a 60 Hz timer, not a display's vsync.
+- **The page.** `<psanim-widget time="run" fps="30" scale="1">` with the
+  engine in the widget's Worker (the default), 300x420 pixels, in a
+  headless page of its own, one per run. The site's pachinko page puts
+  the widget in a slot up to 400 pixels wide, which the widget scales to
+  about 1.33 pixels a unit on a 1x display and 2 on a 2x one: between
+  this table and the next. The script wraps the driver's
+  `frame` call and records, for every frame the widget draws, the
+  `ms` the Worker reports: the engine's time for the steps and the
+  render, and the conversion of the frame to straight RGBA that the
+  wasm's `render` does and native `render_frame` does not (a 300x420
+  frame: not measured apart), and not the
+  `putImageData`. It also records the page's side of the call (the round
+  trip) and the gaps between the page's own animation frames. The
+  Worker's clock reads in steps of 0.1 ms.
+- **The stream.** `Auto=1`, the knob held for ever. Frames from movie
+  second 10 on are timed: 600 of them, 20 seconds, the same window in
+  both arms (the one run in which the widget skipped a frame times the
+  next frame in its place) (native: `--from 10 --count 600 -j 1 --scale 1`, the same
+  program text). The widget skips no frame in 11 of 12 runs (the other
+  skipped one in 600), so each run times every frame of its window.
+- **The balls.** The world's count, measured over the same 600 frames in
+  the browser and natively, which agree in every statistic (minimum,
+  median, mean, p95, maximum) of the world's, the hand's and the tray's
+  count, as a deterministic replay should. The widgets' default stream is about 13 balls
+  on Starfall's board and 10 on Abyss's, so the 30-ball stream is a
+  denser one: `Interval=0.1` on Starfall; on Abyss, which has no such
+  param, a copy with its `/Launcher` `/Interval` at 0.07 and `Start=1000`,
+  or the 100 balls in hand run out inside the window.
+
+| Stream | Balls on the board, median (min to max) | In hand, median | Tray balls, median |
+|---|---|---|---|
+| Starfall, default | 13 (10 to 17) | 117 | 117 |
+| Starfall, 30 balls | 29 (26 to 34) | 93 | 93 |
+| Abyss, default | 10 (7 to 13) | 77 | 77 |
+| Abyss, 30 balls | 33 (29 to 38) | 898 | 185 (the cap is 180) |
+
+Median engine ms a frame over 600 frames, at scale 1, three interleaved
+rounds (Chrome, then native, for each stream in turn; the three runs'
+figures are shown, in round order):
+
+| Stream | Chrome median | Chrome p95 | Chrome max | Native median | Native p95 | Chrome / native |
+|---|---|---|---|---|---|---|
+| Starfall, default | 4.8, 4.7, 4.8 | 5.3, 5.3, 5.4 | 20.7, 6.0, 14.6 | 3.24, 3.81, 3.27 | 5.7, 6.3, 5.7 | 1.48, 1.23, 1.47 |
+| **Starfall, 30 balls** | **5.1, 5.1, 5.1** | 6.0, 6.0, 6.1 | 17.4, 6.3, 6.5 | 3.64, 3.71, 3.63 | 6.0, 6.2, 6.1 | 1.40, 1.37, 1.40 |
+| Abyss, default | 6.0, 6.0, 6.0 | 6.3, 6.3, 6.3 | 7.0, 10.8, 25.1 | 4.17, 4.29, 4.15 | 8.0, 8.0, 7.1 | 1.44, 1.40, 1.44 |
+| **Abyss, 30 balls** | **8.0, 8.0, 8.0** | 8.3, 8.4, 8.3 | 43.7, 12.9, 15.7 | 5.59, 5.56, 5.54 | 9.6, 9.2, 9.0 | 1.43, 1.44, 1.45 |
+
+The page's animation-frame gaps over the same windows: median 16.7 ms,
+p95 16.7 to 16.8 ms in every run. One gap in a run was 33 ms (a dropped
+frame) in 5 of the 12 runs, none longer, so the engine in its Worker
+did not stall the page at this size. The round trip the page sees (the
+call, the Worker, the `putImageData`) is 0.1 ms more than the engine's
+time.
+
+**The 4 ms target is not met in the browser.** At 30 balls Starfall
+takes 5.1 ms a frame in Chrome and Abyss 8.0, a frame budget of 33 ms
+used about 15% and 24%. Native, on this machine and now, is 3.6 and 5.6
+ms: the browser costs 1.4 to 1.5 times the native frame, close to the
+1.5 to 2 times `docs/wasm.md` gives for a movie, and the native frame
+alone is already near 4 ms. The same native bench read 2.59 ms and 3.60
+ms for the default stream in #379 (on an M4; its load and frame window
+are not recorded), and reads 3.2 to 3.8 and 4.2 to 4.3 ms today: compare
+the ratios, not the absolute times. Thirty balls instead of 13 add 0.3 ms
+in Chrome on Starfall (3.2 to 3.6 ms native), so the balls are not most of
+that frame. Abyss gains 2.0 ms (1.4 native) from 10 balls to 33, and its
+tray goes from 77 to 185 balls too. A native-only check separates them:
+the default stream with `--param Start=1000` (a full tray, still 10 balls on the
+board) took 4.96, 4.79 and 4.85 ms against 4.12, 4.01 and 3.98 with the
+default `Start=100`, so about 0.8 of that 1.4 ms is the tray. Where the
+rest of either frame goes was not measured.
+
+At scale 2 (what a page on a 2x display asks for, 600x840 pixels), the
+same script, three rounds:
+
+| Stream | Chrome median | Native median | Chrome / native |
+|---|---|---|---|
+| Starfall, default | 7.9, 7.9, 7.9 | 4.92, 5.00, 4.94 | 1.61, 1.58, 1.60 |
+| Starfall, 30 balls | 8.2, 8.2, 8.3 | 5.66, 5.55, 5.66 | 1.45, 1.48, 1.47 |
+| Abyss, default | 12.1, 12.1, 12.1 | 8.27, 8.35, 8.43 | 1.46, 1.45, 1.44 |
+| Abyss, 30 balls | 14.8, 14.7, 14.8 | 10.35, 10.16, 10.32 | 1.43, 1.45, 1.43 |
+
+The same frame takes 1.6 to 2 times as long at four times the pixels. Abyss at
+30 balls is the one stream where the page's animation frames began to
+drop: 17, 216 and 126 gaps of more than 20 ms in the three runs (the
+others had at most 2).
+
+Reading it, and what this is not:
+
+- **Spread.** The Chrome medians agree to 0.1 ms across the rounds
+  though the load average ran from 6 to 17; the native medians moved
+  more (Starfall's second round read 3.81 against 3.24 and 3.27 for the
+  default stream), so the ratio moves with the native arm. A first
+  build with Rust 1.96.1 gave the same Chrome medians to 0.1 ms.
+- **The ratio is the page as played against `psanim bench` flat out.**
+  The widget asks for a frame 30 times a second, so its engine rests
+  between frames; `bench` renders back to back. The 1.4 to 1.5 times is
+  everything that differs (wasm against native code, the pixel
+  conversion, and a paced Worker against a hot loop), not the wasm's cost alone.
+- **One machine, one browser.** An M4 is a fast machine; the figures say
+  nothing of a phone or an x86 laptop, of Firefox or Safari, or of a
+  page with a visible window and a GPU compositor. The Chromium here is
+  the headless shell.
+- **Timer.** `performance.now` in a Worker reads in 0.1 ms steps, so a
+  median is good to about that.
+- **Repeat it.** `scripts/build_wasm.sh && cargo build --release -p
+  psanim-cli`, then `PLAYWRIGHT_DIR=<the playwright package> node
+  scripts/bench_chrome.mjs --runs 3 --json out.json` (`--scale 2` for the
+  second table; the script's header lists the rest).
+
 ## Particles
 
 `particles` at 1280x720 on one core, `psanim bench` (median ms a frame,
