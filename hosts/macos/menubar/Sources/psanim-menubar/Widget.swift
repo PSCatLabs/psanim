@@ -86,13 +86,19 @@ final class Widget: NSObject, NSPopoverDelegate {
                 audioFeed = a
             case .command, .http:
                 let p = FeedPoller(signal: name, config: feed, widget: config.name)
-                p.onResult = { [weak self] n, r in self?.feedResult(n, r) }
+                p.onResult = { [weak self, weak p] n, r, at, run in
+                    guard let p, run == p.run else { return }   // from before a stop
+                    self?.feedResult(n, r, at: at)
+                }
                 pollers.append(p)
             }
         }
         for (every, group) in system.sorted(by: { $0.key < $1.key }) {
             let p = SystemPoller(signals: group, every: every, widget: config.name)
-            p.onResult = { [weak self] r in self?.systemResult(r) }
+            p.onResult = { [weak self, weak p] r, at, run in
+                guard let p, run == p.run else { return }   // from before a stop
+                self?.systemResult(r, at: at)
+            }
             systemPollers.append(p)
         }
         if let button = item?.button {
@@ -206,7 +212,11 @@ final class Widget: NSObject, NSPopoverDelegate {
         audioFeed?.start()
     }
 
+    /// Stopped (sleep, a screen lock): the widget's clock runs on, so the
+    /// recorded readings have a gap here, and `samplestart` says where
+    /// they resume, so a movie does not draw a line across it.
     func stopFeeds() {
+        log.markGap(at: CACurrentMediaTime() - t0)
         pollers.forEach { $0.stop() }
         systemPollers.forEach { $0.stop() }
         audioFeed?.stop()
@@ -226,15 +236,15 @@ final class Widget: NSObject, NSPopoverDelegate {
         updateStatus()
     }
 
-    private func feedResult(_ name: String, _ r: Result<Double, FeedError>) {
+    private func feedResult(_ name: String, _ r: Result<Double, FeedError>, at: CFTimeInterval) {
         switch r {
-        case .success(let v): took([(name, v)])
+        case .success(let v): took([(name, v)], at: at)
         case .failure(let e): failed(name, e.message)
         }
         updateStatus()
     }
 
-    private func systemResult(_ results: [(String, SystemValue)]) {
+    private func systemResult(_ results: [(String, SystemValue)], at: CFTimeInterval) {
         var values: [(String, Double)] = []
         for (name, r) in results {
             switch r {
@@ -250,17 +260,19 @@ final class Widget: NSObject, NSPopoverDelegate {
                     FileHandle.standardError.write(Data("psanim-menubar: \(config.name): feed \(name): \(why); left unset\n".utf8))
                 }
                 feedAbsent[name] = why
+                feedErrors[name] = nil   // read, so not stale (after a reading that timed out)
             case .failure(let e):
                 failed(name, e.message)
             }
         }
-        took(values)
+        took(values, at: at)
         updateStatus()
     }
 
-    /// New values: recorded with the time they came, or held until the next.
-    private func took(_ values: [(String, Double)]) {
-        let t = CACurrentMediaTime() - t0
+    /// New values read at `at` (CACurrentMediaTime): recorded with that
+    /// time, or held until the next.
+    private func took(_ values: [(String, Double)], at: CFTimeInterval) {
+        let t = at - t0
         var changed = false
         for (name, v) in values {
             feedErrors[name] = nil

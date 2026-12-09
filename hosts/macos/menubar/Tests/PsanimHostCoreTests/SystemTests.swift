@@ -115,12 +115,32 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
 }
 
 @Test func networkCountersThatResetOrAppearAddNothing() {
-    let a = ["en0": NetCounters(bytesIn: 9000, bytesOut: 9000)]
-    let b = ["en0": NetCounters(bytesIn: 100, bytesOut: 9100),         // in reset, out +100
+    let a = ["en0": NetCounters(bytesIn: 9000, bytesOut: 9000, packetsIn: 90, packetsOut: 90)]
+    let b = ["en0": NetCounters(bytesIn: 100, bytesOut: 9100, packetsIn: 1, packetsOut: 91),   // in reset, out +100
              "en5": NetCounters(bytesIn: 1 << 40, bytesOut: 1 << 40)]   // new: its whole count is not a rate
     let r = netRates(a, b, dt: 1)!
     #expect(r.bytesIn == 0)
     #expect(r.bytesOut == 100)
+    // Over a minute too: the packets went back with the bytes, so a reset, not a wrap.
+    #expect(netRates(a, b, dt: 60)!.bytesIn == 0)
+}
+
+@Test func aCounterThatWrapsAt32BitsCountsWhatPassed() {
+    let top: UInt64 = (1 << 32) - 1000
+    // Seen on macOS 27.2: the counters this process gets wrap at 2^32.
+    let a = ["en1": NetCounters(bytesIn: top, bytesOut: 5000, packetsIn: 100, packetsOut: 10)]
+    let b = ["en1": NetCounters(bytesIn: 4000, bytesOut: 6000, packetsIn: 105, packetsOut: 11)]
+    let r = netRates(a, b, dt: 2)!
+    #expect(r.bytesIn == 2500)     // (1000 to the wrap + 4000) / 2
+    #expect(r.bytesOut == 500)
+    #expect(counterDelta(top, 4000, dt: 1, packetsBack: false) == 5000)
+    #expect(counterDelta(top, 4000, dt: 1, packetsBack: true) == 0)              // packets back too: a reset
+    #expect(counterDelta(9000, 100, dt: 1, packetsBack: false) == 0)             // 4 GB in a second: a reset
+    #expect(counterDelta(9000, 100, dt: 60, packetsBack: true) == 0)             // a reset over a minute
+    #expect(counterDelta(1 << 40, 100, dt: 600, packetsBack: false) == 0)        // a 64-bit count going back
+    // 3 GB across a wrap in 600 s (5 MB/s): a wrap, though the step back is under half the range.
+    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 600, packetsBack: false) == 3_000_000_000)
+    #expect(counterDelta(3_000_000_000, 1_705_032_704, dt: 1, packetsBack: false) == 0)  // 3 GB in a second
 }
 
 @Test func virtualInterfacesAreLeftOutOfTheSum() {
@@ -320,6 +340,99 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     // A fresh cursor (a reloaded movie) gets the window.
     var c3 = RecordCursor()
     #expect(c3.take(from: l2).map(\.value) == [7, 8])
+}
+
+@Test func aGapIsMarkedAtTheFirstReadingAfterIt() {
+    var log = SignalLog()
+    log.append("x", t: 1, value: 1)
+    #expect(log.continuousSince == nil)
+    #expect(log.samplesStart == 0)   // no gap yet: from the widget's start
+    log.markGap(at: 2)
+    // Sampled before the stop, delivered after: still before the gap.
+    log.append("x", t: 1.5, value: 2)
+    #expect(log.samplesStart == 0)
+    log.markGap(at: 3)               // a second stop before any reading keeps the first
+    log.append("x", t: 10, value: 3)
+    #expect(log.continuousSince == 10)
+    log.append("x", t: 11, value: 4)
+    #expect(log.samplesStart == 10)  // later readings do not move it
+    log.markGap(at: 12)
+    #expect(log.samplesStart == 10)  // until one comes after the next gap
+    log.append("x", t: 20, value: 5)
+    #expect(log.samplesStart == 20)
+}
+
+@Test func aSlowerSignalMovesTheGapToItsFirstReading() {
+    var log = SignalLog()
+    log.append("mem", t: 1, value: 1)
+    log.append("net", t: 1, value: 1)
+    log.markGap(at: 5)
+    log.append("mem", t: 30, value: 2)     // read every second: back at once
+    #expect(log.samplesStart == 30)
+    log.append("mem", t: 31, value: 2)
+    log.append("net", t: 90, value: 3)     // read every minute: its first rate a minute on
+    #expect(log.samplesStart == 90)        // so net is not joined across the gap
+    log.append("net", t: 150, value: 3)
+    #expect(log.samplesStart == 90)
+}
+
+// MARK: a call with a time limit
+
+@Test func aBoundedCallGivesAnAnswerInTime() {
+    let call = BoundedCall(label: "test.bounded.fast")
+    guard case .done(let v) = call.run(timeout: 5, { 42 }) else { Issue.record("not done"); return }
+    #expect(v == 42)
+    #expect(!call.busy)
+}
+
+@Test func aHungCallTimesOutAndNoneStartsUntilItReturns() {
+    let call = BoundedCall(label: "test.bounded.hung")
+    let release = DispatchSemaphore(value: 0)
+    let returned = DispatchSemaphore(value: 0)
+    // Blocked until released: a wedged Mach or IOKit call.
+    let first = call.run(timeout: 0.05) { () -> Int in
+        release.wait()
+        returned.signal()
+        return 1
+    }
+    guard case .timedOut = first else { Issue.record("expected a timeout, got \(first)"); return }
+    #expect(call.busy)
+    // While it hangs nothing else starts, and the answer is immediate.
+    let started = ManagedAtomicFlag()
+    let second = call.run(timeout: 5) { () -> Int in started.set(); return 2 }
+    guard case .stillRunning = second else { Issue.record("expected stillRunning, got \(second)"); return }
+    release.signal()
+    returned.wait()
+    // The late call has returned (its answer dropped): the next one runs.
+    var third: BoundedCall.Outcome<Int> = .stillRunning
+    for _ in 0..<100 {
+        third = call.run(timeout: 5) { 3 }
+        if case .stillRunning = third { Thread.sleep(forTimeInterval: 0.01) } else { break }
+    }
+    guard case .done(let v) = third else { Issue.record("expected done, got \(third)"); return }
+    #expect(v == 3)
+    #expect(!started.isSet)
+}
+
+/// A flag set from another thread.
+private final class ManagedAtomicFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+@Test func aTimedOutReadingFailsEverySignalAndForgetsTheLastSample() throws {
+    var group = SystemGroup(signals: [("c", try feed(#"{"feed": "system", "metric": "cpu"}"#))])
+    var s = SystemSample(time: 0)
+    s.cpu = [CPUTicks(user: 0, system: 0, idle: 0, nice: 0)]
+    _ = group.values(s)
+    let r = group.failAll(FeedError("slow"))
+    #expect(r.count == 1 && r[0].0 == "c" && r[0].1 == .failure(FeedError("slow")))
+    // The next sample is a first one again: no rate over the hang.
+    s.time = 5
+    s.cpu = [CPUTicks(user: 10, system: 0, idle: 10, nice: 0)]
+    #expect(group.values(s)[0].1 == .pending)
 }
 
 extension SystemValue {

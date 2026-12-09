@@ -109,12 +109,17 @@ public func pressureLevel(_ raw: Int32) -> Double {
     raw >= 4 ? 2 : raw >= 2 ? 1 : 0
 }
 
-/// One interface's byte counters (64-bit).
+/// One interface's byte and packet counters.
 public struct NetCounters: Equatable, Sendable {
     public var bytesIn: UInt64, bytesOut: UInt64
-    public init(bytesIn: UInt64, bytesOut: UInt64) {
+    /// The packets, which tell a reset (they go back too) from a byte
+    /// counter's wrap (they go on).
+    public var packetsIn: UInt64, packetsOut: UInt64
+    public init(bytesIn: UInt64, bytesOut: UInt64, packetsIn: UInt64 = 0, packetsOut: UInt64 = 0) {
         self.bytesIn = bytesIn
         self.bytesOut = bytesOut
+        self.packetsIn = packetsIn
+        self.packetsOut = packetsOut
     }
 }
 
@@ -136,19 +141,40 @@ public func countedByDefault(_ name: String) -> Bool {
     }
 }
 
+/// The fastest a counted interface carries, bytes a second (10 Gbit/s
+/// Ethernet; the Thunderbolt bridge is not counted by default).
+public let fastestLink = 1.25e9
+
+/// The bytes between two readings of one counter, `dt` seconds apart. The
+/// counters are 64-bit, but this process is given only their low 32 bits
+/// (macOS 27.2: `NET_RT_IFLIST2` gives `netstat`, a system binary, the
+/// whole count), so a byte counter wraps every 4 GB. A step back between
+/// two 32-bit values is a wrap when the interface's packet counter went
+/// on (`packetsBack` false) and the bytes across it are no more than
+/// `fastestLink` could carry in `dt`. Otherwise it is a reset (a new
+/// interface of the same name starts its counters, packets too, at 0) and
+/// counts nothing.
+public func counterDelta(_ a: UInt64, _ b: UInt64, dt: Double, packetsBack: Bool) -> UInt64 {
+    if b >= a { return b - a }
+    let range: UInt64 = 1 << 32
+    guard a < range, !packetsBack else { return 0 }
+    let wrapped = range - a + b
+    return Double(wrapped) <= fastestLink * dt ? wrapped : 0
+}
+
 /// Bytes a second in and out between two readings, over the interfaces
-/// present in both: the one named, or every one `countedByDefault`. An
-/// interface whose counter went down (reset, or a new interface of the
-/// same name) adds nothing; one that came or went adds nothing either.
-/// nil when `dt` is not positive.
+/// present in both: the one named, or every one `countedByDefault`. A
+/// counter that wrapped counts what passed (`counterDelta`); one reset (a
+/// new interface of the same name) adds nothing, nor does an interface
+/// that came or went. nil when `dt` is not positive.
 public func netRates(_ prev: [String: NetCounters], _ cur: [String: NetCounters], dt: Double,
                      interface: String? = nil) -> (bytesIn: Double, bytesOut: Double)? {
     guard dt > 0 else { return nil }
     var din: UInt64 = 0, dout: UInt64 = 0
     for (name, b) in cur where interface.map({ name == $0 }) ?? countedByDefault(name) {
         guard let a = prev[name] else { continue }
-        if b.bytesIn >= a.bytesIn { din += b.bytesIn - a.bytesIn }
-        if b.bytesOut >= a.bytesOut { dout += b.bytesOut - a.bytesOut }
+        din += counterDelta(a.bytesIn, b.bytesIn, dt: dt, packetsBack: b.packetsIn < a.packetsIn)
+        dout += counterDelta(a.bytesOut, b.bytesOut, dt: dt, packetsBack: b.packetsOut < a.packetsOut)
     }
     return (Double(din) / dt, Double(dout) / dt)
 }
@@ -379,7 +405,9 @@ public enum SystemReader {
                     let h2 = raw.loadUnaligned(fromByteOffset: off, as: if_msghdr2.self)
                     if h2.ifm_flags & IFF_LOOPBACK == 0, if_indextoname(UInt32(h2.ifm_index), &name) != nil {
                         let n = String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                        out[n] = NetCounters(bytesIn: h2.ifm_data.ifi_ibytes, bytesOut: h2.ifm_data.ifi_obytes)
+                        let d = h2.ifm_data
+                        out[n] = NetCounters(bytesIn: d.ifi_ibytes, bytesOut: d.ifi_obytes,
+                                             packetsIn: d.ifi_ipackets, packetsOut: d.ifi_opackets)
                     }
                 }
                 off += msglen
@@ -411,7 +439,9 @@ public enum SystemReader {
 /// what they need, then each signal's value against the reading before.
 public struct SystemGroup {
     public let signals: [(name: String, feed: FeedConfig)]
-    private let metrics: [SystemMetric]
+    /// What the signals read: a caller that samples on another thread
+    /// (`BoundedCall`) passes it to `SystemReader.sample`, then the sample to `values`.
+    public let metrics: [SystemMetric]
     private var prev: SystemSample?
 
     public init(signals: [(name: String, feed: FeedConfig)]) {
@@ -422,6 +452,13 @@ public struct SystemGroup {
     /// Take a sample and give each signal's value.
     public mutating func poll(now: Double = ProcessInfo.processInfo.systemUptime) -> [(String, SystemValue)] {
         values(SystemReader.sample(metrics, now: now))
+    }
+
+    /// Every signal failed with `error` (a reading that timed out): the
+    /// last sample is forgotten, so the next rate is over one interval.
+    public mutating func failAll(_ error: FeedError) -> [(String, SystemValue)] {
+        prev = nil
+        return signals.map { ($0.name, .failure(error)) }
     }
 
     /// Each signal's value for `sample`, which becomes the previous one.
