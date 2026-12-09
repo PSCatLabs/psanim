@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the native static library (crates/psanim-ffi), compile the C smoke
-# test against its header, and run it. CI runs this on Linux and macOS.
+# test against its header, and run it. CI runs this on Linux and macOS;
+# scripts/ffi_smoke.ps1 does the same with MSVC on Windows.
 #
 #   scripts/ffi_smoke.sh              the smoke test
 #   scripts/ffi_smoke.sh bench 300    time per frame of the digital clock

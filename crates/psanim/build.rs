@@ -26,6 +26,11 @@ fn main() {
     let here = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let through_link = here.join("catalog/visualizers");
     let in_repo = here.join("../../widgets/visualizers");
+    // Only a directory that is there: a path that is missing counts as
+    // changed on every build, and would rebuild the crate each time.
+    if in_repo.exists() {
+        println!("cargo:rerun-if-changed={}", in_repo.display());
+    }
     let dir = if through_link.join(MARK).is_file() {
         through_link
     } else if in_repo.join(MARK).is_file() {

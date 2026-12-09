@@ -4,8 +4,9 @@
 # check, `ci-ok` (#397), the last job here: it needs every other job.
 #
 # `test-macos` and `test-windows` (#2) run clippy and the whole test suite
-# on the other two platforms; `ffi-macos` (the macOS runner, slow to queue)
-# the FFI and the menu-bar host; `wasm-smoke` the browser engine in Node.
+# on the other two platforms (`test-windows` also the C smoke test, #393);
+# `ffi-macos` (the macOS runner, slow to queue) the FFI and the menu-bar
+# host; `wasm-smoke` the browser engine in Node.
 # They run on every push to main or a release-* branch and every manual
 # run, but on a pull request only when the pull request can change what
 # they test (#226, #252): the `changes` job decides, and a pull request
@@ -147,11 +148,15 @@ jobs:
         run: cargo test --release --no-fail-fast
 
   # The same on Windows (#2), with the MSVC toolchain. Every step runs in
-  # Git's bash, so a failed command fails its step and the tests that run
-  # `sh` find it. Symlinks are checked out as links (the catalog compiles
-  # the visualizers in through one: docs/roadmap.md, "Platform"). ffmpeg
-  # comes from Chocolatey. The C smoke test does not run here (it needs a
-  # POSIX C compiler). Not a required check.
+  # Git's bash unless it names a shell, so a failed command fails its step
+  # and the tests that run `sh` find it. Symlinks are checked out as links
+  # (the catalog reads the visualizers through one), and the step after the
+  # tests builds a checkout that has none (#393). ffmpeg comes from
+  # Chocolatey. The tests include the launcher's `.cmd` and `.ps1` and the
+  # Job Object that makes a cancelled render kill its ffmpeg (#393). The C
+  # smoke test is built with MSVC after the tests (scripts/ffi_smoke.ps1,
+  # #393). The steps after the tests run even when the tests failed
+  # (`!cancelled()`), so one run reports them all. Not a required check.
   test-windows:
     needs: changes
     if: needs.changes.outputs.platforms == 'true'
@@ -177,6 +182,29 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test --release --no-fail-fast
+      # A checkout that cannot make symlinks (Windows without Developer Mode)
+      # writes crates/psanim/catalog/visualizers as a plain file: the build
+      # reads the visualizers from widgets/visualizers then (build.rs), and
+      # says what to do when they are not there either (#393).
+      - name: Builds from a checkout without symlinks
+        if: ${{ !cancelled() }}
+        run: |
+          nosym="$RUNNER_TEMP/nosymlinks"
+          git -c core.symlinks=false worktree add --detach "$nosym" HEAD
+          test -f "$nosym/crates/psanim/catalog/visualizers"
+          cd "$nosym"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          cargo check -p psanim
+          mv widgets/visualizers widgets/visualizers.gone
+          if cargo check -p psanim > "$RUNNER_TEMP/nosymlinks.log" 2>&1; then
+            echo "::error::the build passed with no visualizers anywhere"; exit 1
+          fi
+          grep -F "the audio visualizers were not found" "$RUNNER_TEMP/nosymlinks.log"
+      # After the tests, never alongside them (both use target\release).
+      - name: FFI smoke (C, MSVC)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: scripts/ffi_smoke.ps1
 
   # The same C smoke test on macOS, and the menu-bar widget host (#161,
   # hosts/macos/) that links the library: built with SwiftPM, its Swift
