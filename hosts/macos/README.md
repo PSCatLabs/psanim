@@ -617,31 +617,41 @@ each); or `--full-screen NAME [--screen N]` at launch.
   height in points times the screen's scale) with premultiplied output.
   The RGBA bytes become a `CGImage` (`premultipliedLast`, big-endian)
   without conversion. A screen change re-renders at the new size.
-- **Where a menu-bar frame's time goes** (#273). Each new picture set
-  on the status item's button costs about 7 to 12 ms of CPU (macOS 27.2,
-  one display at scale 1), almost all of it in AppKit, not in the host
-  or the movie. On this macOS a status item is shown through a
-  *replicant*: after each change AppKit draws the button again into a
-  bitmap (`-[NSStatusItem _updateReplicants]`,
-  `_redrawReplicantSnapshot:sourceView:`), the replicant's image view
-  draws that snapshot, the variable-length item is laid out again, and
-  the item's scene is sent its new settings with an animation fence
-  (`-[NSSceneStatusItem _setSelectedContentFrame:options:]`). In a 20 s
-  `sample` at 30 fps, the movie's worker thread, the frame queue and the
-  host's own main-thread code were about a tenth of the busy samples,
-  for the 360 by 180 view and for the 40 by 20 one alike; the replicant
-  update and the Core Animation commit that redraws the button were the
-  rest. So the cost is mostly a fixed amount per picture set, with a
-  smaller part that grows with the picture's size. What the host
-  controls is the number of pictures: a frame whose pixels did
-  not change is not set (the visualizer's menu-bar view skips about
-  half its frames that way), and a frame the engine knows would not
-  change is not rendered. Three changes to how the picture is handed
-  over were measured and none lowered the cost: the `CGImage` in
-  CoreGraphics' native byte order (BGRA, alpha first, little-endian),
-  a fixed item length, and the picture in a layer under the button
-  (which AppKit snapshots the same way). An open popover's panel view is
-  not a status item and costs little beside it. ("What was run", #273.)
+- **Where a menu-bar frame's time goes** (#273). An image set on the
+  status item's button costs AppKit a snapshot of the button for every
+  *replicant* of the item: a copy of the item in a status-bar window of
+  its own, off screen (`-[NSStatusItem _updateReplicants]`, then
+  `_redrawReplicantSnapshot:sourceView:` once per replicant, each drawn
+  again by its `NSStatusItemReplicantImageView`). The Mac measured has
+  ten Spaces and one display, and its items have 20 replicants each: 20
+  snapshots for each picture, about 5 to 12 ms of CPU (macOS 27.2, scale
+  1), against about a tenth of that in the movie, the frame queue and the
+  host's own code. The replicants look tied to the Spaces, so a Mac with
+  fewer may pay less; that was not measured.
+- **The menu-bar picture in a layer** (#273). A picture that is not a
+  template image is shown in a layer over the button (`BarPicture`). A
+  layer's contents change is not a display of the button, so it updates
+  no replicant. The button keeps a blank image of the picture's size, so
+  the item's length, its clicks, menu, tooltip, the popover's anchor and
+  the pointer geometry stay as they were; the layer's view takes no
+  clicks. The replicants are brought up to date by marking the button
+  for display at most once a second; a picture that comes sooner is
+  picked up by one pending refresh, at most a second after the last, so
+  the replicants are at most about a second behind
+  (what another Space, a second display or Mission Control then shows
+  was not seen). Their snapshot draws the layer: for the same frame, it is byte
+  for byte the snapshot of the button with the picture as its image
+  (20 by 20, 40 by 20, 36 by 18, 38 by 36 and 360 by 180 pixels at
+  scale 1). Template images (the clocks, the visualizers' bars, the
+  monitor) stay on the button, which tints them for the menu bar with
+  styling a plain layer does not have; they still pay the replicants.
+  An error glyph goes on the button as before, with the layer cleared.
+  The other levers measured did not lower the cost: the `CGImage` in
+  CoreGraphics' native byte order and a fixed item length; the host's
+  own share (pixel copies, the template pass) is about a tenth. Frames whose pixels did not change
+  are not set, and frames the engine knows would not change are not
+  rendered. An open popover's panel view is not a status item and costs
+  little beside it. ("What was run", #273.)
 
 ## What was run
 
@@ -904,7 +914,10 @@ Xcode; Swift Testing ships with them), one external display at scale
 
   Each change alone on the panel view, 60 s, against a before run
   straight after: native byte order 32.6%, fixed length 30.1%, layer
-  30.0%, before 30.1%. The second changed menu-bar run drew fewer frames
+  30.0%, before 30.1%. (The layer's 30.0% disagrees with "The menu-bar
+  picture in a layer" below, where a layer took the same view to about
+  4%; that build was not kept, so why it did not help was not
+  established. Perhaps it still redrew the button each frame.) The second changed menu-bar run drew fewer frames
   (1539 of 1800) and so used less; per picture it is the same. A
   separate pair of three runs a config before any change gave 14.8 and
   15.0% (menu bar), 31.3 and 28.6% (panel view), 20.2 and 20.9% (build
@@ -916,6 +929,36 @@ Xcode; Swift Testing ships with them), one external display at scale
   `NSStatusItem.view` instead of the button used 1.5 ms of CPU per
   picture with the screen locked; whether that view reaches the menu bar
   was not seen, so the number says nothing yet.
+
+- **The menu-bar picture in a layer** (#273), on the same Mac (macOS
+  27.2.1, one 3440 by 1440 display at scale 1, ten Spaces), the screen
+  locked for every run, the machine shared (load average 7 to 29 during
+  the runs, the other processes using 5.5 to 8.5 cores). Each run: the
+  app with `--timer --stats`, CPU from `ps -o time` from 10 s to 70 s
+  after launch, WindowServer's over the same 60 s. Before is a frozen
+  build of `main`, after one of the branch; they alternated, two pairs
+  per config, all frames drawn at 30 a second in both. The configs are
+  those of "The per-frame image path" above. Share of one core:
+
+  | Config, 30 fps | Before | After | WindowServer, before / after |
+  |---|---|---|---|
+  | red build light, 20 by 20 px | 17.0%, 18.4% | 1.9%, 1.7% | 7.5%, 7.5% / 4.2%, 4.9% |
+  | visualizer panel view, 360 by 180 px | 27.4%, 25.6% | 4.4%, 4.1% | 8.3%, 8.4% / 4.7%, 4.5% |
+  | visualizer menu bar, 40 by 20 px, template (unchanged path) | 13.3%, 11.7% | 12.6%, 11.3% | 4.8%, 5.8% / 5.5%, 5.8% |
+
+  A throwaway app setting a 40 by 20 image on a status item 30 times a
+  second, with AppKit's methods counted: 451 `_updateReplicants` and
+  9020 `_redrawReplicantSnapshot:sourceView:`, 20 a picture, and 16% of
+  a core; the same pictures as a layer's contents, none and 0.2%. Its
+  item had 21 status-bar windows: one on screen, 20 off screen holding
+  an `NSStatusItemReplicantView`. The replicant snapshots, old path and
+  new, compared byte for byte at five sizes, as above; a click at the
+  button's centre still hits the button. `--render-once` of
+  `selftest.json` from both builds: the same files, byte for byte, but
+  for the clock and the monitor, which read the time and the machine
+  and differ between two runs of the same build too. Not seen: the
+  menu bar itself (nobody looked at the screen), another Space, a
+  full-screen app, Mission Control, and a display at scale 2.
 
 - **Two hosts writing the positions file at once** (#232): two
   processes running the host's `PositionStore` (its sources compiled
