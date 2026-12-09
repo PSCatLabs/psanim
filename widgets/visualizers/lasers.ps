@@ -130,9 +130,9 @@ ifelse
     /wind wind dup mul 3 wind 2 mul sub mul def             % eased at both ends
     % The rise. When the sound comes back the beams come up over a third
     % of a second, not at once: they would be the old rig, where it was
-    % left, for the frames before the first beat changes it. The share of
-    % the last third of a second the sound has been heard for (pkaudio's
-    % audiorise), eased.
+    % left, for the frames before the first beat changes it. Zero when the
+    % sound returns and one a third of a second on (pkaudio's audiorise),
+    % eased.
     /rise 0.3 audiorise def
     /rise rise dup mul 3 rise 2 mul sub mul def
     /inten e  /audio.level el signalago  max  7 mul 1 min wind mul rise mul def

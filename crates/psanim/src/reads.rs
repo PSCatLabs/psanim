@@ -96,6 +96,8 @@ pub(crate) enum Probe {
     Phase(String, PhaseRule, Option<f64>),
     /// pkaudio's `quietsince`: the gate.
     QuietSince(f64),
+    /// pkaudio's `audiorise`: gate, hold and the seconds it rises over.
+    Rise(f64, f64, f64),
     /// pkaudio's `bandgains`: n bands, their peaks' rule, the most lift
     /// and how even, now or (`bandgainsat`) at a movie time, no later than
     /// now.
@@ -264,6 +266,7 @@ impl Probe {
             Probe::QuietSince(gate) => {
                 Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
             }
+            Probe::Rise(gate, hold, d) => Answer::Real(listen::rise(signals, *gate, *hold, *d, g)),
             Probe::Gains(n, rule, lift, even, at) => {
                 let t = at.map_or(g, |t| t.min(g));
                 Answer::Reals(listen::band_gains(signals, *n, *rule, *lift, *even, t))
@@ -294,7 +297,9 @@ impl Probe {
                 (audio::LEVEL, false),
             ],
             Probe::OnsetPulse(_) => vec![(audio::ONSET, true)],
-            Probe::Quiet(..) | Probe::QuietSince(_) => vec![(audio::LEVEL, false)],
+            Probe::Quiet(..) | Probe::QuietSince(_) | Probe::Rise(..) => {
+                vec![(audio::LEVEL, false)]
+            }
             Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
             Probe::Place(_) => Vec::new(),
         }

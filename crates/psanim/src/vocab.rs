@@ -800,7 +800,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         push_answer(i, v)
     });
     // /name base k gate hold .audiophase phase |
-    // /name base k t gate hold .audiophaseat phase | gate .quietsince t
+    // /name base k t gate hold .audiophaseat phase | gate .quietsince t |
+    // gate hold d .audiorise u
     fn phase_rule(i: &mut Interp) -> Result<PhaseRule, PsError> {
         let hold = i.pop_f64()?;
         let gate = i.pop_f64()?;
@@ -867,6 +868,17 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let t = i.pop_f64()?;
         let n = gains_count(i, ctx)?;
         let v = ctx.borrow().ask(Probe::Gains(n, rule, lift, even, Some(t)));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiorise", |i, ctx| {
+        let d = i.pop_f64()?;
+        let hold = i.pop_f64()?;
+        let gate = i.pop_f64()?;
+        if d.is_nan() || d <= 0.0 {
+            ctx.borrow_mut().hint = Some("audiorise takes seconds above 0: 0.3 audiorise".into());
+            return Err(PsError::Rangecheck);
+        }
+        let v = ctx.borrow().ask(Probe::Rise(gate, hold, d));
         push_answer(i, v)
     });
     reg(interp, ctx, ".audioquiet", |i, ctx| {
