@@ -81,8 +81,8 @@ does the launcher download. On an Intel Mac, Linux on arm64, a musl Linux
 starts nothing: build psanim from this repository (`cargo build --release
 -p psanim-cli`) and put `target/release/psanim` on `PATH`, or set
 `PSANIM_MCP_BIN`. On Windows the hosts run `scripts/psanim-mcp.cmd`, which
-finds `psanim.exe` that way; the Windows launcher is untested (psanim has
-no Windows build or CI).
+finds `psanim.exe` that way; CI tests the Windows launcher (`.cmd` and
+`.ps1`), but psanim has no prebuilt Windows binary.
 
 `psanim mcp` first ships in psanim 0.3.0. Until that release is published
 the download has nothing to fetch, so build psanim from source.

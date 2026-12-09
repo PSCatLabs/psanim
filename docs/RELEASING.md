@@ -482,7 +482,8 @@ code, the licences (symlinks to the repository's), the repository's
 `README.md`, and for `psanim` the pk libraries (`lib/`) and the catalog
 (`catalog/`, with the visualizers through the symlink
 `catalog/visualizers` to `widgets/visualizers/`, but not their audio
-fixture). The tests stay out: they read the gallery, the docs and fixtures
+fixture) and `build.rs`, which finds the visualizers when a checkout has
+no symlinks. The tests stay out: they read the gallery, the docs and fixtures
 from the whole repository, so they run from a checkout. About 490 KiB
 (`psanim`) and 60 KiB (`psanim-cli`) compressed, far below crates.io's
 10 MB limit. `cargo package --list -p psanim` shows the files.
