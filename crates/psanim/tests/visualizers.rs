@@ -735,6 +735,7 @@ fn the_named_visualizers_fill_the_shape() {
         "synthwave",
         "tunnel",
         "harmonograph",
+        "ink",
     ] {
         assert!(filling.iter().any(|f| f == want), "{want} takes /Aspect");
     }

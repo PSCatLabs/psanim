@@ -52,12 +52,17 @@
 % bloom is wet. The timing is of the engine, not of the macOS host.
 % Silence is a still frame, and the host sleeps through it (the folder's
 % test checks it).
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the paper is that shape (pkaudio's
+%   vizsize) and the blooms land all over it, each its own size (#387).
+%   The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: ink) >> animation }
-  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.955 0.935 0.885] /Title (Audio visualizer: ink) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.955 0.935 0.885] /Title (Audio visualizer: ink) >> animation }
 ifelse
-/pkaudio use
 /QuietFor 2.2 def
 << /QuietFor QuietFor >> audiorules
 
@@ -221,7 +226,7 @@ ifelse
   1 setalpha
   live not {
     /Helvetica findfont 11 selectfont 0.45 setgray
-    12 164 moveto (no audio feed) show
+    12 height 16 sub moveto (no audio feed) show
   } if
 } def
 

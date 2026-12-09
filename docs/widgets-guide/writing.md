@@ -299,11 +299,11 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `scope` | fills: the screen spread over it |
 | `waterfall` | fills: the wall's 32 columns across the width, its 24 rows up the height |
 | `harmonograph` | fills: the figure's two swings spread to the width and the height |
+| `ink` | fills: the paper is the shape, the blooms land all over it, each its own size |
 | `goniometer` | stays 2:1: its figure is square by nature, beside the graticule and the correlation bar |
 | `pets` | stays 2:1: six pets on the floor, one a slot |
 | `twiddle` | stays 2:1: the kitchen set is a picture of its own proportions |
 | `orrery` | not yet: the system could be centred, its stars spread over the field |
-| `ink` | not yet: the paper and where blooms land are laid out for 360 by 180 |
 | `fractal` | not yet: its 180 by 90 cells are computed point by point, so a larger field costs in proportion |
 | `showcase` | not yet: it places each visualizer in a 2:1 box |
 
