@@ -36,7 +36,9 @@ def vocabulary():
     out = subprocess.run([str(PSANIM), "api", "--json"], capture_output=True, text=True, check=True).stdout
     return json.loads(out)
 
-API = vocabulary()
+# Without the CLI (the browser job of CI imports this file for the playground
+# page alone, scripts/playground_check.py) the vocabulary is empty; main() needs it.
+API = vocabulary() if PSANIM.exists() else []
 WORDS = {e["name"] for e in API}
 TOKEN = re.compile(
     r"(?P<comment>%[^\n]*)"

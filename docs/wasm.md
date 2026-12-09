@@ -45,12 +45,20 @@ each of these and checks a picture or a value, not that the call returned:
 | pkaudio | from a recorded pulse every half second, `audiobeats` reads 11 and `audiotempo` rounds to 120 bpm at 6 s, as the native engine reads them (11 and 119.98) from the same readings in a `--signals` CSV; silence reads as quiet |
 | pkphysics | the step prints the native engine's bits (the golden file in `crates/psanim/tests/physics/`) |
 
-Not run in a browser page: those checks are in Node, as the rest of the
-smoke test. The playground (`site/playground.html`, built by
-`scripts/build_site.py`) offers five movies from the library chapters (pkdiagram and
-pkcode from the explainers' chapter, then pktype, pkmotion and pkphysics),
-taken from the chapters' own text so they are the ones the test suite runs; all five were
-opened and drawn in the engine in Node.
+Those checks are in Node, as the rest of the smoke test. The playground
+(`site/playground.html`, built by `scripts/build_site.py`) offers five movies from the
+library chapters (pkdiagram and pkcode from the explainers' chapter, then pktype,
+pkmotion and pkphysics), taken from the chapters' own text so they are the ones the
+test suite runs. Two CI checks keep them working (#457), because only the Pages build
+runs `build_site.py`: `scripts/playground_check.py` (job `test`) finds each in its
+chapter, checks its title is not another example's and runs it with `psanim check`,
+and the `wasm-smoke` job builds the playground page alone (`scripts/playground_check.py
+--site DIR`) and opens it in Playwright's headless Chromium
+(`node scripts/browser_smoke.mjs --playground DIR --playground-only chromium`): each
+example, opened at `playground.html#<its title>`, loads in the wasm engine in a Worker,
+draws a frame half way through that is not one colour, and leaves no error in the page,
+its console or its requests. The browser step runs only that part of the script, not
+the timed page checks below, which a shared runner would make flaky.
 
 ## From npm
 

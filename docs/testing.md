@@ -9,9 +9,11 @@ cargo fmt --all -- --check
 scripts/build_wasm.sh && node scripts/wasm_smoke.mjs     # the browser build
 ```
 
-The player in real browsers is not in CI: `scripts/build_wasm.sh && node
+The player's checks in real browsers are not in CI: `scripts/build_wasm.sh && node
 scripts/browser_smoke.mjs chromium webkit safari` (or `firefox`; the script's
-header says what it needs, and [Browser](wasm.md) what was last run).
+header says what it needs, and [Browser](wasm.md) what was last run). What CI
+runs of it, in headless Chromium, is the playground's library examples
+(`--playground`, [Browser](wasm.md)).
 
 `--release` matters: the tests render thousands of frames.
 
