@@ -362,7 +362,8 @@ again after any push, which restarts CI).
   for each case (`LIVE_PR=<PR#>` also runs it through `gh --jq`, which is
   gojq). Re-run it after any edit to the query.
   (Branch protection requires only `ci-ok`, the aggregate that needs every
-  other job (psanim #397), so a red job anywhere turns it red; read the failing job, never merge past it.)
+  other job in `ci.yml` (psanim #397), but a red check from another workflow
+  (Pages, release) is a signal to read, not to merge past.)
 - **"no checks reported"**: seconds after a push
   no check runs are registered yet, so `--watch` can exit non-zero with
   that text (or the rollup is empty). It is not a CI failure. SKILL.md 8.12 retries a

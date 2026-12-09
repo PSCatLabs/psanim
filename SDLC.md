@@ -424,9 +424,10 @@ projects share one process; it was regenerated from the `sdlcify` template
 on 2026-12-01, with the owner's decisions of that day (the deferred Codex
 review, nitpicks), and again the same day from the skills of PSCat
 `1a87b40c` (PSCatLabs/pscat#1590: `all_paths`, `toolchain`, the merge
-checklist, the release site; #184) and `416b9341` (PSCatLabs/pscat#1643: a `Refs`
-PR keeps its issue open, the merge-ready query is tested by its output; #240).
-Sections other files may still cite by
+checklist, the release site; #184). The skills were re-copied on 2026-12-08
+from `416b9341` (PSCatLabs/pscat#1643: a `Refs` PR keeps its issue open, the
+merge-ready query is tested by its output; #240); the template did not
+change, so nothing else was regenerated. Sections other files may still cite by
 their old names: "Branches" is now Lifecycle step 2 and "Release
 lifecycle"; "Releases" is "Release lifecycle"; "Codex review" is Lifecycle
 step 8; the frontmatter's old `rust_toolchain`, and later "The toolchain is
