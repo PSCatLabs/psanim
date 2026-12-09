@@ -17,7 +17,16 @@
 %
 % /Compact 1 (the menu bar): each visualizer's own compact view in turn,
 %   white for a template image, a plain cut every /Hold seconds.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize). The grid takes the columns and rows of 2:1 tiles that fit it
+%   largest (five by four at 2:1, three by seven at 9:16), and each solo is
+%   a second instance of the visualizer made at the shape, so the ones that
+%   fill it (docs/widgets-guide/writing.md, "The shape") fill the screen and
+%   the rest are shown in their own shape, centred (#387). The menu bar
+%   keeps 40 by 20.
 /Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def       % the panel's width over its height
 /Hold 8 param /hold exch def          % seconds each visualizer has the screen
 /Grid 9 param /gridhold exch def      % seconds the grid holds
 
@@ -44,18 +53,43 @@ compact 1 eq {
               /wipe-down /wipe-right ] def
 /tr 0.8 def                                             % seconds a transition takes
 
+% The show is drawn at twice the panel's size: 720 by 360 at 2:1.
+/pkaudio use
+/sc.size shape 180 vizsize def
+/sc.W sc.size 0 get 2 mul def /sc.H sc.size 1 get 2 mul def
+/sc.wide shape 2 ne def                                 % another shape than the panel's own
+
 % ---------------------------------------------------------------- the grid
 % Twenty cells of 134 x 67 (a visualizer's own 2:1, so nothing is cropped or
-% boxed in), each with its name on a strip of its own under it.
+% boxed in), each with its name on a strip of its own under it. At 2:1 five
+% across and four down fill the 720 by 360; at another shape the block of
+% cells is laid out in the columns and rows that let it be drawn largest,
+% scaled to fit and centred, a short last row centred too.
 /sc.tw 134 def /sc.th 67 def /sc.lh 13 def
+/sc.cols 5 def /sc.rows 4 def /sc.gs 1 def
+sc.wide {
+  /sc.gs 0 def
+  1 1 20 { /c_ exch def
+    /r_ 20 c_ add 1 sub c_ idiv def
+    sc.W c_ 142 mul 10 add div sc.H r_ 88 mul 8 add div min /s_ exch def
+    s_ sc.gs gt { /sc.gs s_ def /sc.cols c_ def /sc.rows r_ def } if
+  } for
+} if
 /sc.cell {                                              % k -> x y of cast member k's picture (k 19 is the title)
   /k_ exch def
-  k_ 5 mod 142 mul 9 add                                % 5 x 134 + 4 x 8 = 702 of the 720
-  3 k_ 5 idiv sub 88 mul 6 add sc.lh add               % 4 rows of 67 + 13, 8 apart
+  k_ sc.cols mod 142 mul 9 add                          % 5 x 134 + 4 x 8 = 702 of the 720
+  k_ sc.cols idiv sc.rows 1 sub eq                      % a short last row, centred
+    { sc.cols sc.rows mul 20 sub 71 mul add } if
+  sc.rows 1 sub k_ sc.cols idiv sub 88 mul 6 add sc.lh add   % 4 rows of 67 + 13, 8 apart
 } def
 /sc.grid {                                              % arrive: true on the very first round
   /sc.arr exch def
-  0.03 0.03 0.05 setrgbcolor 0 0 720 360 rectfill
+  0.03 0.03 0.05 setrgbcolor 0 0 sc.W sc.H rectfill
+  sc.wide {                                             % the block, scaled to fit and centred
+    gsave sc.W sc.cols 142 mul 10 add sc.gs mul sub 2 div
+    sc.H sc.rows 88 mul 8 add sc.gs mul sub 2 div translate
+    sc.gs dup scale
+  } if
   0 1 19 { /k exch def
     k sc.cell /cy exch def /cx exch def
     0.1 0.11 0.16 setrgbcolor cx 1 sub cy sc.lh sub 1 sub sc.tw 2 add sc.th sc.lh add 2 add rectfill   % the empty frame
@@ -84,13 +118,17 @@ compact 1 eq {
       grestore
     } if
   } for
+  sc.wide { grestore } if
 } def
 
 % ---------------------------------------------------------------- one at a time
+/sc.soloname { 20 string cvs /s_ exch def s_ length 2 add string /r_ exch def
+               r_ 0 (s-) putinterval r_ 2 s_ putinterval r_ cvn } def   % /neon -> /s-neon, made at the shape
 /sc.solo {                                              % k -> cast member k, full screen, named
   /k exch def /m cast k get def
-  0 0 0 setrgbcolor 0 0 720 360 rectfill
-  m << /Box [0 0 720 360] /At now sc.now sub /After /run >> place
+  0 0 0 setrgbcolor 0 0 sc.W sc.H rectfill
+  sc.wide { m sc.soloname } { m } ifelse
+    << /Box [0 0 sc.W sc.H] /At now sc.now sub /After /run >> place
   % the name, a lower third: up after the transition in, until the one out
   /a now tr sub 0.35 div 0 max 1 min hold tr sub now sub 0.35 div 0 max 1 min min def
   a 0 gt {
@@ -119,15 +157,19 @@ compact 1 eq {
 % which a live host runs on past the end.
 /sc.round sc.reel reelduration gridhold sub tr add def
 /sc.first true def
-/sc.show << /Size [720 360] /Duration sc.round /Loop true
+/sc.show << /Size [sc.W sc.H] /Duration sc.round /Loop true
             /Setup { cast { dup /neon eq
                        { dup vizname << /Params << /Text (neon) >> >> instance }
-                       { dup vizname component } ifelse } forall }   % one instance each, set up once
+                       { dup vizname component } ifelse } forall   % one instance each, set up once
+                     sc.wide {                                     % and one at the shape for its solo
+                       cast { dup sc.soloname exch vizname
+                         << /Params << /Text (neon) /Aspect shape >> >> instance } forall   % (only neon reads /Text)
+                     } if }
             /Scene { sc.reel reel } >> component
-<< /Size [360 180] /Duration sc.round /Loop true /FPS 30 /Background [0 0 0]
+<< /Size sc.size /Duration sc.round /Loop true /FPS 30 /Background [0 0 0]
    /Title (Audio visualizer) >> animation                % a visualizer's size; the show is drawn at twice it
 % Every visualizer runs on the movie's own clock, not its clip's, so it hears
 % the sound at the moment the host plays it (sc.now; /At shifts it there).
-/scene { /sc.first now sc.round lt def /sc.now now def /sc.show << /Box [0 0 360 180] >> place } def
+/scene { /sc.first now sc.round lt def /sc.now now def /sc.show << /Box [0 0 width height] >> place } def
 
 } ifelse
