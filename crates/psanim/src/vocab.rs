@@ -1109,11 +1109,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             );
             let (sin, cos) = pose.rot.to_radians().sin_cos();
             let m = [cos * pose.sx, -sin * pose.sx, sin * pose.sy, cos * pose.sy];
-            let reach = if pose.blur > 0.0 {
-                (pose.blur * px * 3.0).ceil() + 1.0
-            } else {
-                0.0
-            };
+            // Room for the blur's fringe around the box (#418).
+            let reach = raster::motion_reach(pose.blur * px, w, h);
             let wiped = pose.wipe != [0.0, 0.0, 1.0, 1.0];
             let src = if wiped {
                 (
