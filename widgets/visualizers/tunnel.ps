@@ -29,8 +29,8 @@
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame): panel
 % 0.4 ms, compact 0.07 ms, well inside the 33 ms of the declared 30 fps. A
-% quiet frame reads only held levels, audioquiet and the beat count, so the
-% host sleeps. The timing is of the engine; it was not timed inside the
+% quiet frame reads only steady things (held levels, audioquiet, quietsince,
+% the beat count and times, and the stopped phases), so the host sleeps. The timing is of the engine; it was not timed inside the
 % macOS host.
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
@@ -98,7 +98,8 @@ ifelse
 /tnalpha 1 def          % the menu bar's rings' opacity, times this
 
 % The tunnel at rest: ten rings evenly spaced (three in the menu bar), a
-% still picture.
+% still picture. The panel draws it only with no feed, before any sound, or
+% after a burst too short to fill the tunnel (#384).
 /tnrestrings {
   compact 1 eq
     { [ 0.7 1.3 2.2 ] { 0 0 0 ring } forall }
@@ -142,12 +143,10 @@ ifelse
   ] def
   % Every ring as [depth lit], the beats' and the grid's (a grid ring near
   % a beat's is the same ring), then the nearest first, and in the menu bar
-  % no more than three. The panel's grid runs back past the start, so its
-  % tunnel is full from the first sound, and a short burst does not leave
-  % it holding a nearly empty one.
+  % no more than three.
   /rs [
     bph { tnfar exch ph exch sub tnspeed mul sub 1 tnu sub 2 array astore } forall
-    ph tnevery div floor cvi -1 ph life sub tnevery div ceiling cvi compact 1 eq { 0 max } if {
+    ph tnevery div floor cvi -1 ph life sub tnevery div ceiling cvi 0 max {
       tnevery mul /gp exch def
       false bph { gp sub abs tnevery 2 div lt or } forall not {
         tnfar ph gp sub tnspeed mul sub lnow 2 array astore
@@ -187,7 +186,8 @@ ifelse
         { /tnu now quietsince sub /QuietFor audiorule div 0 max 1 min def } ifelse
   } if
   /tnsides0 tnsides 16 audiopattern 4 mod get def
-  % at rest with no feed, in silence, or while every level is below the gate
+  % the menu bar is at rest with no feed, in silence, or while every level
+  % is below the gate (the panel: see below)
   /tnheld live { /audio.level 15 0.1 heldsignal } { 0 } ifelse def
   % In the menu bar, while the sound plays, the rest rings fade in as the
   % sound falls quiet, over the quiet hold (from quietsince), under the
@@ -195,8 +195,15 @@ ifelse
   % reaching the gate nor audioquiet turning true jumps the picture (#351).
   % The panel has one set of rings instead (tnmoving): a crossfade there
   % read as a ghost (#351). It rests only with no feed, or before any sound.
+  % With a /Gate above /QuietLevel, a level between the two keeps its rings
+  % drifting, dim, until audioquiet, instead of resting.
   compact 0 eq {
-    live  quietsince -1.0e5 gt and { tnmoving } { tnrest } ifelse
+    % (and after a burst too short to fill the tunnel, which would freeze
+    % part-built: then the rest, as before)
+    live  quietsince -1.0e5 gt and {
+      tnq { /audio.level tnbase tnk windphase  tnfar 0.05 sub tnspeed div  lt } { false } ifelse
+        { tnrest } { tnmoving } ifelse
+    } { tnrest } ifelse
   } { live  audioquiet not and {
     tnheld 0 gt { tnmoving } if
     /tnx now quietsince sub /QuietFor audiorule div 0 max 1 min def
