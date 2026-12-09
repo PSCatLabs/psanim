@@ -121,8 +121,15 @@ ifelse
 % of a scope's 1-2-5 knob. While the sound plays t is the last grid moment, so
 % the label is the same for every frame of that half second; in the quiet it is
 % the grid moment at which the quiet began (a fixed moment, so the frame still
-% sleeps), which is the label the last frame before the quiet wrote. Over the
-% fixture it changes three times in 38 s, and a steady passage holds it.
+% sleeps), which is the label the last frame before the quiet wrote: the sound
+% is quiet from the first frame after the last loud reading plus 1.5 s (a frame
+% at exactly that moment is still live), so the grid moment of that time itself
+% is the last live frame's, with no offset (#438: an offset of 0.0001 s stepped
+% the label once when the reading fell on the grid. Checked on a 30 fps lattice,
+% which holds every half second; a host whose frames fall between moments can
+% still step once, when a half second falls in the last gap, and so can a
+% reading within a rounding error of a half second). Over the fixture
+% it changes three times in 38 s, and a steady passage holds it.
 /scsteps [ 1 2 5 10 20 40 ] def
 /scquietfor 1.5 def                    % pkaudio's /QuietFor, which scope leaves as it is
 /scgrid5 { 0.5 div floor 0.5 mul } def
@@ -221,7 +228,7 @@ ifelse
       scflat 0.5 sctrace
       % the gain as of the moment the quiet began (a fixed moment, so this frame
       % reads no clock), which is what the last frame before it wrote
-      compact 0 eq { (L+R  x) quietsince scquietfor add 0.0001 sub scgrid5 sclabelgain 8 string cvs strcat scnote } if
+      compact 0 eq { (L+R  x) quietsince scquietfor add scgrid5 sclabelgain 8 string cvs strcat scnote } if
     } {
       scmeasure
       /scb /audio.level 6 0.05 heldsignal def

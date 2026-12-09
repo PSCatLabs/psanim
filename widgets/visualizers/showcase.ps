@@ -3,7 +3,8 @@
 % the whole cast in a grid, five across and four down, every tile a live
 % visualizer of the same sound, the tiles arriving one by one (on the first
 % round only); then each visualizer has the screen to itself for a while,
-% named in a lower third, with a different transition into each; then a
+% named in a lower third (bars' at the top, clear of its words),
+% with a different transition into each; then a
 % dissolve back to the whole grid, for ever. Neon spells its own name.
 %
 % It places the others as components by name (`/neon /viz-neon component`:
@@ -125,6 +126,7 @@ sc.wide {
 % ---------------------------------------------------------------- one at a time
 /sc.soloname { 20 string cvs /s_ exch def s_ length 2 add string /r_ exch def
                r_ 0 (s-) putinterval r_ 2 s_ putinterval r_ cvn } def   % /neon -> /s-neon, made at the shape
+/sc.nameup << /bars true >> def                         % the solos named at the top, not in the lower third
 /sc.solo {                                              % k -> cast member k, full screen, named
   /k exch def /m cast k get def
   0 0 0 setrgbcolor 0 0 sc.W sc.H rectfill
@@ -145,6 +147,16 @@ sc.wide {
       m sc.soloname componentsize /ph_ exch def /pw_ exch def
       sc.W pw_ div sc.H ph_ div min /fit_ exch def
       sc.H ph_ fit_ mul sub 2 div dup 66 ge { 66 sub /cy_ exch def sc.W pw_ fit_ mul sub 2 div /cx_ exch def } { pop } ifelse
+    } if
+    % One that keeps its own words along the bottom (bars: "level" and the
+    % level meter under the bars) and at the top left ("no audio feed") has
+    % its name at the top, in the middle, over none of them (#438). Its beat
+    % light is at the right, and a bar reaches the top only at full scale.
+    % In a portrait panel (9:16) with no feed the card is over part of the
+    % "no audio feed" words, which are as far left as it starts: known.
+    sc.nameup m known {
+      /Helvetica-Bold 26 selectfont m 20 string cvs stringwidth pop 112 add /bw_ exch def
+      /cx_ sc.W bw_ sub 2 div def /cy_ sc.H 74 sub def
     } if
     gsave cx_ cy_ translate
     /Helvetica-Bold 26 selectfont m 20 string cvs stringwidth pop /nw exch def

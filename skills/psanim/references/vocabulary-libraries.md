@@ -976,7 +976,7 @@ The largest of `steps` readings of signal name taken dt seconds apart back from 
 
 `k steps dt  bandheld  v`
 
-`heldsignal` for audio band k (`audio.band.k`, k from 0 to 63, lowest first): `k 4 0.04 bandheld` for a bar, `k 6 0.1 bandheld` for a cap that falls over 0.6 s.
+`heldsignal` for audio band k (`audio.band.k`, k from 0 to 63, lowest first): `k 4 0.04 bandheld` for a bar, `k 6 0.05 bandheld` for a cap that falls over 0.3 s.
 
 ### `bandsheld`
 
