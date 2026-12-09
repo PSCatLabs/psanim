@@ -5,7 +5,7 @@ default_branch: main
 generated: 2026-12-01
 skills_source:
   repo: PSCatLabs/pscat
-  commit: 1a87b40c
+  commit: 416b9341
 quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --release && bash scripts/ffi_smoke.sh"
 toolchain: "1.100.1"
 development_branch: main
@@ -67,7 +67,7 @@ on every run — edit the frontmatter above to change policy, then re-run
 `sdlcify` to apply it to GitHub. Prose between `sdlc:repo-local` markers is
 this repo's own and survives regeneration.
 The `sdlcify` and `work-issue` skills here are copies of
-`PSCatLabs/pscat` at `1a87b40c` (`skills_source`); a later
+`PSCatLabs/pscat` at `416b9341` (`skills_source`); a later
 sync starts from that commit.
 
 ## Lifecycle
@@ -424,7 +424,9 @@ projects share one process; it was regenerated from the `sdlcify` template
 on 2026-12-01, with the owner's decisions of that day (the deferred Codex
 review, nitpicks), and again the same day from the skills of PSCat
 `1a87b40c` (PSCatLabs/pscat#1590: `all_paths`, `toolchain`, the merge
-checklist, the release site; #184). Sections other files may still cite by
+checklist, the release site; #184) and `416b9341` (PSCatLabs/pscat#1643: a `Refs`
+PR keeps its issue open, the merge-ready query is tested by its output; #240).
+Sections other files may still cite by
 their old names: "Branches" is now Lifecycle step 2 and "Release
 lifecycle"; "Releases" is "Release lifecycle"; "Codex review" is Lifecycle
 step 8; the frontmatter's old `rust_toolchain`, and later "The toolchain is
