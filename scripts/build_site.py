@@ -613,6 +613,31 @@ def build_home(pieces):
         f'<a class="btn" href="{out}">{html.escape(name)}</a>' for out, name, _, g in DOCS if g == "Libraries"))
     write("index.html", shell("index.html", "Programmable animation in PostScript", body, wide=True))
 
+# Playground examples from the library chapters (#41): (title, chapter, heading, which whole
+# movie under it). The programs are the chapter's own, which the test suite runs as movies,
+# so they play as written; one that moves or loses its heading stops the build.
+LIBRARY_EXAMPLES = [
+    ("Diagram: boxes, edges and notes arrive one by one (pkdiagram)", "skills/psanim/references/explain.md", "Putting them in a film", 0),
+    ("Code typed in, one line singled out (pkcode)", "skills/psanim/references/explain.md", "Code", 0),
+    ("Typing like a person: slips and backspaces (pktype)", "skills/psanim/references/type.md", "Typing like a person", 0),
+    ("Beats joined by transitions: dissolve, push, rise, pop (pkmotion)", "skills/psanim/references/storytelling.md", "Join two beats with a transition", 0),
+    ("Balls and pins (pkphysics)", "skills/psanim/references/physics.md", "Physics: balls, pins, walls and pockets (`pkphysics`)", 0),
+]
+
+def chapter_movie(path, heading, n):
+    """The n-th whole movie (a `postscript` fence that starts with %!PS) under `heading` in a chapter."""
+    text = (ROOT / path).read_text()
+    m = re.search(r"^(#+) " + re.escape(heading) + r"\s*$", text, re.M)
+    if not m:
+        raise SystemExit(f"playground: no heading {heading!r} in {path}")
+    rest = text[m.end():]
+    nxt = re.search(r"^#{1," + str(len(m.group(1))) + r"} ", rest, re.M)
+    section = rest[:nxt.start()] if nxt else rest
+    movies = [b for b in re.findall(r"^```postscript\n(.*?)^```", section, re.S | re.M) if b.startswith("%!PS")]
+    if n >= len(movies):
+        raise SystemExit(f"playground: {path} under {heading!r} has {len(movies)} whole movies, wanted number {n}")
+    return movies[n]
+
 def build_playground():
     examples = {"Hello": (ROOT / "examples/hello.ps").read_text()}
     patterns = (ROOT / "skills/psanim/references/patterns.md").read_text()
@@ -621,6 +646,8 @@ def build_playground():
             block = ("%!PS\n<< /Size [640 360] /Duration 4 /FPS 30 /Background [0.05 0.06 0.09] >> animation\n\n/scene {\n"
                      + "\n".join("  " + l if l else l for l in block.rstrip("\n").split("\n")) + "\n} def\n")
         examples[title] = block
+    for title, path, heading, n in LIBRARY_EXAMPLES:
+        examples[title] = chapter_movie(path, heading, n)
     examples["Pointer (move over the canvas)"] = part("pointer.ps")
     examples["Printing (what it prints shows below)"] = part("printing.ps")
     body = part("playground.html").replace("{{EXAMPLES}}", json.dumps(examples))

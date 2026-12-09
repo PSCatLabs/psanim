@@ -45,7 +45,7 @@ and its events).
 The page needs six files from psanim, served from one folder beside it:
 `widget.js`, `widget-core.js`, `widget-worker.js`, `drivers.js`,
 `psanim.js` and `psanim.wasm`. The `.js` files are in the clone's `web/`
-folder; `psanim.wasm` (the engine, about 16 MB, 7 MB compressed) is
+folder; `psanim.wasm` (the engine, about 17.5 MB, 7.4 MB compressed) is
 built from the clone. A widget that listens to sound (below, "7.
 Sound") needs three more beside them: `audio-feed.js`,
 `audio-analysis.js` and `audio-worklet.js`; a page without sound never
