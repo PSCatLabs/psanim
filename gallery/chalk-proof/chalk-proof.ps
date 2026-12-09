@@ -85,6 +85,7 @@ board            % in setup: makes the board the chalk's surface (the paint is n
 /x1 x0 S add def /y1 y0 S add def
 /pen  << /Width 2.6 /Hand 0.6 >> def
 /thin << /Width 2.0 /Hand 0.5 >> def
+/sqpen << /Width 2.6 /Hand 0.15 >> def
 /txt  << /Width 2.0 >> def
 /wr 340 def                         % writing speed
 /dr 700 def                         % drawing speed
@@ -102,7 +103,7 @@ newpath x0 y1 moveto x0 y0 lineto /white pen dr item
 % the tilted square inside it, side c
 /p1 [x0 sa add y0] def /p2 [x1 y0 sa add] def /p3 [x1 sa sub y1] def /p4 [x0 y1 sa sub] def
 [ [p1 p2] [p2 p3] [p3 p4] [p4 p1] ] {
-  aload pop exch newpath aload pop moveto aload pop lineto /yellow pen dr item
+  aload pop exch newpath aload pop moveto aload pop lineto /yellow sqpen dr item
 } forall
 0.4 pause
 % the four corner triangles, shaded with the side of the stick
@@ -110,10 +111,15 @@ newpath x0 y1 moveto x0 y0 lineto /white pen dr item
   /sh-n exch def /sh-c exch def /sh-b exch def /sh-a exch def
   newpath
   1 1 sh-n { 0.5 sub sh-n div 0.92 mul 0.06 add /sh-u exch def
-    sh-u sh-a sh-b between aload pop moveto
-    sh-u sh-a sh-c between aload pop lineto
+    sh-u sh-a sh-b between /sh-p exch def
+    sh-u sh-a sh-c between /sh-q exch def
+    % both ends lie on the sides of the triangle: pull each in by more than the
+    % half width of the stick's side, so the broad mark stays inside them
+    /sh-f 12 sh-p 0 get sh-q 0 get sub dup mul  sh-p 1 get sh-q 1 get sub dup mul add sqrt 1 max div 0.3 min def
+    sh-f sh-p sh-q between aload pop moveto
+    1 sh-f sub sh-p sh-q between aload pop lineto
   } for
-  /blue << /Tilt 86 /Side 6 /Hand 0.5 /Strength 0.3 >> 800 item
+  /blue << /Tilt 84 /Side 11 /Hand 0.25 /Strength 0.3 /Vary 0.9 /Twice true >> 800 item
 } def
 [x0 y0] p1 p4 5 shade
 [x1 y0] p2 p1 5 shade
@@ -146,9 +152,8 @@ newpath (a^2 + b^2 = c^2) 812 300 << /Size 54 /Seed 21 >> mkpath /white << /Widt
 newpath 735 262 moveto 1135 262 lineto 1135 372 lineto 735 372 lineto 735 262 lineto
 /yellow << /Width 3 /Hand 0.8 /Corners /separate >> dr item
 0.5 pause
-newpath 1168 268 moveto 1192 268 lineto 1192 292 lineto 1168 292 lineto 1168 268 lineto
-1170 274 moveto 1190 274 lineto 1170 280 moveto 1190 280 lineto 1170 286 moveto 1190 286 lineto
-/white << /Width 2.4 /Hand 0.4 >> 300 item
+% Q.E.D., written after the box
+newpath (Q.E.D.) 1148 304 << /Size 32 /Seed 31 >> sgpath /white txt wr item
 /items items 0 nitems getinterval def
 
 % ------------------------------------------------------------- per frame
@@ -161,17 +166,22 @@ newpath 1168 268 moveto 1192 268 lineto 1192 292 lineto 1168 292 lineto 1168 268
     0 1 subs length 1 sub { /i exch def
       /s starts i get def /e ends i get def
       s L1 lt e L0 gt and {
-        /o opts dup length 1 add dict copy dup /Seed id 100 mul i add 1 add put def
-        s L0 ge e L1 le and {
-          newpath subs i get exec o dcchalk
-        } {
-          gsave
-            newpath subs i get exec
-            L0 s sub e s sub div 0 1 clamp  L1 s sub e s sub div 0 1 clamp trimpath
-            44 setlinewidth 1 setlinecap 1 setlinejoin strokepath clip
-            id 100 mul i add { newpath subs i get exec o dcchalk } cachedlayer
-          grestore
-        } ifelse
+        % a mark that goes over its stroke again (/Twice, with a seed of its own)
+        % fills the gaps one pass leaves
+        0 1 opts /Twice known { 1 } { 0 } ifelse {
+          /pass exch def
+          /o opts dup length 1 add dict copy dup /Seed id 100 mul i add 1 add pass 50000 mul add put def
+          s L0 ge e L1 le and {
+            newpath subs i get exec o dcchalk
+          } {
+            gsave
+              newpath subs i get exec
+              L0 s sub e s sub div 0 1 clamp  L1 s sub e s sub div 0 1 clamp trimpath
+              44 setlinewidth 1 setlinecap 1 setlinejoin strokepath clip
+              id 100 mul i add pass 50000 mul add { newpath subs i get exec o dcchalk } cachedlayer
+            grestore
+          } ifelse
+        } for
       } if
     } for
   } if
