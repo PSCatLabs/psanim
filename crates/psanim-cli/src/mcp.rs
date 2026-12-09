@@ -774,7 +774,7 @@ fn tool_list(cfg: &Config) -> Value {
         {
             "name": "check",
             "title": "Check a movie",
-            "description": format!("Load a psanim movie and render a sample of its frames small. Returns the report as JSON: the movie's facts (size, duration, frames, mode), errors with a PostScript backtrace, blank frames, a movie that never moves, abrupt jumps (pops), a loop's seam, the heaviest frame's cost, and what the program printed. Run it first on every new or edited movie. {roots}"),
+            "description": format!("Load a psanim movie and render a sample of its frames small. Returns the report as JSON: the movie's facts (size, duration, frames, mode), errors with a PostScript backtrace, blank frames (around each storyboard beat start too), a movie that never moves, abrupt jumps (pops), a loop's seam, text cut off at an edge, too small to read or with no glyph, the heaviest frame's cost, and what the program printed. Run it first on every new or edited movie. {roots}"),
             "inputSchema": schema(json!({
                 "count": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Frames to sample (default 16)."},
                 "from": {"type": "number", "minimum": 0, "description": "Start of the time range, seconds."},

@@ -1319,6 +1319,12 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             if intended_blanks == 1 { "" } else { "s" }
         ));
     }
+    let beats_over = meta.beats.len().saturating_sub(1).saturating_sub(MAX_BEATS);
+    if beats_over > 0 && !c.has("all") {
+        notes.push(format!(
+            "the storyboard has more than {MAX_BEATS} beats: the frames around the last {beats_over} beat starts were not looked at; `--all` checks every frame"
+        ));
+    }
     if beats_skipped > 0 {
         notes.push(format!(
             "frames this slow left the frames around {beats_skipped} of {} storyboard beat starts unchecked (the look takes about {:.0} s); `--all` checks every frame",
@@ -1407,7 +1413,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         let first = drawn_text.iter().find(|d| {
             d.text
                 .iter()
-                .any(|t| w.contains(&format!(" shown in /{}, ", t.font)))
+                .any(|t| w.contains(&format!(" shown in /{}, ", t.font)) && !t.text.is_ascii())
         });
         match first {
             Some(d) => format!(

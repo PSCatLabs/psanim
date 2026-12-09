@@ -227,7 +227,7 @@ fn a_byte_with_no_glyph_is_reported_with_its_frame() {
     let source = "
 << /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
 /scene { 0 setgray /Helvetica findfont 40 scalefont setfont
-  40 180 moveto (2\u{3c0}r) show  now 100 mul 40 add 60 moveto (ok) show } def";
+  now 1 ge { 40 180 moveto (2\u{3c0}r) show } if  now 100 mul 40 add 60 moveto (ok) show } def";
     let warnings = check("utf8", source, &[]);
     assert_eq!(
         warnings.iter().filter(|w| w.contains("/Helvetica")).count(),
@@ -238,7 +238,7 @@ fn a_byte_with_no_glyph_is_reported_with_its_frame() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.ends_with("(first drawn in a sampled frame at frame 0, t=0.00s)")),
+            .any(|w| w.ends_with("(first drawn in a sampled frame at frame 31, t=1.03s)")),
         "{warnings:?}"
     );
 }

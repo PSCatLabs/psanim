@@ -148,7 +148,7 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
     }
     for (font, (d, t)) in no_glyph.iter().take(LIST) {
         warnings.push(format!(
-            "frame {} (t={:.2}s): ({}) in /{font} has a character the font has no glyph for (shown as ?), so it draws nothing there. A byte above 127 means what the font's encoding says, not Latin-1: type the character as UTF-8 in a face that reads it (`face`, or `/{font} findfont unicodefont`), or keep to characters the font has",
+            "frame {} (t={:.2}s): ({}) in /{font} has a character the font has no glyph for (shown as ?), so it draws nothing there. A byte above 127 means what the font's encoding says, not Latin-1: type the character as UTF-8 in a face that reads it (`face`, or `unicodefont` on a findfont font; a pixel face keeps its own characters), or keep to characters the font has",
             d.index,
             d.time,
             shown(&t.text),
