@@ -269,6 +269,9 @@ final class Widget: NSObject, NSPopoverDelegate {
         var changed = false
         while let (line, t, live) = f.queue.first, t <= now {
             f.queue.removeFirst()
+            // Time passes up to each line, so a batch read at once (the
+            // tail read back at the start) gives the slots as live lines would.
+            f.tracker.advance(now: t)
             for e in f.tracker.apply(line, at: t, events: live) {
                 events.append("\(name).\(e.name)", t: e.t)
                 changed = true

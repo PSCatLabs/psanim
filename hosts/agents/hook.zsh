@@ -11,7 +11,7 @@
 #   PreToolUse     {"t":..,"event":"PreToolUse","session":..,"type":..,"desc":..,"parent":..}
 #                  an Agent tool call about to launch a subagent: its
 #                  subagent_type and short description (at most 80
-#                  characters); `parent` is the calling agent, when a
+#                  characters, cut ones ending in ...); `parent` is the calling agent, when a
 #                  subagent launches one
 #   SubagentStart  {"t":..,"event":"SubagentStart","session":..,"agent":..,"type":..}
 #   SubagentStop   {"t":..,"event":"SubagentStop","session":..,"agent":..,"type":..}
@@ -25,12 +25,13 @@
 # written with one append, and it always exits 0, so it can never block or
 # fail the agent. `-f` skips the user's zsh startup files.
 {
-  zmodload zsh/datetime zsh/files zsh/stat zsh/regex
+  zmodload zsh/datetime zsh/files zsh/stat zsh/regex zsh/system
   export LC_ALL=en_US.UTF-8
-  IFS= read -rd '' payload
-  # The fields wanted come before any long text in Claude Code's payloads;
-  # matching a bounded prefix keeps a huge prompt from costing time.
-  payload=${payload[1,65536]}
+  # All of standard input, in 64 KB reads (`read -d ''` goes a byte at a
+  # time: a second for a 3 MB payload). The whole payload is searched, since
+  # JSON keeps no order: a long answer may come before the agent's id.
+  payload=''
+  while sysread -s 65536 chunk; do payload+=$chunk; done
 
   # field NAME: the JSON string value of the first unescaped "NAME": key,
   # as it is written (still JSON-escaped), in REPLY; empty if none. A key
@@ -56,9 +57,9 @@
       field description; desc=$REPLY
       if (( ${#desc} > 80 )); then
         # Cut after whole escapes only (\", \\, \u00e9, a surrogate pair
-        # \ud83d\ude00), at about 80 characters of text.
+        # \ud83d\ude00), at 77 characters of text and ... after them.
         local -i i=1 n=0 k
-        while (( i <= ${#desc} && n < 80 )); do
+        while (( i <= ${#desc} && n < 77 )); do
           if [[ ${desc[i]} == '\' ]]; then
             if [[ ${desc[i+1]} == u ]]; then
               k=6

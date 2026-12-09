@@ -77,8 +77,10 @@ public enum LineTail {
     /// The complete lines after `position` and the position after them.
     /// `position` nil starts at the last `initialBytes` of the file, from
     /// a line's start (the whole file when it is smaller). A missing file
-    /// has no lines; another file at the path (a new inode), or one
-    /// shorter than the offset, is read from its start.
+    /// has no lines. Another file at the path (a new inode) is read from
+    /// its start, once the old one, renamed to `path.1` by the hook's
+    /// rotation, has been read to its end; a file shorter than the offset
+    /// is read from its start.
     public static func read(_ path: String, after position: TailPosition?, initialBytes: UInt64 = 1 << 20)
         -> Result<(lines: [String], next: TailPosition), FeedError>
     {
@@ -89,17 +91,31 @@ public enum LineTail {
         }
         let inode = UInt64(st.st_ino)
         let size = UInt64(max(0, st.st_size))
-        var pos: TailPosition
-        var skipFirst = false
         if let p = position, p.inode == inode, p.offset <= size {
-            pos = p
-        } else if position == nil && size > initialBytes {
-            pos = TailPosition(inode: inode, offset: size - initialBytes)
-            skipFirst = true   // most likely the middle of a line
-        } else {
-            pos = TailPosition(inode: inode)
+            return chunk(path, from: p, size: size, skipFirst: false)
         }
-        if pos.offset == size { return .success(([], pos)) }
+        // Rotated: the lines written to the old file after the last read
+        // come first, from where it is now.
+        if let p = position, p.inode != 0 {
+            var old = stat()
+            let rotated = path + ".1"
+            if stat(rotated, &old) == 0, UInt64(old.st_ino) == p.inode, p.offset < UInt64(max(0, old.st_size)) {
+                return chunk(rotated, from: p, size: UInt64(max(0, old.st_size)), skipFirst: false)
+            }
+        }
+        if position == nil && size > initialBytes {
+            // Most likely the middle of a line: from the next one.
+            return chunk(path, from: TailPosition(inode: inode, offset: size - initialBytes), size: size, skipFirst: true)
+        }
+        return chunk(path, from: TailPosition(inode: inode), size: size, skipFirst: false)
+    }
+
+    /// The lines of `path` from `pos` (at most `maxBytes`), and where they end.
+    private static func chunk(_ path: String, from start: TailPosition, size: UInt64, skipFirst: Bool)
+        -> Result<(lines: [String], next: TailPosition), FeedError>
+    {
+        var pos = start
+        if pos.offset >= size { return .success(([], pos)) }
         guard let h = FileHandle(forReadingAtPath: path) else {
             return .failure(FeedError("cannot open \(path)"))
         }
@@ -117,28 +133,41 @@ public enum LineTail {
             if let nl = buf.firstIndex(of: 0x0A) { buf = buf[(nl + 1)...] } else { buf = Data() }
         }
         var lines: [String] = []
-        var start = buf.startIndex
-        while let nl = buf[start...].firstIndex(of: 0x0A) {
-            let bytes = buf[start..<nl]
+        var at = buf.startIndex
+        while let nl = buf[at...].firstIndex(of: 0x0A) {
+            let bytes = buf[at..<nl]
             if bytes.count <= maxLine { lines.append(String(decoding: bytes, as: UTF8.self)) }
-            start = nl + 1
+            at = nl + 1
         }
-        let rest = buf[start...]
+        let rest = buf[at...]
         // A last line too long to be an event is dropped up to its end.
         pos.partial = rest.count <= maxLine ? Data(rest) : Data()
         return .success((lines, pos))
     }
 
-    /// Every line of a file (at most `maxBytes` from its start), for a replay.
+    /// The most of a recording a replay reads.
+    public static let maxReplayBytes: UInt64 = 16 << 20
+
+    /// Every line of a file, from its start (at most `maxReplayBytes`), for a replay.
     public static func readAll(_ path: String) -> Result<[String], FeedError> {
-        read(path, after: TailPosition(), initialBytes: UInt64.max).flatMap { r in
-            // A last line with no newline is a line too, in a recording.
-            let last = String(decoding: r.next.partial, as: UTF8.self)
-            if FileManager.default.fileExists(atPath: path) || !r.lines.isEmpty {
-                return .success(r.lines + (last.isEmpty ? [] : [last]))
+        var st = stat()
+        guard stat(path, &st) == 0 else { return .failure(FeedError("no file \(path)")) }
+        let size = min(UInt64(max(0, st.st_size)), maxReplayBytes)
+        var pos = TailPosition(inode: UInt64(st.st_ino))
+        var lines: [String] = []
+        while pos.offset < size {
+            switch chunk(path, from: pos, size: size, skipFirst: false) {
+            case .success(let r):
+                if r.next.offset == pos.offset { return .success(lines) }   // the file shrank
+                lines += r.lines
+                pos = r.next
+            case .failure(let e):
+                return .failure(e)
             }
-            return .failure(FeedError("no file \(path)"))
         }
+        // A last line with no newline is a line too, in a recording.
+        let last = String(decoding: pos.partial, as: UTF8.self)
+        return .success(lines + (last.isEmpty ? [] : [last]))
     }
 }
 

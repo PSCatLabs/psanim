@@ -165,6 +165,7 @@ enum RenderOnce {
                     let t = clock.widgetTime(line, wallNow: wall, now: until)
                     if t > until { break }
                     count += 1
+                    tracker.advance(now: t)
                     for e in tracker.apply(line, at: t, events: feed.replay || t >= 0) {
                         events.append(("\(name).\(e.name)", e.t))
                     }

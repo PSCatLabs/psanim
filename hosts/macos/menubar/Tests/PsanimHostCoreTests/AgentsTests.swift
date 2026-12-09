@@ -137,6 +137,21 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     try Data("four\n".utf8).write(to: f)
     r = try LineTail.read(f.path, after: r.next).get()
     #expect(r.lines == ["four"])
+    // Lines added to the old file after the last read, and then the file
+    // renamed (the next hook call rotated it): those first, then the new.
+    var before4 = r.next
+    let h2 = try FileHandle(forWritingTo: f)
+    try h2.seekToEnd()
+    try h2.write(contentsOf: Data("late\n".utf8))
+    try h2.close()
+    try FileManager.default.removeItem(at: d.appendingPathComponent("agents.jsonl.1"))
+    try FileManager.default.moveItem(at: f, to: d.appendingPathComponent("agents.jsonl.1"))
+    try Data("new\n".utf8).write(to: f)
+    r = try LineTail.read(f.path, after: before4).get()
+    #expect(r.lines == ["late"])
+    before4 = r.next
+    r = try LineTail.read(f.path, after: before4).get()
+    #expect(r.lines == ["new"])
     // Cut shorter than where it was read to: from its start again.
     try Data("5\n".utf8).write(to: f)
     var p = r.next
@@ -158,6 +173,27 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     #expect(r.lines.last == lines.last)
     #expect(lines.contains(r.lines[0]))   // whole, not the middle of one
     #expect(try LineTail.readAll(f.path).get() == lines)
+    // A replay reads past one read's worth.
+    let many = (0..<60_000).map { "\($0) " + String(repeating: "y", count: 30) }
+    try Data((many.joined(separator: "\n") + "\n").utf8).write(to: f)
+    #expect(try LineTail.readAll(f.path).get().count == many.count)
+}
+
+/// A batch read at once (the tail read back at the start) gives the slots
+/// that line-by-line playback gives, when time passes between the lines.
+@Test func aBatchGivesTheSlotsPlaybackGives() {
+    func run(_ steps: [(AgentLine, Double)]) -> [AgentTracker.Slot] {
+        var tr = AgentTracker(slots: 1, window: 10, linger: 2)
+        for (l, t) in steps {
+            tr.advance(now: t)
+            _ = tr.apply(l, at: t, events: false)
+        }
+        tr.advance(now: 11)
+        return tr.slots
+    }
+    let s = run([(start("A"), 0), (start("B"), 1), (stop("A"), 2), (stop("B"), 10)])
+    // B took the slot two seconds after A finished, and holds it, finished.
+    #expect(s[0].key == "s1/B" && s[0].state == .finished && s[0].until == 10)
 }
 
 /// The recorded session (hosts/agents/sample.jsonl) replayed through the
@@ -254,6 +290,9 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
         ["session_id": "s1", "hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": "",
          "last_assistant_message": "SECRET \"agent_id\":\"evil\"", "agent_transcript_path": "/SECRET/path"],
         ["session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": "SECRET"],
+        // JSON keeps no order: a long answer before the agent's id.
+        ["last_assistant_message": "SECRET " + String(repeating: "z", count: 200_000), "session_id": "s1",
+         "agent_type": "Explore", "agent_id": "a2", "hook_event_name": "SubagentStop"],
         ["session_id": "s1", "hook_event_name": "SessionEnd", "reason": "other"],
     ]
     // Descriptions cut at every place among escapes and surrogate pairs.
@@ -277,11 +316,11 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     let text = try String(contentsOf: out, encoding: .utf8)
     #expect(!text.contains("SECRET"))
     let lines = text.split(separator: "\n").map(String.init)
-    #expect(lines.count == 5 + 16)   // two launches, a start, a stop, an end, and the cuts
+    #expect(lines.count == 6 + 16)   // two launches, a start, two stops, an end, and the cuts
     for l in lines {
         let obj = try #require(try JSONSerialization.jsonObject(with: Data(l.utf8)) as? [String: Any])
         #expect(Set(obj.keys).isSubset(of: ["t", "event", "session", "agent", "type", "desc", "parent", "reason"]))
-        #expect(((obj["desc"] as? String)?.count ?? 0) <= 83)
+        #expect(((obj["desc"] as? String)?.count ?? 0) <= 80)
         #expect(AgentLine.parse(l) != nil)
     }
     let first = try #require(AgentLine.parse(lines[0]))
@@ -289,6 +328,7 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     #expect(lines[0].contains(#""parent":"parent1""#))
     #expect(AgentLine.parse(lines[2]) == AgentLine(t: AgentLine.parse(lines[2])!.t, kind: .start, session: "s1", agent: "a1", type: "Explore"))
     #expect(AgentLine.parse(lines[3])?.agent == "a1")
+    #expect(AgentLine.parse(lines[4])?.kind == .stop && AgentLine.parse(lines[4])?.agent == "a2")
     // A file it cannot write: still exit 0, and nothing else happens.
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: hook)

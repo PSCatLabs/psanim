@@ -396,9 +396,10 @@ hierarchy). Three parts:
   wall-clock time, the event, the session, and the agent's id and type, or
   for a launch its short description (cut to 80 characters). Nothing else
   from the payload: no prompt, no answer, no paths. It is zsh with
-  builtins only (no process started; about 10 ms a call, measured on an M4
-  with the repository on an external disk), writes each line with one
-  append, and exits 0 whatever happens, so it cannot block or fail the
+  builtins only (no process started; 7 to 10 ms a call, measured on an M4
+  with the repository on an external disk, and 0.18 s for a 3 MB payload,
+  which it reads 64 KB at a time and searches whole, since JSON keeps no
+  order), writes each line with one append, and exits 0 whatever happens, so it cannot block or fail the
   agent. Past 4 MB the file is renamed to `agents.jsonl.1`.
 - **The feed**: `"feed": "file"` tails the file every half second and
   reads its lines by `format` `agents`. Under the feed's name as prefix
@@ -455,7 +456,10 @@ feed was stopped (sleep, a lock), set who is running but are not events,
 so a widget does not burst for the past. A line is an event when it is
 read within three polls (at least 2 s) of being written, and was written after the widget opened. Lines are read
 again, never lost, when a read is dropped: the place read to moves on
-only once the main thread has taken them. A start never followed by its
+only once the main thread has taken them. When the hook has renamed the
+file, the lines added to the old one since the last read (now
+`agents.jsonl.1`) are read before the new file. A replay reads the whole
+recording, up to 16 MB. A start never followed by its
 stop or its session's end (a session killed) is forgotten after `stale`
 seconds.
 
@@ -1132,7 +1136,7 @@ Xcode; Swift Testing ships with them), one external display at scale
   6 s and were stopped by PID; the screen was locked, so they paused and
   wrote nothing.
 
-- Issue #177 (the agent visualizer): `swift test` adds 12 tests: the
+- Issue #177 (the agent visualizer): `swift test` adds 13 tests: the
   hook's lines parsed (and lines cut short, unknown events, a stop with
   no agent refused); the tracker (a repeated start and an unknown or
   repeated stop changing nothing, the counts leaving the window with time
@@ -1141,12 +1145,15 @@ Xcode; Swift Testing ships with them), one external display at scale
   agent's slot after it lingers, stale agents forgotten); the clock; the
   tail (a missing file, a partial last line, a dropped read made again
   from the same place, a renamed and replaced file, a file cut short, the
-  first read starting at a line); `hosts/agents/sample.jsonl` replayed
+  first read starting at a line, a rotation's late lines read from the
+  old file first, a replay past one read's megabyte); a batch giving the
+  slots playback gives; `hosts/agents/sample.jsonl` replayed
   (who runs at 0.05, 1, 4, 12, 29 and 40 s; nine starts and nine
   finishes); the event log; the config (defaults, `time` becoming `run`,
-  twelve mistakes refused); and the hook run on 24 crafted payloads with
+  twelve mistakes refused); and the hook run on 25 crafted payloads with
   `PATH` empty (so builtins only): a prompt holding `"description":"..."`,
-  an answer holding `"agent_id":"..."`, newlines, `\u` escapes, emoji and
+  an answer holding `"agent_id":"..."`, a 200 KB answer before the agent's
+  id, newlines, `\u` escapes, emoji and
   descriptions cut at every place among escapes and surrogate pairs; every
   line written parses, has only the hook's keys, and holds none of the
   prompt or answer text, and an unwritable file still exits 0. The
@@ -1163,7 +1170,7 @@ Xcode; Swift Testing ships with them), one external display at scale
   launching three subagents. `--stats` read 0 running before (the file's
   earlier session, read back, gave no events), then 3 running with 3
   events, then 2, 1 and 0 with 6 events, though each agent's
-  `SubagentStop` came two or three times. The hook took about 10 ms a call.
+  `SubagentStop` came two or three times.
 
 ## Not verified, and limits
 
@@ -1172,9 +1179,8 @@ Xcode; Swift Testing ships with them), one external display at scale
   `--render-once` stills; the owner's check is to install the hook and
   watch the menu bar through a session that runs agents. Not tried:
   background agents, agent teams (their `SubagentStart` per message),
-  several sessions at once beyond the sample's two, more agents than
-  slots outside the tests, and a file renamed while the feed reads it
-  (lines written to the old file after the last read are lost then). The
+  several sessions at once beyond the sample's two, and more agents than
+  slots outside the tests. The
   widget draws no text from the lines: a description is kept in the file
   for a later pass, since signals are numbers.
 
