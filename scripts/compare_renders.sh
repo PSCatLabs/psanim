@@ -95,7 +95,7 @@ if [ "${1:-}" = "--job" ]; then
       else
         "$bin" catalog --sheet -o "$dir/$side/frame_00000.png"
       fi
-    ) > "$dir/$side.log" 2>&1 || { fail="$side: $(tail -1 "$dir/$side.log")"; break; }
+    ) > "$dir/$side.log" 2>&1 || { fail="$side: $(grep -m1 '^psanim:' "$dir/$side.log" || tail -1 "$dir/$side.log")"; break; }
   done
   if [ -n "$fail" ]; then
     printf '%s\t-\t-\t-\t-\tFAILED %s\n' "$name" "$fail" > "$result"
