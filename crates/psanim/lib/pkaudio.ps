@@ -30,7 +30,7 @@
 %   /name base k t audiophaseat -> phase   the same at time t, no later than now
 %   /name base k windphase -> phase    audiophase with its stop eased over the quiet hold
 %   /name base k t windphaseat -> phase    the same at time t
-%   d audiorise -> u                   how much of the last d s the sound was heard
+%   d audiorise -> u                   0 to 1 over d s from the sound's return
 %   aspect short vizsize -> [w h]      a visualizer's canvas for a shape (before animation)
 %
 % The beats follow the music's tempo, found from the recorded bands, and
@@ -314,25 +314,18 @@
 } bind def
 
 % d audiorise u
-%   How much of the last d seconds the sound has been heard, 0 to 1: the
-%   running clock /audio.level 1 0 audiophase (which stops in a quiet and
-%   runs through a dip shorter than the hold) gone over them, over d. 0
-%   while audioquiet (reading nothing that changes, so a quiet frame can
-%   sleep); when the sound comes back it rises straight to 1 over d
-%   seconds: for a picture that comes up from its rest instead of jumping.
-%   The look back is d seconds of the clock: if the clock stood still for
-%   less than d (a quiet that ended soon after audioquiet turned true),
-%   it reaches sound from before the quiet and the rise starts above 0.
-%   So keep d short (a third of a second). d must be above 0.
+%   How far d seconds have gone since the sound came back, 0 to 1 (#351,
+%   #383). The sound comes back at the first audio.level reading above
+%   /QuietLevel after audioquiet was true, and the rise is 0 there, rising
+%   straight to 1 over d seconds, whatever d and however short the quiet
+%   was. 0 while audioquiet (reading nothing that changes, so a quiet frame
+%   can sleep), and 1 from d seconds after the restart: a dip shorter than
+%   /QuietFor is no quiet, so it leaves the rise at 1. For a picture that
+%   comes up from its rest instead of jumping. d must be above 0.
 /audiorise {
   dup type dup /integertype ne exch /realtype ne and { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
   dup 0 le { pop (audiorise takes seconds above 0: 0.3 audiorise) raise } if
-  audioquiet { pop 0 } {
-    1 dict begin
-      /.aud exch def
-      /audio.level 1 0 audiophase /audio.level 1 0 now .aud sub 0 max audiophaseat sub .aud div 1 min
-    end
-  } ifelse
+  .aurules /QuietLevel get .aurules /QuietFor get 3 -1 roll .audiorise
 } bind def
 
 % aspect short vizsize -> [w h]

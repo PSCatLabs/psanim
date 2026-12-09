@@ -920,6 +920,49 @@ pub(crate) fn quiet(s: &Signals, gate: f64, hold: f64, g: f64) -> bool {
     r[from..to].iter().all(|x| x.1 <= gate)
 }
 
+/// `audiorise` (#383): how far `d` seconds have gone since the sound came
+/// back, 0 to 1. The sound came back at the first `audio.level` reading
+/// above `gate` after a gap of more than `hold` between readings above it
+/// (the moment `quiet` turned false, and where `audiophase`'s clock goes
+/// on again), so the rise is 0 at that reading, whatever `d` and however
+/// short the quiet was. 0 while the sound is quiet, or before the reading
+/// that ends the quiet is in (a track read between its readings can pass
+/// the gate a step early); 1 once `d` seconds have passed, or when no quiet
+/// began within the last `d + hold` seconds. A signal a host sets (not
+/// records) stands heard, so 1. It looks only at the readings of that
+/// span, so a frame costs the same however long the feed.
+pub(crate) fn rise(s: &Signals, gate: f64, hold: f64, d: f64, g: f64) -> f64 {
+    if quiet(s, gate, hold, g) {
+        return 0.0;
+    }
+    let Some(track) = s.tracks.get(audio::LEVEL) else {
+        return 0.0;
+    };
+    if !recorded(track) {
+        return 1.0;
+    }
+    let r = &track.samples;
+    let to = r.partition_point(|x| x.0 <= g);
+    let hold = hold.max(0.0);
+    let from = r.partition_point(|x| x.0 < g - d - hold);
+    // The start of the run of readings above the gate that reaches g: walk
+    // back while each is within the hold of the one after it. A run that
+    // reaches the span's edge (so is over d old, or the one before it is
+    // further back than the hold) begins at its earliest reading.
+    let mut start: Option<f64> = None;
+    for x in r[from..to].iter().rev().filter(|x| x.1 > gate) {
+        if start.is_some_and(|n| n - x.0 > hold) {
+            break;
+        }
+        if start.is_none() && g - x.0 > hold {
+            return 0.0;
+        }
+        start = Some(x.0);
+    }
+    // None: not quiet by a look ahead to a reading not yet in.
+    start.map_or(0.0, |t| ((g - t) / d).clamp(0.0, 1.0))
+}
+
 /// What `bandgains` follows each band with (#328): a peak that rises at
 /// once to each reading and falls `fall` a second while the sound is heard
 /// (an `audio.level` reading above `gate` in the last `hold` seconds,
@@ -1679,6 +1722,79 @@ mod tests {
         assert_eq!(quiet_since(&s, 0.1, 1.0), Some(1.0));
         assert_eq!(quiet_since(&s, 0.1, 3.0), Some(1.99));
         assert_eq!(quiet_since(&s, 0.1, 3.9), Some(1.99));
+    }
+
+    /// Level 0.5 in the given spans, 0 elsewhere, read every 10 ms to `to`.
+    fn level_spans(spans: &[(f64, f64)], to: f64) -> Signals {
+        let mut s = Signals::default();
+        let mut k = 0;
+        while k as f64 * 0.01 <= to + 1e-9 {
+            let t = k as f64 * 0.01;
+            let on = spans.iter().any(|&(a, b)| t >= a - 1e-9 && t < b - 1e-9);
+            s.record(audio::LEVEL, t, if on { 0.5 } else { 0.0 });
+            k += 1;
+        }
+        s
+    }
+
+    #[test]
+    fn the_rise_starts_at_the_restart_for_any_d() {
+        // Sound to 5 s, quiet from 5.0 (audioquiet from 6.5), back at 6.7:
+        // a quiet over by the time the clock had been stopped for 0.2 s.
+        let s = level_spans(&[(0.0, 5.0), (6.7, 12.0)], 12.0);
+        for d in [0.3, 1.0, 3.0] {
+            assert_eq!(rise(&s, 0.1, 1.5, d, 6.6), 0.0, "quiet");
+            assert_eq!(
+                rise(&s, 0.1, 1.5, d, 6.69),
+                0.0,
+                "d {d}: the last quiet frame"
+            );
+            assert_eq!(rise(&s, 0.1, 1.5, d, 6.7), 0.0, "d {d}: at the restart");
+            let u = rise(&s, 0.1, 1.5, d, 6.7 + d / 2.0);
+            assert!((u - 0.5).abs() < 1e-9, "d {d}: half way {u}");
+            assert!(rise(&s, 0.1, 1.5, d, 6.7 + d) > 1.0 - 1e-9, "d {d}");
+            assert_eq!(rise(&s, 0.1, 1.5, d, 6.7 + d + 0.5), 1.0);
+        }
+    }
+
+    #[test]
+    fn the_rise_is_1_through_a_dip_shorter_than_the_hold() {
+        // Sound with a 1 s dip at 5 to 6 (less than the 1.5 s hold).
+        let s = level_spans(&[(0.0, 5.0), (6.0, 20.0)], 20.0);
+        for g in [4.9, 5.5, 5.99, 6.0, 6.1, 7.0] {
+            assert_eq!(rise(&s, 0.1, 1.5, 3.0, g), 1.0, "at {g}");
+        }
+        // A gap just over the hold is a quiet: the clock stops too.
+        let q = level_spans(&[(0.0, 5.0), (6.52, 20.0)], 20.0);
+        assert_eq!(rise(&q, 0.1, 1.5, 3.0, 6.52), 0.0);
+        assert!((rise(&q, 0.1, 1.5, 3.0, 7.52) - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_rise_starts_with_the_feed_and_waits_for_the_reading() {
+        // The sound begins with the feed at 0: 0 there, up to 1 over d.
+        let s = level_spans(&[(0.0, 9.0)], 9.0);
+        assert_eq!(rise(&s, 0.1, 1.5, 2.0, 0.0), 0.0);
+        assert!((rise(&s, 0.1, 1.5, 2.0, 0.5) - 0.25).abs() < 1e-9);
+        assert_eq!(rise(&s, 0.1, 1.5, 2.0, 5.0), 1.0);
+        // Read between readings the level interpolates toward the next, so
+        // it can pass the gate before the reading that does: not yet risen.
+        let mut l = Signals::default();
+        l.record(audio::LEVEL, 0.0, 0.5);
+        l.record(audio::LEVEL, 1.0, 0.0);
+        l.record(audio::LEVEL, 4.0, 0.0);
+        l.record(audio::LEVEL, 4.1, 0.5);
+        l.record(audio::LEVEL, 4.2, 0.5);
+        assert!(!quiet(&l, 0.1, 1.5, 4.09), "it reads above the gate early");
+        assert_eq!(rise(&l, 0.1, 1.5, 1.0, 4.09), 0.0);
+        assert!((rise(&l, 0.1, 1.5, 1.0, 4.2) - 0.1).abs() < 1e-9);
+        // A level a host sets stands heard.
+        let mut h = Signals::default();
+        h.set(audio::LEVEL, 0.5);
+        assert_eq!(rise(&h, 0.1, 1.5, 1.0, 3.0), 1.0);
+        h.set(audio::LEVEL, 0.0);
+        assert_eq!(rise(&h, 0.1, 1.5, 1.0, 3.0), 0.0);
+        assert_eq!(rise(&Signals::default(), 0.1, 1.5, 1.0, 3.0), 0.0);
     }
 
     #[test]

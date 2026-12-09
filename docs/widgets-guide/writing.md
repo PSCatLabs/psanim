@@ -235,7 +235,7 @@ The clone has no music in it: bring a song of your own.
 
 `lasers.ps` (a club laser show: beams sweep with the groove, flash on each beat and change rig every 8 beats) is a second one to read, for a trail of afterimages drawn at earlier moments of the clock instead of kept in state.
 
-`lasers.ps`, `tunnel.ps` and the other `audiophase` visualizers are the ones to read for a stop that eases: `audiophase` stops dead when `audioquiet` turns true, so they take pkaudio's `windphase`, which from `quietsince` bends the phase to arrive at the same place with its speed falling to 0; `lasers.ps` also holds its pose inputs as they stood when the sound fell quiet, and comes up over a third of a second when it returns (`0.3 audiorise`, from the running clock `/audio.level 1 0 audiophase`, which advances only while the sound is heard); `tunnel.ps` uses that clock to drop the beat rings from before a silence.
+`lasers.ps`, `tunnel.ps` and the other `audiophase` visualizers are the ones to read for a stop that eases: `audiophase` stops dead when `audioquiet` turns true, so they take pkaudio's `windphase`, which from `quietsince` bends the phase to arrive at the same place with its speed falling to 0; `lasers.ps` also holds its pose inputs as they stood when the sound fell quiet, and comes up over a third of a second when it returns (`0.3 audiorise`: 0 when the sound returns, up to 1 over 0.3 s); `tunnel.ps` uses that clock to drop the beat rings from before a silence.
 
 `neon.ps` (a word in neon tubes on a brick wall, each letter on a band of its own, flaring on the beat, a tube buzzing on a treble jump) is the one to read for text from a parameter (`/Text (twiddle) param`) and for borrowing PSCat's font data: the letters are the skeletons in `NeonDict /CharDefs` (after `(lib/fonts/neon.ps) run`), stroked in passes of its own so one routine serves both sizes. It is also the one to read for a cheap glow on a wall that has a texture: eight stacked translucent discs a tube (0.7 ms for seven tubes) where a radial shading in an added group cost 4 ms, a buzz judged against the treble's own mean over the last two seconds (a signal read at eight past times, so it holds at any level of song), and a hum that is one tube's floor in every state, so the resting picture is just the frame with every band at 0.
 
@@ -327,7 +327,7 @@ visualizer would otherwise write again, each a little differently:
 | `/audio.level 0.4 1 audiophase` | the integral of 0.4 + 1 × the level: a position whose speed follows the music |
 | `/audio.level 0.4 1 t audiophaseat` | the same as it was at time t |
 | `/audio.level 0.4 1 windphase`, `... t windphaseat` | the same, coasting to its stop over the quiet hold instead of halting when `audioquiet` turns true |
-| `0.3 audiorise` | how much of the last 0.3 s the sound was heard, 0 to 1: 0 in a quiet, rising over 0.3 s when the sound comes back, to bring a picture up from its rest |
+| `0.3 audiorise` | 0 to 1 over 0.3 s from the moment the sound comes back after a quiet: 0 in a quiet and at the first reading of sound, to bring a picture up from its rest |
 | `<< /Gate 0.1 >> audiorules` | change the rules, in setup; `/Gate audiorule` reads one back |
 | `shape 180 vizsize` | the canvas for a shape (`/Aspect`): 180 on the short side, `[360 180]` at 2:1 |
 

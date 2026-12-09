@@ -520,6 +520,25 @@ fn audio_rise_comes_up_over_its_time_after_a_quiet() {
     }
     assert!(read(&mut m, back + 0.05)[0] < 1.0, "not at once");
     assert!((read(&mut m, back + 0.35)[0] - 1.0).abs() < 1e-9);
+    // Any d starts at 0 (#383): a quiet that ended 0.2 s after audioquiet
+    // turned true, with d of 1 s (a rise measured from the clock's stop
+    // would start at 0.8).
+    let mut s = Signals::default();
+    for k in 0..=1200 {
+        let t = k as f64 * 0.01;
+        s.record(
+            "audio.level",
+            t,
+            if !(5.0..6.7).contains(&t) { 0.5 } else { 0.0 },
+        );
+    }
+    let mut short = probe_movie(s, "1 audiorise =");
+    assert_eq!(read(&mut short, 6.55)[0], 0.0);
+    assert!(short.unchanged_at(6.65), "{:?}", short.last_frame_reads());
+    assert_eq!(read(&mut short, 6.7)[0], 0.0);
+    assert!((read(&mut short, 7.2)[0] - 0.5).abs() < 1e-9);
+    assert_eq!(read(&mut short, 7.7)[0], 1.0);
+    assert!(short.unchanged_at(9.0), "settled, a frame sleeps");
     let mut bad = probe_movie(fixture(), "0 audiorise");
     let err = bad.render_at(1.0).expect_err("0 seconds");
     assert!(err.to_string().contains("above 0"), "{err}");
