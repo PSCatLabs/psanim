@@ -85,12 +85,15 @@ threads (default one per core; stateful and persistent movies use one).
 seconds (default 0), and `render --contact-sheet FILE.png` (with
 `--count`, `--cols`, `--thumb`) the contact sheet of the frames rendered.
 They are the bytes `psanim frame --at T` and `psanim sheet` would write
-of the same movie, with the same options. The poster is one of the
-video's own frames, so it is at the video's size (`frame` defaults to
-scale 1, as `render` does), and it must be one of the frames rendered
-(`--from`/`--to`). The sheet's frames are drawn at thumbnail size,
-since a frame drawn small is not the same pixels as a large one scaled
-down, by a second copy of the movie on a thread beside the video's.
+of the same movie, with the same options, except that `--scale`,
+`--width` and `--height` size the video, so they apply to the poster
+(as they would to `frame`) and not to the sheet, which is what `sheet`
+makes without them. The poster is one of the video's own frames, so it
+must be one of the frames rendered (`--from`/`--to`). The sheet's frames
+are drawn at thumbnail size, since a frame drawn small is not the same
+pixels as a large one scaled down, by a second copy of the movie on a
+thread beside the video's. `--max-memory-mb` caps the whole process,
+so the two copies share it.
 
 What this saves is for a stateful or persistent movie, which `frame`
 and `sheet` each play from the start, on one core, to reach their

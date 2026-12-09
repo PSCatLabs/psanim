@@ -700,7 +700,6 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         eprintln!();
     }
     report_printed(&printed, c.json);
-    let total_secs = started.elapsed().as_secs_f64();
     let poster_json = match (&poster, poster_png) {
         (Some((file, index)), Some((png, time))) => {
             write_file(file, &png)?;
@@ -712,6 +711,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         Some(job) => Some(job.finish()?),
         None => None,
     };
+    // Every output written, the sheet's wait included.
+    let total_secs = started.elapsed().as_secs_f64();
     let bytes = if format == Format::PngSequence {
         0
     } else {
@@ -811,7 +812,9 @@ impl SheetJob {
             .map(|k| k + first)
             .collect();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        // The video's options at the sheet's size, whatever size the video is.
+        // The video's options at the sheet's size: `--scale`, `--width` and
+        // `--height` size the video, so the sheet is what `psanim sheet`
+        // makes without them.
         let mut opts = opts.clone();
         opts.scale = Scale::Width(thumb);
         opts.interrupt = Some(stop.clone());
