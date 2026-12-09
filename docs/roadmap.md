@@ -150,9 +150,11 @@ agent with the report it came from (summarised in
    are paired by content in order or by tag (`[/as /key run]`), slide,
    cross-fade when a tag joins different glyphs, and leave or arrive;
    a chain of lines is one progress number, and a tagged term can hold
-   still (an aligned derivation). Still missing: mathkit's TeX layout
-   exposed per term so displayed formulas (radicals, big fractions,
-   matrices) can be matched the same way; colour per term inside a run
+   still (an aligned derivation). Displayed formulas are terms too
+   (`[/tex (TeX)]`, set by mathkit, #31), and `showin`, `placetext`,
+   `fitface` and `node` take a run list. Still missing: splitting one
+   TeX formula into its atoms (each term is laid out on its own, so the
+   parts of one fraction move together); colour per term inside a run
    list (today a term is marked by drawing over its `runbox`); and
    pairing a term with two (one 3 becoming two halves).
 3. **Soft and ragged reveals**: a feathered or noisy edge for `spotlight`,
