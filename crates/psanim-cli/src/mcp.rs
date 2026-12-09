@@ -1393,7 +1393,7 @@ impl Dest {
             }
             f.sync_all()?;
             drop(f);
-            std::fs::rename(&tmp, &self.path)
+            crate::atomic::replace(&tmp, &self.path)
         })();
         if let Err(e) = result {
             let _ = std::fs::remove_file(&tmp);

@@ -1,0 +1,342 @@
+//! Outputs are written atomically (#441): to a temporary file beside the
+//! target, renamed into place. A reader, or a parallel run with the same
+//! `-o`, sees a whole old file or a whole new one; an error leaves the old
+//! file alone; no temporary file is left behind.
+//!
+//! These need ffmpeg, as the CI jobs on every platform have (they fail if it
+//! is missing, so a test cannot pass by skipping).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// A directory of the test's own, empty.
+fn scratch(name: &str) -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("atomic-{name}"));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A movie that fills the frame with one colour, `Duration` 1 s at 10 fps.
+/// `fail_from`: from that frame on the scene raises an error.
+fn movie(dir: &Path, name: &str, rgb: &str, fail_from: Option<u32>) -> PathBuf {
+    let boom = fail_from.map_or(String::new(), |k| {
+        format!("frame {k} ge {{ nosuchoperator }} if ")
+    });
+    let src = format!(
+        "<< /Size [64 48] /Duration 1 /FPS 10 >> animation\n/scene {{ {boom}{rgb} setrgbcolor 0 0 64 48 rectfill }} def\n"
+    );
+    let path = dir.join(name);
+    fs::write(&path, src).unwrap();
+    path
+}
+
+fn psanim(args: &[&dyn AsRef<std::ffi::OsStr>]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_psanim"));
+    for a in args {
+        c.arg(a.as_ref());
+    }
+    c.arg("-q").output().unwrap()
+}
+
+/// Every name in `dir`, dotfiles included.
+fn listing(dir: &Path) -> Vec<String> {
+    let mut v: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+fn ok(o: &Output) {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn frame_and_sheet_replace_the_old_file_and_leave_no_temporary_file() {
+    let d = scratch("replace");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let (frame, sheet) = (d.join("f.png"), d.join("s.png"));
+    fs::write(&frame, b"old frame").unwrap();
+    fs::write(&sheet, b"old sheet").unwrap();
+    ok(&psanim(&[&"frame", &red, &"-o", &frame]));
+    ok(&psanim(&[&"sheet", &red, &"--count", &"2", &"-o", &sheet]));
+    for f in [&frame, &sheet] {
+        assert!(fs::read(f).unwrap().starts_with(PNG_MAGIC), "{f:?}");
+    }
+    assert_eq!(listing(&d), ["f.png", "red.ps", "s.png"]);
+}
+
+#[test]
+fn a_failed_frame_or_sheet_leaves_the_old_file_and_no_temporary_file() {
+    let d = scratch("fail-png");
+    let bad = movie(&d, "bad.ps", "1 0 0", Some(0));
+    let (frame, sheet) = (d.join("f.png"), d.join("s.png"));
+    fs::write(&frame, b"old frame").unwrap();
+    fs::write(&sheet, b"old sheet").unwrap();
+    let before = listing(&d);
+    assert!(!psanim(&[&"frame", &bad, &"-o", &frame]).status.success());
+    assert!(!psanim(&[&"sheet", &bad, &"-o", &sheet]).status.success());
+    assert_eq!(fs::read(&frame).unwrap(), b"old frame");
+    assert_eq!(fs::read(&sheet).unwrap(), b"old sheet");
+    assert_eq!(listing(&d), before);
+}
+
+#[test]
+fn a_target_that_cannot_be_replaced_fails_cleanly() {
+    let d = scratch("not-a-file");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    // A directory with something in it: nothing can be written there.
+    let target = d.join("out.png");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("keep"), b"x").unwrap();
+    let before = listing(&d);
+    let o = psanim(&[&"frame", &red, &"-o", &target]);
+    assert!(!o.status.success());
+    assert_eq!(listing(&d), before);
+    assert_eq!(listing(&target), ["keep"]);
+}
+
+#[test]
+fn a_video_that_fails_part_way_leaves_the_old_file_and_no_temporary_file() {
+    let d = scratch("fail-video");
+    let bad = movie(&d, "bad.ps", "0 0 1", Some(6));
+    for ext in ["mp4", "gif", "webm"] {
+        let out = d.join(format!("v.{ext}"));
+        fs::write(&out, b"old video").unwrap();
+        let before = listing(&d);
+        // One thread: frames 0 to 5 are in ffmpeg's hands when frame 6 fails.
+        let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &out]);
+        assert!(!o.status.success(), "{ext}: it should fail");
+        assert_eq!(fs::read(&out).unwrap(), b"old video", "{ext}");
+        assert_eq!(listing(&d), before, "{ext}");
+        // And with no old file: no partial video appears.
+        fs::remove_file(&out).unwrap();
+        let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &out]);
+        assert!(!o.status.success(), "{ext}: it should fail");
+        assert!(!out.exists(), "{ext}: a partial video was left");
+        assert_eq!(listing(&d), ["bad.ps"], "{ext}");
+    }
+}
+
+#[test]
+fn a_video_replaces_the_old_file_and_leaves_no_temporary_file() {
+    let d = scratch("video");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    for ext in ["mp4", "gif", "webm"] {
+        let out = d.join(format!("v.{ext}"));
+        fs::write(&out, b"old video").unwrap();
+        ok(&psanim(&[&"render", &red, &"-o", &out]));
+        let bytes = fs::read(&out).unwrap();
+        assert!(bytes.len() > 100 && bytes != b"old video", "{ext}");
+    }
+    assert_eq!(listing(&d), ["red.ps", "v.gif", "v.mp4", "v.webm"]);
+}
+
+#[test]
+fn poster_contact_sheet_and_png_sequence_are_written_atomically() {
+    let d = scratch("extras");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let (poster, cs, seq) = (d.join("p.png"), d.join("c.png"), d.join("seq"));
+    fs::write(&poster, b"old poster").unwrap();
+    fs::write(&cs, b"old sheet").unwrap();
+    ok(&psanim(&[
+        &"render",
+        &red,
+        &"--poster",
+        &poster,
+        &"--contact-sheet",
+        &cs,
+        &"--count",
+        &"3",
+        &"-o",
+        &d.join("v.gif"),
+    ]));
+    ok(&psanim(&[&"render", &red, &"-o", &seq]));
+    for f in [&poster, &cs, &seq.join("frame_00000.png")] {
+        assert!(fs::read(f).unwrap().starts_with(PNG_MAGIC), "{f:?}");
+    }
+    assert_eq!(listing(&d), ["c.png", "p.png", "red.ps", "seq", "v.gif"]);
+    let frames: Vec<_> = (0..10).map(|k| format!("frame_{k:05}.png")).collect();
+    assert_eq!(listing(&seq), frames);
+    // A shorter render into the same directory: the stale frames go, and
+    // nothing else is left.
+    ok(&psanim(&[&"render", &red, &"--to", &"0.3", &"-o", &seq]));
+    assert_eq!(listing(&seq), &frames[..3]);
+}
+
+#[test]
+fn a_failed_png_sequence_leaves_no_temporary_file() {
+    let d = scratch("fail-seq");
+    let bad = movie(&d, "bad.ps", "0 0 1", Some(6));
+    let seq = d.join("seq");
+    let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &seq]);
+    assert!(!o.status.success());
+    assert!(
+        listing(&seq).iter().all(|n| n.starts_with("frame_")),
+        "{:?}",
+        listing(&seq)
+    );
+}
+
+/// The old file is held open for reading while a new one replaces it, as a
+/// viewer might hold it: on Windows a rename over an open file can fail.
+#[test]
+fn an_output_a_reader_holds_open_is_replaced() {
+    let d = scratch("held");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let out = d.join("f.png");
+    ok(&psanim(&[&"frame", &red, &"-o", &out]));
+    let old = fs::read(&out).unwrap();
+    let held = fs::File::open(&out).unwrap();
+    let blue = movie(&d, "blue.ps", "0 0 1", None);
+    ok(&psanim(&[&"frame", &blue, &"-o", &out]));
+    drop(held);
+    let new = fs::read(&out).unwrap();
+    assert_ne!(old, new);
+    assert!(new.starts_with(PNG_MAGIC));
+    assert_eq!(listing(&d), ["blue.ps", "f.png", "red.ps"]);
+}
+
+/// Several programs write one name at once while a reader polls it: every
+/// read is a whole picture from one of the writers, every writer succeeds.
+fn collide(kind: &str, ext: &str, rounds: usize, writers: usize) {
+    let d = scratch(&format!("collide-{kind}"));
+    let programs = [
+        movie(&d, "red.ps", "1 0 0", None),
+        movie(&d, "blue.ps", "0 0 1", None),
+    ];
+    let out = d.join(format!("out.{ext}"));
+    let args = |ps: &Path, to: &Path| -> Vec<std::ffi::OsString> {
+        let mut a: Vec<std::ffi::OsString> = vec![kind.into(), ps.into(), "-o".into(), to.into()];
+        match kind {
+            "sheet" => a.extend(["--count".into(), "3".into()]),
+            "render" => a.extend(["-j".into(), "1".into()]),
+            _ => {}
+        }
+        a
+    };
+    // What each program makes alone, to compare with.
+    let solo: Vec<Vec<u8>> = programs
+        .iter()
+        .enumerate()
+        .map(|(i, ps)| {
+            let to = d.join(format!("solo{i}.{ext}"));
+            let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
+                .args(args(ps, &to))
+                .arg("-q")
+                .output()
+                .unwrap();
+            ok(&o);
+            fs::read(&to).unwrap()
+        })
+        .collect();
+    assert_ne!(solo[0], solo[1]);
+    let names_before = listing(&d);
+    let done = AtomicBool::new(false);
+    let mut bad = Vec::new();
+    let mut seen = 0usize;
+    std::thread::scope(|s| {
+        // Whole pictures only: each read is compared as it is made.
+        let reader = s.spawn(|| {
+            let (mut seen, mut bad) = (0usize, Vec::new());
+            let mut read = || match fs::read(&out) {
+                Ok(b) if solo.contains(&b) => seen += 1,
+                Ok(b) => bad.push(format!(
+                    "a read of {} bytes is neither writer's file",
+                    b.len()
+                )),
+                // Not there yet, or mid-replace on a platform that says so.
+                Err(_) => {}
+            };
+            while !done.load(Ordering::SeqCst) {
+                read();
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            read();
+            (seen, bad)
+        });
+        for _ in 0..rounds {
+            let kids: Vec<_> = (0..writers)
+                .map(|i| {
+                    Command::new(env!("CARGO_BIN_EXE_psanim"))
+                        .args(args(&programs[i % 2], &out))
+                        .arg("-q")
+                        .stderr(std::process::Stdio::piped())
+                        .spawn()
+                        .unwrap()
+                })
+                .collect();
+            for k in kids {
+                let o = k.wait_with_output().unwrap();
+                if !o.status.success() {
+                    bad.push(String::from_utf8_lossy(&o.stderr).into_owned());
+                }
+            }
+        }
+        done.store(true, Ordering::SeqCst);
+        let (n, more) = reader.join().unwrap();
+        seen = n;
+        bad.extend(more);
+    });
+    assert!(bad.is_empty(), "{kind}: {bad:?}");
+    assert!(
+        solo.contains(&fs::read(&out).unwrap()),
+        "{kind}: the final file"
+    );
+    assert!(seen > 0, "{kind}: the reader saw no file");
+    // The solo files stay; the writers and their temporary files are gone.
+    let mut expected = names_before;
+    expected.push(format!("out.{ext}"));
+    expected.sort();
+    assert_eq!(listing(&d), expected, "{kind}");
+}
+
+#[test]
+fn parallel_frames_writing_one_name_each_leave_a_whole_picture() {
+    collide("frame", "png", 12, 6);
+}
+
+#[test]
+fn parallel_sheets_writing_one_name_each_leave_a_whole_picture() {
+    collide("sheet", "png", 8, 6);
+}
+
+#[test]
+fn parallel_videos_writing_one_name_each_leave_a_whole_video() {
+    collide("render", "gif", 4, 4);
+}
+
+/// `-o /dev/null` and a symlinked output keep working: written in place.
+#[cfg(unix)]
+#[test]
+fn a_device_and_a_symlink_are_written_as_before() {
+    use std::os::unix::fs::FileTypeExt;
+    let d = scratch("special");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    ok(&psanim(&[&"frame", &red, &"-o", &"/dev/null"]));
+    assert!(
+        fs::metadata("/dev/null")
+            .unwrap()
+            .file_type()
+            .is_char_device()
+    );
+    let real = d.join("real.png");
+    let link = d.join("link.png");
+    fs::write(&real, b"old").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    ok(&psanim(&[&"frame", &red, &"-o", &link]));
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(fs::read(&real).unwrap().starts_with(PNG_MAGIC));
+    assert_eq!(listing(&d), ["link.png", "real.png", "red.ps"]);
+}

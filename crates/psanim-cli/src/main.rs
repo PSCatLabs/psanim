@@ -5,6 +5,7 @@
 #![deny(clippy::print_stdout)]
 
 mod args;
+mod atomic;
 mod encode;
 mod group;
 mod mcp;
@@ -243,7 +244,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Fail> {
         std::fs::create_dir_all(parent)
             .map_err(|e| Fail::Output(format!("cannot create {}: {e}", parent.display())))?;
     }
-    std::fs::write(path, bytes)
+    atomic::write(path, bytes)
         .map_err(|e| Fail::Output(format!("cannot write {}: {e}", path.display())))
 }
 
