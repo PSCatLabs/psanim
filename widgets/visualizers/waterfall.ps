@@ -26,7 +26,7 @@
 %
 % Not like the issue's wording: the rows are not read with signalseries,
 % whose readings slide with now and would shimmer. Row j is the stretch of
-% time from (j-1)/12 to j/12, read once from a fixed grid by signalbetween
+% time from (j-1)/r to j/r (r the rows a second), read once from a fixed grid by signalbetween
 % (one probe a band: 16 a frame, far below the 4096 that stop sleep), so a
 % finished row never changes and a live feed draws what a CSV draws. The
 % newest row ends 0.05 s before now (a live reading can be that late);
@@ -38,8 +38,8 @@
 % when audioquiet turns true, the whole wall is already quiet, and the rest
 % picture (dark) is the same picture, not a pop.
 %
-% The panel's rows are 1/24 s, half the original's (#429). At 1/12 s a row
-% stood a twelfth of the panel's height, so a note and the gap after it were
+% The panel's rows are 1/24 s, half the original's (#429). At 1/12 s the
+% wall held 24 rows, each 26 pixels on a 720-pixel screen, so a note and the gap after it were
 % two hard stripes across the wall. Softening them was tried twice in #385,
 % a blend between rows (smeared) and a release (less crisp), and neither
 % passed a blind review. Thinner rows keep every row crisp and its own,
