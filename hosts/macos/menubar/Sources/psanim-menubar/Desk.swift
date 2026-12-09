@@ -372,7 +372,9 @@ final class Desk: NSObject, NSWindowDelegate {
     /// when it fits, else (a resize not yet re-rendered) fitted.
     func layoutImage() {
         let b = view.bounds
-        let r = shownPixels.map { DesktopGeometry.imageRect(pixels: $0, scale: scale, bounds: b, mode: config.desktop.resize) } ?? b
+        // Stretched over the window only when the movie took its shape.
+        let mode: ResizeMode = config.desktop.resize == .free && surface.hostParams["Aspect"] != nil ? .free : .aspect
+        let r = shownPixels.map { DesktopGeometry.imageRect(pixels: $0, scale: scale, bounds: b, mode: mode) } ?? b
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         view.imageLayer.frame = r
@@ -419,6 +421,11 @@ final class Desk: NSObject, NSWindowDelegate {
         let reshaped = surface.hostParams["Aspect"] != shape
         surface.hostParams["Aspect"] = shape
         let r = DesktopGeometry.renderSize(box: box, aspect: aspect, scale: scale)
+        // A free window whose movie already is the size that fills it (a
+        // visualizer's canvas, rounded to units, is a hair off the box's
+        // shape, which can flip the width asked for) is not opened again.
+        if !reshaped, config.desktop.resize == .free, !surface.isLoading, let m = surface.meta,
+           DesktopGeometry.isLoadedAt(r, pixelWidth: m.pixelWidth, pixelHeight: m.pixelHeight) { return }
         surface.setSize(width: r.width, height: r.height, reload: reshaped)
     }
 
@@ -695,7 +702,7 @@ final class Desk: NSObject, NSWindowDelegate {
         // What it is rendered at, and the shape it was given (if any).
         let drawn = surface.meta.map { " rendering \($0.pixelWidth)x\($0.pixelHeight)px" } ?? ""
         let shape = surface.hostParams["Aspect"].map { " Aspect \($0)" } ?? ""
-        return "\(floats ? "floating" : "desktop")[\(vis) \(Int(f.width))x\(Int(f.height))pt at \(Int(f.minX)),\(Int(f.maxY))\(locked ? " locked" : "")\(drawn)\(shape)]"
+        return "\(floats ? "floating" : "desktop")[\(vis) \(Int(f.width))x\(Int(f.height))pt at \(Int(f.minX)),\(Int(f.maxY))\(locked ? " locked" : "")\(drawn)\(shape) loads \(surface.generation)]"
     }
 
     var lastError: MovieError? { surface.lastError }

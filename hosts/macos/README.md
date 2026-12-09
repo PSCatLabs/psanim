@@ -576,8 +576,10 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   `/Aspect 2 param` lays itself out to the shape
   (`docs/widgets-guide/writing.md`, "The shape"; it holds the shape to
   0.2 to 5, and a window past that has the picture fitted inside it); a
-  movie that does not ignores it and is fitted in the window, as before.
-  A picture within 1% of the window's shape
+  movie that does not ignores it and is fitted in the window, as before
+  (and, being opened again whenever the shape changes, restarts like any
+  other at a new size).
+  A picture that took the shape and is within 1% of it
   (`FullScreenGeometry.fills`) is stretched over the whole window
   rather than drawn 1:1, so no bar a pixel or two wide is left along an
   edge. A window of the movie's own shape (to 1%), which is every

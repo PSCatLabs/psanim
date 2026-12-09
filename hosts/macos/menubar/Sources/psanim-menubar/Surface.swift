@@ -55,8 +55,11 @@ final class Surface {
     private var eventNames = Set<String>()
     private var eventRound: Int?
     private var loading = false
+    /// A load is under way (its answer is not here yet).
+    var isLoading: Bool { loading }
     private var inflight = false
-    private var generation = 0
+    /// Counts every load (and close): what a diagnostic can tell reloads by.
+    private(set) var generation = 0
     private var streak = FailureStreak()
     private var retry: (at: CFTimeInterval, what: Recovery)?
     private var lastPixels: Data?
