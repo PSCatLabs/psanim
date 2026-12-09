@@ -67,10 +67,13 @@ while !args.isEmpty {
         args.removeFirst()
         at = v
     case "--desktop-box":
-        let parts = args.first?.split(separator: "x").compactMap { Double($0) } ?? []
-        guard parts.count == 2, parts.allSatisfy({ $0 >= 1 && $0 <= 20_000 }) else { log(usage); exit(2) }
+        let parts = args.first?.split(separator: "x", omittingEmptySubsequences: false).map { Double($0) } ?? []
+        guard parts.count == 2, let w = parts[0], let h = parts[1], [w, h].allSatisfy({ $0 >= 1 && $0 <= 20_000 }) else {
+            log(usage)
+            exit(2)
+        }
         args.removeFirst()
-        desktopBoxes.append(CGSize(width: parts[0], height: parts[1]))
+        desktopBoxes.append(CGSize(width: w, height: h))
     case "--stats": stats = true
     case "--timer": timerPacing = true
     case "--open-panel":

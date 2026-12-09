@@ -593,8 +593,10 @@ public enum DesktopGeometry {
         guard pts.width > 0, pts.height > 0 else { return bounds }
         let fitted = fit(pts.width / pts.height, in: bounds)
         let stretch = mode == .free && FullScreenGeometry.fills(aspect: pts.width / pts.height, screen: bounds.size)
-        // 1:1 when it is the size of what it fits to (or, stretching, of the window).
-        let target = stretch ? bounds : fitted
+        // Stretching takes the whole window; else 1:1 when it is the size of
+        // what it fits to.
+        if stretch { return bounds }
+        let target = fitted
         if abs(pts.width - target.width) <= 1 && abs(pts.height - target.height) <= 1 {
             let o = snap(CGPoint(x: bounds.minX + (bounds.width - pts.width) / 2,
                                  y: bounds.minY + (bounds.height - pts.height) / 2), scale: s)
