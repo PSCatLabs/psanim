@@ -837,7 +837,7 @@ pkchart words the catalog's `stat` and `gauge` are made of.
 
 The **audio visualizer** (`widgets/visualizers/bars.ps`) is the
 widget on the `audio` feed: sixteen bars in the menu bar, and in the panel
-coloured bars with falling caps, the level and an onset light. It reads
+coloured bars with falling caps, the level and a beat light. It reads
 only the audio contract's names, so it runs unchanged from a `--signals`
 CSV. The visualizers live in `widgets/visualizers/`, outside any host,
 and share the words of the pkaudio library
@@ -879,15 +879,19 @@ display (ranges are two runs):
 | bars | 0.25 | 0.50 | 1.0 |
 | spectrum | 3.3 | 7.5 | 11.5 to 18 |
 | fire | 2.5 | 14.5 | 19 to 25 |
-| ridgelines | 2.8 | 8.7 | 20 |
+| ridgelines | 4.1 | 12 to 12.4 | 31 |
 | synthwave | 1.7 | 17.3 | 48 to 64 |
 | neon | 2.4 | 19 | 41 to 193 |
 
 At 2880 by 1440 twiddle was past 30 ms in both runs, and ink, lasers,
 starfield and orrery in one of the two (the first two columns are one
 run, the others two); the seven others took 3.4 to 11.7 ms in one run.
-Bars and ridgelines were measured again after #329 changed them (two
-runs that agreed, load average 4); the rest are the files before #329.
+Ridgelines was measured again after #429 changed it (three runs that
+agreed, load average 13 to 17, with bars beside it: 0.28, 0.64 and 1.4 ms,
+12% to 40% over the first runs' 0.25, 0.50 and 1.0, so some of its rise
+is the load and the rest the taper and the lifts of #328 and #329); the
+rest are the files before #329. The host's own figures below for
+ridgelines predate #429.
 Several cannot hold 30 frames a second at full size, so the host chooses
 the size: the fitted size in the screen's pixels, at most 2880 by 1440
 pixels' worth (a 5K display starts there too) and 4096 a side, and

@@ -3,7 +3,8 @@
 % the whole cast in a grid, five across and four down, every tile a live
 % visualizer of the same sound, the tiles arriving one by one (on the first
 % round only); then each visualizer has the screen to itself for a while,
-% named in a lower third, with a different transition into each; then a
+% named in a lower third (bars' at the top left, clear of its level meter),
+% with a different transition into each; then a
 % dissolve back to the whole grid, for ever. Neon spells its own name.
 %
 % It places the others as components by name (`/neon /viz-neon component`:
@@ -125,6 +126,7 @@ sc.wide {
 % ---------------------------------------------------------------- one at a time
 /sc.soloname { 20 string cvs /s_ exch def s_ length 2 add string /r_ exch def
                r_ 0 (s-) putinterval r_ 2 s_ putinterval r_ cvn } def   % /neon -> /s-neon, made at the shape
+/sc.nameup << /bars true >> def                         % the solos named at the top, not in the lower third
 /sc.solo {                                              % k -> cast member k, full screen, named
   /k exch def /m cast k get def
   0 0 0 setrgbcolor 0 0 sc.W sc.H rectfill
@@ -146,6 +148,11 @@ sc.wide {
       sc.W pw_ div sc.H ph_ div min /fit_ exch def
       sc.H ph_ fit_ mul sub 2 div dup 66 ge { 66 sub /cy_ exch def sc.W pw_ fit_ mul sub 2 div /cx_ exch def } { pop } ifelse
     } if
+    % One that keeps its own words along the bottom (bars: "level" and the
+    % level meter under the bars) has its name at the top left instead of
+    % over them (#438): the top left is clear but for a bar at its loudest
+    % (the top 22 of 180 units are bare), and its beat light is at the right.
+    sc.nameup m known { /cy_ sc.H 74 sub def } if
     gsave cx_ cy_ translate
     /Helvetica-Bold 26 selectfont m 20 string cvs stringwidth pop /nw exch def
     0.02 0.02 0.04 setrgbcolor 0.82 a mul setalpha 0 16 nw 112 add 42 rectfill
