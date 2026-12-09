@@ -181,7 +181,7 @@ statistics, sysctl, IOKit power sources), never a command:
 | `memory` | Memory used, percent of RAM: app memory, wired and compressed, as Activity Monitor's "Memory Used" counts it (`host_statistics64`, `hw.memsize`). |
 | `memory_used`, `memory_total` | The same and the RAM, in bytes. |
 | `pressure` | Memory pressure, 0 normal, 1 warning, 2 critical (`kern.memorystatus_vm_pressure_level`). |
-| `net_in`, `net_out` | Bytes a second received and sent, over the last interval, summed over the interfaces other than loopback and the virtual ones (64-bit counters from `sysctl` `NET_RT_IFLIST2`). An interface that appears, or whose counter goes back, adds nothing that interval. The virtual interfaces left out carry traffic that a physical one carries too, or AirDrop's: `utun`, `ipsec` and `ppp` (VPN tunnels), `gif` and `stf` (IPv6 tunnels), `bridge` (the Thunderbolt bridge, a VM's bridge), `vmenet`, `awdl` and `llw`, each followed by its number. `interface` reads any one of them. |
+| `net_in`, `net_out` | Bytes a second received and sent, over the last interval, summed over the interfaces other than loopback and the virtual ones (64-bit counters from `sysctl` `NET_RT_IFLIST2`). An interface that appears, or whose counter goes back, adds nothing that interval, except a wrap: this process is given only the low 32 bits of each counter (on macOS 27.2; `netstat -ib` shows the whole count), so a counter steps back every 4 GB, and a step back of more than 2 GB from near the top is counted as the bytes up to the wrap and after it. An interval over which more than 4 GB crosses one interface reads low. The virtual interfaces left out carry traffic that a physical one carries too, or AirDrop's: `utun`, `ipsec` and `ppp` (VPN tunnels), `gif` and `stf` (IPv6 tunnels), `bridge` (the Thunderbolt bridge, a VM's bridge), `vmenet`, `awdl` and `llw`, each followed by its number. `interface` reads any one of them. |
 | `battery`, `charging` | The internal battery's charge, percent, and 1 while it charges (`IOPSCopyPowerSourcesInfo`). On a Mac without a battery the signals are left unset (the program's `hassignal` says false), and this is said once on stderr, not as an error each second. |
 
 The signals of one widget's `system` feeds with the same `every` are read
@@ -197,8 +197,9 @@ movie time of the newest reading. A program that reads its window of the
 past with `signalbetween` from `sampletime` back, rather than from `now`,
 reads no clock, so the engine can tell that a frame would repeat until a
 reading comes (see "Wasted frames" below). The feeds stop while the Mac
-sleeps, its screen is locked or the session is switched, while the
-widget's clock runs on, so the readings have a gap, and a movie reading
+sleeps, its screen is locked or the session is switched. Under a lock
+the widget's clock runs on (in system sleep it may stop, not measured),
+so the readings have a gap, and a movie reading
 between two readings either side of it would draw a straight line across
 it. The host sets `samplestart` to the movie time of the first reading
 after the last gap (0 when there has been none, as in `--render-once`);
@@ -702,7 +703,33 @@ Xcode; Swift Testing ships with them), one external display at scale
   over the interfaces they ride on, and read when named), and a widget
   with a recorded signal running whatever `time` it names. The group sampling this Mac now waits
   twice as long each time, up to 10 s, until the CPU and network rates
-  have a value, instead of once for 0.2 s.
+  have a value, instead of once for 0.2 s. The rest of #186 added 5:
+  a gap in the recorded readings marked at the first reading after it
+  (a reading sampled before the stop not ending it); a call with a time
+  limit giving its answer, and one blocked on a semaphore timing out,
+  starting nothing while it hangs and running again once it returns; a
+  timed-out `system` reading failing every signal and forgetting the
+  last sample; and a network counter wrapping at 2^32.
+- For #186, on the same Mac (Tailscale disconnected, so no VPN
+  interface carried traffic): `--render-once` with `net_in` and
+  `net_out` read `every` 60 s and then 600 s (one rate over the whole
+  run), bracketed by `netstat -ib` summed over the `Link#` rows of the
+  interfaces the host counts. 60 s: 577 KB/s in and 25.1 KB/s out
+  against `netstat`'s 567 and 22.8 over 70.7 s (the bracket includes the
+  start-up). 600 s, before the wrap fix: 0 in (the Wi-Fi counter, which
+  this process gets as 32 bits, wrapped in the interval: a probe read
+  555,512,832 where `netstat` read 387,102,591,418, the same modulo
+  2^32) and 47.3 KB/s out against 47.1. The menu-bar app with `--timer
+  --stats` ran a monitor and a monitor whose `system` feeds had a
+  `timeout` of 0.000001 s for about 250 s, eight `yes` processes loading
+  the CPU, and was stopped by PID: the monitor drew 249 frames, one a
+  reading, and no reading timed out; the other said once per signal that
+  the reading took too long, and drew once. `widgets/monitor.ps` was
+  rendered with `psanim frame` from a CSV with 30 s of readings missing
+  and `samplestart` after them: its sparklines start after the gap, and
+  999,700 and 999.6 bytes a second read 1.0 MB/s and 1.0 KB/s (they
+  read 1,000 KB/s and 1,000 B/s before). Renders from a CSV with no gap
+  are byte-identical to the old program's.
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote
@@ -987,6 +1014,16 @@ Xcode; Swift Testing ships with them), one external display at scale
   wrote nothing.
 
 ## Not verified, and limits
+
+- **The pause and resume of the feeds (#186) was not run live**: the
+  screen was locked during every app run, and `--timer` ignores the
+  lock. That a lock leaves a gap that the monitor's sparklines start
+  after, rather than a ramp across it, was seen only in a render from a
+  CSV. Whether the widget's clock runs on through a system sleep (so
+  that a sleep leaves a gap too) was not measured. Readings before a gap
+  are not drawn, so a sparkline is short after even a brief lock. The
+  owner's check: run the monitor an hour, lock and unlock the screen,
+  and compare its network numbers with Activity Monitor's with a VPN on.
 
 - **The live microphone has not been run.** The permission prompt can
   only be answered by a person, so no agent run touched the input device:

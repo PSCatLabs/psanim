@@ -123,6 +123,20 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     #expect(r.bytesOut == 100)
 }
 
+@Test func aCounterThatWrapsAt32BitsCountsWhatPassed() {
+    let top: UInt64 = (1 << 32) - 1000
+    // Seen on macOS 27.2: the counters this process gets wrap at 2^32.
+    let a = ["en1": NetCounters(bytesIn: top, bytesOut: 5000)]
+    let b = ["en1": NetCounters(bytesIn: 4000, bytesOut: 6000)]
+    let r = netRates(a, b, dt: 2)!
+    #expect(r.bytesIn == 2500)     // (1000 to the wrap + 4000) / 2
+    #expect(r.bytesOut == 500)
+    #expect(counterDelta(top, 4000) == 5000)
+    #expect(counterDelta(9000, 100) == 0)                      // a small step back: a reset
+    #expect(counterDelta(1 << 40, 100) == 0)                   // a 64-bit count going back: a reset
+    #expect(counterDelta(3_000_000_000, 2_000_000_000) == 0)   // back by less than half the range
+}
+
 @Test func virtualInterfacesAreLeftOutOfTheSum() {
     for n in ["utun0", "utun12", "ipsec0", "ppp0", "gif0", "stf0", "bridge0", "bridge100", "vmenet0", "awdl0", "llw0"] {
         #expect(!countedByDefault(n), "\(n)")

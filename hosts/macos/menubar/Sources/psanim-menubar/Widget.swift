@@ -260,6 +260,7 @@ final class Widget: NSObject, NSPopoverDelegate {
                     FileHandle.standardError.write(Data("psanim-menubar: \(config.name): feed \(name): \(why); left unset\n".utf8))
                 }
                 feedAbsent[name] = why
+                feedErrors[name] = nil   // read, so not stale (after a reading that timed out)
             case .failure(let e):
                 failed(name, e.message)
             }

@@ -136,19 +136,32 @@ public func countedByDefault(_ name: String) -> Bool {
     }
 }
 
+/// The bytes between two readings of one counter. The counters are
+/// 64-bit, but this process is given only their low 32 bits (macOS 27.2:
+/// `NET_RT_IFLIST2` gives `netstat`, a system binary, the whole count), so
+/// a counter wraps every 4 GB. A step back by more than half that range,
+/// from the top of it to the bottom, is a wrap; any other step back is a
+/// reset (a new interface of the same name) and counts nothing.
+public func counterDelta(_ a: UInt64, _ b: UInt64) -> UInt64 {
+    if b >= a { return b - a }
+    let range: UInt64 = 1 << 32
+    if a < range && a - b > range / 2 { return range - a + b }
+    return 0
+}
+
 /// Bytes a second in and out between two readings, over the interfaces
-/// present in both: the one named, or every one `countedByDefault`. An
-/// interface whose counter went down (reset, or a new interface of the
-/// same name) adds nothing; one that came or went adds nothing either.
-/// nil when `dt` is not positive.
+/// present in both: the one named, or every one `countedByDefault`. A
+/// counter that wrapped counts what passed (`counterDelta`); one reset (a
+/// new interface of the same name) adds nothing, nor does an interface
+/// that came or went. nil when `dt` is not positive.
 public func netRates(_ prev: [String: NetCounters], _ cur: [String: NetCounters], dt: Double,
                      interface: String? = nil) -> (bytesIn: Double, bytesOut: Double)? {
     guard dt > 0 else { return nil }
     var din: UInt64 = 0, dout: UInt64 = 0
     for (name, b) in cur where interface.map({ name == $0 }) ?? countedByDefault(name) {
         guard let a = prev[name] else { continue }
-        if b.bytesIn >= a.bytesIn { din += b.bytesIn - a.bytesIn }
-        if b.bytesOut >= a.bytesOut { dout += b.bytesOut - a.bytesOut }
+        din += counterDelta(a.bytesIn, b.bytesIn)
+        dout += counterDelta(a.bytesOut, b.bytesOut)
     }
     return (Double(din) / dt, Double(dout) / dt)
 }
