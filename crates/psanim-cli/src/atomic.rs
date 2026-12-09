@@ -28,7 +28,7 @@ impl Staged {
     /// Reserve a temporary name beside `target`, which keeps its extension
     /// (ffmpeg picks the container by it). The directory exists already.
     pub fn create(requested: &Path) -> io::Result<Staged> {
-        let target = resolve(requested);
+        let target = resolve(requested)?;
         let existing = fs::metadata(&target);
         if existing.as_ref().is_ok_and(|m| !m.is_file()) {
             return Ok(Staged { target, tmp: None });
@@ -124,24 +124,23 @@ pub fn write(target: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Where a symlink leads, however many links deep, also when the last one
-/// points at nothing yet; a path that is not a link as it is.
-fn resolve(path: &Path) -> PathBuf {
+/// points at nothing yet; a path that is not a link as it is. A cycle of
+/// links is an error, as writing through one always was.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
     let mut path = path.to_path_buf();
     for _ in 0..40 {
         match fs::symlink_metadata(&path) {
-            Ok(m) if m.file_type().is_symlink() => match fs::read_link(&path) {
-                Ok(to) => {
-                    path = match path.parent() {
-                        Some(dir) => dir.join(to),
-                        None => to,
-                    }
-                }
-                Err(_) => break,
-            },
-            _ => break,
+            Ok(m) if m.file_type().is_symlink() => {
+                let to = fs::read_link(&path)?;
+                path = match path.parent() {
+                    Some(dir) => dir.join(to),
+                    None => to,
+                };
+            }
+            _ => return Ok(path),
         }
     }
-    path
+    Err(io::Error::other("too many levels of symbolic links"))
 }
 
 /// Rename `from` over `to`. On Windows the rename can fail for a moment

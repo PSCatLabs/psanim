@@ -352,6 +352,15 @@ fn a_device_and_a_symlink_are_written_as_before() {
     );
     assert!(fs::read(&later).unwrap().starts_with(PNG_MAGIC));
 
+    // A cycle of links is an error, and the links are left alone.
+    let (a, b) = (d.join("a.png"), d.join("b.png"));
+    std::os::unix::fs::symlink("b.png", &a).unwrap();
+    std::os::unix::fs::symlink("a.png", &b).unwrap();
+    assert!(!psanim(&[&"frame", &red, &"-o", &a]).status.success());
+    assert!(fs::symlink_metadata(&a).unwrap().file_type().is_symlink());
+    fs::remove_file(&a).unwrap();
+    fs::remove_file(&b).unwrap();
+
     // A video through a link whose referent has another name still takes
     // its container from the name asked for.
     let (vlink, store) = (d.join("v.mp4"), d.join("store.bin"));
