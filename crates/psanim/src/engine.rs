@@ -2605,11 +2605,11 @@ fn probe(source: &str, options: &Options) -> Result<Probed, Error> {
         .map(|(clock, started)| clock() - started);
     let decl = ctx.borrow_mut().decl.take();
     let called = decl.is_some();
-    // What component setups printed is theirs, not the preamble's.
-    let component_printed = ctx.borrow().setup_printed;
+    // What component setups printed was dropped as each ended (`.setupend`).
+    let own_printed = ctx.borrow().own_printed;
     Ok(Probed {
         seconds: seconds.filter(|_| called),
-        printed: called && interp.captured_stdout().len() > component_printed,
+        printed: called && (own_printed || !interp.captured_stdout().is_empty()),
         decl,
     })
 }

@@ -590,6 +590,25 @@ fn a_preamble_that_prints_is_still_warned_about_beside_a_component() {
         assert!(m.meta().preamble_printed, "{src}");
         assert!(m.meta().preamble_warning().is_some(), "{src}");
     }
+    // A component's scene is not its setup: drawn before `animation`, what
+    // it prints is the program's own.
+    let src = format!(
+        "/s << /Size [64 48] /Duration 1 /Scene {{ (draw) = }} >> component\n/s << >> place\n{HEAD}/scene {{ }} def"
+    );
+    let m = Movie::load(&src, &Options::default()).unwrap();
+    assert!(m.meta().preamble_printed);
+    // Nor does a setup that fills the probe's 64 KB of captured output
+    // hide the program's own printing after it.
+    let src = format!(
+        "/big << /Size [64 48] /Duration 1 /Setup {{ 66000 {{ (x) print }} repeat }} /Scene {{ }} >> component\n(mine) =\n{HEAD}/scene {{ }} def"
+    );
+    let m = Movie::load(&src, &Options::default()).unwrap();
+    assert!(m.meta().preamble_printed);
+    let src = format!(
+        "/big << /Size [64 48] /Duration 1 /Setup {{ 66000 {{ (x) print }} repeat }} /Scene {{ }} >> component\n{HEAD}/scene {{ }} def"
+    );
+    let m = Movie::load(&src, &Options::default()).unwrap();
+    assert!(!m.meta().preamble_printed);
     // Printing after `animation` is not the preamble's, with or without one.
     let src = format!("{PRINTING_COMPONENT}{HEAD}(later) =\n/scene {{ }} def");
     let m = Movie::load(&src, &Options::default()).unwrap();

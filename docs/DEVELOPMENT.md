@@ -327,8 +327,8 @@ Full reasoning in `docs/architecture.md`.
    printing is dropped (the real pass prints once), and `check` warns when
    that code prints or takes over 50 ms (`Meta::preamble_warning`; the
    host passes `Options::clock` because the engine keeps no clock). What a
-   component's setup prints does not count (`.comppush` / `.comppop` mark
-   the outermost setup in the probe; #90): a movie as long as its
+   component's setup prints does not count (`.setupbegin` / `.setupend`
+   bracket it in the probe and drop its output; #90): a movie as long as its
    instance has to make it above `animation`. Not
    removed: letting `animation` size the canvas in place would also have
    to rebuild the interpreter's scale, seed and the `width` / `height`

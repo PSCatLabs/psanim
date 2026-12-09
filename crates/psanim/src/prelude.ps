@@ -844,6 +844,7 @@ end
   .compst /n get 16 ge { (components are set up more than 16 deep: does one load itself?) .comperror } if
   .compst /a get .compst /n get 2 index put
   .compst /n 2 copy get 1 add put
+  .setupbegin
   0 5 2 index /seed get dup null eq { pop 1 } if 3 index /params get .unitlen null .comppush   % its own seed from the start, so code before `animation` sees it
   dup /ns get begin                   % the instance's names, while its setup runs
     dup /src get exch pop dup type /nametype eq {
@@ -858,6 +859,7 @@ end
   .compcur /decl known not { << >> .companimation } if
   .compcur /view get { .viewpop } if
   .comppop
+  .setupend
   .compst /n 2 copy get 1 sub put
   .compst /a get .compst /n get get dup /who get exch /sp get .compstack not { .compfail } if
   .compst /a get .compst /n get get
