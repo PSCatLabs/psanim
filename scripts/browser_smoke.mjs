@@ -323,6 +323,8 @@ async function playgroundChecks(browser, url) {
         ok(!err(), "the engine reported: " + err().slice(0, 300));
         const m = player.meta;
         ok(m.duration > 0, "no duration");
+        ok(player.thread === "worker", `the movie runs on thread ${player.thread}, not in a Worker`);
+        player.pause();   // the page autoplays; a playing clock would draw other times over the one asked for
         const t = m.duration * 0.5;
         ok((await player.seek(t)) === true, `no frame drawn at ${t} s: ${err().slice(0, 300)}`);
         // A Worker's canvas shows its frame in the page a frame or more later, longer on a slow
