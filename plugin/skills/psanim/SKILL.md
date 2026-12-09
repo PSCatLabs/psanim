@@ -43,6 +43,11 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   with `sheet --frame F,F+1`, fix the ones with no entrance, and declare
   the intended ones with `/Cuts [t ...]`; `check --all` makes them
   warnings. Add `--json` for data.
+- `check` runs in verify mode, so its timings are not a render's: a
+  film that uses `cachedlayer` has every body drawn on every call (to
+  compare it with the kept picture), and the frame times `check` prints
+  for it are uncached: they say nothing of what a render costs. Time such
+  a film with `psanim bench`.
 - `check` samples 16 frames; a single blank frame where one section ends
   and the next has not begun, or an error in a branch taken only at
   t = 31, needs `check --all`.

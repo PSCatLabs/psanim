@@ -86,7 +86,11 @@ newpath 70 180 moveto 220 300 400 60 570 180 curveto
   line width, dash, font ...), the time scope's length and the component
   instance are added for you, so a stroke under a moving camera is drawn
   again each frame (still correct, just not faster). `psanim check` draws
-  the body on every call and fails if one key gave two pictures.
+  the body on every call and fails if one key gave two pictures. That
+  makes the frame timings `check` prints for a film that uses
+  `cachedlayer` uncached: the body is built on every frame, as if the
+  word were not there. Time such a film with `psanim bench`, which keeps
+  the pictures.
 - **The body must not depend on the moment.** One that reads the clock, a
   signal or `rand` is drawn every time and never kept. It starts with no
   current path, forgets what it defines, must leave the operand and
