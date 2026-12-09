@@ -23,7 +23,8 @@
 # reaches through the symlink crates/psanim/catalog/visualizers: a filter
 # does not follow a symlink, so widgets/ is listed itself, #443), the scripts
 # that render or build the site, the browser engine (only this workflow
-# compiles it) and this file. The tag and nightly triggers have no filter.
+# compiles it), SDLC.md (it holds the toolchain pin) and this file. The tag
+# and nightly triggers have no filter.
 # A pull request that touches none of them (docs, skills, tests, examples,
 # the macOS host, other workflows) starts no run. Its docs pages are still built: by the nightly
 # run on main, and by the tag run before any release deploys. The Pages
@@ -36,6 +37,10 @@
 # deploys nothing) and a manual run on main. Pull requests and tag runs
 # restore from it. The first nightly run after a merge that changed the
 # engine (scripts/engine_id.py says what counts) renders every film again.
+# The compiler is one of those inputs, and it is the pinned one (SDLC.md's
+# `toolchain`, #453), so a new Rust release changes nothing here; moving the
+# pin deliberately renders every film again (docs/DEVELOPMENT.md, "Moving
+# the toolchain").
 # A release's version bump does not change it: the version is not part of
 # the engine id, so a release tag's run can reuse main's films (not yet
 # seen on a tag).
@@ -77,6 +82,8 @@ on:
       - "rust-toolchain*"
       - "scripts/build_gallery.sh"
       - "scripts/engine_id.py"
+      - "scripts/toolchain.py"
+      - "SDLC.md"
       - "scripts/render_gallery.py"
       - "scripts/build_site.py"
       - "scripts/build_wasm.sh"
@@ -127,15 +134,24 @@ jobs:
                    { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
           echo "newest final release: $newest; this tag: $TAG"
           echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      # The newest stable compiler, which the shards then install by its
-      # number (a stable released between the jobs cannot split them): its
-      # version is part of the engine id.
+      # The pinned compiler (SDLC.md's `toolchain`, which ci.yml and
+      # release.yml spell out too; scripts/toolchain.py prints it and checks
+      # them), not the newest stable: a Rust release must not change the
+      # engine id (it includes `rustc -V`) and render every film again.
+      # The shards install the number this job reports, and each checks the
+      # engine id it computes against the plan's.
       - name: Rust
         id: rust
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+          pin=$(python3 scripts/toolchain.py)
+          rustup toolchain install "$pin" --profile minimal
+          rustup default "$pin"
+          version=$(rustc -V | cut -d' ' -f2)
+          if [ "$version" != "$pin" ]; then
+            echo "::error::installed rustc $version, not the pinned $pin"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: The engine's identity
         id: engine
         # Everything that can change what the binary draws or writes for a
@@ -179,10 +195,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # The pinned compiler (see the plan job), for the CLI and the browser
+      # engine the site is built from.
       - name: Rust, with the wasm target
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          pin=$(python3 scripts/toolchain.py)
+          rustup toolchain install "$pin" --profile minimal
+          rustup default "$pin"
           rustup target add wasm32-unknown-unknown
       # One build cache for every job here (the key the single build job
       # used), saved by this job on main only.

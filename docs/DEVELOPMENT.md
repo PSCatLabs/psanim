@@ -197,7 +197,7 @@ predate the change, then file them (that is where #141 came from).
 `.github/workflows/pages.yml` renders the gallery on a pull request that
 can change a film (no deploy; its `paths` filter: the gallery, the engine,
 CLI and browser-engine sources, the manifests, the render and site
-scripts, the workflow, and `widgets/`, which the site reads and the
+scripts, the workflow, `SDLC.md` (the toolchain pin) and `widgets/`, which the site reads and the
 catalog reaches through a symlink a path filter does not follow, #443; a
 docs-only pull request starts no run), nightly on `main` (no deploy; this run keeps the film cache
 current, because only runs on `main` save a cache other refs can read),
@@ -210,7 +210,9 @@ the render script and options, `ffmpeg -version` and an engine id
 the CLI's `src` but its MCP server, the manifests and `Cargo.lock`
 without psanim's own version, `rustc -V`, the C library and the build
 environment; each shard computes it again after building and stops if it
-differs from the plan's). The
+differs from the plan's). The compiler is the pinned one, not the newest
+stable (see "Moving the toolchain" below), so a Rust release changes
+nothing here. The
 `mod tests` at the end of a source file is left out, as a release build
 leaves it out; the script hashes the whole file when that module is not
 in the shape `rustfmt` gives it, and stops when a source compiles in a
@@ -223,7 +225,7 @@ without building or rendering.
   change to docs only starts no pull-request run; the nightly run on
   `main` and the release tag's run build its pages.
 - A change to the engine, the libraries, the catalog, the visualizers,
-  the PSCat version or the compiler: every film is rendered again
+  the PSCat version or the pinned compiler: every film is rendered again
   (`docs/benchmarks.md`, "The Pages gallery render", has how long). A
   change to tests, docs, the MCP server or a manifest's comments is not.
 - A release's version bump is not in the engine id, so a release tag's
@@ -258,6 +260,40 @@ without building or rendering.
 - A manual run on a branch builds without deploying: use it to measure a
   change to the render (`gh workflow run pages.yml --ref <branch> -f
   force=true`).
+
+### Moving the toolchain
+
+The Rust toolchain is pinned, and written in one place: `toolchain` in the
+frontmatter of `SDLC.md` (1.100.1 today). `scripts/toolchain.py` prints it.
+The Pages workflow (the plan job and the `tools` job) installs exactly that,
+and each shard installs the number the plan reports and recomputes the
+engine id; a new stable Rust therefore changes no film's key (the engine
+id includes `rustc -V`) and renders nothing again. `ci.yml` and
+`release.yml` (`RELEASE_TOOLCHAIN`) spell the number out, in each job
+and on three operating systems; `python3 scripts/toolchain.py --check`, a step of CI's `test` job, fails a
+pull request in which any of them differs from `SDLC.md`.
+
+To move it, in a pull request of its own:
+
+1. Change `toolchain` in `SDLC.md`, every `1.100.1` in `ci.yml` and
+   `RELEASE_TOOLCHAIN` in `release.yml` (the check says which one you
+   missed), and the number quoted elsewhere (`grep -rn 1.100.1 SDLC.md
+   README.md docs/`, `SDLC.md`'s Lifecycle step 5 among them; the dated
+   measurements in `docs/benchmarks.md` stay as they were).
+2. Run the gate on the new version (`RUSTUP_TOOLCHAIN=<new> cargo clippy
+   --all-targets -- -D warnings`, then the rest of `quality_gate`) and fix
+   what a newer clippy finds in the same pull request.
+3. **Expect every film to render again.** The compiler is in the engine
+   id, so the pull request's own Pages run (a change to `SDLC.md` starts
+   one) and the first nightly run on `main` after the merge render all
+   films (`docs/benchmarks.md`, "The Pages gallery render", has how long:
+   14 minutes on four shards in the run it measured). Merge it by itself, and cancel the merged branch's
+   Pages run as for any merge (`docs/merge-checklist.md`); the nightly
+   run on `main` saves the new cache.
+4. A new compiler can generate different floating-point code, so a film
+   may draw differently. Compare the old and the new toolchain's binaries
+   with `scripts/compare_renders.sh` before merging, as for a visible
+   change (`docs/merge-checklist.md`).
 
 ### Moving the PSCat version
 
