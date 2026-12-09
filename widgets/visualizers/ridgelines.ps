@@ -40,7 +40,8 @@
 % leaves (no jump when the grid stops) and then rests flat. That frame
 % reads no clock, and once the whole history is quiet it reads the same
 % every frame, so the host sleeps. No feed at all: the ridges lie flat and
-% a note says so.
+% a note says so. With a feed, in music or in quiet, nothing names the
+% picture: a blind review preferred the hills alone (#429).
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
 % it as a noise reference: 0.17 ms panel, 0.06 ms compact): the panel 2.5 ms,
@@ -297,7 +298,8 @@ compact 1 eq {
         rlrs rlri get rlpulse rlpanel
       } { pop } ifelse
     } for
-    rllive { audioquiet { (ridgelines: quiet) } { (ridgelines) } ifelse } { (no audio feed) } ifelse
-    rlnote
+    % no name over the hills, in music or in quiet, as in the other
+    % visualizers; only a missing feed is said (#429)
+    rllive not { (no audio feed) rlnote } if
   } ifelse
 } def
