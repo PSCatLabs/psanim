@@ -136,6 +136,8 @@ for the common case.
 | `pkink` | `revealalong`, `revealband`, `around`, `brushstroke`, `boxgradient` | pkstage |
 | `pkfigure` | `squashed`, `limb`, `eye`, `mouth`, `spring`, `dancepose`, `restpose`, `blendpose` | pkstage |
 | `pkpixel` | `pixelfont`, `pixelcols`, `pixeltext`, `pixelpicture` | none |
+| `pkaudio` | `bandheld`, `audiobeats`, `beatpulse`, `audioquiet`, `audiopattern`, `audiophase` | native beat and silence rules |
+| `pkphysics` | `worldnew`, `worldadd`, `worldstep`, `worldballs`, `worldevents`, `worldpinage`, `worldpocketcount`, `worldremove`, `worldpocketclear`, `worldarc` | native step and removal |
 
 Libraries are PostScript source compiled into the binary and loaded with
 `/pkmotion use`. They are opt-in so that a movie's namespace holds only
@@ -436,3 +438,126 @@ Rejected: a legend word (the problem being solved); a label per
 `plotline` call (it cannot see its neighbours); a force layout (its
 result depends on an iteration count, and it does not guarantee the
 gap).
+
+## Physics (added for #310)
+
+`pkphysics` gives balls that fall, bounce off pins and walls, knock into
+each other, rest and drop into pockets: a Galton board, a pachinko
+machine (#311), a tray of balls. Collisions have no closed form, so unlike
+particles this is a simulation, and it lives where simulations live, in a
+`step` movie. The split follows pkmotion and pkcode, with one rule added:
+**the native half keeps no simulation state.**
+
+- **Native (`src/physics.rs`): the step.** Integration, contacts with
+  pins, walls and other balls, sleep, pockets and bounds. A board of 150
+  pins and 50 balls is about 40 microseconds a tick natively; the same
+  rules in PostScript would be the 30 to 45 microseconds per particle per
+  tick that modes.md budgets for a flock, far past a widget's frame. The
+  step uses only `+ - * /` and `sqrt` on `f64`, visits balls, pins and
+  pairs in a fixed order (pairs by a sweep along x, sorted by position
+  then index; no hash map), and picks a fixed normal when two centres
+  coincide. So it gives the same bits natively and in the wasm engine,
+  which `tests/physics.rs` and `scripts/wasm_smoke.mjs` check against one
+  golden file.
+- **PostScript (`lib/pkphysics.ps`): the world and its reading.** A world
+  is a plain dictionary the movie keeps: its balls as records
+  `[x y vx vy id rest]`, its clock, the part of a step left over, each
+  pin's last hit and each pocket's count. `worldstep` hands the moving
+  parts to the native step and puts back what it returns. Because the
+  state is PostScript data, the engine's own `save` and `restore`
+  checkpoint it, roll it back for a seek and keep a frame from changing
+  it, with no engine change; a checkpoint costs nothing measurable.
+- **The fixed part is compiled once and found by its contents.** The
+  pins, walls, pockets, a grid over them and the rules never change after
+  `worldnew`, so they are kept natively (`Ctx::worlds`) under a
+  fingerprint and compared in full. A rollback to before the world was
+  made, and the world made again, finds the same entry; nothing native
+  can disagree with the PostScript state after a rollback.
+- **Events are kept for the scene as ages and counts.** `step` runs more
+  often than the scene, so a per-step event list would be gone before a
+  frame drew it. `worldevents` gives the last step's events to `step`, for
+  what must count each one (a score, a payout); each pin's last hit and
+  each pocket's count and last entry are kept in the world, which the
+  scene reads (`worldpinage`, `worldpocketcount`) to flash a pin or fill a
+  bin.
+- **No word draws or reads the clock.** `worldstep` takes the seconds to
+  advance (`dt` in `step`); the world's time is its own. The names all
+  begin `world` (with the constructor `worldnew`, not `world`, which a
+  movie would want for its own variable), as the particle words all begin
+  `particle`.
+- **Contacts are tuned for what the boards need.** A contact that only
+  grazes a wall does not bounce, so a ball runs round an arc of segments
+  without hopping; a ball pushed across a wall's line in a piece (squeezed
+  between a pin and the wall) goes back to the side it came from, the
+  walls are resolved once more after the balls, and last a centre whose
+  move in a piece crosses a wall, ends included, is put back where the
+  piece began, so however hard a deep heap presses (a test pours 600
+  balls under triple gravity) no ball gets through a floor or out at a
+  corner; a step is cut so that no ball moves more than half its
+  radius a piece. Friction acts in collisions; a resting ball rolls (a
+  drag, no static hold), so it rolls off the top of a pin and comes to
+  rest on a floor.
+
+Rejected: keeping the balls in Rust and snapshotting them at every
+checkpoint and around every frame (an engine change for one library, and
+a handle in PostScript that a rollback can leave pointing at the wrong
+state); a ball per dictionary (allocation, and an invitation to `begin`
+one); stacking all 200 Galton balls physically in their bins (the
+example counts them into pockets and draws the stacks, which is exact and
+cheap). Added for #357: sensor pockets (`[x y w h /pass]`), which count an entry
+and let the ball go on, in the same index space as pockets so the same
+words read them; pocket entry tested along each piece's move, so a fast
+ball cannot step over a thin pocket; and `worldremove` and
+`worldpocketclear`, native like the step, which wake the remaining balls
+so nothing is left resting on a ball that is gone. Not yet built:
+spinning balls, a radius per ball, moving pins or flippers.
+
+## Pachinko games (added for #363)
+
+`pkpachinko` is a different kind of library: not words for a film but a
+toolkit for one kind of program, a pachinko game to play, so that an agent
+can make its own board, art and rules in a short program. The pachinko
+widget (#311) took about 475 lines and several review rounds, most of it
+plumbing every game needs and gets wrong in the same places: the knob's
+press, hold and stream, the launch, payouts that fly from the pocket, the
+tray and its feeder, the ball count, and the condition under which the
+board may sleep. That is the library; the widget was rebuilt on it and
+drew the same pixels (3673 frames over five sessions, byte for byte),
+and it is now the board, the reels and the jackpot. One fix followed
+(Codex): the reel strip drew one symbol too few while a reel turned, so
+a strip of the window's top stayed blank; it now draws the symbol coming
+in.
+
+- **A machine is a plain dictionary, kept by `step`,** as a pkphysics
+  world is, so checkpoints, seeks and rollbacks need nothing new. Its
+  state is capitalised keys a game reads (`/Hand`, `/World`, `/Level`).
+- **The board is data; the game is hooks; the look is a skin.** The board
+  (nails, spinners, bumpers, walls with a drawing style, pockets with a
+  role, a pay and a cup) is given once to `pachinkonew`. The game's logic
+  is in hooks the library calls from `step` with the events it saw
+  (`/OnPin`, `/OnPocket`, `/OnTick`) and a `/Busy` question. The drawing
+  is a fixed order of skin slots, each replaceable, with a palette for
+  the defaults: a theme is a palette, a new look replaces slots.
+- **Hooks and skin procedures run with no dictionary open,** given the
+  machine on the stack, as the rule for library words that run a
+  caller's procedure says. The library's own temporaries live in the
+  machine or in private dictionaries, never in the movie's, and a hook
+  that fails leaves the dictionary stack as the caller had it (tested).
+- **It reads the clock and draws,** which the other libraries do not
+  (decision 10). A game loop is a `step` movie's whole program: `now`,
+  `frame` and `dt` are the game's time, and a machine is not placed under
+  a time scope. What stays true is sleep: the library says `stepsettled`
+  only from its own state and the game's `/Busy`, and the default skin
+  reads the clock in the scene only while something moves, so a board at
+  rest is a still picture. Ambient motion uses the world's clock
+  (`/Time`), which stops while the machine sleeps.
+- **Conventions instead of options.** One mode name, `/jackpot`, lights
+  the default skin's lamps and banner; the standard 300 by 420 frame is
+  built in, and `/Frame false` hands the whole board to the game.
+
+`worldcountin` (balls in a box) went into pkphysics with it, for a tray's
+fill, a lane or a crowd round a target (#362). Rejected: hooks that
+receive a dictionary to `begin` (the rule above); a skin as a list of
+draw calls the game orders itself (the order is where the default look
+lives, and a game that needs another can replace a slot); a reel strip
+of any number of reels (three is what the reach logic means).

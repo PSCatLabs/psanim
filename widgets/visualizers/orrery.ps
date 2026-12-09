@@ -1,0 +1,283 @@
+%!PS
+% orrery: the sixteen bands as sixteen planets. Bass on the inside orbit and
+% slow, treble on the outside and fast; each planet swells with its band and
+% leaves a faint arc of trail; every beat throws a comet across the system;
+% a loud passage brightens the sun. The system is seen from a little above,
+% so the orbits are ellipses and a planet is drawn behind the sun or before
+% it as it goes round. The drawing is the gallery's `orrery` film (an
+% instrument of light), made to listen. It reads only the audio contract's
+% names (docs/audio.md), so it runs from a --signals CSV, the microphone or
+% a file.
+%
+%   a planet's angle   a fixed starting angle, plus a slow drift of its own
+%                      (faster the farther out) while there is sound, plus
+%                      pkaudio's audiophase of its own band, the integral of
+%                      the band's level over time: every orbit speeds up
+%                      with its own band, and the angle is a function of the
+%                      recorded past only. The drift is one running clock
+%                      (audiophase of audio.level), so a band that has been
+%                      silent for a while does not park its planet.
+%   its swell          the band, held as bandsheld holds it (rising at once,
+%                      falling over 0.16 s) and lifted by pkaudio's
+%                      bandgains half the way toward even (/BandEven 0.5),
+%                      then gated (liftlevel): on most music the treble
+%                      reads far below the middle, and lifted, its planets
+%                      swell too (#329).
+%   its trail          where the planet was half a second ago, from the
+%                      same phases at an earlier time (audiophaseat): a
+%                      fast planet leaves a long arc, a slow one a short one.
+%   a comet            each of the last beats (n audiobeattime) while it is
+%                      under 1.1 s old, on the running clock: it falls past
+%                      the sun on a chord of the system, faster near the
+%                      middle, with a tail. Which chord is a hash of the
+%                      beat's number.
+%   the sun            brightens and grows with the level, and flashes on
+%                      each beat.
+%   silence            (audioquiet) the planets ease to a stop where they are, the
+%                      comets are gone and the sun is a dull ember. The
+%                      resting frame reads everything at one time, the
+%                      moment the quiet began (quietsince plus the quiet
+%                      hold), not the clock, so the host sleeps through it
+%                      and nothing jumps when it starts.
+%
+% /Compact 1 (the menu bar): the sun and three planets (bands 1, 7 and 13),
+%   in white, on nothing.
+% /Compact 0 (the panel): sixteen planets and their orbits, the comets, a
+%   field of stars.
+%
+% Cost (`psanim bench` over the fixture, Apple M4, three runs of each): the
+% panel 1.0 ms a frame (median; 1.1 ms at the 95th percentile), the menu bar
+% 0.18 ms, well inside the declared 30 fps. Most of the panel's is the 16
+% planets and their orbits, and a fifth the comets. The timing is of the
+% engine, not of the macOS host. Silence is a still frame, and the host
+% sleeps through it (the folder's test checks it).
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: orrery) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.015 0.02 0.045] /Title (Audio visualizer: orrery) >> animation }
+ifelse
+/pkaudio use
+<< /BandEven 0.5 >> audiorules    % bandgains lift a quiet band half the way (#329)
+
+/W width def /H height def
+/ocx W 2 div def  /ocy H 2 div def
+/sq 0.5 def                         % an orbit's height against its width
+
+% ---------------------------------------------------------------- the system
+% Which bands are drawn, and where: the panel has all sixteen, the menu bar
+% three. Planet i is band bandof[i] on an orbit of half-width rx[i].
+compact 1 eq {
+  /np 3 def
+  /bandof [ 1 7 13 ] def
+  /rx0 7.5 def /rxd 4.5 def  /sun0 1.6 def  /sunk 0.9 def
+  /rp0 0.6 def /rpk 0.9 def
+} {
+  /np 16 def
+  /bandof [ 0 1 15 { } for ] def
+  /rx0 24 def /rxd 9.5 def /sun0 5.5 def /sunk 3.5 def
+  /rp0 0.9 def /rpk 1.8 def
+} ifelse
+/rxof [ 0 1 np 1 sub { rxd mul rx0 add } for ] def
+/names [ 0 1 15 { (audio.band.) exch 3 string cvs strcat cvn } for ] def
+
+% The drift (degrees a second while there is sound) and the speed-up
+% (degrees a second at full level), by band. Treble bands read smaller than
+% the bass, so they get more of a speed-up for the same reading. (Not
+% bandgains, as the swell has: a phase is an integral of the raw band, and
+% scaling it by a gain that changes would move a planet when the gain did.)
+% The drift spread is narrower than it was (4 ... 41.5), so the outer
+% planets no longer whirl round in nine seconds whatever plays (#329).
+/drift  [ 0 1 15 { 1.5 mul 3 add } for ] def                 % 3 ... 25.5
+/speedup [ 0 1 15 { 2.5 mul 30 add } for ] def               % 30 ... 67.5
+% A fixed starting angle for each planet, so they are never on one ray.
+/ostart [ 0 1 15 { /si exch def  si 137.5 mul  [ si 5 ] hash01 40 mul add } for ] def
+
+/QuietFor 1.5 def         % pkaudio's rule: the quiet is this long before audioquiet
+
+% ------------------------------------------------------------------ colours
+% hue by band, red-orange at the bass to violet at the treble
+/planetcol { 15 div 0.78 mul 0.02 add } bind def               % band -> hue
+
+% The panel's stars: fixed places, made once.
+/stars [
+  0 1 39 {
+    /si exch def
+    [ si 11 ] hash01 W mul  [ si 12 ] hash01 H mul  [ si 13 ] hash01
+    3 array astore
+  } for
+] def
+
+% -------------------------------------------------------- drawing the system
+% a ellipse -> x y : the point at angle a degrees on the current orbit rx
+/orbitpt { /oa exch def  oa cos orx mul ocx add  oa sin orx mul sq mul ocy add } def
+
+/orbits {
+  matrix currentmatrix                       % kept: the path outlives the scale
+  ocx ocy translate 1 sq scale
+  newpath
+  0 1 np 1 sub { rxof exch get dup 0 moveto 0 0 3 2 roll 0 360 arc } for
+  setmatrix
+  compact 1 eq { 0.2 } { 0.14 } ifelse setalpha
+  compact 1 eq { 1 setgray 0.5 } { 0.6 0.3 1 sethsbcolor 0.6 } ifelse setlinewidth
+  stroke
+  1 setalpha
+} def
+
+% One planet, i: its trail, its swell. th[i], th0[i] and bd[bandof[i]] are set.
+/planet {
+  /pi exch def
+  /pb bandof pi get def
+  /orx rxof pi get def
+  /pa th pi get def
+  /pv bd pb get def
+  /ps 1 pa sin 0.2 mul sub def                       % nearer (lower on the page) is larger
+  % the trail: the last half second of the orbit, fading toward the tail
+  /pd pa th0 pi get sub def
+  pd 1.5 gt {
+    compact 1 eq { 1 setgray } { pb planetcol 0.6 0.9 sethsbcolor } ifelse
+    compact 1 eq { 0.6 } { 0.9 } ifelse setlinewidth
+    0 1 2 {
+      /sj exch def
+      3 sj sub 3 div 0.4 mul setalpha
+      pa pd sj 1 add mul 3 div sub /ta exch def         % the far end of this third
+      pa pd sj mul 3 div sub /tb exch def               % the near end
+      newpath ta orbitpt moveto  ta tb add 2 div orbitpt lineto  tb orbitpt lineto stroke
+    } for
+    1 setalpha
+  } if
+  % the planet: a glow when its band is loud, then the body
+  pa orbitpt /py exch def /px exch def
+  /pr rp0 pb 15 div rpk 0.5 mul mul add  rpk pv 0.6 exp mul add  ps mul def
+  compact 1 eq { 1 setgray } {
+    pv 0.25 gt {
+      pb planetcol 0.7 1 sethsbcolor  pv 0.25 sub 0.3 mul setalpha
+      px py pr 2.4 mul 0 360 arc fill  1 setalpha
+    } if
+    pb planetcol 0.75 0.55 0.45 pv mul add sethsbcolor
+  } ifelse
+  newpath px py pr 0 360 arc fill
+} def
+
+% The sun: a halo, then the core; it brightens and grows with the level.
+/sun {
+  /sr sun0 sunk lv mul add sunk 0.35 mul okick mul add def
+  compact 1 eq {
+    1 setgray 0.5 setalpha newpath ocx ocy sr 1.35 mul 0 360 arc fill  1 setalpha
+    newpath ocx ocy sr 0 360 arc fill
+  } {
+    0.12 0.7 1 sethsbcolor
+    5 -1 1 {
+      /sh exch def
+      0.015 0.03 lv mul add 0.03 okick mul add setalpha
+      newpath ocx ocy sr 0.9 sh 0.55 mul add mul 0 360 arc fill
+    } for
+    1 setalpha
+    0.1 0.9 0.5 lv mul sub 0.5 0.5 lv mul add sethsbcolor
+    newpath ocx ocy sr 0 360 arc fill
+  } ifelse
+} def
+
+% -------------------------------------------------------------------- comets
+% s -> eased s : slow at the ends of the chord, fast where it passes the sun
+/oease { 180 mul cos 1 exch sub 2 div } bind def
+% The comet of beat number cn at fraction s of its path. The path leaves a
+% point of a ring round the system and arrives at another, a hash of cn, but
+% it is not the chord: it bows to one side, by a hash of cn too (15 to 50
+% hundredths of the chord, the side either), so a comet is thrown in an arc
+% and two are never the same arc. A straight chord read as a laser streak.
+/cometpt {
+  oease /ce exch def
+  [ cn 21 ] hash01 360 mul /ca exch def
+  ca 180 add [ cn 22 ] hash01 0.5 sub 70 mul add /cb exch def
+  /cr ocx 5 sub def
+  ca cos cr mul 1 ce sub mul  cb cos cr mul ce mul add /cx exch def
+  ca sin cr mul 1 ce sub mul  cb sin cr mul ce mul add /cy exch def
+  % the chord's length and its normal; the bow is sin of the way along it
+  cb cos ca cos sub cr mul /cdx exch def  cb sin ca sin sub cr mul /cdy exch def
+  cdx dup mul cdy dup mul add sqrt /cl exch def
+  [ cn 23 ] hash01 0.35 mul 0.15 add [ cn 24 ] hash01 0.5 lt { 1 } { -1 } ifelse mul cl mul ce 180 mul sin mul /cbow exch def
+  cl 0.001 gt {
+    cx cdy neg cl div cbow mul add ocx add
+    cy cdx cl div cbow mul add sq mul ocy add
+  } {
+    cx ocx add  cy sq mul ocy add
+  } ifelse
+} def
+/comets {
+  0 1 4 {
+    /cj exch def
+    cj audiobeattime /cbt exch def
+    cbt -1.0e5 lt { exit } if
+    /cage Trn  /audio.level 1 0 cbt audiophaseat  sub def
+    cage 1.1 gt { exit } if
+    /cn audiobeats cj sub def
+    /cs cage 1.1 div def
+    cs 8 mul 1 min 1 cs sub 6 mul 1 min min /cf exch def
+    0.55 0.3 1 sethsbcolor
+    1 setlinecap
+    0 1 5 {
+      /ck exch def
+      cs ck 0.04 mul sub dup 0 lt { pop exit } if cometpt
+      /ty exch def /tx exch def
+      cs ck 1 add 0.04 mul sub 0 max cometpt
+      /ty1 exch def /tx1 exch def
+      cf 0.45 mul 1 ck 6 div sub mul setalpha 1.7 1 ck 6 div sub 0.8 mul sub setlinewidth
+      tx ty moveto tx1 ty1 lineto stroke
+    } for
+    cf setalpha
+    newpath cs cometpt 2 0 360 arc fill
+    1 setalpha
+  } for
+} def
+
+% ----------------------------------------------------------------------- scene
+/scene {
+  /live /audio.level hassignal def
+  audioquiet /quiet exch def
+  % One time for everything: now while the music plays, and when the quiet
+  % began after it, so a resting frame reads nothing that changes.
+  /tn quiet { quietsince QuietFor add } { now } ifelse def
+  /Trn /audio.level 1 0 tn windphaseat def
+  /Trt /audio.level 1 0 tn 0.5 sub windphaseat def
+  % the swells: each band held as bandsheld does (the largest of four
+  % readings 0.04 s apart, each weighed down by its age), raw, then lifted
+  % by its gain and gated (liftlevel)
+  /bd live quiet not and {
+    /og 16 bandgains def
+    [ 0 1 15 { /bk exch def
+      0 0 1 3 { /bj exch def names bk get bj 0.04 mul signalago 1 bj 4 div sub mul max } for
+      og bk get liftlevel
+    } for ]
+  } { [ 16 { 0 } repeat ] } ifelse def
+  /okick live quiet not and { 0.18 beatpulse } { 0 } ifelse def
+  /lv live quiet not and { /audio.level 4 0.04 heldsignal 0.1 sub 0.6 div 0 max 1 min } { 0 } ifelse def
+  % Every planet's angle, now and half a second before.
+  /th [ 0 1 np 1 sub {
+    /pi exch def /pb bandof pi get def
+    ostart pb get  drift pb get Trn mul add
+    names pb get speedup pb get 0 exch tn windphaseat add
+  } for ] def
+  /th0 [ 0 1 np 1 sub {
+    /pi exch def /pb bandof pi get def
+    ostart pb get  drift pb get Trt mul add
+    names pb get speedup pb get 0 exch tn 0.5 sub windphaseat add
+  } for ] def
+  % stars, then the orbits
+  compact 0 eq {
+    stars { aload pop /sa exch def /sy exch def /sx exch def
+      0.2 sa 0.35 mul add setalpha 0.6 0.25 1 sethsbcolor
+      sx sy 0.8 0.8 rectfill
+    } forall
+    1 setalpha
+  } if
+  orbits
+  % the planets behind the sun (higher up the page), the sun, those before it
+  0 1 np 1 sub { dup th exch get sin 0 gt { planet } { pop } ifelse } for
+  sun
+  0 1 np 1 sub { dup th exch get sin 0 gt not { planet } { pop } ifelse } for
+  compact 0 eq { quiet not live and { comets } if } if
+  compact 0 eq live not and {
+    /Helvetica findfont 11 selectfont 0.6 setgray
+    12 164 moveto (no audio feed) show
+  } if
+} def

@@ -61,6 +61,25 @@ fn speed_hold_and_loop() {
 }
 
 #[test]
+fn after_run_keeps_an_instance_drawn_past_its_end_on_a_clock_that_runs_on() {
+    let mut m = load(&format!(
+        "{PROBE}/scene {{ /probe << /At 1 /After /run >> place }} def"
+    ));
+    assert_eq!(printed(&mut m, 0.5), "");
+    assert!(printed(&mut m, 1.5).starts_with("[0.5 0.5 2.0 "));
+    // Past its two seconds it is still drawn, and its time is not wrapped
+    // or held: it keeps counting, past the movie's own end too.
+    assert!(printed(&mut m, 3.5).starts_with("[2.5 2.5 2.0 "));
+    assert!(printed(&mut m, 10.0).starts_with("[9.0 9.0 2.0 "));
+    // /run wins over a component's own /Loop.
+    let mut m = load(
+        "/lp << /Size [50 40] /Duration 2 /Loop true /Scene { [ now ] == } >> component
+         /scene { /lp << /After /run >> place } def",
+    );
+    assert_eq!(printed(&mut m, 3.5), "[3.5]");
+}
+
+#[test]
 fn instances_have_their_own_params_and_seed_and_ignore_the_hosts() {
     let mut opts = Options::default();
     opts.params

@@ -206,6 +206,8 @@ final class Desk: NSObject, NSWindowDelegate {
     var anyHidden: (() -> Bool)?
     var onShowHidden: (() -> Void)?
     var onImage: ((MovieError?) -> Void)?
+    /// The full-screen items for the menu (set by the widget).
+    var fullScreenItems: (() -> [NSMenuItem])?
 
     var scale: CGFloat { window.backingScaleFactor }
 
@@ -279,7 +281,7 @@ final class Desk: NSObject, NSWindowDelegate {
     // MARK: frames
 
     func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
-              audio: AudioLog = AudioLog())
+              audio: AudioLog = AudioLog(), wave: () -> AudioWaveBanks? = { nil })
     {
         guard !hidden, window.isVisible else { return }
         // The first frame is drawn before the window can count as visible:
@@ -290,7 +292,7 @@ final class Desk: NSObject, NSWindowDelegate {
         sig.append(("mousey", pointer.y))
         sig.append(("mousedown", pointer.down))
         sig.append(("hover", pointer.hover))
-        surface.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audio)
+        surface.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audio, wave: wave)
     }
 
     private func loaded(_ meta: MovieMeta) {
@@ -609,6 +611,7 @@ final class Desk: NSObject, NSWindowDelegate {
         add(locked ? "Unlock Position" : "Lock Position", #selector(toggleLock))
         add("Keep in Front", #selector(toggleFront))
         menu.items.last?.state = floats ? .on : .off
+        for i in fullScreenItems?() ?? [] { menu.addItem(i) }
         add("Hide", #selector(hide))
         if anyHidden?() == true { add("Show Hidden Widgets", #selector(showHidden)) }
         menu.addItem(.separator())

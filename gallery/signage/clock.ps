@@ -8,9 +8,13 @@
    /fg [0.95 0.95 0.92] /muted [0.62 0.68 0.78]
    /accent [1.0 0.72 0.27] /accent2 [0.35 0.82 0.86] >> usetheme
 
-/NextTitle (Lunch and learn: profiling) param /nexttitle exch def
-/NextAt 11.5 param /nextat exch def                 % hours
-/NextRoom (Atrium) param /nextroom exch def
+% [ start-time-in-hours minutes title room ]: the day, as events.ps has it. The card
+% counts down to the first event that has not started yet.
+/Events [ [ 9.5   15 (Stand-up)                 (Atrium)]
+          [ 10    60 (Design review)            (Room Heron)]
+          [ 11.5  45 (Lunch and learn: profiling) (Atrium)]
+          [ 14    30 (Customer call: Marlow Dairy) (Room Kestrel)]
+          [ 16.5  60 (Demo day rehearsal)       (Room Heron)] ] param /events exch def
 /Days [ (Monday) (Tuesday) (Wednesday) (Thursday) (Friday) (Saturday) (Sunday) ] def
 
 /hours { weektime 86400 fmod 3600 div } def
@@ -45,7 +49,10 @@
 } def
 
 /hhmm { 3600 mul 0.001 add fmtday 0 5 getinterval } def   % hours -> (HH:MM), a millisecond to spare against rounding
-/remain { nextat 3600 mul weektime 86400 fmod sub floor cvi 0 max } def   % seconds to go
+/nextevent {                                        % - -> the next event, or null after the last
+  null events { dup 0 get hours gt { exch pop exit } { pop } ifelse } forall
+} def
+/remain { 3600 mul weektime 86400 fmod sub floor cvi 0 max } def   % hours -> seconds to go
 
 /scene {
   /tall height width gt def
@@ -67,9 +74,14 @@
     /surface ink bot 2 vmin roundpath fill
     bot 3 vmin inset /in exch def
     /muted ink /body 3.6 vmin face (NEXT UP) in /nw showin
-    /fg ink /title 5 vmin face nexttitle in 0 -5 vmin shifted /nw showin
-    /muted ink /body 3.8 vmin face nextat hhmm (  in ) strcat nextroom strcat in /sw showin
-    /accent ink /display 8.5 vmin face
-    remain fmtday in /se showin                       % (HH:MM:SS): the time to go is under a day
+    nextevent dup null eq {
+      pop /fg ink /title 5 vmin face (Nothing more today) in 0 -5 vmin shifted /nw showin
+    } {
+      aload pop /evroom exch def /evtitle exch def pop /evat exch def
+      /fg ink /title 5 vmin face evtitle in 0 -5 vmin shifted /nw showin
+      /muted ink /body 3.8 vmin face evat hhmm (  in ) strcat evroom strcat in 0 -11 vmin shifted /nw showin
+      /accent ink /display 8.5 vmin face
+      evat remain fmtday in /se showin                  % (HH:MM:SS): the time to go is under a day
+    } ifelse
   } enters
 } def

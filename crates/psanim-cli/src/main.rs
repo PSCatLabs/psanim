@@ -6,6 +6,7 @@
 
 mod args;
 mod encode;
+mod mcp;
 mod scan;
 
 use std::io::Write;
@@ -55,6 +56,7 @@ psanim: programmable animation in PostScript
 
 USAGE
   psanim <command> <program.ps> [options]
+  (the program `-` is read from stdin)
 
 COMMANDS
   info     Show what the program declares: size, duration, frames, mode, parameters.
@@ -69,6 +71,8 @@ COMMANDS
   catalog  List the ready-made elements a movie can place as components.
            `psanim catalog spinner` prints one's source; --sheet -o a.png
            draws them all on one contact sheet.
+  mcp      Serve check, sheet, frame, render and api as MCP tools on stdin and
+           stdout, for agents (`psanim mcp --help`).
   help     This text.
 
 SELECTING FRAMES
@@ -149,6 +153,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let rest = &argv[1..];
+    if command == "mcp" {
+        return mcp::run(rest);
+    }
     let result = match command.as_str() {
         "help" | "--help" | "-h" => {
             out!("{HELP}");
@@ -212,6 +219,9 @@ fn parse(rest: &[String], known: &[&str]) -> Result<Common, Fail> {
 }
 
 fn name_of(path: &Path) -> String {
+    if path == Path::new("-") {
+        return "movie".to_string();
+    }
     path.file_stem()
         .map_or_else(|| "movie".to_string(), |s| s.to_string_lossy().into_owned())
 }
@@ -445,7 +455,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
     let title = sheet::default_title(&meta, &name_of(&path));
     let page =
         sheet::compose(&stills, cols, thumb, Some(&title), matte(&meta)).map_err(Fail::Output)?;
-    let png = page.to_png().map_err(|e| Fail::Output(e.to_string()))?;
+    let png = psanim::encode_png(&page).map_err(|e| Fail::Output(e.to_string()))?;
     write_file(&out, &png)?;
     let elapsed = started.elapsed().as_secs_f64();
     if c.json {
@@ -552,7 +562,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         raster::flatten_onto(&f.premultiplied, matte, &mut flat);
         encoder.write(&flat, || {
             psanim::Page::from_premultiplied_rgba8(f.width, f.height, f.premultiplied.clone())
-                .and_then(|p| p.to_png().ok())
+                .and_then(|p| psanim::encode_png(&p).ok())
                 .unwrap_or_default()
         })?;
         printed.append(&f.printed);
@@ -664,6 +674,9 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let load_started = Instant::now();
     let mut movie = Movie::load(&source, &opts)?;
     let load_ms = load_started.elapsed().as_secs_f64() * 1e3;
+    // A `cachedlayer` whose key does not name its whole picture is found
+    // here: its procedure is drawn again on every use and compared.
+    movie.set_layer_cache_verify(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
     let count = if c.has("all") {
@@ -1283,7 +1296,7 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             [40, 42, 48],
         )
         .map_err(Fail::Output)?;
-        let png = page.to_png().map_err(|e| Fail::Output(e.to_string()))?;
+        let png = psanim::encode_png(&page).map_err(|e| Fail::Output(e.to_string()))?;
         write_file(&out, &png)?;
         if !c.quiet {
             eprintln!("wrote {} ({} entries)", out.display(), stills.len());

@@ -23,7 +23,10 @@
 //              run   seconds since open, past the declared duration (for a
 //                    movie written to be open-ended)
 //   fps      the most frames a second to draw (default: the movie's /FPS)
-//   scale    pixels per canvas unit (default: fit the element's width)
+//   scale    pixels per canvas unit (default: fit the element's width, at
+//            most 2). Changing it reopens the movie at the new size, so a
+//            page can cap the render size of a widget it shows large
+//            (web/visualizers.html does)
 //   wasm     URL of psanim.wasm (default: beside this file)
 //   thread   worker  render in a Worker of its own, off the page's main
 //                    thread (the default where the browser has
@@ -33,6 +36,17 @@
 //            frame may take in a Worker before the widget stops it and
 //            shows an error (default 5000). On the main thread only the
 //            engine's step budget stops a frame.
+//   audio    listen, and give the movie the audio contract's signals
+//            (docs/audio.md; audio-feed.js):
+//              mic       the microphone
+//              file:URL  a sound file the widget plays (widget.audioElement)
+//              #id       the page's <audio> or <video> element with that id
+//            A user gesture starts it: a click or a key on the widget, or
+//            the page calling widget.listen() from its own. It stops while
+//            the widget is hidden and when it is removed. A widget that
+//            listens always runs (`time` becomes run): its readings are
+//            stamped with the time they came.
+//   bands    how many bands it listens in (default 16, at most 64)
 //
 // Inputs, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
@@ -47,6 +61,12 @@
 //              pointer first moves on the page
 //   key        the code of the last key pressed while it had focus
 //   and any signal the page sets with widget.setSignal(name, value)
+// Listening, recorded as the sound comes (so `signalago` and pkaudio's
+// beats work): audio.level and the bank audio.band.0..N-1; set: the
+// waveform banks audio.wave.l.0..127 and audio.wave.r.0..127 (the newest
+// sound) and audio.bands (N); an event track: audio.onset. None of them
+// before the first sound arrives, so `/audio.level hassignal` is false
+// until then, and stays false if the microphone is refused.
 // Events (tracks for `/name sinceevent` and `/name eventcount`)
 //   click      a press on the widget
 //   keydown    a key press while it had focus
@@ -61,11 +81,23 @@
 // structured error, with what the program printed before it failed in
 // `printed`) and psanim-print (detail: { text, phase, time }: what the
 // program printed, `phase` "setup" while it opened, else "frame" at movie
-// time `time`; a frame the engine slept through prints nothing).
+// time `time`; a frame the engine slept through prints nothing) and
+// psanim-audio (detail: { state, message }: the feed's state, one of
+// waiting (for a gesture), starting, listening, denied, error, stopped).
 
 import { PsAnimError } from "./psanim.js";
 import { pointerReadings } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
+
+/** audio-feed.js, loaded on first use (fetched as soon as a widget has an
+ * `audio` attribute, so that the gesture's click finds it loaded and starts
+ * the sound in the click's own task, as Safari wants). */
+let feedModule = null;
+let feedsLoaded = null;
+function audioFeeds() {
+  feedModule ??= import("./audio-feed.js").then((m) => (feedsLoaded = m));
+  return feedModule;
+}
 
 /** Local seconds since midnight, with the fraction. */
 export function secondsSinceMidnight(d = new Date()) {
@@ -83,18 +115,27 @@ canvas { display: block; width: 100%; height: auto; }
 .err { position: absolute; inset: 0; margin: 0; padding: 8px; overflow: auto; background: rgba(60, 12, 16, 0.94);
        color: #ffd9d4; white-space: pre-wrap; font: 11px/1.4 ui-monospace, Menlo, monospace; }
 .err:empty { display: none; }
+.listen { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 4px 8px; line-height: 1.3;
+          background: rgba(0, 0, 0, 0.55); color: #f2f2f2; font: 12px system-ui, sans-serif; text-align: center;
+          pointer-events: none; }
+.listen:empty { display: none; }
 `;
 
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale"];
 
   constructor() {
     super();
     this._request = 0;
     const root = this.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${css}</style><canvas part="canvas"></canvas><pre class="err" role="alert"></pre>`;
+    root.innerHTML = `<style>${css}</style><canvas part="canvas"></canvas><p class="listen" part="listen"></p><pre class="err" role="alert"></pre>`;
     this.canvas = root.querySelector("canvas");
     this.err = root.querySelector(".err");
+    this.listenNote = root.querySelector(".listen");
+    this.feed = null;               // the audio feed, once it listens (audio-feed.js)
+    this.feedSource = null;         // what it listens to, or null for the `audio` attribute's
+    this.audioCursor = 0;           // the feed's readings given to this movie so far
+    this.audioHeld = false;         // this widget holds the feed running
     this.driver = null;             // the engine, in the page or in a Worker
     this.meta = null;
     this.signals = new Map();       // the page's own signals, kept across reopens
@@ -137,12 +178,104 @@ export class PsAnimWidget extends HTMLElement {
       this.pointer.down = 1;
       at(e);
       this.event("click");
+      this.#gesture();
     });
     this.addEventListener("pointerup", (e) => { this.pointer.down = 0; at(e); });
     this.addEventListener("keydown", (e) => {
       this.pointer.key = e.keyCode || 0;
       this.event("keydown");
+      this.#gesture();
     });
+  }
+
+  /** A click or a key on the widget: the gesture that starts listening. */
+  #gesture() {
+    if (!this.feed && (this.feedSource || this.getAttribute("audio"))) this.listen().catch(() => {});
+    // Refused or failed before (a file the browser would not play without
+    // a click): this click tries again.
+    else if (this.feed && (this.feed.state === "denied" || this.feed.state === "error") && this.audioHeld) this.feed.acquire(this);
+    // Still starting: a listen() outside a gesture waits for the context to
+    // be allowed to run, which this click allows.
+    else if (this.feed?.state === "starting") this.feed.ctx?.resume().catch(() => {});
+  }
+
+  /** What the `audio` attribute names: "mic", "file:URL", or the page's
+   * media element for "#id". */
+  #audioSource() {
+    const a = (this.getAttribute("audio") ?? "").trim();
+    if (!a) return null;
+    if (a.startsWith("#")) {
+      const el = document.getElementById(a.slice(1));
+      if (!el) throw new Error(`audio="${a}": no element with that id`);
+      return el;
+    }
+    if (a === "mic" || a.startsWith("file:")) return a;
+    throw new Error(`audio="${a}": not mic, file:URL or #id`);
+  }
+
+  /**
+   * Listen to `source` ("mic", "file:URL", an <audio> or <video> element,
+   * a MediaStream or an AudioNode), or to what the `audio` attribute names.
+   * Call it from a user gesture (a click handler, say) the first time: the
+   * browser starts sound only then. Resolves to the feed (audio-feed.js);
+   * its state is in the psanim-audio events.
+   */
+  listen(source = null, { context = null } = {}) {
+    try {
+      if (source != null) this.feedSource = source;
+      const src = this.feedSource ?? this.#audioSource();
+      if (src == null) throw new Error("nothing to listen to: give a source or the audio attribute");
+      if (feedsLoaded) return Promise.resolve(this.#listenWith(feedsLoaded, src, context));
+      return audioFeeds().then((m) => this.#listenWith(m, src, context));
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  #listenWith({ feedFor }, src, context) {
+    const bands = Math.max(1, Math.min(64, Number(this.getAttribute("bands")) || 16));
+    const feed = feedFor(src, { bands, context });
+    if (feed !== this.feed) {
+      this.stopListening();
+      this.feed = feed;
+      this.audioCursor = 0;
+      this.unstatus = feed.onStatus((state, message) => this.#audioStatus(state, message));
+    }
+    this.#holdFeed();
+    if (this.feed.state === "listening") this.#audioStatus("listening", "");
+    return this.feed;
+  }
+
+  /** Stop listening (until listen() again). The readings given stay. */
+  stopListening() {
+    if (!this.feed) return;
+    if (this.audioHeld) this.feed.release(this);
+    this.audioHeld = false;
+    this.unstatus?.();
+    this.unstatus = null;
+    this.feed = null;
+    this.listenNote.textContent = "";
+  }
+
+  /** The feed's own <audio> element, for audio="file:URL" (to pause it,
+   * seek, loop), else null. */
+  get audioElement() {
+    return this.feed?.element ?? null;
+  }
+
+  /** Hold the feed running while the widget is awake; let it go otherwise. */
+  #holdFeed() {
+    if (!this.feed) return;
+    const want = this.isConnected && this.visible && document.visibilityState !== "hidden";
+    if (want && !this.audioHeld) this.feed.acquire(this);
+    else if (!want && this.audioHeld) this.feed.release(this);
+    this.audioHeld = want;
+  }
+
+  #audioStatus(state, message) {
+    const notes = { denied: message || "the microphone was refused", error: message, starting: "" };
+    this.listenNote.textContent = state === "listening" || state === "stopped" ? "" : (notes[state] ?? "");
+    this.dispatchEvent(new CustomEvent("psanim-audio", { detail: { state, message } }));
   }
 
   connectedCallback() {
@@ -150,10 +283,14 @@ export class PsAnimWidget extends HTMLElement {
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
     this.io = new IntersectionObserver((entries) => {
       this.visible = entries.some((e) => e.isIntersecting);
+      this.#holdFeed();
       this.#wake();
     });
     this.io.observe(this);
-    this.onVisibility = () => this.#wake();
+    this.onVisibility = () => {
+      this.#holdFeed();
+      this.#wake();
+    };
     document.addEventListener("visibilitychange", this.onVisibility);
     // The pointer anywhere on the page: kept in client coordinates and
     // turned into the widget's units at each frame, so a scroll or a resize
@@ -167,6 +304,21 @@ export class PsAnimWidget extends HTMLElement {
     // Moved in the document: disconnect closed the engine, so open again
     // (the widget's clock is kept).
     if (!this.driver && (this._source || this._entry)) this.#open();
+    // Back in the document: hear the feed's state again, and hold it.
+    if (this.feed && !this.unstatus) this.unstatus = this.feed.onStatus((state, message) => this.#audioStatus(state, message));
+    this.#holdFeed();
+    this.#waiting();
+    if (this.getAttribute("audio")) audioFeeds().catch(() => {});
+  }
+
+  /** The note asking for the gesture, while an `audio` widget waits for one. */
+  #waiting() {
+    if (this.feed || !this.getAttribute("audio")) {
+      if (!this.feed) this.listenNote.textContent = "";
+      return;
+    }
+    this.listenNote.textContent = this.getAttribute("audio") === "mic" ? "Click to listen" : "Click to play";
+    this.dispatchEvent(new CustomEvent("psanim-audio", { detail: { state: "waiting", message: "" } }));
   }
 
   disconnectedCallback() {
@@ -183,14 +335,28 @@ export class PsAnimWidget extends HTMLElement {
     document.removeEventListener("pointermove", this.onPagePointer);
     this.#dropDriver();
     this.meta = null;
+    this.#holdFeed();
+    // A removed widget is not kept alive by its feed's listeners.
+    this.unstatus?.();
+    this.unstatus = null;
   }
 
   async attributeChangedCallback(name, old, value) {
     if (old === value) return;
+    if (name === "audio") {
+      // A new source: listen to it at the next gesture (or now, if this
+      // widget was listening already, the page having had its gesture).
+      const was = !!this.feed && !this.feedSource;
+      if (!this.feedSource) this.stopListening();
+      this.#waiting();
+      if (was && value) this.listen().catch((e) => this.#audioStatus("error", e.message));
+      return;
+    }
     if (name === "src" && value) {
       // A later src or entry supersedes this fetch: only the newest request
       // may open its movie, whatever order the responses arrive in.
       const request = ++this._request;
+      this.fetching = request;
       try {
         const r = await fetch(value);
         if (!r.ok) throw new Error(`cannot fetch ${value}: ${r.status}`);
@@ -198,13 +364,20 @@ export class PsAnimWidget extends HTMLElement {
         if (request === this._request) this.source = text;  // (the setter moves _request on)
       } catch (e) {
         if (request === this._request) this.#fail(e);
+      } finally {
+        if (this.fetching === request) this.fetching = null;
       }
     } else if (name === "entry" && value) {
       ++this._request;
+      this.fetching = null;   // a src still on its way is superseded
       this._entry = value;
       this._source = null;
       this.#open();
     } else if (name === "params" && (this._source || this._entry)) {
+      this.#open();
+    } else if (name === "scale" && (this._source || this._entry) && !this.fetching) {
+      // Not while a new src is being fetched: it opens at this scale when it
+      // arrives, and the old program need not be opened at it first.
       this.#open();
     }
   }
@@ -216,6 +389,7 @@ export class PsAnimWidget extends HTMLElement {
 
   set source(text) {
     ++this._request; // supersedes any src fetch still in flight
+    this.fetching = null;
     this._source = text;
     this._entry = null;
     this.#open();
@@ -272,6 +446,10 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   #timeMode() {
+    // A listening widget records readings at the time they came: in hold
+    // they would all share the end's time, and a loop would start every
+    // track again at each wrap (the macOS host's RunMode.swift).
+    if (this.feed || this.getAttribute("audio")) return "run";
     const mode = this.getAttribute("time");
     if (mode === "loop" || mode === "hold" || mode === "run") return mode;
     return this.meta?.loop ? "loop" : "hold";
@@ -371,6 +549,7 @@ export class PsAnimWidget extends HTMLElement {
       this.lastT = 0;
       this.lastRound = null;   // a new movie has no events from earlier rounds
       this.pointerRec = {};    // nor any of the pointer's past
+      this.audioCursor = 0;    // but the sound's recent past, again
       this.dirty = true;
       this.dispatchEvent(new CustomEvent("psanim-load", { detail: this.meta }));
       this.#printed(opened.printed, "setup");
@@ -437,6 +616,28 @@ export class PsAnimWidget extends HTMLElement {
     this.frameRequest = requestAnimationFrame(tick);
   }
 
+  /** The sound since the last frame, for drawFrame (widget-core.js), on
+   * the movie's clock (a listening widget runs: movie time is seconds since
+   * the widget's clock began); adds audio.bands to `signals`. Null when
+   * not listening. */
+  #audioReadings(signals) {
+    const feed = this.feed;
+    if (!feed) return null;
+    const got = feed.take(this.audioCursor);
+    this.audioCursor = got.cursor;
+    const sec = (ms) => (ms - this.t0) / 1000;
+    const audio = {
+      recordBanks: got.rows.map((r) => ["audio.band", sec(r.t), r.bands]),
+      record: got.rows.map((r) => ["audio.level", sec(r.t), r.level]),
+      events: got.onsets.map((o) => ["audio.onset", sec(o.t)]),
+      setBanks: [],
+    };
+    if (feed.rows.length) signals.push(["audio.bands", feed.bands]);
+    const wave = feed.state === "listening" ? feed.wave() : null;
+    if (wave) audio.setBanks.push(["audio.wave.l", wave.left], ["audio.wave.r", wave.right]);
+    return audio;
+  }
+
   /** One animation frame: start drawing if there is something new and no
    * frame is being drawn already. */
   #step() {
@@ -454,6 +655,7 @@ export class PsAnimWidget extends HTMLElement {
     // clock signal does not (#230). One that reads no clock, and no input
     // that changed, sleeps in the engine.
     const index = Math.floor((this.#timeMode() === "loop" ? t : elapsed) * fps + 1e-9);
+    // New sound is drawn at the next frame at `fps`, not sooner.
     if (index === this.lastFrame && !this.dirty) {
       this.frameSkips++;
       return;
@@ -480,10 +682,11 @@ export class PsAnimWidget extends HTMLElement {
         readings = pointerReadings(this.pointerRec, at, x, y);
       }
     }
+    const audio = this.#audioReadings(signals);
     const generation = this.generation;
     this.inflight = true;
     const driver = this.driver;
-    this.#guard(driver.frame(at, signals, readings), "a frame")
+    this.#guard(driver.frame(at, signals, readings, audio), "a frame")
       .then((r) => {
         if (generation !== this.generation) return;
         if (r.slept) {

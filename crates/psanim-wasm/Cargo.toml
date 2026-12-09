@@ -3,10 +3,15 @@ name = "psanim-wasm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+# Not on crates.io: a host builds it from the repository (docs/RELEASING.md,
+# "crates.io").
+publish = false
 description = "psanim for the browser: load a PostScript animation and render any moment into a canvas"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-psanim = { path = "../psanim" }
+psanim.workspace = true

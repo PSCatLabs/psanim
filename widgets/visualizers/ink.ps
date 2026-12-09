@@ -1,0 +1,249 @@
+%!PS
+% ink: each beat drops a bloom of ink on paper. The bloom's colour is the
+% sound's colour at that beat (bass warm, vermilion and crimson; the middle
+% magenta and violet; the treble cool, indigo and teal), its size the level
+% then, so a quiet note leaves a small dot. A bloom spreads over its first half
+% second, feathers at the edge, and dries lighter, the pigment pooling in a
+% darker rim as it goes; old ink fades away over six seconds, so the page
+% never fills. It is psanim's own look: no twiddle original.
+%
+% Reads (docs/audio.md): audio.level and audio.band.0-15, at the moment of
+% each beat, and pkaudio's beats.
+%
+% A movie is a pure function of its time and the recorded past, so the
+% page is not painted over from one frame to the next: every frame draws
+% the blooms still on it, each from its own beat.
+%   which blooms     the last beats, newest first (n audiobeattime), until
+%                    one is older than the ink lasts; a slow song has few,
+%                    a fast one many.
+%   its age          the running clock now (pkaudio's audiophase of
+%                    audio.level, base 1 and no gain: seconds of sound)
+%                    less the clock at its beat. The clock stops in a
+%                    quiet and goes on when the sound comes back, so the
+%                    page holds still in silence and nothing jumps after.
+%   colour and size  the 16 bands and the level as they were just after
+%                    the beat (0.06 s, signalat that one moment):
+%                    the bands' centre of mass picks the ink, the level the
+%                    size.
+%   where and shape  a hash of the beat's number (audiobeats less n): its
+%                    place on the page, the wobble of its edge, its
+%                    splashes.
+%   silence          audioquiet is held for 2.2 s (QuietFor), so the
+%                    newest ink dries in front of you, then everything is
+%                    read at that one moment and the page is still.
+%
+% PSCat's paintkit has a watercolour wash (pkwash), but one wash of one
+% 50-unit bloom on this panel timed 3.6 ms a frame (psanim bench, median,
+% same busy machine), more than this whole page of 10 to 20 blooms; so the
+% bloom here is plain PostScript: feathered layers of one smooth wobbly
+% outline at low opacity, a wet core and a dried rim.
+%
+% /Compact 1 (the menu bar): one white dot that swells with the level and
+%   pulses on each beat, still in silence.
+% /Compact 0 (the panel): the blooms on warm paper.
+%
+% Cost (`psanim bench`, Apple M4, run while the machine was busy, load
+% about 15, with orrery between the runs as a yardstick: orrery's header
+% says 1.0 ms and it timed 1.4 to 1.6 ms here): the panel 1.8 ms a frame
+% (median; 2.1 ms at the 95th percentile) over the fixture and 2.55 ms
+% (3.2 to 3.4 ms at the 95th) over two minutes of Maple Leaf Rag, which
+% carries more and larger blooms; the menu bar 0.1 ms. Most of it is
+% filling the blooms' layers, so the wide feather is drawn only while a
+% bloom is wet. The timing is of the engine, not of the macOS host.
+% Silence is a still frame, and the host sleeps through it (the folder's
+% test checks it).
+/Compact 0 param /compact exch def
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: ink) >> animation }
+  { << /Size [360 180] /Duration 60 /FPS 30 /Background [0.955 0.935 0.885] /Title (Audio visualizer: ink) >> animation }
+ifelse
+/pkaudio use
+/QuietFor 2.2 def
+<< /QuietFor QuietFor >> audiorules
+
+/W width def /H height def
+/inklife 6 def          % seconds of sound a bloom lasts
+/inkn 16 def            % points on a bloom's outline
+
+% x a b smooth -> 0..1, smoothstep from a to b
+/smooth { /smb exch def /sma exch def
+  sma sub smb sma sub div 0 max 1 min  dup dup mul exch 2 mul 3 exch sub mul } def
+
+% t inkbands -> c: where the sound sat at time t, 0 (bass) to 1 (treble):
+% the bands' centre of mass, each weighed by its square so the loudest
+% band leads; 0.5 when the bands are all 0.
+/inkbands {
+  /ibt exch def
+  /ibs 0 def /ibm 0 def
+  0 1 15 {
+    /ibk exch def
+    bandnames ibk get ibt signalat dup mul
+    dup ibs add /ibs exch def  ibk mul ibm add /ibm exch def
+  } for
+  ibs 0.0001 gt { ibm ibs div 15 div } { 0.5 } ifelse
+} def
+/bandnames [ 0 1 15 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
+
+% c inkhue -> h: the ink for a centre of mass, bass to treble round the
+% colour wheel the warm way down: vermilion, crimson, magenta, violet,
+% indigo, teal (no muddy greens or yellows). At a beat the sound sits
+% between 0.25 (a kick) and 0.55 (a bright chord) on the fixture, and 0.3
+% to 0.5 on a piano rag, so the inks span 0.28 to 0.5.
+/inkhue { 0.28 sub 0.22 div 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
+
+% The outline of bloom bn, radius 1 about the origin: a circle pushed about
+% by five waves of the bloom's own phases, the finer ones growing as the
+% ink spreads (wob). Kept as a smooth closed curve, [x y] to start and then
+% six numbers a curveto: from the middle of each side to the next, pulled
+% toward the point between.
+/inkshape {
+  /p1 [ bn 1 ] hash01 360 mul def
+  /p2 [ bn 2 ] hash01 360 mul def
+  /p3 [ bn 3 ] hash01 360 mul def
+  /p4 [ bn 8 ] hash01 360 mul def
+  /p5 [ bn 9 ] hash01 360 mul def
+  /ipts [ 0 1 inkn 1 sub {
+      360 mul inkn div /ia exch def
+      1  ia 2 mul p1 add sin 0.07 mul add  ia 3 mul p2 add sin 0.08 mul add
+         ia 5 mul p3 add sin wob mul add  ia 7 mul p4 add sin wob 0.6 mul mul add
+         ia 4 mul p5 add sin wob 0.4 mul mul add
+      dup ia cos mul exch ia sin mul
+  } for ] def
+  /ipn ipts length def
+  /imx ipts ipn 2 sub get ipts 0 get add 0.5 mul def
+  /imy ipts ipn 1 sub get ipts 1 get add 0.5 mul def
+  [ imx imy
+    0 2 ipn 2 sub {
+      /ipi exch def
+      /ipx ipts ipi get def  /ipy ipts ipi 1 add get def
+      imx ipx 2 mul add 3 div  imy ipy 2 mul add 3 div
+      /imx ipx ipts ipi 2 add ipn mod get add 0.5 mul def
+      /imy ipy ipts ipi 3 add ipn mod get add 0.5 mul def
+      imx ipx 2 mul add 3 div  imy ipy 2 mul add 3 div  imx imy
+    } for
+  ]
+} def
+% r inkpath: the outline at radius r about the origin, built scaled and
+% left in the page's own coordinates, so a stroke's width is not scaled
+/inkpath {
+  /ir exch def
+  matrix currentmatrix  ir ir scale
+  newpath  shp 0 get shp 1 get moveto
+  2 6 shp length 1 sub { shp exch 6 getinterval aload pop curveto } for
+  closepath
+  setmatrix
+} def
+
+% bn age lv c bloom: one bloom
+/bloom {
+  /bc exch def /blv exch def /bage exch def /bn exch def
+  /grow 1 2.71828 bage 0.3 div neg exp sub def          % spreading, 0 to 1
+  /wet 2.71828 bage 1.1 div neg exp def                 % wet, 1 to 0
+  % old ink goes; a new drop lands over two frames, not one
+  /fade 1 bage inklife 0.3 mul inklife smooth sub  bage 0.07 div 1 min mul def
+  /bfull 2 blv 1.5 exp 30 mul add def            % its radius once spread
+  /br bfull 0.3 0.7 grow mul add mul def
+  /wob 0.02 0.05 grow mul add def
+  /shp inkshape def
+  /ih bc inkhue def
+  % drying, the ink goes lighter and paler: brightness and saturation
+  /dry 1 wet sub def
+  /ib 0.42 0.33 dry mul add def  /is 0.72 1 0.3 dry mul sub mul def
+  gsave
+  [ bn 4 ] hash01 W 40 sub mul 20 add  [ bn 5 ] hash01 H 30 sub mul 15 add translate
+  % the feather: three faint layers, each turned a little, so the edge
+  % bleeds unevenly into the paper; once dry only the nearest is left
+  gsave
+    ih is 0.7 mul ib 0.2 add 1 min sethsbcolor
+    wet 0.05 gt {
+      /bfeath wet 0.05 sub 0.25 div 1 min fade mul def
+      [ [ 1.42 0.05 17 ] [ 1.24 0.08 -11 ] ] {
+        aload pop grow mul rotate bfeath mul setalpha br mul inkpath fill
+      } forall
+    } if
+    6 grow mul rotate  0.12 fade mul setalpha  br 1.12 mul inkpath fill
+  grestore
+  % the body
+  ih is ib sethsbcolor
+  0.24 0.36 wet mul add fade mul setalpha  br inkpath fill
+  % the wet core, pooled a little off centre, gone once dry
+  wet 0.04 gt {
+    ih 0.85 0.4 sethsbcolor
+    0.35 wet mul fade mul setalpha
+    gsave
+      [ bn 6 ] hash01 0.5 sub br 0.3 mul mul  [ bn 7 ] hash01 0.5 sub br 0.3 mul mul translate
+      50 rotate
+      br 0.5 mul inkpath fill
+    grestore
+  } if
+  % the dried rim, where the pigment pools as the water goes
+  wet 0.95 lt {
+    ih is ib 0.15 sub sethsbcolor
+    1 wet sub 0.22 mul fade mul setalpha
+    0.4 br 0.025 mul add setlinewidth
+    br 0.98 mul inkpath stroke
+  } if
+  % splashes thrown off a big drop, gone well before the bloom
+  bfull 12 gt bage inklife 0.5 mul lt and {
+    ih is ib sethsbcolor
+    0.4 0.3 wet mul add fade mul  1 bage inklife 0.2 mul inklife 0.5 mul smooth sub mul setalpha
+    0 1 3 {
+      /sk exch def
+      /sa [ bn 10 sk ] hash01 360 mul def
+      /sd br 1.3 [ bn 11 sk ] hash01 0.6 mul add mul grow mul def
+      newpath sa cos sd mul  sa sin sd mul
+        0.5 [ bn 12 sk ] hash01 1.2 mul add grow mul 0 360 arc fill
+    } for
+  } if
+  grestore
+} def
+
+/panel {
+  % every bloom still on the page as [n age level centre], newest first:
+  % the level and the bands read just after the beat (at most now), where
+  % the beat's own sound is
+  /bl [
+    0 1 63 {
+      /bj exch def
+      bj audiobeattime /bt exch def
+      bt -1.0e5 lt { exit } if
+      /ba clk /audio.level 1 0 bt audiophaseat sub def
+      ba inklife gt { exit } if
+      /bs bt 0.06 add tn min def
+      audiobeats bj sub  ba
+      /audio.level bs signalat 0.15 sub 0.6 div 0 max 1 min
+      bs inkbands
+      4 array astore
+    } for
+  ] def
+  % oldest first, so new ink lies over old
+  bl length 1 sub -1 0 { bl exch get aload pop bloom } for
+  1 setalpha
+  live not {
+    /Helvetica findfont 11 selectfont 0.45 setgray
+    12 164 moveto (no audio feed) show
+  } if
+} def
+
+/menubar {
+  quiet live not or
+    { /ml 0 def /mp 0 def }
+    { /ml /audio.level 6 0.05 heldsignal 0.1 sub 0.6 div 0 max 1 min def
+      /mp 0.25 beatpulse def }
+  ifelse
+  % at most 6.2, so the soft edge (1.5 times) stays inside the 20 high bar
+  /mr 2.4 ml 2.6 mul add mp 1.8 mul add 6.2 min def
+  1 setgray
+  0.15 setalpha  newpath W 2 div H 2 div mr 1.5 mul 0 360 arc fill
+  0.3 setalpha   newpath W 2 div H 2 div mr 1.22 mul 0 360 arc fill
+  1 setalpha     newpath W 2 div H 2 div mr 0 360 arc fill
+} def
+
+/scene {
+  /live /audio.level hassignal def
+  audioquiet /quiet exch def
+  % one time for everything: now while there is sound, and the moment the
+  % quiet set in once there is none, so a still page reads nothing that moves
+  /tn quiet { quietsince QuietFor add } { now } ifelse def
+  compact 1 eq { menubar } { /clk /audio.level 1 0 tn audiophaseat def panel } ifelse
+} def

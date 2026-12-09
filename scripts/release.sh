@@ -13,9 +13,13 @@
 #      that is tagged, the tag vX.Y.Z does not exist, and (for a final X.Y.0)
 #      some vX.Y.0-rc.N tag does: every X.Y.0 gets at least one candidate;
 #   2. creates the branch release/vX.Y.Z;
-#   3. sets the workspace version in Cargo.toml and every workspace member's
+#   3. sets the workspace version in Cargo.toml (and the members' exact pin
+#      on psanim, [workspace.dependencies]) and every workspace member's
 #      entry in Cargo.lock, checks nothing else in the lock moved, and checks
-#      the lock resolves under --locked, as the tag's build needs;
+#      the lock resolves under --locked, as the tag's build needs; and the
+#      npm package's version (npm/package.json, one line), which moves with it;
+#      and the plugin's version (plugin/plugin.json, plugin/.claude-plugin/plugin.json)
+#      and the release its launcher downloads (plugin/psanim-release);
 #   4. for a final version, prepends its section to CHANGELOG.md with
 #      git-cliff (cliff.toml), over the commits since the previous final
 #      release's fork point (tags live on release branches, so main's history
@@ -137,20 +141,62 @@ if [[ "$VERSION" != "$CURRENT" ]]; then
     /^\[/ {p=0}
     p && !done && /^version *=/ {print "version = \"" v "\""; done=1; next}
     {print}' Cargo.toml >Cargo.toml.new && mv Cargo.toml.new Cargo.toml
+  # The members' exact pin on the engine ([workspace.dependencies], #4), so
+  # the published psanim-cli X.Y.Z depends on psanim X.Y.Z.
+  PIN_RE='^psanim = \{ path = "crates/psanim", version = "=[^"]*" \}$'
+  [[ "$(grep -cE "$PIN_RE" Cargo.toml)" == 1 ]] || die "Cargo.toml has not exactly one psanim pin line ($PIN_RE)"
+  awk -v v="$VERSION" '
+    /^psanim = \{ path = "crates\/psanim", version = "=[^"]*" \}$/ {print "psanim = { path = \"crates/psanim\", version = \"=" v "\" }"; next}
+    {print}' Cargo.toml >Cargo.toml.new && mv Cargo.toml.new Cargo.toml
+  grep -qx "psanim = { path = \"crates/psanim\", version = \"=$VERSION\" }" Cargo.toml || die "Cargo.toml's psanim pin did not take =$VERSION"
   awk -v v="$VERSION" -v members="$MEMBERS" '
     BEGIN {n = split(members, m, " "); for (i = 1; i <= n; i++) member["name = \"" m[i] "\""] = 1}
     $0 in member {print; want=1; next}
     want && /^version = / {print "version = \"" v "\""; want=0; next}
     {want=0; print}' Cargo.lock >Cargo.lock.new && mv Cargo.lock.new Cargo.lock
   [[ "$(cargo_version)" == "$VERSION" ]] || die "Cargo.toml did not take the new version"
-  # Exactly the workspace version line in Cargo.toml and one line per member
-  # in Cargo.lock: nothing else (the pscat revision above all) moves.
-  [[ "$(git diff --numstat -- Cargo.toml)" == $'1\t1\tCargo.toml' ]] || die "Cargo.toml changed in more than its version line"
+  # Exactly the workspace version line and the psanim pin in Cargo.toml, and
+  # one line per member in Cargo.lock: nothing else (the pscat version above
+  # all) moves.
+  [[ "$(git diff --numstat -- Cargo.toml)" == $'2\t2\tCargo.toml' ]] || die "Cargo.toml changed in more than its version line and the psanim pin"
   [[ "$(git diff --numstat -- Cargo.lock)" == "$NMEMBERS"$'\t'"$NMEMBERS"$'\tCargo.lock' ]] ||
     die "Cargo.lock changed in other than the $NMEMBERS workspace entries ($MEMBERS)"
   # A full resolve, as the tag's `cargo ... --locked` does: --no-deps would
   # not notice a member left at the old version.
   cargo metadata --format-version 1 --locked >/dev/null || die "Cargo.lock does not match Cargo.toml (cargo metadata --locked)"
+fi
+
+# The npm package's version is the workspace's (#205): one line of
+# npm/package.json, as for Cargo.toml.
+NPM_JSON=npm/package.json
+if [[ -f "$NPM_JSON" ]]; then
+  [[ "$(grep -c '^  "version": ' "$NPM_JSON")" == 1 ]] || die "$NPM_JSON has not exactly one top-level version line"
+  if ! grep -q "^  \"version\": \"$VERSION\",\$" "$NPM_JSON"; then
+    echo "==> Setting $NPM_JSON's version to $VERSION"
+    awk -v v="$VERSION" '/^  "version": / && !done {print "  \"version\": \"" v "\","; done=1; next} {print}' "$NPM_JSON" >"$NPM_JSON.new" &&
+      mv "$NPM_JSON.new" "$NPM_JSON"
+    [[ "$(git diff --numstat -- "$NPM_JSON")" == $'1\t1\t'"$NPM_JSON" ]] || die "$NPM_JSON changed in more than its version line"
+  fi
+  CHANGED="$CHANGED $NPM_JSON"
+fi
+
+# The plugin (plugin/, docs/RELEASING.md "The plugin"): its version in both
+# manifests and the tag its launcher downloads follow the release, so the
+# plugin installed from this tag runs this release's binary.
+# crates/psanim-cli/tests/plugin.rs checks the three agree.
+if [[ -f plugin/psanim-release ]]; then
+  echo "==> plugin/: version $VERSION, downloads v$VERSION"
+  for f in plugin/plugin.json plugin/.claude-plugin/plugin.json; do
+    awk -v v="$VERSION" '
+      !done && /^  "version": "[^"]*",$/ {print "  \"version\": \"" v "\","; done=1; next}
+      {print}' "$f" >"$f.new" && mv "$f.new" "$f"
+    grep -q "^  \"version\": \"$VERSION\",\$" "$f" || die "$f did not take the version $VERSION"
+  done
+  awk -v t="v$VERSION" '
+    !done && !/^[[:space:]]*#/ && NF {print t; done=1; next}
+    {print}' plugin/psanim-release >plugin/psanim-release.new && mv plugin/psanim-release.new plugin/psanim-release
+  [[ "$(grep -v '^[[:space:]]*#' plugin/psanim-release | grep .)" == "v$VERSION" ]] || die "plugin/psanim-release did not take v$VERSION"
+  CHANGED="$CHANGED plugin/plugin.json plugin/.claude-plugin/plugin.json plugin/psanim-release"
 fi
 
 if [[ "$PRERELEASE" == 1 ]]; then
@@ -202,12 +248,12 @@ fi
 git push -u origin "$BRANCH"
 if [[ "$PRERELEASE" == 1 ]]; then
   TITLE="release: $VERSION (release candidate)"
-  WHAT="This PR sets the version (Cargo.toml, Cargo.lock) only; a release candidate adds no CHANGELOG.md section."
-  AFTER="a GitHub **pre-release** with the CLI archives and the browser player, for testing. It never becomes the latest release."
+  WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) only; a release candidate adds no CHANGELOG.md section."
+  AFTER="a GitHub **pre-release** with the CLI archives, the browser player and the npm package, for testing; the npm package, under the \`next\` tag once npm is set up; and the crates \`psanim\` and \`psanim-cli\` as the pre-release $VERSION on crates.io once that is set up (\`cargo install psanim-cli --locked --version $VERSION\`). It never becomes the latest release."
 else
   TITLE="release: $VERSION"
-  WHAT="This PR sets the version (Cargo.toml, Cargo.lock) and adds the CHANGELOG.md section; polish the wording here."
-  AFTER="the GitHub Release with the CLI archives and the browser player, and the site deploys from the tag."
+  WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) and adds the CHANGELOG.md section; polish the wording here."
+  AFTER="the GitHub Release with the CLI archives and the browser player, the npm package is published to npm and the crates \`psanim\` and \`psanim-cli\` to crates.io (each once the owner has set it up), and the site deploys from the tag."
 fi
 # read, not $(cat <<EOF): macOS /bin/bash 3.2 misparses an apostrophe in a
 # heredoc inside $(...).

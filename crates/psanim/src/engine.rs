@@ -265,6 +265,24 @@ impl Meta {
     }
 }
 
+/// The bytes `cachedlayer` may keep for one movie unless the host says
+/// otherwise ([`Movie::set_layer_cache_bytes`]).
+pub const LAYER_CACHE_BUDGET: usize = crate::layercache::DEFAULT_BUDGET;
+
+/// What `cachedlayer` keeps for a movie and has done
+/// ([`Movie::layer_cache_stats`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayerCacheStats {
+    /// Bytes of pixels and keys kept now.
+    pub bytes: usize,
+    /// Pictures kept now.
+    pub entries: usize,
+    /// Lookups that found their key kept and put its pixels down.
+    pub hits: u64,
+    /// Lookups that drew the procedure (the first time, or not kept).
+    pub misses: u64,
+}
+
 /// A rendered frame: pixels borrowed from the movie, valid until the next
 /// render.
 #[derive(Clone, Copy, Debug)]
@@ -290,11 +308,10 @@ impl Frame<'_> {
             .expect("a frame is a valid page size")
     }
 
-    /// The frame encoded as PNG.
+    /// The frame encoded as PNG ([`encode_png`](crate::encode_png): no
+    /// text chunks).
     pub fn to_png(&self) -> Vec<u8> {
-        self.to_page()
-            .to_png()
-            .expect("encoding to memory cannot fail")
+        crate::encode_png(&self.to_page()).expect("encoding to memory cannot fail")
     }
 }
 
@@ -363,6 +380,20 @@ pub struct Movie {
     /// Ticks applied to the interpreter's current state.
     cursor: u64,
     checkpoint_every: u64,
+    /// The ticks in the declared duration: checkpoints up to it are all
+    /// kept, past it only the newest few ([`Movie::thin_checkpoints`]).
+    duration_ticks: u64,
+    /// The last tick applied promised `stepsettled`: the ticks applied
+    /// then, and what that tick read (#358).
+    tick_settled: Option<(u64, reads::Log)>,
+    /// The frame being drawn shows a tick that promised `stepsettled`.
+    frame_settled: Option<reads::Log>,
+    /// The last frame drawn under a `stepsettled` promise: its ticks and a
+    /// hash of its pixels. A promise is believed once two such frames at
+    /// different ticks are the same picture.
+    settled_seen: Option<(u64, u64)>,
+    /// A sleep on a settled step since the last frame drawn.
+    asleep: RefCell<Asleep>,
     accum: Accumulator,
     blurred: Vec<u8>,
     frame_limits: Limits,
@@ -422,6 +453,10 @@ struct ByteFontText {
     characters: Vec<char>,
     more: bool,
     line: Option<usize>,
+    /// A Type 3 font with no glyph at those bytes (a pixel face such as
+    /// `/Phosphor`): they draw as its `.notdef`, and a Unicode copy of the
+    /// font would not help.
+    no_glyph: bool,
 }
 
 /// The most fonts [`Movie::text_warnings`] names for UTF-8 shown in a byte font.
@@ -469,6 +504,7 @@ fn collect_byte_font_text(interp: &Interp, into: &mut ByteFontReport, lines: boo
             characters: f.characters,
             more: f.more_characters,
             line: f.line.filter(|_| lines),
+            no_glyph: f.no_glyph,
         });
     }
 }
@@ -896,6 +932,7 @@ impl Movie {
         // Checkpoints about every two seconds, and never more than 64 deep.
         let total_ticks = (decl.duration * tick_rate).ceil().max(1.0);
         let checkpoint_every = ((tick_rate * 2.0).max(total_ticks / 64.0).ceil() as u64).max(1);
+        let duration_ticks = total_ticks as u64;
         let params = ctx.borrow().params_seen.clone();
         let mut movie = Movie {
             interp,
@@ -932,6 +969,11 @@ impl Movie {
             }],
             cursor: 0,
             checkpoint_every,
+            duration_ticks,
+            tick_settled: None,
+            frame_settled: None,
+            settled_seen: None,
+            asleep: RefCell::new(Asleep::default()),
             accum: Accumulator::default(),
             blurred: Vec::new(),
             frame_limits: options.budget.frame,
@@ -1114,6 +1156,49 @@ impl Movie {
         self.poisoned.as_ref()
     }
 
+    /// How many bytes of pixels `cachedlayer` may keep for this movie
+    /// (default [`LAYER_CACHE_BUDGET`], 64 MiB); the least recently used go
+    /// first. 0 keeps nothing: every `cachedlayer` draws its procedure. A
+    /// frame comes out the same at any budget, so this trades memory for
+    /// speed only. Each movie has its own: a render on n threads loads n
+    /// movies and may keep n budgets.
+    pub fn set_layer_cache_bytes(&mut self, bytes: usize) {
+        self.ctx.borrow_mut().layer_cache.set_budget(bytes);
+    }
+
+    /// Draw `cachedlayer`'s procedure even when its key's pixels are kept,
+    /// and fail the frame if they differ: a check that each key names
+    /// everything its procedure draws from. Slower; `psanim check` turns it
+    /// on.
+    pub fn set_layer_cache_verify(&mut self, on: bool) {
+        self.ctx.borrow_mut().layer_cache.verify = on;
+    }
+
+    /// The generations `cellsteps` has kept, to hand to another movie of
+    /// the same source with [`Movie::share_cell_states`].
+    pub(crate) fn cell_states(&self) -> crate::ca::States {
+        self.ctx.borrow().cells.states()
+    }
+
+    /// Keep `cellsteps`' generations in `states`, shared with the movies
+    /// that hold them: a render's workers compute each generation once
+    /// between them, not once each (#94). The answers are the same.
+    pub(crate) fn share_cell_states(&mut self, states: crate::ca::States) {
+        self.ctx.borrow_mut().cells.share(states);
+    }
+
+    /// What `cachedlayer` keeps now and has done so far.
+    pub fn layer_cache_stats(&self) -> LayerCacheStats {
+        let c = self.ctx.borrow();
+        let (hits, misses) = c.layer_cache.counts();
+        LayerCacheStats {
+            bytes: c.layer_cache.bytes(),
+            entries: c.layer_cache.len(),
+            hits,
+            misses,
+        }
+    }
+
     /// Replace the value of signal `name` from now on: what a live host
     /// calls before each frame with the mouse position or an audio level.
     ///
@@ -1178,7 +1263,10 @@ impl Movie {
     /// or `time` is the same time, or `time` falls in the while after it that
     /// the frame promised would look the same (`steadyfor`); every signal and event it read answers as
     /// it did then, at `time`; and a stateful or persistent movie is at the
-    /// same tick. Anything unknown is a no. It runs no PostScript.
+    /// same tick, or (a stateful movie) at a later one when the tick the
+    /// frame shows promised `stepsettled`, the engine believes it, and what
+    /// that tick read answers the same at the last tick's time. Anything
+    /// unknown is a no. It runs no PostScript.
     ///
     /// It relies on the frame being a function of its time and inputs, which
     /// a pure movie's is: a frame that reads a file, or keeps state in
@@ -1190,7 +1278,39 @@ impl Movie {
         let Some(drawn) = &self.last_drawn else {
             return false;
         };
-        drawn.unchanged_at(&self.meta, &self.ctx.borrow().signals, time)
+        let ctx = self.ctx.borrow();
+        let signals = &ctx.signals;
+        let mut asleep = self.asleep.borrow_mut();
+        let same = drawn.unchanged_at(&self.meta, signals, time, |log, then, now| {
+            // Ticks already asked, on the same inputs, are not asked again.
+            let from = match asleep.verified {
+                Some((v, inputs)) if inputs == self.inputs && v >= then => v,
+                _ => then,
+            };
+            let asks = now
+                .saturating_sub(from)
+                .saturating_mul(log.len().max(1) as u64);
+            if asks > SETTLED_ASKS {
+                return false;
+            }
+            let same = (from..now)
+                .all(|k| log.answers_same(signals, reads::tick_time(&self.meta, k), true));
+            if same {
+                asleep.verified = Some((now.max(from), self.inputs));
+            }
+            same
+        });
+        if same && drawn.settled.is_some() {
+            asleep.through = Some(asleep.through.map_or(time, |t| t.max(time)));
+            if asleep
+                .inputs
+                .as_ref()
+                .is_none_or(|(_, n)| *n != self.inputs)
+            {
+                asleep.inputs = Some((signals.clone(), self.inputs));
+            }
+        }
+        same
     }
 
     /// What the last frame drawn read of the clock, the signals and the
@@ -1232,18 +1352,73 @@ impl Movie {
         })
     }
 
+    /// The frame about to be drawn ends a sleep on a settled step: run the
+    /// ticks the host slept through on the inputs it slept on (a held
+    /// signal set since then is not read by a tick before it changed).
+    ///
+    /// The sleep's inputs are dropped only once a frame is drawn: a wake
+    /// cut short (by the host's stop flag, say) leaves the ticks in doubt,
+    /// and the next try rolls back and runs them on those inputs again.
+    fn wake(&mut self, time: f64) -> Result<(), Error> {
+        let (slept, inputs) = {
+            let asleep = self.asleep.borrow();
+            let (Some(through), Some((inputs, _))) = (asleep.through, &asleep.inputs) else {
+                return Ok(());
+            };
+            let slept = last_step_at(through.min(time), self.meta.tick_rate).max(0) as u64;
+            if slept <= self.cursor && !self.stale {
+                return Ok(());
+            }
+            (slept, inputs.clone())
+        };
+        let now = std::mem::replace(&mut self.ctx.borrow_mut().signals, inputs);
+        let sought = self.seek(slept);
+        self.ctx.borrow_mut().signals = now;
+        sought
+    }
+
+    /// Whether the frame just drawn, at `ticks`, may sleep through the
+    /// ticks after it: the tick it shows promised `stepsettled`, and the
+    /// last frame drawn under such a promise, at another tick, is this
+    /// picture exactly. A step that promises while it still moves keeps
+    /// drawing (#358).
+    fn believe_settled(&mut self, ticks: Option<u64>, drawn: &reads::Log) -> Option<reads::Log> {
+        let (Some(ticks), Some(log)) = (ticks, self.frame_settled.take()) else {
+            self.settled_seen = None;
+            return None;
+        };
+        // A drawing that cannot hold at another time anyway is not hashed.
+        if !drawn.may_hold() {
+            self.settled_seen = None;
+            return None;
+        }
+        let hash = hash_bytes(self.interp.canvas_premultiplied_rgba8());
+        let seen = self.settled_seen.replace((ticks, hash));
+        seen.is_some_and(|(t, h)| t != ticks && h == hash)
+            .then_some(log)
+    }
+
     /// [`Movie::draw`], with what the frame printed attached to its error,
     /// and what it read kept for [`Movie::unchanged_at`].
     fn draw_reporting(&mut self, index: u64, time: f64) -> Result<bool, Error> {
         self.last_drawn = None;
+        self.frame_settled = None;
         self.ctx.borrow().reads.reset();
         let drawn = self.draw(index, time);
         if drawn.is_ok() {
+            let ticks = reads::ticks_at(&self.meta, time);
+            let log = self.ctx.borrow().reads.take();
+            let settled = self.believe_settled(ticks, &log);
+            *self.asleep.borrow_mut() = Asleep::default();
             self.last_drawn = Some(reads::Drawn {
                 time,
-                ticks: reads::ticks_at(&self.meta, time),
-                log: self.ctx.borrow().reads.take(),
+                ticks,
+                log,
+                settled,
             });
+        } else {
+            // A sleep's inputs stay for the next try (#358).
+            self.settled_seen = None;
         }
         match drawn {
             Err(mut e) => {
@@ -1296,7 +1471,13 @@ impl Movie {
             },
             Mode::Stateful => {
                 let ticks = last_step_at(time, self.meta.tick_rate).max(0) as u64;
+                self.wake(time)?;
                 self.seek(ticks)?;
+                self.frame_settled = self
+                    .tick_settled
+                    .as_ref()
+                    .filter(|(at, _)| *at == ticks)
+                    .map(|(_, log)| log.clone());
                 self.forget_tick_reads();
                 // The drawing runs between a save and a restore of its own,
                 // so it cannot change the simulation's state.
@@ -1549,6 +1730,16 @@ impl Movie {
             .collect();
         for f in &self.byte_font_text.fonts {
             let chars: Vec<String> = f.characters.iter().map(char::to_string).collect();
+            if f.no_glyph {
+                out.push(format!(
+                    "UTF-8 text ({}{}) shown in /{}, a font with no glyph for those characters, so they draw as its .notdef{}. Show them in a face that reads UTF-8 (with `/pkstage use`: `/body 20 face`; `face` and `unicodefont` leave a pixel face reading bytes), or keep to the font's characters",
+                    chars.join(" "),
+                    if f.more { " ..." } else { "" },
+                    f.font,
+                    f.line.map(|l| format!(" (line {l})")).unwrap_or_default(),
+                ));
+                continue;
+            }
             out.push(format!(
                 "UTF-8 text ({}{}) shown in /{}, a font that reads one byte per character, so it draws stray accents or blanks{}. Select the font with `face`, or make it read UTF-8: /{} findfont unicodefont 24 scalefont setfont",
                 chars.join(" "),
@@ -1677,6 +1868,8 @@ impl Movie {
         self.checkpoints[k].save = self.pop_save(phase)?;
         self.cursor = self.checkpoints[k].tick;
         self.stale = false;
+        // The tick that reached it ran before: what it read is not known.
+        self.tick_settled = None;
         Ok(())
     }
 
@@ -1830,13 +2023,25 @@ impl Movie {
         // on replay, and differs from tick to tick.
         let seed =
             (mix64(self.meta.seed as u64 ^ tick.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 33) as i64;
+        self.tick_settled = None;
         if let Some(step) = self.step.clone() {
             self.begin(Running::Step, tick as i64, time, dt);
+            {
+                let mut c = self.ctx.borrow_mut();
+                c.step_settled = false;
+                c.reads.reset();
+            }
             self.exec(
                 phase,
                 &format!("clear cleardictstack grestoreall initgraphics {seed} srand {step}"),
             )?;
             self.check_stack(phase, &step)?;
+            if self.meta.mode == Mode::Stateful {
+                let c = self.ctx.borrow();
+                if c.step_settled {
+                    self.tick_settled = Some((tick + 1, c.reads.take()));
+                }
+            }
         }
         if self.meta.mode == Mode::Persistent {
             let phase = Phase::Frame { index: tick, time };
@@ -1863,9 +2068,65 @@ impl Movie {
                 save,
                 canvas,
             });
+            self.thin_checkpoints();
         }
         Ok(())
     }
+
+    /// A live host in `run` mode ticks past the declared duration for as
+    /// long as it stays open, and a checkpoint every two seconds of that
+    /// added up (a persistent movie's holds its whole canvas: 230 KB at
+    /// 240 by 240, #358). Every checkpoint within the duration is kept, so
+    /// a seek in it is as quick as before; past it only the newest few,
+    /// which is all a live clock moving forward needs (and a tick cut
+    /// short while catching up still resumes from a recent one). A seek
+    /// back past the duration replays from an older one: slower, the same
+    /// frame.
+    fn thin_checkpoints(&mut self) {
+        let past = |c: &Checkpoint| c.tick > self.duration_ticks;
+        if self.checkpoints.iter().filter(|c| past(c)).count() > CHECKPOINTS_PAST_DURATION
+            && let Some(k) = self.checkpoints.iter().position(past)
+        {
+            self.checkpoints.remove(k);
+        }
+    }
+
+    /// The checkpoints a stateful or persistent movie holds and the canvas
+    /// bytes they keep, for the tests that bound them (#358).
+    #[doc(hidden)]
+    pub fn checkpoint_memory(&self) -> (usize, usize) {
+        let canvas = self
+            .checkpoints
+            .iter()
+            .map(|c| c.canvas.as_ref().map_or(0, Vec::len))
+            .sum();
+        (self.checkpoints.len(), canvas)
+    }
+}
+
+/// The checkpoints past the declared duration a movie keeps (the newest),
+/// about two seconds apart.
+const CHECKPOINTS_PAST_DURATION: usize = 4;
+
+/// The most input reads [`Movie::unchanged_at`] asks again in one call to
+/// prove the ticks since a settled frame read the same; past it the frame
+/// is drawn (which runs those ticks anyway) and the sleep starts over.
+const SETTLED_ASKS: u64 = 65_536;
+
+/// A live host sleeping on a settled step (#358), since the last frame
+/// drawn.
+#[derive(Default)]
+struct Asleep {
+    /// Every tick before this many ticks applied was asked again and read
+    /// what the settled tick read, on the inputs as they were at that
+    /// count of the host's input changes.
+    verified: Option<(u64, u64)>,
+    /// The latest time [`Movie::unchanged_at`] slept through.
+    through: Option<f64>,
+    /// The inputs then, and that count. The frame that wakes runs the ticks
+    /// up to `through` on them, as a host drawing every frame would have,
+    /// and only the ones after it on the inputs as they are now.
+    inputs: Option<(crate::signals::Signals, u64)>,
 }
 
 /// Register the operators and apply the host's policy to a new interpreter.

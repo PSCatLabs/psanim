@@ -1,4 +1,5 @@
-// One place a widget is drawn (the menu bar, or its panel): a movie
+// One place a widget is drawn (the menu bar, its panel, a desktop window
+// or the full-screen window): a movie
 // handle on a serial queue of its own, a pacer that decides when to draw,
 // and the error state. Everything here but the queue's work runs on the
 // main thread.
@@ -8,7 +9,7 @@ import PsanimHostCore
 import QuartzCore
 
 enum SurfaceKind: String {
-    case menubar, panel, desktop
+    case menubar, panel, desktop, fullscreen
 }
 
 /// What the program is: a catalog entry, or a file's text.
@@ -71,6 +72,12 @@ final class Surface {
     private(set) var framesSlept = 0
     /// Frames rendered whose pixels equalled the last ones.
     private(set) var framesUnchanged = 0
+    /// Milliseconds spent on the frames drawn since the last `takeTimes`:
+    /// in the movie's render, making the `CGImage` (on the queue), and on
+    /// the main thread (comparing the pixels and showing the picture).
+    private var times = (frames: 0, render: 0.0, image: 0.0, main: 0.0)
+    /// Each frame drawn, with its render time in milliseconds.
+    var onRenderTime: ((Double) -> Void)?
 
     /// A new picture (or the error glyph, with the error) for the main thread.
     var onImage: ((CGImage, Frame?, MovieError?) -> Void)?
@@ -90,8 +97,16 @@ final class Surface {
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
+    /// Parameters the host itself gives, over the config's: the
+    /// full-screen window's shape as `Aspect` (#352).
+    var hostParams: [String: String] = [:]
+
     /// The parameters this surface loads with.
-    var params: [String: String] { kind == .desktop ? widget.desktopParams : widget.params(for: surfaceConfig) }
+    /// The full-screen view starts as the panel's, as the desktop one does.
+    var params: [String: String] {
+        let base = kind == .desktop ? widget.desktopParams : widget.params(for: surfaceConfig)
+        return base.merging(hostParams) { _, host in host }
+    }
 
     init(kind: SurfaceKind, widget: WidgetConfig, host: HostConfig, heightPx: Int) {
         self.kind = kind
@@ -221,7 +236,7 @@ final class Surface {
 
     /// One display-link tick while this surface is visible.
     func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
-              audio: AudioLog = AudioLog())
+              audio: AudioLog = AudioLog(), wave: () -> AudioWaveBanks? = { nil })
     {
         if loading || gaveUp { return }
         if let r = retry {
@@ -250,14 +265,17 @@ final class Surface {
         {
             readings += pointerRec.readings(at: at, q)
         }
-        // Audio rows as one bank call each (docs/audio.md), onsets as events.
+        // Audio rows as one bank call each (docs/audio.md), onsets as events,
+        // and the newest waveform banks, set.
         let prefix = audioPrefix
         var audioRows: [(Double, Double, [Double])] = []
         var audioOnsets: [Double] = []
+        var waveBanks: AudioWaveBanks?
         if prefix != nil {
             let a = audioCursor.take(from: audio)
             audioRows = a.rows.map { (p.movieTime($0.t), $0.level, $0.bands) }
             audioOnsets = a.onsets.map { p.movieTime($0) }
+            waveBanks = wave()
         }
         var signals = signals
         if let latest = log.latestTime { signals.append(("sampletime", p.movieTime(latest))) }
@@ -277,6 +295,10 @@ final class Surface {
                     movie.recordSignal(prefix + ".level", at: t, level)
                 }
                 for t in audioOnsets { movie.event(prefix + ".onset", at: t) }
+                if let w = waveBanks {
+                    movie.setSignalBank(prefix + ".wave.l", w.left)
+                    movie.setSignalBank(prefix + ".wave.r", w.right)
+                }
             }
             for (k, v) in signals { movie.setSignal(k, v) }
             // The engine knows this frame would be the picture already
@@ -293,11 +315,17 @@ final class Surface {
             var result: Result<(Frame, CGImage), MovieError>
             var poisoned = false
             var reads: FrameReadSummary?
+            var renderMs = 0.0, imageMs = 0.0
             do {
+                let t0 = CACurrentMediaTime()
                 var f = try movie.render(at: at)
+                let t1 = CACurrentMediaTime()
+                renderMs = (t1 - t0) * 1000
                 if wantReads { reads = FrameReadSummary(json: movie.frameReads()) }
                 if template { f.pixels = Images.templatePixels(f) }
-                if let img = Images.image(f) {
+                let img = Images.image(f)
+                imageMs = (CACurrentMediaTime() - t1) * 1000
+                if let img {
                     result = .success((f, img))
                 } else {
                     result = .failure(MovieError(kind: "image", message: "could not make an image"))
@@ -313,10 +341,18 @@ final class Surface {
                 self.inflight = false
                 switch result {
                 case .success(let (frame, img)):
+                    let m0 = CACurrentMediaTime()
                     self.streak.succeeded()
                     self.lastError = nil
                     self.framesDrawn += 1
                     if wantReads { self.onReads?(reads) }
+                    defer {
+                        self.times.frames += 1
+                        self.times.render += renderMs
+                        self.times.image += imageMs
+                        self.times.main += (CACurrentMediaTime() - m0) * 1000
+                        self.onRenderTime?(renderMs)
+                    }
                     // The same picture again: leave the image alone, so
                     // nothing is redrawn and nothing can flicker.
                     if frame.pixels == self.lastPixels {
@@ -336,6 +372,16 @@ final class Surface {
                 }
             }
         }
+    }
+
+    /// The mean milliseconds per frame drawn since the last call (render,
+    /// image, main thread), or nil if none was drawn; for `--stats`.
+    func takeTimes() -> (render: Double, image: Double, main: Double)? {
+        let t = times
+        times = (0, 0, 0, 0)
+        guard t.frames > 0 else { return nil }
+        let n = Double(t.frames)
+        return (t.render / n, t.image / n, t.main / n)
     }
 
     func close() {

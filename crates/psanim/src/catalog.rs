@@ -44,8 +44,63 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("twiddle", include_str!("../catalog/twiddle.ps")),
 ];
 
-/// The source of a catalog entry, by name.
+/// The audio visualizers of `widgets/visualizers/`, compiled in so that a
+/// movie can place one as a component by name in every host, the browser
+/// and the Mac's included, which read no files: `/neon /viz-neon component`.
+/// They are not catalog entries (`psanim catalog` does not list them); the
+/// showcase, which places the others, is not among them.
+pub const VISUALIZERS: &[(&str, &str)] = &[
+    ("bars", include_str!("../catalog/visualizers/bars.ps")),
+    ("fire", include_str!("../catalog/visualizers/fire.ps")),
+    ("fractal", include_str!("../catalog/visualizers/fractal.ps")),
+    (
+        "goniometer",
+        include_str!("../catalog/visualizers/goniometer.ps"),
+    ),
+    (
+        "harmonograph",
+        include_str!("../catalog/visualizers/harmonograph.ps"),
+    ),
+    ("ink", include_str!("../catalog/visualizers/ink.ps")),
+    ("lasers", include_str!("../catalog/visualizers/lasers.ps")),
+    (
+        "murmuration",
+        include_str!("../catalog/visualizers/murmuration.ps"),
+    ),
+    ("neon", include_str!("../catalog/visualizers/neon.ps")),
+    ("orrery", include_str!("../catalog/visualizers/orrery.ps")),
+    ("pets", include_str!("../catalog/visualizers/pets.ps")),
+    (
+        "ridgelines",
+        include_str!("../catalog/visualizers/ridgelines.ps"),
+    ),
+    ("scope", include_str!("../catalog/visualizers/scope.ps")),
+    (
+        "spectrum",
+        include_str!("../catalog/visualizers/spectrum.ps"),
+    ),
+    (
+        "starfield",
+        include_str!("../catalog/visualizers/starfield.ps"),
+    ),
+    (
+        "synthwave",
+        include_str!("../catalog/visualizers/synthwave.ps"),
+    ),
+    ("tunnel", include_str!("../catalog/visualizers/tunnel.ps")),
+    ("twiddle", include_str!("../catalog/visualizers/twiddle.ps")),
+    (
+        "waterfall",
+        include_str!("../catalog/visualizers/waterfall.ps"),
+    ),
+];
+
+/// The source of a catalog entry, by name, or of a visualizer, by its name
+/// after `viz-`.
 pub fn source(name: &str) -> Option<&'static str> {
+    if let Some(v) = name.strip_prefix("viz-") {
+        return VISUALIZERS.iter().find(|e| e.0 == v).map(|e| e.1);
+    }
     CATALOG.iter().find(|e| e.0 == name).map(|e| e.1)
 }
 

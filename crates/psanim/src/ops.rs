@@ -244,7 +244,7 @@ fn pop_key(i: &mut Interp, ctx: &Shared, usage: &str) -> Result<f64, PsError> {
 /// The most signals one `signalbank` reads.
 const MAX_BANK: i64 = 1024;
 
-fn push_answer(i: &mut Interp, answer: Answer) -> OpResult {
+pub(crate) fn push_answer(i: &mut Interp, answer: Answer) -> OpResult {
     match answer {
         Answer::Real(v) => i.push_real(v),
         Answer::Int(n) => i.push_int(n),
@@ -520,7 +520,7 @@ const MAX_SPARES: usize = 3;
 
 /// A canvas-sized page `w` by `h` from the spares, with the rectangle
 /// outside which it is transparent, or a new transparent one.
-fn take_spare(ctx: &Shared, w: u32, h: u32) -> Result<(Page, [usize; 4]), PsError> {
+pub(crate) fn take_spare(ctx: &Shared, w: u32, h: u32) -> Result<(Page, [usize; 4]), PsError> {
     let mut c = ctx.borrow_mut();
     while let Some((p, dirty)) = c.spares.pop() {
         if (p.width(), p.height()) == (w, h) {
@@ -821,6 +821,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     crate::particles::install(interp, ctx);
     crate::playlist::install(interp, ctx);
     crate::ca::install(interp, ctx);
+    crate::physics::install(interp, ctx);
+    crate::layercache::install(interp, ctx);
     // --- declaration ----------------------------------------------------
     reg(interp, ctx, ".animation", |i, ctx| {
         let decl = i.pop_value()?;
@@ -2063,6 +2065,52 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         drop(c);
         push_scope(ctx, TimeScope::window(t, dur))
     });
+    // at speed dur before after .placephase t phase
+    //                          `place`'s rule: the instance's time on the
+    //                          innermost clock (held at 0 before its start
+    //                          under /Before /hold) and /hide, /live,
+    //                          /loop (past its end, to wrap) or /hold (past
+    //                          its end, held); /After /run stays /live past
+    //                          its end. Kept as a read (see
+    //                          `Ctx::place_phase`).
+    reg(interp, ctx, ".placephase", |i, ctx| {
+        use crate::reads::{PlaceEnd, PlacePhase, Placing};
+        // A string with the same text counts, as `eq` has it: /After (hold).
+        let is = |v: &Value, n: &str| match v {
+            Value::Name(x) => x == n,
+            Value::String(x) => x == n.as_bytes(),
+            _ => false,
+        };
+        let after = i.pop_value()?;
+        let before = i.pop_value()?;
+        let dur = i.pop_f64()?;
+        let speed = i.pop_f64()?;
+        let at = i.pop_f64()?;
+        let placing = Placing {
+            at,
+            speed,
+            dur,
+            hold_before: is(&before, "hold"),
+            after: if is(&after, "loop") {
+                PlaceEnd::Loop
+            } else if is(&after, "hold") {
+                PlaceEnd::Hold
+            } else if is(&after, "run") {
+                PlaceEnd::Run
+            } else {
+                PlaceEnd::Hide
+            },
+        };
+        let (t, phase) = ctx.borrow().place_phase(placing);
+        i.push_real(t);
+        i.push_name(match phase {
+            PlacePhase::Hidden => "hide",
+            PlacePhase::Live => "live",
+            PlacePhase::Looped => "loop",
+            PlacePhase::Held => "hold",
+        });
+        Ok(())
+    });
     // dur seed .compset -     the component's declaration has been read:
     //                         set its length and seed.
     reg(interp, ctx, ".compset", |i, ctx| {
@@ -2230,6 +2278,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::Ago(name, dt));
         push_answer(i, v)
     });
+    // /name t signalat -> v     the signal at movie time t: one fixed time,
+    // what `/name t t 2 signalbetween 0 get` reads.
+    reg(interp, ctx, "signalat", |i, ctx| {
+        let t = i.pop_f64()?;
+        let name = i.pop_name()?;
+        let v = ctx.borrow().ask(Probe::At(name, t));
+        push_answer(i, v)
+    });
     // /name span n signalseries -> [v ...]   n readings over the last span
     // seconds, oldest first, the last one now.
     reg(interp, ctx, "signalseries", |i, ctx| {
@@ -2247,17 +2303,18 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         push_answer(i, v)
     });
     // /name t0 t1 n signalbetween -> [v ...]   n readings from signal time
-    // t0 to t1: a fixed grid, for a window that does not slide.
+    // t0 to t1: a fixed grid, for a window that does not slide. One reading
+    // is the one at t1.
     reg(interp, ctx, "signalbetween", |i, ctx| {
         let n = i.pop_int()?;
         let t1 = i.pop_f64()?;
         let t0 = i.pop_f64()?;
         let name = i.pop_name()?;
-        if !(2..=100_000).contains(&n) {
+        if !(1..=100_000).contains(&n) {
             return fail(
                 ctx,
                 PsError::Rangecheck,
-                "signalbetween wants 2 to 100000 readings: /cpu 0 60 240 signalbetween",
+                "signalbetween wants 1 to 100000 readings: /cpu 0 60 240 signalbetween",
             );
         }
         let v = ctx.borrow().ask(Probe::Between(name, t0, t1, n as usize));
@@ -2298,6 +2355,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     reg(interp, ctx, "steadyfor", |i, ctx| {
         let d = i.pop_f64()?;
         ctx.borrow().promise_steady(d);
+        Ok(())
+    });
+    // - stepsettled -   in step: later ticks change nothing shown (sleep).
+    reg(interp, ctx, "stepsettled", |_, ctx| {
+        let mut c = ctx.borrow_mut();
+        if c.running == Running::Step {
+            c.step_settled = true;
+        }
         Ok(())
     });
     reg(interp, ctx, "eventcount", |i, ctx| {
@@ -2538,13 +2603,15 @@ mod tests {
 
     #[test]
     fn fold_dots_folds_only_what_has_a_parent_to_fold() {
-        let f = |s: &str| fold_dots(Path::new(s)).to_string_lossy().into_owned();
-        assert_eq!(f("gallery/trailer/../neon/neon.ps"), "gallery/neon/neon.ps");
-        assert_eq!(f("./a/./b.ps"), "a/b.ps");
-        assert_eq!(f("/r/a/../b.ps"), "/r/b.ps");
+        // Compared as paths, by component: on Windows the folded path is
+        // joined with `\`.
+        let f = |s: &str, want: &str| assert_eq!(fold_dots(Path::new(s)), Path::new(want), "{s}");
+        f("gallery/trailer/../neon/neon.ps", "gallery/neon/neon.ps");
+        f("./a/./b.ps", "a/b.ps");
+        f("/r/a/../b.ps", "/r/b.ps");
         // Nothing to fold: the `..` stays, and PSCat refuses the read.
-        assert_eq!(f("../x.ps"), "../x.ps");
-        assert_eq!(f("a/../../x.ps"), "../x.ps");
-        assert_eq!(f("a/.."), ".");
+        f("../x.ps", "../x.ps");
+        f("a/../../x.ps", "../x.ps");
+        f("a/..", ".");
     }
 }

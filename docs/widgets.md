@@ -46,6 +46,20 @@ page](widgets-guide/web.md) and [Writing your own](widgets-guide/writing.md).
   hover and clicks, the catalog's eyes following the pointer anywhere on
   the page (a menu of their styles), three spinners, and a build-status pipeline driven by a
   signal the page sets from JavaScript.
+- **The visualizers page** (#308), `web/visualizers.html`: the audio
+  visualizers of `widgets/visualizers/` in a browser, full screen if you
+  like, from a song the visitor picks (or the microphone); the docs site
+  serves it as `visualizers.html`
+  ([the guide](widgets-guide/web.md#8-visualizers-full-screen)). The
+  widget's `scale` attribute reopens the movie when it changes (for this
+  page, which draws a visualizer at the size it fills, and smaller when
+  the computer cannot keep up).
+- **The pachinko page** (#369): `widgets/pachinko.ps` in a
+  `<psanim-widget>` on the docs site's [`pachinko.html`](https://pscatlabs.github.io/psanim/pachinko.html), with
+  the `click` event and the `mousedown` signal the widget gives every
+  movie, and its scripted session (`widgets/pachinko-session.csv`)
+  rendered as a film beside it. The page is built by
+  `scripts/build_site.py` from `scripts/site/pachinko.html`.
 - **A native static library for desktop hosts** (`crates/psanim-ffi`,
   issue #160): the browser engine's operations behind a C ABI
   (`crates/psanim-ffi/include/psanim.h`), by handle, so a process holds
@@ -389,7 +403,8 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   reads of the clock. Reading the clock is coarse on purpose: a scene
   that opens a time scope reads it even if nothing in the scope would
   change, and draws every frame, as before.
-- **The inputs.** `signal`, `signalago`, `signalseries`,
+- **Placing a component** in the movie's own scene keeps only whether the instance is drawn (before its `/At`, past its end), not the clock: its own reads count, so a still instance sleeps (inside a time scope or another component, placing reads the clock).
+- **The inputs.** `signal`, `signalago`, `signalat`, `signalseries`,
   `signalbetween`, `hassignal`, `sinceevent` and `eventcount` are each
   kept with the answer they gave (a series as a hash), up to 4096 reads
   a frame. To decide, the engine asks each again, against the signals and
@@ -404,6 +419,22 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   (the `step`, a persistent movie's painting) is not kept: they ran at
   their own times and a frame at the same tick runs none of them again,
   so only the frame's own drawing is asked (#211).
+- **A settled simulation** (#358). A stateful movie's step that knows
+  the ticks after it change nothing shown (a physics world whose balls
+  all rest) says `stepsettled`. The reads of the tick a frame shows are
+  then kept, and a frame at a later tick is unchanged when they answer
+  as before at the time of every tick since (each tick asked once) and
+  the drawing's own reads do: the board
+  at rest sleeps, and a click the step reads (`/click eventcount` in
+  every tick) wakes it. The engine believes the promise only after two
+  frames drawn under it at different ticks came out the same picture, so
+  a step that promises while its picture moves keeps drawing. Nothing is
+  skipped: the frame that wakes runs every tick up to its time, those the
+  host slept through on the inputs it slept on (a held signal set since
+  then is read only by the ticks after it). A test
+  (`crates/psanim/tests/settle.rs`) drives a host that draws only when
+  the engine says the frame changed against a movie that draws every
+  frame, and checks the pixels match at every frame.
 
 Anything unknown is a change: no frame drawn yet, a failed frame, a
 poisoned movie, a frame that read more than 4096 inputs. Motion blur is
@@ -561,7 +592,7 @@ These would help psanim but are not needed for it to work:
 
 The owner asked whether the widget framework should live in a repository
 of its own, depending on psanim (and through it PSCat) by git pin, as
-psanim depends on PSCat.
+psanim then depended on PSCat.
 
 - **Would move**: `web/widget.js`, `web/widgets.html` (`web/drivers.js`,
   `web/widget-core.js` and `web/widget-worker.js` are the player's too
@@ -578,11 +609,12 @@ psanim depends on PSCat.
   event, so it would be two PRs in two repositories.
 - **Pins and releases**: pswidget would pin psanim in `Cargo.lock` (Rust
   hosts) and copy a built `psanim.wasm` plus `psanim.js` for the web,
-  which is a second artifact to version by hand. psanim publishes no
-  release (roadmap: not on crates.io), so the pin would be a commit.
-  psanim names PSCat by branch (`Cargo.toml`), and Cargo ignores a
-  dependency's lockfile, so pswidget's own lock would pick a PSCat commit
-  psanim may never have tested, unless pswidget pins PSCat too. Each
+  which is a second artifact to version by hand. Until psanim is on
+  crates.io (#4 publishes it once the owner turns that on), the pin
+  would be a commit.
+  psanim names PSCat by crates.io version (`0.8.0`, so any 0.8.x), and
+  Cargo ignores a dependency's lockfile, so pswidget's own lock could pick
+  a later 0.8.x psanim never tested, unless pswidget pins PSCat too. Each
   change that crosses the boundary means moving pins, and pswidget's CI
   would build psanim's wasm (today the Pages and release workflows do,
   the release one with the Node smoke test; the `test` job does not run
@@ -657,9 +689,11 @@ Xcode command-line tools, no Xcode project). It links `libpsanim_ffi.a`
 and has no Dock icon. `hosts/macos/README.md` covers building, running,
 the config format and what was run. In short:
 
-- **Shape**: one `NSStatusItem` per widget, whose button image is the
-  frame. With `template: true` brightness becomes opacity and macOS tints
-  it for a light or dark bar. A click opens an `NSPopover` with the same
+- **Shape**: one `NSStatusItem` per widget, showing the frame. With
+  `template: true` the frame is the button's image: brightness becomes
+  opacity and macOS tints it for a light or dark bar. Otherwise it is a
+  layer over the button, which spares AppKit a snapshot of the button
+  for each of the item's off-screen replicants (#273). A click opens an `NSPopover` with the same
   widget at a larger size, on its own movie handle. Each handle has a
   serial queue of its own, since the library's calls block.
 - **Clock**: one display link (`NSView.displayLink`, macOS 14) on the
@@ -682,7 +716,8 @@ the config format and what was run. In short:
   and IOKit every second, not by running a command. Or sound (`audio`,
   issue #176): the microphone or a sound file, analyzed into the audio
   contract's signals (`audio.level`, `audio.band.0`..`15`, `audio.onset`;
-  [audio.md](audio.md)) and recorded 100 times a second. Text is turned into
+  [audio.md](audio.md)) and recorded 100 times a second, with the
+  waveform banks `audio.wave.l` and `audio.wave.r` set before each frame. Text is turned into
   numbers by a `map`, since signals are numbers. A feed can be recorded:
   each reading is given to the movie with its time
   (`psanim_record_signal`), so `signalago` and `signalbetween` read the
@@ -761,14 +796,113 @@ share as a number (a template image); in the panel, cards for the CPU
 and each core, memory, the network and the battery, drawn with the
 pkchart words the catalog's `stat` and `gauge` are made of.
 
-The **audio visualizer** (`hosts/macos/widgets/visualizer.ps`) is the
+The **audio visualizer** (`widgets/visualizers/bars.ps`) is the
 widget on the `audio` feed: sixteen bars in the menu bar, and in the panel
 coloured bars with falling caps, the level and an onset light. It reads
 only the audio contract's names, so it runs unchanged from a `--signals`
-CSV.
+CSV. The visualizers live in `widgets/visualizers/`, outside any host,
+and share the words of the pkaudio library
+([Writing a visualizer](widgets-guide/writing.md#writing-a-visualizer)).
 
 The **build light** is a program file (`hosts/macos/widgets/build-light.ps`),
 not the catalog's `status` entry by name: `status` takes its signal names
 as an array, which a host cannot pass, and shows the value as a number.
 It draws with the same pkchart words and thresholds (one lamp in the menu
 bar; in the panel a card with the lamp and the state in words).
+
+### Full screen (issue #309)
+
+Any widget can be shown in a borderless window the size of one screen:
+**Full Screen** in its menu-bar item's or desktop window's right-click
+menu or its panel, or `--full-screen NAME [--screen N]` at launch
+(`./play-visualizer.sh -f` for a visualizer). It is one more surface of
+the widget, on its own movie handle with the panel's parameters, fed
+from the widget's feeds, so an audio feed is opened once and shared with
+the menu bar, the panel and a desktop window, which keep running (only
+the menu bar was run beside it). It gives the movie the screen's shape
+as its `Aspect` param (#352): a visualizer that declares `/Aspect 2 param`
+is laid out to the screen and fills it; any other picture keeps the
+movie's shape, letterboxed on black. Escape closes it;
+the pointer hides after two seconds still; when another app becomes
+active the window drops to the normal level. `hosts/macos/README.md`
+("Full screen") has the details and
+[the guide](widgets-guide/mac.md#full-screen) the user's view.
+
+**The size it is drawn at.** The visualizers were written for a 360 by
+180 panel, and their cost grows with the pixels. `psanim bench` (one
+thread, over the fixture `widgets/visualizers/fixture/music.csv`, median
+ms a frame, this Mac loaded, load average 8 to 28) at 360 by 180 and at
+2880 by 1440, the fitted size of a 2:1 visualizer on this 3440 by 1440
+display (ranges are two runs):
+
+| Visualizer | 360x180 | 1440x720 | 2880x1440 |
+|---|---|---|---|
+| bars | 0.25 | 0.50 | 1.0 |
+| spectrum | 3.3 | 7.5 | 11.5 to 18 |
+| fire | 2.5 | 14.5 | 19 to 25 |
+| ridgelines | 2.8 | 8.7 | 20 |
+| synthwave | 1.7 | 17.3 | 48 to 64 |
+| neon | 2.4 | 19 | 41 to 193 |
+
+At 2880 by 1440 twiddle was past 30 ms in both runs, and ink, lasers,
+starfield and orrery in one of the two (the first two columns are one
+run, the others two); the seven others took 3.4 to 11.7 ms in one run.
+Bars and ridgelines were measured again after #329 changed them (two
+runs that agreed, load average 4); the rest are the files before #329.
+Several cannot hold 30 frames a second at full size, so the host chooses
+the size: the fitted size in the screen's pixels, at most 2880 by 1440
+pixels' worth (a 5K display starts there too) and 4096 a side, and
+whenever the median render time of 30 frames (after the first 10 at a
+size) is over three quarters of a frame (25 ms at 30 fps), three quarters of that on each side, down to 360
+pixels on the short side. Core Animation scales the picture up to the
+window. Sizes only go down while the window is open, and the app says
+each step on stderr. `--full-screen-native` turns this off, for
+measuring.
+
+**Measured in the host** (Apple M4, macOS 27.2.1, one 3440 by 1440
+display at scale 1, not Retina; load average 3 to 5). Each run: the
+visualizer's widget in the menu bar (40 by 20, template) and full screen,
+reading Maple Leaf Rag from a file with `"play": false`, `--timer
+--stats` with the screen locked, CPU from `ps -o time` from 10 s to 40 s
+after launch, ms from `--stats` (median of the 30 one-second means). The
+screen was locked, so macOS counted the window as covered and drew
+nothing of it: `--timer` makes the full-screen surface render anyway.
+These are the costs of rendering a frame and handing it to Core
+Animation, not of compositing it on a display.
+
+| Visualizer | Size (auto) | Render ms | Full-screen fps | CPU | Native 2880x1440: render ms, fps, CPU |
+|---|---|---|---|---|---|
+| bars | 2880x1440 | 2.5 | 30 | 29% | 2.5, 30, 29% |
+| spectrum | 2880x1440 | 13.0 | 30 | 65% | 12.9, 30, 64% |
+| fire | 2880x1440 | 20.6 | 30 | 84% | 20.7, 30, 84% |
+| ridgelines | 2160x1080 (1 step) | 16.9 | 30 | 74% | 25.6, 30, 102% |
+| synthwave | 2160x1080 (1 step) | 19.4 | 30 | 80% | 33.0, 21, 91% |
+| neon | 2160x1080 (1 step) | 22.6 | 30 | 86% | 37.0, 16.5, 79% |
+
+CPU is the whole process's share of one core, menu-bar view, audio
+analysis and all; the same widget without the full-screen window used 18
+to 24%. Neon, the most expensive, cannot hold 30 fps at 2880 by 1440
+(16.5 fps), nor can synthwave (21); with one step each holds 30 at 2160
+by 1080, scaled up by a third. Ridgelines held 30 at full size here but
+with its render over the budget, so it steps too. Before the 10-frame
+warm-up was added, neon stepped three times, to 1215 by 607, on the slow
+first frames after each reopening. Making the `CGImage` costs nothing
+measurable (no copy), and the main thread's part (comparing with the last
+frame, setting the layer) was 0.06 to 0.5 ms a frame. Under the lock the
+app was never made active (it says so on stderr), so whether Escape
+reaches the window when it is opened from Terminal is not known.
+
+**Not a status item.** #273 found each picture set on a status item
+costs 7 to 12 ms of CPU, almost all in AppKit's replicant. An ordinary
+window has none of that. Subtracting the run of the same widget without
+the full-screen window, a full-screen picture costs about its render
+time and no more: bars 2.3 ms of CPU a picture (6.8% of a core over 30
+a second, first runs) against 2.3 ms of render, spectrum 13.3 against
+12.9, synthwave at 2880 by 1440 32.1 against 32.0. That is with the window
+in sRGB, the frames' colour space. Before that, Core Animation converted
+each frame to the display's colour space on the main thread as it was
+set, 4 to 11 ms a frame at 2880 by 1440 in some runs (a `sample` showed
+`CA::Render::copy_image` and a vImage colour conversion). Under the lock nothing was
+composited, so what the window server spends showing the frames, and
+whether the display link keeps 30 fps on the full-screen view, were not
+measured.

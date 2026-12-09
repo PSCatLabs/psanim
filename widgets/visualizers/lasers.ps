@@ -1,0 +1,204 @@
+%!PS
+% lasers: a club laser show. Beams from emitters sweep with the groove and
+% hang in the haze: a beam leaves a sheet of light behind it, brightest next
+% to the beam and fading over the last fifth of a second. Ported from
+% twiddle's j_lasers (docs/widgets-guide/writing.md, "Writing a visualizer").
+%   the energy (audio.level) sets how fast the beams sweep, how far they
+%     swing and how bright they are. The sweep's phase is the energy
+%     integrated over time (pkaudio's audiophase), as twiddle's is: slow in
+%     a soft passage, racing when it is loud, and never jumping;
+%   the bass (the lowest bands) sets how many beams: 3 to 10, lit from the
+%     middle out, each fading in as the bass rises;
+%   every beat (pkaudio's, on the music's tempo) flashes the beams and the
+%     haze;
+%   every 8 beats the rig changes: a fan from the floor, two fans crossing
+%     from the corners, rain from the ceiling, a starburst.
+% The sweep and the beam count follow the level and the bands, and the
+% beats add the flash and the change of rig. When the sound stops the beams
+% hold their pose, then fade out over the wind-down (the last 1.2 s before
+% audioquiet turns true) as the sweep eases to a stop (windphase), as
+% synthwave's and the tunnel's do. When it comes back they come up over a
+% third of a second, not at once in the rig they had left. In silence
+% (audioquiet) the beams are out and the haze is clear; that frame reads
+% nothing that changes with time, so a live host sleeps through it.
+%
+% /Compact 1 (the menu bar): a three-beam fan in white.
+% /Compact 0 (the panel): the four rigs in neon colour over a dark haze.
+%
+% Cost (psanim bench over the fixture, Apple M4): the panel 0.8 ms a frame
+% (median; 1.7 ms at the 95th percentile, with ten beams lit), compact 0.1 ms,
+% silence 0.03 ms and asleep. Well inside 30 fps, so /FPS stays 30.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the rigs placed across all of it. The menu bar keeps 40 by 20.
+/Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: lasers) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.02 0.012 0.05] /Title (Audio visualizer: lasers) >> animation }
+ifelse
+
+% /name lsheld v    pkaudio's `6 0.05 heldsignal` as it stood `el` seconds ago
+%   (the seconds the sound has been quiet, 0 while it plays): the same
+%   reading, taken back from when the sound fell quiet.
+/lsheld {
+  /lsn exch def
+  0 0 1 5 { /lsj exch def lsn el lsj 0.05 mul add signalago 1 lsj 6 div sub mul max } for
+  gatelevel
+} def
+/lsbands [ 0 1 5 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
+
+/cs10 [ 4 5 3 6 2 7 1 8 0 9 ] def      % ten slots, middle first
+/cs5 [ 2 1 3 0 4 ] def
+/hues [ 0.36 0.88 0.52 0.12 ] def      % neon green, magenta, cyan, amber
+/trail 5 def                           % afterimages: the haze a beam leaves
+/gstep 0.04 def                        % seconds between them
+
+% The poses of the beam in slot i (lit i-th): x y angle in degrees, by rig.
+% They read ph (the sweep's phase in degrees), amp (how far it swings),
+% T (the sweep's phase in seconds at an even pace), W and H.
+/fanbeam {
+  cs10 exch get 9 div 0.5 sub /u exch def
+  W 2 div -2
+  90  55 25 ph 0.7 mul sin mul add  u mul add  28 amp mul ph sin mul add
+} def
+/crossbeam {
+  dup 2 mod /side exch def 2 idiv cs5 exch get 4 div 0.5 sub /u exch def
+  45 26 amp mul ph sin mul sub 28 u mul add /a exch def
+  side 0 eq { 0 -2 a } { W -2 180 a sub } ifelse
+} def
+/rainbeam {
+  cs10 exch get dup 0.5 add W mul 10 div H 1 sub 3 -1 roll
+  46 mul ph add sin 23 mul amp mul 270 add
+} def
+/burstbeam {
+  3 mul 10 mod 36 mul T 14 mul add 20 amp mul ph sin mul add /a exch def
+  W 2 div H 2 div a
+} def
+/rigs [ /fanbeam load /crossbeam load /rainbeam load /burstbeam load ] def
+
+% x y a b: a triangle of light from the emitter at x y between the beams
+% at angles a and b, long enough to leave the canvas. Several in a row make
+% the haze behind a sweeping beam.
+/wedge {
+  /wb exch def /wa exch def /wy exch def /wx exch def
+  wx wy moveto
+  wx wa cos L mul add wy wa sin L mul add lineto
+  wx wb cos L mul add wy wb sin L mul add lineto
+  closepath fill
+} def
+
+% x y angle: stroke one beam, long enough to leave the canvas.
+/drawline {
+  /bang exch def /by exch def /bx exch def
+  bx by moveto bang cos L mul bang sin L mul rlineto stroke
+} def
+
+/scene {
+  /W width def /H height def
+  1 setlinecap
+  audioquiet {
+    % At rest: the emitter's housing, and a word if nothing is listening.
+    compact 1 eq {
+      % nothing: the menu bar is clear
+    } {
+      0.25 setgray W 2 div 0 3 0 180 arc fill
+      /audio.level hassignal not {
+        /Helvetica findfont 11 selectfont 0.6 setgray
+        22 height 16 sub moveto (no audio feed) show
+      } if
+    } ifelse
+  } {
+    /el now quietsince sub 0 max def                        % seconds quiet so far
+    % What sets the pose (the swing, the beam count) is read as it stood
+    % when the sound fell quiet, so the beams fade out where they were
+    % and do not re-aim as the held level and bands run down (#345).
+    /e /audio.level lsheld def
+    /bass 0 1 5 { lsbands exch get lsheld } for
+      5 { add } repeat 6 div 1.3 mul 1 min def
+    /kick 0.18 beatpulse def
+    /pat 8 audiopattern 4 mod def
+    % The wind-down. Once the level has been at or below pkaudio's quiet
+    % level, the beams hold the brightness they had when the sound left
+    % (the level at quietsince, not the fallen one: a sound can stop in
+    % less than a tenth of a second) and, after a third of a second's grace
+    % for a dip, fade over the rest of /QuietFor (1.5 s), so they are out by
+    % the very frame audioquiet turns true: no cut to black. A dip shorter
+    % than the grace leaves them as they were.
+    /wind 1 el 0.3 sub 1.2 div sub 0 max 1 min def
+    /wind wind dup mul 3 wind 2 mul sub mul def             % eased at both ends
+    % The rise. When the sound comes back the beams come up over a third
+    % of a second, not at once: they would be the old rig, where it was
+    % left, for the frames before the first beat changes it. The share of
+    % the last third of a second the sound has been heard for (pkaudio's
+    % audiorise), eased.
+    /rise 0.3 audiorise def
+    /rise rise dup mul 3 rise 2 mul sub mul def
+    /inten e  /audio.level el signalago  max  7 mul 1 min wind mul rise mul def
+    /amp 0.2 0.8 e 1.4 mul 1 min mul add def     % how far they swing
+    /nf 3 bass 7 mul add def                      % how many beams
+    % The sweep's phase: a second of it at a middling level (0.6) is a
+    % second of the clock; its trail goes back at the speed it has now
+    % (the speed it had, once the sound has gone quiet), and it eases to
+    % a stop with the wind-down (windphase).
+    /t0 /audio.level 0.4 1.0 windphase def
+    /spd 0.4 /audio.level el signalago 0 max 1.0 mul add def
+
+    compact 1 eq {
+      /L 45 def
+      1 setgray
+      0 1 2 {
+        /i exch def
+        /ph t0 140 mul def
+        /a0 i 1 sub 19 mul 90 add 22 amp mul ph sin mul add def
+        /pa a0 def
+        1 1 trail {
+          /j exch def
+          /ph t0 j gstep mul spd mul sub 140 mul def
+          /a i 1 sub 19 mul 90 add 22 amp mul ph sin mul add def
+          inten 0.3 mul 0.65 j 1 sub exp mul setalpha
+          20 -1 pa a wedge
+          /pa a def
+        } for
+        inten 0.3 mul 0.25 kick mul add setalpha 1.6 kick 1.2 mul add setlinewidth
+        20 -1 a0 drawline
+        inten 0.9 mul setalpha 1 setlinewidth
+        20 -1 a0 drawline
+      } for
+      1 setgray inten setalpha 19 0 2 1 rectfill 1 setalpha     % the lamp goes out with the beams
+    } {
+      /L W dup mul H dup mul add sqrt 17 add 420 max def   % past the far corner (420 at 2:1)
+      % a wash of light on each beat
+      0.8 0.9 1 setrgbcolor inten kick mul 0.07 mul setalpha 0 0 W H rectfill
+      0 1 9 {
+        /i exch def
+        nf i sub 0 max 1 min /rev exch def
+        rev 0 gt {
+          /h hues i 4 mod get pat 0.07 mul add def
+          /T t0 def /ph T 140 mul def
+          i rigs pat get exec /a0 exch def /by exch def /bx exch def
+          /pa a0 def
+          gsave
+            h 1 1 sethsbcolor
+            1 1 trail {
+              /j exch def
+              /T t0 j gstep mul spd mul sub def /ph T 140 mul def
+              i rigs pat get exec /a exch def pop pop
+              inten rev mul 0.2 mul 0.7 j 1 sub exp mul setalpha
+              bx by pa a wedge
+              /pa a def
+            } for
+            inten rev mul 0.2 mul 1 kick 0.8 mul add mul setalpha
+            6 kick 3 mul add setlinewidth
+            bx by a0 drawline
+            h 0.3 1 sethsbcolor
+            inten rev mul 0.95 mul setalpha 1.1 kick 0.8 mul add setlinewidth
+            bx by a0 drawline
+            newpath bx by 2.2 0 360 arc fill        % the emitter's lamp
+          grestore
+        } if
+      } for
+    } ifelse
+  } ifelse
+} def

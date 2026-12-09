@@ -214,7 +214,7 @@ desktop at once.
   "widgets": [
     {
       "name": "visualizer",
-      "source": "~/psanim/hosts/macos/widgets/visualizer.ps",
+      "source": "~/psanim/widgets/visualizers/bars.ps",
       "fps": 30,
       "menubar": { "template": true, "params": { "Compact": 1 } },
       "panel": { "height": 180 },
@@ -331,8 +331,10 @@ A `system` feed's `metric`:
 
 `"feed": "audio"`, under the signal name `audio`, gives the widget
 `audio.level` (how loud, 0 to 1), the bars `audio.band.0` to
-`audio.band.15` (low notes first) and a moment for each new sound
-(`audio.onset`). Name it `audio`: that is what the visualizer and any
+`audio.band.15` (low notes first), a moment for each new sound
+(`audio.onset`) and the sound's newest 21 ms as two lists of 128 numbers,
+left and right (`audio.wave.l`, `audio.wave.r`), for a visualizer that
+draws the waveform. Name it `audio`: that is what the visualizer and any
 widget written for sound expect. A widget has at most one.
 
 - **With `file`**: the app reads the file (WAV, AIFF or M4A; at most its

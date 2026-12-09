@@ -1,0 +1,121 @@
+// Types for psanim's engine (psanim.js). The elements have their own:
+// "psanim/player" and "psanim/widget".
+
+/** The engine's structured error, the same one `psanim ... --json` prints. */
+export interface PsAnimErrorInfo {
+  /** Where it happened: "load", "setup" or "frame". */
+  phase: string;
+  /** What went wrong: "typecheck", "limitexceeded", "invalidfileaccess", "param", ... */
+  kind: string;
+  message: string;
+  hint?: string;
+  /** The operator that failed. */
+  command?: string;
+  line?: number;
+  /** The operand stack, as PostScript text. */
+  stack?: string[];
+  /** The procedures that were running, innermost first. */
+  backtrace?: { procedure: string | null; [key: string]: unknown }[];
+  /** For kind "limitexceeded": which limit ("steps", ...). */
+  limit?: string;
+  /** What the program printed before it failed. */
+  printed?: string;
+  [key: string]: unknown;
+}
+
+export class PsAnimError extends Error {
+  constructor(info: PsAnimErrorInfo, text?: string);
+  name: "PsAnimError";
+  info: PsAnimErrorInfo;
+}
+
+/** A movie's metadata: what `psanim info --json` calls `movie`. */
+export interface MovieMeta {
+  title: string | null;
+  description: string | null;
+  /** "pure", "stateful" or "persistent". */
+  mode: string;
+  /** Canvas size in canvas units. */
+  width: number;
+  height: number;
+  /** Canvas size in pixels at the `scale` given to `open`. */
+  pixel_width: number;
+  pixel_height: number;
+  scale: number;
+  /** Seconds. */
+  duration: number;
+  fps: number;
+  frames: number;
+  loop: boolean;
+  seed: number;
+  /** The program's `param` names and their defaults, as text. */
+  params: Record<string, string>;
+  [key: string]: unknown;
+}
+
+/** A value for a program's `/Name default param`: a string or number is a
+ * number if it parses as one, else text; an array or object is sent as JSON
+ * (an array or a dictionary with name keys). Nothing in it is run. */
+export type ParamValue = string | number | boolean | unknown[] | { [key: string]: unknown };
+
+export interface OpenOptions {
+  /** Pixels per canvas unit (default 1). */
+  scale?: number;
+  /** The most interpreter steps one frame may take (default 50 000 000). */
+  maxSteps?: number;
+  params?: Record<string, ParamValue>;
+}
+
+export interface Frame {
+  width: number;
+  height: number;
+  /** RGBA bytes: a view of the engine's memory, valid until the next call.
+   * Copy it, or draw it now. */
+  data: Uint8ClampedArray;
+}
+
+export class PsAnim {
+  /** Fetch and instantiate `psanim.wasm` (in a browser; see `loadEngine`). */
+  static load(url?: string | { readonly href: string }): Promise<PsAnim>;
+  /** Instantiate from the module's bytes. */
+  static fromBytes(bytes: ArrayBuffer | ArrayBufferView): Promise<PsAnim>;
+
+  /** The last opened movie's metadata, or null. */
+  meta: MovieMeta | null;
+
+  /** Load a program. Throws PsAnimError. */
+  open(source: string, options?: OpenOptions): MovieMeta;
+  /** Render the moment `time` seconds in. Throws PsAnimError. */
+  render(time: number): Frame;
+  /** Whether rendering `time` now would draw exactly the last render's picture. */
+  unchanged(time: number): boolean;
+  /** Set a signal the program reads with `/name signal`. */
+  setSignal(name: string, value: number): void;
+  /** Add an event at movie time `time`, read with `/name sinceevent`. */
+  event(name: string, time: number): void;
+  /** Forget the events of a track. */
+  clearEvents(name: string): void;
+  /** The source of a catalog entry (a whole movie), or null. */
+  catalog(name: string): string | null;
+  /** The names of the catalog's entries. */
+  catalogNames(): string[];
+  /** Add a reading of a signal taken at movie time `t`, keeping the earlier ones. */
+  recordSignal(name: string, t: number, value: number): void;
+  /** Set `prefix.0`, `prefix.1`, ... in one call (at most 1024 values). */
+  setSignalBank(prefix: string, values: ArrayLike<number>): void;
+  /** Add a reading of a bank of signals at movie time `t`. */
+  recordSignalBank(prefix: string, t: number, values: ArrayLike<number>): void;
+  /** What the program printed since the last call, and forget it. */
+  takePrinted(): string;
+  /** Interpreter steps the last frame took. */
+  readonly lastSteps: number;
+  close(): void;
+}
+
+/**
+ * Instantiate the engine from the `psanim.wasm` in this package. In Node it
+ * reads the file (`path` is a file path or file: URL); in a browser or a
+ * bundler it fetches it (`path` is the URL), by default the copy beside
+ * the module, which a bundler makes an asset of the build.
+ */
+export function loadEngine(path?: string | { readonly href: string }): Promise<PsAnim>;

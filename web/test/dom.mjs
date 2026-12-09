@@ -137,7 +137,7 @@ globalThis.Worker = class FakeWorker {
         value = { meta: env.meta, scale: 1, printed: this.printed(d) };
       }
       if (d.type === "frame") {
-        const frame = { at: d.at, signals: Object.fromEntries(d.signals) };
+        const frame = { at: d.at, signals: Object.fromEntries(d.signals), audio: d.audio };
         this.frames.push(frame);
         value = { ms: 0, steps: 0, slept: this.sleeps(frame), printed: this.printed(d) };
       }

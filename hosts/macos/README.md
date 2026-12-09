@@ -75,9 +75,12 @@ The panel has a Quit button. Other flags:
 |---|---|
 | `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). Exits 1 if a widget failed without `"expect_error": true`, or if an image could not be written. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
 | `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
-| `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped. |
-| `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. |
+| `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped, and per surface `ms R/I/M`: the mean milliseconds per frame drawn in that second spent in the movie's render, making the `CGImage`, and on the main thread. |
+| `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. A full-screen window is drawn even while macOS counts it as covered (as it does under the lock), so its frames can be timed there. |
 | `--open-panel NAME` | Diagnostics. Opens that widget's panel at launch, as a click would. |
+| `--full-screen NAME` | Opens that widget full screen at launch ("Full screen" below). |
+| `--screen N` | With `--full-screen`: on the Nth display in `NSScreen.screens` (1, the default, is the display with the menu bar). |
+| `--full-screen-native` | Diagnostics. Renders full screen at the window's whole pixel size (at most 4096 a side), never lowered for slow frames. |
 | `--positions FILE` | Where desktop widgets' positions, sizes and locks are kept (default `~/Library/Application Support/psanim/desktop-widgets.json`). For trying a config without moving the widgets you use. |
 
 ## The config file
@@ -263,9 +266,16 @@ the clock (`signaltime`), so every frame would be drawn.
 ```
 
 gives `audio.level`, the bank `audio.band.0` ... `audio.band.15`
-(`/audio.band 16 signalbank`), `audio.bands` (16, a constant) and the
-event track `audio.onset`. A widget has at most one audio feed. It is
-always recorded, so the widget runs (`time` becomes `run`).
+(`/audio.band 16 signalbank`), `audio.bands` (16, a constant), the
+event track `audio.onset`, and the waveform banks `audio.wave.l.0` ...
+`audio.wave.l.127` and `audio.wave.r.*` (#289; `/audio.wave.l 128
+signalbank`). A widget has at most one audio feed. It is
+always recorded, so the widget runs (`time` becomes `run`); the waveform
+banks are set, not recorded: before each frame a surface draws, from the
+newest stereo frames the feed keeps (two windows, 2048 frames at 48 kHz),
+triggered and averaged by the contract's rule (`AudioWave` in
+`Sources/PsanimHostCore/Audio.swift`, vDSP). They are absent until the
+first sound comes.
 
 - **From the microphone** (no `file`): the default input device, through
   `AVAudioEngine` and an `AVAudioSinkNode`, which hands over each device
@@ -278,14 +288,17 @@ always recorded, so the widget runs (`time` becomes `run`).
   `menubar/Info.plist`). Refused, the feed says so in the panel and on
   stderr, and the movie's `/audio.level hassignal` stays false. Choosing
   another input, or plugging in headphones, restarts the feed on the new
-  device.
+  device. The analysis hears the mean of all the device's channels; the
+  waveform banks are its first two (a mono input gives the same on both
+  sides).
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
   anything `AVAudioFile` reads (tried: 16-bit and 32-bit float WAV, AIFF,
-  AAC in M4A), mixed to mono, at most its first 6 minutes (kept in memory, 69 MB at 48 kHz, so
-  the audio thread never reads the disk). It is played through the default output
+  AAC in M4A), its first two channels, at most its first 6 minutes (kept in memory, 138 MB
+  for a stereo file at 48 kHz and 69 MB for a mono one, so
+  the audio thread never reads the disk). It is played in stereo through the default output
   (`"play": false` mutes it) from an `AVAudioSourceNode`, and the samples
-  played are the samples analyzed, so the bars keep time with what is
-  heard. It loops unless `"loop": false`, after which it is silence.
+  played are the samples analyzed (the channels' mean) and drawn by the
+  waveform banks, so the bars keep time with what is heard. It loops unless `"loop": false`, after which it is silence.
 
 The analysis (`Sources/PsanimHostCore/Audio.swift`) is the reference
 producer's (`crates/psanim/tests/audio_fixture`): a Hann window of 4096
@@ -293,8 +306,12 @@ samples at 44.1 or 48 kHz (8192 at 96 kHz, 2048 at 16 or 24 kHz: the
 smallest power of two whose bins are no wider than 11.7 Hz) centred on a
 row every 10 ms, each FFT bin's power shared between the bands by how
 much of its width falls in each (vDSP's DFT, in double precision), and
-onsets from 10 ms frames at least 50 ms apart. It does not smooth over
-time: the contract leaves that to the movie, and `visualizer.ps` does.
+onsets by the contract's rule (`docs/audio.md`, "Onsets"; #315): the
+spectral flux of 10 ms frames over 24 bands, from a Hann window of 2048
+samples at 44.1 or 48 kHz ending at each frame's end, over an adaptive
+threshold, each frame decided once the next has ended. It does not smooth over
+time: the contract leaves that to the movie, and the visualizers'
+shared library, pkaudio, does.
 Each row is recorded at the time its window's centre was captured (or
 will be heard), from the device's host time stamp, counted on in samples
 so the times never go back. A movie reading `signal` now sees the
@@ -314,13 +331,20 @@ headless run).
 
 ## The audio visualizer
 
-`widgets/visualizer.ps` reads the audio contract's names and nothing
-else, so it runs unchanged from a `--signals` CSV (`psanim sheet
-widgets/visualizer.ps --signals sweep.csv`), the microphone or a file.
+The visualizers live outside this host, in `widgets/visualizers/` at the
+top of the repository, so any host can reach them; `bars.ps` is the one
+the example configs run. Each reads the audio contract's names and
+nothing else, so it runs unchanged from a `--signals` CSV (`psanim sheet
+widgets/visualizers/bars.ps --signals sweep.csv`), the microphone or a
+file. `./play-visualizer.sh -v NAME SONG` at the top of the repository
+plays a song with one of them (`--list` names them), and
+[Writing a visualizer](../../docs/widgets-guide/writing.md#writing-a-visualizer)
+says how to make another.
 With `/Compact 1` (the menu bar, a template image, 40 by 20 points) it
 draws sixteen thin bars; in the panel (360 by 180) sixteen coloured bars
 with caps that fall more slowly, the level under them and a light that
-flashes on each onset. It smooths from the recorded past (`signalago`):
+flashes on each onset. It smooths from the recorded past (pkaudio's
+`bandheld`, built on `signalago`):
 a bar rises at once and falls over 0.16 s, a cap over 0.6 s. Levels at
 or below `/Gate` (0.08, about 55 dB below a full-scale sine) rest at
 the bottom, so a quiet room shows still bars rather than jitter, and in
@@ -474,6 +498,70 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   windows cover entirely (`occlusionState`) is not drawn. A window moved
   to a display of another scale is opened again at that scale's pixels.
 
+## Full screen
+
+Issue #309. Any widget can be shown full screen: **Full Screen** in the
+menu-bar item's right-click menu, in a desktop widget's menu, or the
+button in its panel, on the screen the pointer is on (a desktop widget's
+menu: its own screen; with several displays, **Full Screen On** names
+each); or `--full-screen NAME [--screen N]` at launch.
+`./play-visualizer.sh -f` runs a visualizer that way.
+
+- **The window** is a borderless `NSWindow` the size of the screen's
+  whole frame, black, opaque, one level above the menu bar while the app
+  is active, so it covers the menu bar and the Dock. The app is an
+  accessory app, so opening it activates the app (`NSApp.activate()`)
+  and makes the window key, which is what lets Escape reach it. When
+  another app becomes active the window drops to the normal level
+  (behind that app's windows) and comes back up when the app is active
+  again, so it never holds the screen against the user. Escape (or
+  **Exit Full Screen**) closes it; so does its display going away. The
+  pointer hides after two seconds still
+  (`NSCursor.setHiddenUntilMouseMoves`, which AppKit undoes when it
+  moves).
+- **One more surface.** It is a surface of the widget, like the panel:
+  its own movie handle and queue, the panel's parameters, ticked from the
+  widget's tick with the same signals, recorded readings and audio rows.
+  So the feeds (an audio file or the microphone) are opened once and
+  shared with the menu-bar item, the panel and a desktop window, which
+  all keep running (only the menu-bar view was run beside it). While it
+  is open and not covered, the display link lives on its view, so frames
+  keep step with the display it is on.
+- **The shape (#352).** The surface loads with the screen's shape as
+  the movie's `Aspect` parameter (`FullScreenGeometry.aspectParam`, the
+  width over the height to six places, over any `Aspect` the config's
+  panel parameters give), and loads again when its screen changes shape.
+  A visualizer that declares `/Aspect 2 param` lays itself out to it
+  (`docs/widgets-guide/writing.md`, "The shape"); a movie that does not
+  ignores it. A movie within 1% of the screen's shape
+  (`FullScreenGeometry.fills`: a canvas laid out to it is whole units, a
+  hair off) is rendered at the screen's shape and stretched to the whole
+  window (`contentsGravity` `resize`), so no pixel-wide bar is left.
+- **Size.** Any other picture keeps the movie's shape inside the window
+  (`contentsGravity` `resizeAspect`, letterboxed on black). It is
+  rendered at the fitted size in the screen's pixels, at most 2880 by
+  1440 pixels' worth (`FullScreenGeometry.maxPixelCount`; a 5K display
+  starts there and the layer scales up) and 4096 a side. If the median
+  render time of 30 frames drawn at one size (after the first 10, which
+  a newly opened movie draws more slowly) is over three quarters of a
+  frame at the widget's rate (25 ms at 30 fps; `fps`, never above the
+  movie's `/FPS`), it is opened again at three quarters of the
+  size on each side, down to 360 pixels on the short side, and the app
+  says so on stderr. Sizes only go down while the window is open, so a
+  loud passage does not make the picture hunt; it starts afresh at the
+  next opening. A reopened movie gets the last 300 readings again, so a
+  visualizer drawn from the recorded past carries on; one that keeps
+  state (fire, ink, murmuration) starts its simulation again.
+- **Colour space.** The window's colour space is sRGB, the frames'.
+  Without that, setting each picture made Core Animation convert it to
+  the display's colour space on the main thread before the commit
+  (`CA::Render::copy_image`, `CGColorTransformConvertUsingCMSConverter`
+  in a `sample`): 4 to 11 ms a frame at 2880 by 1440, in some runs and
+  not others. In an sRGB window it takes about 0.1 ms. Handing the frames
+  over in CoreGraphics' native byte order (BGRA) instead was tried and
+  only added a 1.4 ms swizzle. The measurements are in `docs/widgets.md`
+  ("Full screen").
+
 ## How it works
 
 - **Threads.** Each widget has one movie handle for the menu bar and
@@ -529,31 +617,41 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   height in points times the screen's scale) with premultiplied output.
   The RGBA bytes become a `CGImage` (`premultipliedLast`, big-endian)
   without conversion. A screen change re-renders at the new size.
-- **Where a menu-bar frame's time goes** (#273). Each new picture set
-  on the status item's button costs about 7 to 12 ms of CPU (macOS 27.2,
-  one display at scale 1), almost all of it in AppKit, not in the host
-  or the movie. On this macOS a status item is shown through a
-  *replicant*: after each change AppKit draws the button again into a
-  bitmap (`-[NSStatusItem _updateReplicants]`,
-  `_redrawReplicantSnapshot:sourceView:`), the replicant's image view
-  draws that snapshot, the variable-length item is laid out again, and
-  the item's scene is sent its new settings with an animation fence
-  (`-[NSSceneStatusItem _setSelectedContentFrame:options:]`). In a 20 s
-  `sample` at 30 fps, the movie's worker thread, the frame queue and the
-  host's own main-thread code were about a tenth of the busy samples,
-  for the 360 by 180 view and for the 40 by 20 one alike; the replicant
-  update and the Core Animation commit that redraws the button were the
-  rest. So the cost is mostly a fixed amount per picture set, with a
-  smaller part that grows with the picture's size. What the host
-  controls is the number of pictures: a frame whose pixels did
-  not change is not set (the visualizer's menu-bar view skips about
-  half its frames that way), and a frame the engine knows would not
-  change is not rendered. Three changes to how the picture is handed
-  over were measured and none lowered the cost: the `CGImage` in
-  CoreGraphics' native byte order (BGRA, alpha first, little-endian),
-  a fixed item length, and the picture in a layer under the button
-  (which AppKit snapshots the same way). An open popover's panel view is
-  not a status item and costs little beside it. ("What was run", #273.)
+- **Where a menu-bar frame's time goes** (#273). An image set on the
+  status item's button costs AppKit a snapshot of the button for every
+  *replicant* of the item: a copy of the item in a status-bar window of
+  its own, off screen (`-[NSStatusItem _updateReplicants]`, then
+  `_redrawReplicantSnapshot:sourceView:` once per replicant, each drawn
+  again by its `NSStatusItemReplicantImageView`). The Mac measured has
+  ten Spaces and one display, and its items have 20 replicants each: 20
+  snapshots for each picture, about 5 to 12 ms of CPU (macOS 27.2, scale
+  1), against about a tenth of that in the movie, the frame queue and the
+  host's own code. The replicants look tied to the Spaces, so a Mac with
+  fewer may pay less; that was not measured.
+- **The menu-bar picture in a layer** (#273). A picture that is not a
+  template image is shown in a layer over the button (`BarPicture`). A
+  layer's contents change is not a display of the button, so it updates
+  no replicant. The button keeps a blank image of the picture's size, so
+  the item's length, its clicks, menu, tooltip, the popover's anchor and
+  the pointer geometry stay as they were; the layer's view takes no
+  clicks. The replicants are brought up to date by marking the button
+  for display at most once a second; a picture that comes sooner is
+  picked up by one pending refresh, at most a second after the last, so
+  the replicants are at most about a second behind
+  (what another Space, a second display or Mission Control then shows
+  was not seen). Their snapshot draws the layer: for the same frame, it is byte
+  for byte the snapshot of the button with the picture as its image
+  (20 by 20, 40 by 20, 36 by 18, 38 by 36 and 360 by 180 pixels at
+  scale 1). Template images (the clocks, the visualizers' bars, the
+  monitor) stay on the button, which tints them for the menu bar with
+  styling a plain layer does not have; they still pay the replicants.
+  An error glyph goes on the button as before, with the layer cleared.
+  The other levers measured did not lower the cost: the `CGImage` in
+  CoreGraphics' native byte order and a fixed item length; the host's
+  own share (pixel copies, the template pass) is about a tenth. Frames whose pixels did not change
+  are not set, and frames the engine knows would not change are not
+  rendered. An open popover's panel view is not a status item and costs
+  little beside it. ("What was run", #273.)
 
 ## What was run
 
@@ -733,7 +831,8 @@ Xcode; Swift Testing ships with them), one external display at scale
   with `afconvert` to AAC in M4A, AIFF and 32-bit float stereo WAV at
   44.1 kHz, through `--render-once --at 4.6`: 9 onsets from each, as
   from the WAV; at `--at 0.3` the panel's onset light is lit. `psanim
-  check` and `psanim sheet` of `visualizer.ps` with the sweep's and the
+  check` and `psanim sheet` of `visualizer.ps` (now
+  `widgets/visualizers/bars.ps`) with the sweep's and the
   clicks' CSVs, both views: one bar at a time crossing the sweep, a
   spread of bars and the onset light on each click, falling back within
   0.15 s.
@@ -753,6 +852,41 @@ Xcode; Swift Testing ships with them), one external display at scale
   40 pixels and 0.22 ms at 720 by 360, so most of the cost is the host's
   per frame (the image made and set), not the movie or the analysis. A
   silent file: 1014 of 1016 frames slept, 0.61 s of CPU in 30 s.
+  Rewritten on pkaudio as `widgets/visualizers/bars.ps` (#288), it draws
+  the same pixels (every frame of the music fixture, the sweep and the
+  clicks, both views, byte for byte against `visualizer.ps` on the
+  binary built from main) at the same cost: medians of 0.05 to 0.07 ms at 80 by 40
+  and 0.21 to 0.22 ms at 720 by 360, three runs of each interleaved on
+  an Apple M4. The panel now sleeps in silence after sound too: its onset
+  light reads `onsetpulse`, steady at 0 between onsets, where
+  `sinceevent` changed every frame.
+
+- **The waveform banks** (#289), on an Apple M4 with the screen locked.
+  `swift test`, 4 more tests, 110 in all: the banks of the fixture's
+  `wave.wav` (the music fixture's first 4 s in stereo, decoded with
+  AVAudioFile) against the reference producer's `wave.csv` (45 banks,
+  largest difference 0.00001, so every trigger on the same sample), a
+  steady 220 Hz sine standing still at 44.1 and 48 kHz, silence and
+  sound below the floor reading exactly 0, and the stereo ring's order
+  across its wrap. `--render-once --at 20` of a throwaway scope and
+  goniometer reading the banks, from `maple-leaf-rag.m4a` (AAC, 44.1
+  kHz, stereo): a trace starting at a rising crossing, peak 0.15. The
+  app itself with `--timer --stats`, both views as menu-bar surfaces,
+  muted file feeds looping: `bars.ps` on the sweep drew 30 frames and
+  took 100 audio rows a second, as before; the throwaway scope on the
+  song drew 30 frames a second and slept only its first 7 frames,
+  before the first sound came and while the banks were absent. The
+  microphone was not opened.
+
+  **Cost per frame**, the release host's library calls, in a throwaway
+  build timing 3000 frames of each, three runs of three surfaces: making
+  the banks (the ring copied under a lock, the trigger, vDSP's
+  averaging) 0.9 to 2.0 µs; the two `psanim_set_signal_bank` calls of 128
+  values each, 41 to 74 µs. So 30 frames a second cost about 1.3 to 2.3
+  ms of CPU a second for each surface drawn, 0.1 to 0.2 percent of a
+  core, against the 13 to 30 percent the visualizer's frames cost
+  (#176 above). Every widget with an audio feed pays it, whether or not
+  its movie reads the banks; a frame that sleeps still sets them.
 
 - **The per-frame image path** (#273), on macOS 27.2.1, one 3440 by
   1440 display at scale 1, the machine shared and loaded (load average
@@ -780,7 +914,10 @@ Xcode; Swift Testing ships with them), one external display at scale
 
   Each change alone on the panel view, 60 s, against a before run
   straight after: native byte order 32.6%, fixed length 30.1%, layer
-  30.0%, before 30.1%. The second changed menu-bar run drew fewer frames
+  30.0%, before 30.1%. (The layer's 30.0% disagrees with "The menu-bar
+  picture in a layer" below, where a layer took the same view to about
+  4%; that build was not kept, so why it did not help was not
+  established. Perhaps it still redrew the button each frame.) The second changed menu-bar run drew fewer frames
   (1539 of 1800) and so used less; per picture it is the same. A
   separate pair of three runs a config before any change gave 14.8 and
   15.0% (menu bar), 31.3 and 28.6% (panel view), 20.2 and 20.9% (build
@@ -792,6 +929,36 @@ Xcode; Swift Testing ships with them), one external display at scale
   `NSStatusItem.view` instead of the button used 1.5 ms of CPU per
   picture with the screen locked; whether that view reaches the menu bar
   was not seen, so the number says nothing yet.
+
+- **The menu-bar picture in a layer** (#273), on the same Mac (macOS
+  27.2.1, one 3440 by 1440 display at scale 1, ten Spaces), the screen
+  locked for every run, the machine shared (load average 7 to 29 during
+  the runs, the other processes using 5.5 to 8.5 cores). Each run: the
+  app with `--timer --stats`, CPU from `ps -o time` from 10 s to 70 s
+  after launch, WindowServer's over the same 60 s. Before is a frozen
+  build of `main`, after one of the branch; they alternated, two pairs
+  per config, all frames drawn at 30 a second in both. The configs are
+  those of "The per-frame image path" above. Share of one core:
+
+  | Config, 30 fps | Before | After | WindowServer, before / after |
+  |---|---|---|---|
+  | red build light, 20 by 20 px | 17.0%, 18.4% | 1.9%, 1.7% | 7.5%, 7.5% / 4.2%, 4.9% |
+  | visualizer panel view, 360 by 180 px | 27.4%, 25.6% | 4.4%, 4.1% | 8.3%, 8.4% / 4.7%, 4.5% |
+  | visualizer menu bar, 40 by 20 px, template (unchanged path) | 13.3%, 11.7% | 12.6%, 11.3% | 4.8%, 5.8% / 5.5%, 5.8% |
+
+  A throwaway app setting a 40 by 20 image on a status item 30 times a
+  second, with AppKit's methods counted: 451 `_updateReplicants` and
+  9020 `_redrawReplicantSnapshot:sourceView:`, 20 a picture, and 16% of
+  a core; the same pictures as a layer's contents, none and 0.2%. Its
+  item had 21 status-bar windows: one on screen, 20 off screen holding
+  an `NSStatusItemReplicantView`. The replicant snapshots, old path and
+  new, compared byte for byte at five sizes, as above; a click at the
+  button's centre still hits the button. `--render-once` of
+  `selftest.json` from both builds: the same files, byte for byte, but
+  for the clock and the monitor, which read the time and the machine
+  and differ between two runs of the same build too. Not seen: the
+  menu bar itself (nobody looked at the screen), another Space, a
+  full-screen app, Mission Control, and a display at scale 2.
 
 - **Two hosts writing the positions file at once** (#232): two
   processes running the host's `PositionStore` (its sources compiled
@@ -875,6 +1042,16 @@ Xcode; Swift Testing ships with them), one external display at scale
   crash in native code would take the host down. Untrusted widgets
   belong in a separate process (an XPC service), not built.
 - The config is read once at launch; edit it and restart.
+- **Full screen** (#309) was run only with the screen locked, where
+  macOS counts the window as covered: its frames were drawn and timed
+  through `--timer`, but the window, the letterbox, Escape, the pointer
+  hiding, the level change on Command-Tab, the menu items and the
+  display link on its view were not seen. Nor was whether
+  `NSApp.activate()` is granted when it is opened from Terminal at
+  launch: if not, the window drops to the normal level and says so on
+  stderr, and `--stats` shows `inactive` in its part. One display, at scale 1: a
+  second display (`--screen`, **Full Screen On**), a Retina display and a
+  display unplugged while it is open were not tried.
 - Desktop widgets (#203): see "What was run" for what was seen. A
   window over two displays is drawn at the scale of the display that has
   most of it.

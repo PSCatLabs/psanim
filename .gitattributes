@@ -1,0 +1,6 @@
+# Every text file is checked out with LF line endings on every platform, as
+# it is stored. A Windows checkout would otherwise turn them into CRLF,
+# which the movies, the libraries compiled in with include_str!, the docs
+# tests and the golden comparisons do not expect (#2). Git decides what is
+# text; images, audio and other binaries are left alone.
+* text=auto eol=lf

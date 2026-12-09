@@ -218,7 +218,13 @@ impl Encoder {
                     .args(["-filter_complex", &a.filter()])
                     .args(["-map", "0:v", "-map", "[a]"]);
                 match format {
-                    Format::Mp4 => cmd.args(["-c:a", "aac", "-b:a", "192k"]),
+                    // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
+                    // new default (nmr) never finishes some sounds (the
+                    // tests' 192k mono clicks, cut 0.4 s in, spin forever),
+                    // so the render would hang (#2).
+                    Format::Mp4 => {
+                        cmd.args(["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"])
+                    }
                     _ => cmd.args(["-c:a", "libopus", "-b:a", "128k"]),
                 };
             }

@@ -9,7 +9,7 @@
 //!   `globaltime`, `frame`, `stepnow`, each time scope, a component's clock,
 //!   `signaltime`, `realtime`) passes through an accessor of [`Ctx`] that
 //!   sets one flag. A frame that set it changes whenever the time does.
-//! - **The inputs.** Each `signal`, `signalago`, `signalseries`,
+//! - **The inputs.** Each `signal`, `signalago`, `signalat`, `signalseries`,
 //!   `signalbetween`, `signalbank`, `sinceevent`, `eventcount` and
 //!   `hassignal` is kept as
 //!   a probe with the answer it gave. Asking again later, against the
@@ -17,6 +17,12 @@
 //!   the frame would see anything different: `/build signal` on a held value
 //!   answers the same at any time, `/click eventcount` until a click lands,
 //!   `/cpu 1 signalago` on a recorded track not once time moves.
+//! - **Placing a component.** At the top of the movie's scene, `place`
+//!   keeps only whether the instance is drawn at all (before its `/At`,
+//!   past its end): a probe like the others. Its time is the component's
+//!   own clock, and the component's reads of that clock are what count, so
+//!   a still instance lets the frame sleep. Inside a time scope or another
+//!   component, placing is a read of the clock.
 //!
 //! A frame that read no clock (or promised with `steadyfor` that its
 //! picture holds for a while, and is asked within it) and whose probes all
@@ -29,12 +35,27 @@
 //! times and their result stays, so a frame at the same number of ticks
 //! runs none of them again. Only the drawing of the frame itself counts.
 //!
+//! One exception (#358): a stateful movie's step can promise with
+//! `stepsettled` that the ticks after it change nothing the scene shows
+//! while what that tick read of the inputs answers the same (a physics
+//! world at rest). Then the reads of the tick the frame shows are kept,
+//! and a frame at a later tick is unchanged when they answer as before at
+//! the time of every tick since (an input that moved and came back between
+//! two frames was read by a tick in between) and the drawing's own reads
+//! do. The engine honours
+//! the promise only once two frames drawn under it at different ticks
+//! came out pixel for pixel the same, so a step that promises while its
+//! picture still moves does not sleep. Nothing is skipped when it wakes:
+//! the frame drawn then runs every tick up to its time.
+//!
 //! [`Ctx`]: crate::ctx::Ctx
 
 use std::cell::{Cell, RefCell};
 
+use crate::audio;
 use crate::ctx::last_step_at;
 use crate::engine::{Meta, Mode};
+use crate::listen::{self, BeatRule, PeakRule, PhaseRule};
 use crate::signals::Signals;
 
 /// The most input reads one frame keeps. A frame past it is never called
@@ -49,6 +70,8 @@ pub(crate) enum Probe {
     Signal(String),
     /// `/name dt signalago`.
     Ago(String, f64),
+    /// `/name t signalat`: a fixed time, so only the track matters.
+    At(String, f64),
     /// `/name span n signalseries`.
     Series(String, f64, usize),
     /// `/name t0 t1 n signalbetween`: fixed times, so only the track matters.
@@ -61,6 +84,106 @@ pub(crate) enum Probe {
     Has(String),
     /// `/prefix n signalbank`: `prefix.0` to `prefix.(n-1)` at the moment.
     Bank(String, usize),
+    /// pkaudio's beats under a rule (`audiobeats`, `sinceaudiobeat`,
+    /// `beatpulse`): what of them the word gives.
+    Beat(BeatRule, BeatRead),
+    /// pkaudio's `onsetpulse`: a light on each onset fading over d seconds.
+    OnsetPulse(f64),
+    /// pkaudio's `audioquiet`: gate and hold.
+    Quiet(f64, f64),
+    /// pkaudio's `audiophase`: the integral of a signal under a rule, now
+    /// or (`audiophaseat`) at a movie time, no later than now.
+    Phase(String, PhaseRule, Option<f64>),
+    /// pkaudio's `quietsince`: the gate.
+    QuietSince(f64),
+    /// pkaudio's `bandgains`: n bands, their peaks' rule, the most lift
+    /// and how even, now or (`bandgainsat`) at a movie time, no later than
+    /// now.
+    Gains(usize, PeakRule, f64, f64, Option<f64>),
+    /// `place` at the top of the movie's scene: whether the instance is
+    /// drawn at all (its time is its own to read, and reading it counts).
+    Place(Placing),
+}
+
+/// What decides whether `place` draws an instance at the moment: its
+/// `/At`, `/Speed`, length, `/Before` and `/After`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Placing {
+    pub at: f64,
+    pub speed: f64,
+    pub dur: f64,
+    /// `/Before /hold` (anything else hides).
+    pub hold_before: bool,
+    pub after: PlaceEnd,
+}
+
+/// `place`'s `/After`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PlaceEnd {
+    Hide,
+    Hold,
+    Loop,
+    /// Past its end, drawn at its time as it runs on, as a live host runs
+    /// a movie's clock past its duration.
+    Run,
+}
+
+/// Where a placed instance is at a moment (`place`'s own rule, and the
+/// one its probe asks again).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PlacePhase {
+    /// Not drawn.
+    Hidden,
+    /// Drawn at the time as it is.
+    Live,
+    /// Past its end, looping: drawn at the time wrapped into its length.
+    Looped,
+    /// Past its end, held on its last frame.
+    Held,
+}
+
+impl Placing {
+    /// The instance's time when the placing scope's clock reads `now`
+    /// (held at 0 before its start under `/Before /hold`), and its phase.
+    pub(crate) fn phase(&self, now: f64) -> (f64, PlacePhase) {
+        let mut t = (now - self.at) * self.speed;
+        let mut live = true;
+        if t < 0.0 {
+            if self.hold_before {
+                t = 0.0;
+            } else {
+                live = false;
+            }
+        }
+        let mut phase = PlacePhase::Live;
+        if t >= self.dur {
+            match self.after {
+                PlaceEnd::Loop => phase = PlacePhase::Looped,
+                PlaceEnd::Hold => phase = PlacePhase::Held,
+                PlaceEnd::Hide => live = false,
+                PlaceEnd::Run => {}
+            }
+        }
+        (t, if live { phase } else { PlacePhase::Hidden })
+    }
+}
+
+/// What a pkaudio beat word reads of the beats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BeatRead {
+    /// How many so far.
+    Count,
+    /// Seconds since the last (a million when none).
+    Since,
+    /// A light that is 1 on a beat and fades to 0 over these seconds:
+    /// steady at 0 between beats, so a frame that reads it can sleep.
+    Pulse(f64),
+    /// The tempo in beats a minute (0 when none is followed).
+    Tempo,
+    /// How far through the beat (0 to 1; 0 when no tempo is followed).
+    Through,
+    /// The time of the nth most recent beat (a million before 0 when not known).
+    Time(usize),
 }
 
 /// What a probe answered.
@@ -100,6 +223,7 @@ impl Probe {
         match self {
             Probe::Signal(name) => Answer::Real(signals.value(name, g).unwrap_or(0.0)),
             Probe::Ago(name, dt) => Answer::Real(signals.value(name, g - dt).unwrap_or(0.0)),
+            Probe::At(name, t) => Answer::Real(signals.value(name, *t).unwrap_or(0.0)),
             Probe::Series(name, span, n) => Answer::Reals(
                 signals
                     .series(name, g - span, g, *n)
@@ -115,24 +239,65 @@ impl Probe {
             Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
             Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
             Probe::Bank(prefix, n) => Answer::Reals(signals.bank(prefix, g, *n)),
+            Probe::Beat(rule, read) => {
+                let b = listen::beats(signals, *rule, g);
+                let since = b.last.map(|t| (g - t).max(0.0));
+                match read {
+                    BeatRead::Count => Answer::Int(b.count as i64),
+                    BeatRead::Since => Answer::Real(since.unwrap_or(1.0e6)),
+                    BeatRead::Pulse(d) => Answer::Real(listen::pulse(since, *d)),
+                    BeatRead::Tempo => Answer::Real(listen::tempo(&b, g).map_or(0.0, |t| t.0)),
+                    BeatRead::Through => Answer::Real(listen::tempo(&b, g).map_or(0.0, |t| t.1)),
+                    BeatRead::Time(n) => {
+                        Answer::Real(listen::beat_time(signals, *rule, g, *n).unwrap_or(-1.0e6))
+                    }
+                }
+            }
+            Probe::OnsetPulse(d) => {
+                Answer::Real(listen::pulse(signals.last_event(audio::ONSET, g).0, *d))
+            }
+            Probe::Quiet(gate, hold) => Answer::Bool(listen::quiet(signals, *gate, *hold, g)),
+            Probe::Phase(name, rule, at) => {
+                let t = at.map_or(g, |t| t.min(g));
+                Answer::Real(listen::phase(signals, name, *rule, t))
+            }
+            Probe::QuietSince(gate) => {
+                Answer::Real(listen::quiet_since(signals, *gate, g).unwrap_or(-1.0e6))
+            }
+            Probe::Gains(n, rule, lift, even, at) => {
+                let t = at.map_or(g, |t| t.min(g));
+                Answer::Reals(listen::band_gains(signals, *n, *rule, *lift, *even, t))
+            }
+            Probe::Place(p) => Answer::Bool(p.phase(g).1 != PlacePhase::Hidden),
         }
     }
 
-    fn name(&self) -> &str {
+    /// The inputs the read depends on: each name, and whether it is an
+    /// event track. Each of pkaudio's beat words reads the onsets, the
+    /// producer's beats, the bands (the tempo) and the level (an accent, a
+    /// beat heard); `bandgains` the bands and the level.
+    fn names(&self) -> Vec<(&str, bool)> {
         match self {
             Probe::Signal(n)
             | Probe::Ago(n, _)
+            | Probe::At(n, _)
             | Probe::Series(n, _, _)
             | Probe::Between(n, _, _, _)
-            | Probe::Since(n)
-            | Probe::Count(n)
             | Probe::Has(n)
-            | Probe::Bank(n, _) => n,
+            | Probe::Bank(n, _)
+            | Probe::Phase(n, _, _) => vec![(n, false)],
+            Probe::Since(n) | Probe::Count(n) => vec![(n, true)],
+            Probe::Beat(..) => vec![
+                (audio::ONSET, true),
+                (audio::BEAT, true),
+                (audio::BAND, false),
+                (audio::LEVEL, false),
+            ],
+            Probe::OnsetPulse(_) => vec![(audio::ONSET, true)],
+            Probe::Quiet(..) | Probe::QuietSince(_) => vec![(audio::LEVEL, false)],
+            Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
+            Probe::Place(_) => Vec::new(),
         }
-    }
-
-    fn is_event(&self) -> bool {
-        matches!(self, Probe::Since(_) | Probe::Count(_))
     }
 }
 
@@ -170,6 +335,9 @@ pub(crate) struct Reads {
     samples: Cell<u32>,
     /// A blur sample has begun (`set_offset`).
     sampling: Cell<bool>,
+    /// Every read of the clock or the inputs ever noted, never reset:
+    /// `cachedlayer` compares it around a body to tell one that read either.
+    seen: Cell<u64>,
 }
 
 impl Reads {
@@ -219,11 +387,18 @@ impl Reads {
     /// The program read the clock.
     pub fn note_time(&self) {
         self.time.set(true);
+        self.seen.set(self.seen.get() + 1);
+    }
+
+    /// How many reads of the clock or the inputs have been noted so far.
+    pub fn seen(&self) -> u64 {
+        self.seen.get()
     }
 
     /// Ask `probe` against `signals` at movie time `g`, keep it, and give
     /// the answer to the word.
     pub fn ask(&self, probe: Probe, signals: &Signals, g: f64) -> Answer {
+        self.seen.set(self.seen.get() + 1);
         let answer = probe.ask(signals, g);
         let count = match &probe {
             Probe::Since(name) => {
@@ -284,6 +459,9 @@ pub(crate) struct Drawn {
     pub time: f64,
     pub ticks: Option<u64>,
     pub log: Log,
+    /// The tick it shows promised that later ticks change nothing shown
+    /// (`stepsettled`), and the engine believes it: what that tick read.
+    pub settled: Option<Log>,
 }
 
 /// The ticks a stateful or persistent movie's frame at `time` shows (the
@@ -297,15 +475,71 @@ pub(crate) fn ticks_at(meta: &Meta, time: f64) -> Option<u64> {
     }
 }
 
+/// The time of tick `tick` (the engine's own rule, in `Movie::tick`).
+pub(crate) fn tick_time(meta: &Meta, tick: u64) -> f64 {
+    tick as f64 * (1.0 / meta.tick_rate)
+}
+
+impl Log {
+    /// Whether a frame with these reads can be unchanged at another time:
+    /// it kept every read, and read no clock or promised `steadyfor`.
+    pub fn may_hold(&self) -> bool {
+        self.complete && (!self.time || self.steady.is_some())
+    }
+
+    /// How many input reads it kept.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether every input read, asked again at `time` (each blur sample
+    /// at its own offset), answers as it did. Within a promise (`steady`)
+    /// the seconds since an event do not matter; a new event does.
+    pub fn answers_same(&self, signals: &Signals, time: f64, steady: bool) -> bool {
+        self.entries.iter().all(|e| {
+            let g = time + e.offset;
+            match (&e.probe, e.count) {
+                (Probe::Since(name), Some((at, n))) if steady => {
+                    let (now_at, now_n) = signals.last_event_at(name, g);
+                    now_n == n && now_at.map(f64::to_bits) == at
+                }
+                _ => e.probe.ask(signals, g).fingerprint() == e.answer,
+            }
+        })
+    }
+}
+
 impl Drawn {
     /// Whether a frame at `time`, with `signals` as they are now, would read
-    /// exactly what this one read, and so draw the same picture.
-    pub fn unchanged_at(&self, meta: &Meta, signals: &Signals, time: f64) -> bool {
+    /// exactly what this one read, and so draw the same picture. At a later
+    /// tick of a settled step, `ticks_same(log, then, now)` says whether
+    /// every tick from `then` to `now - 1` would read what the settled tick
+    /// (`then - 1`) read: an input that moved and came back between two
+    /// frames was read by a tick in between.
+    pub fn unchanged_at(
+        &self,
+        meta: &Meta,
+        signals: &Signals,
+        time: f64,
+        ticks_same: impl FnOnce(&Log, u64, u64) -> bool,
+    ) -> bool {
         if !self.log.complete {
             return false;
         }
-        if ticks_at(meta, time) != self.ticks {
-            return false;
+        let ticks = ticks_at(meta, time);
+        if ticks != self.ticks {
+            // Later ticks of a settled step change nothing shown while what
+            // its tick read answers the same at every later tick's time.
+            let (Some(now), Some(then), Some(settled)) = (ticks, self.ticks, &self.settled) else {
+                return false;
+            };
+            if now < then
+                || time < self.time
+                || !settled.complete
+                || !ticks_same(settled, then, now)
+            {
+                return false;
+            }
         }
         // A promise covers later times only, up to its end: a loop's new
         // round (an earlier time) draws again.
@@ -316,31 +550,18 @@ impl Drawn {
         if self.log.time && time.to_bits() != self.time.to_bits() && !steady {
             return false;
         }
-        self.log.entries.iter().all(|e| {
-            let g = time + e.offset;
-            match (&e.probe, e.count) {
-                // Within the promise the seconds since an event do not
-                // matter; a new event does.
-                (Probe::Since(name), Some((at, n))) if steady => {
-                    let (now_at, now_n) = signals.last_event_at(name, g);
-                    now_n == n && now_at.map(f64::to_bits) == at
-                }
-                _ => e.probe.ask(signals, g).fingerprint() == e.answer,
-            }
-        })
+        self.log.answers_same(signals, time, steady)
     }
 
     pub fn summary(&self) -> FrameReads {
         let mut signals = Vec::new();
         let mut events = Vec::new();
         for e in &self.log.entries {
-            let list = if e.probe.is_event() {
-                &mut events
-            } else {
-                &mut signals
-            };
-            if !list.iter().any(|n: &String| n == e.probe.name()) {
-                list.push(e.probe.name().to_string());
+            for (name, event) in e.probe.names() {
+                let list = if event { &mut events } else { &mut signals };
+                if !list.iter().any(|n: &String| n == name) {
+                    list.push(name.to_string());
+                }
             }
         }
         signals.sort();
@@ -361,7 +582,7 @@ pub struct FrameReads {
     /// It read the clock: `now`, `progress`, `globaltime`, `frame`, a time
     /// scope, a component's clock and the like.
     pub time: bool,
-    /// The signals it read (`signal`, `signalago`, `signalseries`,
+    /// The signals it read (`signal`, `signalago`, `signalat`, `signalseries`,
     /// `signalbetween`, `hassignal`), by name, sorted; a bank read with
     /// `signalbank` is listed by its prefix (`audio.band`).
     pub signals: Vec<String>,

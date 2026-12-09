@@ -258,6 +258,18 @@ fn each_library_alone_can_run_its_own_words() {
             "pkpixel",
             "7 pixelfont dup 65 pixelcols pop (Hi) pixeltext pop [ (#.) (.#) ] pixelpicture pop 5 pixelfont 9 pixelfont pop pop",
         ),
+        (
+            "pkaudio",
+            "<< /Gate 0.1 >> audiorules 0.5 gatelevel /audio.level 4 0.04 heldsignal 0 4 0.04 bandheld 16 4 0.04 bandsheld audiobeats sinceaudiobeat 0.2 beatpulse 0.2 onsetpulse 8 audiopattern audioquiet pop pop pop pop pop pop pop pop pop pop",
+        ),
+        (
+            "pkphysics",
+            "<< /Pins [[4 4 1]] /Pockets [[0 -9 8 2]] >> worldnew dup 4 6 0 0 worldadd pop dup 0.5 worldstep dup { pop pop pop } worldevents dup { pop pop pop } worldballs dup worldcount pop dup worldmoving pop dup 0 worldpinage pop dup 0 worldpocketage pop dup 0 worldpocketcount pop dup 0 worldremove pop dup [0 0 8 8] worldcountin pop 0 worldpocketclear pop 0 0 1 0 90 4 worldarc pop",
+        ),
+        (
+            "pkpachinko",
+            "<< /Pockets [ << /Cup [150 198] /Pay 3 >> ] >> pachinkonew dup pachinkostep dup pachinkoscene dup 3 150 198 pachinkopay dup /fever 2 pachinkomode dup /fever pachinkomodetime pop [1 2] 10 7 pachinkoreelpick pop 0 3 1 0.5 7 pachinkoreelat 7 [0 0 8 8] 4 { pop pop pop } pachinkoreel dup [0 4 4 1 1 5] 0.5 pachinkoburst [[4 4]] 1 pachinkolamps",
+        ),
     ];
     assert_eq!(uses.len(), psanim::LIBRARIES.len());
     for (lib, body) in uses {

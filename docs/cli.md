@@ -4,6 +4,13 @@
 psanim <command> <program.ps> [options]
 ```
 
+Install it with `cargo install psanim-cli --locked` (the crate is
+`psanim-cli`, the binary `psanim`), or take a release archive (README,
+"Install").
+
+The program `-` is read from stdin; relative file names in it start at the
+working directory.
+
 | Command | Does |
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
@@ -14,6 +21,7 @@ psanim <command> <program.ps> [options]
 | `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
+| `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
 Every command takes `--json` for a machine-readable result on stdout.
 Errors are JSON too in that mode, with `"ok": false`.

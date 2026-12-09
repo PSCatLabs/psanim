@@ -139,6 +139,21 @@ fn background_is_painted_and_transparent_is_transparent() {
 }
 
 #[test]
+fn pngs_carry_pixels_only() {
+    // PSCat 0.8.0's `Page::to_png` writes `Software = pscat X.Y.Z`; psanim's
+    // PNGs leave every text chunk out, so a PSCat upgrade that changes no
+    // pixel changes no byte.
+    let mut m = load("/scene { 0 0 1 setrgbcolor 0 0 4 4 rectfill } def");
+    let png = m.render_frame(0).unwrap().to_png();
+    for chunk in [b"tEXt", b"iTXt", b"zTXt"] {
+        assert!(!png.windows(4).any(|w| w == chunk), "{chunk:?}");
+    }
+    let page = psanim::Page::transparent(4, 4).unwrap();
+    let sheet = psanim::encode_png(&page).unwrap();
+    assert!(!sheet.windows(4).any(|w| w == b"tEXt"));
+}
+
+#[test]
 fn frames_are_time_addressable() {
     let mut m = load(
         "/n 0 def
@@ -1458,6 +1473,41 @@ fn literal_params_arrive_as_values() {
     assert_eq!(m.take_output(), "[65 5]\ntrue\n[1 (dusk)]\nnull\n");
 }
 
+/// #340: `/name t signalat` is the one reading `/name t t 2 signalbetween
+/// 0 get` made, and `signalbetween` takes n = 1, the reading at t1.
+#[test]
+fn a_signal_can_be_read_at_a_given_movie_time() {
+    let src = format!(
+        "{HEAD}/scene {{
+           [ -1 0 0.25 0.5 1 1.7 5 ] {{
+             dup /level exch signalat exch /level exch dup 2 signalbetween 0 get
+             eq == }} forall
+           [ -1 0 0.25 0.5 1 1.7 5 ] {{ /level exch signalat == }} forall
+           /nope 0.5 signalat == /nope 0.5 0.5 2 signalbetween 0 get ==
+           /level 0 0.5 1 signalbetween == }} def"
+    );
+    let opts = Options {
+        signals: psanim::Signals::from_csv("t,level\n0,0\n1,10\n").unwrap(),
+        ..Options::default()
+    };
+    let mut m = Movie::load(&src, &opts).unwrap();
+    m.take_output();
+    m.render_frame(0).unwrap();
+    let out = m.take_output();
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[..7].iter().all(|l| *l == "true"), "{out}");
+    // Before the first reading the first value, between them the line, after
+    // the last the last.
+    assert_eq!(
+        lines[7..14],
+        ["0.0", "0.0", "2.5", "5.0", "10.0", "10.0", "10.0"],
+        "{out}"
+    );
+    assert_eq!(lines[14..16], ["0.0", "0.0"], "{out}");
+    // One reading is the one at t1.
+    assert_eq!(lines[16], "[5.0]", "{out}");
+}
+
 #[test]
 fn a_signal_has_a_past_that_a_movie_can_read() {
     // 10 FPS; level rises 0 -> 10 over the first second, then holds.
@@ -1811,17 +1861,16 @@ fn programs_cannot_write_files_or_read_outside_their_roots() {
     let dir = std::env::temp_dir().join(format!("psanim-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("out.txt");
+    // Written with `/` in the PostScript string: a `\` there is an escape,
+    // and Windows takes `/` as well (#2).
+    let name = target.display().to_string().replace('\\', "/");
     let e = load_err(&format!(
-        "{HEAD}({}) (w) file closefile /scene {{ }} def",
-        target.display()
+        "{HEAD}({name}) (w) file closefile /scene {{ }} def"
     ));
     assert_eq!(e.kind, "invalidfileaccess");
     assert!(!target.exists());
     std::fs::write(&target, "secret").unwrap();
-    let read = format!(
-        "{HEAD}({}) (r) file closefile /scene {{ }} def",
-        target.display()
-    );
+    let read = format!("{HEAD}({name}) (r) file closefile /scene {{ }} def");
     // Open by default, as for any program you run yourself...
     assert!(Movie::load(&read, &Options::default()).is_ok());
     // ...and confined when the host says so; the built-in libraries still load.

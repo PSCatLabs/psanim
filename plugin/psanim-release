@@ -1,0 +1,4 @@
+# The psanim release this plugin downloads when psanim is not installed
+# (scripts/psanim-mcp.sh). One tag, for example v0.3.0 or v0.3.0-rc.1. It
+# equals the plugin's version; scripts/release.sh sets both.
+v0.3.0

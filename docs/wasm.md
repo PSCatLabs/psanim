@@ -19,6 +19,55 @@ small C ABI and the module has **no imports**, so it instantiates with
 (16.4 MB and 7.1 MB as `scripts/build_wasm.sh` reported in December 2026);
 most of that is PSCat's embedded fonts and libraries.
 
+## From npm
+
+The engine, `<psanim-player>`, `<psanim-widget>`, the Worker they render
+in and TypeScript declarations are one npm package, `psanim` (#205),
+whose version is psanim's own:
+
+```sh
+npm install psanim
+```
+
+A catalog clock on a page, with a bundler (Vite 8 and webpack 5 were tried,
+a production build and Vite's dev server):
+
+```js
+import "psanim/widget";
+```
+
+```html
+<psanim-widget entry="clock-digital" params='{"Signal": "clock"}'></psanim-widget>
+```
+
+or without one, from where the package is served:
+
+```html
+<script type="module" src="/node_modules/psanim/widget.js"></script>
+<psanim-widget entry="clock-digital" params='{"Signal": "clock"}'></psanim-widget>
+```
+
+| Import | |
+|---|---|
+| `psanim/widget`, `psanim/player` | register `<psanim-widget>`, `<psanim-player>` |
+| `psanim` | `loadEngine()`, `PsAnim`, `PsAnimError`: the engine for your own code |
+| `psanim/psanim.wasm` | the module, a file |
+
+`loadEngine()` fetches `psanim.wasm` beside the module in a browser, and
+reads it from the package in Node, where the engine renders headlessly
+(`engine.render(t).data` is the frame's RGBA bytes; tried on Node 24, in
+`scripts/npm_smoke.mjs`); the elements need a DOM. The files are flat in
+the package, so the elements find `psanim.wasm` and their Worker by
+relative URL, as in the rest of this page. From a CDN that serves npm
+files (unpkg, jsDelivr) a `<script type="module">` pointing at the
+package's `widget.js` loads the elements; a page cannot start a Worker from
+another origin, so there they render on the page's own thread
+(`widget.thread` is `"main"`, shown working from a second origin on
+localhost, not from a real CDN, which could not be tried before the first
+publish). Host the files on the page's own origin for the Worker. The
+package's README is `npm/README.md`; `scripts/build_npm.sh` builds it
+and `docs/RELEASING.md` says how it is published.
+
 ## Use
 
 ```html

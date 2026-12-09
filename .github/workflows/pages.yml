@@ -34,6 +34,19 @@
 # the engine id, so a release tag's run renders every film again (about an
 # hour, before the deploy); so does the first nightly run after a merge
 # that changed the engine.
+#
+# The films are rendered on several runners at once (#151). A plan job
+# restores the film cache and asks scripts/build_gallery.sh (KEYS=1) which
+# films are out of date, without building anything; it can do that without
+# ffmpeg because the last run on main recorded `ffmpeg -version` beside the
+# films (site/gallery/.encoder). scripts/render_gallery.py --plan shares those
+# films out among at most four runners, longest first by the previous run's
+# CPU seconds, and only runners with films start. Each renders its films as
+# one runner did before (several at once, each by build_gallery.sh, so the
+# keys and the films are the same) and hands them on as an artifact. The
+# assemble job lays them over the restored cache, writes timings.json and
+# the step summary, saves the cache (main only) and builds the site, with
+# the CLI and browser engine a tools job built meanwhile.
 name: Pages
 
 on:
@@ -77,11 +90,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  # Which films are out of date, and which runner renders each.
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     outputs:
       newest: ${{ steps.newest.outputs.newest }}
+      engine: ${{ steps.engine.outputs.id }}
+      count: ${{ steps.plan.outputs.count }}
+      # The cache entry the plan was made from, which the other jobs restore
+      # too (the computed key when there was none).
+      films: ${{ steps.films.outputs.cache-matched-key || format('gallery-{0}-{1}', steps.engine.outputs.id, github.sha) }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - name: Is this tag the newest final release?
@@ -94,22 +114,6 @@ jobs:
                    { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
           echo "newest final release: $newest; this tag: $TAG"
           echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Rust, with the wasm target
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-      - name: Build the CLI
-        run: cargo build --release -p psanim-cli
-      - name: Build the browser engine
-        run: scripts/build_wasm.sh
-      # Films rendered by an earlier run. A film is rendered again only when
-      # its own files, the engine's sources, the build script or ffmpeg
-      # changed (scripts/build_gallery.sh keeps a key beside each one); the
-      # rest are reused.
       - name: The engine's identity
         id: engine
         # What the binary is built from: the engine and CLI sources, the
@@ -120,36 +124,198 @@ jobs:
                  HEAD:crates/psanim/Cargo.toml HEAD:crates/psanim/src HEAD:crates/psanim/lib HEAD:crates/psanim/catalog \
                  HEAD:crates/psanim-cli/Cargo.toml HEAD:crates/psanim-cli/src | sha256sum | cut -d' ' -f1)
           echo "id=$id" >> "$GITHUB_OUTPUT"
+      # Films rendered by an earlier run. A film is rendered again only when
+      # its own files, the engine's sources, the build script or ffmpeg
+      # changed (scripts/build_gallery.sh keeps a key beside each one); the
+      # rest are reused. The shards and the assemble job restore the entry
+      # restored here. A cache entry cannot be overwritten, so each run that
+      # changes the films saves a new one (its key ends in the run's id) and
+      # the newest one for the engine is restored.
+      - name: Restore rendered films
+        id: films
+        uses: actions/cache/restore@v4
+        with:
+          path: site/gallery
+          key: gallery-${{ steps.engine.outputs.id }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            gallery-${{ steps.engine.outputs.id }}-
+            gallery-
+      - name: Plan the runners
+        id: plan
+        env:
+          NOGIF: 1
+          GALLERY_ENGINE_ID: ${{ steps.engine.outputs.id }}
+          GALLERY_ENCODER: site/gallery/.encoder
+          FORCE: ${{ inputs.force && '1' || '' }}
+        run: python3 scripts/render_gallery.py --plan 4
+
+  # The CLI (for the site's own renders) and the browser engine, built while
+  # the films render.
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust, with the wasm target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+      # One build cache for every job here (the key the single build job
+      # used), saved by this job on main only.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the CLI
+        run: cargo build --release -p psanim-cli
+      - name: Build the browser engine
+        run: scripts/build_wasm.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tools
+          path: |
+            target/release/psanim
+            web/psanim.wasm
+          retention-days: 1
+
+  # One runner's share of the films. Only runners with films start.
+  shard:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: shard ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build
+          save-if: false
+      - name: Build the CLI
+        run: cargo build --release -p psanim-cli
       - name: Restore rendered films
         uses: actions/cache/restore@v4
         with:
           path: site/gallery
-          key: gallery-${{ steps.engine.outputs.id }}-${{ github.sha }}
+          key: ${{ needs.plan.outputs.films }}
           restore-keys: |
-            gallery-${{ steps.engine.outputs.id }}-
+            gallery-${{ needs.plan.outputs.engine }}-
             gallery-
       # Several films at once (scripts/render_gallery.py: single-threaded films
       # beside the pure ones, longest first), each made by build_gallery.sh
-      # exactly as before. It writes site/gallery/timings.json and the table
-      # of per-film times in this job's summary.
-      - name: Render the gallery
+      # exactly as on one runner.
+      - name: Render this runner's films
         env:
           NOGIF: 1
-          GALLERY_ENGINE_ID: ${{ steps.engine.outputs.id }}
+          GALLERY_ENGINE_ID: ${{ needs.plan.outputs.engine }}
+          GALLERY_SHARD: ${{ matrix.shard }}
           FORCE: ${{ inputs.force && '1' || '' }}
-        run: python3 scripts/render_gallery.py
+          FILMS: ${{ matrix.films }}
+        run: |
+          mkdir -p shard-out/gallery
+          # FILMS is a space-separated list of directory names under gallery/.
+          # shellcheck disable=SC2086
+          python3 scripts/render_gallery.py --results "shard-out/results-$GALLERY_SHARD.json" $FILMS
+          for f in $FILMS; do cp -a "site/gallery/$f" shard-out/gallery/; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: films-${{ matrix.shard }}
+          path: shard-out
+          # Each film's .key travels with it.
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # The films from every runner over the cache, then the site.
+  assemble:
+    needs: [plan, tools, shard]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.tools.result == 'success' &&
+      (needs.shard.result == 'success' || needs.shard.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: tools
+      - name: The CLI is executable
+        run: chmod +x target/release/psanim
+      - name: Restore rendered films
+        uses: actions/cache/restore@v4
+        with:
+          path: site/gallery
+          key: ${{ needs.plan.outputs.films }}
+          restore-keys: |
+            gallery-${{ needs.plan.outputs.engine }}-
+            gallery-
+      - if: needs.plan.outputs.count != '0'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: films-*
+          path: shard-out
+          merge-multiple: true
+      - name: Lay the rendered films over the cache
+        run: |
+          mkdir -p site/gallery
+          for d in shard-out/gallery/*/; do
+            [ -d "$d" ] || continue
+            name=$(basename "$d")
+            rm -rf "site/gallery/$name"
+            cp -a "$d" "site/gallery/$name"
+          done
       - name: Drop films that are no longer in the gallery
+        id: drop
         run: |
           for d in site/gallery/*/; do
-            [ -d "gallery/$(basename "$d")" ] || rm -rf "$d"
+            [ -d "gallery/$(basename "$d")" ] && continue
+            rm -rf "$d"
+            echo "dropped=true" >> "$GITHUB_OUTPUT"
           done
-      # Only main's caches reach other refs (see the top of this file).
+      # site/gallery/timings.json from every runner's numbers, and the table
+      # of per-film times in this job's summary.
+      - name: Render times
+        run: |
+          shopt -s nullglob
+          python3 scripts/render_gallery.py --merge shard-out/results-*.json
+      # What the plan job of the next run keys the films with, since it has
+      # no ffmpeg. A changed ffmpeg is seen here: the next run on main
+      # renders every film again.
+      - name: Record the encoder
+        id: encoder
+        run: |
+          ffmpeg -version > encoder.txt
+          if ! cmp -s encoder.txt site/gallery/.encoder; then
+            if [ -f site/gallery/.encoder ]; then
+              echo "::warning::ffmpeg changed since the films were keyed; the next run on main renders every film again"
+            fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          mv encoder.txt site/gallery/.encoder
+      # Only main's caches reach other refs (see the top of this file), and
+      # only a run that changed something saves: a new entry each time,
+      # since an entry cannot be overwritten.
       - name: Keep rendered films for later runs
-        if: github.ref == 'refs/heads/main'
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (needs.plan.outputs.count != '0' || steps.drop.outputs.dropped == 'true' || steps.encoder.outputs.changed == 'true')
         uses: actions/cache/save@v4
         with:
           path: site/gallery
-          key: gallery-${{ steps.engine.outputs.id }}-${{ github.sha }}
+          key: gallery-${{ needs.plan.outputs.engine }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Build the site
         run: python3 scripts/build_site.py
       - name: Size
@@ -167,11 +333,14 @@ jobs:
     # publishing it (the github-pages environment would refuse it anyway).
     # The environment must admit the v* tags (docs/RELEASING.md, one-time
     # setup).
+    # !cancelled() and the result test: a skipped shard job (no film to
+    # render) would otherwise skip this job too.
     if: >-
-      (github.event_name == 'workflow_dispatch' &&
-       (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) ||
-      (github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.newest == 'true')
-    needs: build
+      !cancelled() && needs.plan.result == 'success' && needs.assemble.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) ||
+       (github.event_name == 'push' && github.ref_type == 'tag' && needs.plan.outputs.newest == 'true'))
+    needs: [plan, assemble]
     runs-on: ubuntu-latest
     # One deploy at a time, whichever ref started it.
     concurrency:

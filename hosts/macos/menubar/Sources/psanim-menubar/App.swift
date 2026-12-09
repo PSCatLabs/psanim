@@ -15,6 +15,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let openPanel: String?
     /// Where desktop widgets' positions and sizes are remembered.
     let positionsURL: URL
+    /// The widget to open full screen at launch, and on which screen
+    /// (1-based, in `NSScreen.screens`' order; nil: the first, the one with
+    /// the menu bar).
+    let fullScreen: (name: String, screen: Int?)?
+    /// Diagnostics: full screen at the window's whole pixel size.
+    let fullScreenNative: Bool
     private var widgets: [Widget] = []
     /// A menu-bar item of the app's own, shown only while every desktop
     /// widget is hidden and no widget has a menu-bar item: the way back.
@@ -35,8 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pausedBy = Set<String>()
     private var ticks = 0
 
-    init(config: HostConfig, stats: Bool, timerPacing: Bool, openPanel: String?, positionsURL: URL) {
+    init(config: HostConfig, stats: Bool, timerPacing: Bool, openPanel: String?, positionsURL: URL,
+         fullScreen: (name: String, screen: Int?)? = nil, fullScreenNative: Bool = false)
+    {
         self.config = config
+        self.fullScreen = fullScreen
+        self.fullScreenNative = fullScreenNative
         self.positionsURL = positionsURL
         self.openPanel = openPanel
         self.stats = stats
@@ -58,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.desk?.onVisibility = { [weak self] in self?.visibilityChanged() }
             w.anyHidden = { [weak self] in self?.anyHidden ?? false }
             w.onShowHidden = { [weak self] in self?.showHidden() }
+            w.fullScreenNative = fullScreenNative
+            w.fullScreenWhenOccluded = timerPacing
+            w.onFullScreenChange = { [weak self] in self?.rehomeLink() }
         }
         updateFallbackItem()
         widgets.forEach { $0.startFeeds() }
@@ -69,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RunLoop.main.add(t, forMode: .common)
             timer = t
             log("psanim-menubar: pacing with a timer (diagnostics), not the display link")
-        } else if widgets.contains(where: { $0.item != nil || $0.desk != nil }) {
+        } else if widgets.contains(where: { $0.item != nil || $0.desk != nil }) || fullScreen != nil {
             // With every desktop widget hidden there is no view for the
             // link yet: it is made when one is shown.
             rehomeLink()
@@ -92,6 +105,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log("psanim-menubar: no widget named \(name)")
             }
         }
+        if let fs = fullScreen {
+            if let w = widgets.first(where: { $0.config.name == fs.name }) {
+                let screens = NSScreen.screens
+                var screen = screens.first
+                if let n = fs.screen {
+                    if n >= 1 && n <= screens.count {
+                        screen = screens[n - 1]
+                    } else {
+                        log("psanim-menubar: no screen \(n) (there are \(screens.count)); full screen on the first")
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { w.openFullScreen(on: screen) }
+            } else {
+                log("psanim-menubar: no widget named \(fs.name)")
+            }
+        }
         if stats {
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.printStats() }
         }
@@ -111,10 +140,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         step()
     }
 
-    /// The view for the display link: the first menu-bar item's (it follows
-    /// the screen the menu bar is on), else the first desktop window that
-    /// can be seen, else the first one not hidden.
+    /// The view for the display link: an open full-screen window that is
+    /// not covered (its frames are the ones to keep in step with its
+    /// display), else the first menu-bar item's (it follows the screen the
+    /// menu bar is on), else the first desktop window that can be seen,
+    /// else the first one not hidden.
     private func linkHome() -> NSView? {
+        if let f = widgets.lazy.compactMap({ $0.fullScreen }).first(where: { $0.window.occlusionState.contains(.visible) }) {
+            return f.view
+        }
         if let b = widgets.lazy.compactMap({ $0.item?.button }).first { return b }
         let desks = widgets.compactMap(\.desk).filter { !$0.hidden }
         return (desks.first { $0.window.occlusionState.contains(.visible) } ?? desks.first)?.view

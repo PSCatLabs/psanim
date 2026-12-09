@@ -57,12 +57,15 @@ pub mod ease;
 mod engine;
 mod error;
 mod groups;
+mod layercache;
+mod listen;
 pub mod motion;
 mod ops;
 mod paint;
 mod param;
 mod particles;
 pub mod pathmath;
+pub mod physics;
 pub mod plane;
 pub mod playlist;
 pub mod raster;
@@ -76,8 +79,8 @@ mod vocab;
 
 pub use catalog::CATALOG;
 pub use engine::{
-    Budget, Frame, Meta, Mode, MotionBlur, Movie, Options, PREAMBLE_WARN_SECONDS, PRELUDE, Printed,
-    Scale, StringSnapshot,
+    Budget, Frame, LAYER_CACHE_BUDGET, LayerCacheStats, Meta, Mode, MotionBlur, Movie, Options,
+    PREAMBLE_WARN_SECONDS, PRELUDE, Printed, Scale, StringSnapshot,
 };
 pub use error::{Error, Phase, TraceLine};
 pub use ops::TRANSITIONS;
@@ -98,3 +101,12 @@ pub fn test_panic_in(name: Option<&str>) {
 /// The PSCat types that appear in this crate's API, re-exported so a host
 /// needs only one dependency.
 pub use pscat::{Limits, Page};
+
+/// `page` encoded as PNG, the way every psanim PNG is written: pixels only,
+/// no text chunks. PSCat's own [`Page::to_png`] adds `Software = pscat
+/// X.Y.Z` (PSCat 0.8.0), which would make the same picture's bytes change
+/// with every PSCat version; psanim leaves it out, so byte-identical files
+/// still mean an unchanged picture across a PSCat upgrade.
+pub fn encode_png(page: &Page) -> std::io::Result<Vec<u8>> {
+    page.to_png_with(&pscat::Metadata::none())
+}

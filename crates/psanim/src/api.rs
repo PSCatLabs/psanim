@@ -55,6 +55,18 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("pkink", "pkink: marks with a hand in them"),
     ("pkfigure", "pkfigure: a rig for characters that dance"),
     ("pkpixel", "pkpixel: a pixel font for signs and printers"),
+    (
+        "pkaudio",
+        "pkaudio: what audio visualizers share (bands, beats, silence)",
+    ),
+    (
+        "pkphysics",
+        "pkphysics: balls that bounce off pins and walls, rest and drop into pockets",
+    ),
+    (
+        "pkpachinko",
+        "pkpachinko: pachinko games from a board, hooks and a skin",
+    ),
 ];
 
 /// The library a category's words live in, if they are not always loaded:
@@ -403,7 +415,7 @@ pub const API: &[ApiEntry] = &[
         "cells",
         "cellsteps",
         "cells cols opts n  cellsteps  cells'",
-        "Generation n of a grid `cols` wide: the rule applied n times, natively. opts is the rule or a dictionary of /Rule and /Edge: /dead (the default: dead cells beyond the edge, where a glider becomes a block), /wrap (a torus), or /open (an open plane as near as a grid gets: a lone glider that nears the edge is taken off, as it would fly away for ever; exact while nothing else reaches the edge). A rule is a name (/life /highlife /seeds /daynight /maze /replicator /lifewithoutdeath, or /brain for Brian's Brain) or births and survivals as text ((B3/S23)). A pure function of its operands: a film asks for `now rate mul` and gets that generation however it seeks. States already computed are remembered, so the next frame's generation costs one step, not all of them. Capped at 2048 x 2048 cells and about a billion cell updates a frame, and charged to the budgets.",
+        "Generation n of a grid `cols` wide: the rule applied n times, natively. opts is the rule or a dictionary of /Rule and /Edge: /dead (the default: dead cells beyond the edge, where a glider becomes a block), /wrap (a torus), or /open (an open plane as near as a grid gets: a lone glider that nears the edge is taken off, as it would fly away for ever; exact while nothing else reaches the edge). A rule is a name (/life /highlife /seeds /daynight /maze /replicator /lifewithoutdeath, or /brain for Brian's Brain) or births and survivals as text ((B3/S23)). A pure function of its operands: a film asks for `now rate mul` and gets that generation however it seeks. States already computed are remembered, so the next frame's generation costs one step, not all of them, and a render's threads share them. Capped at 2048 x 2048 cells and about a billion cell updates a frame, and charged to the budgets: a cold seek (`frame --at` far into a long film) pays for every generation before it, and the error says so.",
     ),
     e(
         "cells",
@@ -548,6 +560,12 @@ pub const API: &[ApiEntry] = &[
         "glowing",
         "radius strength proc  glowing  -",
         "Draw proc with a halo of light. Try 8 1 for solid shapes, 24 1.6 for thin strokes. The halo stays inside the clip in force when it begins. Not inside a PSCat begingroup (groupnesting): put the group inside proc.",
+    ),
+    e(
+        "layer",
+        "cachedlayer",
+        "key proc  cachedlayer  -",
+        "Draw proc once on a layer of its own, with no clip and no current path, keep its pixels under key, and put them down through the clip in force; the next call with the same key (this frame or any later one) only puts them down. For a textured stroke revealed through a clip that grows each frame (chalk, paint): the texture is built once, not once a frame. key is a number, name, string or an array of them that names everything proc draws from (a stroke's index and seed); the graphics state proc inherits (CTM, colour, alpha, blend mode, line width, dash, caps, joins, flatness, font and its encoding, the rand seed), the time scope's length, the viewport and the component instance are added to it for you. The picture is the layer's composited at full opacity, as beginlayer ... 1 endlayer would give it. proc runs inside save/restore, so what it defines is forgotten; rand goes on as if it had not run; it must leave the operand and dictionary stacks as it found them and close any layer it opens. A proc that reads the clock, a signal or rand is drawn every time and never kept; what proc prints is printed only when it is drawn. A frame is the same whether its pictures were kept or not (seeking, threads, any budget); `psanim check` draws proc on every call and fails if a key gave two pictures. Each movie keeps up to 64 MiB, least recently used out first. Not inside a PSCat begingroup (groupnesting).",
     ),
     e(
         "layer",
@@ -731,6 +749,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "signalat",
+        "/name t  signalat  num",
+        "The host's signal name at movie time t, a fixed moment: a beat's time, a cursor. Interpolated between readings (the first value before the first, the last after the last), 0 for a signal the host did not give. The same as `/name t t 2 signalbetween 0 get`, as one input read, so a quiet frame may ask: `/audio.level beat signalat` is the loudness at that beat. `signalago` is the same read relative to now.",
+    ),
+    e(
+        "input",
         "signalseries",
         "/name span n  signalseries  [ v ... ]",
         "n readings of signal name spread over the last span seconds, oldest first, the last one now: the history for a sparkline. The readings move with now; for a window that must not shimmer use `signalbetween` on a grid.",
@@ -739,7 +763,7 @@ pub const API: &[ApiEntry] = &[
         "input",
         "signalbetween",
         "/name t0 t1 n  signalbetween  [ v ... ]",
-        "n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide.",
+        "n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide. n is 1 to 100000; one reading is the one at t1 (see `signalat`).",
     ),
     e(
         "input",
@@ -765,6 +789,12 @@ pub const API: &[ApiEntry] = &[
         "d  steadyfor  -",
         "A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).",
     ),
+    e(
+        "input",
+        "stepsettled",
+        "-  stepsettled  -",
+        "In a simulation's `step`: a promise to a live host that the ticks after this one change nothing the scene shows, as long as the signals and events this tick read answer the same (a physics world whose balls all rest, nothing left to spawn, no glow still fading). The host can then sleep through the frames (`Movie::unchanged_at`) instead of drawing every one, and wakes when an input the tick read changes (read `/click eventcount` in every tick, not only some) or the scene's own reads do. Nothing is skipped: the frame drawn on waking runs every tick up to its time. The engine believes it only after two frames drawn under it at different ticks came out the same picture, so a step that promises while it still moves keeps drawing; past that it trusts the program: promise only while the next ticks would change nothing shown. Say it again each tick it holds. Outside a stateful movie's step it does nothing; it changes nothing offline.",
+    ),
     // --- generated block: libraries ---
     e(
         "space",
@@ -782,7 +812,7 @@ pub const API: &[ApiEntry] = &[
         "component",
         "component",
         "/name dict-or-(file.ps)-or-/entry  component  -",
-        "Define a component and set up its first instance under the same name. A name is an entry of the catalog of ready-made elements (`psanim catalog` lists them: /busy /spinner component). A component is written like a movie: from a file, the file's own `animation` declaration, setup and `scene`; inline, a dictionary with the declaration's keys (/Size, /Duration, /Loop, /Seed, /Background) and /Setup { } and /Scene { }. Its setup runs once, in a dictionary of its own, so its names do not reach the movie or another instance; inside it `width`, `height`, `duration`, `globaltime`, `movieseed` and `param` are the component's. A file name is read from the movie's own directory. Call it in setup.",
+        "Define a component and set up its first instance under the same name. A name is an entry of the catalog of ready-made elements (`psanim catalog` lists them: /busy /spinner component), or one of the audio visualizers of widgets/visualizers/, compiled in, as /viz- and its name (/neon /viz-neon component), which works in every host, the browser and the Mac's included. A component is written like a movie: from a file, the file's own `animation` declaration, setup and `scene`; inline, a dictionary with the declaration's keys (/Size, /Duration, /Loop, /Seed, /Background) and /Setup { } and /Scene { }. Its setup runs once, in a dictionary of its own, so its names do not reach the movie or another instance; inside it `width`, `height`, `duration`, `globaltime`, `movieseed` and `param` are the component's. A file name is read from the movie's own directory. Call it in setup.",
     ),
     e(
         "component",
@@ -794,7 +824,7 @@ pub const API: &[ApiEntry] = &[
         "component",
         "place",
         "/name opts  place  -",
-        "Draw an instance into the scene. opts (all optional): /At the movie time it starts (0), /Speed (1), /Box [x y w h] its declared size is fitted into (the whole view), /Before /hide or /hold (its first frame), /After /hide /hold (its last frame) or /loop (default /loop if it declared /Loop true, else /hide). Inside, `now` and `globaltime` run from 0 at /At. It paints its /Background only if it declares one. Blur and glow radii inside it are in its own units, so they scale with its box. Place the same instance as often as you like: each placement is drawn from its own time.",
+        "Draw an instance into the scene. opts (all optional): /At the movie time it starts (0), /Speed (1), /Box [x y w h] its declared size is fitted into (the whole view), /Before /hide or /hold (its first frame), /After /hide /hold (its last frame), /loop, or /run (its time runs on past its end, as a live host runs a movie's clock: for a widget such as a visualizer, which reads the past at its own `now`) (default /loop if it declared /Loop true, else /hide). Inside, `now` and `globaltime` run from 0 at /At. It paints its /Background only if it declares one. Blur and glow radii inside it are in its own units, so they scale with its box. Place the same instance as often as you like: each placement is drawn from its own time.",
     ),
     e(
         "component",
@@ -836,7 +866,7 @@ pub const API: &[ApiEntry] = &[
         "space",
         "use",
         "/library  use  -",
-        "Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api --lib pkmotion` lists one's words.",
+        "Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel /pkaudio /pkphysics /pkpachinko. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api --lib pkmotion` lists one's words.",
     ),
     e(
         "story",
@@ -1978,7 +2008,313 @@ pub const API: &[ApiEntry] = &[
         "[ (.#.) (###) ... ]  pixelpicture  cols",
         "The columns of a picture drawn as an array of row strings, # for a lit dot and anything else dark, top row first. Rows may differ in length; the width is the first row's.",
     ),
+    e(
+        "pkaudio",
+        "audiorules",
+        "dict  audiorules  -",
+        "Change pkaudio's rules, so every visualizer gates, beats and sleeps alike: `<< /Gate 0.1 >> audiorules`, any of /Gate (0.08: levels at or below it rest, for `gatelevel` and the held words), /BeatLevel (0.3: the least `audio.level` at an onset for a beat while no tempo is followed), /BeatGap (0.28 s between such beats at least), /QuietLevel (0.1) and /QuietFor (1.5 s: `audioquiet`), /BandLift (4: the most `bandgains` lifts a band), /BandEven (1: how far toward even `bandgains` goes, 0 to 1) and /BandFall (0.05: how far a band's peak falls a second while the sound is heard). Call it in setup. Inside a component it changes that component's rules only, so visualizers placed side by side each keep their own. An unknown key, a value that is not a number, a negative one, a /Gate of 1 or more, a /BandLift below 1 or a /BandEven above 1 is an error.",
+    ),
+    e(
+        "pkaudio",
+        "audiorule",
+        "/key  audiorule  v",
+        "One of pkaudio's rules (`audiorules`) as it stands: `/Gate audiorule` is 0.08 unless a movie changed it. For a visualizer that inlines a rule in a loop too hot for the word that uses it, so it still follows `audiorules`. An unknown key is an error.",
+    ),
+    e(
+        "pkaudio",
+        "gatelevel",
+        "v  gatelevel  v'",
+        "A level through the gate: 0 at or below /Gate (`audiorules`), then straight up to 1 at 1, so a quiet room shows still bars, not jitter. `/audio.level signal gatelevel`.",
+    ),
+    e(
+        "pkaudio",
+        "heldsignal",
+        "/name steps dt  heldsignal  v",
+        "The largest of `steps` readings of signal name taken dt seconds apart back from now, each weighed down by its age (the newest by nothing, the oldest by (steps-1)/steps), then gated (`gatelevel`): a level that rises at once and falls in a straight line over steps*dt seconds. Read from the recorded past (`signalago`), so it needs no state and a live frame in silence can sleep. `/audio.level 4 0.04 heldsignal` falls over 0.16 s.",
+    ),
+    e(
+        "pkaudio",
+        "bandheld",
+        "k steps dt  bandheld  v",
+        "`heldsignal` for audio band k (`audio.band.k`, k from 0 to 63, lowest first): `k 4 0.04 bandheld` for a bar, `k 6 0.1 bandheld` for a cap that falls over 0.6 s.",
+    ),
+    e(
+        "pkaudio",
+        "bandsheld",
+        "n steps dt  bandsheld  [ v ... ]",
+        "`bandheld` for bands 0 to n-1, as an array, lowest first: `16 4 0.04 bandsheld`. The contract's producers give 16 bands unless asked for more (docs/audio.md).",
+    ),
+    e(
+        "pkaudio",
+        "heldbetween",
+        "/name t0 t1 n hold  heldbetween  [ v ... ]",
+        "The readings of signal name at n times evenly from t0 to t1 (`signalbetween`'s grid, oldest first), each gated (`gatelevel`) and held: the largest of it and the value before, which falls to 1/e over hold seconds (0: no hold). A reading before time 0 (before the movie began) is 0. One input read whatever n is, and fixed times, so a quiet frame may ask: for a history drawn a row at a time, read on times that step with the clock (t0 and t1 multiples of the step) so the rows do not shimmer, and start t0 a few holds early, as the first values have nothing to hold. `/audio.band.3 t 1.25 sub t 38 0.3 heldbetween`.",
+    ),
+    e(
+        "pkaudio",
+        "bandgains",
+        "n  bandgains  [ g ... ]",
+        "For each of bands 0 to n-1 (1 to 64), how much to lift its readings so that what it has reached lately meets what the loudest band has: 1 for the loudest band, up to /BandLift (4) for one far below it, 1 for every band before any has sounded; with /BandEven below 1 (0 to 1) only part of the way, the gain raised to it, so 0.5 keeps some of the music's tilt. On most music the treble is far quieter than the middle and rarely clears /Gate; lifted, it moves. What a band has reached lately is its peak, which rises at once to each reading and falls /BandFall (0.05) a second while the sound is heard and stands still while it is quiet (`audioquiet`'s rule), so a quiet frame can sleep, and a passage quiet in every band stays quiet. Multiply a raw reading by its band's gain before gating it: `liftlevel`. One input read, O(1) a frame, the same live and offline. Opt-in: a visualizer that does not call it is unchanged. `16 bandgains /g exch def  /audio.band.12 signal g 12 get liftlevel`.",
+    ),
+    e(
+        "pkaudio",
+        "bandgainsat",
+        "n t  bandgainsat  [ g ... ]",
+        "`bandgains` as they were at movie time t (now, if t is later): the gains for a reading of the past, so a loud note now does not change a history row drawn from a second ago. For a t in the past it is steady.",
+    ),
+    e(
+        "pkaudio",
+        "liftlevel",
+        "v g  liftlevel  v'",
+        "v times g, at most 1, then gated (`gatelevel`): a raw band reading and its gain from `bandgains`, lifted before the gate so a quiet band can clear it. `/audio.band.12 signal 16 bandgains 12 get liftlevel`.",
+    ),
+    e(
+        "pkaudio",
+        "audiobeats",
+        "-  audiobeats  n",
+        "How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass, and none where nothing sounds (no `audio.level` reading above /QuietLevel just before it: the music stopped). While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before, at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).",
+    ),
+    e(
+        "pkaudio",
+        "sinceaudiobeat",
+        "-  sinceaudiobeat  seconds",
+        "Seconds since the last beat (`audiobeats` says what a beat is); a million before the first. It changes every frame, so a frame that reads it never sleeps: for a flash, use `beatpulse`.",
+    ),
+    e(
+        "pkaudio",
+        "beatpulse",
+        "d  beatpulse  u",
+        "1 at a beat (`audiobeats`), falling straight to 0 over d seconds, then 0 until the next: a flash or a kick in size. Steady at 0 between beats, so a live frame in silence can sleep, which one that reads `sinceaudiobeat` cannot.",
+    ),
+    e(
+        "pkaudio",
+        "onsetpulse",
+        "d  onsetpulse  u",
+        "1 at each onset (`audio.onset`: every sound that starts), falling straight to 0 over d seconds, then 0 until the next. Steady at 0 between onsets, so a frame that reads it can sleep.",
+    ),
+    e(
+        "pkaudio",
+        "audiopattern",
+        "n  audiopattern  i",
+        "Which pattern of n beats this is: 0 during the first n beats (`audiobeats`), then 1, and so on. For a visualizer that changes formation every 8 or 16 beats: `8 audiopattern 3 mod`.",
+    ),
+    e(
+        "pkaudio",
+        "audioquiet",
+        "-  audioquiet  bool",
+        "True when no `audio.level` reading has been above /QuietLevel for the last /QuietFor seconds (`audiorules`; 0.1 and 1.5 s), or there is no level at all: the moment every visualizer goes to sleep. Draw a resting picture then, from steady reads only (the held bands, `beatpulse`, `onsetpulse`; not `sinceaudiobeat` or `now`), and a live host draws nothing until the sound comes back.",
+    ),
+    e(
+        "pkaudio",
+        "quietsince",
+        "-  quietsince  t",
+        "The movie time `audio.level` was last above /QuietLevel (`audiorules`): now while it is, minus a million if it never was. Steady through a quiet, so a frame that reads it can still sleep: a picture that freezes where it was when the quiet began reads its signals at `quietsince`.",
+    ),
+    e(
+        "pkaudio",
+        "audiotempo",
+        "-  audiotempo  bpm",
+        "The tempo the beats follow (`audiobeats`), in beats a minute: 0 while they follow none (before the tempo is clear, a beat from an accent, or two periods since the last beat). For a producer's `audio.beat`, the median of its last four intervals, from the third beat on. Steady between beats.",
+    ),
+    e(
+        "pkaudio",
+        "audiobeatphase",
+        "-  audiobeatphase  u",
+        "How far through the beat now is: 0 at a beat, rising straight to 1 when the next is due a period later (held at 1 if it comes late); 0 while no tempo is followed (`audiotempo` is 0; a producer's `audio.beat` has one from its third beat). For motion in time between beats: `audiobeatphase 360 mul sin`. It changes every frame, as `sinceaudiobeat` does.",
+    ),
+    e(
+        "pkaudio",
+        "audiobeattime",
+        "n  audiobeattime  t",
+        "The movie time of the nth most recent beat (`audiobeats`), 0 the newest: `0 audiobeattime` is `now sinceaudiobeat sub`. Minus a million when there have not been n + 1 beats, or they were let go (more than 100000 ago). Steady between beats, so a frame that reads it can sleep: a ring launched at each of the last few beats, `0 1 7 { audiobeattime ... } for`.",
+    ),
+    e(
+        "pkaudio",
+        "audiophase",
+        "/name base k  audiophase  phase",
+        "The integral over time of base + k × the signal: a position whose speed follows the music, `/audio.level 0.2 1.5 audiophase` turns a little always and faster when it is loud. Each reading holds until the next, and the integral stops once no reading of the signal has been above /QuietLevel for /QuietFor seconds (for `audio.level`, when `audioquiet` turns true), so a quiet frame can sleep and the motion goes on from where it stopped when the sound comes back. It costs the same every frame, goes on across old readings let go, and is the same live and offline: a function of the readings up to now only. On a feed whose readings come on a steady grid (the audio contract's 10 ms rows), readings that arrive late never step it back. 0 before the first reading. A signal a host sets (not records) counts from 0 at its value each time it is set, and while it stands above /QuietLevel it never stops.",
+    ),
+    e(
+        "pkaudio",
+        "audiophaseat",
+        "/name base k t  audiophaseat  phase",
+        "`audiophase` as it was at movie time t (now, if t is later): for something launched at t, `audiophase` minus this is how far it has travelled since, at the music's speed. A ring launched on each beat: `/audio.level 0.3 1.2 audiophase  /audio.level 0.3 1.2 0 audiobeattime audiophaseat sub`. For a t in the past it is steady, so it does not keep a frame awake; it costs at most a second of readings more than `audiophase`.",
+    ),
+    e(
+        "pkaudio",
+        "windphase",
+        "/name base k  windphase  phase",
+        "`audiophase` with its stop eased: `audiophase` stops dead the moment `audioquiet` turns true, and this phase, from the moment the sound fell quiet (`quietsince`), goes on at the speed it had and slows to a stop over the quiet hold (/QuietFor), arriving at the very place `audiophase` stops. It covers the same ground, a third faster at first (u + u² − u³, u the share of the hold gone); while the sound plays it is `audiophase`, and a dip that ends within the hold leaves at most a quarter of its own travel to catch up. Once quiet it reads its phase at `quietsince` plus /QuietFor, so a quiet frame can sleep. The quiet is `audio.level`'s whatever signal is integrated. For a grid or a field that should coast to a stop, not halt: `/audio.level 0.4 1 windphase`.",
+    ),
+    e(
+        "pkaudio",
+        "windphaseat",
+        "/name base k t  windphaseat  phase",
+        "`windphase` as it was at movie time t (`audiophaseat` with its stop eased): for a trail, or something launched at t on the same eased clock. It reads steady things once the quiet has come, given a t that is steady then (`quietsince` plus /QuietFor, not `now`).",
+    ),
+    e(
+        "pkaudio",
+        "audiorise",
+        "d  audiorise  u",
+        "How much of the last d seconds the sound has been heard, 0 to 1: how far the running clock `/audio.level 1 0 audiophase` (which stops in a quiet and runs through a dip shorter than the hold) went over them, over d. 0 while `audioquiet`, reading nothing that changes, so a quiet frame can sleep; when the sound comes back it rises straight to 1 over d seconds. For a picture that comes up from its rest instead of jumping to full on the first frame of sound: `/up 0.3 audiorise def`, then multiply a brightness by it (eased, if wanted). It looks back d seconds of the clock, so after a quiet that stopped it for less than d (one that ended soon after `audioquiet` turned true) it reaches sound from before the quiet and starts above 0: keep d short, a third of a second. d must be above 0.",
+    ),
+    e(
+        "pkaudio",
+        "vizsize",
+        "aspect short  vizsize  [w h]",
+        "The canvas for a visualizer laid out to a shape: aspect is the width over the height (the host passes its window's as the program's `/Aspect` param), short the short side in units. A wide shape keeps the height and grows the width, a tall one keeps the width and grows the height, so lines, text and circles drawn in units stay the same size whatever the shape. aspect is held to 0.2 to 5, and the long side is rounded to whole units, as /Size needs (so short must be whole too). `2 180 vizsize` is [360 180], the panel's size: `/Aspect 2 param /shape exch def` then `<< /Size shape 180 vizsize ... >> animation`, so load pkaudio before `animation`. Both must be numbers above 0.",
+    ),
     // --- end generated block ---
+    e(
+        "pkphysics",
+        "worldnew",
+        "dict  worldnew  w",
+        "A world of balls, made once in setup and kept by the movie (`/board << ... >> worldnew def`): a plain dictionary, so the engine's checkpoints keep it and a seek replays it. Fixed parts: /Pins [[x y r] ...] (a fourth number, [x y r kick], makes a bumper that throws a ball off at that much more speed), /Walls [[x0 y0 x1 y1 ...] ...] (each a line through two points or more: walls, rails, a curve from `worldarc`), /Pockets [[x y w h] ...] (a ball whose centre enters one, or whose move crosses it, is taken out and counted; [x y w h /pass] is a sensor, which counts each ball that enters and lets it go on), /Bounds [x y w h] (a ball whose centre leaves it is taken out, as lost). Rules, with their defaults: /Gravity [0 -980], /Radius 5 (every ball's), /Restitution 0.5 (0 to 1), /Friction 0.1, /Step 1/240 (the fixed step, seconds), /MaxBalls 256, /HitSpeed 40 (the least approach speed that is a hit), /SleepSpeed 12 and /SleepTime 0.4 (a ball that slow and touching something that long is asleep: it holds still and others rest on it), /WakeSpeed 80 (a sleeping ball struck harder wakes). Canvas units and seconds throughout. An unknown key or a malformed entry is an error. Read-only keys of w: /Pins /Walls /Pockets as given (a sensor's entry still ends in /pass: `0 4 getinterval aload pop` before drawing it), /Radius, /Time (seconds the world has run), /Balls (records [x y vx vy id rest]).",
+    ),
+    e(
+        "pkphysics",
+        "worldadd",
+        "w x y vx vy  worldadd  id",
+        "Add a ball at x y moving at vx vy (canvas units a second); leaves its id, a number never used before in this world, or -1 if the world holds /MaxBalls already. In `step`, as balls are launched; in setup, for balls there from the start.",
+    ),
+    e(
+        "pkphysics",
+        "worldstep",
+        "w dt  worldstep  -",
+        "Advance the world by dt seconds, natively, in fixed steps of /Step (the part of a step left over carries to the next call; at most a second a call): gravity, contacts with pins, walls and other balls (restitution, a little friction, so balls roll down rails; a contact that only grazes a wall does not bounce, so a rail of segments is smooth), sleep, pockets and bounds. A step is cut finer while a ball is fast, so none passes through a wall. In `step`: `board dt worldstep`. Deterministic: the same world, balls and steps give the same numbers to the bit, natively and in the browser. Charged to the budgets.",
+    ),
+    e(
+        "pkphysics",
+        "worldballs",
+        "w proc  worldballs  -",
+        "Run proc for each ball with `x y id` on the stack, in the order they were added; draw with it: `board { pop 5 0 360 arc fill } worldballs`. No dictionary is open around proc.",
+    ),
+    e(
+        "pkphysics",
+        "worldevents",
+        "w proc  worldevents  -",
+        "Run proc for each thing the last `worldstep` saw, in order, with `kind index ball` on the stack: /pin (index: the pin, in /Pins order; a hit at /HitSpeed or more), /pocket (the pocket; the ball is gone, or for a sensor went through) or /lost (index -1; the ball left /Bounds). In `step`, right after `worldstep`, to count, pay out or fire a jackpot. The scene runs less often than `step`, so for drawing read `worldpinage` and `worldpocketcount`, which keep every step's.",
+    ),
+    e(
+        "pkphysics",
+        "worldcount",
+        "w  worldcount  n",
+        "How many balls are in the world.",
+    ),
+    e(
+        "pkphysics",
+        "worldmoving",
+        "w  worldmoving  n",
+        "How many balls are awake: 0 once every ball has come to rest or gone.",
+    ),
+    e(
+        "pkphysics",
+        "worldcountin",
+        "w box  worldcountin  n",
+        "How many balls have their centre in the box [x y w h] (its left and bottom edges in, its right and top out): balls in a tray, a lane, the top of the board. Reads /Balls, so the scene can call it too.",
+    ),
+    e(
+        "pkphysics",
+        "worldpinage",
+        "w i  worldpinage  s",
+        "Seconds of world time since pin i was last hit (about 1e9 if never): a pin that flashes, `board i worldpinage 0.25 lt`.",
+    ),
+    e(
+        "pkphysics",
+        "worldpocketage",
+        "w i  worldpocketage  s",
+        "Seconds of world time since a ball last dropped into pocket i, or entered it if it is a sensor (about 1e9 if never).",
+    ),
+    e(
+        "pkphysics",
+        "worldpocketcount",
+        "w i  worldpocketcount  n",
+        "How many balls have dropped into pocket i, or for a sensor ([x y w h /pass]) how many times a ball has entered it.",
+    ),
+    e(
+        "pkphysics",
+        "worldremove",
+        "w id  worldremove  bool",
+        "Take ball id out of the world: true if it was there. The other balls wake, so what it held up falls. No event, and no count changes; ids are still never reused, and a full world takes a ball again. In `step` (a change the scene makes is rolled back).",
+    ),
+    e(
+        "pkphysics",
+        "worldpocketclear",
+        "w i  worldpocketclear  n",
+        "Take out every ball whose centre is in pocket i's box, and leave how many: empty a tray by giving it a sensor pocket ([x y w h /pass]) and clearing that. The other balls wake. No event, and no count changes. In `step`.",
+    ),
+    e(
+        "pkphysics",
+        "worldarc",
+        "cx cy r a0 a1 n  worldarc  pts",
+        "The points of an arc as n straight pieces, [x0 y0 ... xn yn], from angle a0 to a1 (degrees, counterclockwise from +x as `arc`, either way round): a curved wall or the top of a launch rail, `/Walls [ 150 300 140 0 180 48 worldarc ]`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkonew",
+        "spec  pachinkonew  m",
+        "A pachinko machine, made once in setup (`/m << ... >> pachinkonew def`) and kept by the movie's `step`, as a pkphysics world is: a plain dictionary. The board: /Pins [[x y r] ...] (the nails), /Spinners [[x y r spin] ...] (windmills: a hit adds spin degrees a second, which decays), /Bumpers [[x y r kick] ...], /Walls (as pkphysics's; end one with a name, [... /rail], /trim or /plain, to say how the default skin strokes it; the name /cups in the list is where the cups' walls go, else last), /Pockets [dict ...], each << /Cup [x y] (a cup whose floor centre is x y: its walls and its 14 by 9 pocket) or /Box [x y w h], /Role (/start, /win, /out, /foul or a tag of your own: the default skin draws /start red, the others blue), /Pay n (balls paid out from it), /Back true (the ball comes back to hand), /Pass true (a sensor: counted, the ball goes on), /Label (string) /LabelSize 9 >>. /Frame true (the default) adds the standard 300 by 420 frame: the arc and the rail, the launcher, the floor, a drain (/out) and a foul pocket at the rail's foot (/foul /Back), the lamps, the tray and the counter; false leaves the board to you. The game: /Start 100 (balls in hand, and a refill), /Seed, /Auto (true: the knob is held for ever), /Name and /Banner (the default header's), /Launcher << /At [19.6 124] /VX -12 /Power [754 816] (launch speed, empty to full gauge) /Clear [26 140] /Interval 0.25 (seconds between balls of a held stream) /Fill 1.2 (seconds to fill the gauge) >>, /Physics << /Radius 3.5 /Restitution 0.55 /Friction 0.06 /MaxBalls 160 /HitSpeed 30 >> (worldnew's rules), /Tray false (no tray: balls won go straight to hand), /TrayCap 180, /Stuck 0.4 (a ball asleep this long in the field is drained; 0: never). Hooks, each called with the machine on the stack and no dictionary open: /OnLaunch {m power}, /OnPin {m i} (i in world order: nails, spinners, bumpers), /OnPocket {m pocket} (after its payout), /OnTick {m} (each tick the board is awake), /Busy {m -> bool} (true while the game is still animating, so the board stays awake). /Skin << /slot {proc} ... >> and /Palette << /key [r g b] ... >> replace the default skin's entries (`pachinkoscene`). Keys to read: /Hand /World /Tray /Level /Holding /Shots /ShotAt /Seed /Pockets (each with /Index and /From) /SpinAngle /Lamps.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkostep",
+        "m  pachinkostep  -",
+        "Run the machine for one tick, in `step` (`/step { m pachinkostep } def`). A press (the `click` event) turns the knob and the gauge fills while `mousedown` holds; letting go fires a ball at that power, a full gauge fires a stream while held. Then the world steps; each pocket pays out (every ball won flies from its pocket to the spout and drops into the tray, and /Hand takes it as it lands), spinners spin, the hooks run (/OnPin, /OnPocket, /OnTick), timed modes end, the tray feeds. At 0 balls with nothing in play a press buys /Start more. When nothing has moved for a second (no ball, payout, press, spinner, mode, tray change, and /Busy false) it skips the world and says `stepsettled`, so a live host sleeps until the next press. Reads `now`, `frame`, `dt` and `steprate`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoscene",
+        "m  pachinkoscene  -",
+        "Draw the machine, in the scene (`/scene { m pachinkoscene } def`): the skin's procedures in order, each inside gsave with round joins and caps, given m and no dictionary open: /cabinet (calls /decor after the face), /lamps, /walls, /pockets, /pins (calls /nail {x y age} for each nail, /spinner {x y angle age} and /bumper {x y r age}; age is seconds since the pin was hit), /feature (your display: nothing by default), /balls (calls /ball {x y}), /tray, /counter, /launcher, /header, /hammer, /overlay (nothing by default). The default skin is the Starfall widget's look on the standard frame, coloured from /Palette: /body /trim /face /panel /rail /plain /start /cup /lit /label /drain /socket /bulb /glint /dim /well /screen /digits /warn /track /knob /text /alert /grip /gripheld /strike. While the mode /jackpot runs its lamps chase and its header shows /Banner for 7 seconds. Reads `mousedown` and `click` too, as a live host needs.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkopay",
+        "m n x y  pachinkopay  -",
+        "Pay out n balls from x y (a pocket, a boss): one leaves every other tick, flies to the spout and drops into the tray, and /Hand counts it as it lands. In `step`, from a hook. A pocket's /Pay calls it for you.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkomode",
+        "m /name s  pachinkomode  -",
+        "Start a timed mode for s seconds (or start it again): a fever, a bonus round, a jackpot. The machine stays awake while any mode runs and ends it when its time is up. In `step`, from a hook. The default skin chases the lamps and shows the banner while /jackpot runs.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkomodetime",
+        "m /name  pachinkomodetime  t",
+        "Seconds since the mode began, or -1 if it is not running: in a hook, or in the scene to draw it (`m /fever pachinkomodetime 0 ge`).",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoreelpick",
+        "key odds n  pachinkoreelpick  [a b c]",
+        "Three reels' symbols, each 0 to n-1, from a seeded key array (`[seed spins balls]`): one time in odds all three alike (a win), three times in ten the first two alike and the third one off (a reach), else no two first alike. The same key gives the same reels, so a session replays.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoreelat",
+        "from to stop t n  pachinkoreelat  p",
+        "Where a reel is, in symbols (a real number), t seconds into a spin from symbol from to symbol to that stops at stop seconds: two turns and the way round, slowing to a stop, then a small settle. Draw it with `pachinkoreel`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoreel",
+        "p n box cell proc  pachinkoreel  -",
+        "Draw a reel strip of n symbols at position p (from `pachinkoreelat`), clipped to the box [x y w h], symbols cell apart: proc runs for each one in view with `s x y` (the symbol, its centre) and draws it. No dictionary is open around proc.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkoburst",
+        "m [t0 x y rx ry n] t  pachinkoburst  -",
+        "Draw n sparks bursting outward from the ellipse at x y (radii rx ry) t seconds after it began, for 2.6 seconds; t0 tells bursts apart in the seeded sparks (with m's /Seed). In the scene: `m [0.6 150 290 48 30 70] m /jackpot pachinkomodetime 0.6 sub pachinkoburst`.",
+    ),
+    e(
+        "pkpachinko",
+        "pachinkolamps",
+        "m pts t  pachinkolamps  -",
+        "Draw bulbs at the points [[x y] ...] in m's palette (/socket /bulb /glint /dim): unlit while t is negative, else a wave of light chasing round them t seconds in, a new colour each lap. The default /lamps is `dup /Lamps get 1 index /jackpot pachinkomodetime pachinkolamps`.",
+    ),
 ];
 
 /// The entry for `name`.

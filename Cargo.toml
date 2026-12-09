@@ -3,17 +3,21 @@ resolver = "3"
 members = ["crates/psanim", "crates/psanim-cli", "crates/psanim-wasm", "crates/psanim-ffi"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.88"
+repository = "https://github.com/PSCatLabs/psanim"
 
 [workspace.dependencies]
-# PSCat's main, its development branch (0.8.0 is not released);
-# Cargo.lock pins the revision
-# (see docs/pscat-integration.md for how to move it or build against a
-# local checkout).
-pscat = { git = "https://github.com/PSCatLabs/pscat", branch = "main", default-features = false }
+# PSCat from crates.io, without its window (winit, softbuffer): psanim
+# uses only the headless library. docs/pscat-integration.md says how to
+# move the version or build against a local checkout.
+pscat = { version = "0.8.0", default-features = false }
+# The engine, for the other members. The version is exact, so a
+# published psanim-cli X.Y.Z builds against psanim X.Y.Z and no other;
+# scripts/release.sh moves it with the workspace version.
+psanim = { path = "crates/psanim", version = "=0.2.0" }
 
 [profile.release]
 opt-level = 3

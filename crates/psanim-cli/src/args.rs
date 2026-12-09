@@ -152,8 +152,16 @@ impl Common {
     /// The program file and its text.
     pub fn source(&self) -> Result<(PathBuf, String), String> {
         let path = self.file.clone().ok_or("no program file given")?;
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        // `-`: the program on stdin. It has no directory of its own, so
+        // relative names in it start at the working directory.
+        let bytes = if path == Path::new("-") {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut b)
+                .map_err(|e| format!("cannot read the program from stdin: {e}"))?;
+            b
+        } else {
+            std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?
+        };
         // PostScript is bytes; a movie program is text. Latin-1 bytes in
         // strings survive as the characters they are.
         let text = String::from_utf8(bytes)

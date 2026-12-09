@@ -147,6 +147,9 @@ pub(crate) struct Ctx {
     pub signals: Signals,
     /// What the moment being drawn has read of the clock and the inputs.
     pub reads: crate::reads::Reads,
+    /// The step running promised `stepsettled` (#358). The engine clears
+    /// it before each tick.
+    pub step_settled: bool,
     /// Names `param` was asked for and the defaults given, for `info`.
     pub params_seen: BTreeMap<String, String>,
     /// Reels `reelduration` measured while the program's top level ran, with
@@ -168,6 +171,13 @@ pub(crate) struct Ctx {
     /// States `cellsteps` has computed, kept across frames: the answer is
     /// a function of the operands alone, the cache only saves the work.
     pub cells: crate::ca::Cache,
+    /// The layers `cachedlayer` drew, kept across frames: each a function
+    /// of its key alone, so the cache only saves the drawing.
+    pub layer_cache: crate::layercache::LayerCache,
+    /// The fixed parts of the worlds `worldnew` made, found again by their
+    /// contents; they never change, so a rollback cannot leave one stale.
+    /// A world's moving state is the program's (`crate::physics`).
+    pub worlds: Vec<std::rc::Rc<crate::physics::Statics>>,
     /// The particles of each open `particles` call, innermost last.
     pub particles: Vec<crate::particles::ParticleSet>,
     /// Planes opened by `onplane`, innermost last: where the plane is, and
@@ -312,12 +322,15 @@ impl Ctx {
             params: BTreeMap::new(),
             signals: Signals::default(),
             reads: crate::reads::Reads::default(),
+            step_settled: false,
             params_seen: BTreeMap::new(),
             comps: Vec::new(),
             particles: Vec::new(),
             gust_work: 0.0,
             cell_work: 0.0,
             cells: crate::ca::Cache::default(),
+            layer_cache: crate::layercache::LayerCache::default(),
+            worlds: Vec::new(),
             planes: Vec::new(),
             story_ids: 0,
             beat_sides: Vec::new(),
@@ -367,6 +380,17 @@ impl Ctx {
             r[3] = r[1];
         }
         r
+    }
+
+    /// What a `cachedlayer` key takes from the clock without reading the
+    /// time: the innermost scope's window and loop, and the step's length.
+    pub fn scope_shape(&self) -> [f64; 3] {
+        let s = self.scopes.last();
+        [
+            s.map_or(0.0, |s| s.dur),
+            s.map_or(0.0, |s| s.cycle),
+            self.dt,
+        ]
     }
 
     /// Keep a finished mask's buffer for the next one (a few at most).
@@ -466,6 +490,23 @@ impl Ctx {
         self.reads.promise_steady(if top { d } else { 0.0 });
     }
 
+    /// `place`: the instance's time and phase as the innermost clock gives
+    /// them. At the top of the movie's own scene that clock is the movie's,
+    /// so what is kept is only whether the instance is drawn (a probe): its
+    /// time is the component's own clock, and the component's reads of it
+    /// count. Anywhere else (inside a time scope or another component) it
+    /// is a read of the clock.
+    pub fn place_phase(&self, placing: crate::reads::Placing) -> (f64, crate::reads::PlacePhase) {
+        if self.scopes.len() <= 1 && self.comps.is_empty() {
+            let now = self.top_scope().t;
+            self.reads
+                .ask(crate::reads::Probe::Place(placing), &self.signals, now);
+            placing.phase(now)
+        } else {
+            placing.phase(self.scope().t)
+        }
+    }
+
     /// What the program reads of the host's inputs: `probe`'s answer at
     /// the moment, kept so a later frame can tell whether it would read
     /// the same. Signals are read on the movie's own clock.
@@ -527,6 +568,7 @@ impl Ctx {
         self.gust_work = 0.0;
         self.cell_work = 0.0;
         self.planes.clear();
+        self.layer_cache.begin_moment();
         self.beat_sides.clear();
         self.hint = None;
         self.failure = None;

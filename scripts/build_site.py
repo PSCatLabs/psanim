@@ -172,10 +172,13 @@ DOCS = [
     ("libraries/explain.html", "Diagrams, code, charts", "skills/psanim/references/explain.md", "Libraries"),
     ("libraries/ink.html", "Ink", "skills/psanim/references/ink.md", "Libraries"),
     ("libraries/storytelling.html", "Storytelling", "skills/psanim/references/storytelling.md", "Libraries"),
+    ("libraries/physics.html", "Physics: balls, pins, pockets", "skills/psanim/references/physics.md", "Libraries"),
+    ("libraries/pachinko.html", "Pachinko games", "skills/psanim/references/pachinko.md", "Libraries"),
     ("reference.html", "Vocabulary", None, "Reference"),
     ("guide/cli.html", "Command line", "docs/cli.md", "Reference"),
     ("guide/rust.html", "Rust API", "docs/rust.md", "Reference"),
     ("guide/browser.html", "Browser", "docs/wasm.md", "Reference"),
+    ("guide/stability.html", "Stability", "docs/STABILITY.md", "Reference"),
     ("guide/widgets.html", "Widgets: design", "docs/widgets.md", "Design"),
     ("guide/architecture.html", "Architecture", "docs/architecture.md", "Design"),
     ("guide/vocabulary-design.html", "The expressive vocabulary", "docs/vocabulary-design.md", "Design"),
@@ -191,11 +194,12 @@ BY_SOURCE["skills/psanim/references/vocabulary.md"] = "reference.html"
 BY_SOURCE["skills/psanim/references/vocabulary-libraries.md"] = "reference.html"
 BY_SOURCE["docs/gallery.md"] = "gallery.html"
 BY_SOURCE["web/widgets.html"] = "widgets.html"   # the live demo, copied to the site's root
+BY_SOURCE["web/visualizers.html"] = "visualizers.html"   # the visualizers page, likewise
 
 # The library chapters are a visual cookbook: every runnable example in
 # them is rendered and shown, looping, under its code.
-COOKBOOK = {"stage.md", "type.md", "explain.md", "ink.md", "storytelling.md"}
-LIBRARIES = "pkstage pkmotion pktype pkdiagram pkcode pkchart pkink pkfigure pkpixel".split()
+COOKBOOK = {"stage.md", "type.md", "explain.md", "ink.md", "storytelling.md", "physics.md", "pachinko.md"}
+LIBRARIES = "pkstage pkmotion pktype pkdiagram pkcode pkchart pkink pkfigure pkpixel pkaudio pkphysics pkpachinko".split()
 
 def with_films(text, stem):
     """Insert a marker after each runnable fence and render its film."""
@@ -248,6 +252,10 @@ def engine_id():
     return _ENGINE
 
 REPO_URL = "https://github.com/PSCatLabs/psanim"
+# Where the site is published. A Markdown link to a page of it (how the docs
+# link a page that has no Markdown source, such as pachinko.html, so the link
+# works on GitHub too) becomes a link within the site.
+SITE_URL = "https://pscatlabs.github.io/psanim/"
 
 def source_link(page, site_path, repo_path=None, text="source"):
     """A link that opens a PostScript file in the source dialog. `site_path`
@@ -290,6 +298,8 @@ def linker(page, source):
     """Rewrite a Markdown link between sources into a link between pages."""
     base = (ROOT / source).parent
     def link(href):
+        if href.startswith(SITE_URL):
+            return rel(page, href[len(SITE_URL):] or "index.html")
         if re.match(r"^[a-z]+:", href) or href.startswith("#"):
             return href
         path, _, frag = href.partition("#")
@@ -307,7 +317,7 @@ def linker(page, source):
 def shell(page, title, body, toc=None, wide=False):
     nav = []
     top = [("index.html", "psanim"), ("gallery.html", "Gallery"), ("guide/writing.html", "Guide"),
-           ("widgets/mac.html", "Widgets"),
+           ("widgets/mac.html", "Widgets"), ("visualizers.html", "Visualizers"), ("pachinko.html", "Pachinko"),
            ("reference.html", "Reference"), ("playground.html", "Playground"), ("guide/architecture.html", "Design")]
     mark = f'<img src="{rel(page, "img/logo-mark.png")}" alt="" width="28" height="28">'
     top_html = "".join(
@@ -488,6 +498,18 @@ def gallery_pieces():
                 else (len(GALLERY_ORDER), p["name"]))
     return pieces
 
+def piece_files(p):
+    """The piece's other program files (a playlist, the scenes or components it
+    places), copied beside its film so the source dialog can open them: the
+    playlists first, then the PostScript files, by name."""
+    d, n = p["src"].parent, p["name"]
+    files = sorted(d.glob("*.playlist")) + sorted(f for f in d.glob("*.ps") if f.name != f"{n}.ps")
+    out = SITE / "gallery" / n
+    out.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.copy(f, out / f.name)
+    return [f.name for f in files]
+
 def duration_text(seconds):
     """Seconds the way the table shows them: one decimal at most, none if whole ("37.6 s", "41 s")."""
     return f"{round(seconds, 1):g} s"
@@ -542,6 +564,9 @@ def build_gallery():
                      + "</dl>")
         source = highlight_ps(p["src"].read_text())
         lines = p["src"].read_text().count("\n")
+        files = piece_files(p)
+        others = ("" if not files else '\n<p class="links">Its other files: ' + " · ".join(
+            source_link("gallery.html", f"gallery/{n}/{f}", f"gallery/{n}/{f}", text=html.escape(f)) for f in files) + "</p>")
         cards.append(f"""<article class="piece" id="{n}">
 <div class="media">{media}</div>
 <div class="about">
@@ -550,7 +575,7 @@ def build_gallery():
 {facts}
 <div class="readme">{readme_html}</div>
 <pre class="code cmd"><code>{html.escape(render_cmd(p))}</code></pre>
-<p class="links">{source_link("gallery.html", f"gallery/{n}/{n}.ps", f"gallery/{n}/{n}.ps")} · <a href="gallery/{n}/sheet.png">contact sheet</a> · <a href="gallery/{n}/poster.png">still</a> · <a href="gallery/{n}/{n}.mp4">mp4</a>{' · <a href="gallery/' + n + '/' + n + '.gif">gif</a>' if (SITE / "gallery" / n / f"{n}.gif").exists() else ''}</p>
+<p class="links">{source_link("gallery.html", f"gallery/{n}/{n}.ps", f"gallery/{n}/{n}.ps")} · <a href="gallery/{n}/sheet.png">contact sheet</a> · <a href="gallery/{n}/poster.png">still</a> · <a href="gallery/{n}/{n}.mp4">mp4</a>{' · <a href="gallery/' + n + '/' + n + '.gif">gif</a>' if (SITE / "gallery" / n / f"{n}.gif").exists() else ''}</p>{others}
 </div>
 <details class="source"><summary>{n}.ps · {lines} lines of PostScript</summary><pre class="code lang-postscript"><code>{source}</code></pre></details>
 </article>""")
@@ -584,6 +609,8 @@ def build_home(pieces):
     for name in ["architecture", "lifecycle", "timescopes"]:
         body = body.replace("{{" + name.upper() + "}}", part(name + ".svg.html"))
     body = body.replace("{{WORDS}}", str(len(API)))
+    body = body.replace("{{LIBRARIES}}", "".join(
+        f'<a class="btn" href="{out}">{html.escape(name)}</a>' for out, name, _, g in DOCS if g == "Libraries"))
     write("index.html", shell("index.html", "Programmable animation in PostScript", body, wide=True))
 
 def build_playground():
@@ -598,6 +625,51 @@ def build_playground():
     examples["Printing (what it prints shows below)"] = part("printing.ps")
     body = part("playground.html").replace("{{EXAMPLES}}", json.dumps(examples))
     write("playground.html", shell("playground.html", "Playground", body, wide=True))
+
+# The pachinko page: the widget, live, and its scripted session as a film.
+PACHINKO = "widgets/pachinko.ps"
+PACHINKO_SESSION = "widgets/pachinko-session.csv"
+PACHINKO_ARGS = ["--duration", "30", "--scale", "2"]   # the session's 30 s, sharp on a high-density screen
+PACHINKO_POSTER = "15"                                    # the jackpot, paying out
+
+def pachinko_film():
+    """Render the session into site/pachinko/ when the widget, the session or
+    the engine changed since the last build (a few seconds; CI keeps no copy
+    of site/pachinko, so a published build renders it every time). True if
+    the film is there."""
+    dest = SITE / "pachinko"
+    dest.mkdir(exist_ok=True)
+    mp4, poster, stamp = dest / "session.mp4", dest / "session.png", dest / ".key"
+    h = hashlib.sha256(engine_id().encode())
+    for part_ in [(ROOT / PACHINKO).read_bytes(), (ROOT / PACHINKO_SESSION).read_bytes(),
+                  " ".join(PACHINKO_ARGS + [PACHINKO_POSTER]).encode()]:
+        h.update(hashlib.sha256(part_).digest())
+    key = h.hexdigest()
+    if mp4.exists() and poster.exists() and stamp.exists() and stamp.read_text() == key:
+        return True
+    stamp.unlink(missing_ok=True)
+    common = [str(ROOT / PACHINKO), "--signals", str(ROOT / PACHINKO_SESSION), *PACHINKO_ARGS, "-q"]
+    for cmd in ([str(PSANIM), "render", *common, "-o", str(mp4)],
+                [str(PSANIM), "frame", *common, "--at", PACHINKO_POSTER, "-o", str(poster)]):
+        done = subprocess.run(cmd, capture_output=True, text=True)
+        if done.returncode != 0:
+            print(f"  (pachinko film failed: {done.stderr.strip()[:200]})")
+            return False
+    stamp.write_text(key)
+    return True
+
+def build_pachinko():
+    # The program the page plays, and the session, where the source link finds them.
+    (SITE / "widgets").mkdir(exist_ok=True)
+    for f in [PACHINKO, PACHINKO_SESSION]:
+        shutil.copy(ROOT / f, SITE / f)
+    film = ('<video controls loop muted playsinline preload="none" poster="pachinko/session.png" src="pachinko/session.mp4" '
+            'aria-label="A recorded pachinko session, ending in a jackpot"></video>') if pachinko_film() else \
+        '<p class="missing">The film was not rendered in this build.</p>'
+    cmd = f"psanim render {PACHINKO} --signals {PACHINKO_SESSION} {' '.join(PACHINKO_ARGS)} -o session.mp4"
+    body = (part("pachinko.html").replace("{{SOURCE}}", source_link("pachinko.html", PACHINKO, PACHINKO, text="view the source"))
+            .replace("{{FILM}}", film).replace("{{CMD}}", html.escape(cmd)))
+    write("pachinko.html", shell("pachinko.html", "Pachinko", body, wide=True))
 
 def build_eval():
     """The model comparison: the same briefs given to several models, each
@@ -646,23 +718,54 @@ def copy_assets():
     # Pictures the guide pages show (Markdown images under docs/img/widgets/).
     shutil.copytree(ROOT / "docs/img/widgets", SITE / "img/widgets", dirs_exist_ok=True)
     shutil.copy(ROOT / "scripts/site/source-viewer.js", SITE / "source-viewer.js")
-    for f in ["psanim.js", "player.js", "drivers.js", "widget.js", "widget-core.js", "widget-worker.js"]:
+    for f in ["psanim.js", "player.js", "drivers.js", "widget.js", "widget-core.js", "widget-worker.js",
+              "audio-feed.js", "audio-analysis.js", "audio-worklet.js"]:
         shutil.copy(ROOT / "web" / f, SITE / f)
-    # The widgets demo is a page of web/ as written; on the site it gets the favicon too,
-    # unless it already links an icon of its own.
-    demo = (ROOT / "web/widgets.html").read_text()
-    if not re.search(r'<link[^>]*\brel=["\']?(shortcut )?icon\b', demo, re.I):
-        if "</head>" in demo:
-            demo = demo.replace("</head>", '<link rel="icon" href="img/favicon.ico" sizes="32x32">\n'
-                                '<link rel="icon" href="img/favicon-32.png" type="image/png">\n</head>', 1)
-        else:
-            print("  (web/widgets.html has no </head>: copied without the favicon)")
-    (SITE / "widgets.html").write_text(demo)
+    # The widgets demo and the visualizers page are pages of web/ as written;
+    # on the site they get the favicon too, unless they already link an icon of their own.
+    for page in ["widgets.html", "visualizers.html"]:
+        demo = (ROOT / "web" / page).read_text()
+        if not re.search(r'<link[^>]*\brel=["\']?(shortcut )?icon\b', demo, re.I):
+            if "</head>" in demo:
+                demo = demo.replace("</head>", '<link rel="icon" href="img/favicon.ico" sizes="32x32">\n'
+                                    '<link rel="icon" href="img/favicon-32.png" type="image/png">\n</head>', 1)
+            else:
+                print(f"  (web/{page} has no </head>: copied without the favicon)")
+        (SITE / page).write_text(demo)
+    # The visualizers the page lists: the programs of widgets/visualizers/ and their list.
+    viz = SITE / "visualizers"
+    viz.mkdir(exist_ok=True)
+    names = sorted(f.stem for f in (ROOT / "widgets/visualizers").glob("*.ps"))
+    for n in names:
+        shutil.copy(ROOT / f"widgets/visualizers/{n}.ps", viz / f"{n}.ps")
+    (viz / "index.json").write_text(json.dumps(names))
     wasm = ROOT / "web/psanim.wasm"
     if wasm.exists():
         shutil.copy(wasm, SITE / "psanim.wasm")
     else:
         print("  (no web/psanim.wasm: run scripts/build_wasm.sh for the live player)")
+
+# Cloudflare Web Analytics (#367): page views and referrers for every page of
+# the site. The token is public by design: it ships in the page.
+ANALYTICS = ("<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' "
+             "data-cf-beacon='{\"token\": \"210a089c8c58406d8dd0d184a8e6133c\"}'></script><!-- End Cloudflare Web Analytics -->")
+
+def add_analytics():
+    """Put the analytics snippet once in every page, just before </body>,
+    whether the page was generated or copied as written; then check that each
+    has it exactly once, there. Run last: it covers every .html under site/."""
+    bad = []
+    for f in sorted(SITE.rglob("*.html")):
+        text = f.read_text()
+        if ANALYTICS not in text and "</body>" in text:
+            i = text.rindex("</body>")
+            text = text[:i] + ANALYTICS + "\n" + text[i:]
+            f.write_text(text)
+        end = text.rfind("</body>")
+        if text.count(ANALYTICS) != 1 or end < 0 or not text[:end].rstrip().endswith(ANALYTICS):
+            bad.append(str(f.relative_to(SITE)))
+    if bad:
+        sys.exit("the analytics snippet is not once, just before </body>, in: " + ", ".join(bad))
 
 def main():
     if not PSANIM.exists():
@@ -674,7 +777,9 @@ def main():
     pieces = build_gallery()
     build_home(pieces)
     build_playground()
+    build_pachinko()
     build_eval()
+    add_analytics()
     pages = len(list(SITE.rglob("*.html")))
     print(f"site: {pages} pages in {SITE.relative_to(ROOT)}/ (serve with: python3 -m http.server -d site 8000)")
 

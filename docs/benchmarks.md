@@ -114,6 +114,40 @@ byte the same, and the two EPYC 7763 runs agree with each other but differ
 from those in 35 of 46 MP4s. The stills match; x264 writes different
 bytes on that CPU.
 
+### Across runners
+
+Since #151's second part the films render on up to four runners at
+once (`.github/workflows/pages.yml`: plan, shards, assemble). Measured
+on pull request #399, 2026-12-08, every film rendered (the PR changed
+`build_gallery.sh`, which every key hashes):
+
+| Shard | CPU | Films | Render step | CPU s | Cores busy |
+|--:|---|--:|--:|--:|--:|
+| 1 | EPYC 9V74 | murmuration alone | 491 s | 516 | 0.26 |
+| 2 | EPYC 9V74 | 15 | 507 s | 1867 | 0.92 |
+| 3 | Xeon Platinum 8370C | 15 | 679 s | 2570 | 0.95 |
+| 4 | EPYC 7763 | 15 | 615 s | 2261 | 0.92 |
+
+The whole run ([48170933418](https://github.com/PSCatLabs/psanim/actions/runs/48170933418))
+took 14.2 minutes from start to the Pages artifact: about one minute
+before the shards render (plan 8 s; a shard's ffmpeg about 15 s and its
+CLI build about 30 s from the shared Rust cache), the slowest shard's
+11.3 minutes of render, and 1.8 minutes to assemble and build the site.
+The last single-runner run of the same main, the nightly
+[48109159392](https://github.com/PSCatLabs/psanim/actions/runs/48109159392)
+on an EPYC 9V74, took 34 minutes, 28.4 of them rendering (1701 s).
+
+The floor is the slowest shard: hosted runners differ by half again in
+speed, and the plan shares films by the previous run's CPU seconds, not
+by the CPU a shard draws. Murmuration alone took 491 s, so with #94
+(sheets and posters without replaying a stateful film) the other
+shards are the tail.
+
+With nothing to render (run
+[48173690976](https://github.com/PSCatLabs/psanim/actions/runs/48173690976),
+the same films from the cache), no shard starts and the run takes 3.4
+minutes, the assemble job's site build most of it.
+
 ## The cost of the model
 
 Measured while choosing the design (a small scene, 1280x720, one thread):
@@ -229,6 +263,62 @@ to 58, so loose):
 
 No difference shows through the noise; the last probe bounds the
 per-operator cost at a few nanoseconds a call at most.
+
+## PSCat 0.8.0 and the chalk films (#1, #187)
+
+Moving from PSCat `dbc1f1d` (0.7.1, git) to 0.8.0 from crates.io brought
+drykit's native catch and knuckles (PSCatLabs/pscat#1587, #1604, #1608),
+byte-identical output, and halved the chalk films' cost. Measured on
+2026-12-07 with `psanim bench gallery/<film>/<film>.ps` (defaults: 48
+frames at 1280x720, persistent), "before" built from `main` at
+`5a8e8bc` and "after" from the #1 branch (the same engine source but for
+the PNG encoder and a warning's wording), both on Rust 1.100.1, three rounds with before and after interleaved,
+on the Apple M4 (10 cores, 16 GB) above under macOS 27.2. **Not a quiet
+machine**: other sessions were building and rendering (load average about
+14), so read the ratios, not the absolute times.
+
+| Film | | Before (3 rounds) | After (3 rounds) | Ratio |
+|---|---|---|---|---|
+| chalk-proof | load | 728, 848, 829 ms | 399, 355, 344 ms | about 2.2x |
+| | heaviest frame | 832, 924, 711 ms | 376, 342, 336 ms | about 2.3x |
+| | mean frame | 22.7, 26.7, 19.9 ms | 10.8, 10.1, 9.9 ms | about 2.2x |
+| chalk-lecture | load | 556, 561, 566 ms | 300, 302, 307 ms | about 1.85x |
+| | heaviest frame | 553, 568, 563 ms | 287, 293, 296 ms | about 1.9x |
+| | mean frame | 15.5, 15.8, 15.8 ms | 8.8, 8.5, 8.5 ms | about 1.8x |
+
+The median frame (about 0.2 ms either way) is a frame that adds no
+stroke: a persistent movie draws each stroke once, so the cost sits in
+the load and the frames where strokes appear. The drychalk row of
+"PSCat's libraries, per frame" above predates this move.
+
+## Kept stroke rasters: `cachedlayer` (#171)
+
+Chalk Proof reveals a stroke that spans several frames by drawing it
+whole on each of them, clipped to what the chalk covered. Since #171 it
+wraps that drawing in `cachedlayer`: the chalk is built once and its
+pixels are put down through each later frame's clip. Measured on
+2026-12-07 with `psanim bench <film> --count 1110` (every frame,
+persistent, one thread), "before" being `main` at `6913e11` with its own
+Chalk Proof and "after" being the #171 branch with the edited film.
+Machine: Apple M4 (10 cores, 16 GB), macOS 27.2, Rust 1.100.1. The
+machine was shared, with load averages 12 to 23 while gallery renders
+ran. Read the ratios, not the absolute times.
+
+| Chalk Proof | Mean frame | Whole film (mean x 1110) |
+|---|---|---|
+| before, three runs (1 alone, 2 alternated with after) | 29.8, 32.7, 34.5 ms | 33 to 38 s |
+| after, three runs | 3.76, 3.82, 3.93 ms | 4.2 to 4.4 s |
+| floor: each stroke drawn once, on its last frame (wrong picture) | 3.48 ms | 3.9 s |
+
+That is about 8 to 9 times faster, close to the floor, where the only
+cost left is the strokes themselves and the board. The film is not byte
+for byte the same: chalk drawn on a transparent layer and put down
+rounds differently from chalk laid straight on the board. On the last
+frame 16,483 of 921,600 pixels differ, by at most 24 levels, along stroke
+grain. Two blind before-and-after reviews, labels swapped, scored the
+versions the same (6.5 of 10 each) and saw no difference at normal size.
+No other film uses the word, and the whole gallery's other films hash
+the same frame for frame.
 
 ## What these numbers are not
 

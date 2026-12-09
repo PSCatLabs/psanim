@@ -404,7 +404,7 @@ A new grid for `cellsteps`: a string of one byte per cell, row after row from th
 
 `cells cols opts n  cellsteps  cells'`
 
-Generation n of a grid `cols` wide: the rule applied n times, natively. opts is the rule or a dictionary of /Rule and /Edge: /dead (the default: dead cells beyond the edge, where a glider becomes a block), /wrap (a torus), or /open (an open plane as near as a grid gets: a lone glider that nears the edge is taken off, as it would fly away for ever; exact while nothing else reaches the edge). A rule is a name (/life /highlife /seeds /daynight /maze /replicator /lifewithoutdeath, or /brain for Brian's Brain) or births and survivals as text ((B3/S23)). A pure function of its operands: a film asks for `now rate mul` and gets that generation however it seeks. States already computed are remembered, so the next frame's generation costs one step, not all of them. Capped at 2048 x 2048 cells and about a billion cell updates a frame, and charged to the budgets.
+Generation n of a grid `cols` wide: the rule applied n times, natively. opts is the rule or a dictionary of /Rule and /Edge: /dead (the default: dead cells beyond the edge, where a glider becomes a block), /wrap (a torus), or /open (an open plane as near as a grid gets: a lone glider that nears the edge is taken off, as it would fly away for ever; exact while nothing else reaches the edge). A rule is a name (/life /highlife /seeds /daynight /maze /replicator /lifewithoutdeath, or /brain for Brian's Brain) or births and survivals as text ((B3/S23)). A pure function of its operands: a film asks for `now rate mul` and gets that generation however it seeks. States already computed are remembered, so the next frame's generation costs one step, not all of them, and a render's threads share them. Capped at 2048 x 2048 cells and about a billion cell updates a frame, and charged to the budgets: a cold seek (`frame --at` far into a long film) pays for every generation before it, and the error says so.
 
 ### `cellrows`
 
@@ -571,6 +571,12 @@ Draw proc out of focus. The blur stays inside the clip in force when it begins (
 `radius strength proc  glowing  -`
 
 Draw proc with a halo of light. Try 8 1 for solid shapes, 24 1.6 for thin strokes. The halo stays inside the clip in force when it begins. Not inside a PSCat begingroup (groupnesting): put the group inside proc.
+
+### `cachedlayer`
+
+`key proc  cachedlayer  -`
+
+Draw proc once on a layer of its own, with no clip and no current path, keep its pixels under key, and put them down through the clip in force; the next call with the same key (this frame or any later one) only puts them down. For a textured stroke revealed through a clip that grows each frame (chalk, paint): the texture is built once, not once a frame. key is a number, name, string or an array of them that names everything proc draws from (a stroke's index and seed); the graphics state proc inherits (CTM, colour, alpha, blend mode, line width, dash, caps, joins, flatness, font and its encoding, the rand seed), the time scope's length, the viewport and the component instance are added to it for you. The picture is the layer's composited at full opacity, as beginlayer ... 1 endlayer would give it. proc runs inside save/restore, so what it defines is forgotten; rand goes on as if it had not run; it must leave the operand and dictionary stacks as it found them and close any layer it opens. A proc that reads the clock, a signal or rand is drawn every time and never kept; what proc prints is printed only when it is drawn. A frame is the same whether its pictures were kept or not (seeking, threads, any budget); `psanim check` draws proc on every call and fails if a key gave two pictures. Each movie keeps up to 64 MiB, least recently used out first. Not inside a PSCat begingroup (groupnesting).
 
 ### `crossfade`
 
@@ -820,6 +826,12 @@ How many events on track name have happened so far.
 
 The host's signal name as it was dt seconds ago, interpolated between readings: the recent past of a recording, or of a live signal its host records (`Movie::record_signal`). `/cpu 0.5 signalago` reads half a second late, so a value updated once a second glides instead of stepping.
 
+### `signalat`
+
+`/name t  signalat  num`
+
+The host's signal name at movie time t, a fixed moment: a beat's time, a cursor. Interpolated between readings (the first value before the first, the last after the last), 0 for a signal the host did not give. The same as `/name t t 2 signalbetween 0 get`, as one input read, so a quiet frame may ask: `/audio.level beat signalat` is the loudness at that beat. `signalago` is the same read relative to now.
+
 ### `signalseries`
 
 `/name span n  signalseries  [ v ... ]`
@@ -830,7 +842,7 @@ n readings of signal name spread over the last span seconds, oldest first, the l
 
 `/name t0 t1 n  signalbetween  [ v ... ]`
 
-n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide.
+n readings of signal name evenly spaced from movie time t0 to t1, both included: a fixed stretch of a recording (a day replayed behind a cursor), or a window aligned to a grid so samples do not slide. n is 1 to 100000; one reading is the one at t1 (see `signalat`).
 
 ### `signalbank`
 
@@ -856,6 +868,12 @@ Whether the host gave a signal of that name: to draw a "no data" state instead o
 
 A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).
 
+### `stepsettled`
+
+`-  stepsettled  -`
+
+In a simulation's `step`: a promise to a live host that the ticks after this one change nothing the scene shows, as long as the signals and events this tick read answer the same (a physics world whose balls all rest, nothing left to spawn, no glow still fading). The host can then sleep through the frames (`Movie::unchanged_at`) instead of drawing every one, and wakes when an input the tick read changes (read `/click eventcount` in every tick, not only some) or the scene's own reads do. Nothing is skipped: the frame drawn on waking runs every tick up to its time. The engine believes it only after two frames drawn under it at different ticks came out the same picture, so a step that promises while it still moves keeps drawing; past that it trusts the program: promise only while the next ticks would change nothing shown. Say it again each tick it holds. Outside a stateful movie's step it does nothing; it changes nothing offline.
+
 ## Viewports and libraries
 
 ### `within`
@@ -874,7 +892,7 @@ Run proc, which draws for a canvas w by h, scaled to fit inside the box and cent
 
 `/library  use  -`
 
-Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api --lib pkmotion` lists one's words.
+Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel /pkaudio /pkphysics /pkpachinko. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api --lib pkmotion` lists one's words.
 
 ## Components: movies placed inside movies
 
@@ -882,7 +900,7 @@ Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkc
 
 `/name dict-or-(file.ps)-or-/entry  component  -`
 
-Define a component and set up its first instance under the same name. A name is an entry of the catalog of ready-made elements (`psanim catalog` lists them: /busy /spinner component). A component is written like a movie: from a file, the file's own `animation` declaration, setup and `scene`; inline, a dictionary with the declaration's keys (/Size, /Duration, /Loop, /Seed, /Background) and /Setup { } and /Scene { }. Its setup runs once, in a dictionary of its own, so its names do not reach the movie or another instance; inside it `width`, `height`, `duration`, `globaltime`, `movieseed` and `param` are the component's. A file name is read from the movie's own directory. Call it in setup.
+Define a component and set up its first instance under the same name. A name is an entry of the catalog of ready-made elements (`psanim catalog` lists them: /busy /spinner component), or one of the audio visualizers of widgets/visualizers/, compiled in, as /viz- and its name (/neon /viz-neon component), which works in every host, the browser and the Mac's included. A component is written like a movie: from a file, the file's own `animation` declaration, setup and `scene`; inline, a dictionary with the declaration's keys (/Size, /Duration, /Loop, /Seed, /Background) and /Setup { } and /Scene { }. Its setup runs once, in a dictionary of its own, so its names do not reach the movie or another instance; inside it `width`, `height`, `duration`, `globaltime`, `movieseed` and `param` are the component's. A file name is read from the movie's own directory. Call it in setup.
 
 ### `instance`
 
@@ -894,7 +912,7 @@ Another instance of a component or a catalog entry, set up again: /Seed for its 
 
 `/name opts  place  -`
 
-Draw an instance into the scene. opts (all optional): /At the movie time it starts (0), /Speed (1), /Box [x y w h] its declared size is fitted into (the whole view), /Before /hide or /hold (its first frame), /After /hide /hold (its last frame) or /loop (default /loop if it declared /Loop true, else /hide). Inside, `now` and `globaltime` run from 0 at /At. It paints its /Background only if it declares one. Blur and glow radii inside it are in its own units, so they scale with its box. Place the same instance as often as you like: each placement is drawn from its own time.
+Draw an instance into the scene. opts (all optional): /At the movie time it starts (0), /Speed (1), /Box [x y w h] its declared size is fitted into (the whole view), /Before /hide or /hold (its first frame), /After /hide /hold (its last frame), /loop, or /run (its time runs on past its end, as a live host runs a movie's clock: for a widget such as a visualizer, which reads the past at its own `now`) (default /loop if it declared /Loop true, else /hide). Inside, `now` and `globaltime` run from 0 at /At. It paints its /Background only if it declares one. Blur and glow radii inside it are in its own units, so they scale with its box. Place the same instance as often as you like: each placement is drawn from its own time.
 
 ### `componentduration`
 

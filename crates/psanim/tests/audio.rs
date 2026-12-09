@@ -179,6 +179,63 @@ fn each_click_is_one_onset() {
     }
 }
 
+/// Sustained music (#315): each note over the ringing of the ones before
+/// is one onset, though the level hardly moves.
+#[test]
+fn each_sustained_note_is_one_onset() {
+    for rate in [48_000, 44_100] {
+        let got = fx::onsets(&fx::notes(rate), rate);
+        let want = fx::note_times();
+        assert_eq!(got.len(), want.len(), "{rate}: {got:?}");
+        for (got, want) in got.iter().zip(&want) {
+            assert!(
+                (got - want).abs() <= fx::ONSET_TOLERANCE,
+                "{rate}: onset at {got} for the note at {want}"
+            );
+        }
+    }
+}
+
+/// No decision on the fixtures sits near the threshold, so a producer
+/// whose FFT rounds differently finds the same onsets: every onset clears
+/// it by a third, and no other frame that could be one comes within a
+/// tenth of it (the sweep's nearest, as it enters the top bands, is 0.87
+/// of it).
+#[test]
+fn the_onset_decisions_have_margin() {
+    for (name, sound) in [
+        ("clicks", fx::clicks(fx::RATE)),
+        ("notes", fx::notes(fx::RATE)),
+        ("sweep", fx::sweep(fx::RATE)),
+    ] {
+        let flux = fx::onset_flux(&sound, fx::RATE);
+        let onsets: Vec<usize> = fx::onsets_of_flux(&flux)
+            .iter()
+            .map(|t| (t * audio::ROWS_PER_SECOND).round() as usize)
+            .collect();
+        for (i, &f) in flux.iter().enumerate() {
+            let from = i.saturating_sub(audio::ONSET_MEAN_FRAMES);
+            let mean = flux[from..i].iter().sum::<f64>() / audio::ONSET_MEAN_FRAMES as f64;
+            let ratio = f / (audio::ONSET_FLOOR + audio::ONSET_RATIO * mean);
+            let peak = flux[i.saturating_sub(audio::ONSET_HOLD_FRAMES)..i]
+                .iter()
+                .all(|&b| f >= b)
+                && f > flux.get(i + 1).copied().unwrap_or(0.0);
+            if onsets.contains(&i) {
+                assert!(
+                    ratio >= 1.33,
+                    "{name}: the onset at frame {i} clears by {ratio}"
+                );
+            } else if peak {
+                assert!(
+                    ratio <= 0.9,
+                    "{name}: frame {i} comes within {ratio} of an onset"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn the_wav_writer_writes_a_header_and_samples() {
     let w = fx::wav(&[0.0, 1.0, -1.0], 48_000);
@@ -198,21 +255,7 @@ fn a_sixteen_bar_movie_shows_the_sweep_moving_left_to_right() {
     let a = fx::analyze(&fx::sweep(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
     let csv = a.csv();
     if let Some(dir) = std::env::var_os("PSANIM_AUDIO_FIXTURE") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("sweep.csv"), &csv).unwrap();
-        std::fs::write(
-            dir.join("sweep.wav"),
-            fx::wav(&fx::sweep(fx::RATE), fx::RATE),
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("clicks.wav"),
-            fx::wav(&fx::clicks(fx::RATE), fx::RATE),
-        )
-        .unwrap();
-        let c = fx::analyze(&fx::clicks(fx::RATE), fx::RATE, 16, Window::Hann, 4096);
-        std::fs::write(dir.join("clicks.csv"), c.csv()).unwrap();
+        fx::write_files(std::path::Path::new(&dir));
     }
     let signals = Signals::from_csv(&csv).unwrap();
     assert_eq!(signals.value(audio::BANDS, 9.0), Some(16.0));
@@ -259,4 +302,167 @@ fn a_window_coarser_than_the_lowest_band_cannot_meet_the_contract() {
     );
     assert!(48_000.0 / 2048.0 > e[1] - e[0]);
     assert!((a.rows[25].bands[0] - 1.0).abs() > fx::BAND_TOLERANCE);
+}
+
+// --- Waveforms (#289) ---
+
+/// A steady sine, at both common rates: the bank starts at a rising zero
+/// crossing (it is the sine from phase 0, within a sample), and banks taken
+/// at other times agree, so the trace stands still.
+#[test]
+fn a_steady_sine_stands_still_in_the_waveform_banks() {
+    for rate in [48_000u32, 44_100] {
+        let step = audio::wave_step(rate as f64);
+        let hz = 220.0;
+        let s = fx::tone(rate, hz, fx::AMPLITUDE, 1.0);
+        let (first, right) = fx::wave_bank(&s, &s, rate, rate as usize / 2);
+        assert_eq!(first.len(), audio::WAVE_POINTS);
+        assert_eq!(first, right, "a mono sound reads the same on both sides");
+        // The sine from phase 0, each point the mean of `step` samples.
+        let tau = std::f64::consts::TAU;
+        let want: Vec<f64> = (0..audio::WAVE_POINTS)
+            .map(|k| {
+                (0..step)
+                    .map(|j| fx::AMPLITUDE * (tau * hz * (k * step + j) as f64 / rate as f64).sin())
+                    .sum::<f64>()
+                    / step as f64
+            })
+            .collect();
+        for (k, (a, b)) in first.iter().zip(&want).enumerate() {
+            assert!(
+                (a - b).abs() < fx::WAVE_STEADY_TOLERANCE,
+                "{rate}: point {k} is {a}, the sine from 0 is {b}"
+            );
+        }
+        for end in [
+            rate as usize * 6 / 10,
+            rate as usize * 7 / 10 + 13,
+            rate as usize - 1,
+        ] {
+            let (other, _) = fx::wave_bank(&s, &s, rate, end);
+            for (a, b) in first.iter().zip(&other) {
+                assert!((a - b).abs() < fx::WAVE_STEADY_TOLERANCE, "{rate} at {end}");
+            }
+        }
+    }
+}
+
+/// Stereo: the two banks are the two channels of one window. In antiphase
+/// the mid signal is silent and has no crossing, so the window is the
+/// newest; the banks are still each other's negatives.
+#[test]
+fn the_waveform_banks_are_the_two_channels() {
+    let l = fx::tone(48_000, 330.0, 0.5, 0.5);
+    let r: Vec<f32> = l.iter().map(|x| -x).collect();
+    let (bl, br) = fx::wave_bank(&l, &r, 48_000, 20_000);
+    assert!(bl.iter().any(|v| v.abs() > 0.4));
+    for (a, b) in bl.iter().zip(&br) {
+        assert_eq!(*a, -b);
+    }
+    // The newest window: its last point is the mean of the last 8 samples.
+    let last: f64 = (20_000 - 8..20_000).map(|i| l[i] as f64).sum::<f64>() / 8.0;
+    assert!((bl[audio::WAVE_POINTS - 1] - last).abs() < 1e-12);
+}
+
+/// Silence, digital or below the floor, reads exactly 0; so does the start
+/// of a sound, before there is any.
+#[test]
+fn silence_reads_zero_in_the_waveform_banks() {
+    let zero = vec![0.0; audio::WAVE_POINTS];
+    for amp in [0.0, 0.0009] {
+        let s = fx::tone(48_000, 1000.0, amp, 0.2);
+        assert_eq!(
+            fx::wave_bank(&s, &s, 48_000, 9000),
+            (zero.clone(), zero.clone())
+        );
+    }
+    let s = fx::tone(48_000, 1000.0, 0.5, 0.2);
+    assert_eq!(
+        fx::wave_bank(&s, &s, 48_000, 0),
+        (zero.clone(), zero.clone())
+    );
+    let (l, _) = fx::wave_bank(&s, &s, 48_000, 9000);
+    assert!(l.iter().any(|v| v.abs() > 0.1));
+}
+
+/// The stereo WAV writer: two channels, interleaved.
+#[test]
+fn the_stereo_wav_writer_interleaves() {
+    let w = fx::wav_stereo(&[1.0, 0.0], &[-1.0, 0.5], 48_000);
+    assert_eq!(u16::from_le_bytes([w[22], w[23]]), 2);
+    assert_eq!(u32::from_le_bytes(w[28..32].try_into().unwrap()), 192_000);
+    assert_eq!(w.len(), 44 + 8);
+    let s = |i: usize| i16::from_le_bytes([w[44 + 2 * i], w[45 + 2 * i]]);
+    assert_eq!((s(0), s(1), s(2), s(3)), (32767, -32767, 0, 16384));
+}
+
+/// A measurement, not a check (#315): `PSANIM_MEASURE=song.f32` (raw
+/// 32-bit float mono samples at 48 kHz, as `ffmpeg -ac 1 -ar 48000 -f
+/// f32le` writes them) through the reference producer and pkaudio's beat
+/// rule, recorded as a live feed would; prints the onsets and beats a
+/// minute and writes the beat times beside the file (and with
+/// `PSANIM_MEASURE_CSV=1` the analysis, as a `--signals` CSV).
+#[test]
+#[ignore]
+fn measure_onsets_and_beats() {
+    let Some(path) = std::env::var_os("PSANIM_MEASURE") else {
+        return;
+    };
+    let bytes = std::fs::read(&path).unwrap();
+    let samples: Vec<f32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect();
+    let a = fx::analyze(&samples, fx::RATE, 16, Window::Hann, 4096);
+    let seconds = samples.len() as f64 / fx::RATE as f64;
+    let src = "<< /Size [8 8] /Duration 100000 /FPS 30 >> animation /pkaudio use
+               /scene { audiobeats == sinceaudiobeat == } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let (mut row, mut onset) = (0, 0);
+    let mut beat_times = Vec::new();
+    let mut last = 0;
+    for f in 0..(seconds * 30.0) as usize {
+        let g = f as f64 / 30.0;
+        // Readings arrive 50 ms after the moment they describe.
+        while row < a.rows.len() && a.rows[row].t <= g - 0.05 {
+            let r = &a.rows[row];
+            m.record_signal_bank(audio::BAND, r.t, &r.bands);
+            m.record_signal(audio::LEVEL, r.t, r.level);
+            row += 1;
+        }
+        while onset < a.onsets.len() && a.onsets[onset] <= g - 0.03 {
+            m.push_event(audio::ONSET, a.onsets[onset]);
+            onset += 1;
+        }
+        m.render_at(g).unwrap();
+        let out = m.take_output();
+        let mut words = out.split_whitespace();
+        let n: usize = words.next().unwrap().parse().unwrap();
+        let since: f64 = words.next().unwrap().parse().unwrap();
+        if n > last {
+            beat_times.push(g - since);
+            last = n;
+        }
+    }
+    let per_min = |n: usize| n as f64 / seconds * 60.0;
+    let gaps: Vec<f64> = beat_times.windows(2).map(|w| w[1] - w[0]).collect();
+    let mut sorted = gaps.clone();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+    println!(
+        "{}: {seconds:.1} s, {} onsets ({:.0} a minute), {} beats ({:.0} a minute), median beat gap {median:.3} s ({:.1} bpm)",
+        std::path::Path::new(&path).display(),
+        a.onsets.len(),
+        per_min(a.onsets.len()),
+        last,
+        per_min(last),
+        60.0 / median.max(1e-9)
+    );
+    let out: String = beat_times.iter().map(|t| format!("{t:.3}\n")).collect();
+    std::fs::write(format!("{}.beats", path.to_string_lossy()), out).unwrap();
+    if std::env::var_os("PSANIM_MEASURE_CSV").is_some() {
+        std::fs::write(format!("{}.csv", path.to_string_lossy()), a.csv()).unwrap();
+    }
 }

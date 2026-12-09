@@ -1,0 +1,315 @@
+%!PS
+% abyss: a pachinko game on pkpachinko (#363). Our own design: a deep-sea
+% board where an anglerfish, the Lantern King, guards the middle.
+%
+% Press and hold: the knob turns and the gauge fills; let go to fire, or hold
+% it full for a stream (as widgets/pachinko.ps). Every ball that strikes the
+% king costs him a point of health; one dropped into his BITE cup under him
+% costs five, and while three balls or more swarm round him at once (a frenzy)
+% each strike costs two. At nothing he is beaten: the lamps chase, sparks fly,
+% and he pays out Bounty balls from where he swam, then comes back a level
+% stronger. The clam cups at the sides pay 8, BITE pays 2. Jellyfish spin when
+% struck, urchins kick a ball away.
+%
+% Inputs and replay as widgets/pachinko.ps: the `click` event and the
+% `mousedown` signal; offline a CSV (widgets/abyss-session.csv). Nothing here
+% is random but the sparks, seeded, so a session replays exactly. The water
+% moves only while the board does (its clock is the world's), so a board at
+% rest is a still picture and a live host sleeps.
+/Start 100 param cvi /start exch def      % balls in hand at the start, and a refill
+/Health 12 param cvi /health exch def     % the king's health at level 1 (more each level)
+/Bounty 40 param cvi /bounty exch def     % balls he pays out when beaten
+/Auto 0 param /auto exch def              % 1: the knob is held for ever
+
+<< /Size [300 420] /Duration 60 /FPS 30 /StepRate 60 /Background [0.01 0.03 0.05] /Title (Abyss) >> animation
+
+/pkpachinko use
+
+% ---------------------------------------------------------------- the board
+/kx 150 def /ky 292 def /kr 24 def                       % the king: a bumper, drawn as a fish
+/far { /y_ exch def /x_ exch def                          % x y -> bool: keep the lattice off this spot
+  x_ 40 lt x_ 262 gt or
+  y_ x_ 124 lt { 150 x_ 28 sub 32 mul 96 div sub } { 150 284 x_ sub 32 mul 108 div sub } ifelse 14 add lt or   % over the floor
+  x_ kx sub dup mul y_ ky sub dup mul add 50 dup mul lt or      % round the king
+  x_ 150 sub abs 24 lt y_ 186 gt and y_ 232 lt and or          % the BITE cup
+  x_ 64 sub abs 24 lt y_ 150 gt and y_ 190 lt and or           % the clams
+  x_ 236 sub abs 24 lt y_ 150 gt and y_ 190 lt and or
+  x_ 70 sub dup mul y_ 244 sub dup mul add 22 dup mul lt or    % the jellyfish
+  x_ 230 sub dup mul y_ 244 sub dup mul add 22 dup mul lt or
+  x_ 104 sub dup mul y_ 182 sub dup mul add 14 dup mul lt or   % the urchins
+  x_ 196 sub dup mul y_ 182 sub dup mul add 14 dup mul lt or
+  x_ 150 sub dup mul y_ 280 sub dup mul add 112 dup mul gt y_ 280 gt and or   % under the arc
+} def
+/pins [
+  0 1 6 { /k exch def                                     % the lower field: a lattice, wider than Starfall's
+    /y_ k 17 mul 134 add def
+    k 2 mod 9 mul 42 add 18 262 { /xx exch def
+      xx y_ far not { [xx y_ 2] } if } for
+  } for
+  0 1 11 { /k exch def                                    % a broken ring of coral round the king
+    k 3 mod 2 ne { /a k 30 mul 15 add def
+      [a cos 40 mul kx add a sin 40 mul ky add 2] } if } for
+  -150 30 -30 { /a exch def [a cos 58 mul kx add a sin 58 mul ky add 2] } for   % a cradle under him
+  [80 330 2] [220 330 2] [110 352 2] [190 352 2] [150 362 2] [60 300 2] [240 300 2]   % the upper sea
+  [138 222 2] [162 222 2]                                  % the BITE cup's gate
+  [48 182 2] [80 182 2] [220 182 2] [252 182 2]            % the clams' gates
+] def
+
+% ---------------------------------------------------------------- the game
+/level 1 def /hp health def /beatenT -99 def /hits 0 def /hitT -99 def
+/frenzy false def
+/bossi 0 def                                              % the king's pin index, set once the machine is made
+/hurt {                                                   % n -> the king loses n (two each while in a frenzy)
+  beatenT 0 lt {
+    frenzy { 2 mul } if
+    /hp hp 3 -1 roll sub 0 max def /hits hits 1 add def /hitT sea def
+    hp 0 eq {
+      /beatenT now def
+      m /jackpot 6 pachinkomode m bounty kx ky pachinkopay
+    } if
+  } { pop } ifelse
+} def
+/tick {                                                   % m -> the frenzy, and the king's return
+  /World get [kx 54 sub ky 54 sub 108 108] worldcountin 3 ge /frenzy exch def
+  beatenT 0 ge { now beatenT sub 6 gt {
+    /level level 1 add def /hp health level 1 sub 12 mul add def /beatenT -99 def } if } if
+} def
+
+% ---------------------------------------------------------------- the skin
+/sea {                                                    % -> the water's own clock: still while the board is
+  m /World get /Time get } def
+/glass { newpath 150 280 134 0 180 arc 284 114 lineto 16 114 lineto closepath } def
+
+/cabinet {                                                % m -> the cabinet, deep water behind the glass
+  pop
+  0 setlinejoin 0 setlinecap
+  0.02 0.06 0.09 setrgbcolor 2 2 296 416 18 rr fill
+  0.32 0.72 0.68 setrgbcolor 2 setlinewidth 3 3 294 414 17 rr stroke
+  0.12 0.3 0.32 setrgbcolor 0.8 setlinewidth 7 7 286 406 14 rr stroke
+  gsave newpath 150 280 138 0 180 arc 288 112 lineto 12 112 lineto closepath clip
+    0 1 31 { /k exch def                                  % deep water: lighter towards the top
+      /u k 31 div def
+      0.01 0.13 u mul add 0.04 0.2 u mul add 0.08 0.24 u mul add setrgbcolor
+      0 k 9 mul 112 add 300 10 rectfill } for
+    0.75 0.95 1 setrgbcolor                               % light from far above, in soft shafts
+    [ [96 -14 26] [150 4 18] [206 18 30] ] { aload pop /w0 exch def /tilt exch def /x_ exch def
+      [1 0.66 0.33] { w0 mul /w_ exch def
+        0.022 setalpha newpath x_ w_ sub 420 moveto x_ w_ add 420 lineto x_ w_ 2.6 mul add tilt add 112 lineto
+        x_ w_ 2.6 mul sub tilt add 112 lineto closepath fill } forall } forall
+    1 setalpha
+    0.05 0.12 0.11 setrgbcolor                            % kelp along the sides
+    [ [20 0] [32 1] [270 2] [282 3] ] { aload pop /ph exch def /x_ exch def
+      newpath x_ 112 moveto
+      0 1 9 { /j exch def x_ j ph add 70 mul sin 5 mul add 112 j 1 add 15 mul add lineto } for
+      9 -1 0 { /j exch def x_ j ph add 70 mul sin 5 mul add 5 add 112 j 1 add 15 mul add lineto } for
+      closepath fill } forall
+    0.07 0.1 0.12 setrgbcolor                             % the sea floor
+    newpath 12 112 moveto 60 124 100 118 150 122 curveto 200 126 240 116 288 124 curveto 288 112 lineto closepath fill
+    bubbles
+  grestore
+  0.03 0.07 0.1 setrgbcolor 10 8 280 98 10 rr fill        % the lower panel
+  0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 10 8 280 98 10 rr stroke
+} def
+
+/bubbles {                                                % - -> bubbles rising, on the water's clock
+  0 1 13 { /k exch def
+    /x_ [k 1] hash01 236 mul 32 add def
+    /y_ [k 2] hash01 260 mul sea 14 [k 3] hash01 18 mul add mul add 260 fmod 120 add def
+    x_ y_ inglass {
+      0.6 0.85 0.95 setrgbcolor 0.35 setalpha 0.6 setlinewidth
+      x_ sea 2 mul k add sin 1.5 mul add y_ [k 4] hash01 1.8 mul 1 add 0 360 arc stroke 1 setalpha } if
+  } for
+} def
+/inglass { /y_ exch def /x_ exch def                      % x y -> bool: under the glass
+  x_ 150 sub dup mul y_ 280 sub dup mul add 128 dup mul lt y_ 280 lt or x_ 18 gt and x_ 282 lt and } def
+
+/nail {                                                   % x y age -> a glowing polyp
+  /ag exch def /ny exch def /nx exch def
+  /g ag 0.45 lt { 1 ag 0.45 div sub } { 0 } ifelse def
+  0.2 0.75 0.8 setrgbcolor 0.12 g 0.4 mul add setalpha nx ny 3.4 g 3 mul add 0 360 arc fill 1 setalpha
+  0.1 0.32 0.36 setrgbcolor nx ny 2.2 0 360 arc fill
+  0.35 g 0.5 mul add 0.85 g 0.15 mul add 0.9 g 0.1 mul add setrgbcolor nx ny 1.2 g 0.5 mul add 0 360 arc fill
+} def
+
+/spinner {                                                % x y angle age -> a jellyfish
+  /ag exch def /an exch def gsave translate
+  /lit ag 0.25 lt def
+  0.85 0.45 0.9 setrgbcolor 1.2 setlinewidth 0.55 setalpha
+  -6 3 6 { /tx exch def                                   % tentacles, swaying as it spins
+    newpath tx -1 moveto
+    1 1 4 { /j exch def tx an j 50 mul add sin 2.5 mul add j -4 mul lineto } for stroke } for
+  lit { 1 0.7 1 } { 0.75 0.4 0.85 } ifelse setrgbcolor 0.85 setalpha
+  newpath -9 0 moveto -9 10 9 10 9 0 curveto closepath fill
+  1 0.9 1 setrgbcolor 0.7 setalpha newpath -4 6 2 0 360 arc fill
+  1 setalpha grestore
+} def
+
+/bumper {                                                 % x y r age -> an urchin (the king is drawn in /feature)
+  /ag exch def /br exch def /by exch def /bx exch def
+  br 10 lt {
+    gsave bx by translate
+    ag 0.2 lt { 1 0.55 0.35 setrgbcolor 0.4 setalpha 0 0 br 6 add 0 360 arc fill 1 setalpha } if
+    0.55 0.2 0.35 setrgbcolor 1 setlinewidth
+    0 30 330 { gsave rotate newpath br 0.5 sub 0 moveto br 4.5 add 0 lineto stroke grestore } for
+    0.4 0.12 0.28 setrgbcolor 0 0 br 0 360 arc fill
+    0.85 0.4 0.55 setrgbcolor -1.5 1.5 1.4 0 360 arc fill
+    grestore } if
+} def
+
+/ball {                                                   % x y -> a pearl
+  /by exch def /bx exch def
+  0.78 0.74 0.82 setrgbcolor bx by 3.5 0 360 arc fill
+  0.98 0.96 0.98 setrgbcolor bx 0.4 sub by 0.4 add 2.8 0 360 arc fill
+  1 setgray bx 1.2 sub by 1.2 add 1 0 360 arc fill
+} def
+
+/balls {                                                  % m -> pearls; a fast one trails a whip of bubbles
+  dup /World get /Balls get {
+    aload pop pop pop /vy exch def /vx exch def /by exch def /bx exch def
+    /sp vx dup mul vy dup mul add sqrt def
+    sp 300 gt {
+      0.7 0.9 1 setrgbcolor
+      1 1 7 { /j exch def
+        /u j 0.006 mul def
+        0.5 j 0.06 mul sub setalpha
+        bx vx u mul sub by vy u mul sub 3.2 j 0.3 mul sub 0 360 arc fill } for
+      1 setalpha } if
+    bx by ball
+  } forall
+  /Flights get {                                          % won pearls on their way to the spout
+    aload pop /oy exch def /ox exch def now exch sub 0.5 div 0 max 1 min /u exch def
+    /u u u mul 0.6 mul u 0.4 mul add def /v 1 u sub def
+    /bx v v mul ox mul 2 u v mul mul ox mul add u u mul 180 mul add def
+    /by v v mul oy mul 2 u v mul mul 112 mul add u u mul 88 mul add def
+    0.6 1 0.95 setrgbcolor 0.3 setalpha bx by 5.5 0 360 arc fill 1 setalpha
+    bx by ball
+  } forall
+} def
+
+/clam {                                                   % x y lit role -> a clam shell, open to the board
+  /role exch def /lit exch def /cy_ exch def /cx_ exch def
+  gsave cx_ cy_ translate
+  lit { 1 0.85 0.55 } { role /start eq { 0.85 0.35 0.4 } { 0.45 0.65 0.75 } ifelse } ifelse setrgbcolor
+  newpath -10 16 moveto -7 0 lineto 7 0 lineto 10 16 lineto
+  lit { fill } { 0.3 setalpha fill 1 setalpha } ifelse
+  1.6 setlinewidth newpath -10 16 moveto -7 0 lineto 7 0 lineto 10 16 lineto stroke
+  0.6 setlinewidth -5 2.5 5 { /sx exch def newpath sx 0.6 mul 1 moveto sx 16 lineto stroke } for
+  newpath -12 -1 moveto -6 -7 6 -7 12 -1 curveto 8 1 -8 1 -12 -1 curveto fill
+  grestore
+} def
+/pockets {
+  begin
+    Pockets { /p exch def
+      p /Cup known {
+        p /Cup get aload pop /y_ exch def /x_ exch def /i p /Index get def
+        x_ y_ World i worldpocketage 0.6 lt World i worldpocketcount 0 gt and p /Role get clam
+        1 setgray /Helvetica-Bold 6.5 selectfont p /Label get
+        dup stringwidth pop 2 div x_ exch sub y_ 5 add moveto show
+      } if
+      p /Role get /out eq { 0 0.02 0.03 setrgbcolor 124 109 52 8 3 rr fill } if
+    } forall
+  end
+} def
+
+/king {                                                   % -> the Lantern King, at kx ky
+  /ag m /World get bossi worldpinage def
+  /bt beatenT 0 ge { now beatenT sub } { -1 } ifelse def
+  /fade bt 0 ge { bt 1.2 div 1 min 1 exch sub bt 5 sub 0 max 1 min add } { 1 } ifelse def
+  /sink bt 0 ge { bt 1.2 div 1 min 30 mul bt 5 sub 0 max 30 mul sub } { 0 } ifelse def
+  fade 0.02 gt {
+  gsave kx ky sink sub translate fade setalpha
+  /fl ag 0.18 lt def
+  /sw sea 3 mul sin 4 mul def                             % a slow sway of the tail
+  0.16 0.08 0.2 setrgbcolor                               % the tail and fins
+  newpath 20 0 moveto 38 sw add 14 lineto 34 sw add 0 lineto 38 sw add -14 lineto closepath fill
+  newpath -4 18 moveto 0 30 10 30 16 18 curveto fill
+  fl { 0.55 0.18 0.36 } { 0.3 0.14 0.32 } ifelse setrgbcolor     % the body, flushed when struck
+  newpath 0 0 kr 0 360 arc fill
+  fl { 0.8 0.36 0.52 } { 0.42 0.22 0.42 } ifelse setrgbcolor
+  newpath 3 6 kr 0.6 mul 0 360 arc fill
+  fl { 1 0.75 0.8 setrgbcolor 1.2 setlinewidth newpath 0 0 kr 0.5 add 0 360 arc stroke } if
+  0.05 0.02 0.06 setrgbcolor                              % the mouth, open, and its teeth
+  newpath kr neg 0.95 mul -2 moveto -6 -16 8 -14 14 -6 curveto 4 -8 -10 -6 kr neg 0.95 mul -2 curveto fill
+  0.95 0.92 0.85 setrgbcolor
+  [ [-18 -4] [-12 -8] [-6 -10] [0 -10] [6 -9] ] { aload pop /ty exch def /tx exch def
+    newpath tx ty moveto tx 1.6 add ty 4 add lineto tx 3.2 add ty lineto closepath fill } forall
+  1 0.95 0.75 setrgbcolor -8 8 4.5 0 360 arc fill        % the eye
+  0.05 0.02 0.06 setrgbcolor -9 7.5 2.2 0 360 arc fill
+  0.4 0.25 0.45 setrgbcolor 1.4 setlinewidth               % the lure on its stalk
+  newpath -6 kr 0.8 mul moveto -14 44 -30 40 -30 30 curveto stroke
+  /lg hp health level 1 sub 12 mul add div def
+  1 0.9 0.4 setrgbcolor 0.25 lg 0.25 mul add setalpha -30 28 9 0 360 arc fill
+  fade setalpha 1 0.95 0.6 setrgbcolor -30 28 3.2 0 360 arc fill
+  grestore
+  } if
+} def
+
+/feature {                                                % m -> the king, his health and level
+  pop
+  king
+  gsave                                                   % the bar over him
+  0.02 0.05 0.08 setrgbcolor 92 340 116 20 5 rr fill
+  0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 92 340 116 20 5 rr stroke
+  /Helvetica-Bold 7 selectfont 0.6 0.9 0.88 setrgbcolor 97 349 moveto (LV) show
+  /Helvetica-Bold 9 selectfont 108 348.5 moveto level 3 string cvs show
+  /full health level 1 sub 12 mul add def
+  0.1 0.16 0.2 setrgbcolor 124 345 78 9 2 rr fill
+  hp 0 gt {
+    sea hitT sub 0.15 lt { 1 1 1 } { frenzy { 1 0.55 0.3 } { 0.9 0.3 0.4 } ifelse } ifelse setrgbcolor
+    124 345 78 hp full div mul 2 max 9 2 rr fill } if
+  frenzy beatenT 0 lt and {
+    /Helvetica-Bold 8 selectfont sea 8 mul cvi 2 mod 0 eq { 1 0.7 0.35 } { 1 0.95 0.8 } ifelse setrgbcolor
+    (FRENZY x2) dup stringwidth pop 2 div 150 exch sub 328 moveto show } if
+  grestore
+} def
+
+/overlay {                                                % m -> sparks from the king while he is beaten
+  dup /jackpot pachinkomodetime /jt exch def
+  jt 0 ge {
+    gsave glass clip newpath
+    [ [0 150 292 26 26 60] [1.4 150 292 30 30 40] ] { dup 0 get jt exch sub 2 index 3 1 roll pachinkoburst } forall
+    grestore
+  } if
+  pop
+} def
+
+/rr {                                                     % x y w h r rr -   a rounded rectangle path
+  /r_ exch def /h_ exch def /w_ exch def /y_ exch def /x_ exch def
+  newpath x_ r_ add y_ moveto
+  x_ w_ add y_ x_ w_ add y_ h_ add r_ arcto 4 {pop} repeat
+  x_ w_ add y_ h_ add x_ y_ h_ add r_ arcto 4 {pop} repeat
+  x_ y_ h_ add x_ y_ r_ arcto 4 {pop} repeat
+  x_ y_ x_ w_ add y_ r_ arcto 4 {pop} repeat
+  closepath
+} def
+
+% ---------------------------------------------------------------- the machine
+/m <<
+  /Name (ABYSS) /Banner (VICTORY) /Start start /Auto auto /Seed 7
+  /Pins pins
+  /Spinners [ [70 244 7 480] [230 244 7 -480] ]
+  /Bumpers [ [kx ky kr 70] [104 182 6 120] [196 182 6 120] ]
+  /Walls [ [128 236 140 228 /trim] [172 236 160 228 /trim] ]   % guides into BITE
+  /Pockets [
+    << /Cup [150 196] /Role /start /Pay 2 /Label (BITE) >>
+    << /Cup [64 160] /Role /clam /Pay 8 /Label (8) >>
+    << /Cup [236 160] /Role /clam /Pay 8 /Label (8) >>
+  ]
+  /OnPin { exch pop bossi eq { 1 hurt } if }
+  /OnPocket { /Role get /start eq { 5 hurt } if pop }
+  /OnTick { tick }
+  /Busy { pop beatenT 0 ge }
+  /Palette <<
+    /rail [0.45 0.75 0.78] /trim [0.95 0.55 0.45] /plain [0.25 0.45 0.5]
+    /socket [0.02 0.06 0.1] /bulb [0.15 0.42 0.55] /glint [0.75 0.95 1] /dim [0.06 0.18 0.24]
+    /well [0.01 0.04 0.06] /screen [0.0 0.03 0.04] /digits [0.45 1 0.9] /warn [1 0.45 0.4]
+    /track [0.06 0.16 0.2] /knob [0.2 0.38 0.42] /text [0.55 0.8 0.82] /alert [1 0.5 0.45]
+    /grip [0.95 0.5 0.4] /gripheld [1 0.7 0.5] /strike [0.7 1 0.95]
+  >>
+  /Skin << /cabinet { cabinet } /decor { pop } /nail { nail } /spinner { spinner } /bumper { bumper }
+           /ball { ball } /balls { balls } /pockets { pockets } /feature { feature } /overlay { overlay } >>
+>> pachinkonew def
+/bossi m /Pins get length m /Spinners get length add def
+
+/step { m pachinkostep } def
+/scene { m pachinkoscene } def

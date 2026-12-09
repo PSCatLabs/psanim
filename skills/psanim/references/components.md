@@ -180,7 +180,7 @@ delay the instance is placed at.
 | /Speed | how fast its clock runs | 1 |
 | /Box | [x y w h] its /Size is fitted into, centred | the whole view |
 | /Before | /hide, or /hold its first frame before /At | /hide |
-| /After | /hide, /hold its last frame, or /loop | /loop if it declared /Loop true, else /hide |
+| /After | /hide, /hold its last frame, /loop, or /run (its time runs on past its end, as a live host runs a movie's clock: for a visualizer, which reads the past at its own `now`) | /loop if it declared /Loop true, else /hide |
 
 `place` is itself drawing: wrap it in `faded`, `blurred`, a motion from
 pkmotion or a camera like any other drawing. It respects the time scope it

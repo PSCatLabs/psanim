@@ -75,6 +75,18 @@ pub struct Signals {
     /// Events a live host pushed past [`Signals::MAX_EVENTS`] and that were
     /// let go, by track: still counted by [`Signals::last_event`].
     pub dropped: BTreeMap<String, Dropped>,
+    /// Where the last count of audio beats stopped (pkaudio's live beat
+    /// rule), so the next one goes on from there. The methods that can
+    /// change a reading it decided on forget it; code that edits `tracks`
+    /// or `events` directly after a frame has been drawn must not rely on it
+    /// (a copy, `clone`, starts without one).
+    pub(crate) scan_memo: crate::listen::ScanMemo,
+    /// The `audiophase` integrals so far, so the next frame goes on from
+    /// them; forgotten for a signal whose readings change as `scan_memo`'s.
+    pub(crate) phase_memo: crate::listen::PhaseMemo,
+    /// The `bandgains` band peaks so far; forgotten for a band whose
+    /// readings change, and all of them when the level's do.
+    pub(crate) peak_memo: crate::listen::PeakMemo,
 }
 
 /// The oldest events of a live event track, no longer kept one by one.
@@ -105,6 +117,11 @@ pub fn bank_name(prefix: &str, k: usize) -> String {
 impl Signals {
     /// Set `name` to a constant: what a live host does before each frame.
     pub fn set(&mut self, name: &str, value: f64) {
+        if name == crate::audio::LEVEL || name.starts_with("audio.band.") {
+            self.scan_memo = Default::default();
+        }
+        self.phase_memo.forget(name);
+        self.peak_memo.forget(name);
         self.tracks.insert(name.to_string(), Track::constant(value));
     }
 
@@ -119,6 +136,24 @@ impl Signals {
     }
 
     fn record_capped(&mut self, name: &str, t: f64, value: f64, cap: usize) {
+        // A level or band reading at or before the newest one changes
+        // readings the beat scan may have decided on: it starts again.
+        let again = self
+            .tracks
+            .get(name)
+            .and_then(|tr| tr.samples.last())
+            .is_some_and(|s| s.0 >= t);
+        if again {
+            if name == crate::audio::LEVEL || name.starts_with("audio.band.") {
+                self.scan_memo = Default::default();
+            }
+            self.phase_memo.forget(name);
+            self.peak_memo.forget(name);
+        } else if name == crate::audio::LEVEL && !self.tracks.contains_key(name) {
+            // The band peaks went on with no level, so none fell: judged
+            // again now that there is one.
+            self.peak_memo.forget(name);
+        }
         let track = match self.tracks.get_mut(name) {
             Some(track) => track,
             None => self.tracks.entry(name.to_string()).or_default(),
@@ -248,6 +283,10 @@ impl Signals {
             None => self.events.entry(name.to_string()).or_default(),
         };
         let at = times.partition_point(|e| *e <= t);
+        // An onset before the newest may change a beat the scan decided.
+        if at < times.len() && name == crate::audio::ONSET {
+            self.scan_memo = Default::default();
+        }
         times.insert(at, t);
         let cut: Vec<f64> = prune(times, Self::MAX_EVENTS).collect();
         if let Some(&last) = cut.last() {
@@ -260,6 +299,9 @@ impl Signals {
     /// Forget every event of the track `name` (a live host whose clock
     /// starts over, as a looping widget's does).
     pub fn clear_events(&mut self, name: &str) {
+        if name == crate::audio::ONSET {
+            self.scan_memo = Default::default();
+        }
         self.events.remove(name);
         self.dropped.remove(name);
     }
@@ -323,6 +365,9 @@ impl Signals {
 
     /// Merge `other` into this set; its entries replace same-named ones.
     pub fn extend(&mut self, other: Signals) {
+        self.scan_memo = Default::default();
+        self.phase_memo = Default::default();
+        self.peak_memo = Default::default();
         self.tracks.extend(other.tracks);
         for name in other.events.keys().chain(other.dropped.keys()) {
             self.dropped.remove(name);

@@ -10,8 +10,8 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
 1. **Decide whether the change is visible**: a film, the gallery,
    anything that renders differently. Byte-identical renders from the old
-   and the new binary are evidence that nothing moved (as for a pin move:
-   `docs/DEVELOPMENT.md`, "Moving the PSCat pin").
+   and the new binary are evidence that nothing moved (as for a PSCat
+   version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version").
 2. **A visible change gets the blind before-and-after review** in
    `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,
@@ -30,11 +30,16 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    `merge_policy.visible_change_review` unset and this item is how a
    visible change is reviewed.
 
-4. **What CI gates the merge (#226, #252).** The `test` job (required),
-   `ffi-macos` and `wasm-smoke` must pass; `ffi-macos` shows as skipped on
+4. **What CI gates the merge (#226, #252, #2, #397).** The `ci-ok` job is the
+   one required check: it needs `changes`, `test`, `test-macos`,
+   `test-windows`, `ffi-macos` and `wasm-smoke` (and every CI job added
+   later), so all of them must pass;
+   `test-macos` and `test-windows` show as skipped on a pull request that
+   changes only files no test reads (the Pages and release workflows,
+   `SDLC.md`, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
    a pull request that cannot change the FFI, the macOS host or the
    engine, `wasm-smoke` on one that cannot change the wasm crate, the
-   engine, `web/` or its scripts, and skipped passes. **The Pages `build` check is not a merge gate**, except for a
+   engine, `web/` or its scripts, and skipped passes. **The Pages checks (`plan`, `shard N`, `tools`, `assemble`) are not a merge gate**, except for a
    pull request that changes a film or the catalog (`gallery/`,
    `crates/psanim/catalog/`): that one waits for the Pages build, unless
    the blind review (item 2) rendered every changed film with the
@@ -61,8 +66,8 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    ```
 
    `mergeStateStatus` reads `UNSTABLE` while the Pages build runs; that
-   is expected and does not block. An `ffi-macos` cancelled after a long
-   queue with no step run is the macOS runner, not the change: rerun it
+   is expected and does not block. An `ffi-macos` or `test-macos` cancelled after
+   a long queue with no step run is the macOS runner, not the change: rerun it
    once (`gh run rerun <run id> --failed`).
 
 ## After merge

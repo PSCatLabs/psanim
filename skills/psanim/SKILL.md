@@ -58,6 +58,16 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
 - Preview small while iterating: `--scale 0.5` on any command. `psanim
   bench movie.ps` times full-size frames; `psanim info` prints what the
   movie declares; `psanim help` lists every option.
+
+**Installing.** This skill ships in the psanim plugin for Claude Code
+and Codex (`/plugin marketplace add PSCatLabs/psanim`, then `/plugin
+install psanim@psanim`; `plugin/README.md` in the repository). The
+plugin adds the psanim MCP server, whose tools are the loop above:
+`check`, `sheet` (a PNG you can look at), `frame`, `start_render` with
+`render_status` / `render_result` / `cancel_render`, and `api`. Pass
+the movie as `source` or `path`. When the tools are there, use them; the
+command line works the same and is what the commands above show. Without
+the plugin, build psanim from the repository and put it on `PATH`.
 - A persistent movie (`/Persist true`) repaints from frame 0 for every
   `check`, `sheet` and `frame`: expect each to cost the film up to that
   moment.
@@ -186,6 +196,9 @@ is too low: an entrance is three tweens, a diagram is arithmetic. The
 | `pkink` | tapered strokes, `revealalong`, `around`, gradients | [ink.md](references/ink.md) |
 | `pkfigure` | a rig for characters that dance: `dancepose` from a beat, `squashed`, `limb`, `eye`, `mouth`, `spring` | [figure.md](references/figure.md) |
 | `pkpixel` | a pixel font for dot-matrix work: `7 pixelfont`, then `pixelcols` and `pixeltext` give a character's or a line's dot columns as bit masks; the LED matrix, LED sign and dot-matrix printer entries share it. `/Phosphor pixelface` loads one of PSCat's pixel faces (terminal, printer, LED) | [type.md](references/type.md#pixel-faces-terminals-printers-led-signs), [vocabulary-libraries.md](references/vocabulary-libraries.md) |
+| `pkaudio` | what audio visualizers share: `k 4 0.04 bandheld` (a band that rises at once and falls in time), `16 bandgains` (how much to lift each band so the quiet treble moves), `audiobeats` and `beatpulse` (the live beat rule: beats that follow the music's tempo, accents until it is found), `audioquiet`, `8 audiopattern`, `audiotempo` and `n audiobeattime`, and `/audio.level base k audiophase` (a position whose speed follows the music). Visualizers live in `widgets/visualizers/` (docs/widgets-guide/writing.md, "Writing a visualizer") | [vocabulary-libraries.md](references/vocabulary-libraries.md) |
+| `pkphysics` | balls that fall, bounce off pins and walls, roll, rest and drop into pockets, in a `step` movie: `<< /Pins [...] /Walls [...] /Pockets [...] >> worldnew`, `worldadd`, `worldstep` in `step`, `worldballs` and `worldpinage` in the scene, `worldevents` for scores; sensor pockets (`[x y w h /pass]`) that count a ball and let it through; `worldremove` and `worldpocketclear` to take balls out. A Galton board, a pachinko machine, a tray of balls | [physics.md](references/physics.md) |
+| `pkpachinko` | a pachinko game to play: the board as data (`/Pins`, `/Pockets` with roles and pays, spinners, bumpers) given to `pachinkonew`, then `pachinkostep` in `step` and `pachinkoscene` in the scene; the knob, payouts, tray, ball count and sleep are done for you. The game is hooks (`/OnPin`, `/OnPocket`, `/OnTick`, `/Busy`), the look a skin of replaceable procedures and a palette; reels, timed modes (`pachinkomode`), bursts and lamps to build with. `widgets/pachinko.ps` (a slot) and `widgets/abyss.ps` (a boss) are built on it | [pachinko.md](references/pachinko.md) |
 
 The way of working they assume: **draw each thing at rest, in a box, in
 theme colours; then say when it arrives and by what motion.** Start from
@@ -334,6 +347,8 @@ detail) is in [storytelling.md](references/storytelling.md).
 | Diagrams, code, charts | [references/explain.md](references/explain.md) |
 | Brush marks, self-drawing textured strokes, PSCat media in motion | [references/ink.md](references/ink.md) |
 | A character that dances to a beat (Twiddle, and your own) | [references/figure.md](references/figure.md) |
+| Balls that bounce off pins and walls and drop into pockets: a Galton board, pachinko, a tray | [references/physics.md](references/physics.md) |
+| A pachinko game of your own: board, game logic as hooks, a skin | [references/pachinko.md](references/pachinko.md) |
 | How to structure an explanation or a story | [references/storytelling.md](references/storytelling.md) |
 | Every core word, stack effect and meaning | [references/vocabulary.md](references/vocabulary.md) (generated; same as `psanim api --markdown`) |
 | Every library word | [references/vocabulary-libraries.md](references/vocabulary-libraries.md) (generated) |

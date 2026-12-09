@@ -1,5 +1,6 @@
 // One widget: its menu-bar item, its desktop or floating window, its
-// panel (a popover with a larger view), its feeds and the signals they set.
+// panel (a popover with a larger view), its full-screen window, its feeds
+// and the signals they set.
 import AppKit
 import PsanimHostCore
 import QuartzCore
@@ -10,13 +11,24 @@ final class Widget: NSObject, NSPopoverDelegate {
     /// The menu-bar item and its surface, when `place` has the menu bar.
     let item: NSStatusItem?
     let bar: Surface?
+    /// The bar's picture when it is not a template image (#273).
+    private var barPicture: BarPicture?
     /// The desktop or floating window, when `place` has one.
     private(set) var desk: Desk?
     private(set) var panel: Surface?
+    /// The full-screen window, while open (issue #309).
+    private(set) var fullScreen: FullScreen?
+    /// Diagnostics: full screen at the window's whole pixel size.
+    var fullScreenNative = false
+    /// Diagnostics (`--timer`): the full-screen window draws while occluded.
+    var fullScreenWhenOccluded = false
+    /// The full-screen window opened or closed (the app moves the display link).
+    var onFullScreenChange: (() -> Void)?
     private let popover = NSPopover()
     private let panelImage = NSImageView()
     private let panelStatus = NSTextField(wrappingLabelWithString: "")
     private let showHiddenButton = NSButton(title: "Show Hidden Widgets", target: nil, action: nil)
+    private let fullScreenButton = NSButton(title: "Full Screen", target: nil, action: nil)
     /// Whether some desktop widget is hidden, and show them all (set by the app).
     var anyHidden: (() -> Bool)? {
         didSet { desk?.anyHidden = anyHidden }
@@ -109,6 +121,9 @@ final class Widget: NSObject, NSPopoverDelegate {
             d.widgetStart = t0
             d.onOpenPanel = { [weak self] view in self?.openPanel(from: view) }
             d.onImage = { [weak self] _ in self?.updateStatus() }
+            d.fullScreenItems = { [weak self, weak d] in
+                self?.fullScreenMenuItems(defaultScreen: d?.window.screen) ?? []
+            }
             desk = d
         }
     }
@@ -133,6 +148,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         bar?.setHeight(barHeightPx())
         panel?.setHeight(Int((panelHeightPoints * scale).rounded()))
         desk?.screensChanged()
+        fullScreen?.screensChanged()
     }
 
     // MARK: frames
@@ -140,27 +156,45 @@ final class Widget: NSObject, NSPopoverDelegate {
     func tick(now: CFTimeInterval) {
         let elapsed = now - t0
         let sig = frameSignals(signals, clockNames: clockNames)
-        if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
-            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
+        // The waveform banks, made once a tick and only if a surface draws.
+        var waveMade = false
+        var waveBanks: AudioWaveBanks?
+        let wave = { [audioFeed] () -> AudioWaveBanks? in
+            if !waveMade { waveBanks = audioFeed?.wave(); waveMade = true }
+            return waveBanks
         }
-        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
+        if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
+            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
+        }
+        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
         // The panel's first frame is drawn before its window can be
         // visible: until then the popover has nothing to show, no size.
         if popover.isShown, let panel,
            panel.framesDrawn == 0 || panelImage.window?.occlusionState.contains(.visible) == true
         {
-            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog)
+            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
         }
+        fullScreen?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave)
     }
 
     private func showBar(_ img: CGImage, _ err: MovieError?) {
         guard let button = item?.button else { return }
         let s = scale
-        let ns = NSImage(cgImage: img, size: NSSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s))
-        ns.isTemplate = err == nil && config.menubar.template
-        button.image = ns
-        button.title = ""
-        button.toolTip = err.map { "\(config.name): \($0.kind): \($0.message)" } ?? config.name
+        let size = NSSize(width: CGFloat(img.width) / s, height: CGFloat(img.height) / s)
+        if err == nil && !config.menubar.template {
+            // In a layer: an image set on the button costs a snapshot per replicant.
+            let p = barPicture ?? BarPicture(button: button)
+            barPicture = p
+            p.show(img, size: size)
+        } else {
+            barPicture?.hide()
+            let ns = NSImage(cgImage: img, size: size)
+            ns.isTemplate = err == nil && config.menubar.template
+            button.image = ns
+        }
+        if !button.title.isEmpty { button.title = "" }
+        let tip = err.map { "\(config.name): \($0.kind): \($0.message)" } ?? config.name
+        if button.toolTip != tip { button.toolTip = tip }
         updateStatus()
     }
 
@@ -257,6 +291,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         bar?.markDirty()
         panel?.markDirty()
         desk?.surface.markDirty()
+        fullScreen?.surface.markDirty()
     }
 
     // MARK: panel
@@ -274,7 +309,11 @@ final class Widget: NSObject, NSPopoverDelegate {
         showHiddenButton.bezelStyle = .rounded
         showHiddenButton.controlSize = .small
         showHiddenButton.isHidden = true
-        let buttons = NSStackView(views: [showHiddenButton, quit])
+        fullScreenButton.target = self
+        fullScreenButton.action = #selector(fullScreenFromPanel)
+        fullScreenButton.bezelStyle = .rounded
+        fullScreenButton.controlSize = .small
+        let buttons = NSStackView(views: [fullScreenButton, showHiddenButton, quit])
         buttons.orientation = .horizontal
         buttons.spacing = 8
         let stack = NSStackView(views: [panelImage, panelStatus, buttons])
@@ -316,6 +355,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         show.target = self
         show.isEnabled = anyHidden?() ?? false
         menu.addItem(show)
+        for i in fullScreenMenuItems(defaultScreen: nil) { menu.addItem(i) }
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit psanim", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         quit.target = NSApp
@@ -327,6 +367,66 @@ final class Widget: NSObject, NSPopoverDelegate {
     }
 
     @objc private func openPanelFromMenu() { openPanel() }
+
+    // MARK: full screen
+
+    /// "Full Screen" (or "Exit Full Screen"), on `defaultScreen` or the
+    /// pointer's; with more than one display, one item per display too.
+    func fullScreenMenuItems(defaultScreen: NSScreen?) -> [NSMenuItem] {
+        if fullScreen != nil {
+            let exit = NSMenuItem(title: "Exit Full Screen", action: #selector(exitFullScreen), keyEquivalent: "")
+            exit.target = self
+            return [exit]
+        }
+        let screens = NSScreen.screens
+        let one = NSMenuItem(title: "Full Screen", action: #selector(fullScreenFromMenu(_:)), keyEquivalent: "")
+        one.target = self
+        one.representedObject = defaultScreen
+        guard screens.count > 1 else { return [one] }
+        let on = NSMenuItem(title: "Full Screen On", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        for s in screens {
+            let i = NSMenuItem(title: s.localizedName, action: #selector(fullScreenFromMenu(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = s
+            sub.addItem(i)
+        }
+        on.submenu = sub
+        return [one, on]
+    }
+
+    @objc private func fullScreenFromMenu(_ sender: NSMenuItem) {
+        openFullScreen(on: sender.representedObject as? NSScreen)
+    }
+
+    @objc private func fullScreenFromPanel() {
+        let screen = panelImage.window?.screen
+        if popover.isShown { popover.performClose(nil) }
+        openFullScreen(on: screen)
+    }
+
+    @objc private func exitFullScreen() { fullScreen?.close() }
+
+    /// Open the widget full screen on `screen` (else the pointer's), or move
+    /// it there if it is open on another.
+    func openFullScreen(on screen: NSScreen? = nil) {
+        guard let s = screen ?? NSScreen.withPointer ?? NSScreen.screens.first else { return }
+        if let f = fullScreen {
+            if f.screen.displayID == s.displayID { return }
+            f.close()
+        }
+        let f = FullScreen(config: config, host: host, screen: s, native: fullScreenNative)
+        f.onClose = { [weak self, weak f] in
+            guard let self, fullScreen === f else { return }
+            fullScreen = nil
+            onFullScreenChange?()
+            updateStatus()
+        }
+        f.onImage = { [weak self] _ in self?.updateStatus() }
+        f.drawWhenOccluded = fullScreenWhenOccluded
+        fullScreen = f
+        onFullScreenChange?()
+    }
 
     @objc private func showHidden() {
         onShowHidden?()
@@ -379,7 +479,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             lines.append("\(name): \(e)")
         }
 
-        for s in [bar, desk?.surface, panel].compactMap({ $0 }) {
+        for s in [bar, desk?.surface, panel, fullScreen?.surface].compactMap({ $0 }) {
             if let e = s.lastError {
                 lines.append("\(s.kind.rawValue): \(e.kind): \(e.message.split(separator: "\n").first ?? "")")
             }
@@ -393,7 +493,10 @@ final class Widget: NSObject, NSPopoverDelegate {
             // asked: frames the pacer sent; slept: the engine knew they would
             // repeat; drawn: rendered; same: rendered, pixels as before;
             // skipped: ticks with no new frame number or input.
-            return "asked \(p.framesDrawn) slept \(x.framesSlept) drawn \(x.framesDrawn) same \(x.framesUnchanged) skipped \(p.frameSkips)\(x.lastError.map { " error \($0.kind)" } ?? "")"
+            // ms: the mean per frame drawn in the last interval, in the
+            // render, making the image, and on the main thread.
+            let ms = x.takeTimes().map { String(format: " ms %.2f/%.2f/%.2f", $0.render, $0.image, $0.main) } ?? ""
+            return "asked \(p.framesDrawn) slept \(x.framesSlept) drawn \(x.framesDrawn) same \(x.framesUnchanged) skipped \(p.frameSkips)\(ms)\(x.lastError.map { " error \($0.kind)" } ?? "")"
         }
         let barVisible = item?.button?.window?.occlusionState.contains(.visible) ?? false
         let panelVisible = panelImage.window?.occlusionState.contains(.visible) ?? false
@@ -409,7 +512,8 @@ final class Widget: NSObject, NSPopoverDelegate {
             let age = audioLog.rows.last.map { "\(Int(((CACurrentMediaTime() - t0 - $0.t) * 1000).rounded())) ms" } ?? "-"
             audioPart = "; audio rows \(rows) newest \(age) ago"
         }
-        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(audioPart)"
+        let fullPart = fullScreen.map { "; \($0.stats()) \(s($0.surface))" } ?? ""
+        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(fullPart)\(audioPart)"
     }
 
     func close() {
@@ -417,6 +521,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         bar?.close()
         panel?.close()
         desk?.close()
+        fullScreen?.close()
         if let item { NSStatusBar.system.removeStatusItem(item) }
     }
 }

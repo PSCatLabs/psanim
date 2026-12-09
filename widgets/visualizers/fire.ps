@@ -1,0 +1,240 @@
+%!PS
+% fire: the Doom fire. Heat rises from a floor fed by the spectrum, cools
+% as it climbs and is torn into tongues, and flares on each beat. Ported
+% from twiddle's terminal visualizer (e_fire.py; the behaviour, not the
+% cells). It reads only the audio contract's names (docs/audio.md), so it
+% runs from a --signals CSV, the microphone or a file.
+%
+%   the floor      the 16 bands, mirrored: the bass in the middle and the
+%                  treble at both edges, a campfire rather than a wall of
+%                  heat that dies out on the right. Each band is gated,
+%                  held (it rises at once and falls over 0.3 s), raised to
+%                  the power 0.6 as in the original, and kept to at least
+%                  0.7 of its neighbours, so a band the music leaves empty
+%                  is not a dark gap. A quarter of the level lies under it
+%                  all, so the fire is not dead between notes.
+%   the climb      a cell shows the floor under it as it was a moment ago,
+%                  0.6 to 1.4 times its height in rows back (30 rows a
+%                  second), the amount set by the noise there. So a burst
+%                  of heat climbs the fire as ragged tongues, not as a
+%                  front. The past is read on a fixed grid (heldbetween,
+%                  one probe a band), so it does not shimmer.
+%   the cooling    a cell loses heat as it climbs: its height times the
+%                  noise there (Doom's random cooling). A floor at 1 dies
+%                  out near the top; a weak one is a low glow.
+%   the noise      a table made once that tiles top to bottom, carried up
+%                  the fire by audiophase (faster when it is loud), with
+%                  sub-row steps blended
+%   the beat       each of the last three beats (n audiobeattime) heats the
+%                  floor for 0.15 s, and that heat climbs with the rest;
+%                  beatpulse flashes the bed of embers as each one lands
+%   silence        (audioquiet) a bed of embers glows, still: the noise
+%                  stops where it is (windphase: it eases to a stop over the
+%                  quiet hold), the floor is cold
+%                  and the frame reads no clock, so the host sleeps. The
+%                  held bands are long gone by then, so it is the same
+%                  picture the music faded to, not a pop.
+%
+% Pure, not `step`: the original keeps a grid and moves it a frame at a
+% time; here each frame is a function of the recorded past and the time,
+% so it needs no state and looks the same live as from a CSV.
+%
+% Not the catalog's `fire`: that flame's look is fixed when it is placed
+% (height and intensity are parameters, so the bands cannot drive it frame
+% by frame), its flicker is a function of the loop's progress, so it
+% cannot stop where it is in silence and go on from there, and it is one
+% flame standing at the foot of its box, not a floor fed across the
+% spectrum. Its fire palette is the top of this one's.
+%
+% The field is drawn as one image, a byte a cell indexing a palette of 64
+% colours, unsmoothed: /Interpolate cost 1.7 ms a frame at 1x and 20 ms at
+% 2x, and the blocks are the Doom look anyway.
+%
+% Cost: the cells' arithmetic, so the grid is chosen by measurement.
+% `psanim bench` over the fixture, Apple M4, median (p95) a frame, the
+% best of two runs (bars.ps beside it: 0.17 ms panel, 0.05 ms compact):
+%   40 x 20 (9 px cells)   1.4 ms (1.5)
+%   60 x 30 (6 px cells)   2.2 ms (2.3)    <- the panel
+%   72 x 36 (5 px cells)   2.8 ms (2.9)
+%   90 x 45 (4 px cells)   3.8 ms (3.9)
+% About 0.8 ms of each is fixed (reading and holding the floor's past,
+% and the image); the rest is about 0.8 microseconds a cell. 60 x 30
+% keeps the cells whole pixels and the frame under the 3 ms the
+% visualizers keep to; 72 x 36 is finer but close to it. At --scale 2
+% the panel takes 3.1 ms (the image is drawn at twice the size). The menu
+% bar's 20 x 8 cells take 0.6 ms (0.7). At 30 fps the panel is about 7%
+% of a core. Silence is still, and the engine sleeps through it. Since the
+% past is read with pkaudio's heldbetween (#330), a frame costs about
+% 0.15 ms more: the panel 2.3 ms (2.5), the menu bar 0.6 ms (0.8).
+%
+% /Compact 1 (the menu bar): a low row of white flames on nothing, heat as
+%   opacity, 20 columns of 8 rows, 16 pixels high.
+% /Compact 0 (the panel): 60 x 30 cells in the fire palette, on black.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), with cells of the same size: 60 x 30 at 2:1, more columns
+%   when wider, more rows when taller. The menu bar keeps 40 by 20.
+/Compact 0 param /compact exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: fire) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0 0 0] /Title (Audio visualizer: fire) >> animation }
+ifelse
+
+/W width def /H height def
+% The grid: columns, rows, a cell's height on the canvas; the noise
+% table's rows (it tiles that way).
+compact 1 eq
+  { /fC 20 def /fR 8 def /fch 2 def /fN 32 def }
+  { /fC 60 W 360 div mul round cvi def /fR 30 H 180 div mul round cvi def /fch 6 def /fN 64 def }
+ifelse
+/fRate 30 def                        % rows a second the floor's past is read at
+/fLag 0.05 def                       % a live reading can be this late
+/fwarm 8 def                         % readings older than any row, so the oldest row's hold has a past
+/fM fR 1.4 mul ceiling cvi 1 add def % rows of the past a cell may read (its age is at most 1.4 times its height)
+
+% The palette, cold to hot: black, the embers' red, then the catalog
+% fire's four, hottest last. 64 colours, as three bytes each.
+/fstops [ [0 0 0] [0.22 0.02 0.01] [0.78 0.10 0.02] [1 0.42 0.06] [1 0.78 0.22] [1 0.97 0.80] ] def
+/fpal 64 3 mul string def
+0 1 63 {
+  /fi exch def
+  fi 63 div 5 mul dup floor cvi 4 min /fs exch def fs sub /fu exch def
+  0 1 2 {
+    /fk exch def
+    fu fstops fs get fk get  fstops fs 1 add get fk get  between 255 mul cvi
+    fpal exch fi 3 mul fk add exch put
+  } for
+} for
+
+% Each column's band: mirrored, so the middle columns are band 0 and both
+% edges band 15 (the nearest band; the noise blends the steps).
+/fbi [ 0 1 fC 1 sub { 0.5 add fC div 2 mul 1 sub abs 16 mul cvi 15 min } for ] def
+
+% The noise: fN rows of fC values, tiling from the last row to the first
+% (sampled around a circle), smooth across and up, its blobs taller than
+% wide and the same size whatever the grid. A value is how much heat the
+% cell loses for each row of its height, 0.45 to 1.55 times the mean, in
+% palette steps. Made once.
+/fcool 1.15 def                       % a floor of 1 dies out at 1/fcool of the height
+/fkc fcool fR div 63 mul def
+/fnoise [
+  0 1 fN 1 sub {
+    fN div 360 mul /fa exch def
+    [ 0 1 fC 1 sub {
+        fC div 48 mul /fx exch def
+        fx 0.42 mul  fa cos 1.6 mul  fa sin 1.6 mul  gnoise3
+        fx 0.9 mul 7 add  fa cos 3.2 mul  fa sin 3.2 mul 3 add  gnoise3 0.5 mul add
+        0.75 div 0.5 mul 0.5 add 0 max 1 min 1.1 mul 0.45 add fkc mul
+      } for ]
+  } for
+] def
+% A cell's age in rows is its height times (its noise times fjit, plus
+% fjb): 0.6 to 1.4 times its height. The noise for it is read a third of
+% the way across the row, so it is not the cell's own cooling.
+/fjit 0.8 fkc 1.1 mul div def
+/fjb 0.6 fjit fkc 0.45 mul mul sub def
+/fjo fC 3 idiv def
+
+% The ember bed's heat, a row up from the floor: a glow there, in silence too.
+/fbed [ 0 1 fR 1 sub { fR 0.25 mul div 1 exch sub 0 max 0.5 mul } for ] def
+
+/fnames [ 0 1 15 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
+
+% The floor's past: frows, one array of 16 heats a row (row 0 the newest,
+% fRate rows a second); flevel, the level's share; fpulse, the bed's flash.
+% The past is read with heldbetween, fwarm readings early so the oldest
+% row's hold has a past.
+/fquietrows {
+  /fz [ 16 { 0 } repeat ] def
+  /frows [ fM { fz } repeat ] def
+  /flevel 0 def /fpulse 0 def
+} def
+/freadrows {
+  signaltime fLag sub fRate mul floor cvi /fj exch def
+  /fn fM fwarm add def
+  % each band's readings, gated and held (falling to 1/e over 0.3 s), oldest first
+  /frd [ 0 1 15 {
+      fnames exch get  fj fn sub 1 add fRate div  fj fRate div  fn  0.3 heldbetween
+    } for ] def
+  /fbts [ 0 1 2 { audiobeattime } for ] def
+  /frows fM array def
+  fn fM sub 1 fn 1 sub {                           % the rows a cell may read
+    /fi exch def
+    /ft fj fn sub 1 add fi add fRate div def       % this reading's time
+    % the beats' flare: 0.7 of heat on the whole floor, fading over 0.15 s
+    /ffl 0 fbts { ft exch sub 0.15 div dup 0 ge 1 index 1 lt and { 1 exch sub add } { pop } ifelse } forall 0.7 mul def
+    /fhe [ frd { fi get 0.6 exp } forall ] def
+    frows fn 1 sub fi sub [ 0 1 15 {
+        /fk exch def
+        fhe fk get  fhe fk 1 sub 0 max get 0.7 mul max  fhe fk 1 add 15 min get 0.7 mul max  ffl add
+      } for ] put
+  } for
+  /flevel /audio.level 4 0.04 heldsignal gatelevel 0.25 mul def
+  /fpulse 0.2 beatpulse def
+} def
+
+% The field into fbuf: each cell's heat as a palette index, top row first.
+% A cell is the floor under it as it was a moment ago, times 0.8, plus the
+% level's share, at least the bed; less its height times the noise there.
+% A row's own factors are worked out once.
+/ffield {
+  /fph /audio.level 10 22 windphase def           % rows the noise has climbed
+  /fo fph floor cvi def /ff fph fo sub def
+  /fbuf fC fR mul string def
+  /fA 0.8 63 mul def
+  /fB flevel 63 mul def
+  0 1 fR 1 sub {
+    /fr exch def
+    /fbd fbed fr get fpulse 1.5 mul 1 add mul 63 mul def
+    /fn0 fnoise fr fo sub fN mod fN add fN mod get def
+    /fn1 fnoise fr fo sub 1 sub fN mod fN add fN mod get def
+    /fbase fR 1 sub fr sub fC mul def
+    /fjr fr fjit mul def /fjs fr fjb mul def
+    0 1 fC 1 sub {
+      /fc exch def
+      fn0 fc get dup fn1 fc get exch sub ff mul add       % the cooling here, between two rows of the table
+      frows fn0 fc fjo add fC mod get fjr mul fjs add cvi get   % the floor as it was, that many rows ago
+      fbi fc get get
+      fA mul fB add fbd max
+      exch fr mul sub
+      cvi 63 min 0 max
+      fbuf exch fbase fc add exch put
+    } for
+  } for
+} bind def
+
+/fdraw-panel {
+  gsave
+    [/Indexed /DeviceRGB 63 fpal] setcolorspace
+    W H scale
+    << /ImageType 1 /Width fC /Height fR /BitsPerComponent 8 /Decode [0 255]
+       /ImageMatrix [fC 0 0 fR neg 0 fR] /DataSource fbuf >> image
+  grestore
+} def
+
+% The menu bar: a cell a white rectangle, its heat as opacity in eight
+% steps (full from 40 of the 64; a 20-pixel-high view needs the contrast),
+% the dim ones not drawn.
+/fcw W fC div def
+/fdraw-compact {
+  1 setgray
+  0 1 fR 1 sub {
+    /fr exch def
+    /fbase fR 1 sub fr sub fC mul def
+    0 1 fC 1 sub {
+      /fc exch def
+      fbuf fbase fc add get 5 idiv dup 0 gt {
+        8 div 1 min setalpha  fc fcw mul fr fch mul fcw fch rectfill
+      } { pop } ifelse
+    } for
+  } for
+  1 setalpha
+} def
+
+/scene {
+  audioquiet { fquietrows } { freadrows } ifelse
+  ffield
+  compact 1 eq { fdraw-compact } { fdraw-panel } ifelse
+} def

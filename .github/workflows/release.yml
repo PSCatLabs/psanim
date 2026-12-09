@@ -8,16 +8,24 @@
 #
 #   verify    the tag equals v + Cargo.toml's version and is on release-X.Y;
 #             the quality gate's cargo steps (SDLC.md, quality_gate) with
-#             the pinned toolchain; its FFI smoke test runs in ci.yml
+#             the pinned toolchain; its FFI smoke test runs in ci.yml; and
+#             `cargo publish --dry-run` of the crates psanim and psanim-cli,
+#             each built from its packaged form, recording their checksums
 #   binaries  the CLI: aarch64-apple-darwin, x86_64-unknown-linux-gnu (glibc
 #             2.28 or newer, run in Debian 10 and 12)
 #   wasm      the browser engine (scripts/build_wasm.sh) and the web player,
-#             smoke-tested in Node, as one zip
-#   assemble  SHA256SUMS over every asset
+#             smoke-tested in Node, as one zip; and the npm package
+#             (scripts/build_npm.sh), packed, installed into a fresh project
+#             and smoke-tested, and checked by `npm publish --dry-run`
+#   assemble  SHA256SUMS over every asset, the npm tarball included
 #   draft     a draft GitHub Release (a pre-release for -rc.N)  (real only)
 #   publish   environment `release`, which waits for the owner's approval:
-#             checks the draft's assets against SHA256SUMS, then makes the
-#             release public                                (real only)
+#             checks the draft's assets against SHA256SUMS, publishes the
+#             npm package (the tarball `wasm` smoke-tested, with provenance,
+#             while the variable NPM_PUBLISH_ENABLED is 'true'), makes the
+#             release public, then publishes psanim and psanim-cli to
+#             crates.io (the crates `verify` checked, byte for byte, while
+#             the variable CRATES_PUBLISH_ENABLED is 'true')   (real only)
 #
 # Real or dry run: only a pushed v* tag reaches `draft` and `publish`, and
 # only while the repository variable RELEASE_ENABLED is 'true'. A manual
@@ -41,7 +49,14 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/release.sh"
       - "scripts/build_wasm.sh"
+      - "scripts/build_npm.sh"
+      - "scripts/npm_smoke.mjs"
+      - "npm/**"
       - "cliff.toml"
+      # The crates' manifests: what crates.io would get (#4).
+      - "Cargo.toml"
+      - "crates/psanim/Cargo.toml"
+      - "crates/psanim-cli/Cargo.toml"
 
 permissions: {}
 
@@ -69,6 +84,8 @@ jobs:
       tag: ${{ steps.what.outputs.tag }}
       version: ${{ steps.what.outputs.version }}
       prerelease: ${{ steps.what.outputs.prerelease }}
+      crate_psanim: ${{ steps.crates.outputs.psanim }}
+      crate_psanim_cli: ${{ steps.crates.outputs.psanim_cli }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,6 +180,27 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --release
+      # The crates.io packages (docs/RELEASING.md, "crates.io"): both packed
+      # and each built from its packaged form, psanim-cli against the packed
+      # psanim (cargo's multi-package publish), and nothing uploaded. The
+      # checksums go to `publish`, which uploads only these bytes (cargo
+      # packs the same commit to the same bytes).
+      - name: cargo publish --dry-run
+        id: crates
+        env:
+          VERSION: ${{ steps.what.outputs.version }}
+        run: |
+          cargo publish --dry-run --locked -p psanim -p psanim-cli
+          # The dry run keeps no .crate file; pack again, as `publish` will,
+          # for the checksums.
+          cargo package --locked --no-verify -p psanim -p psanim-cli
+          for c in psanim psanim-cli; do
+            f="target/package/$c-$VERSION.crate"
+            [ -f "$f" ] || { echo "::error::cargo publish --dry-run left no $f"; exit 1; }
+            sum=$(sha256sum "$f" | cut -d' ' -f1)
+            echo "$c-$VERSION.crate: $sum ($(du -h "$f" | cut -f1))" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$(echo "$c" | tr - _)=$sum" >> "$GITHUB_OUTPUT"
+          done
 
   binaries:
     needs: verify
@@ -222,6 +260,16 @@ jobs:
           echo "$got"
           [ "$got" = "psanim $VERSION" ] || { echo "::error::expected 'psanim $VERSION'"; exit 1; }
           "target/$TARGET/release/psanim" check examples/hello.ps
+      # The MCP server the plugin starts (`psanim mcp`, plugin/) says its
+      # version, which the plugin's launcher checks, and answers initialize.
+      - name: The binary serves MCP
+        run: |
+          got=$("target/$TARGET/release/psanim" mcp --version)
+          [ "$got" = "psanim-mcp $VERSION" ] || { echo "::error::expected 'psanim-mcp $VERSION', got '$got'"; exit 1; }
+          reply=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' |
+            "target/$TARGET/release/psanim" mcp)
+          echo "$reply" | head -c 300; echo
+          case "$reply" in *'"serverInfo":{"name":"psanim"'*) ;; *) echo "::error::psanim mcp did not answer initialize"; exit 1 ;; esac
       - name: No symbol needs a glibc newer than ${{ matrix.glibc }}
         if: matrix.glibc
         env:
@@ -270,7 +318,9 @@ jobs:
           # licences (OFL and others); ship PSCat's notices beside ours.
           pscat=$(dirname "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "pscat") | .manifest_path')")
           mkdir -p "dist/$name/third-party/pscat"
-          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+          # The crates.io package (#1) has no LICENSE-CC0: CC0 covers PSCat's
+          # gallery and art, which are not in the crate or the engine.
+          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
             cp "$pscat/$f" "dist/$name/third-party/pscat/$(echo "$f" | tr / -)"
           done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
@@ -301,6 +351,26 @@ jobs:
         run: scripts/build_wasm.sh
       - name: Smoke test in Node
         run: node scripts/wasm_smoke.mjs
+      # The npm package (#205), packed once here: the `publish` job publishes
+      # exactly this tarball (it travels as a release asset, under
+      # SHA256SUMS), never a fresh pack. Packed in this job, not `verify`,
+      # because this is where the engine is built.
+      - name: Pack the npm package
+        run: scripts/build_npm.sh --no-build --pack npm-pack
+      - name: Smoke test the npm package (installed into a fresh project)
+        run: node scripts/npm_smoke.mjs npm-pack/*.tgz
+      - name: npm publish --dry-run
+        run: |
+          # A pre-release version needs a tag; `next`, as `publish` uses.
+          tag=latest
+          case "$VERSION" in *-*) tag=next ;; esac
+          # ./ on the path: npm reads `dir/file.tgz` as GitHub owner/repo.
+          npm publish --dry-run --access public --tag "$tag" ./npm-pack/*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm
+          path: npm-pack/*.tgz
+          if-no-files-found: error
       - name: Zip the engine and the player
         run: |
           name="psanim-web-$VERSION"
@@ -311,7 +381,9 @@ jobs:
           # licences (OFL and others); ship PSCat's notices beside ours.
           pscat=$(dirname "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "pscat") | .manifest_path')")
           mkdir -p "dist/$name/third-party/pscat"
-          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL LICENSE-CC0 THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
+          # The crates.io package (#1) has no LICENSE-CC0: CC0 covers PSCat's
+          # gallery and art, which are not in the crate or the engine.
+          for f in LICENSE-MIT LICENSE-APACHE LICENSE-OFL THIRD_PARTY_NOTICES.md fonts/LICENSE licenses/assets.json; do
             cp "$pscat/$f" "dist/$name/third-party/pscat/$(echo "$f" | tr / -)"
           done
           (cd dist && zip -qr "$name.zip" "$name" && unzip -l "$name.zip")
@@ -331,7 +403,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: assets
-          pattern: "{cli-*,web}"
+          pattern: "{cli-*,web,npm}"
           merge-multiple: true
       - name: SHA256SUMS
         run: |
@@ -391,6 +463,7 @@ jobs:
             echo
             echo "The CLI archives are for macOS (Apple silicon) and Linux (x86_64, glibc 2.28 or newer)."
             echo "\`psanim-web-$VERSION.zip\` holds the browser engine and the player (docs/wasm.md)."
+            echo "\`$(basename assets/*.tgz)\` is the npm package of the same files, as published to npm once the owner has enabled that (docs/wasm.md, docs/RELEASING.md)."
             echo "Check a download against \`SHA256SUMS\`."
           } >> notes.md
           cat notes.md
@@ -419,17 +492,22 @@ jobs:
     needs: [verify, draft]
     if: needs.verify.outputs.real == 'true' && vars.RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     # Waits for the owner's approval (SDLC.md, "Who merges"; RELEASING.md,
     # one-time setup). Only the owner approves; a relayed approval does not count.
     environment: release
     permissions:
       contents: write
+      id-token: write # npm and crates.io trusted publishing, npm provenance
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
       PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+      # Whether the environment holds a crates.io token (a step's `if` cannot
+      # read secrets); the token itself reaches only the step that publishes.
+      HAS_CRATES_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
     steps:
       # The draft can be edited while the approval waits, SHA256SUMS
       # included, so it is checked against this run's own artifact: the same
@@ -453,6 +531,74 @@ jobs:
             cmp -s "built/$f" "draft/$f" || { echo "::error::$f on the draft differs from this run's build"; exit 1; }
           done <<< "$built"
           (cd built && sha256sum --check --strict SHA256SUMS)
+      # npm trusted publishing needs npm 11.5.1 or newer, which Node 24 ships.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # The npm package (docs/RELEASING.md, "The npm package"): the tarball
+      # `wasm` packed and smoke-tested, published before the release goes
+      # public. No long-lived token: npm trusts this workflow and the
+      # `release` environment (a trusted publisher the owner adds on
+      # npmjs.com), and the package carries provenance. Skipped, with a
+      # message, until the owner has set that up and set NPM_PUBLISH_ENABLED
+      # to true. A candidate goes to the `next` tag, never `latest`. A re-run
+      # after the package went out finds the same integrity and skips.
+      - name: Publish the npm package
+        env:
+          NPM_PUBLISH_ENABLED: ${{ vars.NPM_PUBLISH_ENABLED }}
+        run: |
+          set -euo pipefail
+          tgz=$(ls built/*.tgz)
+          [ "$(printf '%s\n' "$tgz" | wc -l | tr -d ' ')" = 1 ] || { echo "::error::expected exactly one npm tarball in the release assets"; exit 1; }
+          tgz="./$tgz" # npm reads `dir/file.tgz` as GitHub owner/repo; ./ makes it a file
+          manifest=$(tar -xzOf "$tgz" package/package.json)
+          name=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
+          version=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          if [ "$NPM_PUBLISH_ENABLED" != true ]; then
+            msg="npm: $name@$version is NOT published: the repository variable NPM_PUBLISH_ENABLED is not 'true', so the npm side is not set up yet (docs/RELEASING.md, \"The npm package\"). The tarball is on the release as an asset."
+            echo "::notice::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [ "$(printf '%s\n11.5.1\n' "$(npm --version)" | sort -V | head -1)" = 11.5.1 ] ||
+            { echo "::error::npm $(npm --version) is older than 11.5.1, which trusted publishing needs"; exit 1; }
+          want="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 | tr -d '\n')"
+          # Already there? Only a definite "not found" lets a publish go ahead.
+          if have=$(npm view "$name@$version" dist.integrity 2> view.err); then
+            if [ "$have" = "$want" ]; then
+              echo "npm: $name@$version is already published, with this tarball's integrity; nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::$name@$version is on npm with a different integrity ($have, this run built $want); never replaced: release the next version"
+            exit 1
+          elif ! grep -q E404 view.err; then
+            cat view.err
+            echo "::error::could not ask npm whether $name@$version exists"
+            exit 1
+          fi
+          tag=latest
+          case "$version" in *-*) tag=next ;; esac
+          # A patch to an older series (0.2.1 after 0.3.0) must not take
+          # `latest` back: it goes under its own tag.
+          if [ "$tag" = latest ]; then
+            current=$(npm view "$name" dist-tags.latest 2>/dev/null || true)
+            if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" != "$version" ]; then
+              tag="release-${version%.*}"
+              echo "::notice::$name latest is $current, newer than $version: publishing under the tag $tag"
+            fi
+          fi
+          npm publish "$tgz" --provenance --access public --tag "$tag"
+          # The registry can take a while to list a new version.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if [ "$(npm view "$name@$version" dist.integrity 2>/dev/null || true)" = "$want" ]; then
+              echo "npm: published $name@$version under the tag $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$name@$version is not listed by npm five minutes after publish; check npm and re-run the job"
+          exit 1
       - name: Publish
         run: |
           if [ "$PRERELEASE" = true ]; then
@@ -461,3 +607,116 @@ jobs:
             gh release edit "$TAG" --draft=false --latest
           fi
           gh release view "$TAG" --json url,isPrerelease,isDraft --jq '"\(.url) prerelease=\(.isPrerelease) draft=\(.isDraft)"' >> "$GITHUB_STEP_SUMMARY"
+      # crates.io (docs/RELEASING.md, "crates.io"): psanim, then psanim-cli,
+      # after the release is public, so a crate never names a release that
+      # is not out. A candidate is published too, as the pre-release version
+      # it is: cargo never picks one unless asked by its exact version.
+      # Skipped, with a message, until the owner has set crates.io up and
+      # set CRATES_PUBLISH_ENABLED to true. Each crate is checked against
+      # crates.io's index first: the same checksum is a re-run, which skips;
+      # another fails (a version is never replaced); only absent publishes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.CRATES_PUBLISH_ENABLED == 'true'
+        with:
+          path: src
+          persist-credentials: false
+      - name: Rust ${{ env.RELEASE_TOOLCHAIN }}
+        if: vars.CRATES_PUBLISH_ENABLED == 'true'
+        run: |
+          rustup toolchain install "$RELEASE_TOOLCHAIN" --profile minimal
+          rustup default "$RELEASE_TOOLCHAIN"
+      - name: What crates.io needs
+        id: crates
+        env:
+          CRATES_PUBLISH_ENABLED: ${{ vars.CRATES_PUBLISH_ENABLED }}
+          WANT_PSANIM: ${{ needs.verify.outputs.crate_psanim }}
+          WANT_PSANIM_CLI: ${{ needs.verify.outputs.crate_psanim_cli }}
+        run: |
+          set -euo pipefail
+          if [ "$CRATES_PUBLISH_ENABLED" != true ]; then
+            msg="crates.io: psanim and psanim-cli $VERSION are NOT published: the repository variable CRATES_PUBLISH_ENABLED is not 'true', so the crates.io side is not set up yet (docs/RELEASING.md, \"crates.io\")."
+            echo "::notice::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "publish=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cd src
+          # The same commit packs to the same bytes: those `verify` built.
+          cargo package --locked --no-verify -p psanim -p psanim-cli
+          todo=""
+          for c in psanim psanim-cli; do
+            want=$WANT_PSANIM; [ "$c" = psanim-cli ] && want=$WANT_PSANIM_CLI
+            got=$(sha256sum "target/package/$c-$VERSION.crate" | cut -d' ' -f1)
+            [ -n "$want" ] && [ "$got" = "$want" ] ||
+              { echo "::error::$c-$VERSION.crate packs to $got here, not to the $want that verify built and checked"; exit 1; }
+            # crates.io's sparse index: one JSON line per version, with its
+            # checksum. Only a definite 404 (no such crate) or a crate that
+            # lacks this version lets a publish go ahead.
+            code=$(curl -sS -o index.json -w '%{http_code}' -A "psanim-release (github.com/PSCatLabs/psanim)" "https://index.crates.io/ps/an/$c")
+            have=""
+            case "$code" in
+              200) have=$(jq -r --arg v "$VERSION" 'select(.vers == $v) | .cksum' index.json) ;;
+              404) ;;
+              *) echo "::error::could not ask crates.io's index about $c (HTTP $code)"; exit 1 ;;
+            esac
+            if [ -z "$have" ]; then
+              todo="$todo $c"
+            elif [ "$have" = "$want" ]; then
+              echo "crates.io: $c $VERSION is already published, with this checksum; nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::$c $VERSION is on crates.io with another checksum ($have, this run built $want); never replaced: yank it and release the next version"
+              exit 1
+            fi
+          done
+          echo "publish=${todo# }" >> "$GITHUB_OUTPUT"
+      # The first publish of each crate needs an API token (crates.io
+      # attaches a trusted publisher only to a crate that exists): the
+      # `release` environment's secret CARGO_REGISTRY_TOKEN, while it is set.
+      # Otherwise crates.io trusted publishing: a token for this job, from its
+      # OIDC identity, revoked when the job ends.
+      - name: crates.io token (trusted publishing)
+        id: crates-auth
+        if: steps.crates.outputs.publish != '' && env.HAS_CRATES_TOKEN != 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish the crates
+        if: steps.crates.outputs.publish != ''
+        env:
+          TODO: ${{ steps.crates.outputs.publish }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates-auth.outputs.token }}
+          WANT_PSANIM: ${{ needs.verify.outputs.crate_psanim }}
+          WANT_PSANIM_CLI: ${{ needs.verify.outputs.crate_psanim_cli }}
+        run: |
+          set -euo pipefail
+          cd src
+          [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "::error::no crates.io token: neither the secret CARGO_REGISTRY_TOKEN nor trusted publishing gave one"; exit 1; }
+          # listed: wait until crates.io's index lists CRATE at $VERSION with
+          # the checksum WANT (it can take a minute).
+          listed() {
+            for _ in $(seq 1 20); do
+              if curl -sS -f -A "psanim-release (github.com/PSCatLabs/psanim)" "https://index.crates.io/ps/an/$1" 2>/dev/null |
+                   jq -e --arg v "$VERSION" --arg s "$2" 'select(.vers == $v and .cksum == $s)' >/dev/null; then
+                return 0
+              fi
+              sleep 15
+            done
+            return 1
+          }
+          # psanim first: psanim-cli depends on psanim =$VERSION. Both were
+          # built from their packages by `verify`, hence --no-verify. With
+          # both to go, one multi-package publish, the invocation `verify`
+          # dry-ran: cargo uploads psanim, waits for the index, then
+          # psanim-cli. A resumed run with only psanim-cli left publishes it
+          # alone, packed against the psanim now in the index.
+          case "$TODO" in
+            "psanim psanim-cli") cargo publish --locked --no-verify -p psanim -p psanim-cli ;;
+            psanim | psanim-cli) cargo publish --locked --no-verify -p "$TODO" ;;
+            *) echo "::error::unexpected list of crates to publish: '$TODO'"; exit 1 ;;
+          esac
+          for c in $TODO; do
+            want=$WANT_PSANIM; [ "$c" = psanim-cli ] && want=$WANT_PSANIM_CLI
+            listed "$c" "$want" || {
+              echo "::error::crates.io's index does not list $c $VERSION with the checksum verify built ($want) five minutes after this job uploaded it. If the index shows $c $VERSION with another checksum, cargo packed it differently here than in verify: the version is out and fine to use (cargo built it), so do not yank it for that; re-running this job will report the mismatch and fail, so finish by hand (docs/RELEASING.md, \"crates.io\"). Otherwise the index is slow: re-run the job."
+              exit 1
+            }
+            echo "crates.io: published $c $VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          done

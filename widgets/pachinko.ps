@@ -1,0 +1,224 @@
+%!PS
+% pachinko: a pachinko machine to play, on pkpachinko (#311, #363). Our own
+% design: the "Starfall" board, a navy cabinet with brass pins.
+%
+% Press and hold the widget: the knob turns and its gauge fills. Let go
+% and one ball flies up the rail at that power (a quick click is a soft
+% shot, to the left of the board; a fuller gauge carries it further
+% round the arc). Hold until the gauge is full and it fires a steady
+% stream at full power until you let go. Balls whip up the rail, over
+% the arc and down through the brass nails: a fan of arcs over the display,
+% canopies over the windmills, gates at the pockets. The two side pockets pay
+% 10 balls, the start pocket under the display pays 3 and spins the three
+% reels (up to four spins held); three of a kind is the jackpot: the reels
+% turn gold, lights chase round the cabinet for nine seconds, three rounds of
+% sparks fly, and Payout balls stream out of the start pocket. Every ball won
+% flies from its pocket to the spout and drops into the tray, and the counter
+% takes it as it lands. The counter is the balls in hand: Start of them, one
+% spent on each launch; the tray shows up to 180 of them. At 0, with nothing
+% in play, a press buys Start more.
+%
+% Inputs: the `click` event and the `mousedown` signal (desktop widgets
+% on the Mac and a page's <psanim-widget>; the Mac menu bar's panel gets
+% no clicks). Offline, a CSV `t,mousedown,click!` with an `x` in the
+% event column for each press, a row either side of each mousedown edge:
+% widgets/pachinko-session.csv is a scripted session.
+%
+% The reels are a function of Seed, the spin's number and the ball count
+% when it starts, so a session replays exactly. With nothing in play and
+% no reels or lights running the picture reads no time: a still board, and
+% a second later the step says `stepsettled`, so a live host sleeps until
+% the next press.
+%
+% pkpachinko runs the knob, the launch, the world, the payouts, the tray and
+% the sleep, and draws its default skin (this machine's look); the game here
+% is the board, the reels and the jackpot (skills/psanim/references/pachinko.md).
+%
+% /Compact 1: the menu bar's view, a small machine and the ball count in
+% white (a template image): a ball dropping through a fan of pins, 52x20,
+% with no simulation.
+/Compact 0 param /compact exch def
+/Seed 68 param cvi /seed exch def          % the reels' seed
+/Start 100 param cvi /start exch def      % balls in hand at the start, and a refill
+/Interval 0.25 param /interval exch def  % seconds between balls of a held stream
+/Odds 10 param /odds exch def          % one spin in this many is a jackpot
+/Payout 60 param cvi /payout exch def     % balls a jackpot pours out
+/Auto 0 param /auto exch def          % 1: the knob is held for ever (a demo, and for timing a host)
+
+compact 1 eq
+  { << /Size [52 20] /Duration 60 /FPS 30 /Background /transparent /Title (Pachinko) >> animation }
+  { << /Size [300 420] /Duration 60 /FPS 30 /StepRate 60 /Background [0.05 0.05 0.09] /Title (Pachinko) >> animation }
+ifelse
+
+compact 1 eq {
+  /scene {
+    1 setgray                                            % a ball dropping through a fan of pins
+    [[3 17.5] [9 17.5] [15 17.5] [6 12.5] [12 12.5]] { aload pop 1.05 0 360 arc fill } forall
+    9 5 4.2 0 360 arc fill
+    /Helvetica-Bold 13 selectfont
+    19 5 moveto start 6 string cvs show
+  } def
+} {
+
+/pkpachinko use
+
+% ---------------------------------------------------------------- the board
+/cx 150 def /cy 280 def                                   % the arc's centre (the standard frame's)
+/bf { /x_ exch def x_ 124 lt { 150 x_ 28 sub 32 mul 96 div sub } { 150 284 x_ sub 32 mul 108 div sub } ifelse } def
+/inzone {                                                 % x y -> bool: no lattice pin here
+  /y_ exch def /x_ exch def
+  y_ 280 gt { x_ cx sub dup mul y_ cy sub dup mul add sqrt 110 gt } { false } ifelse
+  x_ 40 lt or x_ 264 gt or
+  y_ x_ bf 14 add lt or
+  x_ 88 gt x_ 212 lt and y_ 218 gt and y_ 334 lt and or         % the display
+  x_ 126 gt x_ 174 lt and y_ 186 gt and y_ 232 lt and or        % the start pocket
+  x_ 66 sub abs 23 lt y_ 160 gt and y_ 198 lt and or            % the side pockets
+  x_ 234 sub abs 27 lt y_ 160 gt and y_ 198 lt and or
+  x_ 62 sub dup mul y_ 250 sub dup mul add 961 lt or            % the windmills and canopies
+  x_ 238 sub dup mul y_ 250 sub dup mul add 961 lt or
+  x_ 112 sub dup mul y_ 196 sub dup mul add 196 lt or           % the bumpers
+  x_ 188 sub dup mul y_ 196 sub dup mul add 196 lt or
+} def
+/pins [
+  0 1 8 { /k exch def                                     % the lower field: a staggered lattice
+    /y_ k 15 mul 146 add def
+    k 2 mod 8 mul 40 add 16 266 { /xx exch def
+      xx y_ inzone not { [xx y_ 2] } if
+    } for
+  } for
+  0 1 3 { /k exch def                                     % over the display: a fan of arcs
+    /r_ 104 k 14 mul sub def /st 860 r_ div def
+    k 2 mod st 0.5 mul mul 2 add st 178.1 { /a exch def
+      /xx a cos r_ mul cx add def /y_ a sin r_ mul cy add def
+      xx y_ inzone not y_ 286 gt and { [xx y_ 2] } if
+    } for
+  } for
+  [62 238] { /hx exch def                                 % a canopy over each windmill
+    40 25 140 { /a exch def [a cos 26 mul hx add a sin 26 mul 250 add 2] } for } forall
+  [150 228 2]                                            % the start pocket's nail,
+  [135 221 2] [165 221 2]                                % and the gate either side
+  [50 192 2] [82 192 2] [218 192 2] [250 192 2]          % the side pockets' gates
+] def
+
+% ---------------------------------------------------------------- the game
+/holds 0 def /nspins 0 def /spinS -99 def /spinning false def /resolved true def
+/sym [3 5 1] def /prev [3 5 1] def /stops [0 0 0] def /reach false def /win false def
+/jackJ -99 def                                            % when the jackpot began
+
+/startspin {                                              % the reels for spin nspins at this ball count
+  /holds holds 1 sub def
+  /prev sym def
+  /sym [seed nspins m /Hand get] odds 7 pachinkoreelpick def
+  /reach sym 0 get sym 1 get eq def
+  /win reach sym 1 get sym 2 get eq and def
+  /stops [0.9 1.35 reach { 3.2 } { 1.8 } ifelse] def
+  /nspins nspins 1 add def
+  /spinS now def /spinning true def /resolved false def
+} def
+
+/reels {                                                  % m -> the reels, each tick
+  pop
+  spinning {
+    /ts now spinS sub def
+    resolved not ts stops 2 get ge and {
+      /resolved true def
+      win { /jackJ now def m /jackpot 9 pachinkomode m payout 150 198 pachinkopay } if
+    } if
+    ts stops 2 get win { 7 } { 0.7 } ifelse add ge { /spinning false def } if
+  } {
+    holds 0 gt { startspin } if
+  } ifelse
+} def
+
+% ---------------------------------------------------------------- drawing
+/symcol [ [0.35 0.8 1] [0.4 0.95 0.45] [1 0.6 0.2] [0.85 0.45 1] [1 0.85 0.25] [0.3 0.9 0.85] [1 0.25 0.3] ] def
+/stars [ 0 1 39 { /k exch def [ [k 1] hash01 240 mul 30 add [k 2] hash01 280 mul 120 add [k 3] hash01 ] } for ] def
+
+/drawstars {                                              % m -> faint stars where no pins are
+  pop
+  stars { aload pop /b_ exch def /y_ exch def /x_ exch def
+    x_ y_ inzone x_ cx sub dup mul y_ cy sub dup mul add sqrt 125 lt y_ 280 lt or and {
+      /k_ b_ 0.5 mul 0.3 add def 0.3 k_ mul 0.4 k_ mul 0.75 k_ mul setrgbcolor x_ y_ 0.7 0 360 arc fill } if } forall
+} def
+
+/drawreels {                                              % m -> the display: three reels, held spins, REACH!
+  /jt_ exch /jackpot pachinkomodetime def
+  gsave 0 16 translate
+  0.02 0.03 0.06 setrgbcolor 102 234 96 52 4 rr fill
+  /jack jt_ 0 ge jt_ 7 lt and def
+  /ts spinning { now spinS sub } { 99 } ifelse def
+  0 1 2 { /k exch def
+    /wx k 31 mul 106 add def
+    jack ts stops 2 get ge and { 1 0.92 0.62 } { 0.92 0.93 0.97 } ifelse setrgbcolor wx 238 26 44 rectfill
+    prev k get sym k get stops k get ts 7 pachinkoreelat
+    7 [wx 238 26 44] 26 {
+      /yy exch def /xc exch def /s exch def
+      /Helvetica-Bold 26 selectfont
+      symcol s get aload pop setrgbcolor
+      s 1 add 2 string cvs dup stringwidth pop 2 div xc exch sub yy 9 sub moveto show
+    } pachinkoreel
+  } for
+  % the payline's markers, held spins, the words
+  0.93 0.72 0.30 setrgbcolor
+  newpath 101 255 moveto 106 260 lineto 101 265 lineto fill
+  newpath 199 255 moveto 194 260 lineto 199 265 lineto fill
+  jack ts stops 2 get ge and {                            % the winning line flashes
+    jt_ 6 mul cvi 2 mod 0 eq { 1 0.85 0.2 } { 1 1 1 } ifelse setrgbcolor 2 setlinewidth
+    0 1 2 { 31 mul 105 add 237 28 46 rectstroke } for } if
+  0 1 3 { /k exch def k holds lt { 1 0.35 0.3 } { 0.25 0.2 0.25 } ifelse setrgbcolor
+          k 10 mul 135 add 228 2 0 360 arc fill } for
+  reach spinning and ts stops 1 get ge and ts stops 2 get lt and {
+    0.02 0.03 0.06 setrgbcolor 112 292 76 18 4 rr fill
+    ts 5 mul cvi 2 mod 0 eq { 0.4 0.85 1 } { 1 1 1 } ifelse setrgbcolor 1 setlinewidth 112 292 76 18 4 rr stroke
+    /Helvetica-Bold 13 selectfont (REACH!) dup stringwidth pop 2 div 150 exch sub 296.5 moveto show } if
+  grestore
+} def
+
+/drawparticles {                                          % m -> three rounds of sparks while the jackpot runs
+  dup /jackpot pachinkomodetime /jt_ exch def
+  jt_ 0 ge {
+    gsave newpath cx cy 134 0 180 arc 284 114 lineto 16 114 lineto closepath clip newpath   % the glass
+    [ [0.6 150 290 48 30 70] [3.2 62 250 14 14 36] [3.2 238 250 14 14 36] [5.8 150 290 48 30 70] ]
+      { dup 0 get jt_ exch sub 2 index 3 1 roll pachinkoburst } forall
+    grestore
+  } if
+  pop
+} def
+
+/rr {                                                     % x y w h r  rr  -   a rounded rectangle path
+  /r_ exch def /h_ exch def /w_ exch def /y_ exch def /x_ exch def
+  newpath x_ r_ add y_ moveto
+  x_ w_ add y_ x_ w_ add y_ h_ add r_ arcto 4 {pop} repeat
+  x_ w_ add y_ h_ add x_ y_ h_ add r_ arcto 4 {pop} repeat
+  x_ y_ h_ add x_ y_ r_ arcto 4 {pop} repeat
+  x_ y_ x_ w_ add y_ r_ arcto 4 {pop} repeat
+  closepath
+} def
+
+% ---------------------------------------------------------------- the machine
+/m <<
+  /Name (STARFALL) /Seed seed /Start start /Auto auto
+  /Launcher << /Interval interval >>
+  /Pins pins
+  /Spinners [ [62 250 6 540] [238 250 6 -540] ]          % windmills: a hit spins one up
+  /Bumpers [ [112 196 5 140] [188 196 5 140] ]
+  /Walls [
+    [100 248 100 304 150 320 200 304 200 248 100 248]     % the display
+    /cups                                                 % (the cups' own walls go here)
+    [86 246 120 232 /trim]  [214 246 180 232 /trim]       % the guides under the display
+  ]
+  /Pockets [
+    << /Cup [150 198] /Role /start /Pay 3 /Label (START) /LabelSize 6.5 >>
+    << /Cup [66 170] /Pay 10 >>
+    << /Cup [234 170] /Pay 10 >>
+  ]
+  /OnPocket { /Role get /start eq { holds 4 lt { /holds holds 1 add def } if } if pop }
+  /OnTick { reels }
+  /Busy { pop spinning holds 0 gt or }
+  /Skin << /decor { drawstars } /feature { drawreels } /overlay { drawparticles } >>
+>> pachinkonew def
+
+/step { m pachinkostep } def
+/scene { m pachinkoscene } def
+
+} ifelse

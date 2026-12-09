@@ -8,6 +8,7 @@ procedure. A release is a GitHub Release with:
 | `psanim-X.Y.Z-aarch64-apple-darwin.tar.gz` | the CLI for macOS on Apple silicon, built on `macos-latest` |
 | `psanim-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` | the CLI for Linux on x86_64, needing glibc 2.28 or newer: built on `ubuntu-latest` with `cargo zigbuild` against glibc 2.28, checked to need no newer symbol, and run in Debian 10 (glibc 2.28) and Debian 12 |
 | `psanim-web-X.Y.Z.zip` | the browser engine `psanim.wasm` and the player (`player.js`, `psanim.js`, `drivers.js`, the widget files), with `docs/wasm.md` and `docs/widgets.md` |
+| `psanim-X.Y.Z.tgz` | the npm package (`npm/`, [below](#the-npm-package)): the same engine and elements, flat, with TypeScript declarations; the file `publish` sends to npm. Named for `name` in `npm/package.json` (`<name>-X.Y.Z.tgz`) |
 | `SHA256SUMS` | the SHA-256 of each of the above |
 
 Each archive also carries `README.md`, psanim's two licences, and under
@@ -15,9 +16,11 @@ Each archive also carries `README.md`, psanim's two licences, and under
 PSCat's fonts (Liberation, TeX Gyre and others), which have their own
 licences.
 
-psanim is not published to crates.io: it depends on PSCat through git,
-which crates.io refuses. Nothing else is published: no package registry, no
-announcement unless the owner sends one.
+The same approval also publishes to two registries, each once the owner
+has set it up: the npm package ([The npm package](#the-npm-package)) and the
+crates `psanim` and `psanim-cli` on crates.io ([crates.io](#cratesio)).
+There is no announcement unless the owner sends one. What a release
+promises to keep stable is [STABILITY.md](STABILITY.md).
 
 After the one-time setup below, a release is: cut or update `release-X.Y`,
 run `scripts/release.sh`, merge the pull request it opens, push the tag,
@@ -43,7 +46,8 @@ on a clean `release-X.Y` that is up to date with `origin`. It refuses:
 
 It creates `release/vX.Y.Z`, sets the workspace version in `Cargo.toml`
 and every workspace member's entry in `Cargo.lock` (and checks that
-nothing else in the lock moved and that the lock resolves with `--locked`), and for a final version prepends the release's
+nothing else in the lock moved and that the lock resolves with `--locked`),
+and the version line of `npm/package.json` (one line, checked), and for a final version prepends the release's
 section to `CHANGELOG.md` with git-cliff (`cliff.toml`). The section covers
 the commits since the previous final release left this history: for a
 patch, since the last tag on this branch; for `X.Y.0`, since the previous
@@ -61,18 +65,20 @@ Pushing the tag starts `.github/workflows/release.yml`:
 
 | Job | What it does | Permissions |
 |---|---|---|
-| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1). | `contents: read`, `actions: read` |
+| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
-| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. | read |
-| `assemble` | `SHA256SUMS` over the assets. | read |
+| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
+| `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
 | `draft` | A **draft** GitHub Release with the assets; a pre-release for `-rc.N`. The notes are the version's `CHANGELOG.md` section (a short testing note for a candidate). | `contents: write` |
-| `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, then makes the release public (a candidate stays a pre-release and never becomes "latest"). | `contents: write` |
+| `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, publishes the npm package (below), makes the release public (a candidate stays a pre-release and never becomes "latest"), then publishes `psanim` and `psanim-cli` to crates.io ([below](#cratesio)). | `contents: write`, `id-token: write` (npm and crates.io trusted publishing) |
 
 `draft` and `publish` run only for a pushed tag, and only while the
 repository variable `RELEASE_ENABLED` is `true`. Anything else is a **dry
 run** that stops after `assemble`: a manual "Run workflow" on a branch, or
 a pull request that changes the pipeline (`release.yml`,
-`scripts/release.sh`, `scripts/build_wasm.sh`, `cliff.toml`). A dry run
+`scripts/release.sh`, `scripts/build_wasm.sh`, `scripts/build_npm.sh`,
+`scripts/npm_smoke.mjs`, `npm/`, `cliff.toml`, the workspace `Cargo.toml`
+and the two published crates' manifests). A dry run
 reports the tag checks without enforcing them.
 
 The draft exists before the approval prompt, so review it (assets, notes,
@@ -85,6 +91,39 @@ tag is the newest final release (a patch to an older series does not
 roll the site back). That deploy does not wait for the `release`
 approval. A candidate's tag builds the site as a check and deploys
 nothing.
+
+## The plugin
+
+The Claude Code and Codex plugin (`plugin/`, `plugin/README.md`) is
+installed straight from the repository's default branch, `main`, through
+the marketplaces in `.claude-plugin/` and `.agents/plugins/`. It ships no
+binary of its own: its launcher downloads the CLI archive of one release,
+the tag in `plugin/psanim-release`, checks it against that release's
+`SHA256SUMS`, and runs `psanim mcp` from it. So:
+
+- **The plugin's version is the release it runs.** `plugin/plugin.json`
+  (Codex), `plugin/.claude-plugin/plugin.json` (Claude Code) and the pin
+  `plugin/psanim-release` say the same version; `scripts/release.sh` sets
+  all three with the workspace version, and
+  `crates/psanim-cli/tests/plugin.rs` fails if they disagree, if the
+  workspace is newer than the plugin, or if the pin names a release older
+  than 0.3.0, the first with `psanim mcp`.
+- **`release.yml` checks the server**: in `binaries`, each built
+  `psanim` must print `psanim-mcp X.Y.Z` for `psanim mcp --version` and
+  answer an MCP `initialize`. The archives are unchanged: the server is a
+  command of the same binary.
+- **`main` must carry the pin forward** (step 5 below), since the
+  marketplace reads `main`, not the release branch. Until it does, a new
+  install keeps downloading the previous release. A candidate's pin stays
+  on its release branch; `main` names finals only.
+- Between a release and that step, `main` may name a release that is not
+  published yet (it did for 0.3.0, the first with the server): the
+  launcher then says the release has no `SHA256SUMS` and that psanim can
+  be built from source.
+
+Prebuilt archives exist for macOS on Apple silicon and Linux x86_64 with
+glibc 2.28 or newer, so the plugin downloads only there; on any other
+platform its launcher says to build psanim and put it on `PATH`.
 
 ## Cutting a release
 
@@ -182,15 +221,24 @@ else
   git show "origin/release-${V%.*}:CHANGELOG.md" > CHANGELOG.md
 fi
 rm section.md
-# After X.Y.0 only: the version line under [workspace.package], then the lock.
-sed -i.bak '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' Cargo.toml && rm Cargo.toml.bak
+# The plugin installs from main: point it at this release (any final, a
+# patch included, unless main already names a newer one).
+sed -i.bak "s/^  \"version\": \".*\",\$/  \"version\": \"$V\",/" plugin/plugin.json plugin/.claude-plugin/plugin.json
+sed -i.bak "s/^v[0-9].*/v$V/" plugin/psanim-release
+rm plugin/plugin.json.bak plugin/.claude-plugin/plugin.json.bak plugin/psanim-release.bak
+# After X.Y.0 only: the version line under [workspace.package] and the
+# members' exact pin on psanim, then the lock, and the npm package's version
+# line (a test checks they agree).
+sed -i.bak -e '/^\[workspace.package\]/,/^\[/ s/^version = ".*"/version = "X.Y.0"/' \
+  -e 's/^psanim = { path = "crates\/psanim", version = "=.*" }$/psanim = { path = "crates\/psanim", version = "=X.Y.0" }/' Cargo.toml && rm Cargo.toml.bak
 cargo update --workspace     # rewrites only the workspace members' entries in Cargo.lock
-git add CHANGELOG.md Cargo.toml Cargo.lock
+awk -v v="X.Y.0" '/^  "version": / && !done {print "  \"version\": \"" v "\","; done=1; next} {print}' npm/package.json > npm/package.json.new && mv npm/package.json.new npm/package.json
+git add CHANGELOG.md Cargo.toml Cargo.lock npm/package.json plugin/plugin.json plugin/.claude-plugin/plugin.json plugin/psanim-release
 git commit -m "release: $V, brought forward to main"
 ```
 
 Read the diff before opening the pull request: `CHANGELOG.md` gains one
-section and loses nothing. Keep the title: `cliff.toml` skips `release:
+section and loses nothing, and the plugin's three files name `$V`. Keep the title: `cliff.toml` skips `release:
 X.Y.Z` commits, so the next changelog does not list it.
 
 ## Fixes and patches
@@ -211,6 +259,209 @@ forward to `main` in a pull request of its own.
 A patch (`X.Y.Z`, Z > 0) is `scripts/release.sh X.Y.Z` on the branch, with
 no candidate unless the patch is risky; then step 5.
 
+## The npm package
+
+`npm/` builds one package, `psanim` (#205): the wasm engine, its loader,
+`<psanim-player>` and `<psanim-widget>` with the Worker they use, TypeScript
+declarations and a README. `scripts/build_npm.sh` stages it flat in
+`out/npm/package` (the files of `npm/` and `web/`, with the licences and
+PSCat's notices) and `--pack DIR` writes `DIR/<name>-X.Y.Z.tgz`. About
+7.4 MB packed and 17 MB unpacked; the script fails past a budget (9 MiB and
+20 MiB) so growth is a decision. `docs/wasm.md` says how to use it.
+
+**The name is one setting**: `name` in `npm/package.json`. The scripts and
+`release.yml` read it from there (the tarball is `<name>-X.Y.Z.tgz`, with a
+scope's `@` dropped and `/` made `-`). The docs' `npm install` and import
+lines carry it too, and `crates/psanim/tests/npm_package.rs` fails if one
+disagrees. `psanim` was free on npm on 2026-12-07 (`npm view psanim` said
+404), so that is the name. To use `@pscatlabs/psanim` instead (the
+organisation `pscatlabs` must exist on npm), change `name`, run
+`grep -rn 'psanim/widget\|npm install psanim' README.md docs npm` and fix the
+lines the test names.
+
+**Versions.** The package's version is the workspace's; `scripts/release.sh`
+sets it (and `build_npm.sh` and a test refuse a mismatch). A candidate
+`X.Y.0-rc.N` is published under the npm tag `next`, never `latest`, and a
+patch to an older series (0.2.1 once 0.3.0 is out) under `release-0.2`, so
+`latest` never moves back.
+
+**What `publish` does.** Before the release goes public, the `publish` job
+sends exactly the tarball the `wasm` job smoke-tested (it is a release asset
+under `SHA256SUMS`, which the job has just checked against the draft) with
+`npm publish --provenance --access public`, through npm trusted publishing:
+no token, the job's OIDC identity. It first asks npm for `name@version`: the
+same integrity means a re-run, which skips; another integrity fails (never
+replaced); only a definite "not found" publishes. Until the owner has done
+the setup below and set the repository variable `NPM_PUBLISH_ENABLED` to
+`true`, the step does nothing but print a notice that npm is not set up,
+and the tarball is still on the release, installable with
+`npm install https://github.com/PSCatLabs/psanim/releases/download/vX.Y.Z/<name>-X.Y.Z.tgz`.
+
+### One-time setup (owner)
+
+1. **An npm account with two-factor authentication** (and, for a scoped
+   name, the organisation).
+2. **Bootstrap the package, once.** npm attaches a trusted publisher only to a
+   package that exists (as for PSCat's `pscat`, `PSCatLabs/pscat`'s RELEASING),
+   so the first version cannot go through the workflow. Reserve the name with a
+   placeholder, and deprecate it:
+
+   ```sh
+   mkdir psanim-placeholder && cd psanim-placeholder
+   cat > package.json <<'EOF'
+   {
+     "name": "psanim",
+     "version": "0.0.0",
+     "description": "Placeholder. The package is published from github.com/PSCatLabs/psanim.",
+     "license": "MIT OR Apache-2.0",
+     "repository": {"type": "git", "url": "git+https://github.com/PSCatLabs/psanim.git"}
+   }
+   EOF
+   npm login
+   npm publish --access public          # npm 11.5.1 or newer
+   npm deprecate psanim@0.0.0 "placeholder, not the package"
+   ```
+
+   (Use the same `name` as `npm/package.json`.) npm may refuse a name too
+   close to an existing package; if it does, that is the reason to choose the
+   scoped name.
+3. **Add the trusted publisher**: npmjs.com, the package, Settings, Trusted
+   Publisher, GitHub Actions: organisation or user `PSCatLabs`, repository
+   `psanim`, workflow filename `release.yml`, environment `release`. Under
+   "Publishing access", choose "Require two-factor authentication and disallow
+   tokens", so the trusted publisher is the only way in.
+4. **Turn the npm stage on**, after the `release` environment exists (One-time
+   setup, step 1) and step 3 is done:
+
+   ```sh
+   gh variable set NPM_PUBLISH_ENABLED --body true -R PSCatLabs/psanim
+   ```
+
+The first release after that publishes through the workflow, at the owner's
+approval of the `release` environment like everything else. Then check
+`npm view <name> dist-tags` (a candidate shows under `next`; `latest` moves
+only with a final release, so until `X.Y.0` it is nothing or the placeholder)
+and that the package's npm page shows the provenance badge.
+
+A bad npm version is never unpublished: `npm deprecate <name>@X.Y.Z "use
+X.Y.Z+1 (reason)"` and ship the fix as the next version, as for a release
+(below).
+
+## crates.io
+
+Two crates publish (#4), at the same version as the release:
+
+| Crate | What it is | Install |
+|---|---|---|
+| [`psanim`](https://crates.io/crates/psanim) | the engine, a library (`docs/rust.md`); it compiles in the pk libraries and the catalog, the visualizers included | `cargo add psanim` |
+| [`psanim-cli`](https://crates.io/crates/psanim-cli) | the command-line tool; its binary is `psanim` | `cargo install psanim-cli --locked` |
+
+The binary's crate is `psanim-cli` because `psanim` is the library's name:
+`cargo install psanim` fails (a library has no binary to install). Both
+names were free on crates.io on 2026-12-07 (its API answered 404 for
+`psanim`, `psanim-cli`, `psanim-ffi` and `psanim-wasm`). `psanim-ffi` and
+`psanim-wasm` are `publish = false`: a native host builds the static library
+from the repository, and the browser engine ships as the web zip and the
+npm package, so neither has a crates.io user.
+
+**What a crate carries.** Each `Cargo.toml` has an `include` list: the
+code, the licences (symlinks to the repository's), the repository's
+`README.md`, and for `psanim` the pk libraries (`lib/`) and the catalog
+(`catalog/`, with the visualizers through the symlink
+`catalog/visualizers` to `widgets/visualizers/`, but not their audio
+fixture). The tests stay out: they read the gallery, the docs and fixtures
+from the whole repository, so they run from a checkout. About 490 KiB
+(`psanim`) and 60 KiB (`psanim-cli`) compressed, far below crates.io's
+10 MB limit. `cargo package --list -p psanim` shows the files.
+
+**Versions.** The members depend on the engine through
+`[workspace.dependencies]` with an exact version, `psanim = { path =
+"crates/psanim", version = "=X.Y.Z" }`, so `psanim-cli` X.Y.Z always builds
+with `psanim` X.Y.Z; `scripts/release.sh` moves it with the workspace
+version (and checks that `Cargo.toml` changed in exactly those two lines).
+**A candidate is published too**, as the pre-release version it is
+(`0.3.0-rc.1`): cargo never chooses a pre-release unless asked for it by its
+exact version, so `cargo install psanim-cli` and `psanim = "0.3"` keep the
+last final release, while testers can run `cargo install psanim-cli --locked
+--version 0.3.0-rc.1`. That is the issue's acceptance test (a candidate's
+`cargo install` from a clean machine), and it tests the publish itself
+before the final.
+
+**What `verify` and `publish` do.** `verify` runs `cargo publish --dry-run
+--locked -p psanim -p psanim-cli`: cargo packs both, builds each from its
+package (`psanim-cli` against the packed `psanim`, through a local
+registry, since it is not on crates.io yet) and uploads nothing. A pull
+request that changes the pipeline or the manifests runs the same dry run.
+`cargo package` makes the same bytes from the same commit, so `verify`
+records each `.crate`'s SHA-256 and `publish` packs again and refuses to
+upload anything else. After the release is public, `publish` asks
+crates.io's index about each crate: the same checksum at this version
+means a re-run, which skips; another checksum fails (never replaced); only
+an absent version publishes. With both to go, `publish` runs the one
+`cargo publish --no-verify -p psanim -p psanim-cli` that `verify` dry-ran
+(`--no-verify`, since `verify` built both from these packages): cargo
+uploads `psanim`, waits for the index, then `psanim-cli`. It then waits
+until the index lists each with the checksum `verify` recorded. A failed
+`psanim-cli` after `psanim` went out: "Re-run failed jobs"; the re-run
+skips what is out (the asset check, npm, the release, `psanim`) and
+publishes the rest (`psanim-cli` alone, packed against the `psanim` now in
+the index; its packed `Cargo.lock` records `psanim`'s checksum, which is the
+same). Should the index ever show a version this job uploaded with another
+checksum than `verify`'s, the version is fine to use (cargo built it), but
+re-runs fail on the mismatch: finish that release by hand, and fix the
+packing before the next. Until the owner has done the setup below and set the
+repository variable `CRATES_PUBLISH_ENABLED` to `true`, these steps do
+nothing but print a notice that crates.io is not set up.
+
+**Credentials.** crates.io trusted publishing: the job trades its OIDC
+identity for a token that lasts 30 minutes and is revoked when the job
+ends ([`rust-lang/crates-io-auth-action`](https://github.com/rust-lang/crates-io-auth-action)).
+crates.io attaches a trusted publisher only to a crate that exists, so the
+first release needs an API token instead, as the `release` environment's
+secret `CARGO_REGISTRY_TOKEN`; while that secret is set it is used, and
+trusted publishing otherwise. Only the `publish` job, in the `release`
+environment, can read it.
+
+### One-time setup (owner)
+
+1. **A crates.io account** (log in with GitHub at crates.io) with a
+   verified email address; crates.io refuses a publish without one.
+2. **A token for the first publish.** crates.io, Account Settings, API
+   Tokens, New Token: name `psanim release bootstrap`, an expiry a few days
+   out, scope `publish-new` and `publish-update`, crates `psanim` and
+   `psanim-cli` (the pattern `psanim*` would also match). Store it in the
+   `release` environment, not as a repository secret:
+
+   ```sh
+   gh secret set CARGO_REGISTRY_TOKEN --env release -R PSCatLabs/psanim   # paste the token
+   ```
+3. **Turn the crates.io stage on**, after the `release` environment exists
+   (One-time setup, step 1):
+
+   ```sh
+   gh variable set CRATES_PUBLISH_ENABLED --body true -R PSCatLabs/psanim
+   ```
+4. **The first release** (a candidate is fine) publishes both crates with
+   that token at the owner's approval. Check
+   `cargo install psanim-cli --locked --version X.Y.Z` on a clean machine.
+5. **Add the trusted publishers**: on crates.io, for each of `psanim` and
+   `psanim-cli`, Settings, Trusted Publishing, Add, GitHub: repository
+   owner `PSCatLabs`, repository `psanim`, workflow filename `release.yml`,
+   environment `release`.
+6. **Remove the token**: `gh secret delete CARGO_REGISTRY_TOKEN --env
+   release -R PSCatLabs/psanim`, and revoke it on crates.io. From then on
+   each release publishes through trusted publishing.
+
+A crate owner added later (`cargo owner --add`) can publish too; keep the
+owners to the owner's account.
+
+**A bad crate version is never replaced**: crates.io refuses a version that
+was ever published, even yanked. Yank it (`cargo yank --version X.Y.Z
+psanim-cli`, and `psanim` if it is the broken one): existing lock files keep
+working, new resolutions skip it. Then ship the fix as the next version, as
+for a release (below). A publish that failed halfway (`psanim` out,
+`psanim-cli` not) is not bad: re-run the failed job.
+
 ## Yanking and deprecating
 
 Nothing published is deleted or replaced. Tags are never moved or deleted.
@@ -220,6 +471,9 @@ Nothing published is deleted or replaced. Tags are never moved or deleted.
   the release or its assets: `SHA256SUMS` and anyone's pinned download
   refer to them.
 - **A release published by mistake** is deprecated the same way.
+- **A registry version** (npm, crates.io) cannot be reused or replaced:
+  deprecate it on npm, yank it on crates.io ([crates.io](#cratesio)), and
+  release the next version.
 - **A failed run**: use "Re-run failed jobs" on the same run. `draft`
   refreshes a draft it made before; it never touches a published
   release, and fails if one exists for the tag. A tag that points at the
@@ -270,7 +524,7 @@ These change repository settings. Steps 1 to 3 and 5 are the owner's
    ```
 
 4. **Protect the release branches** like `main`: a pull request and the
-   `test` check, no approvals, no force-pushes, no deletions, admins may
+   `ci-ok` check, no approvals, no force-pushes, no deletions, admins may
    bypass. `sdlcify` applies this ruleset (its Phase 4, item 8, because
    `SDLC.md` sets `release_branches.glob`) whenever it runs, and reads it
    back; it is not an owner step. The payload it sends is this one:
@@ -286,7 +540,7 @@ These change repository settings. Steps 1 to 3 and 5 are the owner's
        {"type": "deletion"},
        {"type": "non_fast_forward"},
        {"type": "pull_request", "parameters": {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": false, "require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false}},
-       {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false, "required_status_checks": [{"context": "test"}]}}
+       {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false, "required_status_checks": [{"context": "ci-ok"}]}}
      ],
      "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
    }

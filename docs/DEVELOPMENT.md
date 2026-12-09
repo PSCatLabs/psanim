@@ -20,19 +20,34 @@ one that agents are told to read first misleads them.
 - **A local scratch handoff**, if wanted: `HANDOFF.local.md` at the
   repository root, which `.gitignore` excludes. Only that checkout sees
   it: not worktrees, other machines or cloud sessions.
-- Released versions: `gh release list`; the pin: `Cargo.lock`.
+- Released versions: `gh release list`; the PSCat version: `Cargo.lock`.
 
 ## What is in the tree
 
-Working and tested on macOS (Apple silicon):
+Developed on macOS (Apple silicon); its tests run in CI on Linux, macOS
+and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
 
 - `crates/psanim`: engine. Pure, stateful (`step`) and persistent
   (`/Persist`, with optional `overlay`) movies; motion blur; params,
   signals, events; budgets; structured errors with PostScript backtraces.
-- `crates/psanim-cli`: `info check frame sheet render bench api`.
+- `crates/psanim-cli`: `info check frame sheet render bench api`, and
+  `mcp` (`src/mcp.rs`), the same commands as MCP tools for agents.
   MP4, WebM, GIF, PNG sequence exercised.
+- `plugin/`: the Claude Code and Codex plugin (the skill, copied from
+  `skills/psanim/` by `scripts/sync_plugin_skill.sh`, and a launcher that
+  finds or downloads psanim and runs `psanim mcp`), listed by the
+  marketplaces in `.claude-plugin/` and `.agents/plugins/`.
+  `plugin/README.md`; the release side is `docs/RELEASING.md`, "The plugin".
 - `crates/psanim-wasm` + `web/`: browser engine, `<psanim-player>`,
   playground. Exercised in Node and Chromium.
+- `npm/` + `scripts/build_npm.sh`: the browser engine and elements as the npm
+  package `psanim` (#205); `scripts/npm_smoke.mjs` installs the tarball and
+  uses it; `docs/RELEASING.md`, "The npm package", for the owner's setup.
+- crates.io: `psanim` and `psanim-cli` publish from `release.yml` (#4);
+  `psanim-ffi` and `psanim-wasm` are `publish = false`. Each crate's
+  `include` list is what it ships; the members pin the engine exactly in
+  `[workspace.dependencies]`. `docs/RELEASING.md`, "crates.io";
+  what a version keeps stable, `docs/STABILITY.md`.
 - **The pk libraries** (second build): `crates/psanim/lib/pk*.ps`, seven
   libraries in PostScript loaded with `/name use`, and their native
   halves in `src/vocab.rs` (operators), `src/motion.rs` (the motion
@@ -60,9 +75,9 @@ Working and tested on macOS (Apple silicon):
   (character rigs). `<psanim-widget>` runs a movie live in a page
   (`docs/widgets.md`). Each piece of this was built on its own branch and
   merged in `integration-0.2`; the merge commits say what met what.
-- PSCat: a git dependency on `main` (PSCat retired `feature/0.8.0` into
-  it at `ef600ee`, PSCatLabs/pscat#1546; do not name that branch),
-  pinned by `Cargo.lock`. The host API (PSCatLabs/pscat#1410) is merged there.
+- PSCat: version 0.8.0 from crates.io since #1 (before it, a git
+  dependency on `main`, where PSCat retired `feature/0.8.0` at `ef600ee`,
+  PSCatLabs/pscat#1546; do not name that branch). The host API (PSCatLabs/pscat#1410) is merged there.
   PSCatLabs/pscat#1488 lists 0.8.0's additions (line numbers in errors,
   the UTF-8 check, Unicode text, pixel fonts). psanim uses the pixel fonts
   (#101): pkpixel's `pixelface` loads them, `pixelfont` reads their
@@ -124,7 +139,8 @@ What an orchestrating session adds, as the owner asked on 2026-11-27:
    film", below) before it merges, by whoever merges it. It is in
    `docs/merge-checklist.md`, which the skill reads before every merge;
    a session merging by hand follows it too.
-5. A merge waits for `test`, `ffi-macos` and `wasm-smoke`, not for the
+5. A merge waits for `ci-ok`, the one required check, which covers `test`,
+   `test-macos`, `test-windows`, `ffi-macos` and `wasm-smoke`, not for the
    Pages build, except for a change to a film or the catalog; after a
    merge, whoever merged cancels the merged branch's own Pages run (both in
    `docs/merge-checklist.md`).
@@ -204,7 +220,15 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
 - Merging engine changes together still saves rendering: each one
   re-renders the gallery in the next nightly run and in its pull
   request's own Pages run.
-- The workflow renders through `scripts/render_gallery.py`, which runs
+- The films render on up to four runners at once (#151). A plan job asks
+  `scripts/build_gallery.sh` (`KEYS=1`) which films are out of date,
+  keyed with the `ffmpeg -version` the last run on main recorded in
+  `site/gallery/.encoder`, and `scripts/render_gallery.py --plan` shares
+  them out by the previous run's CPU seconds; only runners with films
+  start. An assemble job lays their films over the cache, saves it (main
+  only) and builds the site. A change to `build_gallery.sh` changes every
+  film's key, so the next run renders every film.
+- On each runner the workflow renders through `scripts/render_gallery.py`, which runs
   several films at once (single-threaded films beside the pure ones,
   longest first by the previous run's times) and calls
   `scripts/build_gallery.sh` once per film, so the cache keys and the
@@ -221,15 +245,21 @@ git hash of `Cargo.lock`, `Cargo.toml`, the engine's and the CLI's
   change to the render (`gh workflow run pages.yml --ref <branch> -f
   force=true`).
 
-### Moving the PSCat pin
+### Moving the PSCat version
 
-`cargo update pscat --precise <rev>`, then the suite. Before merging,
-render a 16-frame sheet of every gallery film with the old binary and
-the new one and compare the files: byte-identical sheets are the
-evidence that nothing moved, and a differing one tells you which film to
-look at. A pin move that changes nothing visible is still an hour of
-rendering. The PSCat session says when its `main` moves and what
-changed; there is no need to follow every revision.
+PSCat comes from crates.io (since #1). Change the version in the
+workspace `Cargo.toml`, `cargo update -p pscat`, then the suite
+(`docs/pscat-integration.md`, "Moving to another PSCat version", has the
+whole list). Before merging, render a 16-frame sheet of every gallery
+film and the catalog sheet with the old binary and the new one and
+compare the files: byte-identical sheets are the evidence that nothing
+moved, and a differing one tells you which film to look at. (psanim
+writes its PNGs without PSCat's `Software` text chunk, so a new PSCat
+version alone does not change a byte.) A move that changes nothing
+visible is still an hour of rendering. The PSCat session says when it
+releases and what changed; a change psanim needs before a release is
+tried against a local checkout (`docs/pscat-integration.md`), not
+merged as a git dependency.
 
 ### Other sessions
 
@@ -240,7 +270,7 @@ assume their addresses, and:
 - agree a split before starting (one worktree per issue; say which files
   you will touch, in particular `api.rs`, the generated references and
   `type.md`, where two branches meet most often);
-- one of you moves the pin, not both;
+- one of you moves the PSCat version, not both;
 - say so before merging to `main`.
 
 ### Working from a fresh clone
@@ -257,7 +287,13 @@ Full reasoning in `docs/architecture.md`.
 
 1. **Frames are pure by rollback.** Setup once, `save`, and every frame
    starts with `restore save`. Do not add state that survives a frame
-   outside the explicit modes.
+   outside the explicit modes. Two caches survive frames on the host
+   side and are not state: `cellsteps`' generations and `cachedlayer`'s
+   pixels (#171, `src/layercache.rs`); the threads of one render share
+   `cellsteps`' checkpoints (#94). Each is a function of its key, and
+   a frame comes out the same with or without it; the cache-layer tests
+   (`tests/layercache.rs`) render every frame warm, cold, in reverse, at
+   budget 0, with eviction and on four threads, and compare.
 2. **Time scopes are host state**, a stack in `Ctx`; combinators are
    `native-decide + PostScript-exec` pairs because a native operator
    cannot call a procedure. The prelude never `begin`s a dictionary

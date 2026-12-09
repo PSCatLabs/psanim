@@ -143,6 +143,13 @@ assert.equal(openMovie(engine, canvas, { text: talky, want: 16 }).printed, "setu
 assert.equal(drawFrame(engine, ctx, 0.5, []).printed, "ok");
 assert.throws(() => drawFrame(engine, ctx, 1.5, []), (e) => e.info.printed === "late");
 assert.equal(drawFrame(engine, ctx, 0.25, []).printed, "ok", "the failed frame's text is not repeated");
+// pkphysics (#310): the same world, steps and inputs give the same bits as
+// the native engine, whose output crates/psanim/tests/physics.rs keeps.
+const physics = (name) => readFileSync(new URL(`../crates/psanim/tests/physics/${name}`, import.meta.url), "utf8");
+engine.open(physics("determinism.ps"));
+engine.takePrinted();
+engine.render(4);
+assert.equal(engine.takePrinted(), physics("determinism.txt"), "pkphysics steps to the native engine's bits");
 engine.close();
 
 console.log(`wasm ok: ${(bytes.length / 1e6).toFixed(1)} MB, hello.ps at ${perFrame.toFixed(2)} ms/frame`);

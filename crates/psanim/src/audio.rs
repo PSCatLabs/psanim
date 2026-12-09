@@ -31,6 +31,34 @@ pub const ONSET: &str = "audio.onset";
 /// analyzer gives it (it needs the whole file); `/audio.beat sinceevent`.
 pub const BEAT: &str = "audio.beat";
 
+/// The left channel's waveform, an optional bank: `/audio.wave.l 128
+/// signalbank`, [`WAVE_POINTS`] samples from -1 to 1, oldest first. A
+/// producer sets it (it does not record it) before each frame.
+pub const WAVE_LEFT: &str = "audio.wave.l";
+
+/// The right channel's waveform, as [`WAVE_LEFT`]; the same as the left
+/// from a mono source.
+pub const WAVE_RIGHT: &str = "audio.wave.r";
+
+/// The points in each waveform bank.
+pub const WAVE_POINTS: usize = 128;
+
+/// The samples a producer at `rate` averages into each waveform point:
+/// 8 at 48 kHz, 7 at 44.1 kHz, so the bank spans about 21 ms whatever the
+/// rate. The window is `WAVE_POINTS * wave_step(rate)` samples.
+///
+/// ```
+/// use psanim::audio::wave_step;
+/// assert_eq!((wave_step(48_000.0), wave_step(44_100.0), wave_step(96_000.0)), (8, 7, 16));
+/// ```
+pub fn wave_step(rate: f64) -> usize {
+    ((rate / 6000.0).round() as usize).max(1)
+}
+
+/// A waveform window whose loudest sample, on either channel, is below
+/// this (the floor, -60 dB) is silence: the banks read exactly 0.
+pub const WAVE_FLOOR: f64 = 0.001;
+
 /// The quietest sound above silence, in decibels relative to a full-scale
 /// sine: anything at or below it reads 0.
 pub const FLOOR_DB: f64 = -60.0;
@@ -53,8 +81,46 @@ pub const ROWS_PER_SECOND: f64 = 100.0;
 
 /// The fewest seconds between two onsets: a producer reports at most one
 /// onset in any 50 ms, so an onset track grows by at most 20 events a
-/// second.
+/// second. The rule that finds them is in `docs/audio.md`, "Onsets":
+/// spectral flux, [`ONSET_BANDS`] bands from a window of [`onset_window`]
+/// samples every 10 ms, over an adaptive threshold ([`ONSET_FLOOR`],
+/// [`ONSET_RATIO`], [`ONSET_MEAN_FRAMES`], [`ONSET_HOLD_FRAMES`]).
 pub const MIN_ONSET_GAP: f64 = 0.05;
+
+/// The onset rule's bands: [`band_edges`] of this many, 40 Hz to 16 kHz.
+/// More than the default 16, so a new note inside a sustained chord rises
+/// in a band of its own.
+pub const ONSET_BANDS: usize = 24;
+
+/// The onset rule's window at `rate`: the smallest power of two at least
+/// `rate / 24` samples (about 43 ms; 2048 at 44.1 and 48 kHz, 4096 at
+/// 96 kHz, 1024 at 16 kHz). Long enough to tell a bass note from the next
+/// band, short enough to see a note start within a frame or two.
+///
+/// ```
+/// use psanim::audio::onset_window;
+/// assert_eq!((onset_window(48_000.0), onset_window(44_100.0), onset_window(96_000.0)), (2048, 2048, 4096));
+/// ```
+pub fn onset_window(rate: f64) -> usize {
+    let want = (rate / 24.0).ceil().max(1.0) as usize;
+    want.next_power_of_two()
+}
+
+/// The onset rule's floor: a frame's flux must be at least this (on the
+/// level scale, the mean rise per band) ...
+pub const ONSET_FLOOR: f64 = 0.012;
+
+/// ... plus this many times the mean flux of the frames before it ...
+pub const ONSET_RATIO: f64 = 0.7;
+
+/// ... over this many frames (0.5 s).
+pub const ONSET_MEAN_FRAMES: usize = 50;
+
+/// A frame is an onset only if its flux is at least that of each of this
+/// many frames before it (60 ms) and more than the next frame's: so a
+/// kick's falling pitch, which keeps the flux up for a while after the
+/// hit, is one onset, not two.
+pub const ONSET_HOLD_FRAMES: usize = 6;
 
 /// A level from an amplitude: `amplitude` is that of a sine with the same
 /// power (√2 × RMS; 1 is full scale). 0 at [`FLOOR_DB`] and below, 1 at

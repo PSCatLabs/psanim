@@ -1,0 +1,280 @@
+%!PS
+% neon: a word bent in glass tube on a dark brick wall, playing the music.
+% The gallery's `neon` film (an old sign, one tube that never holds) made
+% to listen, in PSCat's /Neon tube font: the letters' skeletons are the
+% font's, drawn here in passes of my own so that a tube's brightness can
+% follow a band, and so that one routine draws the menu bar's single letter
+% and the panel's sign. It reads only the audio contract's names
+% (docs/audio.md), so it runs from a --signals CSV, the microphone or a file.
+%
+%   each letter      follows a band of its own, the letters spread over the
+%                    spectrum (the first on band 1, the last on band 12: the
+%                    bands above are empty on most music). The band, held
+%                    for 0.16 s like bandheld and lifted by pkaudio's
+%                    bandgains (#328: the treble reads small), sets how
+%                    bright the tube burns and how far its light reaches
+%                    over the wall.
+%   the beat         the whole sign flares on each beat (beatpulse, not
+%                    onsetpulse, which flickers on a busy song): every tube
+%                    brighter, and its light reaching further.
+%   loud treble      a tube buzzes: one tube at a time (it changes about
+%                    three times a second) stutters between lit and nearly
+%                    out. The treble (bands 10 to 13) must jump above its
+%                    own mean over the last two seconds, so it is the same
+%                    at any level of song, or be very loud (on Maple Leaf Rag
+%                    some buzz shows in a quarter of the frames). A pure
+%                    function of the clock and the recorded past: no state.
+%   silence          (and no feed) the tubes are dim, all but one, which
+%                    hums at a steady half light: a still picture. The hum
+%                    is that tube's floor in every state, so nothing jumps
+%                    when the music stops. A frame reads the clock only
+%                    while the treble is loud, so the host sleeps through
+%                    the quiet.
+%
+% Cost (`psanim bench`, Apple M4, best of six runs on a machine with a load
+% of 8 to 15): the panel 2.1 ms a frame over the fixture and 2.3 ms over a
+% recording of Maple Leaf Rag; the menu bar 0.1 and 0.2 ms. Of the panel's
+% 2.3, the tubes are about 0.85, the glow on the wall 0.7 (eight discs a
+% tube; twelve cost 1.1, and a shading in an added group, the first try, 4),
+% the bricks 0.3, and the reads and the vignette the rest. The timing is of
+% the engine, not of the macOS host.
+%
+% /Text (twiddle) param: the word. Letters (either case), digits and
+%   . , - ! ? ' are drawn; any other character is a gap. A long word is
+%   scaled to fit.
+% /Compact 1 (the menu bar): the word's first letter in white tube, for a
+%   template image; it follows the whole sound's level and flares on beats.
+% /Compact 0 (the panel): the word on a brick wall, every tube lighting the
+%   bricks around it.
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the wall over all of it and the word in the middle, as large
+%   as at 2:1 if it fits. The menu bar keeps 40 by 20.
+/Compact 0 param /compact exch def
+/Text (twiddle) param
+dup type /realtype eq { dup dup cvi cvr eq { cvi } if } if                   % a number is its digits
+dup type dup /integertype eq exch /realtype eq or { 24 string cvs } if
+dup type /stringtype eq { dup length 0 gt } { false } ifelse
+  { } { pop (twiddle) } ifelse /text exch def
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: neon) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.03 0.022 0.026] /Title (Audio visualizer: neon) >> animation }
+ifelse
+(lib/fonts/neon.ps) run                  % /Neon, and NeonDict's skeletons
+
+/W width def /H height def
+/tnames [ 0 1 15 { (audio.band.) exch 3 string cvs strcat cvn } for ] def
+
+% ------------------------------------------------------------------ the word
+% Each character's glyph: its name, advance and tubes (NeonDict's CharDefs),
+% and where it starts along the word, in glyph units (1000 to the em, a
+% capital 700 high). A character with no tube (a space, an unknown one) takes
+% room and is never lit; tubenum is a lit glyph's number among the tubes.
+/trk 40 def                              % room added after each glyph
+/layout {
+  /ng text length def
+  /gdef ng array def  /gx ng array def  /tubenum ng array def
+  /nt 0 def  /xx 0 def  /gfirst -1 def
+  0 1 ng 1 sub {
+    /gi exch def
+    NeonDict /CharDefs get NeonDict /Encoding get text gi get get
+    2 copy known not { pop /.notdef } if get
+    /gd exch def
+    gdef gi gd put
+    gx gi xx put
+    /xx xx gd 0 get add trk add def
+    gd length 1 gt {
+      nt 0 eq { /gfirst gi def } if
+      tubenum gi nt put  /nt nt 1 add def
+    } { tubenum gi -1 put } ifelse
+  } for
+  /totw xx trk sub def                   % the word's width
+} def
+layout
+nt 0 eq { /text (twiddle) def layout } if
+/hum nt 1 sub 0.4 mul floor cvi def      % the tube that always hums (0 .. nt-1)
+
+% The scale: a capital is 700 units; the word fits 100 high and the width
+% less 15 at each side (330 across at 2:1).
+/u compact 1 eq { 15 700 div } { 100 700 div W 30 sub totw div min } ifelse def
+/x0 compact 1 eq { W 2 div gx gfirst get gdef gfirst get 0 get 2 div add u mul sub }
+                 { W totw u mul sub 2 div } ifelse def
+/y0 compact 1 eq { 2.5 } { H 700 u mul sub 2 div 4 add } ifelse def
+
+% a tube's hue, magenta through violet to cyan along the word
+/tubehue { nt 1 gt { 0.92 exch 0.42 mul nt 1 sub div sub } { pop 0.92 } ifelse } bind def
+
+% -------------------------------------------------------------- the brick wall
+% Mortar is the background; the bricks are fills of three tones, in a
+% running bond, made once: bricks[tone] is a list of x y w h for rectfill.
+/bw 34 def /bh 15 def
+/walltones [ [0.115 0.050 0.044] [0.150 0.066 0.054] [0.098 0.056 0.062] ] def
+/bricktone { /bc exch def /br exch def [ br 20 mul bc add 7 ] hash01 3 mul floor cvi } def
+/bricks [ 0 1 2 { pop [] } for ] def
+compact 0 eq {
+  /tonecount [ 0 0 0 ] def
+  0 1 H bh div ceiling cvi 1 sub { /br exch def 0 1 W bw div ceiling cvi { /bc exch def   % 12 by 12 at 2:1
+    br bc bricktone /tt exch def
+    tonecount tt tonecount tt get 1 add put
+  } for } for
+  /bricks [ 0 1 2 { tonecount exch get 4 mul array } for ] def
+  /tonefill [ 0 0 0 ] def
+  0 1 H bh div ceiling cvi 1 sub { /br exch def 0 1 W bw div ceiling cvi { /bc exch def
+    br bc bricktone /tt exch def
+    /ba bricks tt get def  /bn tonefill tt get 4 mul def
+    ba bn  bc bw mul br 2 mod 1 eq { bw 2 div sub } if 0.9 add  put
+    ba bn 1 add  br bh mul 0.9 add  put
+    ba bn 2 add  bw 1.8 sub  put
+    ba bn 3 add  bh 1.8 sub  put
+    tonefill tt tonefill tt get 1 add put
+  } for } for
+} if
+
+/wall {
+  0 1 2 {
+    /wt exch def
+    walltones wt get aload pop setrgbcolor
+    bricks wt get rectfill
+  } for
+} def
+
+% --------------------------------------------------------------- drawing a tube
+% The passes, widest and dimmest first: line width in glyph units, opacity
+% and how much of it is white (the hot core). A tube's brightness b, 0 to 1,
+% scales the opacity and the white.
+/passes [ [150 0.12 0] [100 0.20 0] [62 0.34 0.05] [34 0.62 0.25] [16 0.95 0.75] ] def
+/cpasses [ [4.5 0.28 0] [2.4 0.55 0.3] [1.1 1 1] ] def      % the menu bar's, in pixels
+
+% glyph-number -> : adds the glyph's tubes to the path, at the origin. The
+% font's own tracepath, in a scratch dictionary of its own.
+/tubepath {
+  gdef exch get /tgd exch def
+  12 dict begin
+    1 1 tgd length 1 sub { tgd exch get NeonDict /tracepath get exec } for
+  end
+} def
+
+% glyph-number -> : draws the tube of glyph g in colour tcol (r g b) at
+% brightness tb. The glyph's origin is the current point of the CTM.
+/drawtube {
+  /dg exch def
+  gsave
+    gx dg get 0 translate
+    1 setlinecap 1 setlinejoin
+    newpath dg tubepath
+    % the unlit glass, seen where the tube is dark
+    compact 1 eq { 1 setgray } { 0.34 0.3 0.33 setrgbcolor } ifelse 1 tb sub 0.55 mul setalpha
+    compact 1 eq { 2 u div } { 22 } ifelse setlinewidth
+    gsave stroke grestore
+    compact 1 eq { cpasses } { passes } ifelse {
+      aload pop /pwh exch def /pal exch def /pw exch def
+      compact 1 eq { 1 1 1 setrgbcolor pw u div setlinewidth } {
+        0 1 2 { tcol exch get dup 1 exch sub pwh tb mul mul add } for setrgbcolor
+        pw setlinewidth
+      } ifelse
+      pal tb mul setalpha
+      gsave stroke grestore
+    } forall
+    newpath
+  grestore
+} def
+
+% ------------------------------------------------------------------- the sign
+% The light of a tube on the wall: eight discs of its colour, each a little
+% larger than the last, so the light fades out and the bricks show through it.
+% (A shading painted into an added group looked best and cost four milliseconds.)
+
+% k -> v : band k as bandheld reads it (the largest of four readings 0.04 s
+% apart, each weighed down by its age), but raw: not yet lifted or gated.
+/rawheld {
+  tnames exch get /rn exch def
+  0 0 1 3 { /hj exch def rn hj 0.04 mul signalago 1 hj 4 div sub mul max } for
+} def
+/glowdisc { newpath 0 360 arc fill } def           % cx cy r, in the colour and opacity set
+
+/scene {
+  /live /audio.level hassignal def
+  /on live { audioquiet not } { false } ifelse def
+  /gains on compact 0 eq and { 16 bandgains } { [ 16 { 1 } repeat ] } ifelse def
+  /lv on { /audio.level 4 0.04 heldsignal } { 0 } ifelse def
+  % The lifts could keep a tube lit on a band just above the gate while the
+  % level has fallen to the quiet level, and it would go out at once when
+  % audioquiet turns true: so the tubes fade out as the level falls through
+  % 0.1 to 0.2 (lv is the level above the gate: 0.022 for 0.1), reaching 0 at
+  % the quiet level.
+  /fq lv 0.022 sub 0 max 8 mul 1 min def
+  /pulse on { 0.2 beatpulse } { 0 } ifelse def
+  % The treble: the mean of bands 10 to 13 (above 2 kHz), as raw readings. A
+  % tube buzzes when it jumps above its own mean over the last two seconds
+  % (so it is the same whatever the song's level), or is simply very loud.
+  /buzz 0 def
+  on compact 0 eq and {
+    /treb 0 10 1 13 { rawheld add } for 4 div def
+    treb 0.12 gt {
+      /tsum 0 def
+      1 1 8 { 0.25 mul /ts exch def 10 1 13 { tnames exch get ts signalago tsum add /tsum exch def } for } for
+      /buzz treb tsum 32 div 1.0e-3 max div 1.15 sub 0.3 div  treb 0.45 sub 0.3 div  max  0 max 1 min fq mul def
+    } if
+  } if
+  /btube -1 def  /bflick 1 def
+  buzz 0 gt nt 0 gt and {
+    /btube [ now 2.8 mul floor 1 ] hash01 nt mul floor cvi def
+    /bflick [ now 26 mul floor 2 ] hash01 buzz 0.75 mul lt { 0.12 } { 1 } ifelse def
+  } if
+
+  compact 0 eq {
+    wall
+    % the light of each tube on the bricks
+    0 1 ng 1 sub {
+      /gi exch def
+      tubenum gi get dup 0 ge { /tn exch def tubeset tb 0.04 gt { gi glowat } if } { pop } ifelse
+    } for
+    1 setalpha
+  } if
+
+  compact 1 eq { gfirst 1 gfirst } { 0 1 ng 1 sub } ifelse {
+    /gi exch def
+    tubenum gi get dup 0 ge {
+      /tn exch def
+      gsave x0 y0 translate u dup scale
+        tubeset
+        gi drawtube
+      grestore
+    } { pop } ifelse
+  } for
+  compact 0 eq { 0.4 vignette } if
+  compact 0 eq live not and {
+    /Helvetica findfont 11 selectfont 0.6 setgray
+    12 height 16 sub moveto (no audio feed) show
+  } if
+} def
+
+% tube number tn -> tcol, tb: its colour and brightness this frame
+/tubeset {
+  /tcol [ tn tubehue 0.85 1 sethsbcolor currentrgbcolor ] def
+  compact 1 eq {
+    /tb 0.35 lv 1.4 mul 1 min 0.65 mul add pulse 0.3 mul add 1 min def
+  } {
+    /tk nt 1 gt { tn 11 mul nt 1 sub div round cvi 1 add } { 4 } ifelse def
+    % the band, held and lifted by its gain (the upper bands read small)
+    /tv on { tk rawheld gains tk get liftlevel 0.65 exp fq mul } { 0 } ifelse def
+    /tb 0.1 tv 0.8 mul add pulse 0.4 mul add
+        tn hum eq { 0.5 max } if
+        tn btube eq { bflick mul } if
+        1 min def
+  } ifelse
+} def
+
+% glyph-number gi -> : the light of tube tn, brightness tb, on the wall
+/glowat {
+  /gg exch def
+  gx gg get gdef gg get 0 get 2 div add u mul x0 add /gcx exch def
+  700 u mul 2 div y0 add /gcy exch def
+  /gr 700 u mul 0.6 mul 1 pulse 0.45 mul add mul tb 0.6 mul 0.5 add mul def
+  /ga tb dup mul 0.065 mul def
+  tcol aload pop setrgbcolor
+  % the outer discs fainter, so no ring stands out against the dark
+  8 -1 1 { /gk exch def  ga 1.5 gk 1 sub 0.15 mul sub mul setalpha  gcx gcy gr gk 8 div 1.3 exp mul glowdisc } for
+} def

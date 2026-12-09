@@ -1,0 +1,616 @@
+%!PS
+% pkpachinko: a pachinko machine to play, from a board described as data,
+% a game written as hooks, and a skin of procedures.
+%
+%   /m << /Pins [[x y r] ...] /Pockets [ << /Cup [x y] /Pay 10 >> ... ]
+%         /OnPocket { ... } /Skin << /feature { ... } >> >> pachinkonew def
+%   /step { m pachinkostep } def
+%   /scene { m pachinkoscene } def
+%
+% The machine is a plain dictionary kept by the movie's `step` (as a
+% pkphysics world is): the library runs the knob and the launch, the
+% world, the pockets' payouts, the tray and the ball count, and says
+% `stepsettled` when nothing moves. The game's hooks and the skin's
+% procedures are called with the machine on the stack and no dictionary
+% open. Unlike the other libraries, this one reads the clock (`now`,
+% `frame`, `dt`) and draws: a machine is a step movie's whole program.
+%
+% Keys a game reads (`m /Hand get`): /Hand (balls in hand), /World (the
+% board's pkphysics world), /Tray (the tray's world, or null), /Level
+% (the gauge, 0 to 1), /Holding, /Shots, /ShotAt, /Seed, /Pins, /Spinners,
+% /Bumpers, /Pockets (each a dictionary with /Index /Role /Box /From),
+% /SpinAngle, /Lamps, /Skin, /Palette.
+/pkphysics use
+
+% --------------------------------------------------------------- helpers
+/.pkrrd 6 dict def
+/.pkd 8 dict def                                             % the default skin's small procedures' own
+% x y w h r .pkrr -     a rounded rectangle path
+/.pkrr {
+  .pkrrd begin
+  /r_ exch def /h_ exch def /w_ exch def /y_ exch def /x_ exch def
+  newpath x_ r_ add y_ moveto
+  x_ w_ add y_ x_ w_ add y_ h_ add r_ arcto 4 {pop} repeat
+  x_ w_ add y_ h_ add x_ y_ h_ add r_ arcto 4 {pop} repeat
+  x_ y_ h_ add x_ y_ r_ arcto 4 {pop} repeat
+  x_ y_ x_ w_ add y_ r_ arcto 4 {pop} repeat
+  closepath
+  end
+} bind def
+% /key .pc -    set the colour the open machine's palette names (a gray or [r g b])
+/.pc { Palette exch get dup type /arraytype eq { aload pop setrgbcolor } { setgray } ifelse } bind def
+% dict key default .pkget -> value
+/.pkget { 3 1 roll 2 copy known { get exch pop } { pop pop } ifelse } bind def
+% defaults overrides .pkmerge -> dict     a copy of defaults with overrides' entries put over it
+/.pkmerge {
+  exch dup length 2 index length add dict copy
+  exch { 2 index 3 1 roll put } forall
+} bind def
+% m /slot .pkslot -    run the skin's procedure for the slot, with m
+/.pkslot { 1 index /Skin get exch get exec } bind def
+
+% ------------------------------------------------------- the standard frame
+% A 300 by 420 cabinet: the arc and the rail inside it, the launcher at the
+% bottom left, the floor sloping to the drain, a tray and a counter below.
+/.pkframewalls [
+  [16 104 16 280 /rail]  [150 280 134 0 180 64 worldarc aload pop /rail]     % the outer rail
+  [25 112 25 280 /trim]  [150 280 125 120 180 20 worldarc aload pop /trim]   % the inner rail
+  [16 104 28 104]                                                            % the launcher's floor
+  [284 280 284 150 176 118]  [25 151 124 118]  [120 108 180 108]             % the floor, to the drain
+] def
+/.pklamps [ 120 20 260 { 9 exch 2 array astore } for                    % round the frame: up the left,
+            [170 160 150 140 130 120 60 50 40 30 20 10]    % over the arc, down the right
+              { dup cos 141 mul 150 add exch sin 141 mul 280 add 2 array astore } forall
+            260 -20 120 { 291 exch 2 array astore } for ] def
+
+% ------------------------------------------------------------ the default skin
+/.pkpalette <<
+  /body [0.10 0.11 0.21]  /trim [0.93 0.72 0.30]  /face [0.05 0.08 0.17]  /panel [0.07 0.08 0.15]
+  /rail [0.75 0.78 0.85]  /plain [0.45 0.48 0.6]
+  /start [0.9 0.3 0.4]  /cup [0.3 0.7 0.9]  /lit [1 0.8 0.3]  /label 1  /drain [0.02 0.02 0.05]
+  /socket [0.16 0.07 0.12]  /bulb [0.5 0.17 0.3]  /glint [0.85 0.5 0.65]  /dim [0.35 0.12 0.22]
+  /well [0.03 0.04 0.08]  /screen [0.02 0.02 0.04]  /digits [1 0.75 0.25]  /warn [1 0.3 0.3]
+  /track [0.15 0.16 0.26]  /knob [0.35 0.36 0.45]  /text [0.7 0.7 0.8]  /alert [1 0.4 0.4]
+  /grip [0.8 0.3 0.25]  /gripheld [1 0.45 0.3]  /strike [1 0.8 0.4]
+>> def
+
+/.pkskin <<
+  /cabinet {
+    dup begin
+      0 setlinejoin 0 setlinecap
+      /body .pc 2 2 296 416 18 .pkrr fill
+      /trim .pc 2 setlinewidth 3 3 294 414 17 .pkrr stroke
+      newpath Arc aload pop 4 add 0 180 arc 288 112 lineto 12 112 lineto closepath   % the board's face
+      /face .pc fill
+    end
+    dup /decor .pkslot
+    begin
+      /panel .pc 10 8 280 98 10 .pkrr fill                                          % the lower panel
+      /trim .pc 0.8 setlinewidth 10 8 280 98 10 .pkrr stroke
+    end
+  } bind
+  /decor { pop } bind
+  /lamps { dup /Lamps get 1 index /jackpot pachinkomodetime pachinkolamps } bind
+  /walls {
+    begin
+      1 setlinejoin 1 setlinecap
+      [ [/rail 2.2] [/trim 1.8] [/plain 1.5] ] { aload pop /.lw exch def /.st exch def
+        .st .pc .lw setlinewidth
+        0 1 Walls length 1 sub { /.i exch def
+          WallStyles .i get .st eq {
+            Walls .i get dup 0 get 1 index 1 get moveto 2 2 2 index length 1 sub
+              { 1 index exch 2 getinterval aload pop lineto } for pop stroke
+          } if
+        } for
+      } forall
+    end
+  } bind
+  /pockets {
+    begin
+      Pockets { /.p exch def
+        .p /Cup known {
+          .p /Cup get aload pop /.y exch def /.x exch def /.i .p /Index get def
+          /.lit World .i worldpocketage 0.6 lt World .i worldpocketcount 0 gt and def
+          .lit { /lit } { .p /Role get /start eq { /start } { /cup } ifelse } ifelse .pc
+          newpath .x 10 sub .y 16 add moveto .x 7 sub .y lineto .x 7 add .y lineto .x 10 add .y 16 add lineto
+          closepath .lit { fill } { 0.25 setalpha fill 1 setalpha } ifelse
+          2 setlinewidth newpath .x 10 sub .y 16 add moveto .x 7 sub .y lineto .x 7 add .y lineto
+          .x 10 add .y 16 add lineto stroke
+          /label .pc /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
+          dup stringwidth pop 2 div .x exch sub .y 3 add moveto show
+        } if
+        .p /Role get /out eq {                                                     % the drain
+          /drain .pc .p /Box get aload pop pop 3 1 roll 1 add exch 4 add exch 3 -1 roll 8 sub 8 3 .pkrr fill
+        } if
+      } forall
+    end
+  } bind
+  /pins {
+    0 1 2 index /Pins get length 1 sub {                     % m i
+      1 index /Pins get 1 index get aload pop pop            % m i x y
+      3 index /World get 3 index worldpinage                 % m i x y age
+      4 index /Skin get /nail get exec pop
+    } for
+    0 1 2 index /Spinners get length 1 sub {                 % windmills
+      1 index /Spinners get 1 index get aload pop pop pop    % m k x y
+      3 index /SpinAngle get 3 index get
+      4 index /World get 5 index /Pins get length 5 index add worldpinage
+      5 index /Skin get /spinner get exec pop
+    } for
+    0 1 2 index /Bumpers get length 1 sub {                  % bumpers
+      1 index /Bumpers get 1 index get aload pop pop         % m k x y r
+      4 index /World get 5 index /Pins get length 6 index /Spinners get length add 5 index add worldpinage
+      5 index /Skin get /bumper get exec pop
+    } for
+    pop
+  } bind
+  /nail {                                                    % x y age -> a brass nail, lit from the top left
+    .pkd begin /.ag exch def /.ny exch def /.nx exch def
+    .ag 0.3 lt {                                             % struck: an amber glow that fades
+      /.g 1 .ag 0.3 div sub def
+      1 0.6 0.15 setrgbcolor 0.35 setalpha .nx .ny .g 4.5 mul 2.3 add 0 360 arc fill   % shrinking as it fades
+      1 0.8 0.3 setrgbcolor 0.75 setalpha .nx .ny .g 2 mul 2.3 add 0 360 arc fill 1 setalpha
+    } if
+    0.36 0.25 0.1 setrgbcolor .nx .ny 2.3 0 360 arc fill
+    0.86 0.66 0.3 setrgbcolor .nx 0.25 sub .ny 0.25 add 1.75 0 360 arc fill
+    1 0.95 0.75 setrgbcolor .nx 0.7 sub .ny 0.7 add 0.6 0 360 arc fill
+    .ag 0.3 lt { 1 0.8 0.35 setrgbcolor 1 .ag 0.3 div sub setalpha .nx .ny 1.6 0 360 arc fill 1 setalpha } if
+    end
+  } bind
+  /spinner {                                                 % x y angle age -> a windmill
+    4 1 roll gsave 3 1 roll translate rotate
+    0.15 lt { 1 0.9 0.5 } { 0.4 0.75 0.95 } ifelse setrgbcolor
+    4 { newpath 0 0 moveto 3 5 lineto 15 2 lineto closepath fill 90 rotate } repeat
+    0.93 0.72 0.30 setrgbcolor 0 0 4 0 360 arc fill grestore
+  } bind
+  /bumper {                                                  % x y r age -> a bumper
+    .pkd begin /.ag exch def /.r exch def /.y exch def /.x exch def
+    .ag 0.2 lt { 1 0.4 0.6 setrgbcolor .x .y .r 3 add 0 360 arc fill } if
+    0.95 0.3 0.45 setrgbcolor 2 setlinewidth .x .y .r 0.8 sub 0 360 arc stroke
+    end
+  } bind
+  /feature { pop } bind
+  /balls {
+    dup /World get /Balls get {                              % m [x y vx vy id rest]
+      1 index begin
+        aload pop pop pop /.vy exch def /.vx exch def /.y exch def /.x exch def
+        .vx dup mul .vy dup mul add 160000 gt {              % a streak behind a fast ball
+          0.6 0.7 0.95 setrgbcolor 0.35 setalpha 5 setlinewidth 1 setlinecap
+          .x .y moveto .x .vx 0.025 mul sub .y .vy 0.025 mul sub lineto stroke 1 setalpha
+        } if
+        .x .y
+      end
+      2 index /Skin get /ball get exec
+    } forall
+    dup /Flights get {                                       % won balls, from their pocket to the spout
+      1 index begin
+        aload pop /.oy exch def /.ox exch def now exch sub FlightTime div 0 max 1 min /.u exch def
+        /.u .u .u mul 0.6 mul .u 0.4 mul add def             % falling, faster as it goes
+        /.v 1 .u sub def
+        /.x .v .v mul .ox mul 2 .u .v mul mul .ox mul add .u .u mul 180 mul add def
+        /.y .v .v mul .oy mul 2 .u .v mul mul 112 mul add .u .u mul 88 mul add def
+        1 0.8 0.3 setrgbcolor 0.3 setalpha .x .y 5.5 0 360 arc fill 1 setalpha
+        .x .y
+      end
+      2 index /Skin get /ball get exec
+    } forall
+    pop
+  } bind
+  /ball {                                                    % x y -> a steel ball
+    .pkd begin /.y exch def /.x exch def
+    0.7 0.73 0.8 setrgbcolor .x .y 3.5 0 360 arc fill
+    1 setgray .x 1.1 sub .y 1.1 add 1.2 0 360 arc fill
+    end
+  } bind
+  /tray {
+    dup /Tray get null eq { pop } {
+      dup begin /well .pc 16 14 164 66 6 .pkrr fill end
+      dup /Tray get { pop 2 index /Skin get /ball get exec } worldballs
+      begin
+        /rail .pc 1.5 setlinewidth
+        newpath 18 78 moveto 18 16 lineto 178 16 lineto 178 78 lineto stroke
+        /trim .pc 3 setlinewidth newpath 188 100 moveto 176 82 lineto stroke         % the spout
+      end
+    } ifelse
+  } bind
+  /counter {
+    begin
+      /screen .pc 190 80 92 22 4 .pkrr fill
+      /Helvetica-Bold 9 selectfont /trim .pc 195 87 moveto (BALLS) show
+      /Courier-Bold 18 selectfont
+      Hand 0 eq { /warn } { /digits } ifelse .pc
+      Hand 7 string cvs dup stringwidth pop 277 exch sub 85 moveto show
+    end
+  } bind
+  /launcher {                                                % the knob and its gauge
+    dup .pkempty exch begin
+      /.pw Level def                                         % empty at rest, filling while held
+      /track .pc 4 setlinewidth newpath 240 48 27 210 -30 arcn stroke
+      0 1 23 { /.k exch def
+        .k 0.5 add 24 div .pw le {
+          0.33 1 .k 23 div sub mul 0.95 1 sethsbcolor
+          newpath 240 48 27 210 .k 10 mul sub 210 .k 10 mul sub 9 sub arcn stroke } if } for
+      /knob .pc 240 48 20 0 360 arc fill
+      /trim .pc 240 48 16 0 360 arc fill
+      gsave 240 48 translate 60 .pw 120 mul sub rotate
+        /track .pc -3 0 6 15 rectfill
+        Holding { /gripheld } { /grip } ifelse .pc 0 13 3.5 0 360 arc fill grestore
+      /Helvetica-Bold 9 selectfont
+      { /alert .pc (PRESS TO REFILL) } { /text .pc (HOLD TO FIRE) } ifelse
+      dup stringwidth pop 2 div 240 exch sub 11 moveto show
+    end
+  } bind
+  /header {                                                  % the name, or the jackpot's banner
+    dup /jackpot pachinkomodetime exch begin
+      dup 0 ge exch 7 lt and {
+        /.jt now Modes /jackpot get 0 get sub def
+        .jt 5 mul cvi 2 mod 0 eq { 1 0.8 0.25 } { 1 0.45 0.35 } ifelse setrgbcolor
+        1.5 setlinewidth 20 82 118 21 5 .pkrr stroke
+        /Helvetica-Bold 17 selectfont .jt 2.5 mul cvi 2 mod 0 eq { 1 0.85 0.3 } { 1 1 1 } ifelse setrgbcolor
+        Banner dup stringwidth pop 2 div 79 exch sub 86.5 moveto show
+      } {
+        /Helvetica-Bold 11 selectfont /trim .pc
+        Name dup stringwidth pop 2 div 79 exch sub 89 moveto show
+      } ifelse
+    end
+  } bind
+  /hammer {                                                  % cocked while the knob turns, then it snaps up
+    begin
+      /.ha Holding { Level 28 mul } { Shot {                 % (reading the clock only while it moves)
+        now ShotAt sub dup 0.05 lt { pop -14 } { 0.05 sub 0.35 div 1 min 1 exch sub dup mul -14 mul } ifelse } { 0 } ifelse } ifelse def
+      gsave 40 109 translate .ha rotate
+        /plain .pc 2.5 setlinewidth 0 0 moveto -15 0 lineto stroke
+        Shot { now ShotAt sub 0.1 lt } { false } ifelse { /strike } { /trim } ifelse .pc
+        -21 -2.5 7 6 1.5 .pkrr fill
+        /trim .pc 0 0 2.2 0 360 arc fill
+      grestore
+    end
+  } bind
+  /overlay { pop } bind
+>> def
+/.pkslots [/cabinet /lamps /walls /pockets /pins /feature /balls /tray /counter /launcher /header /hammer /overlay] def
+
+% -------------------------------------------------------------- the machine
+% spec pachinkonew m
+/pachinkonew {
+  dup type /dicttype ne { /pachinkonew cvx /typecheck signalerror } if
+  dup length 64 add dict begin
+  { def } forall
+  currentdict /Frame true .pkget /.frame exch def
+  /Pins currentdict /Pins [] .pkget def
+  /Spinners currentdict /Spinners [] .pkget def
+  /Bumpers currentdict /Bumpers [] .pkget def
+  /Arc currentdict /Arc [150 280 134] .pkget def
+  /Lamps currentdict /Lamps .frame { .pklamps } { [] } ifelse .pkget def
+  /Bounds currentdict /Bounds [0 60 300 360] .pkget def
+  /Start currentdict /Start 100 .pkget cvi def
+  /Seed currentdict /Seed 1 .pkget cvi def
+  /Auto currentdict /Auto false .pkget dup type /booleantype ne { 1 eq } if def
+  /Name currentdict /Name (PACHINKO) .pkget def
+  /Banner currentdict /Banner (JACKPOT) .pkget def
+  /Stuck currentdict /Stuck 0.4 .pkget def
+  /SpinDecay currentdict /SpinDecay 1.4 .pkget def
+  /FlightTime currentdict /FlightTime 0.5 .pkget def
+  /TrayCap currentdict /TrayCap 180 .pkget def
+  /Launcher << /At [19.6 124] /VX -12 /Power [754 816] /Clear [26 140] /Interval 0.25 /Fill 1.2 >>
+    currentdict /Launcher << >> .pkget .pkmerge def
+  /Physics << /Radius 3.5 /Restitution 0.55 /Friction 0.06 /MaxBalls 160 /HitSpeed 30 >>
+    currentdict /Physics << >> .pkget .pkmerge def
+  /Palette .pkpalette currentdict /Palette << >> .pkget .pkmerge def
+  /Skin .pkskin currentdict /Skin << >> .pkget .pkmerge def
+  % the pockets: the game's, then the frame's drain and foul
+  /.pk [ currentdict /Pockets [] .pkget aload pop
+         .frame { << /Box [120 108 60 14] /Role /out >> << /Box [16 104 12 14] /Role /foul /Back true >> } if ] def
+  /Pockets [ 0 1 .pk length 1 sub { /.i exch def
+    .pk .i get dup length 6 add dict copy
+    dup /Index .i put
+    dup /Cup known not 1 index /Box known not and { /pachinkonew cvx /undefined signalerror } if
+    dup /Box known not { dup /Box [ 2 index /Cup get aload pop exch 7 sub exch 14 9 ] put } if
+    dup /From known not {
+      dup /From 1 index /Cup known { 1 index /Cup get } { [ 2 index /Box get aload pop 2 div 3 -1 roll add 3 1 roll 2 div add exch ] } ifelse put } if
+    dup /Role known not { dup /Role 1 index /Pay 0 .pkget 0 gt { /win } { /out } ifelse put } if
+    dup /Label known not { dup /Label 1 index /Pay 0 .pkget 7 string cvs put } if
+  } for ] def
+  % the walls: the frame's, then the game's; a cup's walls go where /cups stands, or last
+  /.cups [ Pockets { dup /Cup known { /Cup get aload pop /.y exch def /.x exch def
+             [.x 10 sub .y 16 add .x 7 sub .y] [.x 10 add .y 16 add .x 7 add .y] [.x 7 sub .y .x 7 add .y] } { pop } ifelse } forall ] def
+  /.w [ .frame { .pkframewalls aload pop } if currentdict /Walls [] .pkget aload pop ] def
+  /.has false def .w { /cups eq { /.has true def } if } forall
+  .has not { /.w [ .w aload pop /cups ] def } if
+  /Walls [ .w { dup /cups eq { pop .cups aload pop } if } forall ] def
+  /WallStyles [ .w { dup /cups eq { pop .cups { pop /cup } forall } { dup dup length 1 sub get dup type /nametype eq { exch pop } { pop pop /plain } ifelse } ifelse } forall ] def
+  /Walls [ Walls { dup dup length 1 sub get type /nametype eq { dup length 1 sub 0 exch getinterval } if } forall ] def
+  % the world: nails, then spinners, then bumpers, as pins
+  /World Physics dup length 4 add dict copy
+    dup /Pins [ Pins aload pop Spinners { aload pop pop 3 array astore } forall Bumpers aload pop ] put
+    dup /Walls Walls put
+    dup /Pockets [ Pockets { dup /Box get exch /Pass false .pkget { aload pop /pass 5 array astore } if } forall ] put
+    dup /Bounds Bounds put
+    worldnew def
+  /Hand Start def
+  /Tray currentdict /Tray true .pkget {
+    << /Walls [[18 76 18 16 178 16 178 76] [186 98 176 82]] /Bounds [0 0 300 140] /Radius Physics /Radius get
+       /Restitution 0.3 /Friction 0.0 /MaxBalls 240 >> worldnew
+    0 1 4 { /.k exch def                                     % packed at rest, from the feeder's side
+      0 1 21 .k 2 mod sub { /.j exch def
+        dup worldcount Hand TrayCap min lt {
+          dup 21.6 .j 7.05 mul add .k 2 mod 3.52 mul add  19.6 .k 6.1 mul add 0 0 worldadd pop } if
+      } for } for
+  } { null } ifelse def
+  % the state step keeps
+  /Clicks 0 def /LastShot -99 def /PressT -99 def /Shots 0 def /ShotAt -99 def /Shot false def
+  /Holding false def /Level 0 def /Streamed false def /.md false def
+  /Owed 0 def /Pend [] def /Flights [] def /LastBusy 0 def /TrayT 0 def
+  /Modes 8 dict def
+  /SpinAngle [ Spinners { pop 0 } forall ] def /.spinw [ Spinners { pop 0 } forall ] def
+  currentdict end
+} bind def
+
+% m .pkempty bool     out of balls, with nothing in play or coming
+/.pkempty {
+  begin Hand 0 eq World worldcount 0 eq and Owed 0 eq and Pend length 0 eq and Flights length 0 eq and end
+} bind def
+
+% m p .pkfire -     a ball up the rail at power p (0 to 1), if one can go; out of balls, buy more
+/.pkfire {
+  1 index begin
+    /.p exch def /.fired false def
+    /.free true def                          % none at the rail's foot, and none falling back down it
+    World /Balls get { aload pop pop pop exch pop /.vy exch def /.y exch def Launcher /Clear get 0 get lt
+      { .y Launcher /Clear get 1 get lt .vy 0 lt or { /.free false def } if } if } forall
+    Hand 0 gt .free and {
+      World Launcher /At get aload pop Launcher /VX get
+        .p Launcher /Power get aload pop exch sub mul Launcher /Power get 0 get add
+        [Seed Shots 3] hash01 0.5 sub 0.02 mul 1 add mul worldadd
+      0 ge { /Hand Hand 1 sub def /Shots Shots 1 add def /LastShot frame def /ShotAt now def /Shot true def /.fired true def } if
+    } {
+      currentdict .pkempty { /Owed Start def } if
+    } ifelse
+    .fired .p
+  end
+  exch { 1 index /OnLaunch known { 1 index /OnLaunch get exec } { pop pop } ifelse } { pop pop } ifelse
+} bind def
+
+% m .pkinput -     a press turns the knob; letting go fires at the gauge's power,
+%                 and a full gauge fires a stream while held
+/.pkinput {
+  dup begin
+    /.md /mousedown hassignal { /mousedown signal 0.5 gt } { false } ifelse Auto or def
+    /click eventcount dup Clicks gt
+      { /Clicks exch def /PressT now def /Holding true def /Streamed false def /Level 0 def } { pop } ifelse
+    Auto Holding not and { /PressT now def /Holding true def /Streamed false def } if
+  end
+  dup /Holding get {
+    dup /.md get {
+      dup begin
+        /Level now PressT sub Launcher /Fill get div 1 min def
+        Level 1 ge frame LastShot sub Launcher /Interval get steprate mul round ge and
+      end
+      { dup 1 .pkfire dup /Streamed true put } if
+    } {
+      dup /Streamed get not { dup dup /Level get .pkfire } if
+      dup /Holding false put dup /Level 0 put
+    } ifelse
+  } if
+  pop
+} bind def
+
+% m .pkbusy bool     anything in play, poured, held, spun, lit or rolling
+/.pkbusy {
+  dup begin
+    World worldcount 0 gt Owed 0 gt or Pend length 0 gt or Flights length 0 gt or
+    Modes length 0 gt or Shot or .md or Holding or
+    .spinw { 0 ne or } forall
+    Tray null ne { now TrayT sub 3 lt or Tray worldcount Hand TrayCap min ne or } if
+  end
+  1 index /Busy known { 1 index dup /Busy get exec or } if
+  exch pop
+} bind def
+
+% m i .pkpocket -     a ball in pocket i: back to hand, a payout, the hook
+/.pkpocket {
+  1 index /Pockets get exch get                              % m pocket
+  dup /Back false .pkget { 1 index dup /Hand get 1 add /Hand exch put } if
+  dup /Pay 0 .pkget 0 gt { 1 index 1 index /Pay get 2 index /From get aload pop pachinkopay } if
+  1 index /OnPocket known { 1 index /OnPocket get exec } { pop pop } ifelse
+} bind def
+
+% m i .pkpin -     pin i struck: a spinner spins up; the hook
+/.pkpin {
+  1 index /Pins get length sub                               % m k
+  dup 0 ge 1 index 3 index /Spinners get length lt and {
+    1 index /.spinw get 1 index 2 copy get                   % m k w k wk
+    4 index /Spinners get 4 index get 3 get add put
+  } if
+  pop pop
+} bind def
+
+% m .pkevents -
+/.pkevents {
+  dup /World get {                                           % m kind index ball
+    pop exch dup /pocket eq {
+      pop 1 index exch .pkpocket
+    } {
+      /pin eq {
+        1 index 1 index .pkpin
+        1 index /OnPin known { 1 index exch 2 index /OnPin get exec } { pop } ifelse
+      } { pop } ifelse
+    } ifelse
+  } worldevents
+  pop
+} bind def
+
+% m .pkworld -     spinners, stuck balls, modes, the hammer, payouts and the tray
+/.pkspin {
+  begin
+    0 1 .spinw length 1 sub { /.k exch def
+      SpinAngle .k SpinAngle .k get .spinw .k get dt mul add dup 360 div floor 360 mul sub put
+      .spinw .k .spinw .k get 1 dt SpinDecay mul sub mul dup abs 4 lt { pop 0 } if put
+    } for
+    Stuck 0 gt frame 30 mod 0 eq and {                       % a ball stuck asleep in the field is drained
+      World /Balls get { dup 5 get Stuck ge { 4 get World exch worldremove pop } { pop } ifelse } forall
+    } if
+  end
+} bind def
+/.pkafter {
+  begin
+    [ Modes { aload pop exch now exch sub lt { } { pop } ifelse } forall ] { Modes exch undef } forall
+    Shot { now ShotAt sub 0.4 gt { /Shot false def } if } if   % the hammer's swing back
+    % payouts: a ball won leaves its pocket, flies to the spout and drops into
+    % the tray, and the counter takes it as it lands. Every ball paid comes down
+    % the spout, even into a full tray (the feeder then takes as many from the
+    % far end, so the heap flows towards it)
+    Pend length 0 gt frame 2 mod 0 eq and {
+      /Flights [Flights aload pop [now Pend 0 get Pend 1 get]] def
+      /Pend Pend 2 Pend length 2 sub getinterval def } if
+    /.landed 0 def
+    Flights length 0 gt {
+      /Flights [ Flights { dup 0 get now exch sub FlightTime ge { pop /.landed .landed 1 add def } if } forall ] def } if
+    Tray null eq {
+      /Hand Hand .landed add def
+      Owed 0 gt frame 2 mod 0 eq and { /Owed Owed 1 sub def /Hand Hand 1 add def } if
+    } {
+      .landed { /Hand Hand 1 add def .pkpour } repeat
+      /.want Hand TrayCap min def
+      Owed 0 gt frame 2 mod 0 eq and { /Owed Owed 1 sub def /Hand Hand 1 add def .pkpour }
+        { Tray worldcount .want lt frame 2 mod 1 eq and .landed 0 eq and { .pkpour } if } ifelse
+      Tray worldcount .want 6 add gt Hand TrayCap lt or Owed 0 eq Pend length 0 eq and Flights length 0 eq and or
+        Tray worldcount .want gt and {
+        /.best -1 def /.bk 1e9 def                           % the feeder takes from the bottom of the far end
+        Tray /Balls get { dup 1 get 18 sub 3 mul 1 index 0 get add dup .bk lt
+          { /.bk exch def 4 get /.best exch def } { pop pop } ifelse } forall
+        .best 0 ge { Tray .best worldremove pop /TrayT now def } if
+      } if
+      % the tray settles within a few seconds of its last change; then it is
+      % left alone, so a ball that never quite sleeps cannot keep the board awake
+      now TrayT sub 3 lt { Tray dt worldstep } if
+    } ifelse
+  end
+} bind def
+/.pkpour { Tray 168 [frame 5] hash01 4 mul add 80 [frame 6] hash01 380 mul 20 add neg -20 worldadd pop /TrayT now def } bind def
+
+% m pachinkostep -
+/pachinkostep {
+  dup .pkinput
+  dup .pkbusy { dup /LastBusy now put } if
+  now 1 index /LastBusy get sub 1 lt {                       % a second more, for the flashes to fade
+    dup /World get dt worldstep
+    dup .pkevents
+    dup .pkspin
+    dup /OnTick known { dup dup /OnTick get exec } if
+    .pkafter
+  } {
+    pop stepsettled                                          % at rest: a live host sleeps until a press
+  } ifelse
+} bind def
+
+% m pachinkoscene -
+/pachinkoscene {
+  /mousedown hassignal { /mousedown signal pop } if
+  /click eventcount pop                                      % read here too: the Mac's desktop routes presses by reads
+  .pkslots { gsave 1 setlinejoin 1 setlinecap 1 index exch .pkslot grestore } forall
+  pop
+} bind def
+
+% m n x y pachinkopay -     queue n balls to pay out from x y: each flies to the spout
+/pachinkopay {
+  4 dict begin /y_ exch def /x_ exch def /n_ exch def /m_ exch def
+  m_ /Pend [ m_ /Pend get aload pop n_ { x_ y_ } repeat ] put
+  end
+} bind def
+
+% m /name s pachinkomode -     start a timed mode (fever, bonus, jackpot) for s seconds
+/pachinkomode { 2 array astore exch /Modes get exch aload pop now exch 2 array astore put } bind def
+% m /name pachinkomodetime t     seconds since the mode began, or -1 if it is not running
+/pachinkomodetime {
+  exch /Modes get exch 2 copy known { get 0 get now exch sub } { pop pop -1 } ifelse
+} bind def
+
+% ---------------------------------------------------------------- features
+/.pkreeld 8 dict def
+% key odds n pachinkoreelpick [a b c]     three reels' symbols (0 to n-1) from a seeded key
+/pachinkoreelpick {
+  .pkreeld begin
+  /n_ exch def /odds_ exch def /key_ exch def
+  /r_ key_ hash01 def
+  /a_ [key_ aload pop 1] hash01 n_ mul floor cvi def
+  r_ 1 odds_ div lt {
+    [a_ a_ a_]
+  } {
+    r_ 1 odds_ div 0.3 add lt {                              % a reach: two alike, the third one off
+      [a_ a_ a_ [key_ aload pop 2] hash01 0.5 lt { 1 } { n_ 1 sub } ifelse add n_ mod]
+    } {
+      /b_ [key_ aload pop 3] hash01 n_ mul floor cvi def
+      [a_  b_ a_ eq { b_ n_ 2 idiv add n_ mod } { b_ } ifelse  [key_ aload pop 4] hash01 n_ mul floor cvi]
+    } ifelse
+  } ifelse
+  end
+} bind def
+% from to stop t n pachinkoreelat p     a reel's position, in symbols, t seconds into a spin
+/pachinkoreelat {
+  .pkreeld begin
+  /n_ exch def /t_ exch def /s_ exch def /to_ exch def /from_ exch def
+  t_ s_ lt
+    { from_  to_ from_ sub n_ add n_ mod n_ 2 mul add  1 t_ s_ div sub dup dup mul mul 1 exch sub mul add }
+    { to_ t_ s_ sub dup 0.3 lt { 6 mul 180 mul sin 0.12 mul 1 t_ s_ sub 0.3 div sub mul } { pop 0 } ifelse add } ifelse
+  end
+} bind def
+% p n box cell proc pachinkoreel -     a reel strip at position p, clipped to the box: proc
+%                                     draws one symbol, given s x y (its centre)
+/pachinkoreel {
+  gsave
+  .pkreeld begin
+  /pr_ exch def /c_ exch def /bx_ exch def /n_ exch def /p_ exch def
+  newpath bx_ aload pop rectclip
+  /k_ bx_ 3 get 2 div c_ div ceiling cvi def
+  /x_ bx_ 0 get bx_ 2 get 2 div add def /y_ bx_ 1 get bx_ 3 get 2 div add def
+  [ k_ neg 1 sub 1 k_ 1 add { /j_ exch def                % one more each way: the strip is off centre by its fraction
+      [ p_ floor cvi j_ add n_ mod n_ add n_ mod  x_  y_ j_ p_ p_ floor sub sub c_ mul add ] } for ]
+  /pr_ load
+  end
+  exch { aload pop 3 index exec } forall pop
+  grestore
+} bind def
+
+/.pkburstd 12 dict def
+% m [t0 x y rx ry n] t pachinkoburst -     n sparks bursting from an ellipse at x y, t seconds in
+/pachinkoburst {
+  .pkburstd begin
+  /jt exch def aload pop /n_ exch def /ry_ exch def /rx_ exch def /oy_ exch def /ox_ exch def /t0_ exch def
+  /seed_ exch /Seed get def
+  jt 0 ge jt 2.6 lt and {
+    0 1 n_ 1 sub { /i_ exch def
+      /a_ [seed_ i_ t0_ ox_ 11] hash01 360 mul def /v_ [seed_ i_ t0_ ox_ 12] hash01 230 mul 90 add def
+      /x_ a_ cos dup rx_ mul exch v_ mul jt mul add ox_ add def      % from the feature's edge outward
+      /y_ a_ sin dup ry_ mul exch v_ mul 120 add jt mul add oy_ add 260 jt dup mul mul sub def
+      [seed_ i_ t0_ ox_ 13] hash01 1 jt 2.6 div sub 0.9 mul 0.1 add 1 sethsbcolor
+      gsave x_ y_ translate jt 400 mul i_ 37 mul add rotate 1 jt 2.6 div sub 0.4 exp dup scale   % shrinking away
+      i_ 3 mod 0 eq { -2.5 -2.5 5 5 rectfill } { 0 0 2.2 0 360 arc fill } ifelse grestore
+    } for
+  } if
+  end
+} bind def
+
+% m pts t pachinkolamps -     bulbs at the points: unlit while t < 0, else a wave
+%                            chasing round them t seconds in, a new colour each lap
+/pachinkolamps {
+  .pkburstd begin
+  /jt exch def /pts_ exch def /pal_ exch /Palette get def
+  /pc_ { pal_ exch get dup type /arraytype eq { aload pop setrgbcolor } { setgray } ifelse } def
+  jt 0 ge {
+    /ph_ jt 24 mul floor cvi def                             % a wave runs round the frame
+    /hue_ jt 0.6 mul floor 0.37 mul dup floor sub def        % a new colour each lap
+    0 1 pts_ length 1 sub { /i_ exch def
+      i_ ph_ sub 800 add 8 mod dup 3 lt
+        { 3 div 0.8 mul hue_ exch 0.2 add 1 sethsbcolor pts_ i_ get aload pop 4.6 0 360 arc fill
+          1 1 0.9 setrgbcolor pts_ i_ get aload pop 2 0 360 arc fill }
+        { pop /socket pc_ pts_ i_ get aload pop 3.4 0 360 arc fill
+          /dim pc_ pts_ i_ get aload pop 2.5 0 360 arc fill } ifelse } for
+  } {
+    0 1 pts_ length 1 sub { /i_ exch def                     % unlit bulbs: glass in a dark socket
+      /socket pc_ pts_ i_ get aload pop 3.4 0 360 arc fill
+      /bulb pc_ pts_ i_ get aload pop 2.5 0 360 arc fill
+      /glint pc_ pts_ i_ get aload pop exch 0.8 sub exch 0.8 add 0.8 0 360 arc fill } for
+  } ifelse
+  end
+} bind def

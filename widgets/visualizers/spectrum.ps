@@ -1,0 +1,237 @@
+%!PS
+% spectrum: a spectrum analyser, cava-style (ported from twiddle's
+% a_spectrum; docs/widgets-guide/writing.md, "Writing a visualizer").
+% Bars that rise at once and fall under gravity, a cap on each that is held
+% a moment and then drops, and a dim reflection under the floor.
+%   audio.band.0 ... audio.band.15   each band's level; the bands are
+%                                    spaced evenly in log frequency, 40 Hz
+%                                    to 16 kHz (docs/audio.md, "Bands")
+% Nothing is kept from frame to frame: the picture is drawn from the
+% recorded past of the bands, with the original's constants.
+%   the bar is the largest of (the band's gated reading a seconds ago, less
+%     1.6 a^2): it rises at once and falls accelerating, as the original's
+%     3.2 band heights a second squared does, from the top in 0.8 s;
+%   the cap is the largest of (the reading a seconds ago, less 0.6 a
+%     seconds past 0.35 s): held 0.35 s, then falling steadily, the
+%     original's PEAK_HOLD_S and PEAK_FALL. It is never below its bar. The
+%     readings are on a grid of times fixed on the clock (every 0.02 s,
+%     0.04 s in the menu bar), so a held cap stands still instead of
+%     flickering as the frame's time slides over a one-reading peak;
+%   the reflection under the floor is the bar again, down and dim, fading
+%     with depth, 80% of the bar's height at most (the original's reach).
+% Levels at or below /Gate rest, so a quiet room shows still bars. Before
+% any sound has come (no feed) the bars rest and the panel says so.
+%
+% /Compact 1 (the menu bar): sixteen bars in white, each with a cap, and a
+%   reflection of three dim bands under them.
+% /Compact 0 (the panel): 32 bars (the sixteen bands, each pair of
+%   neighbours with a bar between them at their mean: the original draws as
+%   many bars as fit, from its few bands, in the same way), cyan at the
+%   floor to pink at 70% of the top, white caps, the reflection in the same colours.
+%
+% In silence (audioquiet, which here takes 2.1 s, longer than a cap takes to
+% fall, so nothing jumps to rest) it draws the resting picture and reads no band and
+% not the clock (signaltime, which the grid below is anchored to), so a live
+% host sleeps through it. A frame reads each
+% of 16 bands about 105 times (the bar and the cap share the readings), 1680
+% in the panel (830 in the menu bar), and the band lifts once for each time
+% on the grid (about 105 more, 53 in the menu bar), under the 4096 at which a
+% frame never sleeps.
+%
+% The lifts (#328): each reading is lifted by pkaudio's bandgains as they
+% were at its time, half the way toward even (/BandEven 0.5), so the upper
+% bands, far quieter than the middle on most music, move, and the shape of
+% the spectrum stays. A blind review on Maple Leaf Rag and the fixture
+% preferred half the way to none and to all the way (a flat-topped wall).
+%
+% Why a file and not a /Style of bars.ps: the bars' fall, the caps' hold
+% and the reflection are a different model (bars.ps falls straight in 0.16
+% s and its caps in 0.6 s, through pkaudio's bandheld), and bars.ps stays
+% as it is, the file to copy.
+%
+% Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
+% it as a noise reference: 0.17 ms panel, 0.06 to 0.13 ms compact): the panel
+% 2.4 ms (p95 2.6), compact 0.9 ms, most of it the band readings; with the
+% lifts (#328) 2.85 ms and 1.14 ms, against 2.25 and 0.84 without, the same run. Well inside the 33 ms of the
+% declared 30 fps, which the macOS host held for the menu-bar view of a real
+% song (analysed from a file, not played aloud; 30 frames drawn a second,
+% `--timer --stats`). The panel was not timed open in the host.
+%
+% /Aspect (the panel's width over its height, 2 by default; a host's full
+%   screen passes the screen's): the panel is that shape (pkaudio's
+%   vizsize), the 32 bars spread across its width, and the floor, the
+%   bars' reach and the reflection's depth in proportion to its height.
+%   The menu bar keeps 40 by 20.
+/Compact 0 param /compact exch def
+/Gate 0.08 param /gate exch def        % levels at or below this rest
+/Aspect 2 param /shape exch def        % the panel's width over its height
+/pkaudio use
+compact 1 eq
+  { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Audio visualizer: spectrum) >> animation }
+  { << /Size shape 180 vizsize /Duration 60 /FPS 30 /Background [0.05 0.05 0.08] /Title (Audio visualizer: spectrum) >> animation }
+ifelse
+<< /Gate gate /QuietFor 2.1 /BandEven 0.5 >> audiorules    % quiet for longer than a cap takes to fall: no jump to rest; lifts half the way (bandgains)
+
+/spn 16 def
+/spnames [ 0 1 spn 1 sub { (audio.band.) exch 2 string cvs strcat cvn } for ] def
+
+% The original's constants (viz/analysis.py).
+/spbg 1.6 def                           % a bar's fall: g/2 of 3.2 heights a second squared
+/spbwin 0.8 def                         % a bar is read this far back, the time to fall from the top
+/sphold 0.35 def                        % seconds a cap is held
+/spcfall 0.6 def                        % heights a second it falls at after
+/spcwin 2.05 def                        % a cap is read this far back: the hold and the fall from the top
+/spstep compact 1 eq { 0.04 } { 0.02 } ifelse def   % seconds between the readings (a bar's height is
+                                        % 10 pixels at most in the menu bar: coarser will do)
+
+% The readings are taken on a grid of times fixed on the clock (multiples of
+% spstep), one grid for the bar and the cap, so a held peak is read the same
+% whatever the frame's time: a grid that moved with the frame would catch a
+% one-reading peak in one frame and miss it in the next, and the cap would
+% flicker. (Two grids, a fine one for the hold and a coarse one for the fall,
+% were tried: a peak found on the fine grid and not on the coarse one made the
+% cap jump down by up to 0.19 of the height where they met.) A reading comes
+% to 0.02 s of the sound, a little more than a producer's two rows.
+%
+% k -> bar cap of band k, each 0 to 1: the largest of the band's gated readings
+% less its age's penalty, with the reading of now (age 0) too, so a bar never
+% lags a rise.
+/spband {
+  dup /spbk exch def
+  spnames exch get /spname exch def
+  spname 0 signalago spgnow spbk get liftlevel dup /spbv exch def /spcv exch def
+  spj0 1 spj1 {
+    dup spstep mul /spt exch def
+    spj0 sub spgs exch get spbk get /spgk exch def
+    spnow spt sub 0 max /spa exch def
+    spname spa signalago spgk liftlevel /spr exch def
+    spa spbwin lt { spr spa dup mul spbg mul sub spbv max /spbv exch def } if
+    spr spa sphold sub 0 max spcfall mul sub spcv max /spcv exch def
+  } for
+  spbv spcv
+} def
+% [v0 .. v15] -> [w0 .. w31]: 32 bars across the sixteen bands
+/splerp {
+  /spsrc exch def
+  [ 0 1 31 {
+      spn 1 sub mul 31 div /spp exch def
+      spp floor cvi dup spn 2 sub gt { pop spn 2 sub } if /spi exch def
+      spsrc spi get 1 spp spi sub sub mul
+      spsrc spi 1 add get spp spi sub mul add
+    } for ]
+} def
+
+% ---------------------------------------------------------------- compact
+/spcbase 7 def /spchmax 10.5 def         % the floor, the tallest bar
+/spcrefl [ 0.34 0.2 0.09 ] def           % the reflection's bands, 2 px each
+/spcompact {
+  1 setgray
+  0 1 spn 1 sub {
+    /spk exch def
+    spk 2.5 mul 0.5 add /spx exch def
+    spb spk get spchmax mul 1 max /sph exch def
+    spx spcbase 1.5 sph rectfill
+    spc spk get dup 0.02 gt { spchmax mul spcbase add 1.1 add spx exch 1.5 1 rectfill } { pop } ifelse
+    spb spk get 0.8 mul 6 mul /spl exch def          % how far the reflection reaches
+    0 1 2 {
+      /spj exch def
+      spl spj 2 mul sub 2 min dup 0 gt {
+        /spq exch def
+        spcrefl spj get setalpha
+        spx spcbase spj 2 mul sub spq sub 1.5 spq rectfill
+      } { pop } ifelse
+    } for
+    1 setalpha
+  } for
+} def
+
+% ------------------------------------------------------------------ panel
+% Laid out for 360 by 180 and stretched to the panel's shape: across by
+% spkx (the bars fill the width less 14 at each side), up by spky.
+/spkx width 28 sub 332 div def /spky height 180 div def
+/spx0 14 def /sppitch 10.375 spkx mul def /spbw 8.4 spkx mul def
+/spy0 50 spky mul def /sphmax 118 spky mul def   % the floor, the tallest bar
+/spdepth 44 spky mul def /spstrips 8 def % the reflection's depth, in strips
+/spc0 [ 0.1 0.8 0.95 ] def               % cyan at the floor ...
+/spc1 [ 1.0 0.3 0.6 ] def                % ... pink at 70% of the top (music seldom goes higher)
+/spgrad 0.7 def
+/spsh <<
+  /ShadingType 2 /ColorSpace /DeviceRGB /Coords [ 0 spy0 0 spy0 sphmax spgrad mul add ]
+  /Function << /FunctionType 2 /Domain [0 1] /C0 spc0 /C1 spc1 /N 1 >>
+  /Extend [ true true ]
+>> def
+% t -> the colour a fraction t of the way up, set
+/spmix {
+  /spmt exch def
+  0 1 2 { /spmi exch def spc0 spmi get spc1 spmi get spc0 spmi get sub spmt mul add } for
+  setrgbcolor
+} def
+/sppanel {
+  % the floor
+  0.3 setgray spx0 spy0 0.5 sub sppitch 32 mul spbw sub 1 rectfill
+  % the bars, drawn through one gradient
+  gsave
+    newpath
+    0 1 31 {
+      /spi exch def
+      spx0 sppitch spi mul add spy0 moveto
+      spbw 0 rlineto 0 spb32 spi get sphmax mul 2 max rlineto spbw neg 0 rlineto closepath
+    } for
+    clip newpath
+    spsh shfill
+  grestore
+  % the reflection
+  0 1 31 {
+    /spi exch def
+    spx0 sppitch spi mul add /spx exch def
+    spb32 spi get 0.8 mul spdepth mul /spl exch def
+    0 1 spstrips 1 sub {
+      /spj exch def
+      spl spj spdepth spstrips div mul sub spdepth spstrips div min dup 0 gt {
+        /spq exch def
+        spj 0.5 add spdepth spstrips div mul sphmax spgrad mul div spmix
+        1 spj spstrips div sub 0.3 mul setalpha
+        spx spy0 spj spdepth spstrips div mul sub spq sub spbw spq rectfill
+      } { pop } ifelse
+    } for
+  } for
+  1 setalpha
+  % the caps
+  0.95 setgray
+  0 1 31 {
+    /spi exch def
+    spc32 spi get dup 0.02 gt {
+      sphmax mul spy0 add 3 add spx0 sppitch spi mul add exch spbw 2 rectfill
+    } { pop } ifelse
+  } for
+} def
+
+/scene {
+  /live /audio.level hassignal def
+  /spquiet audioquiet def
+  /spon live spquiet not and def          % the clock is read only while there is sound
+  spon {
+    /spnow signaltime def
+    % The lifts (pkaudio's bandgains): for each reading on the grid, as
+    % they were at its time, so a held cap keeps its height.
+    /spj0 spnow spcwin sub spstep div floor cvi def
+    /spj1 spnow spstep div floor cvi def
+    /spgnow spn bandgains def
+    /spgs [ spj0 1 spj1 { spn exch spstep mul bandgainsat } for ] def
+  } if
+  /spb spn array def /spc spn array def
+  0 1 spn 1 sub {
+    /spk exch def
+    spon { spk spband } { 0 0 } ifelse
+    spc spk 3 -1 roll put spb spk 3 -1 roll put
+  } for
+  compact 1 eq { spcompact } {
+    /spb32 spb splerp def
+    /spc32 spc splerp def
+    sppanel
+    live not {
+      /Helvetica findfont 11 selectfont 0.6 setgray
+      spx0 height 16 sub moveto (no audio feed) show
+    } if
+  } ifelse
+} def

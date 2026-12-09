@@ -9,12 +9,14 @@
 use pscat::host::{PathSegment, Value};
 use pscat::{Interp, PsError};
 
+use crate::listen::{BeatRule, PeakRule, PhaseRule};
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
-    OpResult, Shared, begin_layer, ease_named, fail, flat_path, put_spare, refuse_unclosed_inside,
-    reg, with_canvas_pixels,
+    OpResult, Shared, begin_layer, ease_named, fail, flat_path, push_answer, put_spare,
+    refuse_unclosed_inside, reg, with_canvas_pixels,
 };
 use crate::raster::{self, Placement};
+use crate::reads::{BeatRead, Probe};
 use crate::{code, pathmath};
 
 /// The libraries `use` can load: name, source, one line on what it is for.
@@ -63,6 +65,21 @@ pub const LIBRARIES: &[(&str, &str, &str)] = &[
         "pkpixel",
         include_str!("../lib/pkpixel.ps"),
         "a pixel font for LED signs and dot-matrix printers: 5, 7 and 9 rows, characters and lines as dot columns",
+    ),
+    (
+        "pkaudio",
+        include_str!("../lib/pkaudio.ps"),
+        "what audio visualizers share: bands that rise at once and fall in time, the live beat rule, silence, patterns of beats",
+    ),
+    (
+        "pkphysics",
+        include_str!("../lib/pkphysics.ps"),
+        "balls that fall, bounce off pins and walls, rest and drop into pockets: a native step, worlds kept in `step` state",
+    ),
+    (
+        "pkpachinko",
+        include_str!("../lib/pkpachinko.ps"),
+        "pachinko games: a board described as data, a game loop with hooks, skins of procedures, reels, modes, bursts and lamps",
     ),
 ];
 
@@ -728,6 +745,135 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             side.2 += 1;
         }
         Ok(())
+    });
+
+    // --- pkaudio: the beat and silence rules (src/listen.rs) ---------------
+    // level gap quiet .audiobeats n | level gap quiet .sinceaudiobeat s |
+    // level gap quiet d .beatpulse u | d .onsetpulse u | gate hold .audioquiet bool
+    fn rule(i: &mut Interp) -> Result<BeatRule, PsError> {
+        let quiet = i.pop_f64()?;
+        let gap = i.pop_f64()?;
+        let level = i.pop_f64()?;
+        Ok(BeatRule { level, gap, quiet })
+    }
+    reg(interp, ctx, ".audiobeats", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Count));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".sinceaudiobeat", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Since));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".beatpulse", |i, ctx| {
+        let d = i.pop_f64()?;
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Pulse(d)));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".onsetpulse", |i, ctx| {
+        let d = i.pop_f64()?;
+        let v = ctx.borrow().ask(Probe::OnsetPulse(d));
+        push_answer(i, v)
+    });
+    // level gap quiet .audiotempo bpm | level gap quiet .audiobeatphase u |
+    // n level gap quiet .audiobeattime t
+    reg(interp, ctx, ".audiotempo", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Tempo));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiobeatphase", |i, ctx| {
+        let r = rule(i)?;
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Through));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiobeattime", |i, ctx| {
+        let r = rule(i)?;
+        let n = i.pop_int()?;
+        if n < 0 {
+            ctx.borrow_mut().hint = Some("audiobeattime takes 0 or more: 0 audiobeattime".into());
+            return Err(PsError::Rangecheck);
+        }
+        let v = ctx.borrow().ask(Probe::Beat(r, BeatRead::Time(n as usize)));
+        push_answer(i, v)
+    });
+    // /name base k gate hold .audiophase phase |
+    // /name base k t gate hold .audiophaseat phase | gate .quietsince t
+    fn phase_rule(i: &mut Interp) -> Result<PhaseRule, PsError> {
+        let hold = i.pop_f64()?;
+        let gate = i.pop_f64()?;
+        let k = i.pop_f64()?;
+        let base = i.pop_f64()?;
+        Ok(PhaseRule {
+            base,
+            k,
+            gate,
+            hold,
+        })
+    }
+    reg(interp, ctx, ".audiophase", |i, ctx| {
+        let rule = phase_rule(i)?;
+        let name = i.pop_name()?;
+        let v = ctx.borrow().ask(Probe::Phase(name, rule, None));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audiophaseat", |i, ctx| {
+        let (hold, gate) = (i.pop_f64()?, i.pop_f64()?);
+        let t = i.pop_f64()?;
+        let (k, base) = (i.pop_f64()?, i.pop_f64()?);
+        let name = i.pop_name()?;
+        let rule = PhaseRule {
+            base,
+            k,
+            gate,
+            hold,
+        };
+        let v = ctx.borrow().ask(Probe::Phase(name, rule, Some(t)));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".quietsince", |i, ctx| {
+        let gate = i.pop_f64()?;
+        let v = ctx.borrow().ask(Probe::QuietSince(gate));
+        push_answer(i, v)
+    });
+    // n fall lift even gate hold .bandgains [g ...] |
+    // n t fall lift even gate hold .bandgainsat [g ...]
+    fn gains_rule(i: &mut Interp) -> Result<(PeakRule, f64, f64), PsError> {
+        let hold = i.pop_f64()?;
+        let gate = i.pop_f64()?;
+        let even = i.pop_f64()?;
+        let lift = i.pop_f64()?;
+        let fall = i.pop_f64()?;
+        Ok((PeakRule { fall, gate, hold }, lift, even))
+    }
+    fn gains_count(i: &mut Interp, ctx: &Shared) -> Result<usize, PsError> {
+        let n = i.pop_int()?;
+        if !(1..=64).contains(&n) {
+            ctx.borrow_mut().hint = Some("bandgains takes 1 to 64 bands: 16 bandgains".into());
+            return Err(PsError::Rangecheck);
+        }
+        Ok(n as usize)
+    }
+    reg(interp, ctx, ".bandgains", |i, ctx| {
+        let (rule, lift, even) = gains_rule(i)?;
+        let n = gains_count(i, ctx)?;
+        let v = ctx.borrow().ask(Probe::Gains(n, rule, lift, even, None));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".bandgainsat", |i, ctx| {
+        let (rule, lift, even) = gains_rule(i)?;
+        let t = i.pop_f64()?;
+        let n = gains_count(i, ctx)?;
+        let v = ctx.borrow().ask(Probe::Gains(n, rule, lift, even, Some(t)));
+        push_answer(i, v)
+    });
+    reg(interp, ctx, ".audioquiet", |i, ctx| {
+        let hold = i.pop_f64()?;
+        let gate = i.pop_f64()?;
+        let v = ctx.borrow().ask(Probe::Quiet(gate, hold));
+        push_answer(i, v)
     });
 
     // --- viewports ----------------------------------------------------------

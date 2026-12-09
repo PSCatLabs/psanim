@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>psanim: a listening widget</title>
+<!--
+  One <psanim-widget> that listens, to try a visualizer in a browser and
+  measure it. Serve the repository's root and open
+    web/test/listen.html?src=../../widgets/visualizers/bars.ps&audio=file:<a sound file's URL>
+  (audio=mic for the microphone), then click the widget. window.stats()
+  gives the frames drawn and slept and the time they took.
+-->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 2em; background: #111; color: #ddd; }
+  psanim-widget { width: 720px; }
+  pre { white-space: pre-wrap; }
+</style>
+<p><psanim-widget id="w"></psanim-widget></p>
+<pre id="out"></pre>
+<script type="module">
+import "../widget.js";
+const q = new URLSearchParams(location.search);
+const w = document.getElementById("w");
+for (const k of ["audio", "fps", "params", "bands", "thread"]) if (q.has(k)) w.setAttribute(k, q.get(k));
+w.setAttribute("src", q.get("src") ?? "../../widgets/visualizers/bars.ps");
+const out = document.getElementById("out");
+w.addEventListener("psanim-audio", (e) => { out.textContent += `audio: ${e.detail.state} ${e.detail.message}\n`; });
+w.addEventListener("psanim-error", (e) => { out.textContent += `error: ${e.detail.message}\n`; });
+const times = [];
+let last = 0;
+// Every frame's render time, sampled each animation frame.
+(function sample() {
+  if (w.framesDrawn !== last) { last = w.framesDrawn; times.push(w.frameMs); }
+  requestAnimationFrame(sample);
+})();
+window.stats = () => {
+  const s = [...times].sort((a, b) => a - b);
+  const pct = (p) => s[Math.min(s.length - 1, Math.floor(p * s.length))];
+  return {
+    drawn: w.framesDrawn, slept: w.framesSlept, thread: w.thread,
+    meanMs: s.reduce((a, b) => a + b, 0) / (s.length || 1), p50: pct(0.5), p95: pct(0.95), max: s.at(-1),
+    analysisMsPerSecond: w.feed ? w.feed.analysisMs / (w.feed.samples / w.feed.rate) : null,
+    feed: w.feed?.state, rate: w.feed?.rate, rows: w.feed?.seq,
+  };
+};
+window.resetStats = () => { times.length = 0; };
+</script>

@@ -2,7 +2,8 @@
 // (docs/audio.md, "The fixture"): the sweep and click files the Rust
 // fixture writes, decoded with AVAudioFile as the app decodes a file, fed
 // to the streaming analyzer in uneven chunks, and checked against the
-// contract's tolerances and the reference producer's CSVs.
+// contract's tolerances and the reference producer's CSVs; and the
+// waveform banks (#289) held to the reference's of a stereo file.
 //
 // The files come from `PSANIM_AUDIO_FIXTURE=<dir> cargo test --release -p
 // psanim --test audio a_sixteen`; `hosts/macos/build.sh test` writes them
@@ -37,6 +38,7 @@ private let bandSeparation = 0.2
 private let dwellTolerance = 0.25
 private let onsetTolerance = 0.02
 private let clickTimes = (0..<16).map { 0.25 + Double($0) * 0.5 }
+private let noteTimes = (0..<32).map { 0.255 + Double($0) * 0.3 }
 
 private func sweepHz(_ t: Double) -> Double {
     AudioContract.bandLowHz * pow(AudioContract.bandHighHz / AudioContract.bandLowHz, t / sweepSeconds)
@@ -185,7 +187,8 @@ private func stereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Data {
     one.rows += rest.rows
     one.onsets += rest.onsets
     #expect(stream(s, rate: 48_000) == one)
-    #expect(one.onsets.count == 2)
+    // Each tone's start, and the click where the first is cut off.
+    #expect(one.onsets.map { Double($0) / 48_000 } == [0, 0.7, 0.89])
 }
 
 // MARK: the fixture files
@@ -225,11 +228,20 @@ private func stereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Data {
     #expect(between?.level == 0)
 }
 
+/// Sustained notes (#315): each note over the ringing of the ones before
+/// is one onset, though the level hardly moves.
+@Test func eachSustainedNoteIsOneOnset() throws {
+    let (samples, rate) = try AudioFile.read(try fixture("notes.wav"))
+    let got = stream(samples, rate: rate).onsets.map { Double($0) / rate }
+    #expect(got.count == noteTimes.count, "\(got)")
+    for (g, w) in zip(got, noteTimes) { #expect(abs(g - w) <= onsetTolerance, "onset at \(g) for the note at \(w)") }
+}
+
 /// The reference producer's CSV (Hann 4096, the same rules): every row and
 /// onset agrees. The WAV is 16-bit, the reference read the samples before
 /// they were rounded, so values may differ in the last digits.
 @Test func theAnalysisAgreesWithTheReferenceProducer() throws {
-    for name in ["sweep", "clicks"] {
+    for name in ["sweep", "clicks", "notes"] {
         let (samples, rate) = try AudioFile.read(try fixture("\(name).wav"))
         let out = stream(samples, rate: rate)
         let csv = try String(contentsOf: try fixture("\(name).csv"), encoding: .utf8)
@@ -252,6 +264,87 @@ private func stereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Data {
         let mine = out.onsets.map { (Double($0) / rate * 100 - 1e-9).rounded(.up) / 100 }
         #expect(mine == refOnsets, "\(name): \(mine) against \(refOnsets)")
     }
+}
+
+// MARK: waveforms (#289)
+
+/// The reference producer's waveform banks of the fixture's stereo music
+/// (`wave.csv`, made from the samples as `wave.wav` holds them): every row
+/// agrees, so the trigger lands on the same sample.
+@Test func theWaveformBanksAgreeWithTheReferenceProducer() throws {
+    let (left, right, rate) = try AudioFile.readChannels(try fixture("wave.wav"))
+    #expect(rate == 48_000 && left.count == right.count && left != right)
+    let csv = try String(contentsOf: try fixture("wave.csv"), encoding: .utf8)
+    var lines = csv.split(separator: "\n").map { $0.split(separator: ",").map(String.init) }
+    let header = lines.removeFirst()
+    let points = AudioContract.wavePoints
+    #expect(header.count == 1 + 2 * points && header[1] == "l0" && header[1 + points] == "r0")
+    #expect(lines.count == 45)
+    let n = AudioWave.historyFrames(rate: rate)
+    var worst = 0.0
+    var loud = 0.0
+    for row in lines {
+        let end = Int(row[0])!
+        let w = AudioWave.banks(left: left[max(0, end - n)..<end], right: right[max(0, end - n)..<end], rate: rate)
+        for k in 0..<points {
+            worst = max(worst, abs(Double(row[1 + k])! - w.left[k]), abs(Double(row[1 + points + k])! - w.right[k]))
+            loud = max(loud, abs(w.left[k]))
+        }
+    }
+    print("waveform fixture: \(lines.count) banks, largest difference from the reference \(worst)")
+    #expect(worst <= 0.0001, "the largest difference is \(worst)")
+    #expect(loud > 0.1)
+}
+
+/// A steady sine at both common rates: the bank is the sine from a rising
+/// zero crossing, and stands still from one moment to the next.
+@Test func aSteadySineStandsStillInTheWaveformBanks() {
+    for rate in [44_100.0, 48_000] {
+        let step = AudioContract.waveStep(rate: rate)
+        #expect(step == (rate == 48_000 ? 8 : 7))
+        let s = tone(rate: rate, hz: 220, amp: amplitude, seconds: 1)
+        let n = AudioWave.historyFrames(rate: rate)
+        let at = { (end: Int) in AudioWave.banks(left: s[(end - n)..<end], right: s[(end - n)..<end], rate: rate) }
+        let first = at(Int(rate) / 2)
+        #expect(first.left == first.right)
+        for k in 0..<AudioContract.wavePoints {
+            let want = (0..<step).map { j in amplitude * sin(2 * Double.pi * 220 * Double(k * step + j) / rate) }
+                .reduce(0, +) / Double(step)
+            #expect(abs(first.left[k] - want) < 0.03, "\(rate): point \(k) \(first.left[k]) against \(want)")
+        }
+        for end in [Int(rate * 0.6), Int(rate * 0.7) + 13, Int(rate) - 1] {
+            let other = at(end)
+            #expect(zip(first.left, other.left).allSatisfy { abs($0 - $1) < 0.03 }, "\(rate) at \(end)")
+        }
+    }
+}
+
+/// Silence, digital or below the floor, and a short history read 0.
+@Test func silenceReadsZeroInTheWaveformBanks() {
+    let zero = [Double](repeating: 0, count: AudioContract.wavePoints)
+    for amp in [0.0, 0.0009] {
+        let s = tone(rate: 48_000, hz: 1000, amp: amp, seconds: 0.2)
+        #expect(AudioWave.banks(left: s[...], right: s[...], rate: 48_000) == AudioWaveBanks(left: zero, right: zero))
+    }
+    #expect(AudioWave.banks(left: [], right: [], rate: 48_000) == AudioWaveBanks(left: zero, right: zero))
+}
+
+/// The ring keeps the newest frames, oldest first, across its wrap; zeros
+/// before anything was written.
+@Test func theWaveTailKeepsTheNewestFrames() {
+    var t = WaveTail(frames: 5)
+    let l: [Float] = [1, 2, 3, 4, 5, 6, 7]
+    // The right as an interleaved buffer's second channel.
+    let lr: [Float] = [0, -1, 0, -2, 0, -3]
+    l.withUnsafeBufferPointer { lp in
+        lr.withUnsafeBufferPointer { rp in
+            t.append(l: lp.baseAddress!, lStride: 1, r: rp.baseAddress! + 1, rStride: 2, count: 3)
+        }
+    }
+    #expect(t.history().left == [0, 0, 1, 2, 3] && t.history().right == [0, 0, -1, -2, -3])
+    l.withUnsafeBufferPointer { lp in t.append(l: lp.baseAddress! + 3, lStride: 1, r: lp.baseAddress! + 3, rStride: 1, count: 4) }
+    #expect(t.history().left == [3, 4, 5, 6, 7] && t.history().right == [-3, 4, 5, 6, 7])
+    #expect(t.written == 7)
 }
 
 // MARK: time and the log
