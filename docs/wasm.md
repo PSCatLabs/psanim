@@ -21,7 +21,8 @@ small C ABI and the module has **no imports**, so it instantiates with
 `WebAssembly.instantiate(bytes, {})`. Size: about 17.5 MB, 7.4 MB gzipped
 (17.5 MB and 7.4 MB as `scripts/build_wasm.sh` reported with Rust 1.96.1
 at `0243493` in December 2026, all eleven pk libraries and the catalog
-compiled in). Most of it is PSCat's embedded fonts and libraries. The pk
+compiled in; the `wasm-smoke` job, on Linux with Rust 1.100.1, built 17.4 MB
+and 7.4 MB gzipped). Most of it is PSCat's embedded fonts and libraries. The pk
 libraries are a small part: their sources are 229 KB (64 KB gzipped), and the
 same module built with every `crates/psanim/lib/*.ps` emptied is 17.23 MB
 (7.35 MB gzipped), so they cost 0.23 MB (65 KB gzipped). The size recorded
