@@ -195,6 +195,11 @@ code before `animation` that prints or takes more than 50 ms. Under
 from or closing to the background; local abrupt changes in the default
 scan; frequent small changes taken as an effect; a join excused as a beat.
 
+**Timings under `cachedlayer`.** `check` runs in verify mode: every
+`cachedlayer` body is drawn on every call, and compared with the kept
+picture, so the ms column for a film that uses the word is uncached and
+says nothing of what a render costs. Time such a film with `psanim bench`.
+
 **A scene or step that leaves operands** fails with `stackleft`. To say
 which procedure left them, the engine loads the movie a second time with
 every procedure the program defined in userdict wrapped to note the

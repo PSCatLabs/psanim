@@ -375,6 +375,42 @@ fn the_body_sees_its_callers_operands_and_must_close_what_it_opens() {
         e.to_string().contains("dictionary stack as it found it"),
         "{e}"
     );
+    // The same number of dictionaries on the stack, but not the same ones:
+    // depth alone would call this balanced.
+    let e = error_of(
+        &scene("1 dict begin /k { end 1 dict begin } cachedlayer end"),
+        0,
+    );
+    assert!(e.to_string().contains("not the same ones"), "{e}");
+    // Both of two replaced.
+    let e = error_of(
+        &scene(
+            "1 dict begin 1 dict begin /k { end end 1 dict begin 1 dict begin } cachedlayer end end",
+        ),
+        0,
+    );
+    assert!(e.to_string().contains("not the same ones"), "{e}");
+    // The same two dictionaries, in the other order.
+    let swap = "/da 1 dict def /db 1 dict def da begin db begin";
+    let e = error_of(
+        &scene(&format!(
+            "{swap} /k {{ end end db begin da begin }} cachedlayer end end"
+        )),
+        0,
+    );
+    assert!(e.to_string().contains("not the same ones"), "{e}");
+    // The same dictionary closed and opened again is the same stack.
+    same_warm_and_cold(
+        &scene(&format!(
+            "{swap} /k {{ end db begin 0 0 9 9 rectfill }} cachedlayer end end"
+        )),
+        3,
+    );
+    // A body that opens and closes its own dictionary is balanced.
+    same_warm_and_cold(
+        &scene("1 dict begin /k { 2 dict begin 0 0 9 9 rectfill end } cachedlayer end"),
+        3,
+    );
     let e = error_of(&scene("/k { beginlayer 0 0 5 5 rectfill } cachedlayer"), 0);
     assert!(e.to_string().contains("left a layer open"), "{e}");
 }

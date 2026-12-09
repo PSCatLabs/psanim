@@ -103,6 +103,11 @@ pub(crate) struct Drawing {
     pub seed: i64,
     /// The dictionary stack's height the body must leave.
     pub dicts: i64,
+    /// The dictionaries on that stack when the body began, bottom first,
+    /// as the procedure the prelude made of them: held as the objects they
+    /// are, which a dictionary's own `Value` would copy and so lose which
+    /// one it was.
+    pub dict_stack: Option<Value>,
     /// Layers open once the body's own layer was: the body must close
     /// what it opens.
     pub layers: usize,
@@ -412,6 +417,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 reads: 0,
                 seed: 0,
                 dicts: 0,
+                dict_stack: None,
                 layers: 0,
                 save: None,
                 expect: kept,
@@ -420,9 +426,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_bool(hit);
         Ok(())
     });
-    // proc save seed dicts .cachebegin proc: the body is about to run (the
+    // proc save seed dicts snap .cachebegin proc: the body is about to run (the
     // procedure on top), on a fresh transparent layer.
     reg(interp, ctx, ".cachebegin", |i, ctx| {
+        let dict_stack = i.pop_value()?;
         let dicts = i.pop_int()?;
         let seed = i.pop_int()?;
         let save = i.pop_value()?;
@@ -439,6 +446,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             d.reads = reads;
             d.seed = seed;
             d.dicts = dicts;
+            d.dict_stack = Some(dict_stack);
             d.save = Some(save);
         }
         crate::ops::begin_layer(i, ctx, WHO, EXAMPLE)?;
@@ -449,11 +457,25 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         }
         Ok(())
     });
-    // seed dicts .cacheend save seed0: the body is done; keep its layer if
+    // - .cachesnap snap: the dictionaries the innermost body began with.
+    reg(interp, ctx, ".cachesnap", |i, ctx| {
+        let snap = ctx
+            .borrow()
+            .layer_cache
+            .drawing
+            .last()
+            .and_then(|d| d.dict_stack.clone());
+        match snap {
+            Some(snap) => i.push_value(&snap),
+            None => fail(ctx, PsError::Rangecheck, ".cachesnap without .cachebegin"),
+        }
+    });
+    // seed dicts same .cacheend save seed0: the body is done; keep its layer if
     // it may be kept. Leaves the save for `restore` and the seed the body
     // began with for `srand`, so rand goes on as if the body had not run,
     // whether it ran or not.
     reg(interp, ctx, ".cacheend", |i, ctx| {
+        let same = i.pop_bool()?;
         let dicts = i.pop_int()?;
         let seed = i.pop_int()?;
         let Some(d) = ctx.borrow_mut().layer_cache.drawing.pop() else {
@@ -479,6 +501,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         if dicts != d.dicts {
             let msg = unbalanced("dictionary", d.dicts, dicts);
             return fail(ctx, PsError::Rangecheck, msg);
+        }
+        if !same {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "cachedlayer's procedure must leave the same dictionaries on the dictionary stack as it found (it ended with as many, but not the same ones): a kept picture runs no procedure, so it could not do the same",
+            );
         }
         let Some(below) = ctx.borrow_mut().layers.pop() else {
             return fail(ctx, PsError::Rangecheck, ".cacheend without its layer");
