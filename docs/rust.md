@@ -11,7 +11,10 @@ psanim = "0.3"                           # from crates.io, once published (docs/
 # or, from a checkout: psanim = { path = "crates/psanim" }
 ```
 
-What stays stable between versions is [STABILITY.md](STABILITY.md).
+The Rust API is **Experimental** ([STABILITY.md](STABILITY.md)): a
+release may change it until the release pipeline checks it with
+`cargo semver-checks`; the release's `CHANGELOG.md` section says what
+changed.
 
 ## Load and render
 

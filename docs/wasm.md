@@ -4,7 +4,9 @@ Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
 as the native build. Tested in Node 24, in Chrome and in Playwright's
 WebKit build (through Playwright); not yet tested in Firefox or in Safari
-itself.
+itself. Its API, here and in the npm package, is **Experimental**
+([STABILITY.md](STABILITY.md)): a release may change it until a release
+lists it as Stable.
 
 ## Build
 
