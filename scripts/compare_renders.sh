@@ -59,8 +59,9 @@ usage() { sed -n '2,/^set -u/{/^set -u/d;s/^# \{0,1\}//;p;}' "$self"; }
 # file name), each render's exit status is checked, and frames are read only after both exited.
 if [ "${1:-}" = "--job" ]; then
   name=$2 src=$3
-  dir=$(mktemp -d "$TMP/work/piece.XXXXXX") && mkdir "$dir/old" "$dir/new" || exit 0
-  result=$(mktemp "$TMP/results/row.XXXXXX") || exit 0
+  result=$(mktemp "$TMP/results/row.XXXXXX") || result="$TMP/results/row.$$"
+  dir=$(mktemp -d "$TMP/work/piece.XXXXXX") && mkdir "$dir/old" "$dir/new" || {
+    printf '%s\t-\t-\t-\t-\tFAILED no work directory in %s\n' "$name" "$TMP" > "$result"; exit 0; }
   fail=""
   for side in old new; do
     bin=$OLD base=$root
