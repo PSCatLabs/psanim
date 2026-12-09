@@ -1,29 +1,55 @@
-# Stability
+# Stability policy
 
-What a psanim release promises to keep, and what it does not. It holds for
-the crates on crates.io (`psanim`, `psanim-cli`), the release archives, the
-npm package and the plugin alike: they are one version
-(`docs/RELEASING.md`).
+What psanim promises to keep working between releases, what it does not,
+and how a change that breaks something is announced. It holds for every
+form a release takes (the archives, the crates `psanim` and `psanim-cli`,
+the npm package and the plugin): they are one version
+([RELEASING.md](RELEASING.md)). The release process refers to the
+headings below by name, so they are stable too.
 
-## The rule
+## Starting point
 
-psanim is before 1.0, so it follows Cargo's reading of semver for `0.x`:
+These promises begin with **0.3.0**: the first release with the MCP
+server (`psanim mcp`) and the first published to crates.io and npm.
+0.2.0 was a GitHub Release only, and its command line and vocabulary were
+still moving; nothing here is a guarantee about 0.2.x or about `main`.
 
-- **A patch (0.3.0 to 0.3.1) breaks nothing below.** It fixes bugs, and
-  may add.
-- **A minor version (0.3 to 0.4) may break** what is stable below, and
-  its `CHANGELOG.md` section says what broke and how to move.
-- **A release candidate** (`0.4.0-rc.1`) may still change before its final
-  release. Cargo and npm never pick one unless asked by its exact version
-  (npm: the `next` tag).
+## Pre-1.0 versioning
+
+psanim follows [semantic versioning](https://semver.org/) with the usual
+pre-1.0 reading (Cargo's for `0.x`):
+
+- `0.MINOR.PATCH`. A **patch** release (0.3.0 to 0.3.1) fixes bugs, may
+  add, and never breaks a Stable surface.
+- A **minor** release (0.3 to 0.4) may break a Stable surface, **but only
+  after the deprecation period below**, and its `CHANGELOG.md` section says
+  what broke and how to move.
+- `1.0.0` is a promise that a breaking change waits for `2.0.0`. It is not
+  scheduled.
+
+Tags are `v<version>`. A **release candidate** (`v0.4.0-rc.1`) is a
+GitHub pre-release for testing: it may still change before its final
+release, and it is never published to crates.io or npm
+([RELEASING.md](RELEASING.md), "Release candidates").
 
 "Breaking" means a program, script or host that worked stops working or
 changes meaning. Adding is not breaking: a new word, a new command or
 flag, a new key in a JSON object, a new MCP tool or optional argument, a
 new C function. So read JSON by key, ignore keys you do not know, and do
-not define names of your own that psanim might one day add (see below).
+not define names of your own that psanim might one day add: a later
+release may add a word whose name a movie already uses for its own.
 
-## Stable
+## Stability levels
+
+| Level | Meaning |
+|---|---|
+| **Stable** | Kept working across patch releases, and across minor releases unless deprecated first. |
+| **Experimental** | May change or vanish in any release, with no deprecation period. Marked as such in its docs. |
+| **Internal** | Not a surface. Do not depend on it. |
+
+## Surfaces
+
+### Stable (from 0.3.0)
 
 - **The vocabulary.** Every word in the table in
   `crates/psanim/src/api.rs`, which `psanim api` prints and
@@ -34,47 +60,87 @@ not define names of your own that psanim might one day add (see below).
   the table, the interpreter, the prelude and the libraries disagree, so the
   table is what is defined.
 - **The command line.** The commands, their flags and exit statuses
-  ([docs/cli.md](cli.md)), and the shape of every `--json` result: its keys,
-  their types and meanings, `"ok": false` with an error on failure. New keys
-  may appear in any release.
-- **The C ABI** of `psanim-ffi`: the functions, constants and
-  `psanim_options` in `crates/psanim-ffi/include/psanim.h`, their
-  signatures, return codes, error kinds and the lifetime rules the header
-  states. `psanim_options` is passed by pointer with no size field, so a new
-  field in it is a breaking change and comes only in a minor version.
-  `psanim-ffi` is built from the repository, not published.
-- **The MCP server** that `psanim mcp` serves (and the plugin starts): the
-  tool names (`check`, `sheet`, `frame`, `api`, `start_render`,
-  `render_status`, `render_result`, `cancel_render`), their required
-  arguments, and the fields of their results. Since the tools refuse an
-  argument they do not know, a new argument is always optional.
-- **The `psanim` crate's public Rust API** ([docs/rust.md](rust.md)), under
-  the same semver rule, which cargo enforces for `psanim = "0.3"`.
+  ([cli.md](cli.md)), and the shape of every `--json` result: its keys,
+  their types and meanings, `"ok": false` with an error on failure. New
+  keys may appear in any release. Text meant for people (messages, error
+  wording and suggestions, `--help`, the plain output of every command) is
+  not part of it and may be reworded: match on JSON keys and error kinds,
+  not on text.
+- **MCP tool names and input schemas.** The tools that `psanim mcp`
+  serves (and the plugin starts): `check`, `sheet`, `frame`, `api`,
+  `start_render`, `render_status`, `render_result` and `cancel_render`,
+  their argument names, types and enumerations. A new optional argument
+  or a new tool is not a break; renaming or removing one, or making an
+  optional argument required, is. The tools refuse an argument they do
+  not know, so a new argument is always optional.
 
-## Not stable
+### Experimental
 
-- **Pixels.** Exact rendered bytes change between versions: anti-aliasing,
-  font rasterising, colour handling and PSCat version moves all touch
-  them. A film looks the same; it is not byte-identical. Compare renders
-  by eye or with a tolerance, never by hash, across versions.
+- **The `psanim` crate's Rust API** ([rust.md](rust.md)): `Movie`,
+  `Options` and the rest. No public Rust item is stable until the release
+  pipeline checks the API with `cargo semver-checks`, as PSCat's does.
+- **The C ABI** of `psanim-ffi` (`crates/psanim-ffi/include/psanim.h`):
+  the functions, constants, `psanim_options` and the error kinds may
+  change in any release until it has users outside this repository. It
+  is built from the repository, not published.
+- **The browser API and the npm package** ([wasm.md](wasm.md)): versioned
+  with the rest and changed with care, but Experimental until a release
+  lists them as Stable here.
+- **Rendered pixels.** Exact rendered bytes change between versions:
+  anti-aliasing, font rasterising, colour handling and PSCat version
+  moves all touch them. A film looks the same; it is not byte-identical.
+  Compare renders by eye or with a tolerance, never by hash, across
+  versions. What is kept: the same movie gives the same frames *within one
+  build*.
 - **What `check` judges.** Its findings and their thresholds (blank,
   still, pop, loop seam) are heuristics and are tuned; the JSON keys that
-  carry them are stable, the verdict for a given movie is not.
-- **Text meant for people**: messages, error wording and suggestions,
-  `--help`, the plain (not `--json`) output of every command. Match on JSON
-  keys and error kinds, not on text.
-- **Timings and limits' defaults**: speed, step counts, the default
+  carry them are Stable, the verdict for a given movie is not.
+- **The gallery and the catalog**: the gallery films are examples, not an
+  API, and `psanim catalog` entries, their parameters and their drawing
+  are polished freely. The website too.
+- **Timings and the defaults of limits**: speed, step counts, the default
   budgets. Set a limit explicitly when a host relies on it.
-- **Names outside the table.** A library's internal procedures and
-  dictionaries, and anything the prelude defines that the table does not
-  list: a movie that relies on one may break in any release. A later
-  release may also add a word whose name a movie already uses for its own.
-- **The catalog and the gallery**: `psanim catalog` entries, their
-  parameters and their drawing are polished freely; the gallery films are
-  examples, not an API.
-- **The browser API and the npm package** (`docs/wasm.md`): versioned with
-  the rest and changed with care, but young; until this page lists them as
-  stable, a minor version may change them without a migration path beyond
-  the changelog.
-- **`psanim-wasm`'s Rust API** and anything else not listed under Stable,
-  including the repository's scripts and file layout.
+- **The results of the MCP tools** (their fields), and **anything the docs
+  mark experimental**.
+
+### Internal
+
+- Repository scripts (`scripts/`), CI workflows, and the contributor
+  tooling in `.claude/`.
+- **Library internals**: a library's internal procedures and
+  dictionaries, and anything the prelude defines that the vocabulary
+  table does not list. A movie that relies on one may break in any
+  release.
+- `psanim-wasm`'s Rust API, the Rust modules, and the repository's file
+  layout.
+
+## Deprecation
+
+A Stable surface is removed or changed incompatibly only in a **minor**
+release that comes **at least one minor release after** it was
+deprecated:
+
+1. In release `0.N`, the surface still works and says it is deprecated
+   and what replaces it: a warning on stderr for a command or flag, a
+   `deprecated` note in the description of an MCP tool or argument and in
+   the vocabulary reference for a word, and an entry under "Deprecated" in
+   the release's `CHANGELOG.md` section.
+2. In release `0.N+1` or later, it may be removed. The `CHANGELOG.md`
+   section lists it under "Removed".
+
+A deprecation is never first announced in the same release that removes
+the surface.
+
+### Exceptions
+
+- **Security.** A fix may change or remove a surface immediately, with
+  the reason in the release notes ([security.md](security.md)).
+- **Bugs that contradict the reference.** A word that does not do what
+  [the reference](../skills/psanim/references/vocabulary.md) says is
+  fixed in a patch release.
+- **Experimental and Internal** surfaces, as above.
+
+## Reporting a break
+
+If a patch release broke something marked Stable, that is a bug: please
+[open an issue](https://github.com/PSCatLabs/psanim/issues/new).

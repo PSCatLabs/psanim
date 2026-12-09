@@ -16,9 +16,13 @@ Each archive also carries `README.md`, psanim's two licences, and under
 PSCat's fonts (Liberation, TeX Gyre and others), which have their own
 licences.
 
-The same approval also publishes to two registries, each once the owner
-has set it up: the npm package ([The npm package](#the-npm-package)) and the
-crates `psanim` and `psanim-cli` on crates.io ([crates.io](#cratesio)).
+The same approval also publishes a final release to two registries, each
+once the owner has set it up: the npm package ([The npm
+package](#the-npm-package)) and the crates `psanim` and `psanim-cli` on
+crates.io ([crates.io](#cratesio)). A **release candidate**,
+`vX.Y.Z-rc.N`, goes through the same steps but publishes only a GitHub
+pre-release with every asset, for testers to try before anything reaches
+crates.io or npm ([Release candidates](#release-candidates)).
 There is no announcement unless the owner sends one. What a release
 promises to keep stable is [STABILITY.md](STABILITY.md).
 
@@ -70,7 +74,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 | `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
 | `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
 | `draft` | A **draft** GitHub Release with the assets; a pre-release for `-rc.N`. The notes are the version's `CHANGELOG.md` section (a short testing note for a candidate). | `contents: write` |
-| `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, publishes the npm package (below), makes the release public (a candidate stays a pre-release and never becomes "latest"), then publishes `psanim` and `psanim-cli` to crates.io ([below](#cratesio)). | `contents: write`, `id-token: write` (npm and crates.io trusted publishing) |
+| `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, publishes the npm package (below), makes the release public, then publishes `psanim` and `psanim-cli` to crates.io ([below](#cratesio)). For a release candidate it only checks the assets and makes the draft a public pre-release ([Release candidates](#release-candidates)). | `contents: write`, `id-token: write` (npm and crates.io trusted publishing; no candidate step asks for a token) |
 
 `draft` and `publish` run only for a pushed tag, and only while the
 repository variable `RELEASE_ENABLED` is `true`. Anything else is a **dry
@@ -169,10 +173,13 @@ git switch release-X.Y && git pull --ff-only
 git tag -a vX.Y.0-rc.1 -m "psanim X.Y.0-rc.1" && git push origin vX.Y.0-rc.1
 ```
 
-Watch the `release` run (Actions). When `draft` is done, the Releases page
-has a draft marked **Pre-release**; the owner reviews it and approves the
-`release` environment. Testers download from
-`https://github.com/PSCatLabs/psanim/releases/download/vX.Y.0-rc.1/`.
+Watch the `release` run (Actions). The `verify` summary says "Real
+release candidate ... GitHub pre-release only". When `draft` is done, the
+Releases page has a draft marked **Pre-release**; the owner reviews it
+and approves the `release` environment. Testers download from
+`https://github.com/PSCatLabs/psanim/releases/download/vX.Y.0-rc.1/`
+([Testing a candidate](#testing-a-candidate)). Nothing goes to crates.io
+or npm.
 
 A problem found in the candidate: fix on `main`, cherry-pick (below), and
 cut `-rc.2`.
@@ -259,6 +266,102 @@ forward to `main` in a pull request of its own.
 A patch (`X.Y.Z`, Z > 0) is `scripts/release.sh X.Y.Z` on the branch, with
 no candidate unless the patch is risky; then step 5.
 
+## Release candidates
+
+A release candidate puts the CLI, the browser player and the npm package
+in testers' hands before the release is published anywhere permanent. It
+has to be a public release (Actions artifacts need a GitHub login), so it
+is a GitHub **pre-release**, as in PSCat:
+
+| | Release `vX.Y.Z` | Release candidate `vX.Y.Z-rc.N` |
+|---|---|---|
+| `Cargo.toml`, `Cargo.lock`, `npm/package.json`, the plugin's files | `X.Y.Z` | `X.Y.Z-rc.N` |
+| `CHANGELOG.md` | new section | unchanged |
+| Gates in `verify` (quality gate, `cargo publish --dry-run`) and the smoke tests in `binaries` and `wasm` | run | run, the same |
+| The archives, the web zip, the npm tarball, `SHA256SUMS` | GitHub Release | GitHub **pre-release** |
+| `release` environment approval | yes | yes |
+| crates.io, npm | published (once set up) | **never** |
+| "Latest" on the Releases page | becomes latest | **never** |
+| The site | deploys from the tag | built as a check, not deployed |
+
+The rc version goes in `Cargo.toml` because everything keys on it:
+`verify` requires the tag to equal `v` + that version, the archives are
+named for it, and `psanim --version` must print it. A candidate built
+from an `X.Y.0` `Cargo.toml` would ship binaries that call themselves
+`X.Y.0`, under the final's file names with other bytes. `main` never
+carries an rc version: the candidate is made on `release-X.Y`.
+
+It still needs the owner's approval because it publishes public binaries
+under the project's name.
+
+**What keeps it off crates.io and npm.** Three things in
+`.github/workflows/release.yml`'s `publish` job:
+
+- Every registry step (setting up npm, the npm publish, the crates.io
+  checkout and toolchain, the index check, the crates.io token and the
+  crates' publish) has `if:` on `verify`'s `prerelease` output, so for a
+  candidate none runs: no registry token is asked for. A step that does
+  run says in the summary that the candidate is a pre-release only.
+- Each of those scripts also refuses, before it calls npm or crates.io,
+  when the pushed tag or the version (for npm, the tarball's own
+  `package.json`) has a pre-release suffix.
+- The draft is made with `--prerelease --latest=false`, and publishing
+  sends both again, so a candidate never becomes "latest".
+
+Only `-rc.N` (N ≥ 1) is accepted (`scripts/release.sh` and `verify`).
+`-beta`, `-alpha` and other semver pre-releases are refused.
+
+### Testing a candidate
+
+The pre-release carries everything a tester needs; the registries are
+checked after the first final release.
+
+- **The CLI**: the archive for the platform, checked against
+  `SHA256SUMS`:
+
+  ```sh
+  B=https://github.com/PSCatLabs/psanim/releases/download/vX.Y.Z-rc.N
+  curl -fLO "$B/psanim-X.Y.Z-rc.N-aarch64-apple-darwin.tar.gz" && curl -fLO "$B/SHA256SUMS"
+  shasum -a 256 -c SHA256SUMS --ignore-missing     # sha256sum on Linux
+  ```
+
+- **The npm package**: the tarball on the pre-release is the exact file
+  the `wasm` job smoke-tested. A project installs it from its URL, and npm
+  records the URL and the tarball's integrity in `package.json` and the
+  lock file until it is changed to the next candidate or the released
+  version:
+
+  ```sh
+  npm install https://github.com/PSCatLabs/psanim/releases/download/vX.Y.Z-rc.N/psanim-X.Y.Z-rc.N.tgz
+  ```
+
+- **The crates**: from the tag's source, which is what `verify` packed.
+  `psanim-cli` pins `psanim = "=X.Y.Z-rc.N"`, which is not on crates.io,
+  so install it from the tag or from a checkout of it, where the pin
+  resolves to the workspace's own `psanim`:
+
+  ```sh
+  cargo install --locked --git https://github.com/PSCatLabs/psanim --tag vX.Y.Z-rc.N psanim-cli
+  # or, in a checkout of the tag:
+  cargo install --locked --path crates/psanim-cli
+  ```
+
+  A Rust project tries the library the same way:
+  `psanim = { git = "https://github.com/PSCatLabs/psanim", tag = "vX.Y.Z-rc.N" }`.
+
+**The acceptance check for a candidate** (#4, as in PSCat): on a clean
+machine, it installs from its pre-release (the archive, `npm install`
+of the tarball URL, and `cargo install` from the tag), and `psanim
+--version` prints `X.Y.Z-rc.N`. That `crates.io` and npm serve the
+release is checked after the first final release
+([crates.io](#cratesio), "One-time setup", step 4; [The npm
+package](#the-npm-package), "One-time setup").
+
+A fix found in testing merges to `main` as usual, is cherry-picked onto
+`release-X.Y`, and becomes `-rc.N+1`. A candidate's pre-release stays up
+afterwards, like every release ([Yanking and
+deprecating](#yanking-and-deprecating)).
+
 ## The npm package
 
 `npm/` builds one package, `psanim` (#205): the wasm engine, its loader,
@@ -281,8 +384,9 @@ lines the test names.
 
 **Versions.** The package's version is the workspace's; `scripts/release.sh`
 sets it (and `build_npm.sh` and a test refuse a mismatch). A candidate
-`X.Y.0-rc.N` is published under the npm tag `next`, never `latest`, and a
-patch to an older series (0.2.1 once 0.3.0 is out) under `release-0.2`, so
+`X.Y.0-rc.N` is never published to npm: its tarball is a pre-release
+asset ([Testing a candidate](#testing-a-candidate)). A patch to an older
+series (0.2.1 once 0.3.0 is out) goes under the npm tag `release-0.2`, so
 `latest` never moves back.
 
 **What `publish` does.** Before the release goes public, the `publish` job
@@ -339,9 +443,8 @@ and the tarball is still on the release, installable with
 
 The first release after that publishes through the workflow, at the owner's
 approval of the `release` environment like everything else. Then check
-`npm view <name> dist-tags` (a candidate shows under `next`; `latest` moves
-only with a final release, so until `X.Y.0` it is nothing or the placeholder)
-and that the package's npm page shows the provenance badge.
+`npm view <name> dist-tags` (`latest` is the release; candidates never
+appear) and that the package's npm page shows the provenance badge.
 
 A bad npm version is never unpublished: `npm deprecate <name>@X.Y.Z "use
 X.Y.Z+1 (reason)"` and ship the fix as the next version, as for a release
@@ -379,13 +482,10 @@ from the whole repository, so they run from a checkout. About 490 KiB
 "crates/psanim", version = "=X.Y.Z" }`, so `psanim-cli` X.Y.Z always builds
 with `psanim` X.Y.Z; `scripts/release.sh` moves it with the workspace
 version (and checks that `Cargo.toml` changed in exactly those two lines).
-**A candidate is published too**, as the pre-release version it is
-(`0.3.0-rc.1`): cargo never chooses a pre-release unless asked for it by its
-exact version, so `cargo install psanim-cli` and `psanim = "0.3"` keep the
-last final release, while testers can run `cargo install psanim-cli --locked
---version 0.3.0-rc.1`. That is the issue's acceptance test (a candidate's
-`cargo install` from a clean machine), and it tests the publish itself
-before the final.
+**A candidate is never published** to crates.io, as in PSCat: testers
+install it from the tag ([Testing a candidate](#testing-a-candidate)).
+The publish itself is first exercised by the first final release, and
+checked then (One-time setup, step 4).
 
 **What `verify` and `publish` do.** `verify` runs `cargo publish --dry-run
 --locked -p psanim -p psanim-cli`: cargo packs both, builds each from its
@@ -441,9 +541,10 @@ environment, can read it.
    ```sh
    gh variable set CRATES_PUBLISH_ENABLED --body true -R PSCatLabs/psanim
    ```
-4. **The first release** (a candidate is fine) publishes both crates with
-   that token at the owner's approval. Check
-   `cargo install psanim-cli --locked --version X.Y.Z` on a clean machine.
+4. **The first final release** publishes both crates with that token at
+   the owner's approval (a candidate never publishes, so the token waits
+   for the final). Check `cargo install psanim-cli --locked --version
+   X.Y.Z` on a clean machine.
 5. **Add the trusted publishers**: on crates.io, for each of `psanim` and
    `psanim-cli`, Settings, Trusted Publishing, Add, GitHub: repository
    owner `PSCatLabs`, repository `psanim`, workflow filename `release.yml`,

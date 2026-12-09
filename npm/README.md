@@ -113,7 +113,11 @@ says `"main"`); host the files on your own origin to keep the Worker.
 
 The package's version is psanim's: `psanim@0.3.0` is the engine of psanim
 0.3.0, the same one in that release's command-line archives. Release
-candidates are published under the `next` tag.
+candidates are not published to npm: each one's GitHub pre-release carries
+the package as a tarball, which `npm install` takes by its URL.
+
+The browser API is Experimental for now: a release may change it, and
+its notes say how ([STABILITY.md](https://github.com/PSCatLabs/psanim/blob/main/docs/STABILITY.md)).
 
 ## Licence
 

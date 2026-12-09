@@ -4,6 +4,10 @@
  * Written by hand; `crates/psanim-ffi/tests/header.rs` fails if it and the
  * Rust signatures in `src/lib.rs` disagree.
  *
+ * Experimental (docs/STABILITY.md): the functions, constants, the options
+ * struct and the error kinds may change in any release until this ABI has
+ * users outside the psanim repository.
+ *
  * The same operations as the browser build (crates/psanim-wasm), by
  * handle: a process can hold many movies.
  *

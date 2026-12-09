@@ -27,6 +27,18 @@
 #             crates.io (the crates `verify` checked, byte for byte, while
 #             the variable CRATES_PUBLISH_ENABLED is 'true')   (real only)
 #
+# Release candidates (#402, as PSCat's): a tag vX.Y.Z-rc.N (Cargo.toml says
+# X.Y.Z-rc.N; scripts/release.sh X.Y.Z-rc.N opens its PR) runs the same
+# gates and builds every asset, and the owner approves it the same way, but
+# `publish` only makes the draft a public GitHub pre-release: it never asks
+# a registry for a token, sets up npm, or publishes to npm or crates.io, and
+# the release never becomes "latest". Every registry step is skipped for a
+# candidate (`if:` on verify's `prerelease`), and each of their scripts
+# also refuses, before it calls a registry, a pushed tag or a version with a
+# pre-release suffix. The pre-release carries the npm tarball, so a tester
+# installs the candidate from its URL (docs/RELEASING.md, "Release
+# candidates").
+#
 # Real or dry run: only a pushed v* tag reaches `draft` and `publish`, and
 # only while the repository variable RELEASE_ENABLED is 'true'. A manual
 # "Run workflow" (on the branch picked under "Use workflow from") and a pull
@@ -141,7 +153,8 @@ jobs:
             echo "prerelease=$PRERELEASE"
           } >> "$GITHUB_OUTPUT"
           {
-            if [ "$REAL" = true ]; then echo "**Real release** $TAG (pre-release: $PRERELEASE)"
+            if [ "$REAL" = true ] && [ "$PRERELEASE" = true ]; then echo "**Real release candidate** $TAG: GitHub pre-release only, never crates.io or npm"
+            elif [ "$REAL" = true ]; then echo "**Real release** $TAG"
             else echo "**Dry run** for $TAG: nothing is drafted or published"; fi
           } >> "$GITHUB_STEP_SUMMARY"
       # A job naming an environment that does not exist creates it, with no
@@ -361,7 +374,9 @@ jobs:
         run: node scripts/npm_smoke.mjs npm-pack/*.tgz
       - name: npm publish --dry-run
         run: |
-          # A pre-release version needs a tag; `next`, as `publish` uses.
+          # npm wants a dist-tag for a pre-release version, even in a dry
+          # run; `next` here is only that. A candidate is never published
+          # to npm (`publish` skips and refuses it).
           tag=latest
           case "$VERSION" in *-*) tag=next ;; esac
           # ./ on the path: npm reads `dir/file.tgz` as GitHub owner/repo.
@@ -498,7 +513,9 @@ jobs:
     environment: release
     permissions:
       contents: write
-      id-token: write # npm and crates.io trusted publishing, npm provenance
+      # npm and crates.io trusted publishing, npm provenance. A release
+      # candidate runs no step that asks for an OIDC token.
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -531,8 +548,17 @@ jobs:
             cmp -s "built/$f" "draft/$f" || { echo "::error::$f on the draft differs from this run's build"; exit 1; }
           done <<< "$built"
           (cd built && sha256sum --check --strict SHA256SUMS)
+      # A release candidate is a GitHub pre-release only (#402): every
+      # registry step below is skipped for it.
+      - name: A release candidate is not published to crates.io or npm
+        if: needs.verify.outputs.prerelease == 'true'
+        run: |
+          msg="Release candidate $TAG: a GitHub pre-release only. Not published to npm or crates.io; the npm tarball is on the pre-release as an asset (docs/RELEASING.md, \"Release candidates\")."
+          echo "::notice::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
       # npm trusted publishing needs npm 11.5.1 or newer, which Node 24 ships.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: needs.verify.outputs.prerelease != 'true'
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -542,9 +568,10 @@ jobs:
       # `release` environment (a trusted publisher the owner adds on
       # npmjs.com), and the package carries provenance. Skipped, with a
       # message, until the owner has set that up and set NPM_PUBLISH_ENABLED
-      # to true. A candidate goes to the `next` tag, never `latest`. A re-run
-      # after the package went out finds the same integrity and skips.
+      # to true. A release candidate never goes to npm. A re-run after the
+      # package went out finds the same integrity and skips.
       - name: Publish the npm package
+        if: needs.verify.outputs.prerelease != 'true'
         env:
           NPM_PUBLISH_ENABLED: ${{ vars.NPM_PUBLISH_ENABLED }}
         run: |
@@ -555,6 +582,11 @@ jobs:
           manifest=$(tar -xzOf "$tgz" package/package.json)
           name=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
           version=$(echo "$manifest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          # A release candidate never reaches npm, whatever the step's `if`
+          # said: the pushed tag and the tarball's own version decide.
+          case "$GITHUB_REF_NAME/$version" in
+            *-*) echo "::error::$GITHUB_REF_NAME ($name@$version) is a pre-release: a release candidate is never published to npm"; exit 1 ;;
+          esac
           if [ "$NPM_PUBLISH_ENABLED" != true ]; then
             msg="npm: $name@$version is NOT published: the repository variable NPM_PUBLISH_ENABLED is not 'true', so the npm side is not set up yet (docs/RELEASING.md, \"The npm package\"). The tarball is on the release as an asset."
             echo "::notice::$msg"
@@ -578,7 +610,6 @@ jobs:
             exit 1
           fi
           tag=latest
-          case "$version" in *-*) tag=next ;; esac
           # A patch to an older series (0.2.1 after 0.3.0) must not take
           # `latest` back: it goes under its own tag.
           if [ "$tag" = latest ]; then
@@ -609,30 +640,35 @@ jobs:
           gh release view "$TAG" --json url,isPrerelease,isDraft --jq '"\(.url) prerelease=\(.isPrerelease) draft=\(.isDraft)"' >> "$GITHUB_STEP_SUMMARY"
       # crates.io (docs/RELEASING.md, "crates.io"): psanim, then psanim-cli,
       # after the release is public, so a crate never names a release that
-      # is not out. A candidate is published too, as the pre-release version
-      # it is: cargo never picks one unless asked by its exact version.
+      # is not out. A release candidate never goes to crates.io.
       # Skipped, with a message, until the owner has set crates.io up and
       # set CRATES_PUBLISH_ENABLED to true. Each crate is checked against
       # crates.io's index first: the same checksum is a re-run, which skips;
       # another fails (a version is never replaced); only absent publishes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: vars.CRATES_PUBLISH_ENABLED == 'true'
+        if: vars.CRATES_PUBLISH_ENABLED == 'true' && needs.verify.outputs.prerelease != 'true'
         with:
           path: src
           persist-credentials: false
       - name: Rust ${{ env.RELEASE_TOOLCHAIN }}
-        if: vars.CRATES_PUBLISH_ENABLED == 'true'
+        if: vars.CRATES_PUBLISH_ENABLED == 'true' && needs.verify.outputs.prerelease != 'true'
         run: |
           rustup toolchain install "$RELEASE_TOOLCHAIN" --profile minimal
           rustup default "$RELEASE_TOOLCHAIN"
       - name: What crates.io needs
         id: crates
+        if: needs.verify.outputs.prerelease != 'true'
         env:
           CRATES_PUBLISH_ENABLED: ${{ vars.CRATES_PUBLISH_ENABLED }}
           WANT_PSANIM: ${{ needs.verify.outputs.crate_psanim }}
           WANT_PSANIM_CLI: ${{ needs.verify.outputs.crate_psanim_cli }}
         run: |
           set -euo pipefail
+          # A release candidate never reaches crates.io, whatever the step's
+          # `if` said: the pushed tag and the version decide.
+          case "$GITHUB_REF_NAME/$VERSION" in
+            *-*) echo "::error::$GITHUB_REF_NAME ($VERSION) is a pre-release: a release candidate is never published to crates.io"; exit 1 ;;
+          esac
           if [ "$CRATES_PUBLISH_ENABLED" != true ]; then
             msg="crates.io: psanim and psanim-cli $VERSION are NOT published: the repository variable CRATES_PUBLISH_ENABLED is not 'true', so the crates.io side is not set up yet (docs/RELEASING.md, \"crates.io\")."
             echo "::notice::$msg"
@@ -676,10 +712,10 @@ jobs:
       # OIDC identity, revoked when the job ends.
       - name: crates.io token (trusted publishing)
         id: crates-auth
-        if: steps.crates.outputs.publish != '' && env.HAS_CRATES_TOKEN != 'true'
+        if: needs.verify.outputs.prerelease != 'true' && steps.crates.outputs.publish != '' && env.HAS_CRATES_TOKEN != 'true'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Publish the crates
-        if: steps.crates.outputs.publish != ''
+        if: needs.verify.outputs.prerelease != 'true' && steps.crates.outputs.publish != ''
         env:
           TODO: ${{ steps.crates.outputs.publish }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates-auth.outputs.token }}
@@ -687,6 +723,9 @@ jobs:
           WANT_PSANIM_CLI: ${{ needs.verify.outputs.crate_psanim_cli }}
         run: |
           set -euo pipefail
+          case "$GITHUB_REF_NAME/$VERSION" in
+            *-*) echo "::error::$GITHUB_REF_NAME ($VERSION) is a pre-release: a release candidate is never published to crates.io"; exit 1 ;;
+          esac
           cd src
           [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "::error::no crates.io token: neither the secret CARGO_REGISTRY_TOKEN nor trusted publishing gave one"; exit 1; }
           # listed: wait until crates.io's index lists CRATE at $VERSION with

@@ -339,13 +339,14 @@ Releases follow `docs/RELEASING.md` (`release.process_doc`). In outline:
   `vX.Y.0-rc.N` tag.
 - **What a release is**: a GitHub Release with the CLI for macOS (Apple
   silicon) and Linux (x86_64), and the browser engine with its player, as
-  archives with `SHA256SUMS`. A candidate is a GitHub pre-release and is
-  never the latest release. Publishing is the `publish` job of
-  `.github/workflows/release.yml`: it publishes the npm package `psanim`,
-  makes the drafted GitHub Release public, then publishes the crates
-  `psanim` and `psanim-cli` to crates.io (a candidate as its pre-release
-  version), each registry only once the owner has set it up
-  (`NPM_PUBLISH_ENABLED`, `CRATES_PUBLISH_ENABLED`; `docs/RELEASING.md`);
+  archives with `SHA256SUMS`. A candidate is a GitHub pre-release only,
+  as in PSCat: it is never the latest release and never goes to npm or
+  crates.io (`docs/RELEASING.md`, "Release candidates"). Publishing is
+  the `publish` job of `.github/workflows/release.yml`: it publishes the
+  npm package `psanim`, makes the drafted GitHub Release public, then
+  publishes the crates `psanim` and `psanim-cli` to crates.io, each
+  registry only once the owner has set it up (`NPM_PUBLISH_ENABLED`,
+  `CRATES_PUBLISH_ENABLED`; `docs/RELEASING.md`);
   the tag runs the gate and the crates' `cargo publish --dry-run`, builds
   the archives and drafts the release first.
 - **Who applies what.** sdlcify applies the `release-*` protection of

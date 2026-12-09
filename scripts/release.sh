@@ -249,7 +249,7 @@ git push -u origin "$BRANCH"
 if [[ "$PRERELEASE" == 1 ]]; then
   TITLE="release: $VERSION (release candidate)"
   WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) only; a release candidate adds no CHANGELOG.md section."
-  AFTER="a GitHub **pre-release** with the CLI archives, the browser player and the npm package, for testing; the npm package, under the \`next\` tag once npm is set up; and the crates \`psanim\` and \`psanim-cli\` as the pre-release $VERSION on crates.io once that is set up (\`cargo install psanim-cli --locked --version $VERSION\`). It never becomes the latest release."
+  AFTER="a GitHub **pre-release** with the CLI archives, the browser player and the npm package as a tarball, for testing. Nothing goes to npm or crates.io (docs/RELEASING.md, \"Release candidates\"), and it never becomes the latest release."
 else
   TITLE="release: $VERSION"
   WHAT="This PR sets the version (Cargo.toml, Cargo.lock, npm/package.json) and adds the CHANGELOG.md section; polish the wording here."

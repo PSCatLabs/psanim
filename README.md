@@ -146,9 +146,9 @@ npm install psanim                   # the browser engine and its elements (docs
 ```
 
 The crate with the binary is `psanim-cli` (`cargo install psanim` finds
-only the library). A release candidate is installed by its version:
-`cargo install psanim-cli --locked --version 0.3.0-rc.1`, `npm install
-psanim@next`. The plugin for Claude Code and Codex installs from this
+only the library). A release candidate is never on crates.io or npm: it
+is a GitHub pre-release, installed from its assets and its tag
+([docs/RELEASING.md](docs/RELEASING.md#testing-a-candidate)). The plugin for Claude Code and Codex installs from this
 repository's marketplace ([For agents](#for-agents)). Video output needs
 `ffmpeg` on `PATH`. What stays stable between versions:
 [STABILITY.md](docs/STABILITY.md).
