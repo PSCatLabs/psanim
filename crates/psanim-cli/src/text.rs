@@ -30,15 +30,15 @@ pub struct Drawn {
 /// its place or size.
 pub fn shows(flat: &[u8], w: usize, h: usize, meta: &Meta, t: &DrawnText) -> bool {
     let s = meta.scale;
-    let ch = f64::from(meta.height);
+    let ph = f64::from(meta.pixel_height);
     let px = |v: f64, n: usize| (v.max(0.0) as usize).min(n);
     let (x0, x1) = (
         px((t.bbox[0] * s).floor(), w),
         px((t.bbox[2] * s).ceil(), w),
     );
     let (y0, y1) = (
-        px(((ch - t.bbox[3]) * s).floor(), h),
-        px(((ch - t.bbox[1]) * s).ceil(), h),
+        px((ph - t.bbox[3] * s).floor(), h),
+        px((ph - t.bbox[1] * s).ceil(), h),
     );
     let mut first: Option<[u8; 3]> = None;
     for y in y0..y1 {
@@ -116,7 +116,12 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
     let mut small: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
     for d in drawn {
         for (i, t) in d.text.iter().enumerate() {
-            if t.text.contains('\u{FFFD}') && !byte_fonts.contains(&t.font) {
+            // UTF-8 in a byte font is reported by the warning that says so:
+            // its lead bytes draw as accents, other non-ASCII characters
+            // beside the blank. A blank with none is a byte of its own.
+            let misread_utf8 = byte_fonts.contains(&t.font)
+                && t.text.chars().any(|c| !c.is_ascii() && c != '\u{FFFD}');
+            if t.text.contains('\u{FFFD}') && !misread_utf8 {
                 no_glyph.entry(&t.font).or_insert((d, t));
             }
             let shown_here = d.shows.get(i).copied().unwrap_or(false);

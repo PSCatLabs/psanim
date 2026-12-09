@@ -1880,8 +1880,9 @@ impl Movie {
     /// drawn in a layer is where it was drawn, before the layer was placed;
     /// text a `cachedlayer` put down from its keep is not listed.
     pub fn frame_text(&self) -> Vec<DrawnText> {
+        // PSCat's device y runs down from the raster's own (rounded) height.
         let s = self.meta.scale;
-        let h = f64::from(self.meta.height);
+        let ph = f64::from(self.meta.pixel_height);
         self.interp
             .shown_text()
             .unwrap_or_default()
@@ -1890,9 +1891,9 @@ impl Movie {
                 size: t.size / s,
                 bbox: [
                     t.bbox[0] / s,
-                    h - t.bbox[3] / s,
+                    (ph - t.bbox[3]) / s,
                     t.bbox[2] / s,
-                    h - t.bbox[1] / s,
+                    (ph - t.bbox[1]) / s,
                 ],
                 text: t.text,
                 font: t.font,

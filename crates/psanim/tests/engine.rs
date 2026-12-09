@@ -2552,3 +2552,30 @@ fn frame_text_is_in_canvas_units_with_y_up() {
         );
     }
 }
+
+#[test]
+fn frame_text_holds_its_place_when_the_raster_height_is_rounded() {
+    // 101 units at scale 0.5 is a 51-pixel raster, not 50.5: y is flipped
+    // about the raster's own height.
+    let source = "<< /Size [200 101] /Duration 1 /FPS 10 >> animation
+/scene { /Helvetica findfont 20 scalefont setfont 10 60 moveto (Hi) show } def";
+    let boxes: Vec<[f64; 4]> = [1.0, 0.5]
+        .into_iter()
+        .map(|f| {
+            let mut m = Movie::load(
+                source,
+                &Options {
+                    scale: Scale::Factor(f),
+                    ..Options::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            m.set_text_check(true);
+            m.render_frame(0).unwrap();
+            m.frame_text()[0].bbox
+        })
+        .collect();
+    for (a, b) in boxes[0].iter().zip(boxes[1]) {
+        assert!((a - b).abs() < 0.01, "{boxes:?}");
+    }
+}

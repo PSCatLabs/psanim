@@ -969,18 +969,28 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     };
     // Samples and beat windows in the order of their frames: a movie whose
     // frames depend on the ones before cannot go back.
-    let mut jobs: Vec<(u64, Option<usize>)> = picks.iter().map(|&p| (p, None)).collect();
+    // Each job is keyed by the first frame its window renders, so a
+    // later job never asks for a frame an earlier one has gone past.
+    let sample_from = |p: u64| {
+        if meta.mode == psanim::Mode::Pure && !c.has("all") {
+            p
+        } else {
+            p.saturating_sub(2).max(first)
+        }
+    };
+    let mut jobs: Vec<(u64, u64, Option<usize>)> =
+        picks.iter().map(|&p| (sample_from(p), p, None)).collect();
     jobs.extend(
         beat_starts
             .iter()
             .enumerate()
-            .map(|(i, (f, _))| (f - 2, Some(i))),
+            .map(|(i, (f, _))| (f - 2, f - 2, Some(i))),
     );
     jobs.sort_by_key(|j| j.0);
     let mut beat_frames: Vec<Vec<(u64, f64, bool)>> = vec![Vec::new(); beat_starts.len()];
     let mut beat_ms = 0.0;
     let mut beats_skipped = 0;
-    for (index, beat) in jobs {
+    for (_, index, beat) in jobs {
         if let Some(i) = beat {
             // Bounded like the sweep: frames this slow look at fewer beats.
             if beat_ms > BEAT_BUDGET_MS {
@@ -1068,6 +1078,16 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // the ground, which is how films open and close: a note. Blank frames
     // in the middle, or nothing but blank frames, are a warning.
     let is_blank = |s: &Sample| s.stats.coverage < BLANK_COVERAGE;
+    // A cut the movie declares (`/Cuts [t ...]`): the pair whose later
+    // frame is within a frame of it. A blank frame next to one is a dip
+    // to the background on purpose.
+    let slack = 1.0 / meta.fps + 1e-6;
+    let declared = |frame: u64| {
+        let t = meta.time_of(frame + 1);
+        meta.cuts.iter().any(|c| (c - t).abs() <= slack)
+    };
+    let dip = |k: u64| declared(k.saturating_sub(1)) || declared(k);
+    let mut intended_blanks = 0;
     let lead = samples.iter().take_while(|s| is_blank(s)).count();
     let trail = samples.iter().rev().take_while(|s| is_blank(s)).count();
     let mut notes: Vec<String> = Vec::new();
@@ -1079,6 +1099,9 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             .filter(|s| is_blank(s))
             .map(|s| s.index)
             .collect();
+        let before = middle.len();
+        let middle: Vec<u64> = middle.into_iter().filter(|k| !dip(*k)).collect();
+        intended_blanks += before - middle.len();
         if !middle.is_empty() {
             warnings.push(format!(
                 "blank frames in the middle of the movie at {middle:?}: nothing is visible there"
@@ -1134,11 +1157,6 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // whose later frame is within a frame of it. Nor is the start of a
     // storyboard beat with no transition into it, where the storyboard
     // cuts by design.
-    let slack = 1.0 / meta.fps + 1e-6;
-    let declared = |frame: u64| {
-        let t = meta.time_of(frame + 1);
-        meta.cuts.iter().any(|c| (c - t).abs() <= slack)
-    };
     let marked = |frame: u64| {
         let t = meta.time_of(frame + 1);
         declared(frame)
@@ -1148,7 +1166,6 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 .skip(1)
                 .any(|b| !b.transition_in && (b.start - t).abs() <= slack)
     };
-    let mut intended_blanks = 0;
     // A blank frame or two where one beat ends and the next begins, with
     // pictures on both sides of it: the beats' spans do not meet.
     for (i, frames) in beat_frames.iter().enumerate() {
@@ -1168,10 +1185,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         let Some(&&(k0, t0, _)) = blank.first() else {
             continue;
         };
-        if blank
-            .iter()
-            .any(|(k, _, _)| declared(k.saturating_sub(1)) || declared(*k))
-        {
+        if blank.iter().any(|(k, _, _)| dip(*k)) {
             intended_blanks += 1;
             continue;
         }
@@ -1315,7 +1329,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     }
     if intended_blanks > 0 {
         notes.push(format!(
-            "{intended_blanks} blank frame{} at a storyboard beat start, at the declared /Cuts, not reported",
+            "{intended_blanks} blank frame{} at the declared /Cuts not reported",
             if intended_blanks == 1 { "" } else { "s" }
         ));
     }
@@ -1411,9 +1425,11 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // first drew text in it, so a scene's text has a frame and a time.
     warnings.extend(movie.text_warnings().into_iter().map(|w| {
         let first = drawn_text.iter().find(|d| {
-            d.text
-                .iter()
-                .any(|t| w.contains(&format!(" shown in /{}, ", t.font)) && !t.text.is_ascii())
+            d.text.iter().any(|t| {
+                // Misread UTF-8: its lead bytes draw as non-ASCII glyphs.
+                w.contains(&format!(" shown in /{}, ", t.font))
+                    && t.text.chars().any(|c| !c.is_ascii() && c != '\u{FFFD}')
+            })
         });
         match first {
             Some(d) => format!(

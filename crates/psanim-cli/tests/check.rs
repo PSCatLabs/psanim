@@ -200,6 +200,39 @@ fn a_blank_frame_at_a_beat_start_is_found_without_all() {
 }
 
 #[test]
+fn a_beat_window_does_not_cost_a_stateful_sample_its_pop() {
+    // A stateful movie can only go forward. Frame 24 is sampled and its
+    // window starts at 22; a beat starts at 25 and its window at 23. Taken
+    // in the order of their first frames, the sample still has frame 22,
+    // and the pop after frame 24 is judged either way.
+    let body = "<< /Size [640 360] /Duration 4.1 /FPS 30 /Background [0.05 0.05 0.1] /Step /step >> animation
+/step { } def
+/scene {
+  0 1 39 { /i exch def i 40 div 0.6 1 sethsbcolor i 15 mul now 150 mul add i 8 mul 10 add 22 14 rectfill } for
+  now 0.83 ge { 1 1 1 setrgbcolor 300 172 12 12 rectfill } if } def";
+    let board = "[ /a 0.9 [0.06666666666666667 /dissolve] /b 3.2666666666666666 ] storyboard\n";
+    let flags = ["--count", "6", "--sweep", "0"];
+    let plain = run("stateful_pop", body, &flags);
+    let boarded = run("stateful_pop_beats", &format!("{board}{body}"), &flags);
+    for json in [&plain, &boarded] {
+        let notes = abrupt(json, "notes");
+        assert!(notes.iter().any(|n| n.contains("after frame 24")), "{json}");
+    }
+}
+
+#[test]
+fn a_declared_dip_is_clean_however_many_frames_are_sampled() {
+    for extra in [&[][..], &["--all"][..], &["--count", "90"][..]] {
+        let json = run("dip", &HOLE.replace("CUTS", "/Cuts [1.1]"), extra);
+        let warnings = strings(&json, "warnings");
+        assert!(
+            !warnings.iter().any(|w| w.contains("blank")),
+            "{extra:?}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
 fn a_beat_whose_drawing_meets_the_next_is_clean() {
     let json = run(
         "nohole",
@@ -239,6 +272,15 @@ fn a_byte_with_no_glyph_is_reported_with_its_frame() {
         warnings
             .iter()
             .any(|w| w.ends_with("(first drawn in a sampled frame at frame 31, t=1.03s)")),
+        "{warnings:?}"
+    );
+    // A byte with no glyph in the same font is still its own warning.
+    let both = source.replace("(ok) show", "(ok) show 40 120 moveto (na\\357ve) show");
+    let warnings = check("utf8_and_byte", &both, &[]);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("(na?ve) in /Helvetica has a character")),
         "{warnings:?}"
     );
 }
