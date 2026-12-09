@@ -109,11 +109,11 @@ for name in "${names[@]}"; do
   # A piece with a soundtrack names it: "% Audio: FILE" (beside it). Only the MP4 carries it.
   aud=()
   for f in $(sed -n 's/^% *Audio: *\([^ ]*\).*/\1/p' "$src"); do aud+=(--audio "gallery/$name/$f"); done
-  # The MP4, with the poster and the contact sheet taken in the same run (#403): the
-  # poster is one of the video's own frames, and the sheet renders at its size beside
-  # it, so a film that cannot seek is not played again for them. They are the bytes
-  # `psanim frame --at` and `psanim sheet` would write (with PREVIEW the poster is the
-  # half-size video's frame).
+  # The MP4, with the poster and the contact sheet made in the same run (#403): the
+  # poster is one of the video's own frames, so a film that cannot seek is not played
+  # again for it, and the sheet renders at its own size on a thread beside the video.
+  # They are the bytes `psanim frame --at` and `psanim sheet` would write (with PREVIEW
+  # the poster is the half-size video's frame).
   $P render "$src" ${sig[@]+"${sig[@]}"} ${aud[@]+"${aud[@]}"} -o "$out/$name.mp4" $scale \
     --poster "$out/poster.png" --poster-at "$at" \
     --contact-sheet "$out/sheet.png" --count 12 --cols 4 --thumb 400 --json > "$out/render.json"

@@ -112,8 +112,7 @@ OUTPUT
   --poster FILE.png   also write one of the render's frames, as `frame` would  (render)
   --poster-at T       the poster's time in seconds (default 0)                  (render)
   --contact-sheet FILE.png  also write the sheet `sheet` would of the same frames,
-                      rendered beside the video: a movie whose frames depend on
-                      the ones before is not played again for either   (render)
+                      drawn at thumbnail size on a thread beside the video  (render)
 
 SAFETY
   --untrusted         for programs you did not write: bounded steps, time and
@@ -652,7 +651,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let show = !c.quiet && !c.json && std::io::IsTerminal::is_terminal(&std::io::stderr());
     // The contact sheet renders at thumbnail size, on a thread of its own
     // beside the video: a movie that renders on one thread leaves the other
-    // cores idle, so the sheet costs no extra time there.
+    // cores idle, so on an idle machine the sheet adds little wall time
+    // (it is still a pass through the movie, at the small size).
     let sheet_job = c
         .extra
         .get("contact-sheet")
@@ -817,25 +817,33 @@ impl SheetJob {
         opts.interrupt = Some(stop.clone());
         let (source, name, threads, picks) =
             (source.to_string(), name_of(path), c.threads, frames.clone());
-        let handle = std::thread::spawn(move || {
-            let started = Instant::now();
-            let mut first = Movie::load(&source, &opts)?;
-            // What the program prints, the video's render reports already.
-            let _ = first.take_printed();
-            let mut printed = psanim::Printed::default();
-            let made = contact_sheet(
-                first,
-                &source,
-                &opts,
-                &picks,
-                threads,
-                cols,
-                thumb,
-                &name,
-                &mut printed,
-            )?;
-            Ok((made, started.elapsed().as_secs_f64()))
-        });
+        // A deep PostScript recursion overflows the stack, which no guard
+        // catches: the sheet gets the main thread's 8 MiB, as `psanim sheet`
+        // has, not a spawned thread's default.
+        let spawned = std::thread::Builder::new()
+            .name("psanim-sheet".into())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let started = Instant::now();
+                let mut first = Movie::load(&source, &opts)?;
+                // What the program prints, the video's render reports already.
+                let _ = first.take_printed();
+                let mut printed = psanim::Printed::default();
+                let made = contact_sheet(
+                    first,
+                    &source,
+                    &opts,
+                    &picks,
+                    threads,
+                    cols,
+                    thumb,
+                    &name,
+                    &mut printed,
+                )?;
+                Ok((made, started.elapsed().as_secs_f64()))
+            });
+        let handle = spawned
+            .map_err(|e| Fail::Output(format!("cannot start the contact sheet's thread: {e}")))?;
         Ok(SheetJob {
             handle: Some(handle),
             stop,

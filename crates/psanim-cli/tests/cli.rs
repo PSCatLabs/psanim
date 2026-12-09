@@ -816,8 +816,7 @@ fn check_names_the_procedure_that_left_an_operand() {
 }
 
 /// `render --poster` and `--contact-sheet` write the bytes `frame` and
-/// `sheet` would, for a movie of each mode, without the film being played
-/// again for them (#403).
+/// `sheet` would, for a movie of each mode (#403).
 #[test]
 fn render_writes_the_poster_and_sheet_frame_and_sheet_would() {
     let movies = [

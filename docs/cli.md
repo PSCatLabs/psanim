@@ -92,11 +92,12 @@ scale 1, as `render` does), and it must be one of the frames rendered
 since a frame drawn small is not the same pixels as a large one scaled
 down, by a second copy of the movie on a thread beside the video's.
 
-What this saves is a stateful or persistent movie's replay: `frame` and
-`sheet` each play such a movie from the start to reach their frames, on
-one core. Here the poster costs nothing, and the sheet runs on a core
-the video leaves idle. The gallery's build uses it
-(`scripts/build_gallery.sh`).
+What this saves is for a stateful or persistent movie, which `frame`
+and `sheet` each play from the start, on one core, to reach their
+frames. Here the poster costs nothing. The sheet is still a pass
+through the movie at thumbnail size, but it runs beside the video, on a
+core such a movie leaves idle when nothing else is running. The
+gallery's build uses both (`scripts/build_gallery.sh`).
 
 ```sh
 psanim render film.ps -o film.mp4 --poster poster.png --poster-at 12 \
