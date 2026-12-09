@@ -183,6 +183,7 @@ sc.wide {
                      } if }
             /Scene { sc.reel reel } >> component
 << /Size sc.size /Duration sc.round /Loop true /FPS 30 /Background [0 0 0]
+   /TypeFloor 1              % the grid of the cast, each visualizer a miniature with its labels
    /Title (Audio visualizer) >> animation                % a visualizer's size; the show is drawn at twice it
 % Every visualizer runs on the movie's own clock, not its clip's, so it hears
 % the sound at the moment the host plays it (sc.now; /At shifts it there).
