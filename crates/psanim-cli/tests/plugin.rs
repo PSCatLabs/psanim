@@ -520,8 +520,7 @@ mod launcher_windows {
             // With `/`, which sh's dirname and cd read (a host starting the
             // hook command from sh has it so).
             let entry = script("psanim-mcp");
-            c.arg(entry.to_str().unwrap().replace('\\', "/"))
-                .args(args);
+            c.arg(entry.to_str().unwrap().replace('\\', "/")).args(args);
             self.environ(&mut c);
             c
         }
