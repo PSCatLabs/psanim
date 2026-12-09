@@ -13,11 +13,13 @@ keywords = ["animation", "postscript", "motion-graphics", "video", "rendering"]
 categories = ["multimedia::video", "graphics", "rendering"]
 # What the crate needs to build, and no more: the code, the pk libraries and
 # the catalog it compiles in (the visualizers through the symlink
-# catalog/visualizers), and the licences (symlinks to the repository's).
+# catalog/visualizers; build.rs finds them without it), and the licences
+# (symlinks to the repository's).
 # The tests stay out: they read the gallery, the docs and the fixtures of
 # the whole repository, so they run from a checkout, not from the package.
 # (The visualizers' audio fixture, a test input, stays out too.)
 include = [
+    "/build.rs",
     "/src/**",
     "/lib/*.ps",
     "/catalog/*.ps",
