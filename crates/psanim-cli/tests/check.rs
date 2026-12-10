@@ -348,8 +348,8 @@ fn text_clipped_away_is_not_judged() {
 #[test]
 fn text_cut_at_each_edge_is_reported() {
     // Held past each edge by more than a quarter of its em. On the right,
-    // the edge falls in the gap between two letters (M and W, at the
-    // preview's two units a pixel).
+    // the edge falls in the gap between the last two letters (at the
+    // preview's two units a pixel), so the strip has to look past it.
     let source = "
 << /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
 /scene { 0 setgray /Helvetica findfont 30 scalefont setfont

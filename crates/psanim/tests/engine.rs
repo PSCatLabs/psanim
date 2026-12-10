@@ -2657,6 +2657,16 @@ fn reel_joins_are_where_the_clips_start_in_the_movies_time() {
 /film [ [2 /one] [3 /two] [0.5 /dissolve] [2 /three] ] def
 << /Size [64 48] /Duration film reelduration 1 add /FPS 10 >> animation
 /scene { 1 100 { film reel } during } def";
+    // The same reel shifted by `delayed` instead is found at the same times.
+    let delayed = source.replace("1 100 { film reel } during", "1 { film reel } delayed");
+    let mut d = Movie::load(&delayed, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    d.set_join_check(true);
+    d.render_frame(20).unwrap();
+    let joins = d.reel_joins();
+    assert!(
+        joins.len() == 2 && (joins[0] - 3.0).abs() < 1e-9 && (joins[1] - 5.5).abs() < 1e-9,
+        "{joins:?}"
+    );
     let mut m = Movie::load(source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     // Off by default.
     m.render_frame(20).unwrap();
