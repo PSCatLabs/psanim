@@ -64,6 +64,18 @@ test("a sound starts one frame after its picture less its age, never before it, 
   assert.equal(playTime(0.4, 1, 10, 0.5), null, "but not older than its interval");
 });
 
+test("a persistent movie's tick paints its own frame: its sound plays on that frame, as render places it (#475)", () => {
+  const D = 1 / 30, tick = 1 / 30;
+  // A simulation's frame at 1.0 carries the tick stamped 1.0 - 1/30: on the frame.
+  near(playTime(1 - D, 1, 10, D), 10, "simulation: on the frame that shows it");
+  // A persistent movie's frame at 1.0 carries its own tick, stamped 1.0.
+  near(playTime(1, 1, 10, D, tick), 10, "persistent: on its own frame, not one later");
+  near(playTime(1, 1, 10, D), 10 + D, "(without the tick it would be a frame late)");
+  // Drawn at 10 fps, ticks at 30: the frame at 1.0 carries ticks 0.9333 and 1.0.
+  near(playTime(1, 1, 10, 0.1, tick), 10 + 0.1 - tick, "persistent, slower frames: an interval after its tick, less the tick");
+  near(playTime(1 - 2 * tick, 1, 10, 0.1, tick), 10, "never before the frame");
+});
+
 /** A sound out on a running stand-in context, with a tick's voice. */
 async function running() {
   const ctx = new StandInContext({ state: "running" });
@@ -151,6 +163,34 @@ test("a frame carries each voice once for an epoch, keyed without /Pan; files, c
   assert.equal(voicesFor(engine, [tick(0), { t: 0, name: "boing", opts: {} }], want).list.length, 0, "sent already; refused once");
   const b = voicesFor(engine, [tick(0)], { ...want, epoch: 2 });
   assert.deepEqual([b.reset, b.list.length], [false, 1], "a new epoch: the page has nothing yet");
+});
+
+test("a persistent widget plays a tick's sound with the frame it paints", async () => {
+  env.now = 0;
+  env.meta = { duration: 10, fps: 10, tick_rate: 10, loop: false, mode: "persistent", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const w = new PsAnimWidget();
+  w.connectedCallback();
+  w.setAttribute("sound", "");
+  w.source = "% a persistent movie that sounds";
+  const deadline = Date.now() + 10000;
+  while (!(w.meta && w.soundOut) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  pageEvent("pointerdown");
+  await settle(5);
+  const worker = env.workers.at(-1);
+  worker.answer = (frame) => ({
+    sounds: [tick(frame.at)],   // its own tick, stamped with the frame's time
+    ...(frame.sound ? { voices: { epoch: frame.sound.epoch, rate: frame.sound.rate, reset: false, list: [[voiceKey("tick", {}), new Float32Array(48)]], warnings: [] } } : {}),
+  });
+  const ctx = w.soundOut.ctx;
+  ctx.started.length = 0;
+  for (let i = 0; i < 4; i++) {
+    env.now += 100;
+    animationFrame();
+    await settle(5);
+  }
+  assert.ok(ctx.started.length >= 2, `played ${ctx.started.length}`);
+  near(ctx.started.at(-1).when - ctx.currentTime, 0.005, "on its frame (shown plus the lead), not a frame later");
+  w.disconnectedCallback();
 });
 
 test("the widget sounds only with the `sound` attribute, from the page's first gesture on", async () => {

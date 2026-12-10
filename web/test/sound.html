@@ -9,7 +9,8 @@
   then click the page: the square flashes and clicks twice a second. Query:
   thread=main|worker, fps=N (the most frames a second), every=N (ticks
   between clicks, at 30 a second; default 15), voice=NAME (default click),
-  quiet=MS (the silence before an onset, default 100).
+  quiet=MS (the silence before an onset, default 100), persist=1 (the
+  same metronome as a persistent movie, sounding from its scene).
   The panel shows the widget's soundStats and what the browser says of its
   latency. measure=1 also records the widget's own sound in the page (an
   AudioWorklet tap after its gain, so it hears only this widget) and puts
@@ -33,7 +34,17 @@ for (const k of ["fps", "thread"]) if (q.has(k)) w.setAttribute(k, q.get(k));
 const every = Math.max(2, Number(q.get("every")) || 15);
 const voice = (q.get("voice") ?? "click").replace(/[^a-z]/g, "");
 // A metronome: every `every` ticks a click, and that tick's frame is white.
-w.source = `%!PS
+w.source = q.get("persist") === "1"
+  // persist=1: a persistent movie, whose scene paints each tick once and
+  // sounds on the tick it paints (its sound plays with that frame).
+  ? `%!PS
+<< /Size [160 90] /Duration 600 /FPS 30 /Persist true >> animation
+/scene {
+  now 30 mul round cvi ${every} mod 0 eq
+    { (beat ) print now = /${voice} sound 1 1 1 } { 0.12 0.12 0.14 } ifelse setrgbcolor
+  0 0 160 90 rectfill
+} def`
+  : `%!PS
 << /Size [160 90] /Duration 600 /FPS 30 >> animation
 /n 0 def /lit -100 def
 /step { /n n 1 add def n ${every} mod 0 eq { /lit n def /${voice} sound } if } def

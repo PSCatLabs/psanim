@@ -12,7 +12,9 @@
 //
 //   when = shown + D - (tF - t), never before shown nor after shown + D
 //
-// where `shown` is the context's time as the frame's result arrives (the
+// (one tick sooner for a persistent movie, whose tick paints its own frame:
+// `psanim render`'s rule, so a widget sounds where its film does), where
+// `shown` is the context's time as the frame's result arrives (the
 // picture goes up with it) plus a lead of the context's own processing
 // time (`baseLatency`, at least one render quantum: a time already past
 // when the audio thread sees it would start late, and closer to the next
@@ -41,17 +43,20 @@ export const VOLUME = 0.6;
 /**
  * The context time a sound made by the tick at movie time `t` starts, for a
  * frame of movie time `frameTime` shown at context time `shown`, frames
- * coming every `interval` seconds: `shown + interval - (frameTime - t)`,
- * never before `shown` nor after `shown + interval`. Null when the sound is
+ * coming every `interval` seconds: one interval after the tick and never
+ * before the frame that shows it, `shown + max(0, t + interval - tick -
+ * frameTime)`, and never after `shown + interval`. `tick` is one tick
+ * (1 / tick_rate) for a persistent movie, whose tick paints the frame at its
+ * own time, else 0: `psanim render`'s rule (crates/psanim-cli/src/mix.rs
+ * `place`), so a widget sounds where its film does. Null when the sound is
  * stale: older than the frame by more than 0.25 s, or than one interval
- * when that is longer (a widget drawing twice a second still sounds). As
- * #476 plans the macOS host's `SoundTiming.playTime`.
+ * when that is longer (a widget drawing twice a second still sounds).
  */
-export function playTime(t, frameTime, shown, interval) {
+export function playTime(t, frameTime, shown, interval, tick = 0) {
   const d = Math.max(0, interval);
   const age = frameTime - t;
   if (age > Math.max(STALE_AFTER, d)) return null;
-  return Math.min(shown + d, Math.max(shown, shown + d - age));
+  return Math.min(shown + d, shown + Math.max(0, t + d - (tick > 0 ? tick : 0) - frameTime));
 }
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -189,11 +194,12 @@ export class SoundOut {
   /**
    * Play a frame's `sounds` ({t, name, opts, catchup}), the frame being of
    * movie time `frameTime`, frames coming every `interval` seconds, shown at
-   * context time `shown` (`shownTime()`, by default). Returns how many were
+   * context time `shown` (`shownTime()`, by default); `tick` as `playTime`
+   * takes it (a persistent movie's tick). Returns how many were
    * played and dropped (a catch-up sound is neither). Never throws: a
    * sound the context cannot start is dropped, with a warning.
    */
-  play(sounds, { frameTime, interval, shown = this.shownTime() } = {}) {
+  play(sounds, { frameTime, interval, shown = this.shownTime(), tick = 0 } = {}) {
     let played = 0;
     let dropped = 0;
     const fresh = (sounds ?? []).filter((s) => !s.catchup);
@@ -203,7 +209,7 @@ export class SoundOut {
       return { played, dropped: fresh.length };
     }
     for (const s of fresh) {
-      const when = playTime(s.t, frameTime, shown, interval);
+      const when = playTime(s.t, frameTime, shown, interval, tick);
       const opts = s.opts ?? {};
       let buffer = null;
       let gain = 1;

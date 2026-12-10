@@ -952,7 +952,9 @@ export class PsAnimWidget extends HTMLElement {
         this.framesDrawn++;
         this.err.textContent = "";
         // Its sounds, as its picture goes up (sound-out.js says when).
-        if (r.sounds?.length && out && out === this.soundOut) out.play(r.sounds, { frameTime: at, interval: 1 / fps });
+        if (r.sounds?.length && out && out === this.soundOut) out.play(r.sounds, {
+          frameTime: at, interval: 1 / fps, tick: meta.mode === "persistent" ? 1 / (meta.tick_rate || meta.fps) : 0,
+        });
         this.#printed(r.printed, "frame", at);
       })
       .catch((e) => {

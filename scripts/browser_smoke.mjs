@@ -582,13 +582,13 @@ async function vizPageChecks(browser, url) {
  */
 async function soundChecks(browser, url) {
   const out = [];
-  for (const thread of ["main", "worker"]) {
-    const name = `a widget plays its movie's sounds from the page's first click, ${thread} thread (#477)`;
+  for (const [thread, persist] of [["main", false], ["worker", false], ["worker", true]]) {
+    const name = `a ${persist ? "persistent " : ""}widget plays its movie's sounds from the page's first click, ${thread} thread (#477)`;
     const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
     const problems = [];
     page.on("pageerror", (e) => problems.push("page error: " + e.message));
     try {
-      await page.goto(`${url}/web/test/sound.html?measure=1&thread=${thread}`);
+      await page.goto(`${url}/web/test/sound.html?measure=1&thread=${thread}${persist ? "&persist=1" : ""}`);
       await page.waitForFunction(() => document.getElementById("w").framesDrawn > 5, null, { timeout: 20000 });
       const before = await page.evaluate(() => document.getElementById("w").soundStats);
       if (!before || before.played !== 0) throw new Error(`before the click: ${JSON.stringify(before)}`);
@@ -619,6 +619,10 @@ async function soundChecks(browser, url) {
       const f = (x) => (x == null ? "-" : x.toFixed(1));
       let note = `${s.played} played, ${s.dropped - first.dropped} dropped after the first, after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
         `frame jitter mean ${f(s.jitterMeanMs)} max ${f(s.jitterMaxMs)} ms; ${r.context}`;
+      // Each sound on the frame that painted its tick, as render places it
+      // (#475): a simulation's tick is one tick old when its frame comes, a
+      // persistent movie's is the frame's own; both start with the picture.
+      if (!(s.afterPictureMaxMs <= 0.5)) throw new Error(`a click started ${s.afterPictureMaxMs} ms after its picture, not with it`);
       if (thread === "main") {
         if (r.onsets < 8) throw new Error(`the tap heard ${r.onsets} onsets`);
         const h = r.heardMinusShown, p = r.processedMinusShown;
