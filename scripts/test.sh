@@ -24,10 +24,12 @@ cd "$(dirname "$0")/.."
 
 if cargo nextest --version >/dev/null 2>&1; then
   echo "scripts/test.sh: cargo nextest ($(cargo nextest --version | head -n 1)), then the doctests" >&2
-  # --workspace: `cargo test` in this virtual workspace tests every member.
-  cargo nextest run --release --workspace --no-fail-fast "$@"
+  # Every workspace member unless the arguments pick (`-p psanim`), as
+  # with `cargo test`. With any argument the doctests are left out: run
+  # `cargo test --release --doc` for them.
+  cargo nextest run --release --no-fail-fast "$@"
   if [ "$#" -eq 0 ]; then
-    cargo test --release --workspace --doc
+    cargo test --release --doc
   fi
 elif [ "${PSANIM_REQUIRE_NEXTEST:-}" = 1 ]; then
   echo "scripts/test.sh: PSANIM_REQUIRE_NEXTEST=1 and cargo-nextest is not installed" >&2
