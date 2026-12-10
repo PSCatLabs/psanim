@@ -1,7 +1,11 @@
 //! `scripts/engine_id.py`, which keys the gallery's film cache (#151), cuts
 //! test modules and its own comments out of what it hashes. A cut that went
 //! too far would let a stale film pass as fresh, so its cases run here, in
-//! the quality gate (#454).
+//! the quality gate (#454). Not on Windows, where CI has no `python3`
+//! command; the Linux job runs it, and the script runs only on Linux in
+//! the Pages workflow.
+
+#![cfg(unix)]
 
 use std::path::Path;
 use std::process::Command;
