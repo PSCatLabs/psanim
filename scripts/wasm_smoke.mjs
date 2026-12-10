@@ -9,7 +9,7 @@ import { pointerReadings, openMovie, drawFrame } from "../web/widget-core.js";
 const bytes = readFileSync(new URL("../web/psanim.wasm", import.meta.url));
 
 // Size budget (#458), in MB of 10^6 bytes as build_wasm.sh prints them.
-// Measured 2026-12 (Rust 1.100.1): 17.43 MB, 7.50 MB gzipped by Node's zlib
+// Measured 2026-12 on macOS (Rust 1.100.1): 17.43 MB, 7.50 MB gzipped by Node's zlib
 // (build_wasm.sh's gzip -9 says 7.4), almost all of it PSCat's fonts and
 // libraries. 16.4 to 17.5 MB once went
 // unnoticed. A breach means something new got embedded or the code grew a
