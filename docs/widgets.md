@@ -488,9 +488,11 @@ After, none of the frames drawn had the same pixels as the one before:
 each was a visible change, and each still clock drew as many as its
 picture changed before.
 
-The analog and morphing clocks (#420), measured the same way (six
-clocks in the menu bar, 3fc2b16 against this change), frames drawn a
-second, and of them how many had the same pixels as the one before:
+The analog and morphing clocks (#420), measured in the macOS host
+(`--timer --stats`, 30 fps, six clocks in the menu bar on the `clock`
+feed in one process, 59 s from 5 s after launch, 3fc2b16 against this
+change), frames drawn a second, and of them how many had the same pixels
+as the one before:
 
 | Clock | Before: drawn, same | After: drawn, same |
 |---|---|---|
@@ -506,9 +508,10 @@ tick's 0.12 s (the minute and hour hands move with it and stand for the
 rest of the second), the morphing clock exactly while a digit melts.
 Before, the ticking analog clock had about 10 frames a second with new
 pixels, most of them its minute hand gliding by a fraction of a pixel;
-now its hands step once a second with the tick. At the menu bar's 20
-points the last frames of the tick's overshoot sometimes come out the
-same (0.12 a second). The morphing clock draws the same pictures as
+now its hands step once a second with the tick. 0.12 frames a second
+had the same pixels: in offline renders on the signal, that is the first
+frame past the tick when the frame before it fell just short of the
+tick's end, where the overshoot has settled. The morphing clock draws the same pictures as
 before (byte-identical renders on the signal), and only those. A sweep
 moves all the time and draws every frame.
 
