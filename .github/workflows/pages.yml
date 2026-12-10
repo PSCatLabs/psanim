@@ -37,6 +37,9 @@
 # deploys nothing) and a manual run on main. Pull requests and tag runs
 # restore from it. The first nightly run after a merge that changed the
 # engine (scripts/engine_id.py says what counts) renders every film again.
+# A pk library, catalog entry or visualizer is not part of the engine id:
+# each film is keyed by the ones its last render read, which the engine
+# records (#506), so an edit to one renders only the films that read it.
 # The compiler is one of those inputs, and it is the pinned one (SDLC.md's
 # `toolchain`, #453), so a new Rust release changes nothing here; moving the
 # pin deliberately renders every film again (docs/DEVELOPMENT.md, "Moving
@@ -116,6 +119,7 @@ jobs:
     outputs:
       newest: ${{ steps.newest.outputs.newest }}
       engine: ${{ steps.engine.outputs.id }}
+      data: ${{ steps.engine.outputs.data }}
       rust: ${{ steps.rust.outputs.version }}
       count: ${{ steps.plan.outputs.count }}
       # The cache entry the plan was made from, which the other jobs restore
@@ -160,13 +164,18 @@ jobs:
         # manifests and Cargo.lock without psanim's own version, the compiler
         # and the C library. Not tests, docs, examples, the MCP server or the
         # version number: a change to those renders nothing differently.
+        # Nor the libraries, catalog entries and visualizers a film may read:
+        # each film's key has the ones it read (`data`, which the shards
+        # check is what they key with too).
         run: |
           python3 scripts/engine_id.py --explain
           echo "id=$(python3 scripts/engine_id.py)" >> "$GITHUB_OUTPUT"
+          echo "data=$(python3 scripts/engine_id.py --data | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       # Films rendered by an earlier run. A film is rendered again only when
-      # its own files, the engine's sources, the build script or ffmpeg
-      # changed (scripts/build_gallery.sh keeps a key beside each one); the
-      # rest are reused. The shards and the assemble job restore the entry
+      # its own files, the engine's sources, a library, catalog entry or
+      # visualizer it read, the build script or ffmpeg changed
+      # (scripts/build_gallery.sh keeps a key and the read list beside each
+      # one); the rest are reused. The shards and the assemble job restore the entry
       # restored here. A cache entry cannot be overwritten, so each run that
       # changes the films saves a new one (its key ends in the run's id) and
       # the newest one for the engine is restored.
@@ -253,11 +262,17 @@ jobs:
       - name: Same engine as the plan
         env:
           PLANNED: ${{ needs.plan.outputs.engine }}
+          PLANNED_DATA: ${{ needs.plan.outputs.data }}
         run: |
           here=$(python3 scripts/engine_id.py)
           if [ "$here" != "$PLANNED" ]; then
             python3 scripts/engine_id.py --explain
             echo "::error::this runner's engine id $here is not the plan's $PLANNED"
+            exit 1
+          fi
+          data=$(python3 scripts/engine_id.py --data | sha256sum | cut -d' ' -f1)
+          if [ "$data" != "$PLANNED_DATA" ]; then
+            echo "::error::this runner's compiled-in sources ($data) are not the plan's ($PLANNED_DATA)"
             exit 1
           fi
       - name: Restore rendered films

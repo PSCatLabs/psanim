@@ -204,9 +204,10 @@ current, because only runs on `main` save a cache other refs can read),
 and on a release tag; it deploys on a final release tag and on a manual
 run. The comment at the top of the workflow has the trade-off. Each film
 is cached under a key made from its files,
-the render script and options, `ffmpeg -version` and an engine id
+the render script and options, `ffmpeg -version`, the compiled-in
+sources it read and an engine id
 (`scripts/engine_id.py`, which lists each input and why: the engine's
-`src`, `lib`, `catalog` with the visualizers it links to and `build.rs`,
+`src`, the files of `lib` and `catalog` that no table compiles in, and `build.rs`,
 the CLI's `src` but its MCP server, the manifests and `Cargo.lock`
 without psanim's own version, `rustc -V`, the C library and the build
 environment; each shard computes it again after building and stops if it
@@ -231,11 +232,32 @@ PSCatLabs/pscat#1771 asks for a way to turn them off).
 `GALLERY_ENGINE_ID` and `GALLERY_ENCODER` set, prints every film's key
 without building or rendering.
 
+The pk libraries, catalog entries and visualizers are keyed per film
+(#506). The engine records each one a run reads (`catalog::source`, and
+`use` and the pixel faces through `vocab::library_source`), with a hash of
+the bytes compiled in; the CLI writes the list to the file
+`PSANIM_RECORD_READS` names. `build_gallery.sh` sets it for each of a
+film's runs (info, check, the MP4, the GIF), checks every source against
+the file `engine_id.py --data` maps it to, and keeps the list in
+`site/gallery/<name>/.deps`; the film's key then hashes those files as they
+are now. So an edit to the spinner renders only the films that place it,
+a library a catalog entry `use`s counts for the films that place the entry,
+and a film whose list is missing or names a source that is gone is
+rendered again. This is sound only while nothing hands a source to a film
+without recording it, so `engine_id.py` stops on a mention of
+`LIBRARIES`, `CATALOG` or `VISUALIZERS` it has not audited
+(`TABLE_MENTIONS`: read the new use, route a source through one of the two
+recording functions, then update the count) and on an include of one of
+those files outside its table. `scripts/gallery_keys_test.py`, which
+`cargo test` runs, has the cases.
+
 - A change to gallery files only: the films that changed are rendered
   and the rest skipped. Measured: 3 of 45 rendered, six minutes. A
   change to docs only starts no pull-request run; the nightly run on
   `main` and the release tag's run build its pages.
-- A change to the engine, the libraries, the catalog, the visualizers,
+- A change to a library, a catalog entry or a visualizer: only the films
+  that read it are rendered again (#506).
+- A change to the engine, the catalog's or libraries' tables,
   the PSCat version or the pinned compiler: every film is rendered again
   (`docs/benchmarks.md`, "The Pages gallery render", has how long). A
   change to tests, docs, the MCP server or a manifest's comments is not.

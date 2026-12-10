@@ -83,15 +83,19 @@ pub const LIBRARIES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// A library's source, by name. The read is recorded
+/// ([`crate::embedded`]): this is the only place a source leaves the table.
+pub(crate) fn library_source(name: &str) -> Option<&'static str> {
+    let lib = LIBRARIES.iter().find(|l| l.0 == name)?;
+    crate::embedded::record(&format!("lib:{}", lib.0), lib.1);
+    Some(lib.1)
+}
+
 /// PSCat's pixel faces as pkpixel names them, with the file that defines
 /// each: read from the `.pxfaces` table in `lib/pkpixel.ps`, the one place
 /// the names are kept.
 pub fn pixel_faces() -> Vec<(&'static str, &'static str)> {
-    let src = LIBRARIES
-        .iter()
-        .find(|l| l.0 == "pkpixel")
-        .map(|l| l.1)
-        .unwrap_or_default();
+    let src = library_source("pkpixel").unwrap_or_default();
     let Some(start) = src.find("/.pxfaces <<") else {
         return Vec::new();
     };
@@ -649,9 +653,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 );
             }
         };
-        match LIBRARIES.iter().find(|l| l.0 == name) {
-            Some(lib) => {
-                i.push_string(lib.1.as_bytes());
+        match library_source(&name) {
+            Some(src) => {
+                i.push_string(src.as_bytes());
                 Ok(())
             }
             None => fail(

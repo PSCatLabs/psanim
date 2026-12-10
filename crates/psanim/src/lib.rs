@@ -54,6 +54,7 @@ pub mod catalog;
 pub mod code;
 mod ctx;
 pub mod ease;
+pub mod embedded;
 mod engine;
 mod error;
 mod groups;
