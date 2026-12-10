@@ -100,16 +100,13 @@ ifelse
   /W width def /H height def
   1 setlinecap
   audioquiet {
-    % At rest: the emitter's housing, and a word if nothing is listening.
-    compact 1 eq {
-      % nothing: the menu bar is clear
-    } {
-      0.25 setgray W 2 div 0 3 0 180 arc fill
-      /audio.level hassignal not {
-        /Helvetica findfont 11 selectfont 0.6 setgray
-        22 height 16 sub moveto (no audio feed) show
-      } if
-    } ifelse
+    % At rest: the dark, and a word if nothing is listening. (No emitter's
+    % housing: a grey dot at the bottom, seen only at rest, read as a flaw,
+    % #530.)
+    compact 0 eq /audio.level hassignal not and {
+      /Helvetica findfont 11 selectfont 0.6 setgray
+      22 height 16 sub moveto (no audio feed) show
+    } if
   } {
     /el now quietsince sub 0 max def                        % seconds quiet so far
     % What sets the pose (the swing, the beam count) is read as it stood

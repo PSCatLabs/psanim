@@ -23,9 +23,14 @@
 #   --seconds S    how long each widget and catalog element runs at most (default 40: widgets
 #                  run for ever, and the visualizers' fixture is 38 s long). Films run their
 #                  declared duration.
-#   --quick        a first pass: --fps 5 --scale 0.5 --decode-limit 3 (unless given). A screen,
-#                  not evidence: a DIFFERS row is real, but an identical table at a lower rate or
-#                  scale does not show that nothing moved. Run without it for that.
+#   --head S       also render each piece's first S seconds at its declared rate (and the run's
+#                  scale), compared as frames of their own (head_*.png): a piece whose change
+#                  shows only in its first frames (a flash on the first beat) differs even at a
+#                  low --fps. Not the catalog sheet (one frame). The frames column counts them.
+#   --quick        a first pass: --fps 5 --scale 0.5 --decode-limit 3 --head 0.25 (unless
+#                  given; --head 0 leaves the head out). A screen, not evidence: a DIFFERS row is
+#                  real, but an identical table at a lower rate or scale does not show that
+#                  nothing moved. Run without it for that.
 #   --stop-after N stop once N pieces differ or fail: renders under way are stopped, pieces not
 #                  started are not run, and the table has only the pieces compared.
 #   --decode-limit N  in each piece, stop decoding once N frames are found to differ (a
@@ -100,6 +105,22 @@ if [ "${1:-}" = "--job" ]; then
     (
       cd "$base" || exit 1
       args=()
+      # One render at a time, in the background so that --stop-after's kill of this
+      # subshell stops the render too.
+      run() { "$@" & rp=$!; trap 'kill "$rp" 2>/dev/null; exit 143' TERM; wait "$rp"; }
+      # file: render it with args (and --fps), then, with --head, its first HEAD seconds at
+      # the declared rate, kept beside the others as head_*.png.
+      render() {
+        run "$bin" render "$1" ${args[@]+"${args[@]}"} ${FPS:+--fps "$FPS"} -o "$dir/$side/" -q -j 1 ||
+          return
+        [ -n "$HEAD" ] || return 0
+        run "$bin" render "$1" ${args[@]+"${args[@]}"} --to "$HEAD" -o "$dir/${side}_head/" -q -j 1 ||
+          return
+        for f in "$dir/${side}_head"/*.png; do
+          [ -e "$f" ] && mv "$f" "$dir/$side/head_${f##*/}"
+        done
+        rm -rf "$dir/${side}_head"
+      }
       case $kind in
         sheet) exec "$bin" catalog --sheet -o "$dir/$side/frame_00000.png";;
         element)
@@ -109,9 +130,8 @@ if [ "${1:-}" = "--job" ]; then
           printf '%s\n' "$list" | grep -q "^  /$src " || exit 0
           "$bin" catalog "$src" > "$dir/$side.ps" || exit 1
           args+=(--to "$SECONDS_W")
-          [ -n "$FPS" ] && args+=(--fps "$FPS")
           [ -n "$SCALE" ] && args+=(--scale "$SCALE")
-          exec "$bin" render "$dir/$side.ps" ${args[@]+"${args[@]}"} -o "$dir/$side/" -q -j 1;;
+          render "$dir/$side.ps"; exit;;
       esac
       sdir=$(dirname "$src")
       for r in $(sed -n 's/^% *ReadRoot: *\([^ ]*\).*/\1/p' "$src"); do
@@ -124,13 +144,12 @@ if [ "${1:-}" = "--job" ]; then
         [ -n "$sig" ] || { echo "psanim: $src has no % Signals: line"; exit 1; };;
       esac
       case $kind in widget|menubar*) args+=(--duration "$SECONDS_W");; esac
-      [ -n "$FPS" ] && args+=(--fps "$FPS")
       case $kind in
         menubar) args+=(--param Compact=1 --height 40);;
         menubar1x) args+=(--param Compact=1 --height 20);;
         *) [ -n "$SCALE" ] && args+=(--scale "$SCALE");;
       esac
-      exec "$bin" render "$src" ${args[@]+"${args[@]}"} -o "$dir/$side/" -q -j 1
+      render "$src"
     ) > "$dir/$side.log" 2>&1 &
     pid=$!
     if [ -n "$STOP_AFTER" ]; then
@@ -177,17 +196,18 @@ fi
 ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 JOBS=$((ncpu / 2)); [ "$JOBS" -ge 1 ] || JOBS=1
 FPS="" SCALE="" SECONDS_W=40 KEEP="" OLD_ROOT="" LIST=0 QUICK=0 STOP_AFTER="" DECODE_LIMIT="" DIFF=""
+HEAD=""
 SHARD=""
 pos=() pats=()
 while [ $# -gt 0 ]; do
   case $1 in
     -h|--help) usage; exit 0;;
-    -j|--fps|--scale|--seconds|--keep|--old-root|--stop-after|--decode-limit|--diff-dir|--shard)
+    -j|--fps|--scale|--seconds|--keep|--old-root|--stop-after|--decode-limit|--diff-dir|--shard|--head)
       [ $# -ge 2 ] || { echo "compare_renders: $1 needs a value" >&2; exit 2; }
       case $1 in
         -j) JOBS=$2;; --fps) FPS=$2;; --scale) SCALE=$2;; --seconds) SECONDS_W=$2;;
         --keep) KEEP=$2;; --old-root) OLD_ROOT=$2;; --stop-after) STOP_AFTER=$2;;
-        --decode-limit) DECODE_LIMIT=$2;; --diff-dir) DIFF=$2;; --shard) SHARD=$2;;
+        --decode-limit) DECODE_LIMIT=$2;; --diff-dir) DIFF=$2;; --shard) SHARD=$2;; --head) HEAD=$2;;
       esac
       shift 2;;
     --quick) QUICK=1; shift;;
@@ -197,8 +217,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ $QUICK = 1 ]; then
-  FPS=${FPS:-5} SCALE=${SCALE:-0.5} DECODE_LIMIT=${DECODE_LIMIT:-3}
+  FPS=${FPS:-5} SCALE=${SCALE:-0.5} DECODE_LIMIT=${DECODE_LIMIT:-3} HEAD=${HEAD:-0.25}
 fi
+case $HEAD in
+  ''|*[!0-9.]*|*.*.*|.) [ -z "$HEAD" ] || { echo "compare_renders: --head needs a number of seconds" >&2; exit 2; };;
+esac
+case $HEAD in *[1-9]*) ;; *) HEAD="";; esac   # 0 (or 0.0): no head
 [ ${#pos[@]} -ge 2 ] || { usage >&2; exit 2; }
 pats=("${pos[@]:2}")
 abspath() { (cd "$caller" && cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename "$1")"); }
@@ -272,11 +296,11 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-export TMP OLD NEW FPS SCALE SECONDS_W KEEP OLD_ROOT STOP_AFTER DECODE_LIMIT DIFF root
+export TMP OLD NEW FPS SCALE SECONDS_W KEEP OLD_ROOT STOP_AFTER DECODE_LIMIT DIFF HEAD root
 
 echo "compare_renders: ${#picked[@]} pieces, -j $JOBS, old $OLD, new $NEW" >&2
 quick=""
-[ $QUICK = 1 ] && quick="quick pass (--fps $FPS --scale $SCALE): a screen, not evidence that nothing moved"
+[ $QUICK = 1 ] && quick="quick pass (--fps $FPS --scale $SCALE${HEAD:+ --head $HEAD}): a screen, not evidence that nothing moved"
 [ -z "$quick" ] || echo "compare_renders: $quick" >&2
 t0=$(date +%s)
 set -m   # the pool gets its own process group, so an interrupt can stop every render

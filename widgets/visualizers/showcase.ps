@@ -54,6 +54,11 @@ compact 1 eq {
 
 /transcycle [ /dissolve /wipe-left /iris /push-left /zoom /wipe-up /dip /push-right
               /wipe-down /wipe-right ] def
+% Two cuts in their own way (#530): neon to bars dips through black, as a
+% dissolve laid the bars over the lit word in a muddy mix, and bars to the
+% starfield pushes, as a wipe left a strip of the bars' level meter
+% standing at the left edge after the stars had come in.
+/sc.cuts << 0 /dip 1 /push-left >> def
 /tr 0.8 def                                             % seconds a transition takes
 
 % The show is drawn at twice the panel's size: 720 by 360 at 2:1.
@@ -175,7 +180,8 @@ sc.wide {
   [gridhold { sc.first sc.grid }] [tr 0.4 add /zoom]
   0 1 18 { /k exch def
     [hold k /sc.solo cvx 2 array astore cvx]
-    [tr k 18 lt { transcycle k transcycle length mod get } { /dissolve } ifelse]
+    [tr k 18 lt { sc.cuts k known { sc.cuts k get } { transcycle k transcycle length mod get } ifelse }
+                { /dissolve } ifelse]
   } for
   [gridhold { false sc.grid }]                           % back to the whole grid, built
 ] def
