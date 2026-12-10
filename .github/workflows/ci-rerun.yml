@@ -67,5 +67,12 @@ jobs:
               exit 0
             fi
           fi
+          # The event is a snapshot: someone may have rerun the run since.
+          # Rerun only a run still on its first attempt, finished and failed.
+          now=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status) \(.conclusion)"')
+          if [ "$now" != "1 completed failure" ]; then
+            echo "The run is now at: $now (attempt, status, conclusion); not rerunning."
+            exit 0
+          fi
           echo "::notice::rerunning run $RUN_ID once: $starved never got a runner"
           gh run rerun "$RUN_ID" --failed -R "$REPO"
