@@ -243,14 +243,14 @@ fn the_cap_counts_every_call_in_the_frame() {
 
 #[test]
 fn a_frame_asking_for_too_long_a_history_fails_however_it_is_reached() {
-    // 20000 generations of 2048 x 2048 cells: 84 billion updates from the
-    // grid, over the cap of about 69 billion a frame, refused before any
-    // work. Many calls a frame count together: 5000 asks for generation
+    // 2100 generations of 2048 x 2048 cells: 8.8 billion updates from the
+    // grid, over the cap of about 8.6 billion a frame, refused before any
+    // work. Many calls a frame count together: 600 asks for generation
     // 4096 of 64 x 64 cells (each charged nothing, from the checkpoint
-    // at 4096) are 84 billion updates of history between them.
+    // at 4096) are 10 billion updates of history between them.
     for scene in [
-        "2048 2048 << /Seed 1 >> cellgrid 2048 /life 20000 cellsteps pop",
-        "/g 64 64 << /Seed 1 >> cellgrid def 5000 { g 64 /life 4096 cellsteps pop } repeat",
+        "2048 2048 << /Seed 1 >> cellgrid 2048 /life 2100 cellsteps pop",
+        "/g 64 64 << /Seed 1 >> cellgrid def 600 { g 64 /life 4096 cellsteps pop } repeat",
     ] {
         let src = format!("{HEAD}/scene {{ {scene} }} def");
         let mut m = Movie::load(&src, &Options::default()).unwrap();
@@ -324,11 +324,16 @@ fn what_a_frame_is_charged_does_not_depend_on_the_order_it_is_reached_in() {
     assert_eq!(steps_in(&reversed, tight, false), a, "in reverse");
     assert_eq!(steps_in(&frames, tight, true), a, "each a cold seek");
     let passes: Vec<u64> = a.iter().filter(|f| f.1.is_some()).map(|f| f.0).collect();
-    let on4 =
-        |ks: &[u64]| psanim::render::render_frames(ORDER_SRC, &budgeted(tight), ks, 4, |_| Ok(()));
+    let on4 = |ks: &[u64]| {
+        psanim::render::render_frames(ORDER_SRC, &budgeted(tight), ks, 4, |_| Ok(()))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
     assert!(on4(&passes).is_ok(), "the passing frames on four threads");
     for k in [fails[0], *fails.last().unwrap()] {
-        let e = on4(&[k]).unwrap_err().to_string();
+        let mut ks = passes.clone();
+        ks.push(k);
+        let e = on4(&ks).unwrap_err();
         assert!(e.contains("budget") || e.contains("steps"), "{k}: {e}");
     }
 }

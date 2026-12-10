@@ -107,7 +107,7 @@ render's threads share what each has computed. What a frame is charged
 does not depend on that: each call pays for the generations since a
 checkpoint every 2^24 cell updates of its grid, as if played in order, so
 a budget passes or fails the same frames however they are reached. A
-frame's calls may ask for at most about 69 billion cell updates from their
+frame's calls may ask for at most about 8.6 billion cell updates from their
 grids (generation n of c cells is n x c), the most a cold seek may do.
 
 ## Persistent: paint over the last frame

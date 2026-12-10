@@ -59,11 +59,12 @@ pub const MAX_FADE: f64 = 126.0;
 pub const MAX_WORK: f64 = 1_073_741_824.0;
 /// The most cell updates the `cellsteps` calls of one moment may ask for
 /// from their grids (n generations of a grid of c cells is n x c, summed
-/// over the calls): about a minute of native work on an Apple M4 for a
-/// renderer that has kept nothing. A frame over it fails however it is
-/// reached, so it bounds the work of a cold seek, which the charge does not
-/// see.
-pub const MAX_HISTORY: f64 = 68_719_476_736.0;
+/// over the calls): about seven seconds of native work on an Apple M4 for
+/// a renderer that has kept nothing, eight times the acorn film's heaviest
+/// frame. A frame over it fails however it is reached, so it bounds the
+/// work of a cold seek, which the charge does not see, also for a host that
+/// caps steps and not time (the browser player).
+pub const MAX_HISTORY: f64 = 8_589_934_592.0;
 /// Cell updates charged as one interpreter step.
 const CELLS_PER_STEP: u64 = 256;
 /// Grids (with their rules) `cellsteps` remembers states of, across runs.
@@ -1443,7 +1444,7 @@ mod tests {
         let mut c = Cache::default();
         for n in [5u64, 200, 3, 150, 151, 0, 199, 77] {
             let got = c
-                .advance(&base, 40, life(), Edge::Wrap, n, |_, _| Ok(()))
+                .advance(&base, 40, life(), Edge::Wrap, n, || Ok(()))
                 .unwrap();
             assert_eq!(got, want[n as usize], "generation {n}");
         }
