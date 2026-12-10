@@ -9,7 +9,8 @@ cargo fmt --all -- --check
 scripts/build_wasm.sh && node scripts/wasm_smoke.mjs     # the browser build
 ```
 
-The player's checks in real browsers: `scripts/build_wasm.sh && node
+The player's checks in real browsers, and the widget's `fill` and the
+visualizer page's (#435): `scripts/build_wasm.sh && node
 scripts/browser_smoke.mjs chromium webkit safari` (or `firefox`; the script's
 header says what it needs, and [Browser](wasm.md) what was last run). CI
 runs the page checks in headless Chromium and the playground's library examples

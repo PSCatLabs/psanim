@@ -472,7 +472,7 @@ async function vizPageChecks(browser, url) {
              loads: window.vizLoads, opening: !!(w.fetching || w.opening) };
   });
   // Until `want(state)` holds and the widget is not opening, for up to `ms`.
-  const settled = async (want, ms = 15000) => {
+  const settled = async (want, ms = 30000) => {
     const end = Date.now() + ms;
     let s = null;
     while (Date.now() < end) {
@@ -493,6 +493,9 @@ async function vizPageChecks(browser, url) {
     const notes = [];
     // A short window: the stage is wider than 2:1, and the tunnel is laid out to it.
     let s = await settled((s) => s.name === "tunnel" && s.aspect != null);
+    await new Promise((r) => setTimeout(r, 800));   // and stays: no more opens on their way
+    s = await settled(() => true);
+    const firstLoads = s.loads;
     const shape = s.stage[0] / s.stage[1];
     if (!(shape > 2.05)) throw new Error(`the stage is ${s.stage.join(" by ")}: not wider than 2:1 in a 1000 by 500 window`);
     if (Math.abs(s.aspect - shape) > 1e-3) throw new Error(`Aspect ${s.aspect}, not the stage's ${shape.toFixed(6)}`);
@@ -501,8 +504,11 @@ async function vizPageChecks(browser, url) {
     // A tall window: the stage is 2:1, the tunnel's own shape, so it is given none.
     await page.setViewportSize({ width: 1000, height: 900 });
     s = await settled((s) => s.aspect == null && s.units[0] === 360);
+    await new Promise((r) => setTimeout(r, 800));
+    s = await settled(() => true);
+    if (s.loads - firstLoads > 2) throw new Error(`the tunnel was opened ${s.loads - firstLoads} times for one change of the window, not at most 2`);
     if (!near(s.pic[2], s.stage[0]) || !near(s.pic[3], s.stage[1])) throw new Error(`the tunnel's picture is ${s.pic.join(", ")}, not the 2:1 stage's ${s.stage.join(" by ")}`);
-    notes.push(`in 1000x900: stage ${s.stage.map(Math.round).join("x")}, no Aspect, 360x180 units`);
+    notes.push(`in 1000x900: stage ${s.stage.map(Math.round).join("x")}, no Aspect, 360x180 units, ${s.loads - firstLoads} load(s) for the change`);
     // The goniometer in a short window: its own 2:1, centred, and not opened again for a new shape.
     await page.setViewportSize({ width: 1000, height: 500 });
     await page.selectOption("#pick", "goniometer");

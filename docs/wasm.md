@@ -208,6 +208,18 @@ WebKit, and the playground's frames mostly read back inked: in 3 of 30
 runs one example's frame (a different one each time) read back blank
 after 5 s, so Firefox is not a CI step (#462). A release Firefox has not been run.
 
+The same run checks `<psanim-widget fill>` (#435): a widget in a 400 by
+100 box gives a program that takes `/Aspect` the shape 4 and, when the
+box is made 300 wide, opens it once more at 3 (two loads in all); one
+that takes no `Aspect` is not opened again when its box gets wider, and
+is centred in it. Then it drives the visualizer page (served as the site
+serves it, with the tunnel and the goniometer): in a 1000 by 500 window
+the tunnel is given the stage's shape and fills it, at 1000 by 900 it is
+given none, and the goniometer is not opened again when the window
+changes shape. These passed in Playwright 1.65.2's Chromium 159 and
+WebKit 27.2 on a Mac; CI runs them in Chromium (its WebKit step runs the
+playground only). They were not run in Safari or Firefox.
+
 Or drive the engine directly (`web/psanim.js`):
 
 ```js

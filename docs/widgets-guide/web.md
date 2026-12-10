@@ -413,8 +413,10 @@ resuming; a slow frame stopped at its `timeout` while the page stayed
 smooth; clicks reaching the program; printed text arriving as
 `psanim-print`. The player also passed a smaller set in Playwright's
 build of WebKit, and in Safari 27.2 itself (`scripts/browser_smoke.mjs`;
-the player only, not the widgets). **Not run: Firefox, the widgets in
-Safari, a phone, a hidden tab, and a page left open for hours.**
+the player only). The same script checks a widget with `fill` and the
+visualizer page (section 8) in Playwright's Chromium and WebKit (#435;
+CI runs them in Chromium). **Not run: Firefox, the widgets in Safari, a
+phone, a hidden tab, and a page left open for hours.**
 
 **Sound (#198)** was run in Chrome 158 only, on a Mac (Apple silicon),
 driven by Playwright, at the context's rate of 48 kHz:

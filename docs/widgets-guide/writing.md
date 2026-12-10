@@ -292,7 +292,7 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `spectrum` | fills: the 32 bars across the width, the floor and reach in proportion to the height |
 | `starfield` | fills: the field spread over all of it |
 | `synthwave` | fills: the grid, mountains and stars span the width, the horizon at 0.45 of the height, the sun its own size |
-| `tunnel` | fills: the rings sized by the short side, swaying across all of it; wider than 2:1, no further across than at 2:1, so it stays centred and its near rings run off both sides (#435) |
+| `tunnel` | fills: the rings sized by the short side, swaying across all of it; wider than 2:1, they sway no further across than at 2:1 (#435), and only the near rings reach the sides |
 | `fire` | fills: cells of the same size, more columns when wider, more rows when taller |
 | `lasers` | fills: the rigs placed across all of it |
 | `murmuration` | fills: the sky, the reeds and the flock's wander spread over it |
