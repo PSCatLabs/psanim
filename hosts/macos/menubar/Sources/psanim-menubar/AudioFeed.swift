@@ -1,4 +1,5 @@
-// The `audio` feed (#176): sound from the default input (the microphone)
+// The `audio` feed (#176): sound from the default input (the microphone),
+// from what the Mac plays (`"source": "output"`, #199, SystemOutput.swift)
 // or from a file played through the default output, analyzed into the
 // audio contract's signals (docs/audio.md) by PsanimHostCore's
 // AudioAnalyzer.
@@ -170,7 +171,7 @@ private let ticksToSeconds: Double = {
     return Double(tb.numer) / Double(tb.denom) / 1e9
 }()
 
-private func seconds(_ ts: UnsafePointer<AudioTimeStamp>) -> Double {
+func seconds(_ ts: UnsafePointer<AudioTimeStamp>) -> Double {
     let s = ts.pointee
     if s.mFlags.contains(.hostTimeValid) { return Double(s.mHostTime) * ticksToSeconds }
     return CACurrentMediaTime()
@@ -191,6 +192,8 @@ final class AudioFeed {
     private let queue: DispatchQueue
     private let samples = SampleQueue()
     private var engine: AVAudioEngine?
+    /// The system output's tap (a SystemOutputTap, macOS 14.2 and later).
+    private var outputTap: AnyObject?
     private var timer: DispatchSourceTimer?
     private var player: FilePlayer?
     private var running = false
@@ -235,6 +238,9 @@ final class AudioFeed {
             }
             return
         }
+        // System output: macOS asks at the first start; there is no public
+        // call to ask or check first (SystemOutput.swift).
+        if config.source == .output { startEngine(); return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             startEngine()
@@ -283,6 +289,7 @@ final class AudioFeed {
 
     /// Nil once the engine runs, else why it does not.
     private func startEngineOnce() -> String? {
+        if fileURL == nil && config.source == .output { return startOutputTap() }
         let engine = AVAudioEngine()
         let sink = samples
         let rate: Double
@@ -315,15 +322,7 @@ final class AudioFeed {
             engine.attach(node)
             engine.connect(input, to: node, format: nil)
         }
-        samples.reset(waveFrames: AudioWave.historyFrames(rate: rate))
-        waveRate = rate
-        let bands = config.bands
-        queue.async { [weak self] in
-            self?.analyzer = AudioAnalyzer(rate: rate, bands: bands)
-            var c = AudioClock(rate: rate)
-            if let last = self?.lastRowTime { c.continueAfter(last) }
-            self?.clock = c
-        }
+        prepareStream(rate: rate)
         engine.prepare()
         do {
             try engine.start()
@@ -342,12 +341,56 @@ final class AudioFeed {
             self.halt()
             self.startEngine()
         }
+        startAnalysis()
+        return nil
+    }
+
+    /// A new stream at `rate`: empty sample history, a new analyzer, and a
+    /// clock that carries on after the last row.
+    private func prepareStream(rate: Double) {
+        samples.reset(waveFrames: AudioWave.historyFrames(rate: rate))
+        waveRate = rate
+        let bands = config.bands
+        queue.async { [weak self] in
+            self?.analyzer = AudioAnalyzer(rate: rate, bands: bands)
+            var c = AudioClock(rate: rate)
+            if let last = self?.lastRowTime { c.continueAfter(last) }
+            self?.clock = c
+        }
+    }
+
+    /// The system output, through a process tap; nil once it runs.
+    private func startOutputTap() -> String? {
+        guard #available(macOS 14.2, *) else {
+            return "system output needs macOS 14.2 or later; a loopback device as the input is the alternative (hosts/macos/README.md)"
+        }
+        let tap = SystemOutputTap()
+        let why = tap.start(sink: samples, prepare: { [weak self] rate in self?.prepareStream(rate: rate) },
+                            onDeviceChange: { [weak self] in
+                                // Another output chosen, headphones in: the
+                                // aggregate is clocked by the old one. After
+                                // the listener returns, since halt removes it.
+                                DispatchQueue.main.async {
+                                    guard let self, self.wanted else { return }
+                                    self.halt()
+                                    self.startEngine()
+                                }
+                            })
+        if let why { return why }
+        outputTap = tap
+        running = true
+        onStatus?(nil)
+        startAnalysis()
+        return nil
+    }
+
+    /// Analyze every 10 ms on the queue while the stream runs.
+    private func startAnalysis() {
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10), leeway: .milliseconds(2))
         t.setEventHandler { [weak self] in self?.analyze() }
         timer = t
         t.resume()
-        return nil
     }
 
     /// On the queue: analyze what came, and hand it to the main thread.
@@ -370,6 +413,8 @@ final class AudioFeed {
         observer = nil
         engine?.stop()
         engine = nil
+        if #available(macOS 14.2, *) { (outputTap as? SystemOutputTap)?.stop() }
+        outputTap = nil
         timer?.cancel()
         timer = nil
         running = false

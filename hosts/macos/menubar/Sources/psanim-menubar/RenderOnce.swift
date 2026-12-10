@@ -285,7 +285,7 @@ enum RenderOnce {
         guard let (name, feed) = config.audioFeed(w) else { return nil }
         held["\(name).bands"] = Double(feed.bands)
         guard let url = config.feedFileURL(feed) else {
-            print("  \(w.name): audio \(name): the microphone is not opened by --render-once")
+            print("  \(w.name): audio \(name): the \(feed.source == .output ? "system output" : "microphone") is not opened by --render-once")
             return nil
         }
         let file: (left: [Float], right: [Float], rate: Double)

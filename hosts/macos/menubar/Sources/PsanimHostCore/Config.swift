@@ -57,6 +57,15 @@ public struct SurfaceConfig: Decodable, Equatable {
     }
 }
 
+/// What an `audio` feed without a `file` hears.
+public enum AudioSource: String, Decodable, Sendable {
+    /// The default input device (the microphone).
+    case input
+    /// Everything the Mac plays, through a Core Audio process tap (macOS
+    /// 14.2 and later; #199).
+    case output
+}
+
 /// Where a signal's value comes from.
 public enum FeedKind: String, Decodable {
     /// Local seconds since midnight, set before every frame.
@@ -114,6 +123,9 @@ public struct FeedConfig: Decodable, Equatable {
     /// An `audio` feed: a sound file to play and analyze instead of the
     /// microphone (relative to the config file's directory).
     public var file: String?
+    /// An `audio` feed: what it hears when there is no `file` (default
+    /// `input`, the microphone; `output`, what the Mac plays, #199).
+    public var source: AudioSource
     /// An `audio` feed: how many bands (default 16, at most 64).
     public var bands: Int
     /// An `audio` feed from a file: play it aloud (default true).
@@ -135,7 +147,7 @@ public struct FeedConfig: Decodable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case feed, command, url, path, every, timeout, cwd, map, initial, metric, interface, record
-        case file, bands, play, loop
+        case file, bands, play, loop, source
         case format, window, slots, replay, stale
         case otherwise = "default"
     }
@@ -156,6 +168,7 @@ public struct FeedConfig: Decodable, Equatable {
         interface = try c.decodeIfPresent(String.self, forKey: .interface)
         record = try c.decodeIfPresent(Bool.self, forKey: .record) ?? (feed == .system || feed == .audio)
         file = try c.decodeIfPresent(String.self, forKey: .file)
+        source = try c.decodeIfPresent(AudioSource.self, forKey: .source) ?? .input
         bands = try c.decodeIfPresent(Int.self, forKey: .bands) ?? AudioContract.defaultBands
         play = try c.decodeIfPresent(Bool.self, forKey: .play) ?? true
         loop = try c.decodeIfPresent(Bool.self, forKey: .loop) ?? true
@@ -198,8 +211,12 @@ public struct FeedConfig: Decodable, Equatable {
             if file?.isEmpty == true {
                 throw DecodingError.dataCorruptedError(forKey: .file, in: c, debugDescription: "`file` is a path")
             }
+            if file != nil && c.contains(.source) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .source, in: c, debugDescription: "give `file` or `source`, not both: a file is its own source")
+            }
         } else {
-            let given = [CodingKeys.bands, .play, .loop].filter { c.contains($0) } + (feed == .file || !c.contains(.file) ? [] : [.file])
+            let given = [CodingKeys.bands, .play, .loop, .source].filter { c.contains($0) } + (feed == .file || !c.contains(.file) ? [] : [.file])
             if let k = given.first {
                 throw DecodingError.dataCorruptedError(
                     forKey: k, in: c, debugDescription: "`\(k.stringValue)` is for an audio feed\(k == .file ? " or a file feed" : "")")

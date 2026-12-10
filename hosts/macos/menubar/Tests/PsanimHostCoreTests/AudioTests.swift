@@ -399,7 +399,10 @@ private func feed(_ json: String) throws -> FeedConfig {
 
 @Test func audioFeedsParse() throws {
     let mic = try feed(#"{"feed": "audio"}"#)
-    #expect(mic.feed == .audio && mic.file == nil && mic.bands == 16 && mic.play && mic.loop && mic.record)
+    #expect(mic.feed == .audio && mic.file == nil && mic.source == .input && mic.bands == 16 && mic.play && mic.loop && mic.record)
+    #expect(try feed(#"{"feed": "audio", "source": "input"}"#).source == .input)
+    let out = try feed(#"{"feed": "audio", "source": "output"}"#)
+    #expect(out.source == .output && out.file == nil && out.record)
     let f = try feed(#"{"feed": "audio", "file": "song.m4a", "bands": 32, "play": false, "loop": false}"#)
     #expect(f.file == "song.m4a" && f.bands == 32 && !f.play && !f.loop)
     let w = try widget(#"{"name": "v", "source": "v.ps", "time": "loop", "signals": {"audio": {"feed": "audio"}}}"#)
@@ -410,11 +413,12 @@ private func feed(_ json: String) throws -> FeedConfig {
     #expect(host.feedFileURL(mic) == nil)
     // The example configs.
     let examples = root.appendingPathComponent("hosts/macos/examples")
-    for name in ["visualizer.json", "visualizer-file.json"] {
+    for name in ["visualizer.json", "visualizer-file.json", "visualizer-output.json"] {
         let c = try HostConfig.load(examples.appendingPathComponent(name))
         let a = try #require(c.audioFeed(c.widgets[0]))
         #expect(a.name == "audio" && c.widgets[0].time == .run)
         if let url = c.feedFileURL(a.feed) { #expect(url.path == root.appendingPathComponent("target/audio-fixture/sweep.wav").path) }
+        #expect(a.feed.source == (name == "visualizer-output.json" ? .output : .input))
     }
 }
 
@@ -426,6 +430,10 @@ private func feed(_ json: String) throws -> FeedConfig {
     #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "initial": 0}"#) }
     #expect(throws: (any Error).self) { try feed(#"{"feed": "command", "command": "x", "file": "a.wav"}"#) }
     #expect(throws: (any Error).self) { try feed(#"{"feed": "system", "metric": "cpu", "bands": 8}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "source": "speakers"}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "file": "a.wav", "source": "output"}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "audio", "file": "a.wav", "source": "input"}"#) }
+    #expect(throws: (any Error).self) { try feed(#"{"feed": "command", "command": "x", "source": "output"}"#) }
     #expect(throws: (any Error).self) {
         try widget(#"{"name": "v", "source": "v.ps", "signals": {"a": {"feed": "audio"}, "b": {"feed": "audio"}}}"#)
     }

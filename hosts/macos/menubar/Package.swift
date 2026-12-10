@@ -11,7 +11,8 @@ import PackageDescription
 let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
 let staticLib = "\(root)/target/release/libpsanim_ffi.a"
-// Embedded in the binary (no bundle): the microphone usage string (#176).
+// Embedded in the binary (no bundle): the microphone usage string (#176)
+// and the system audio recording one (#199).
 let infoPlist = "\(root)/hosts/macos/menubar/Info.plist"
 
 let package = Package(

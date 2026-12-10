@@ -169,7 +169,7 @@ A feed:
 | `default` | The value for text the map does not name. Without it, such text is an error. |
 | `initial` | The value before the first poll answers. |
 | `metric`, `interface` | A `system` feed: what it reads (below), and for `net_in` and `net_out` one interface (`en0`, or a virtual one such as `utun4`) instead of the sum below. |
-| `file`, `bands`, `play`, `loop` | An `audio` feed: a sound file instead of the microphone, how many bands (default 16, 1 to 64), whether a file is played aloud (default true) and whether it starts again at its end (default true). |
+| `file`, `source`, `bands`, `play`, `loop` | An `audio` feed: a sound file instead of the microphone; without a file, what it hears (`source`: `input`, the microphone, the default, or `output`, what the Mac plays, macOS 14.2 and later: "The audio feed" below); how many bands (default 16, 1 to 64), whether a file is played aloud (default true) and whether it starts again at its end (default true). |
 | `file`, `format`, `window`, `slots`, `replay`, `stale` | A `file` feed: the file (relative to the config file, `~` expanded), how its lines are read (`agents`, the only format so far and the default), the seconds its `started` and `finished` counts span (default 10), how many agents are drawn at once (default 8, 1 to 32), whether to play the file from its first line at the widget's start instead of following its end (default false), and the seconds after which an agent still running is forgotten (default 7200). Its `every` defaults to 0.5 (at least 0.1). |
 | `record` | Keep every reading with its time, so the movie can read the past (`signalago`, `signalseries`, `signalbetween`), instead of holding the latest value. Default true for a `system` feed, false otherwise. The host keeps the last 300 readings of each recorded signal and gives them to a movie it loads later (the panel, a reload). |
 
@@ -310,6 +310,25 @@ first sound comes.
   device. The analysis hears the mean of all the device's channels; the
   waveform banks are its first two (a mono input gives the same on both
   sides).
+- **From what the Mac plays** (`"source": "output"`, #199, opt-in): every
+  app's sound, as the speakers or headphones get it, so a visualizer
+  hears the music and not the room. A Core Audio process tap
+  (`AudioHardwareCreateProcessTap`, macOS 14.2 and later; a global stereo
+  tap, `CATapDescription(stereoGlobalTapButExcludeProcesses: [])`) in a
+  private aggregate device clocked by the default output device, read by
+  an IO block that hands each buffer over as the microphone's sink node
+  does (`Sources/psanim-menubar/SystemOutput.swift`). The tap and the
+  aggregate are private (no other app sees them; Audio MIDI Setup does
+  not list them) and are destroyed when the feed stops: nothing is
+  installed and no setting is changed. Choosing another output, or
+  plugging in headphones, restarts the feed. Its first start is expected to ask
+  for system audio recording permission; the binary's `Info.plist` carries
+  the `NSAudioCaptureUsageDescription` string for it. There is no public
+  call to ask first or to check the answer, and a refusal is expected to
+  give silence rather than an error, so the panel cannot say "refused":
+  the bars just stay still. Below macOS 14.2 the feed says so in the
+  panel and on stderr. **Not run yet**: "System output: what the spike
+  found" below.
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
   anything `AVAudioFile` reads (tried: 16-bit and 32-bit float WAV, AIFF,
   AAC in M4A), its first two channels, at most its first 6 minutes (kept in memory, 138 MB
@@ -345,8 +364,52 @@ are not frame triggers: a widget draws at its `fps`, reading the newest.
 The host keeps the last 300 rows (3 s) for a movie loaded later.
 
 `--render-once` analyzes a file feed from its start to `--at` at once,
-without playing it, and never opens the microphone (no prompt in a
-headless run).
+without playing it, and never opens the microphone or the system output
+(no prompt in a headless run).
+
+### System output: what the spike found
+
+#199 asked which API captures what the Mac plays, on which macOS, behind
+which prompt, and whether a bare SwiftPM binary is enough. What was done:
+the SDK headers were read (Command Line Tools SDK, macOS 27.2.1 on an M4
+Mac), the tap code was compiled and its config tested, and nothing was
+started: creating a tap and starting it raise a permission prompt only a
+person can answer, so no agent run opened the system output.
+
+| Way | macOS | Prompt | Notes |
+|---|---|---|---|
+| Core Audio process tap (chosen) | 14.2 and later (`AudioHardwareCreateProcessTap` in `CoreAudio/AudioHardwareTapping.h`; the open-source AudioCap sample, github.com/insidegui/AudioCap, says 14.4) | System audio recording, under Privacy & Security (the prompt and the setting's exact names not seen here). Needs `NSAudioCaptureUsageDescription` in `Info.plist` | Audio only, no screen. No public call to request or check the permission: it is asked at the first `AudioDeviceStart`. |
+| ScreenCaptureKit audio (`SCStreamConfiguration.capturesAudio`) | 13 and later | Screen Recording, the whole screen's permission, for sound alone | Needs a display or window filter and a running stream; heavier and asks for more than the feed needs. Not used. |
+| A loopback device (BlackHole, Loopback) as the default input | any | The microphone's (the feed's `input`) | Installs an audio driver and changes the Mac's output routing (a multi-output device to keep hearing it). The way below macOS 14.2. Not tried: nothing was installed. |
+
+**A bare binary or an `.app`?** The microphone's answer applies: the
+binary embeds its `Info.plist` in its `__TEXT,__info_plist` section
+(`otool -s __TEXT __info_plist`), and the prompt is expected to name the
+app that started it, Terminal for instance, which then holds the
+permission for everything it starts. Whether macOS accepts the embedded
+plist for this prompt, or needs an `.app` bundle, is what the owner's
+run below decides.
+
+**What a person must check** (the issue's perceptual check):
+
+1. `hosts/macos/build.sh`, then, from Terminal:
+   `hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/visualizer-output.json --stats --open-panel visualizer`
+2. Note the prompt: whether it comes at all, the app it names, the
+   string it shows. Allow it.
+3. Headphones on, music playing (Music, a browser), the room silent: the
+   menu-bar bars and the panel's should move with the music, and
+   `--stats` should show about 100 audio rows a second.
+4. Pause the music: the bars rest. Unplug the headphones (or choose
+   another output): the feed restarts and the bars move again.
+5. To see a refusal: in System Settings > Privacy & Security, find where
+   the step 2 permission was recorded (write its name here), turn off the
+   app that started it, run again.
+   Expected: the bars stay still with no error. If instead an error
+   shows, or the run at step 2 never asked, write it here.
+
+If the embedded plist is not enough (no prompt and silence, or a
+crash), the next step is an `.app` bundle for the host, a separate
+issue.
 
 ## The audio visualizer
 
@@ -1228,7 +1291,11 @@ Xcode; Swift Testing ships with them), one external display at scale
   was not heard either (the runs were muted). The owner's check: run
   `examples/visualizer.json` from Terminal with `--stats --open-panel
   visualizer`, allow the microphone, play music, then stay quiet.
-- System output (what the Mac plays, without the microphone) is #199.
+- **System output (`"source": "output"`, #199) has not been run.** It
+  compiles and its config is tested; the tap, the aggregate device, the
+  prompt, its wording, a refusal, the device-change restart and the
+  latency were none of them seen. The owner's steps are in "System
+  output: what the spike found".
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at
   on an unlocked screen, so these are untested: the clock's legibility on
