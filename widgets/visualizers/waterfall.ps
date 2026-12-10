@@ -177,12 +177,33 @@ ifelse
   ifelse
 } def
 
-% The frame around the panel's wall: its labels.
+% The frame around the panel's wall: its labels, and the time on it. A
+% faint line every half second across the wall, at a fixed age (the rows
+% slide past them), with the seconds named in the margin, and the wall's
+% top edge, where the rows enter, lit a little (wfguides). The lines are
+% drawn over the cells, faint, the same in music and in quiet, so silence
+% is an instrument waiting and not an empty panel, and the quiet flip
+% changes nothing in them (#461).
 /wflabels {
   /Helvetica findfont 7 selectfont  0.45 0.6 0.55 setrgbcolor
   wfx0 wfytop 3 add moveto (now) show
   wfx0 3 moveto (bass) show
   wfx0 wfcols wfcolw mul add (treble) stringwidth pop sub 3 moveto (treble) show
+  /Helvetica findfont 6 selectfont
+  [ 1 (1 s) 2 (2 s) ] aload pop 2 {            % the wall is 2 s from top to bottom
+    /wfsec exch def
+    wfytop wfybot sub 2 div mul wfytop exch sub 2 sub
+    wfx0 3 sub wfsec stringwidth pop sub exch moveto wfsec show
+  } repeat
+} def
+/wfguides {
+  /wfwallw wfcols wfcolw mul def
+  gsave
+    wflut 10 get aload pop setrgbcolor 0.45 setalpha
+    1 1 3 { wfytop wfybot sub 4 div mul wfytop exch sub wfx0 exch 0.35 sub wfwallw 0.7 rectfill } for
+    wflut 16 get aload pop setrgbcolor 0.6 setalpha
+    wfx0 wfytop 0.8 sub wfwallw 0.8 rectfill
+  grestore
 } def
 
 % The bands the wall's rows are made of: for every band the readings on the
@@ -247,7 +268,7 @@ ifelse
   audioquiet {
     wfrest
     compact 0 eq {
-      wflabels
+      wflabels wfguides
       /audio.level hassignal not {
         /Helvetica findfont 11 selectfont 0.6 setgray
         wfx0 wfcols wfcolw mul 2 div add (no audio feed) stringwidth pop 2 div sub height 2 div 4 add moveto (no audio feed) show
@@ -256,5 +277,6 @@ ifelse
   } {
     compact 0 eq { wfrest wflabels } if
     wfdraw
+    compact 0 eq { wfguides } if
   } ifelse
 } def
