@@ -56,9 +56,8 @@
 % draws a flat line and sleeps. Well inside the 33 ms of the declared 30 fps,
 % which the macOS host held for the menu-bar view of a real song (analysed
 % from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
-% The panel was not timed open in the host. The label's own 72 reads of the past
-% (sclabelgain) cost about 0.2 ms a frame more (medians of three runs of bench on a
-% busy Mac, about 1.2 ms before and 1.4 after, so a rough figure).
+% The panel was not timed open in the host. The label reads its 22 readings of the
+% past (sclabelgain) in one signalbetween.
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize), the screen spread over all of it. The menu bar keeps 40 by 20.
@@ -95,15 +94,6 @@ ifelse
     /audio.level scj scstep mul signalago  scj scstep mul scfall mul sub max
   } for
 } def
-% t screcentat -> the same as of the fixed moment t (a quiet frame may ask)
-/screcentat {
-  /scat exch def
-  0
-  0 1 screach 1 sub {
-    /scj exch def
-    /audio.level scat scj scstep mul sub signalat  scj scstep mul scfall mul sub max
-  } for
-} def
 
 % The gain for a loudest level: 1 where the loudest sound fills the screen, up to
 % the limit where it is very quiet. The level is a decibel scale (docs/audio.md,
@@ -133,10 +123,21 @@ ifelse
 /scsteps [ 1 2 5 10 20 40 ] def
 /scquietfor 1.5 def                    % pkaudio's /QuietFor, which scope leaves as it is
 /scgrid5 { 0.5 div floor 0.5 mul } def
+% The six moments' memories overlap (twelve readings 0.1 s apart each, the
+% moments 0.2 s apart), so they are all made of 22 readings back from t, which
+% are read at once: one signalbetween, at fixed times, so a quiet frame may ask.
 % t sclabelgain -> the step
 /sclabelgain {
   /sct exch def
-  0  0 1 5 { 0.2 mul sct exch sub screcentat scgainfor log add } for  6 div  /scgl exch def
+  /scrd /audio.level sct 2.1 sub sct 22 signalbetween def   % oldest first, t last
+  0  0 1 5 {
+    /sck exch def
+    0  0 1 screach 1 sub {             % the memory as of t - 0.2 k, as screcent's
+      /scj exch def
+      scrd 21 sck 2 mul sub scj sub get  scj scstep mul scfall mul sub max
+    } for
+    scgainfor log add
+  } for  6 div  /scgl exch def
   /scbest 1 def  /scbd 99 def
   scsteps { /scrg exch def  scrg log scgl sub abs dup scbd lt { /scbd exch def /scbest scrg def } { pop } ifelse } forall
   scbest
