@@ -46,8 +46,9 @@ box [0 7] [0 100] plotframe
   ground
   box [0 7] [0 100] plotframe
   << /Draw 0 0.8 ramp /XNames names /YValues [0 25 50 75 100] /Size 20 >> plotaxes
-  values << /Grow t0 t1 ramp /Stagger stagger /Size 22
-            now endt ge { /Accent [ topi ] /Roles [ /accent2 ] } { /Role /accent } ifelse >> bars
+  values << /Grow t0 t1 ramp /Stagger stagger /Size 22 >> bars
+  % at the end the tallest turns gold and the rest dim, over half a second
+  endt dup 0.5 add ramp { values << /Size 22 /Accent [ topi ] /Roles [ /accent2 ] >> bars } faded
   /fg ink /title 26 face
   0 0.6 ramp { 640 640 moveto (Rain this week, mm (made-up numbers)) showcenter } faded
   /accent2 ink /body 22 face

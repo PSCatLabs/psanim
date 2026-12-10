@@ -812,8 +812,9 @@ is the tallest bar, and nothing sounds between one bar's note and the
 next bar's rise. A person has not yet named the tallest bar with eyes
 shut.
 
-The cue's third element is the options dictionary of `sound`, not #194's
-gain number; `/Cues` can take both.
+The cue's third element is the options dictionary of `sound`, where
+#194 plans a gain number and leaves pitch out: whether `/Cues` takes this
+shape is open (#194).
 
 ## What was run
 

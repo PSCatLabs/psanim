@@ -346,7 +346,7 @@
   } { null } ifelse def
   % the state step keeps
   /Clicks 0 def /LastShot -99 def /PressT -99 def /Shots 0 def /ShotAt -99 def /Shot false def
-  /Holding false def /Level 0 def /Streamed false def /.md false def /.pins 0 def
+  /Holding false def /Level 0 def /Streamed false def /.md false def /.pins 0 def /.fan [ -1e9 0 ] def
   /Owed 0 def /Pend [] def /Flights [] def /LastBusy 0 def /TrayT 0 def
   /Modes 8 dict def
   /SpinAngle [ Spinners { pop 0 } forall ] def /.spinw [ Spinners { pop 0 } forall ] def
@@ -456,16 +456,25 @@
     /Pan m_ p_ /From get 0 get .pkpan >> .pksound
   end
 } bind def
-% the jackpot's fanfare: a rising arpeggio of chimes, ticks after the mode starts
+% the jackpot's fanfare: a rising arpeggio of chimes, [seconds Hz length] after the mode starts
 /.pkfan [ [0 784 0.7] [0.11 988 0.7] [0.22 1175 0.7] [0.33 1568 2.2] ] def
-% m .pkfanfare -
+% m .pkfanfare -     each note once, on the first tick at or after its time: a jackpot
+%                    started after this tick's call (by the movie's own step) still
+%                    gets its first note, a tick late; a new jackpot starts it again
 /.pkfanfare {
   .pksd begin /m_ exch def
-  m_ /Sound get {
-    /k_ m_ /jackpot pachinkomodetime steprate mul round cvi def   % ticks into the jackpot (negative: none)
-    .pkfan { aload pop /l_ exch def /f_ exch def
-      steprate mul round cvi k_ eq { m_ /chime << /Pitch f_ /Length l_ /Gain 0.45 >> .pksound } if
-    } forall
+  m_ /Sound get m_ /Modes get /jackpot known and {
+    /s_ m_ /Modes get /jackpot get 0 get def                   % when it began
+    m_ /.fan get 0 get s_ ne { m_ /.fan [ s_ 0 ] put } if      % [start next-note]
+    /k_ now s_ sub steprate mul round cvi def                  % ticks into it
+    { m_ /.fan get 1 get dup .pkfan length lt
+        { .pkfan exch get dup 0 get steprate mul round cvi k_ le
+            { aload pop /l_ exch def /f_ exch def pop
+              m_ /chime << /Pitch f_ /Length l_ /Gain 0.45 >> .pksound
+              m_ /.fan get dup 1 get 1 add 1 exch put }
+            { pop exit } ifelse }
+        { pop exit } ifelse
+    } loop
   } if
   end
 } bind def
