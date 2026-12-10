@@ -13,9 +13,8 @@
 %   16 beats       the formation changes (16 audiopattern): all together,
 %                  a wave rippling down the line, partners (pairs lean in,
 %                  hold hands, hearts float up), a parade (hands linked, a
-%                  step a beat, walking off one edge into the dark and back
-%                  on out of the other; they walk home over the next eight
-%                  beats)
+%                  step a beat, walking off one edge and back on the other;
+%                  they walk home over the next eight beats)
 %   the spectrum   lights the dance floor's tiles, a band a column
 %   beats          send notes floating up (hearts, when in pairs)
 %   the treble     sparkles in the air
@@ -428,36 +427,6 @@ ifelse
   } if
 } def
 
-% The parade's wings (#530): the parade walks off one edge and back on the
-% other, so a pet is always cut by an edge; instead the sides of the stage
-% (above the floor) fade into the dark, 20 px each, and a pet walks into the wings and out
-% of the other. wp, 0 to 1, is how far they are up: they come up over the
-% parade's first step and go over the walk home's last, from the beat
-% count and how far through its step the newest beat's walk is (1 in a
-% quiet), so a quiet frame still sleeps.
-/pwings {
-  /wp form 3 eq { kin 0 eq { e } { 1 } ifelse } {
-    form 0 eq pat 0 gt and kin 8 lt and { kin 7 eq { 1 e sub } { 1 } ifelse } { 0 } ifelse
-  } ifelse def
-  wp 0 gt {
-    % Twenty layers, from the full 20 px down to the outermost one, each a
-    % whole pixel narrower than the last, so their edges meet on pixels
-    % and leave no seam: layer k (k px wide) adds just enough to bring
-    % the dark at its inner pixel up to (1 - (k - 0.5)/20)^2 of full. Over
-    % the stage only: the floor's lit tiles, which show the spectrum, keep
-    % their edges.
-    /wprev 0 def
-    0.085 0.06 0.13 setrgbcolor                             % the background
-    20 -1 1 { /wk exch def
-      /wt 1 wk 0.5 sub 20 div sub dup mul wp mul def
-      1 1 wt sub 1 wprev sub div sub setalpha
-      /wprev wt def
-      0 floory 2.8 sub wk 180 rectfill  360 wk sub floory 2.8 sub wk 180 rectfill
-    } for
-    1 setalpha
-  } if
-} def
-
 /panel {
   dancefloor
   quiet not { sparkles notes } if
@@ -472,11 +441,6 @@ ifelse
     x pose i drawpet
     x 332 gt { x 360 sub pose i drawpet } if
     x 28 lt { x 360 add pose i drawpet } if
-  } for
-  pwings                % over the pets, under the z's (#530)
-  0 1 5 { /i exch def
-    /x i 60 mul 30 add sh add cl 7 mul i 2 mod 0 eq { 1 } { -1 } ifelse mul add def
-    x 360 ge { /x x 360 sub def } if
     % a z once the eyes have shut, coming in as they drop off
     /za quiet { 1 } { settle 0.6 sub 2.5 mul 0 max } ifelse def
     za 0 gt {
