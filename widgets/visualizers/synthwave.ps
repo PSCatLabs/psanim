@@ -8,7 +8,7 @@
 %   the grid       its speed is the energy: the lines travel in at about
 %                  1.7 units a second in a soft passage and 3 when it is
 %                  loud, and each beat jolts the whole grid forward and
-%                  brightens it (a brighter cyan, not a paler colour)
+%                  brightens it (a lighter cyan, still cyan, not pink)
 %   the sun        swells on the beat (and, in the menu bar, with the bass);
 %                  its stripes drift down at a speed that follows the energy too
 %   the mountains  the 16 bands, mirrored, bass in the middle, each peak
@@ -79,7 +79,7 @@ compact 1 eq {
 /flrnear [0.03 0.0 0.1] def     /flrhor [0.32 0.03 0.38] def
 /mtnfill [0.05 0.0 0.13] def    /rim [1.0 0.25 0.75] def
 /gridc [0.15 0.85 1.0] def      /kickc [1.0 0.7 0.95] def
-/gridkick [0.55 0.97 1.0] def   % the grid on a beat: brighter, still its own cyan
+/gridkick [0.55 0.97 1.0] def   % the grid on a beat: lighter, still cyan, not pink
 /starc [0.8 0.9 1.0] def
 % u c0 c1 mixc -> -     set the colour u of the way from c0 to c1
 /mixc { between aload pop setrgbcolor } bind def
