@@ -534,8 +534,8 @@ hierarchy). Three parts:
   match the feed's) and dim after, for 60 s (`/Done`) or until another
   agent needs the slot. So a bar's left end says when an agent started and
   its length how long it ran, on one scale for every lane. While an
-  agent's stop is held (below) its bar stops at the stop and its lane
-  says how long it ran, in grey, until the finish turns it green. Idle,
+  agent's stop is held (below) it is drawn as running; when the finish
+  comes its bar ends at its last stop. Idle,
   it promises its picture with `steadyfor` until the next thing that would
   change it, so the engine sleeps through its frames; in the panel, while
   finished lanes still show, that is until the lanes have moved by a
@@ -1351,7 +1351,10 @@ Xcode; Swift Testing ships with them), one external display at scale
   and 60 s with the base commit's host and this one, and two reviewers
   with no context compared them blind (folders shuffled, labels swapped):
   both preferred this one in every state, for the check mark in greyscale
-  and the timeline lanes.
+  and the timeline lanes. A second round tried drawing a held stop (its
+  bar and clock stopped at the stop, "ran" in grey while still counted
+  as running); both reviewers found the rows contradicting the count, so
+  that was dropped and the widget is the one the first round passed.
 
 ## Not verified, and limits
 

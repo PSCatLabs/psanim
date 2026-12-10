@@ -11,8 +11,9 @@
 %   agents.since.K     the movie time slot K's agent started
 %   agents.until.K     the movie time it was shown finished (its last stop
 %                      plus the feed's `settle`, the agents.finish event's time)
-%   agents.ran.K       the seconds it ran, start to last stop; set while
-%                      slot K still runs if its stop is being held (settle)
+%   agents.ran.K       the seconds it ran, start to last stop (set already
+%                      while its stop is held; this widget reads it once
+%                      the slot is finished)
 % and the event tracks agents.start and agents.finish.
 %
 % /Compact 1 (the menu bar): an orb. Idle, a quiet grey ring. Working, an
@@ -207,18 +208,13 @@ ifelse
     st k get 1 eq {
       /age now si k get sub def
       % its bar from its start to now; the token at its head grows in,
-      % then breathes while its agent works. Stopped, with the stop held
-      % in case another follows (agents.ran.K above 0), the head stays at
-      % the stop and the lane says how long it ran, not yet green.
-      /held rn k get 0 gt def
-      /xh held { si k get rn k get add tx } { x1 } ifelse def
+      % then breathes while its agent works
       gsave amber rgb 0.7 setalpha tr 0.7 mul setlinewidth 1 setlinecap
-      si k get tx y moveto xh y lineto stroke grestore
+      si k get tx y moveto x1 y lineto stroke grestore
       /b now 360 mul 2.4 div k 40 mul add sin 0.5 mul 0.5 add def
-      gsave amber rgb 0.25 b 0.2 mul add setalpha xh y tr 1.7 mul disc grestore
-      amber rgb xh y tr age popin div easeout mul disc
-      /muted ink /body 10 face xr y 3.5 sub moveto
-      held { (ran ) rn k get } { (running ) age } ifelse hms strcat showright
+      gsave amber rgb 0.25 b 0.2 mul add setalpha x1 y tr 1.7 mul disc grestore
+      amber rgb x1 y tr age popin div easeout mul disc
+      /muted ink /body 10 face xr y 3.5 sub moveto (running ) age hms strcat showright
     } if
     st k get 2 eq {
       /dt now un k get sub def
