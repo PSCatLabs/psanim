@@ -170,10 +170,11 @@ ok  cli::help) def
 /ttyopts { << /Plan session /Font crtface /Rows 16 /Cols 44 /Hold hold /PowerOn 0.8 >> } def
 /tty  /terminal << /Seed 5 /Params ttyopts dup /Persistence 0.45 put >> instance
 /ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
+% each stage from the Enter that starts it to the line that ends it (pipe2 runs on a clock from tt2)
 /pipe1 /pipeline << /Params << /Stages [(build) (test) (ship)] /Fail 1
-          /Times [ tb tt tf tf 0.9 add ] >> >> instance
+          /Times [ [tb tbarend] [tt tf] [tf tf 0.9 add] ] >> >> instance
 /pipe2 /pipeline << /Params << /Stages [(build) (test) (ship)]
-          /Times [ -1 0 tp 0.3 add tt2 sub ts tt2 sub ] >> >> instance
+          /Times [ [tb tt2 sub tbarend tt2 sub] [0 tp 0.3 add tt2 sub] [td tt2 sub ts tt2 sub] ] >> >> instance
 % the dots and the bars show what the screen shows: each test comes in, and each step of a bar
 % is reached, when the screen prints it (/Times), on the movie's clock
 /dots0 /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value -1 >> >> instance  % not started

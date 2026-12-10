@@ -33,9 +33,12 @@ The session is one array of items, made into a plan with `sessionplan`:
 /tf session /failed planmark def        % and when the last line was out
 ```
 
-The pipeline is timed from those marks (`/Times [ tb tt tf ... ]`), so
-changing a typing speed or adding a line to the output moves it with
-them. The terminal is given the plan (`/Plan session`) rather than the
+The pipeline is timed from those marks, a start and an end for each
+stage (`/Times [ [tb tbarend] [tt tf] ... ]`): each stage runs from the
+Enter that starts it to the line that ends it, so the build chip passes
+as `build ok` prints and the ship chip waits, idle, while `./deploy
+--prod` is typed (#222). Changing a typing speed or adding a line to the
+output moves it with them. The terminal is given the plan (`/Plan session`) rather than the
 script, so the movie and the screen agree on every time.
 
 The bar and the dots go further: they read the plan itself. A plan is
