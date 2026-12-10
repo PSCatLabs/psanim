@@ -217,7 +217,7 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
     fs::write(
         &slow,
         "<< /Size [64 48] /Duration 600 /FPS 10 >> animation\n\
-         /scene { 0 1 20000 { pop } for 1 0 0 setrgbcolor 0 0 64 48 rectfill } def\n",
+         /scene { 0 1 2000000 { pop } for 1 0 0 setrgbcolor 0 0 64 48 rectfill } def\n",
     )
     .unwrap();
     let red = movie(&d, "red.ps", "1 0 0", None);
@@ -239,13 +239,24 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
             }
         };
         let before = (listing(&d), snapshot(&out));
-        let mut child = Command::new(env!("CARGO_BIN_EXE_psanim"))
-            .arg("render")
-            .arg(&slow)
-            .args(["-q", "-o"])
-            .arg(&out)
-            .spawn()
-            .unwrap();
+        // Killed if an assert fails, so no render is left running.
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut reaped = Reaped(
+            Command::new(env!("CARGO_BIN_EXE_psanim"))
+                .arg("render")
+                .arg(&slow)
+                .args(["-q", "-j", "1", "-o"])
+                .arg(&out)
+                .spawn()
+                .unwrap(),
+        );
+        let child = &mut reaped.0;
         // Wait until it has begun writing: its temporary file is there.
         let in_dir = if out.is_dir() { out.clone() } else { d.clone() };
         let started = Instant::now();
@@ -272,10 +283,10 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
             if let Some(s) = child.try_wait().unwrap() {
                 break s;
             }
-            if started.elapsed() > Duration::from_secs(60) {
-                let _ = child.kill();
-                panic!("{name}: the render did not stop");
-            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{name}: the render did not stop"
+            );
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");

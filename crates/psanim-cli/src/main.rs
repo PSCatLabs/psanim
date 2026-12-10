@@ -169,7 +169,12 @@ fn main() -> ExitCode {
     }
     // The commands that write outputs stop cleanly on Ctrl-C: no temporary
     // file is left and no target is touched (#449).
-    if matches!(command.as_str(), "frame" | "sheet" | "render" | "catalog") {
+    let writes = match command.as_str() {
+        "frame" | "sheet" | "render" => true,
+        "catalog" => rest.iter().any(|a| a == "--sheet"),
+        _ => false,
+    };
+    if writes {
         interrupt::install();
     }
     let result = match command.as_str() {

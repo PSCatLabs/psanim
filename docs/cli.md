@@ -177,7 +177,8 @@ Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
 ffmpeg and commits nothing more, then ends the process as the signal would
 (a shell sees an interrupted command); a second Ctrl-C ends it at once. A
 signal the run was started with ignored (`nohup`, a background job of a
-script) stays ignored. A run killed outright (SIGKILL, a crash, power) can
+script) stays ignored. Tested on Unix with SIGINT and SIGTERM; the
+Windows handler (Ctrl-C and Ctrl-Break) is built but has not been run. A run killed outright (SIGKILL, a crash, power) can
 leave its `.psanim-*` file or directory behind; the number in its name is
 the process id, and it is safe to delete once that process is gone.
 ffmpeg's log is `psanim-ffmpeg-PID-N.log` in the system's

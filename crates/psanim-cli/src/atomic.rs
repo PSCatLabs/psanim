@@ -183,8 +183,20 @@ impl StagedDir {
             .map(|e| e.map(|e| e.file_name()))
             .collect::<io::Result<Vec<_>>>()?;
         names.sort();
-        for name in names {
-            replace(&self.tmp.join(&name), &resolve(&self.target.join(&name))?)?;
+        let targets = names
+            .iter()
+            .map(|n| resolve(&self.target.join(n)))
+            .collect::<io::Result<Vec<_>>>()?;
+        // A frame the user may not write is refused, as [`Staged`] does,
+        // before any frame is moved.
+        #[cfg(unix)]
+        for to in &targets {
+            if fs::metadata(to).is_ok() {
+                OpenOptions::new().write(true).open(to)?;
+            }
+        }
+        for (name, to) in names.iter().zip(&targets) {
+            replace(&self.tmp.join(name), to)?;
         }
         Ok(())
     }
@@ -362,6 +374,25 @@ mod tests {
             ["frame_00000.png", "frame_00001.png", "notes.txt"]
         );
         assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"new0");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_directory_refuses_a_read_only_frame_before_moving_any() {
+        let d = dir("stagedir-ro");
+        fs::write(d.join("frame_00001.png"), b"old1").unwrap();
+        let mut ro = fs::metadata(d.join("frame_00001.png"))
+            .unwrap()
+            .permissions();
+        ro.set_readonly(true);
+        fs::set_permissions(d.join("frame_00001.png"), ro).unwrap();
+        let s = StagedDir::create(&d).unwrap();
+        fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
+        fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
+        assert!(s.commit().is_err());
+        assert_eq!(names(&d), ["frame_00001.png"]);
+        assert_eq!(fs::read(d.join("frame_00001.png")).unwrap(), b"old1");
         fs::remove_dir_all(&d).unwrap();
     }
 
