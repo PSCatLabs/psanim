@@ -141,7 +141,8 @@ tall {
   } enters
   (NOTHING) noth-box 0 0 capset stringwidth pop currentpoint pop add /rx exch def
   /display 5.2 vmin face /fg ink  /ry noth-box 1 get 8 vmin sub def
-  2 b [/rise 0.3] { rx (IS REMEMBERED.) stringwidth pop sub ry moveto (IS ) show } enters
+  % IS stays while the outline holds, and blurs out while the outline undraws
+  2 b 7.9 b { [/focus 0.45] { [/rise 0.3] { rx (IS REMEMBERED.) stringwidth pop sub ry moveto (IS ) show } entering } leaving } during
   2 b 4 b { [/fade 0.01] { [/rise 0.3] { rx (REMEMBERED.) stringwidth pop sub ry moveto (REMEMBERED.) show } entering } leaving } during
   4 b {
     rx (REMEMBERED.) stringwidth pop sub ry moveto
