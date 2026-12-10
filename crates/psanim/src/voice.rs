@@ -63,7 +63,7 @@ pub const VOICES: &[VoiceInfo] = &[
     VoiceInfo {
         name: "pluck",
         keys: &["Gain", "Pitch", "Length"],
-        doc: "a plucked string at /Pitch (330 Hz), dying away over /Length (1 s)",
+        doc: "a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner",
     },
     VoiceInfo {
         name: "chime",
@@ -267,6 +267,11 @@ pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, Vo
             "/Pitch {pitch} Hz is too high for {rate} samples a second (below {nyquist})"
         )));
     }
+    if voice.name == "thud" && 1.8 * pitch >= nyquist {
+        return Err(VoiceError::new(format!(
+            "/Pitch {pitch} Hz is too high for a thud at {rate} samples a second: it starts at 1.8 × /Pitch, which must be below {nyquist}"
+        )));
+    }
     if reads("From") && from >= nyquist {
         return Err(VoiceError::new(format!(
             "/From {from} Hz is too high for {rate} samples a second (below {nyquist})"
@@ -422,7 +427,10 @@ fn pluck(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
     let period = sr / pitch;
     let m = (period - 0.6).floor();
     let frac = period - 0.5 - m; // in [0.1, 1.1)
-    let c = (1.0 - frac) / (1.0 + frac);
+    // The all-pass's phase delay is `frac` at the note itself, not only
+    // at low frequencies: c = sin((1 − d)ω/2) / sin((1 + d)ω/2).
+    let half = pitch / (2.0 * sr); // ω/2, in cycles
+    let c = sin2pi((1.0 - frac) * half) / sin2pi((1.0 + frac) * half);
     let m = m as usize;
     let loss = exp(ln(0.01) * period / (length * sr));
     let mut noise = Noise::new(0x706c_7563_6b00);
@@ -434,6 +442,12 @@ fn pluck(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
             soft
         })
         .collect();
+    // With no mean: the loop keeps a constant almost unchanged, which
+    // would sound as an offset and a step at the end.
+    let mean = line.iter().sum::<f64>() / m as f64;
+    for v in &mut line {
+        *v -= mean;
+    }
     let mut at = 0;
     let (mut prev, mut ap_x, mut ap_y) = (0.0, 0.0, 0.0);
     let mut out = Vec::with_capacity(n);
@@ -843,8 +857,8 @@ mod tests {
         for v in VOICES {
             let o = VoiceOptions {
                 length: Some(MIN_LENGTH),
-                pitch: Some(2000.0),
-                from: Some(1000.0),
+                pitch: Some(1000.0),
+                from: Some(500.0),
                 ..Default::default()
             };
             let x = render(v.name, &o, MIN_RATE).unwrap();
@@ -864,6 +878,7 @@ mod tests {
         assert!(e("tone", r#"{"Gain": 2}"#, 48000).contains("/Gain 2"));
         assert!(e("tone", r#"{"Pitch": 30000}"#, 48000).contains("/Pitch"));
         assert!(e("tone", r#"{"Pitch": 5000}"#, 8000).contains("too high"));
+        assert!(e("thud", r#"{"Pitch": 3000}"#, 8000).contains("1.8 × /Pitch"));
         assert!(e("tone", r#"{"Length": 60}"#, 48000).contains("/Length"));
         assert!(e("glide", r#"{"Length": 6, "Hold": 6}"#, 48000).contains("over 10"));
         assert!(e("tone", r#"{"Volume": 1}"#, 48000).contains("unknown voice option Volume"));
@@ -918,6 +933,7 @@ mod tests {
                 ("pluck", 330.0, 0.05),
                 ("pluck", 196.0, 0.05),
                 ("pluck", 1046.5, 0.02),
+                ("pluck", 2093.0, 0.02),
                 ("chime", 880.0, 0.05),
             ] {
                 let o = VoiceOptions {

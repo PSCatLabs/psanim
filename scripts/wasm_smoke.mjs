@@ -199,6 +199,9 @@ for (const line of voiceCases) {
 assert.deepEqual(engine.voiceNames().slice(0, 3), ["click", "tick", "thud"]);
 assert.throws(() => engine.voice("boing"), (e) => e.info.kind === "voice" && /no built-in voice boing/.test(e.message));
 assert.throws(() => engine.voice("tone", { Gain: 2 }), /\/Gain 2/);
+for (const rate of [48000.5, 4295015296, -4294919296, NaN]) {
+  assert.throws(() => engine.voice("tone", {}, rate), (e) => e.info.kind === "voice", `rate ${rate} is refused, not wrapped`);
+}
 // The pk libraries (#41): compiled into the module with include_str!, so a
 // movie that says `/pkmotion use` needs no file. Each one runs here, and
 // what is checked is a picture or a value, not that the call returned.

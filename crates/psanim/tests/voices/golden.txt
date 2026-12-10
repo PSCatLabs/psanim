@@ -8,8 +8,8 @@ thud	48000	{}	21600	5ae7d458
 thud	44100	{}	19845	849f9515
 knock	48000	{}	8640	b0ea8c4e
 knock	44100	{}	7938	ce76fe4f
-pluck	48000	{}	48000	d03a43a6
-pluck	44100	{}	44100	5864a969
+pluck	48000	{}	48000	6e650ded
+pluck	44100	{}	44100	03dffbfb
 chime	48000	{}	86400	7f0b11db
 chime	44100	{}	79380	ff295f6a
 tone	48000	{}	19200	efee4438
@@ -22,8 +22,8 @@ click	22050	{"Gain":0.25}	265	f4d2efbf
 tick	48000	{"Gain":0.25,"Pitch":3200}	2400	40a60215
 thud	48000	{"Gain":0.55,"Pitch":40,"Pan":-0.5}	21600	e2d7a4b9
 knock	96000	{"Pitch":300}	17280	70128604
-pluck	48000	{"Pitch":196,"Length":1.5}	72000	4e48d488
-pluck	44100	{"Pitch":1046.5,"Length":0.3}	13230	01bf10cb
+pluck	48000	{"Pitch":196,"Length":1.5}	72000	40c01f3b
+pluck	44100	{"Pitch":1046.5,"Length":0.3}	13230	f8e52421
 chime	48000	{"Gain":0.5,"Pitch":660,"Length":2.5}	120000	ab1fcdf6
 tone	48000	{"Gain":0.42,"Pitch":745.1,"Length":0.9}	43200	1cf5ceef
 tone	8000	{"Pitch":1000,"Length":0.02}	160	60944e68

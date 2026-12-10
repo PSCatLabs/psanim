@@ -224,9 +224,13 @@ export class PsAnim {
    * @returns {Float32Array} a copy, the caller's to keep
    */
   voice(name, opts = {}, rate = 48000) {
+    if (!Number.isInteger(rate) || rate < 0 || rate > 0xffffffff) {
+      const message = `sample rate ${rate} is not a whole number of samples a second`;
+      throw new PsAnimError({ phase: "voice", kind: "voice", message }, message);
+    }
     const json = JSON.stringify(opts ?? {});
     const n = this.#withString(name, (np, nn) =>
-      this.#withString(json, (op, on) => this.x.pa_voice(np, nn, op, on, rate >>> 0)));
+      this.#withString(json, (op, on) => this.x.pa_voice(np, nn, op, on, rate)));
     if (n < 0) {
       const message = this.#string(this.x.pa_out_ptr(), this.x.pa_out_len());
       throw new PsAnimError({ phase: "voice", kind: "voice", message }, message);

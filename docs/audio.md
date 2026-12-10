@@ -532,7 +532,7 @@ second.
 | `tick` | `/Gain` `/Pitch` | a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock |
 | `thud` | `/Gain` `/Pitch` | a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact |
 | `knock` | `/Gain` `/Pitch` | a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s |
-| `pluck` | `/Gain` `/Pitch` `/Length` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s) |
+| `pluck` | `/Gain` `/Pitch` `/Length` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner |
 | `chime` | `/Gain` `/Pitch` `/Length` | a bell of three partials of /Pitch (880 Hz) ringing for /Length (1.8 s), for an arrival |
 | `tone` | `/Gain` `/Pitch` `/Length` | a sine at /Pitch (440 Hz) held for /Length (0.4 s), for a value heard as pitch |
 | `glide` | `/Gain` `/Pitch` `/Length` `/From` `/Hold` | a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), then holding /Pitch for /Hold (0 s); with a hold, the rise is quieter |
@@ -551,8 +551,9 @@ rises from the axis's pitch and holds its bar's note (`barsound.ps`).
 
 The thud, tick, whoosh, chime, tone and glide are the demo's
 `cue_demo.py` recipes; `click`, `knock` (the modes of a struck wooden
-bar) and `pluck` (Karplus-Strong, tuned with an all-pass so the note is
-within 3 cents) are new. Noise comes from a fixed seed, so every
+bar) and `pluck` (Karplus-Strong, its all-pass tuned at the note itself,
+measured within 3 cents up to 2 kHz; above a few kHz the string's own
+damping leaves a short burst more than a note) are new. Noise comes from a fixed seed, so every
 `thud` is the same `thud`.
 
 **The same to the bit everywhere.** The voices use only `+ - * /`,
