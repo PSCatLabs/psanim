@@ -14,7 +14,7 @@ working directory.
 | Command | Does |
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
-| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
+| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs. |
@@ -42,7 +42,7 @@ is kept per command; past that the text ends with
 | `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
 | `--all` | every frame | check |
-| `--sweep N` | exactly N runs of 24 frames scanned for pops, and every beat start, the same on any machine | check |
+| `--sweep N` | exactly N runs of 24 frames scanned for pops, and every beat start and reel clip start, the same on any machine | check |
 
 ## Size and timing
 
@@ -255,7 +255,7 @@ typing that changes in steps between samples moves); a cut (a change that fills 
 into a string made in setup; for a `/Loop true` movie, a join whose step
 is larger than the steps beside it and than the film's other big steps;
 code before `animation` that prints or takes more than 50 ms; a blank
-frame where a storyboard beat starts; text with a character the font has
+frame where a storyboard beat or a reel's clip starts; text with a character the font has
 no glyph for, text cut off at an edge, and type too small to read. Under
 `--all`, also every local abrupt change. Notes (not problems): opening
 from or closing to the background; local abrupt changes in the default
@@ -347,6 +347,24 @@ seconds the remaining beats are left out and a note says how many. With
 starts were looked at; `--json` has it as `beat_scan` (`beats`, `skipped`,
 `ms`), and the beats themselves in `movie.beats`.
 
+**Around the reel clip starts.** A `reel`'s clips meet in the same way, and
+a clip whose procedure draws nothing for its first frame or two leaves a
+gap there. A reel is played by the frames, not declared, so `check` learns
+where its clips start from the frames it renders: each frame that draws a
+reel reports where each of its clips after the first starts (where a
+transition into it begins), in the movie's time. `check` then renders the
+five frames around each of those (at most 64; one within two frames of a
+beat start is looked at there) and warns as for a beat start, naming the
+time the clip starts. The reel's clock is taken to run at the movie's
+pace, which holds under `during`, `delayed`, `inbeat` and a component
+placed at an offset but not under `timescaled` or `reversed`, where the
+frames looked at are not the clip's start. A pure movie finds every clip
+start of a reel from the first sampled frame that draws it; a movie with
+history cannot go back, so a clip start before that frame is left out and
+a note says so. The look has its own 2 s limit like the beats', and none
+under `--sweep N`. `--json` has it as `reel_scan` (`clip_starts`,
+`looked_at`, `ms`); `--all` looks at every frame and skips it.
+
 **Text.** `check` records the text each sampled frame draws (PSCat's
 record of what `show` painted: the string, its font, its em and its box)
 and reports three things, each with the frame and the time:
@@ -358,8 +376,15 @@ and reports three things, each with the frame and the time:
   the first sampled frame that drew it.
 - text that runs past an edge of the canvas by more than a quarter of its
   em and holds there (the same string, font and box in the frame after),
-  with most of its box on the canvas. Text sliding in or out, text parked
-  off the canvas, and a string larger than the canvas are not reported.
+  with most of its box on the canvas, and whose marks reach that edge: one
+  of the lines of pixels along the edge, a quarter of the em deep (three
+  at least), holds more than one colour across the box. Text sliding in or
+  out, text parked off the canvas, and a string larger than the canvas are
+  not reported, nor text a clip or a window inside the canvas cuts before
+  the edge (an odometer's rolling digits, whose neighbours above and below
+  are clipped to the wheel's window). Each line is judged alone, so a rule
+  along the edge is not taken for ink. A string whose part past the edge
+  starts after a run of spaces wider than that strip is missed.
   Text a camera move or a strip running off the edge crops on purpose is
   declared with `/Bleed [t0 t1 ...]` in `animation`, spans of seconds:
   not reported in them.

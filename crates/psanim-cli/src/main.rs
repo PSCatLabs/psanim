@@ -67,10 +67,10 @@ USAGE
 COMMANDS
   info     Show what the program declares: size, duration, frames, mode, parameters.
   check    Load the program and render a sample of frames small. Reports errors,
-           blank frames (around each storyboard beat start too), a movie that
-           never moves, abrupt jumps, text cut off, too small or with no glyph,
-           and the cost of the heaviest frame. The first thing to run on a new
-           or edited program.
+           blank frames (around each storyboard beat start and reel clip start
+           too), a movie that never moves, abrupt jumps, text cut off, too small
+           or with no glyph, and the cost of the heaviest frame. The first thing
+           to run on a new or edited program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
   sheet    Render several frames onto one labelled contact sheet PNG.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
@@ -90,8 +90,8 @@ SELECTING FRAMES
   --count N           N frames spread evenly    (sheet, render --contact-sheet; default 12)
   --from T --to T     a time range       (sheet, render, check, bench)
   --seam N            the last N frames then the first N: a loop's join   (sheet)
-  --sweep N           scan exactly N runs of frames for pops, and every beat start,
-                      on any machine (check)
+  --sweep N           scan exactly N runs of frames for pops, and every beat start
+                      and reel clip start, on any machine (check)
 
 SIZE AND TIMING
   --scale F           pixels per canvas unit (0.5 for a half-size preview)

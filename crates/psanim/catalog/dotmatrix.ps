@@ -10,6 +10,9 @@
 % reads, smaller it is texture; /Cols 20 doubles the type. Place it with /After /hold:
 % the last picture it holds is the emptied printer after the tear, or with /Tear /none
 % the printout still in the machine.
+% The panel's labels (PWR, ON LINE, PAPER) are 12 units at the default width: placed at
+% under about three quarters of its size in a 1280x720 film they are under the type
+% floor `psanim check` holds to, so a film that shows it that small declares /TypeFloor.
 % A banner, the classic big letters printed sideways down the paper, is /Banner (HELLO):
 % each letter is a column bitmap of the pixel font, one printed line a pixel
 % row, so the page has to be turned a quarter turn to the left to read it.
@@ -465,13 +468,19 @@ tear /none eq not { finalb dotear } if
     tx strip cw mul 2 div add lp 1.7 mul yslot add 3.2 0 360 arc fill
   } forall
 } def
+% the lights on the panel, each over its label: spaced with the width, the labels as large
+% as that spacing leaves room for, up to 12 (legible where the printer is placed at
+% three quarters of its size in a 1280x720 film)
+/ledsp ww 0.09 mul def
+/labelsz ledsp 4 sub 3.6 div 12 min def
+/ledx { ledsp mul ww 0.1 mul add } def
 /leds {
   /ledc [ [1 0.2 0.15] [0.3 1 0.4] [1 0.7 0.15] ] def
   /ledon [ true tearing not tearing flashing and ] def
   0 1 2 { /lk exch def
     ledc lk get aload pop setrgbcolor
     ledon lk get { 1 } { 0.15 } ifelse setalpha
-    ww 0.1 mul lk 36 mul add yslot 52 sub 3.5 0 360 arc fill
+    lk ledx yslot 37 sub 3.5 0 360 arc fill
     1 setalpha
   } for
 } def
@@ -482,13 +491,15 @@ tear /none eq not { finalb dotear } if
   0.04 0.04 0.05 setrgbcolor px0 6 sub yslot 4 sub pw 12 add 5.5 rectfill      % the slot the paper comes out of
   0.2 0.2 0.23 setrgbcolor ww 0.06 mul yslot 62 sub ww 0.88 mul 44 4 rrect fill
   leds
-  /Courier-Bold findfont 8 scalefont setfont
+  /Courier-Bold findfont labelsz scalefont setfont
   0.78 0.8 0.84 setrgbcolor
-  ww 0.1 mul 8 sub yslot 70 sub 2 add moveto (PWR) show
-  ww 0.1 mul 28 add yslot 70 sub 2 add moveto (ON LINE) show
-  ww 0.1 mul 78 add yslot 70 sub 2 add moveto (PAPER) show
-  /Courier-Bold findfont 11 scalefont setfont
-  0.9 0.9 0.92 setrgbcolor ww 0.7 mul yslot 46 sub moveto (DM-9) show
+  /lk 0 def
+  [ (PWR) (ON LINE) (PAPER) ] { /ls exch def
+    lk ledx ls stringwidth pop 2 div sub yslot 57 sub moveto ls show
+    /lk lk 1 add def
+  } forall
+  /Courier-Bold findfont 14 scalefont setfont
+  0.9 0.9 0.92 setrgbcolor ww 0.7 mul yslot 45 sub moveto (DM-9) show
   0.12 0.12 0.14 setrgbcolor 0.8 setlinewidth                                   % vents
   0 1 5 { ww 0.4 mul exch 5 mul add yslot 52 sub moveto 0 22 rlineto stroke } for
 } def
