@@ -630,8 +630,8 @@ same file.
   most one frame after the picture that shows it and never before it.
   A persistent movie's tick paints the frame at its own time, so its
   sound comes one tick sooner, `shown(F) + max(0, t + D - tick - tF)`
-  with `tick` one tick (`1 / tick_rate`): on the frame it paints, as
-  `render` places it (#475). The browser follows this (#477); the
+  with `tick` one tick (`1 / tick_rate`), as `render` places it (#475):
+  with frames drawn at the tick rate, on the frame it paints. The browser follows this (#477); the
   macOS host plays it a tick later for now.
   The spacing between sounds is exact to the tick within one frame's
   batch. Across frames it moves with any jitter in when frames are
