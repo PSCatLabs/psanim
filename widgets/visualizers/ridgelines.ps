@@ -214,11 +214,14 @@ compact 1 eq {
   % and lifted by its gain), the birth eases away over the quiet hold
   % (rlhold, from rlgrid; after the same 0.3 s grace as the menu bar's
   % sinking, so a gap between notes does not touch it). The menu bar
-  % still fades its ridges in.
+  % still fades its ridges in. The birth starts at 0.3 of its height and
+  % light (#468): from nothing, the front ridge sank to a dim flat line at
+  % the start of every slot and stood up again, a pumping ten times a second;
+  % from half, a blind reviewer saw it pop in nearly grown and then hold.
   compact 0 eq rlgrowing and {
     /rlnew rls 1 min def
     /rlnew 1 rlnew sub rlhold mul rlnew add def
-    /rlrise rlnew dup mul 3 rlnew 2 mul sub mul def     % smoothstep
+    /rlrise rlnew dup mul 3 rlnew 2 mul sub mul 0.7 mul 0.3 add def     % smoothstep, from 0.3
   } { /rlnew 1 def /rlrise 1 def } ifelse
   /rlyb rlbase0 rlbase1 rlbase0 sub rlu mul add def
   /rlhw rlhw0 rlhw1 rlhw0 sub rlu mul add def
@@ -285,7 +288,7 @@ compact 1 eq {
     rlbg aload pop setrgbcolor fill
   grestore
   % The farthest slot lets go of the picture.
-  1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlnew mul setalpha
+  1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlnew 0.7 mul 0.3 add mul setalpha
   rlcc aload pop setrgbcolor
   /rlw 1.5 rlu 0.8 mul sub def
   [ rlwidths { rlw mul } forall ] taperpath fill
