@@ -216,12 +216,27 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(fail) => {
-            let (code, body) = failure(&fail);
+            let (code, mut body) = failure(&fail);
+            // Ctrl-C stopped a PNG sequence part way into place: say how far.
+            if let Some(p) = atomic::partly_moved().filter(|_| interrupt::caught()) {
+                body["error"]["partly_moved"] =
+                    json!({"dir": p.dir, "moved": p.moved, "total": p.total});
+            }
             if json_errors {
                 outln!("{body}");
             } else if interrupt::caught() {
                 // Where the movie was when Ctrl-C came is no error of its own.
-                eprintln!("psanim: interrupted; an output not finished was left as it was");
+                match atomic::partly_moved() {
+                    Some(p) => eprintln!(
+                        "psanim: interrupted while moving the PNG sequence into {}: its first {} of {} frames are new, the rest of the directory is as it was",
+                        p.dir.display(),
+                        p.moved,
+                        p.total
+                    ),
+                    None => {
+                        eprintln!("psanim: interrupted; an output not finished was left as it was")
+                    }
+                }
             } else {
                 match &fail {
                     Fail::Usage(m) => eprintln!("psanim: {m}"),

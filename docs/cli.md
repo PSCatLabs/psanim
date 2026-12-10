@@ -182,13 +182,22 @@ ffmpeg is still encoding is waited for and thrown away), removes its
 temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
 (a shell sees an interrupted command); a second Ctrl-C ends it at once.
 Ctrl-C while a PNG sequence is being moved into place moves no further
-frame (those moved stay), and on Windows a rename waiting for a file
-another process holds stops waiting. Until the program has been read
+frame (those moved stay, and the message says how many of them are
+new), and on Windows a rename waiting for a file another process holds
+stops waiting. On Unix, a FIFO that psanim writes in place (`frame`,
+`sheet`, `--poster`, `--contact-sheet`, a frame of a PNG sequence) is
+written without blocking, so Ctrl-C also stops a write that waits for
+its reader to open it or to read on; the reader keeps what it was sent.
+(`--json` gives the counts as the error's `partly_moved`.) A video into
+a FIFO is written by ffmpeg, not by psanim: while ffmpeg waits for the
+FIFO's reader, one Ctrl-C does not end the run; a second one does. Until the program has been read
 (`-` reads it from stdin), Ctrl-C ends the process at once: nothing has
 been written yet. A
 signal the run was started with ignored (`nohup`, a background job of a
-script) stays ignored. Tested on Unix with SIGINT and SIGTERM; the
-Windows handler (Ctrl-C and Ctrl-Break) is built but has not been run. A run killed outright (SIGKILL, a crash, power) can
+script) stays ignored. Tested on Unix with SIGINT, SIGTERM and SIGHUP,
+and on Windows with Ctrl-Break sent to the render's process group
+(`GenerateConsoleCtrlEvent`; a console Ctrl-C cannot be sent to one
+process group alone, and the same handler takes both). A run killed outright (SIGKILL, a crash, power) can
 leave its `.psanim-*` file or directory behind; the number in its name is
 the process id, and it is safe to delete once that process is gone.
 ffmpeg's log is `psanim-ffmpeg-PID-N.log` in the system's
