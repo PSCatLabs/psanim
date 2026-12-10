@@ -40,17 +40,17 @@ script, so the movie and the screen agree on every time.
 
 The bar and the dots go further: they read the plan itself. A plan is
 data, and its `/Events` say when each line is printed (and its `/Texts`
-what it says), so on every frame the film counts the test lines already
-on the screen and reads the percentage off the last frame of the
-progress line. The dots and the bar are then stills (`/Mode /value`), one
-instance for each value the screen reaches, and the one that matches is
-placed. Timed on their own clocks they drifted from the screen: at 9.4 s
-the screen said 15% and the bar 21% (#141). At 100% the bar is swapped
-for a timed instance placed so that it reaches 100% at that moment, so it
-still turns green and shines. The dots no longer pop in or ring red as
-they land: a still has no clock of its own. Before the tests start the
-dots are a still at `/Value -1`, not started, so no dot is lit as the
-next one to run while the screen is still building (#156).
+what it says), so the film lists when each test line appears and when the
+progress line first reads 0%, 5%, ... 100%, and gives those lists to the
+dots and the bar as `/Times` (#222). Each dot pops in, and the failure
+rings red, on the frame its line is printed; the bar glides from step to
+step while its label reads the step the screen shows, and at 100% it
+turns green and shines. Timed on their own clocks they drifted from the
+screen: at 9.4 s the screen said 15% and the bar 21% (#141). Stills, one
+for each value, kept them in step but lost the pop, the ring and the
+smooth fill. Before the tests start the dots are a still at `/Value -1`,
+not started, so no dot is lit as the next one to run while the screen is
+still building (#156).
 
 ## The face
 

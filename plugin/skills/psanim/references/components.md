@@ -214,18 +214,20 @@ pattern:
    `/Before /hold /After /hold` to keep the first and last picture.
    Boxes are plain arrays, so `u pbox pend between` slides a part from
    one place to another.
-4. **Show what the screen shows** with stills, not a second clock. The
-   test dots are made once per count in `/Mode /value` (`/Value k 24 div`,
-   and a value below 0, here k = -1, for not started, so no dot is lit as
-   the next to run while the screen is still building), and each frame the host places
-   the one that matches the test lines the terminal has printed so far.
+4. **Show what the screen shows** by giving a part the screen's own times.
    A plan is data: the film reads the plan dictionary directly, where
    `/Events` are `t kind arg` triples (kind 3 prints `/Texts` entry `arg`
-   as a line), and `linesafter` below, the film's own helper and not
-   vocabulary, counts them. Do not give the dots
-   `/Seconds` and an `/At` from the marks: a part on its own clock drifts
-   out of step with the screen (#141). `gallery/ship-it/ship-it.ps` reads
-   its progress bar off the screen the same way.
+   as a line), and `linetimes` below, the film's own helper and not
+   vocabulary, lists when each test line is printed. The test dots take
+   that list as `/Times`, so each dot pops in (and a failure rings red) on
+   the frame its line appears. Before the run, a still at `/Value -1`
+   (not started) shows no dot lit as the next to run while the screen is
+   still building. Do not give the dots `/Seconds` and an `/At` from the
+   marks: a part on its own clock drifts out of step with the screen
+   (#141). `/progress` takes `/Times` the same way, one time per step of
+   a bar the screen prints, and its label reads the step reached:
+   `gallery/ship-it/ship-it.ps` drives its bar from the screen's progress
+   line so.
 5. **React to an event** by owning its track: the same `/Bursts` array goes
    to the entry and, shifted to the movie's clock, to `sincelast`.
 
@@ -239,25 +241,23 @@ pattern:
 /tb session /built planmark def   /tr session /run planmark def   /tt session /result planmark def
 
 /evs session /Events get def  /txs session /Texts get def          % the plan's printed lines
-/linesafter { % t0 [(prefix) ...] cap -> n : lines starting with a prefix, printed from t0 to now
-  /la-cap exch def /la-pre exch def /la-t0 exch def /la-n 0 def
-  0 3 evs length 1 sub { /j exch def
-    evs j get now gt { exit } if
-    evs j get la-t0 ge evs j 1 add get 3 eq and {
-      txs evs j 2 add get cvi get /la-s exch def
-      false la-pre { la-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
-      { /la-n la-n 1 add def } if
-    } if
-  } for
-  la-n la-cap min
+/linetimes { % t0 [(prefix) ...] cap -> [t ...] : when each line starting with a prefix is printed
+  /lt-cap exch def /lt-pre exch def /lt-t0 exch def
+  [ 0 3 evs length 1 sub { /j exch def
+      evs j get lt-t0 ge evs j 1 add get 3 eq and {
+        txs evs j 2 add get cvi get /lt-s exch def
+        false lt-pre { lt-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
+        { evs j get } if
+      } if
+    } for ]
+  dup length lt-cap min 0 exch getinterval
 } def
 
 /tty  /terminal << /Params << /Plan session >> >> instance
 /ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse /Times [ 0 tb tt tt 1 add ] >> >> instance
--1 1 24 { /k exch def                                                % a still per count, and one before the run
-  (dots-) k 3 string cvs strcat cvn
-    /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Mode /value /Value k 24 div >> >> instance
-} for
+/dots0 /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Mode /value /Value -1 >> >> instance  % before the run
+/dots  /testdots << /Params << /Fails ok { [] } { [12] } ifelse      % each test when its line is printed
+         /Times tr [(test )] 24 linetimes >> >> instance
 /cheer /fireworks << /Params << /Style /finale /Bursts bursts /Message (Huzzah!) >> >> instance
 /fstart tt 2 add def                                                  % the finale, on the movie's clock
 /hostbursts [ bursts { fstart add } forall ] def                      % the same event track, to react to
@@ -266,8 +266,7 @@ pattern:
 /scene {
   /tty  << /Box [30 60 800 600] /After /hold >> place
   /ci   << /Box [860 520 390 78] /After /hold >> place
-  (dots-) now tr lt { -1 } { tr [(test )] 24 linesafter } ifelse     % what the screen has printed
-    3 string cvs strcat cvn << /Box [880 150 350 190] >> place
+  now tr lt { /dots0 } { /dots } ifelse << /Box [880 150 350 190] /After /hold >> place
   ok { /cheer << /At fstart >> place } if
   hostbursts sincelast -9 mul 2.718281828 exch exp                    % 1 at each burst, falling away
   0.3 mul setalpha 1 1 1 setrgbcolor 0 0 width height rectfill        % a flash on every burst

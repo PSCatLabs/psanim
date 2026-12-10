@@ -51,20 +51,19 @@
 /td ok { session /deploy planmark } { 1000 } ifelse def   /tdd ok { session /deployed planmark } { 1000 } ifelse def
 
 % ---- one clock: the dots read the screen's own session ------------------------------------
-% The plan is data: its /Events are t kind arg triples, where kind 3 prints Texts[arg] as a line. The dots
-% count the test lines the screen has printed, so the two agree on every frame.
+% The plan is data: its /Events are t kind arg triples, where kind 3 prints Texts[arg] as a line. Each dot
+% comes in when the screen prints its test line, so the two agree on every frame.
 /evs session /Events get def  /txs session /Texts get def
-/linesafter { % t0 [(prefix) ...] cap -> n : lines starting with a prefix, printed from t0 to now (at most cap)
-  /la-cap exch def /la-pre exch def /la-t0 exch def /la-n 0 def
-  0 3 evs length 1 sub { /j exch def
-    evs j get now gt { exit } if
-    evs j get la-t0 ge evs j 1 add get 3 eq and {
-      txs evs j 2 add get cvi get /la-s exch def
-      false la-pre { la-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
-      { /la-n la-n 1 add def } if
-    } if
-  } for
-  la-n la-cap min
+/linetimes { % t0 [(prefix) ...] cap -> [t ...] : when each line starting with a prefix is printed, from t0 on (the first cap)
+  /lt-cap exch def /lt-pre exch def /lt-t0 exch def
+  [ 0 3 evs length 1 sub { /j exch def
+      evs j get lt-t0 ge evs j 1 add get 3 eq and {
+        txs evs j 2 add get cvi get /lt-s exch def
+        false lt-pre { lt-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
+        { evs j get } if
+      } if
+    } for ]
+  dup length lt-cap min 0 exch getinterval
 } def
 % the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
 % that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
@@ -107,11 +106,9 @@
 /ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
 /ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse
          /Times ok { [ ty tb td tdd ] } { [ ty tb tt tt 1 add ] } ifelse >> >> instance   % each stage as the screen does it
-% the dots show what the screen shows: a still for each count of test lines, and one before the run
--1 1 24 { /k exch def
-  (dots-) k 3 string cvs strcat cvn
-    /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value k 24 div >> >> instance
-} for
+% the dots show what the screen shows: a still before the run, then each test as its line is printed
+/dots0 /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value -1 >> >> instance
+/dots  /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Times tr [(test )] 24 linetimes >> >> instance
 
 % ---- the picture ------------------------------------------------------------------------------
 /term [30 60 800 600] def
@@ -145,7 +142,6 @@
     } faded } if
 
   /ci   u pbox pend between << /After /hold >> at
-  (dots-) now tr lt { -1 } { tr [(test )] 24 linesafter } ifelse 3 string cvs strcat cvn u dbox dend between
-    << >> at                                                                   % dark until the tests start
+  now tr lt { /dots0 } { /dots } ifelse u dbox dend between << /After /hold >> at   % dark until the tests start
   ok { /paper << /At fstart >> place } if
 } def

@@ -441,6 +441,7 @@ A progress bar, ring or row of blocks. Determinate, driven by time, a value or a
 | /Segments | `20` | how many blocks /segments has |
 | /Signal | `()` | the name of a movie signal (0 to 1) to show, in place of Value or time |
 | /Style | `/bar` | /bar /ring /segments |
+| /Times | `[]` | in /time mode: [t0 ... tn], it reads k/n at tk, eased by Ease between; empty for one fill over Seconds |
 | /Track | `[1 1 1]` | the empty part, faint |
 | /Value | `0.6` | 0 to 1, shown in /value mode |
 
@@ -572,6 +573,7 @@ A grid of test results arriving: dots fill in green or red, each at its own pace
 | /Pass | `[0.3 0.85 0.5]` | a passing test |
 | /Seconds | `3` | how long the run takes in /time mode |
 | /Signal | `()` | the name of a movie signal (0 to 1; below 0, not started) to show instead |
+| /Times | `[]` | in /time mode: when each test comes in, in place of Seconds; empty for an uneven pace over Seconds |
 | /Value | `0.5` | 0 to 1, how many are in, in /value mode (below 0: not started) |
 
 ## `/timeseries`: Time series

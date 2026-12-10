@@ -41,12 +41,13 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
   boundaries are marks (`/Times [ ty tb td tdd ]`), so no stage lights before
   the screen shows its work: the deploy stage runs from the moment
   `./deploy` is typed (#156). The dots read the plan
-  itself: its `/Events` say when each line is printed, so on every frame
-  the host counts the `test ` lines on the screen since the run began and
-  places the matching still of the dots (`/Mode /value`, one instance for
-  each count, and one at `/Value -1`, not started, with no dot lit as
-  running before the run begins). On their own clock they ran behind the screen (#141). Slow
-  the typing or add a line and everything after it moves.
+  itself: its `/Events` say when each line is printed, so the host lists
+  when each `test ` line appears and gives the list to the dots as
+  `/Times`, and each dot pops in (the failure rings red) on the frame its
+  line is printed (#222). Before the run a still at `/Value -1`, not
+  started, shows no dot lit as running. On their own clock they ran
+  behind the screen (#141). Slow the typing or add a line and everything
+  after it moves.
 - **Persistence, but not while scrolling.** The terminal is made twice,
   with `/Persistence` 0.6 and 0, and the host places the second whenever
   the screen's top rows differ from those of 0.2 s before: a scroll, or the

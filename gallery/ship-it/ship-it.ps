@@ -134,30 +134,10 @@ ok  cli::help) def
 /printed? { % j -> bool : event j prints or redraws a line
   evs exch 1 add get dup 3 eq exch 4 eq or
 } def
-/linesafter { % t0 [(prefix) ...] cap -> n : lines starting with a prefix, printed from t0 to now (at most cap)
-  /la-cap exch def /la-pre exch def /la-t0 exch def /la-n 0 def
-  0 3 evs length 1 sub { /j exch def
-    evs j get now gt { exit } if
-    evs j get la-t0 ge evs j 1 add get 3 eq and {
-      txs evs j 2 add get cvi get /la-s exch def
-      false la-pre { la-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
-      { /la-n la-n 1 add def } if
-    } if
-  } for
-  la-n la-cap min
-} def
 /barframe? { % (text) (label) -> pct true | false : is the text a frame of that label's bar?
   ( [) strcat anchorsearch {
     pop (] ) search { pop pop (%) search { exch pop exch pop cvi true } { pop false } ifelse } { pop false } ifelse
   } { pop false } ifelse
-} def
-/barnow { % (label) -> pct : the frame of that bar on the screen now (0 before the first)
-  /bn-l exch def /bn-p 0 def
-  0 3 evs length 1 sub { /j exch def
-    evs j get now gt { exit } if
-    j printed? { txs evs j 2 add get cvi get bn-l barframe? { /bn-p exch def } if } if
-  } for
-  bn-p
 } def
 /barwhen { % (label) pct -> t : when that bar's frame first reads pct (1000 if never)
   /bw-p exch def /bw-l exch def /bw-t 1000 def
@@ -168,9 +148,16 @@ ok  cli::help) def
   } for
   bw-t
 } def
-/barvalues { % (label) -> [pct ...] : every value that bar shows
-  /bv-l exch def
-  [ txs { bv-l barframe? not { } if } forall ]
+/linetimes { % t0 [(prefix) ...] cap -> [t ...] : when each line starting with a prefix is printed, from t0 on (the first cap)
+  /lt-cap exch def /lt-pre exch def /lt-t0 exch def
+  [ 0 3 evs length 1 sub { /j exch def
+      evs j get lt-t0 ge evs j 1 add get 3 eq and {
+        txs evs j 2 add get cvi get /lt-s exch def
+        false lt-pre { lt-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
+        { evs j get } if
+      } if
+    } for ]
+  dup length lt-cap min 0 exch getinterval
 } def
 
 << /Size [1280 720] /Duration session planlength hold add /FPS 30 /Seed 5
@@ -187,33 +174,18 @@ ok  cli::help) def
           /Times [ tb tt tf tf 0.9 add ] >> >> instance
 /pipe2 /pipeline << /Params << /Stages [(build) (test) (ship)]
           /Times [ -1 0 tp 0.3 add tt2 sub ts tt2 sub ] >> >> instance
-% the dots and the bars show what the screen shows: a still for each value it reaches
-/named { % (prefix) n -> /prefixn
-  3 string cvs strcat cvn
-} def
-(dots1-) -1 named /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value -1 >> >> instance  % not started
-0 1 24 { /k exch def
-  (dots1-) k named /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value k 24 div >> >> instance
-  (dots2-) k named /testdots << /Params << /Count 24 /Cols 8 /Fails [] /Mode /value /Value k 24 div >> >> instance
-} for
+% the dots and the bars show what the screen shows: each test comes in, and each step of a bar
+% is reached, when the screen prints it (/Times), on the movie's clock
+/dots0 /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value -1 >> >> instance  % not started
+/dots1 /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Times tt [(ok  ) (FAIL)] 24 linetimes >> >> instance
+/dots2 /testdots << /Params << /Count 24 /Cols 8 /Fails [] /Times tt2 [(ok  ) (FAIL)] 24 linetimes >> >> instance
 /barcolor << (build) [0.36 0.78 0.98] (deploy) [0.55 0.9 0.4] >> def
 [ (build) (deploy) ] { /bl exch def
-  bl barvalues { /bp exch def
-    bl (-) strcat bp named /progress << /Params << /Mode /value /Value bp 100 div /Color barcolor bl get >> >> instance
-  } forall
-  % at 100% it finishes on its own clock, to turn green and shine as it does
-  bl (-done) strcat cvn /progress << /Params << /Seconds 1 /Ease /linear /Color barcolor bl get >> >> instance
+  bl (bar) strcat cvn /progress << /Params << /Times [ 0 5 100 { bl exch barwhen } for ] /Ease /linear
+      /Color barcolor bl get >> >> instance
 } forall
 /runner /spinner << /Params << /Resolve ts tb sub /Color [0.4 0.85 0.55] >> >> instance
 
-/bar { % (label) box : that bar, at the screen's value
-  /br-b exch def /br-l exch def
-  br-l barnow dup 100 ge {
-    pop br-l (-done) strcat cvn << /At br-l 100 barwhen 1.3 sub /Box br-b /After /hold >> place
-  } {
-    br-l (-) strcat exch named << /Box br-b >> place
-  } ifelse
-} def
 % the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
 % that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
 /glowroom { % [x y w h] cw ch -> [x y w h]
@@ -272,12 +244,11 @@ ok  cli::help) def
   tt2 1000 { /pipe2 << /Box [colx 590 colw 85] /After /hold >> place } during
 
   now td lt { (BUILD) } { (DEPLOY) } ifelse 560 caption
-  now td lt { (build) } { (deploy) } ifelse [colx 480 colw 65] bar
+  now td lt { /buildbar } { /deploybar } ifelse << /Box [colx 480 colw 65] /After /hold >> place
 
   (TESTS) 448 caption
-  now tt lt { (dots1-) -1 } {                                     % dark until the tests start
-    now tt2 lt { (dots1-) tt [(ok  ) (FAIL)] 24 linesafter } { (dots2-) tt2 [(ok  ) (FAIL)] 24 linesafter } ifelse
-  } ifelse named << /Box [colx 215 colw 226] 320 172 glowroom >> place
+  now tt lt { /dots0 } { now tt2 lt { /dots1 } { /dots2 } ifelse } ifelse      % dark until the tests start
+    << /Box [colx 215 colw 226] 320 172 glowroom /After /hold >> place
 
   (RELEASE) 188 caption
   /runner << /At tb /Box [colx 137 add 30 150 150] /After /hold >> place
