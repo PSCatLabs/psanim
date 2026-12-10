@@ -7,8 +7,8 @@
 % king costs him a point of health; one dropped into his BITE cup under him
 % costs five, and while three balls or more swarm round him at once (a frenzy)
 % each strike costs two. At nothing he is beaten: the lamps chase, sparks fly,
-% and he pays out Bounty balls from where he swam, then comes back a level
-% stronger. The clam cups at the sides pay 8, BITE pays 2. Jellyfish spin when
+% he pays out Bounty balls from where he swam and sinks, and a moment later
+% the next level's king rises from the deep, stronger. The clam cups at the sides pay 8, BITE pays 2. Jellyfish spin when
 % struck, urchins kick a ball away.
 %
 % Inputs and replay as widgets/pachinko.ps: the `click` event and the
@@ -58,6 +58,9 @@
 
 % ---------------------------------------------------------------- the game
 /level 1 def /hp health def /beatenT -99 def /hits 0 def /hitT -99 def
+% after a win, in seconds: he sinks and fades for `sinks`; the next level's king
+% rises from the deep at `arrive` over `rises`, and can be struck from `back`
+/sinks 1.2 def /arrive 1.5 def /rises 1.2 def /back 3 def
 /frenzy false def
 /bossi 0 def                                              % the king's pin index, set once the machine is made
 /hurt {                                                   % n -> the king loses n (two each while in a frenzy)
@@ -66,14 +69,16 @@
     /hp hp 3 -1 roll sub 0 max def /hits hits 1 add def /hitT sea def
     hp 0 eq {
       /beatenT now def
-      m /jackpot 6 pachinkomode m bounty kx ky pachinkopay
+      m /jackpot back pachinkomode m bounty kx ky pachinkopay
     } if
   } { pop } ifelse
 } def
 /tick {                                                   % m -> the frenzy, and the king's return
   /World get [kx 54 sub ky 54 sub 108 108] worldcountin 3 ge /frenzy exch def
-  beatenT 0 ge { now beatenT sub 6 gt {
-    /level level 1 add def /hp health level 1 sub 12 mul add def /beatenT -99 def } if } if
+  beatenT 0 ge {
+    now beatenT sub arrive ge hp 0 eq and {               % the next king rises, his health full
+      /level level 1 add def /hp health level 1 sub 12 mul add def } if
+    now beatenT sub back ge { /beatenT -99 def } if } if
 } def
 
 % ---------------------------------------------------------------- the skin
@@ -215,8 +220,8 @@
 /king {                                                   % -> the Lantern King, at kx ky
   /ag m /World get bossi worldpinage def
   /bt beatenT 0 ge { now beatenT sub } { -1 } ifelse def
-  /fade bt 0 ge { bt 1.2 div 1 min 1 exch sub bt 5 sub 0 max 1 min add } { 1 } ifelse def
-  /sink bt 0 ge { bt 1.2 div 1 min 30 mul bt 5 sub 0 max 30 mul sub } { 0 } ifelse def
+  /fade bt 0 ge { bt sinks div 1 min 1 exch sub bt arrive sub rises div 0 max 1 min add } { 1 } ifelse def
+  /sink bt 0 ge { bt sinks div 1 min 30 mul bt arrive sub rises div 0 max 1 min 30 mul sub } { 0 } ifelse def
   fade 0.02 gt {
   gsave kx ky sink sub translate fade setalpha
   /fl ag 0.18 lt def
