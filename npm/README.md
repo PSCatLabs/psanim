@@ -42,7 +42,7 @@ The page must be served over HTTP (not opened as a file).
 | `psanim/widget` | registers `<psanim-widget>`: a movie that keeps running, with live inputs (the clock, the pointer, signals and events from your code, sound) and no controls |
 | `psanim/player` | registers `<psanim-player>`: play, pause and a scrubber, with the engine's own error panel |
 | `psanim` | the engine for your own code: `loadEngine()`, `PsAnim`, `PsAnimError` |
-| `psanim/psanim.wasm` | the engine's module, a file (about 17.5 MB, 7.4 MB compressed) |
+| `psanim/psanim.wasm` | the engine's module, a file (about 17.4 MB, 7.4 MB compressed) |
 
 `<psanim-widget>` takes `entry` (a catalog entry by name) or `src` (the URL
 of a `.ps` program of your own), `params` (JSON), `time`, `fps`,
@@ -108,6 +108,9 @@ standing in for a CDN). A browser does not let a
 page start a Worker from another origin, so a widget or player loaded from
 a CDN falls back to rendering on the page's own thread (`widget.thread`
 says `"main"`); host the files on your own origin to keep the Worker.
+
+`psanim.wasm` uses WebAssembly SIMD: a browser without it cannot compile
+the module.
 
 ## Versions
 

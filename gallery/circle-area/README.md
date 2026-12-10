@@ -16,8 +16,9 @@ Why the area of a circle is πr², shown twice in 63 seconds (1280x720, 30 fps).
 
 Every intermediate frame is exact, not an in-between of two drawings.
 
-- A ring of mid-radius ρ and thickness w is drawn as an arc of constant length 2πρ stroked
-  at width w, with curvature (1 − u)/ρ. Its area is length × thickness = 2πρw for every u,
+- A ring of mid-radius ρ and thickness w is its circle unbent by `straightenpath` (length
+  2πρ kept, every turn scaled by 1 − u, the lowest point held), stroked at width w: an arc
+  of curvature (1 − u)/ρ. Its area is length × thickness = 2πρw for every u,
   which is the ring's true area π((ρ + w/2)² − (ρ − w/2)²). The strips therefore sum to πr²
   at every ring count; only the outline is a staircase.
 - The wedges are rigid sectors. A half's crusts ride a curve of length πr whose curvature

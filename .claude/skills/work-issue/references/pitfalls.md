@@ -386,7 +386,8 @@ again after any push, which restarts CI).
 - **The query exits 0 when it prints `false`.** `gh ... --jq` reports the expression's value, not a status, so
   `query && gh pr merge <PR#>` merges on `false` too (it did on PR #1632, whose checks happened to be green).
   Test the printed value: `[ "$(gh pr view <PR#> --json mergeable,mergeStateStatus,statusCheckRollup --jq '<the 8.12 expression>')" = true ] && gh pr merge <PR#> --squash`
-  (`scripts/pr_merge.sh` already does this).
+  (pscat's `scripts/pr_merge.sh` does this; psanim has no merge script: after the `ci.yml` watch in `docs/merge-checklist.md`, before-merge
+  item 4, run that line by hand with that item's `--jq` expression).
 - The `true` query also requires `mergeable == "MERGEABLE"` and
   `mergeStateStatus != "DIRTY"`: a conflicted PR still shows green checks
   from its last run, and right after a push GitHub reports `UNKNOWN` for both
@@ -404,10 +405,10 @@ again after any push, which restarts CI).
 ### Main CI after merge (#257, #273)
 
 With `strict` off, two PRs can each pass alone and break `main` together.
-The push-to-main `ci` run for your merge commit is the net. Since #273
-`ci.yml` never cancels a push run (each push has its own concurrency group
-keyed by the commit SHA), so your merge commit gets its own run to
-completion, even when another agent merges seconds later. After step 9's
+The push-to-main `ci` run for your merge commit is the net. `ci.yml` never
+cancels a push run (each push has its own concurrency group keyed by the
+commit SHA: pscat's since #273, psanim's since #490), so your merge commit
+gets its own run to completion, even when another agent merges seconds later. After step 9's
 cleanup, in a fresh Bash call, with `SHA` from `gh pr view <PR#> --json
 mergeCommit --jq .mergeCommit.oid`, wait for that run. **Run it with
 `run_in_background: true`** (#709): the loop below can last up to 20 minutes, past the
@@ -434,7 +435,7 @@ is green.
   `main` exists, look at the newer run, provided its head contains your commit
   (`git fetch origin main`, then `git merge-base --is-ancestor <SHA>
   <newer-sha>`), and repeat if that one is cancelled too (this is also the
-  path for a merge made before #273's `ci.yml` change was on `main`).
+  path for a merge made before that `ci.yml` change was on `main`: pscat's #273, psanim's #490).
 - A `cancelled` run with zero steps run and no newer push is an infrastructure
   failure, not red. Check it as in "Rerun after an infrastructure failure
   only" above (`ran: 0` for every job, `headSha` is `SHA`) and rerun with
@@ -657,8 +658,10 @@ earlier run's files; resume decisions are made from GitHub state
   "<exact dir>"`) once the run is finished.
 - **psanim: the identity check is `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4`**
   (`docs/merge-checklist.md`, before-merge item 1): every film, widget and
-  visualizer with a frozen binary and the branch's, frame by frame, as a
-  table. Do not write a one-off sweep script.
+  visualizer (and its menu-bar view) with a frozen binary and the branch's,
+  frame by frame, as a table. Do not write a one-off sweep script or `cmp`
+  menu-bar renders by hand. `--quick --stop-after 1` answers "does anything
+  move?" fast; only the full run is evidence that nothing did.
 - **Step 5.5's `rebase origin/main` is a no-op when the branch is already up
   to date.** Do not treat "Current branch is up to date" as a problem.
 - **Run the gate in the foreground when the last one took under ~60 s**

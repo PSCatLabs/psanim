@@ -6,7 +6,7 @@ generated: 2026-12-01
 skills_source:
   repo: PSCatLabs/pscat
   commit: 416b9341
-quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test --release && bash scripts/ffi_smoke.sh"
+quality_gate: "cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && bash scripts/test.sh && bash scripts/ffi_smoke.sh"
 toolchain: "1.100.1"
 development_branch: main
 release_branches:
@@ -93,7 +93,7 @@ sync starts from that commit.
    change.
 4. **Implement**, commit at coherent checkpoints, not one giant commit.
 5. **Quality gate clean before opening a PR**: `cargo fmt --all -- --check
-   && cargo clippy --all-targets -- -D warnings && cargo test --release &&
+   && cargo clippy --all-targets -- -D warnings && bash scripts/test.sh &&
    bash scripts/ffi_smoke.sh` —
    the same checks CI runs, so the PR isn't the first
    place a break shows up. The string is `quality_gate` in the frontmatter

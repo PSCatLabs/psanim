@@ -1,0 +1,376 @@
+{
+  "total_count": 8,
+  "jobs": [
+    {
+      "id": 149268325161,
+      "name": "changes",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000050356",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149268325161",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Which paths changed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 149268325771,
+      "name": "test",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000050357",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149268325771",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "ffmpeg",
+          "conclusion": "success"
+        },
+        {
+          "name": "The toolchain pins agree",
+          "conclusion": "success"
+        },
+        {
+          "name": "Rust",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run Swatinem/rust-cache@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f",
+          "conclusion": "success"
+        },
+        {
+          "name": "Format",
+          "conclusion": "success"
+        },
+        {
+          "name": "Clippy",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "FFI smoke (C)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Playground library examples",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run Swatinem/rust-cache@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 149268405304,
+      "name": "test-windows",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000050362",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149268405304",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check out symlinks as links",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "ffmpeg",
+          "conclusion": "success"
+        },
+        {
+          "name": "Tools the tests need",
+          "conclusion": "success"
+        },
+        {
+          "name": "Rust",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run Swatinem/rust-cache@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f",
+          "conclusion": "success"
+        },
+        {
+          "name": "Clippy",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Builds from a checkout without symlinks",
+          "conclusion": "success"
+        },
+        {
+          "name": "FFI smoke (C, MSVC)",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run Swatinem/rust-cache@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 149268405321,
+      "name": "test-macos",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000050359",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149268405321",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "ffmpeg",
+          "conclusion": "success"
+        },
+        {
+          "name": "Tools the tests need",
+          "conclusion": "success"
+        },
+        {
+          "name": "Rust",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run Swatinem/rust-cache@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f",
+          "conclusion": "success"
+        },
+        {
+          "name": "Clippy",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run Swatinem/rust-cache@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 149268405446,
+      "name": "ffi-macos",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149268405446",
+      "steps": []
+    },
+    {
+      "id": 149268405477,
+      "name": "msrv",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000050360",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149268405477",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Rust, at the declared minimum",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check the workspace",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 149268405551,
+      "name": "wasm-smoke",
+      "conclusion": "cancelled",
+      "runner_name": "GitHub Actions 1000050361",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149268405551",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Rust, with the wasm target",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run Swatinem/rust-cache@v2",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build the browser engine",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Node version",
+          "conclusion": "success"
+        },
+        {
+          "name": "Smoke test in Node",
+          "conclusion": "success"
+        },
+        {
+          "name": "npm package",
+          "conclusion": "success"
+        },
+        {
+          "name": "Playground page",
+          "conclusion": "success"
+        },
+        {
+          "name": "Playwright",
+          "conclusion": "success"
+        },
+        {
+          "name": "Browsers, cached",
+          "conclusion": "success"
+        },
+        {
+          "name": "Browsers and their system libraries",
+          "conclusion": "cancelled"
+        },
+        {
+          "name": "Page checks and playground in headless Chromium",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Playground in headless WebKit",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Browsers, cached",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Run Swatinem/rust-cache@v2",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 149290560698,
+      "name": "ci-ok",
+      "conclusion": "failure",
+      "runner_name": "GitHub Actions 1000050399",
+      "check_run_url": "https://api.github.com/repos/PSCatLabs/psanim/check-runs/149290560698",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Every needed job passed or was skipped by its path filter",
+          "conclusion": "failure"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ]
+}

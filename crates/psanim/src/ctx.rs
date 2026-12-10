@@ -171,6 +171,13 @@ pub(crate) struct Ctx {
     /// the length it reported. Checked once the program is fully defined: a
     /// custom transition defined after the measurement was counted as a clip.
     pub measured_reels: Vec<(Vec<Value>, f64)>,
+    /// Where the reels drawn so far start their clips, in seconds of the
+    /// movie's clock, when [`Ctx::record_joins`] is on (`psanim check`).
+    pub reel_joins: Vec<f64>,
+    pub record_joins: bool,
+    /// Reels drawn but not yet confirmed: the offset of each one's clock
+    /// from the movie's, its clip starts, and the frame that drew it.
+    pub reel_offsets: Vec<(f64, Vec<f64>, i64)>,
 
     /// Components being set up or drawn, innermost last. Inside one, the
     /// movie-level facts (`globaltime`, `duration`, `movieseed`, `param`)
@@ -183,6 +190,9 @@ pub(crate) struct Ctx {
     /// Cell updates the cellular automaton words did this moment (see
     /// `ca::MAX_WORK`).
     pub cell_work: f64,
+    /// Cell updates the `cellsteps` calls of this moment would cost from
+    /// their grids (see `ca::MAX_HISTORY`).
+    pub cell_history: f64,
     /// States `cellsteps` has computed, kept across frames: the answer is
     /// a function of the operands alone, the cache only saves the work.
     pub cells: crate::ca::Cache,
@@ -345,6 +355,7 @@ impl Ctx {
             particles: Vec::new(),
             gust_work: 0.0,
             cell_work: 0.0,
+            cell_history: 0.0,
             cells: crate::ca::Cache::default(),
             layer_cache: crate::layercache::LayerCache::default(),
             worlds: Vec::new(),
@@ -353,6 +364,9 @@ impl Ctx {
             beat_sides: Vec::new(),
             base_dir: None,
             measured_reels: Vec::new(),
+            reel_joins: Vec::new(),
+            record_joins: false,
+            reel_offsets: Vec::new(),
             hint: None,
             failure: None,
             raised: None,
@@ -600,6 +614,51 @@ impl Ctx {
         }
     }
 
+    /// Note where a reel drawn now starts its clips (`starts`, in the reel's
+    /// own time, of which `t` is now), in the movie's time. A reel's clock
+    /// is taken at the movie's pace, offset by `global time - t`; a clip
+    /// start is kept only once two different frames have drawn the reel at
+    /// the same offset. A scope that only shifts the clock (`during`,
+    /// `delayed`, `inbeat`) keeps it the same from frame to frame; while a
+    /// scope holds it (a component placed with /After /hold), speeds it or
+    /// runs it backwards (`timescaled`, `reversed`, `pingpong`) it moves,
+    /// and what those frames report is not kept. Only while a
+    /// frame draws, and without noting a read of the clock: recording
+    /// changes nothing drawn.
+    pub fn note_reel_joins(&mut self, t: f64, starts: impl Iterator<Item = f64>) {
+        if !self.record_joins || self.running != Running::Frame {
+            return;
+        }
+        let offset = self.global_t - t;
+        let starts: Vec<f64> = starts.collect();
+        if !offset.is_finite() {
+            return;
+        }
+        let same = |o: &(f64, Vec<f64>, i64)| {
+            (o.0 - offset).abs() < 1e-6
+                && o.1.len() == starts.len()
+                && o.1.iter().zip(&starts).all(|(a, b)| (a - b).abs() < 1e-9)
+        };
+        match self.reel_offsets.iter().position(same) {
+            // Seen at this offset in another frame: its clip starts are real.
+            Some(k) if self.reel_offsets[k].2 != self.frame => {
+                for s in &starts {
+                    let at = offset + s;
+                    if self.reel_joins.len() < 256
+                        && !self.reel_joins.iter().any(|j| (j - at).abs() < 1e-6)
+                    {
+                        self.reel_joins.push(at);
+                    }
+                }
+            }
+            Some(_) => {}
+            None if self.reel_offsets.len() < 256 => {
+                self.reel_offsets.push((offset, starts, self.frame));
+            }
+            None => {}
+        }
+    }
+
     /// Start a moment: global time `t`, the scope stack holding just the
     /// movie's own window.
     pub fn begin_moment(&mut self, frame: i64, t: f64, dt: f64) {
@@ -625,6 +684,7 @@ impl Ctx {
         self.particles.clear();
         self.gust_work = 0.0;
         self.cell_work = 0.0;
+        self.cell_history = 0.0;
         self.planes.clear();
         self.layer_cache.begin_moment();
         self.beat_sides.clear();

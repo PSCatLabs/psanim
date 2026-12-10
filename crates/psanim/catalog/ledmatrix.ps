@@ -21,7 +21,7 @@
 %
 % Pixels, not paths: the text is set from psanim's pixel font (pkpixel, below),
 % 7 rows high for grids of 7 rows or more and 5 for lower grids (lower case is set as
-% capitals there), and drawn by testing each LED against a column bitmap. That is
+% capitals there, unless /Lower true gives it its own), and drawn by testing each LED against a column bitmap. That is
 % exact (no anti-aliasing to threshold), costs a few operations an LED and needs no
 % rendering to a small layer and reading it back. A picture is the same bitmap
 % data; a pattern is a function of (col, row, time).
@@ -44,11 +44,13 @@
 /Hold 2 param /hold exch def                                        % seconds a message stays before it leaves (not for /scroll or /marquee)
 /Speed 30 param /speed exch def                                     % LEDs a second for /scroll and /marquee: a divisor of the frame rate keeps it even
 /Gap 16 param cvi /mgap exch def                                    % blank LEDs between one marquee round and the next
+/Overflow /clip param dup type /stringtype eq { cvn } if /overflow exch def  % a held message (not /scroll or /marquee) wider than the grid: /clip shows its start, /scroll pans across it at /Speed while it holds (its hold lengthened to fit, with a pause at each end; a /time or /temp item pans by the width of a sample of its text)
 /Items null param /items0 exch def                                  % instead of Text: [ [ text effect hold colour ] ... ], shown in turn (text may be /time or /temp)
 /Between 0.4 param /bgap exch def                                % seconds of dark between messages
 /Repeat true param dup type /booleantype ne { 0 ne } if /dorepeat exch def  % start the list again at the end
 /Cell null param dup null ne /hascell exch def /cellp exch def                                    % a procedure { col row -- level }: a pattern drawn under the text
 /text text0 null eq { hascell { () } { (PSANIM LED MATRIX) } ifelse } { text0 } ifelse def
+/Lower false param dup type /booleantype ne { 0 ne } if /lower exch def  % true: the 5-row font sets lower case as lower case (x-height 3 rows; e s and g j p q y take a row more above it, as the 7-row font's do), not as capitals
 /Font 0 param dup type /stringtype eq { dup 0 get 57 le { cvi } { cvn } ifelse } if dup type /nametype ne { cvi } if /fontov exch def % rows of the pixel font, 5 or 7 (0: by the grid), or a PSCat pixel face: /Diode7 or /Diode5
 /Clock [9 41] param aload pop cvi /cmin exch def cvi /chour exch def % the time /time shows when the sign starts: hour minute
 /ClockRate 4 param /crate exch def                                 % seconds for the /time clock to advance a minute
@@ -59,7 +61,8 @@
 % ---- the pixel font ------------------------------------------------------------
 % The text is set from psanim's pixel font (the pkpixel library, which also serves
 % the other pixel-font entries): 7 rows high for grids of 7 rows or more and 5 for
-% lower grids (lower case is set as capitals there). A character is a few column
+% lower grids (lower case is set as capitals there; /Lower true adds the lower case
+% below). A character is a few column
 % bit masks, and a picture is the same data.
 % /Font /Diode7 sets it from PSCat's LED face instead (its lower case hangs a row
 % below the baseline, which a 7 row grid leaves off).
@@ -71,6 +74,40 @@ fontov type /nametype eq {
   /fh fontov 0 gt { fontov } { nr0 ovr 0 gt { pop ovr } if 7 ge { 7 } { 5 } ifelse } ifelse def
   /fnt fh 7 ge { 7 } { 5 } ifelse pixelfont def
 } ifelse
+% /Lower: lower case for the 5-row font, one glyph a line as pkpixel's tables are
+% (the character, then its rows top to bottom, # lit), added to this entry's own
+% copy of the font
+/.lower5 [
+  [ (a) (...) (...) (.##) (#.#) (.##) ]
+  [ (b) (#..) (#..) (##.) (#.#) (##.) ]
+  [ (c) (...) (...) (.##) (#..) (.##) ]
+  [ (d) (..#) (..#) (.##) (#.#) (.##) ]
+  [ (e) (...) (.#.) (#.#) (##.) (.##) ]
+  [ (f) (.##) (#..) (##.) (#..) (#..) ]
+  [ (g) (...) (.##) (#.#) (.##) (##.) ]
+  [ (h) (#..) (#..) (##.) (#.#) (#.#) ]
+  [ (i) (#) (.) (#) (#) (#) ]
+  [ (j) (.#) (..) (.#) (.#) (#.) ]
+  [ (k) (#..) (#..) (#.#) (##.) (#.#) ]
+  [ (l) (#.) (#.) (#.) (#.) (.#) ]
+  [ (m) (.....) (.....) (####.) (#.#.#) (#.#.#) ]
+  [ (n) (...) (...) (##.) (#.#) (#.#) ]
+  [ (o) (....) (....) (.##.) (#..#) (.##.) ]
+  [ (p) (...) (##.) (#.#) (##.) (#..) ]
+  [ (q) (...) (.##) (#.#) (.##) (..#) ]
+  [ (r) (...) (...) (#.#) (##.) (#..) ]
+  [ (s) (...) (.##) (#..) (..#) (##.) ]
+  [ (t) (.#.) (###) (.#.) (.#.) (..#) ]
+  [ (u) (...) (...) (#.#) (#.#) (.##) ]
+  [ (v) (...) (...) (#.#) (#.#) (.#.) ]
+  [ (w) (.....) (.....) (#...#) (#.#.#) (.#.#.) ]
+  [ (x) (...) (...) (#.#) (.#.) (#.#) ]
+  [ (y) (...) (#.#) (#.#) (.##) (##.) ]
+  [ (z) (...) (...) (##.) (.#.) (.##) ]
+] def
+lower fontov type /nametype ne and fh 5 eq and {
+  .lower5 { dup 0 get 0 get exch dup length 1 sub 1 exch getinterval pixelpicture fnt 3 1 roll put } forall
+} if
 
 % ---- the grid, the items and their timeline: before the declaration -------------
 /ncols ovc 0 gt { ovc } { nc0 } ifelse def
@@ -108,6 +145,11 @@ fontov type /nametype eq {
       dup it exch /in exch put 0.7 mul it exch /out exch put
     } ifelse
   } ifelse
+  % /Overflow /scroll: a held message wider than the grid pans across it while it holds
+  overflow /scroll eq it /fx get dup /scroll ne exch /marquee ne and and it /W get ncols gt and {
+    it /pan it /W get ncols sub put
+    it /hold it /hold get it /pan get speed div 1.2 add max put
+  } { it /pan 0 put } ifelse
   it
 } def
 /items items0 null eq { [ [ text text type /stringtype eq text length 0 eq and { /static } { effect } ifelse ] mkitem ] } { [ items0 { mkitem } forall ] } ifelse def
@@ -200,6 +242,10 @@ items { /it exch def
         } if
       } ifelse
     } ifelse } ifelse
+    cit /pan get 0 gt {                                         % panning: still at the start, across while it holds, at the end as it leaves
+      ltm din sub dho cit /pan get speed div sub 2 div sub speed mul floor cvi 0 max cit /pan get min
+      /xo exch xo exch sub def
+    } if
   } if
 } def
 

@@ -170,18 +170,631 @@ fn poster_contact_sheet_and_png_sequence_are_written_atomically() {
     assert_eq!(listing(&seq), &frames[..3]);
 }
 
+/// A sequence is made in a hidden directory and moved into place when it
+/// is whole (#449): a render that fails part way leaves the old sequence,
+/// every frame of it, and nothing else.
 #[test]
-fn a_failed_png_sequence_leaves_no_temporary_file() {
+fn a_failed_png_sequence_leaves_the_old_sequence_and_no_temporary_file() {
     let d = scratch("fail-seq");
+    let red = movie(&d, "red.ps", "1 0 0", None);
     let bad = movie(&d, "bad.ps", "0 0 1", Some(6));
     let seq = d.join("seq");
+    ok(&psanim(&[&"render", &red, &"-o", &seq]));
+    fs::write(seq.join("notes.txt"), b"mine").unwrap();
+    let before: Vec<_> = listing(&seq)
+        .into_iter()
+        .map(|n| (fs::read(seq.join(&n)).unwrap(), n))
+        .collect();
     let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &seq]);
     assert!(!o.status.success());
+    let after: Vec<_> = listing(&seq)
+        .into_iter()
+        .map(|n| (fs::read(seq.join(&n)).unwrap(), n))
+        .collect();
     assert!(
-        listing(&seq).iter().all(|n| n.starts_with("frame_")),
-        "{:?}",
+        before == after,
+        "the old sequence changed: {:?}",
         listing(&seq)
     );
+    // Into a new directory: no frame appears.
+    let fresh = d.join("fresh");
+    let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &fresh]);
+    assert!(!o.status.success());
+    assert!(listing(&fresh).is_empty(), "{:?}", listing(&fresh));
+}
+
+/// Ctrl-C (SIGINT, as a terminal sends it) or SIGTERM part way through a
+/// render: the process ends by that signal, the old output is as it was,
+/// and no `.psanim-*` file or directory is left (#449).
+#[cfg(unix)]
+#[test]
+fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::{Duration, Instant};
+    let d = scratch("interrupt");
+    // Long enough that it is still rendering when the signal comes.
+    let slow = d.join("slow.ps");
+    fs::write(
+        &slow,
+        "<< /Size [64 48] /Duration 600 /FPS 10 >> animation\n\
+         /scene { 0 1 2000000 { pop } for 1 0 0 setrgbcolor 0 0 64 48 rectfill } def\n",
+    )
+    .unwrap();
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    // SIGHUP is 1, SIGINT 2 and SIGTERM 15 on every Unix the CI runs. A
+    // program read from stdin is caught too, once it has been read (#510).
+    for (out, signal, name, stdin) in [
+        (d.join("v.gif"), 2, "INT", false),
+        (d.join("v.mp4"), 15, "TERM", false),
+        (d.join("seq"), 2, "INT", false),
+        (d.join("w.gif"), 2, "INT", true),
+        (d.join("h.gif"), 1, "HUP", false),
+    ] {
+        ok(&psanim(&[&"render", &red, &"--to", &"0.3", &"-o", &out]));
+        let snapshot = |p: &Path| -> Vec<(String, Vec<u8>)> {
+            if p.is_dir() {
+                listing(p)
+                    .into_iter()
+                    .map(|n| (n.clone(), fs::read(p.join(n)).unwrap()))
+                    .collect()
+            } else {
+                vec![(String::new(), fs::read(p).unwrap())]
+            }
+        };
+        let before = (listing(&d), snapshot(&out));
+        // Killed if an assert fails, so no render is left running.
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .arg("render")
+                    .arg(if stdin { Path::new("-") } else { &slow })
+                    .args(["-q", "-j", "1", "-o"])
+                    .arg(&out)
+                    .stdin(if stdin {
+                        std::process::Stdio::piped()
+                    } else {
+                        std::process::Stdio::inherit()
+                    }),
+            )
+            .spawn()
+            .unwrap(),
+        );
+        let child = &mut reaped.0;
+        if let Some(mut pipe) = child.stdin.take() {
+            std::io::Write::write_all(&mut pipe, &fs::read(&slow).unwrap()).unwrap();
+        }
+        // Wait until it has begun writing: its temporary file is there.
+        let in_dir = if out.is_dir() { out.clone() } else { d.clone() };
+        let started = Instant::now();
+        while !listing(&in_dir).iter().any(|n| n.starts_with(".psanim-")) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{name}: no temporary file appeared"
+            );
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{name}: it ended early"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let killed = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(child.id().to_string())
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        let started = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{name}: the render did not stop"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
+        assert_eq!((listing(&d), snapshot(&out)), before, "{name}: {out:?}");
+    }
+}
+
+/// Windows: a console Ctrl-Break part way through a render ends the
+/// process with STATUS_CONTROL_C_EXIT, leaves the old output and no
+/// `.psanim-*` file (#495). Ctrl-Break, not Ctrl-C: a console sends Ctrl-C
+/// to a whole console or to nobody, and the render runs in a process group
+/// of its own so the test is not sent it too. psanim's handler takes both.
+#[cfg(windows)]
+#[test]
+fn ctrl_break_part_way_through_a_render_leaves_the_old_output() {
+    use std::os::windows::process::CommandExt;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::System::Console::{
+        AllocConsole, CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent,
+    };
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const STATUS_CONTROL_C_EXIT: i32 = 0xC000_013Au32 as i32;
+    let d = scratch("ctrl-break");
+    let slow = d.join("slow.ps");
+    fs::write(
+        &slow,
+        "<< /Size [64 48] /Duration 600 /FPS 10 >> animation\n\
+         /scene { 0 1 2000000 { pop } for 1 0 0 setrgbcolor 0 0 64 48 rectfill } def\n",
+    )
+    .unwrap();
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    // A console to send the event through, when the test has none (one it
+    // has already makes this fail, harmlessly). The render shares it.
+    // SAFETY: no arguments; it only attaches a console to this process.
+    unsafe { AllocConsole() };
+    for out in [d.join("v.gif"), d.join("seq"), d.join("w.gif")] {
+        ok(&psanim(&[&"render", &red, &"--to", &"0.3", &"-o", &out]));
+        let snapshot = |p: &Path| -> Vec<(String, Vec<u8>)> {
+            if p.is_dir() {
+                listing(p)
+                    .into_iter()
+                    .map(|n| (n.clone(), fs::read(p.join(n)).unwrap()))
+                    .collect()
+            } else {
+                vec![(String::new(), fs::read(p).unwrap())]
+            }
+        };
+        let before = (listing(&d), snapshot(&out));
+        // Killed if an assert fails, so no render is left running.
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut reaped = Reaped(
+            Command::new(env!("CARGO_BIN_EXE_psanim"))
+                .arg("render")
+                .arg(&slow)
+                .args(["-q", "-j", "1", "-o"])
+                .arg(&out)
+                .creation_flags(CREATE_NEW_PROCESS_GROUP)
+                .spawn()
+                .unwrap(),
+        );
+        let child = &mut reaped.0;
+        let in_dir = if out.is_dir() { out.clone() } else { d.clone() };
+        let started = Instant::now();
+        while !listing(&in_dir).iter().any(|n| n.starts_with(".psanim-")) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{out:?}: no temporary file appeared"
+            );
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{out:?}: it ended early"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        // The group's id is its first process's.
+        // SAFETY: sends a console event to the render's group alone.
+        let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) };
+        assert!(
+            sent != 0,
+            "GenerateConsoleCtrlEvent: {}",
+            std::io::Error::last_os_error()
+        );
+        let started = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{out:?}: the render did not stop"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(
+            status.code(),
+            Some(STATUS_CONTROL_C_EXIT),
+            "{out:?}: {status:?}"
+        );
+        // ffmpeg, which had the event too, may hold its file a moment longer.
+        let started = Instant::now();
+        while (listing(&d), snapshot(&out)) != before && started.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!((listing(&d), snapshot(&out)), before, "{out:?}");
+    }
+}
+
+/// The child starts with SIGHUP, SIGINT and SIGTERM at their default
+/// action: a test run under `nohup` or as a background job would otherwise
+/// pass on an ignored one, which psanim leaves ignored, and wait for ever.
+#[cfg(unix)]
+fn default_signals(c: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only `signal`, which is async-signal-safe, runs between fork
+    // and exec.
+    unsafe {
+        c.pre_exec(|| {
+            for s in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+                libc::signal(s, libc::SIG_DFL);
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Make a FIFO at `path`.
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: mkfifo on a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+}
+
+/// Send `signal` (`INT`, ...) to `child` and wait up to 20 s for it to
+/// end; a child still running then is killed and the test fails.
+#[cfg(unix)]
+fn signal_and_wait(
+    child: &mut std::process::Child,
+    signal: &str,
+    what: &str,
+) -> std::process::ExitStatus {
+    use std::time::{Duration, Instant};
+    let killed = Command::new("kill")
+        .arg(format!("-{signal}"))
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let started = Instant::now();
+    loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            return s;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{what}: one SIG{signal} did not end the run");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `-o` a FIFO nobody reads: the write waits for a reader, and one Ctrl-C
+/// ends the wait and the run (#495). Before, the open blocked and only a
+/// second Ctrl-C ended it.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_ends_a_write_into_a_fifo_nobody_reads() {
+    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::process::ExitStatusExt;
+    let d = scratch("fifo-interrupt");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let fifo = d.join("f.png");
+    mkfifo(&fifo);
+    let mut child = default_signals(
+        Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .args(["frame", "-q", "-o"])
+            .arg(&fifo)
+            .arg(&red),
+    )
+    .spawn()
+    .unwrap();
+    // The frame is drawn in well under this; the run then waits on the FIFO.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(child.try_wait().unwrap().is_none(), "it ended early");
+    let status = signal_and_wait(&mut child, "INT", "frame -o FIFO");
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+    assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+    assert_eq!(listing(&d), ["f.png", "red.ps"]);
+}
+
+/// `render -o` a FIFO nobody reads: ffmpeg, which writes the video into
+/// it, waits for a reader, and one Ctrl-C ends the run and ffmpeg (#539).
+/// Large frames fill the pipe to ffmpeg, so psanim's write of a frame
+/// waits; one small frame fits in it, so psanim waits for ffmpeg to exit.
+/// Before, the write and the wait went on after the first Ctrl-C, and only
+/// a second one ended psanim, leaving ffmpeg waiting on the FIFO.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    for (size, to, case) in [("640 480", "1", "write"), ("64 48", "0.1", "finish")] {
+        let d = scratch(&format!("ffmpeg-fifo-{case}"));
+        let src = d.join("m.ps");
+        fs::write(
+            &src,
+            format!(
+                "<< /Size [{size}] /Duration 1 /FPS 10 >> animation\n/scene {{ 1 0 0 setrgbcolor 0 0 640 480 rectfill }} def\n"
+            ),
+        )
+        .unwrap();
+        let fifo = d.join("v.gif");
+        mkfifo(&fifo);
+        // Kills a render left running, then opens the FIFO and closes it,
+        // so an ffmpeg left waiting for a reader gets one and ends.
+        struct Reaped(std::process::Child, PathBuf);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+                // Held a moment: a writer still in its open may miss a
+                // reader that comes and goes at once.
+                let reader = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&self.1);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                drop(reader);
+            }
+        }
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["render", "-q", "-j", "1", "--to", to, "-o"])
+                    .arg(&fifo)
+                    .arg(&src)
+                    .stderr(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
+            fifo.clone(),
+        );
+        let child = &mut reaped.0;
+        // ffmpeg starts at once and waits on the FIFO; psanim's frames are
+        // drawn in well under this, and it then waits too.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "{case}: it ended early"
+        );
+        // The encoder, the one child left (`ffmpeg -version` has ended).
+        let out = Command::new("pgrep")
+            .arg("-P")
+            .arg(child.id().to_string())
+            .output()
+            .unwrap();
+        let children: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(children.len(), 1, "{case}: psanim's children: {children:?}");
+        let ffmpeg = children[0].clone();
+        let status = signal_and_wait(child, "INT", &format!("render -o FIFO ({case})"));
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        assert_eq!(status.signal(), Some(2), "{case}: {status:?}: {said}");
+        assert!(said.contains("interrupted"), "{case}: {said}");
+        // ffmpeg is gone too, not left waiting for a reader.
+        let started = Instant::now();
+        while Command::new("kill")
+            .args(["-0", &ffmpeg])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{case}: ffmpeg {ffmpeg} is still running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        assert_eq!(listing(&d), ["m.ps", "v.gif"], "{case}");
+    }
+}
+
+/// `-o` an existing name with no extension that is not a directory
+/// (`/dev/null`, a file) is not made a PNG sequence: the run says to pass
+/// `--format`, and with it writes the video in place (#539).
+#[test]
+fn an_output_with_no_extension_that_is_not_a_directory_needs_format() {
+    let d = scratch("no-extension");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let file = d.join("out");
+    fs::write(&file, b"old").unwrap();
+    let o = psanim(&[&"render", &red, &"-o", &file]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        said.contains("is not a directory") && said.contains("--format"),
+        "{said}"
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"old");
+    // --format png still wants a directory.
+    let o = psanim(&[&"render", &red, &"--format", &"png", &"-o", &file]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(fs::read(&file).unwrap(), b"old");
+    // --format names the video, whatever the name says; a file is
+    // replaced whole, as usual.
+    ok(&psanim(&[
+        &"render",
+        &red,
+        &"--format",
+        &"gif",
+        &"-o",
+        &file,
+    ]));
+    assert!(fs::read(&file).unwrap().starts_with(b"GIF8"));
+    let mp4 = d.join("v.mp4");
+    ok(&psanim(&[
+        &"render",
+        &red,
+        &"--format",
+        &"gif",
+        &"-o",
+        &mp4,
+    ]));
+    assert!(fs::read(&mp4).unwrap().starts_with(b"GIF8"));
+    assert_eq!(listing(&d), ["out", "red.ps", "v.mp4"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        let null = Path::new("/dev/null");
+        let o = psanim(&[&"render", &red, &"-o", &null]);
+        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        for f in ["mp4", "webm", "gif"] {
+            ok(&psanim(&[&"render", &red, &"--format", &f, &"-o", &null]));
+        }
+        assert!(fs::metadata(null).unwrap().file_type().is_char_device());
+    }
+}
+
+/// Ctrl-C part way through moving a PNG sequence into place: the run says
+/// how many frames moved, not that the output was left as it was (#495).
+/// The third frame name is a FIFO nobody reads, so the move waits there
+/// with two new frames in, for as long as the test likes. `--json` gives
+/// the counts too.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
+    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    for json in [false, true] {
+        let d = scratch(if json {
+            "partly-moved-json"
+        } else {
+            "partly-moved"
+        });
+        let red = movie(&d, "red.ps", "1 0 0", None);
+        let blue = movie(&d, "blue.ps", "0 0 1", None);
+        let seq = d.join("seq");
+        ok(&psanim(&[&"render", &red, &"-j", &"1", &"-o", &seq]));
+        let frame = |n: usize| fs::read(seq.join(format!("frame_{n:05}.png"))).unwrap();
+        let (old0, old1, old3) = (frame(0), frame(1), frame(3));
+        let total = listing(&seq).len();
+        assert_eq!(total, 10, "{:?}", listing(&seq));
+        fs::remove_file(seq.join("frame_00002.png")).unwrap();
+        mkfifo(&seq.join("frame_00002.png"));
+        // Killed if an assert fails, so no render is left waiting on the FIFO.
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["render", "-q", "-j", "1", "-o"])
+                    .arg(&seq)
+                    .arg(&blue)
+                    .args(if json { &["--json"][..] } else { &[] })
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
+        );
+        let child = &mut reaped.0;
+        // Wait until the second frame has moved in: the move is at the FIFO.
+        let started = Instant::now();
+        while frame(1) == old1 {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the move did not start"
+            );
+            assert!(child.try_wait().unwrap().is_none(), "it ended early");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let status = signal_and_wait(child, "INT", "a sequence's move");
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        assert_eq!(status.signal(), Some(2), "{status:?}: {said}");
+        if json {
+            let mut out = String::new();
+            std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
+            let v: serde_json::Value = serde_json::from_str(out.trim()).expect(&out);
+            let p = &v["error"]["partly_moved"];
+            assert_eq!(
+                (&p["moved"], &p["total"]),
+                (&2.into(), &total.into()),
+                "{out}"
+            );
+        } else {
+            assert!(
+                said.contains(&format!("its first 2 of {total} frames are new")),
+                "{said}"
+            );
+            assert!(!said.contains("left as it was"), "{said}");
+        }
+        assert_ne!(frame(0), old0);
+        assert_eq!(frame(3), old3);
+        assert!(
+            fs::symlink_metadata(seq.join("frame_00002.png"))
+                .unwrap()
+                .file_type()
+                .is_fifo()
+        );
+        assert!(
+            !listing(&seq).iter().any(|n| n.starts_with(".psanim-")),
+            "{:?}",
+            listing(&seq)
+        );
+    }
+}
+
+/// Ctrl-C while `frame -` waits for its program on stdin ends the process
+/// at once, as it did before Ctrl-C was caught (#510): nothing is being
+/// written yet, so there is nothing to clean up.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_while_the_program_is_read_from_stdin_ends_the_run() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let d = scratch("stdin-interrupt");
+    let out = d.join("f.png");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .args(["frame", "-", "-q", "-o"])
+        .arg(&out)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The pipe stays open: the run waits for the program. Give it time to
+    // get there (a signal before then ends it by default anyway).
+    let stdin = child.stdin.take();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "it ended early");
+    let killed = Command::new("kill")
+        .arg("-INT")
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let started = Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("one Ctrl-C did not end a run reading stdin");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(stdin);
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+    assert!(listing(&d).is_empty(), "{:?}", listing(&d));
 }
 
 /// The old file is held open for reading while a new one replaces it, as a

@@ -655,49 +655,56 @@ def build_playground():
     body = part("playground.html").replace("{{EXAMPLES}}", json.dumps(examples))
     write("playground.html", shell("playground.html", "Playground", body, wide=True))
 
-# The pachinko page: the widget, live, and its scripted session as a film.
-PACHINKO = "widgets/pachinko.ps"
-PACHINKO_SESSION = "widgets/pachinko-session.csv"
+# The pachinko page: each game, live, and its scripted session as a film.
 PACHINKO_ARGS = ["--duration", "30", "--scale", "2"]   # the session's 30 s, sharp on a high-density screen
-PACHINKO_POSTER = "15"                                    # the jackpot, paying out
+# (name, program, session, poster time, film's aria-label)
+PACHINKO_GAMES = [
+    ("session", "widgets/pachinko.ps", "widgets/pachinko-session.csv", "15",       # the jackpot, paying out
+     "A recorded pachinko session, ending in a jackpot"),
+    ("abyss", "widgets/abyss.ps", "widgets/abyss-session.csv", "18",              # the second king, the Kraken
+     "A recorded session of Abyss: the Lantern King beaten, then the Kraken"),
+]
 
-def pachinko_film():
-    """Render the session into site/pachinko/ when the widget, the session or
-    the engine changed since the last build (a few seconds; CI keeps no copy
-    of site/pachinko, so a published build renders it every time). True if
-    the film is there."""
+def pachinko_film(name, program, session, poster_at):
+    """Render a game's session into site/pachinko/NAME.mp4 (and .png) when
+    the widget, the session or the engine changed since the last build (a
+    few seconds; CI keeps no copy of site/pachinko, so a published build
+    renders it every time). True if the film is there."""
     dest = SITE / "pachinko"
     dest.mkdir(exist_ok=True)
-    mp4, poster, stamp = dest / "session.mp4", dest / "session.png", dest / ".key"
+    mp4, poster, stamp = dest / f"{name}.mp4", dest / f"{name}.png", dest / f".{name}.key"
     h = hashlib.sha256(engine_id().encode())
-    for part_ in [(ROOT / PACHINKO).read_bytes(), (ROOT / PACHINKO_SESSION).read_bytes(),
-                  " ".join(PACHINKO_ARGS + [PACHINKO_POSTER]).encode()]:
+    for part_ in [(ROOT / program).read_bytes(), (ROOT / session).read_bytes(),
+                  " ".join(PACHINKO_ARGS + [poster_at]).encode()]:
         h.update(hashlib.sha256(part_).digest())
     key = h.hexdigest()
     if mp4.exists() and poster.exists() and stamp.exists() and stamp.read_text() == key:
         return True
     stamp.unlink(missing_ok=True)
-    common = [str(ROOT / PACHINKO), "--signals", str(ROOT / PACHINKO_SESSION), *PACHINKO_ARGS, "-q"]
+    common = [str(ROOT / program), "--signals", str(ROOT / session), *PACHINKO_ARGS, "-q"]
     for cmd in ([str(PSANIM), "render", *common, "-o", str(mp4)],
-                [str(PSANIM), "frame", *common, "--at", PACHINKO_POSTER, "-o", str(poster)]):
+                [str(PSANIM), "frame", *common, "--at", poster_at, "-o", str(poster)]):
         done = subprocess.run(cmd, capture_output=True, text=True)
         if done.returncode != 0:
-            print(f"  (pachinko film failed: {done.stderr.strip()[:200]})")
+            print(f"  (pachinko film {name} failed: {done.stderr.strip()[:200]})")
             return False
     stamp.write_text(key)
     return True
 
 def build_pachinko():
-    # The program the page plays, and the session, where the source link finds them.
+    # The programs the page plays, and the sessions, where the source links find them.
     (SITE / "widgets").mkdir(exist_ok=True)
-    for f in [PACHINKO, PACHINKO_SESSION]:
-        shutil.copy(ROOT / f, SITE / f)
-    film = ('<video controls loop muted playsinline preload="none" poster="pachinko/session.png" src="pachinko/session.mp4" '
-            'aria-label="A recorded pachinko session, ending in a jackpot"></video>') if pachinko_film() else \
-        '<p class="missing">The film was not rendered in this build.</p>'
-    cmd = f"psanim render {PACHINKO} --signals {PACHINKO_SESSION} {' '.join(PACHINKO_ARGS)} -o session.mp4"
-    body = (part("pachinko.html").replace("{{SOURCE}}", source_link("pachinko.html", PACHINKO, PACHINKO, text="view the source"))
-            .replace("{{FILM}}", film).replace("{{CMD}}", html.escape(cmd)))
+    body = part("pachinko.html")
+    for name, program, session, poster_at, label in PACHINKO_GAMES:
+        for f in [program, session]:
+            shutil.copy(ROOT / f, SITE / f)
+        film = (f'<video controls loop muted playsinline preload="none" poster="pachinko/{name}.png" src="pachinko/{name}.mp4" '
+                f'aria-label="{html.escape(label)}"></video>') if pachinko_film(name, program, session, poster_at) else \
+            '<p class="missing">The film was not rendered in this build.</p>'
+        cmd = f"psanim render {program} --signals {session} {' '.join(PACHINKO_ARGS)} -o {name}.mp4"
+        tag = name.upper()
+        body = (body.replace(f"{{{{SOURCE_{tag}}}}}", source_link("pachinko.html", program, program, text="view the source"))
+                .replace(f"{{{{FILM_{tag}}}}}", film).replace(f"{{{{CMD_{tag}}}}}", html.escape(cmd)))
     write("pachinko.html", shell("pachinko.html", "Pachinko", body, wide=True))
 
 def build_eval():

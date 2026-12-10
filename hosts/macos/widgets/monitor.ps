@@ -11,6 +11,9 @@
 %   samplestart   set by the host: the movie time of the first reading after
 %                 the last gap (the feeds stop while the Mac sleeps or the
 %                 screen is locked); 0, or unset, when there has been none
+%   samplegaps    set by the host: how many recent gaps; samplegap.0,
+%                 samplegap.1 ... each gap's last reading before it and first
+%                 after it, oldest first
 % Every window of the past is read with `signalbetween` on times counted
 % back from `sampletime`, never from the clock, so the engine knows a frame
 % would repeat until a reading comes, and the host sleeps through it.
@@ -38,19 +41,60 @@ ifelse
 /latest { st st 2 signalbetween 1 get } def
 % where the readings resume after the last gap; 0 when there has been none
 /ss { /samplestart hassignal { /samplestart signal } { 0 } ifelse } def
-% /name w hist -> [v ...] from     its readings over the last w seconds (or
-%   since the first reading, at movie time 0, or since the last gap, so no
-%   line is drawn across a sleep), one a step, and where the first sits as
-%   a fraction of the window (sparkline's /From)
+% -> [b0 a0 b1 a1 ...]    the gaps: the last reading before each and the
+%   first after it, oldest first; a host that gives only samplestart, a gap
+%   with nothing drawn before it
+/gaps {
+  /samplegaps hassignal { /samplegaps signal cvi 0 max 16 min } { 0 } ifelse
+  dup 0 gt { /samplegap exch 2 mul signalbank } {
+    pop ss 0 gt { [ -1 ss ] } { [ ] } ifelse
+  } ifelse
+} def
+% /name s e w seg -> [[v ...] from to]    its readings from s to e, one a
+%   step on a grid that ends at e, and where the first and last sit as
+%   fractions of a window of w seconds ending at the newest reading
+%   (sparkline's /From and /To); none when fewer than two fit
+/seg {
+  /gw exch def /gt1 exch def /gt0 exch def /gn exch def
+  /gk gt1 gt0 sub step div floor cvi def
+  gk 1 ge {
+    [ gn gt1 gk step mul sub gt1 gk 1 add signalbetween
+      1 st gt1 sub gk step mul add gw div sub
+      1 st gt1 sub gw div sub ]
+  } if
+} def
+% /name w hist -> [[v ...] from to] ...]     its readings over the last w
+%   seconds (or since the first reading, at movie time 0), one a step, split
+%   at each gap so no line is drawn across a sleep or a lock: the part
+%   before each gap and the part after the last, oldest first
 /hist {
   /hw exch def /hn exch def
-  /ht0 st hw sub 0 max ss max def
-  /hk st ht0 sub step div floor cvi def
-  hk 1 ge {
-    hn st hk step mul sub st hk 1 add signalbetween
-    1 hk step mul hw div sub
-  } { [ ] 1 } ifelse
+  /hc st hw sub 0 max def
+  [ gaps /hg exch def
+    0 2 hg length 2 sub { /hi exch def
+      hg hi get hc gt { hn hc hg hi get hw seg } if
+      /hc hc hg hi 1 add get max def
+    } for
+    % the newest part, on a grid that ends at the newest reading
+    /hk st hc sub step div floor cvi def
+    hk 1 ge {
+      [ hn st hk step mul sub st hk 1 add signalbetween
+        1 hk step mul hw div sub 1 ]
+    } if
+  ]
 } def
+% parts box opts spark -     each part a sparkline; the dot (when the opts
+%   ask for one) on the newest reading only
+/spark {
+  /so exch def /sb exch def
+  /sdot so /Dot known { so /Dot get } { true } ifelse def
+  { aload pop /sto exch def /sfr exch def /sv exch def
+    /sd sdot sto 1 ge and def
+    sv sb so dup /From sfr put dup /To sto put dup /Dot sd put sparkline
+  } forall
+} def
+% parts -> hi     the largest reading in them
+/partspeak { 0 exch { 0 get peak max } forall } def
 % [v ...] -> hi     the largest
 /peak { 0 exch { max } forall } def
 % bytes/s -> (text)     the unit chosen from the rounded value, so 999.7
@@ -68,10 +112,7 @@ ifelse
 % --- the menu bar ---------------------------------------------------------
 /menubar {
   /cpu has {
-    /cpu barwin hist /fr exch def /vs exch def
-    vs length 2 ge {
-      vs [1 3.5 20 13] << /Range [0 100] /Role [1 1 1] /Fill 0.6 /Width 1.2 /Dot false /From fr /To 1 >> sparkline
-    } if
+    /cpu barwin hist [1 3.5 20 13] << /Range [0 100] /Role [1 1 1] /Fill 0.6 /Width 1.2 /Dot false >> spark
     1 setgray /Helvetica-Bold 12 face
     55 6 moveto /cpu latest 0 fmtnum (%) strcat showright
   } {
@@ -93,10 +134,7 @@ ifelse
     bx by 34 add moveto v 0 fmtnum show
     /muted ink /title 14 face ( %) show
     % the last minute
-    /cpu win hist /fr exch def /vs exch def
-    vs length 2 ge {
-      vs [bx 100 add by 30 add bw 100 sub bh 30 sub] << /Range [0 100] /Role /accent2 /Fill 0.16 /From fr /To 1 >> sparkline
-    } if
+    /cpu win hist [bx 100 add by 30 add bw 100 sub bh 30 sub] << /Range [0 100] /Role /accent2 /Fill 0.16 >> spark
   } { bx by 34 add 30 nodata } ifelse
   % each core: a thin bar filled to its share, red only when the core is flat out
   /core has {
@@ -139,11 +177,9 @@ ifelse
   /muted ink /body 10 face bx ry rh 0.62 mul add moveto rlab show
   rsig has {
     /fg ink /title 17 face bx ry rh 0.12 mul add moveto rsig latest fmtrate show
-    rsig win hist /fr exch def /vs exch def
-    vs length 2 ge {
-      vs [bx 104 add ry 3 add bw 104 sub rh 6 sub]
-        << /Range [0 vs peak 1.15 mul 10000 max] /Role rrole /Fill 0.16 /From fr /To 1 >> sparkline
-    } if
+    rsig win hist /nparts exch def
+    nparts [bx 104 add ry 3 add bw 104 sub rh 6 sub]
+      << /Range [0 nparts partspeak 1.15 mul 10000 max] /Role rrole /Fill 0.16 >> spark
   } { bx ry rh 0.12 mul add 17 nodata } ifelse
 } def
 

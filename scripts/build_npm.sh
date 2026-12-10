@@ -26,9 +26,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC="$ROOT/npm"
 STAGE="$ROOT/out/npm/package"
 
-# Size budget (bytes). Measured 2026-12: tarball about 7.4 MB, unpacked about
-# 17.1 MB, almost all of it the engine (PSCat's fonts and libraries are
-# compiled into the wasm). A breach means something new got embedded or the
+# Size budget (bytes). Measured 2026-12-10 (docs/RELEASING.md, "The npm
+# package"): tarball 7.56 MB (7.21 MiB), unpacked 17.67 MB (16.86 MiB),
+# almost all of it the engine (PSCat's fonts and libraries are compiled into
+# the wasm). A breach means something new got embedded or the
 # code grew a lot: decide on purpose, then raise it.
 MAX_TARBALL=$((9 * 1024 * 1024))
 MAX_UNPACKED=$((20 * 1024 * 1024))

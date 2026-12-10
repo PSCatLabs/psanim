@@ -2,11 +2,14 @@
 // Node (`node --test`), with a clock, animation frames and fetches the
 // test controls. Imported before the element's module.
 
+import { openMovie } from "../widget-core.js";
+
 export const env = {
   now: 0,              // performance.now(), in milliseconds
   frames: [],          // requestAnimationFrame callbacks waiting
   fetches: new Map(),  // url -> a function giving the Response (or a promise of one)
   workers: [],         // FakeWorkers made
+  engine: null,        // an engine for openMovie (widget-core.js): opens answer with it, not env.meta
 };
 
 /** Run the waiting animation frames once, at `env.now`. */
@@ -71,6 +74,7 @@ globalThis.HTMLElement = class HTMLElement {
     this._attrs = new Map();
     this.isConnected = true;
     this.clientWidth = 300;
+    this.clientHeight = 0;
     this.listeners = [];
   }
   attachShadow() {
@@ -105,7 +109,13 @@ globalThis.IntersectionObserver = class {
   observe() { this.cb([{ isIntersecting: true }]); }
   disconnect() {}
 };
-globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+// A resize is delivered by the test: `element.ro.resized()`.
+globalThis.ResizeObserver = class {
+  constructor(cb) { this.cb = cb; }
+  observe() {}
+  disconnect() {}
+  resized() { this.cb([]); }
+};
 globalThis.ImageData = class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
 
 /**
@@ -134,7 +144,9 @@ globalThis.Worker = class FakeWorker {
       let value;
       if (d.type === "open") {
         this.opens.push(d);
-        value = { meta: env.meta, scale: 1, printed: this.printed(d) };
+        if (env.engine) {
+          try { value = openMovie(env.engine, {}, d); } catch (e) { this.onmessage?.({ data: { id: d.id, ok: false, text: e.message } }); return; }
+        } else value = { meta: env.meta, scale: 1, printed: this.printed(d) };
       }
       if (d.type === "frame") {
         const frame = { at: d.at, signals: Object.fromEntries(d.signals), audio: d.audio };

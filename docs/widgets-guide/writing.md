@@ -237,7 +237,7 @@ The clone has no music in it: bring a song of your own.
 
 `lasers.ps`, `tunnel.ps` and the other `audiophase` visualizers are the ones to read for a stop that eases: `audiophase` stops dead when `audioquiet` turns true, so they take pkaudio's `windphase`, which from `quietsince` bends the phase to arrive at the same place with its speed falling to 0; `lasers.ps` also holds its pose inputs as they stood when the sound fell quiet, and comes up over a third of a second when it returns (`0.3 audiorise`: 0 when the sound returns, up to 1 over 0.3 s); `tunnel.ps` uses that clock to tell the beat rings from before a silence, which its panel keeps unlit so the return swaps no ring and its menu bar drops.
 
-`neon.ps` (a word in neon tubes on a brick wall, each letter on a band of its own, flaring on the beat, a tube buzzing on a treble jump) is the one to read for text from a parameter (`/Text (twiddle) param`) and for borrowing PSCat's font data: the letters are the skeletons in `NeonDict /CharDefs` (after `(lib/fonts/neon.ps) run`), stroked in passes of its own so one routine serves both sizes. It is also the one to read for a cheap glow on a wall that has a texture: eight stacked translucent discs a tube (0.7 ms for seven tubes) where a radial shading in an added group cost 4 ms, a buzz judged against the treble's own mean over the last two seconds (a signal read at eight past times, so it holds at any level of song), and a hum that is one tube's floor in every state, so the resting picture is just the frame with every band at 0.
+`neon.ps` (a word in neon tubes on a brick wall, each letter on a band of its own, flaring on the beat, a tube buzzing on a treble jump) is the one to read for text from a parameter (`/Text (twiddle) param`) and for borrowing PSCat's font data: the letters are the skeletons in `NeonDict /CharDefs` (after `(lib/fonts/neon.ps) run`), stroked in passes of its own so one routine serves both sizes. It is also the one to read for a cheap glow on a wall that has a texture: eight stacked translucent discs a tube (0.7 ms for seven tubes) where a radial shading in an added group cost 4 ms, a buzz judged against the treble's own mean over the last two seconds (a signal read at eight past times, so it holds at any level of song) that waits until the sound has played 2 s after a silence or the start (`2 audiorise`, so the sign comes on clean), and a hum that is one tube's floor in every state, so the resting picture is just the frame with every band at 0.
 
 `fractal.ps` (Julia sets and mandalas that morph with the energy, zoom on the beat and change form every 16 beats) is the one to read for a picture computed point by point: the escape-time loop for 16,200 cells is far past the interpreter, so a cell procedure of plain arithmetic is compiled and painted by PSCat's `kernelimage` (the menu bar's grid comes back as numbers from `kernelarray`), and the scene works out every audio-driven number first, so the procedure reads only those and a palette table.
 
@@ -277,9 +277,11 @@ their size; the layout spreads things across the width and up the height
 (`width`, `height`, or factors such as `width 360 div`, which are exactly
 1 at 2:1, so the default picture does not move). The menu bar's view
 keeps its 40 by 20 whatever `/Aspect` says. A host that knows its
-window's shape passes it: the Mac app's full-screen window and the
-browser page's full screen give the screen's, a Mac desktop window with
-`"resize": "free"` gives its own (#388), and `psanim` takes
+window's shape passes it: the Mac app's full-screen window gives the
+screen's, a Mac desktop window with `"resize": "free"` gives its own
+(#388), a `<psanim-widget fill>` in a web page gives its box's, and the
+browser's visualizer page its stage's, in full screen and out (#435,
+[Widgets in a web page](web.md#8-visualizers-full-screen)), and `psanim` takes
 `--param Aspect=1.777778`. A program that does not declare `/Aspect`
 ignores it and is shown in its own shape, letterboxed. The tests check
 each one that takes it at 16:9, 21:9 and 9:16. Which fill:
@@ -290,7 +292,7 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `spectrum` | fills: the 32 bars across the width, the floor and reach in proportion to the height |
 | `starfield` | fills: the field spread over all of it |
 | `synthwave` | fills: the grid, mountains and stars span the width, the horizon at 0.45 of the height, the sun its own size |
-| `tunnel` | fills: the rings sized by the short side, swaying across all of it |
+| `tunnel` | fills: the rings sized by the short side, swaying across all of it; wider than 2:1, they sway no further across than at 2:1 (#435), and only the near rings reach the sides |
 | `fire` | fills: cells of the same size, more columns when wider, more rows when taller |
 | `lasers` | fills: the rigs placed across all of it |
 | `murmuration` | fills: the sky, the reeds and the flock's wander spread over it |
@@ -354,7 +356,7 @@ not `sinceaudiobeat`, `sinceevent` or `now`, which change every frame.
 The tests check that every visualizer in the folder sleeps through the
 fixture's silence, in both sizes. A frame that reads more than 4096
 inputs never sleeps, and each held read is `steps` of them: sixteen
-bars and sixteen caps at `4 0.04` and `6 0.1` are 160.
+bars and sixteen caps at `6 0.04` and `8 0.06` (bars' panel) are 224.
 Placing a component in the movie's own scene is not a read of the clock: the component's own reads count, so one at rest, as `twiddle.ps`'s Twiddle is asleep, lets the frame sleep, waking when it appears or goes (its `/At`, its end; placed inside a time scope or another component, it reads the clock).
 
 **The treble is quiet.** On most music the upper bands are far below the
@@ -455,7 +457,10 @@ scripts/visualizer_sheets.sh bars    # out/visualizers/bars-panel.png and bars-c
 ```
 
 `cargo test` runs the same check for every file in the folder, and the
-sleep test above.
+sleep test above. Name the fixture in the file's header, as
+`% Signals: fixture/music.csv` (the line every visualizer has):
+`scripts/compare_renders.sh` plays the file with the recording it names,
+at its panel size and at its menu-bar size.
 
 **Frame time.** A menu-bar widget draws up to 30 frames a second while
 music plays, so measure:

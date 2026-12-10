@@ -84,12 +84,18 @@ pub const VISUALIZERS: &[(&str, &str)] = &[
 ];
 
 /// The source of a catalog entry, by name, or of a visualizer, by its name
-/// after `viz-`.
+/// after `viz-`. The read is recorded ([`crate::embedded`]): this is the
+/// only place a source leaves the two tables.
 pub fn source(name: &str) -> Option<&'static str> {
-    if let Some(v) = name.strip_prefix("viz-") {
-        return VISUALIZERS.iter().find(|e| e.0 == v).map(|e| e.1);
-    }
-    CATALOG.iter().find(|e| e.0 == name).map(|e| e.1)
+    let (key, src) = if let Some(v) = name.strip_prefix("viz-") {
+        let e = VISUALIZERS.iter().find(|e| e.0 == v)?;
+        (format!("viz:{}", e.0), e.1)
+    } else {
+        let e = CATALOG.iter().find(|e| e.0 == name)?;
+        (format!("catalog:{}", e.0), e.1)
+    };
+    crate::embedded::record(&key, src);
+    Some(src)
 }
 
 /// What an entry says about each of its parameters: the comment at the

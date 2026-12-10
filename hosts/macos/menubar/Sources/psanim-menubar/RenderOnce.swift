@@ -6,7 +6,10 @@
 // feed from a file is analyzed from its start to `--at`, at once; one from
 // the microphone is not opened (no permission prompt in a headless run).
 // `--desktop-box WxH` adds each free-resize desktop widget as its window
-// would show it in a box of that many points (#388).
+// would show it in a box of that many points (#388). `--gap A-B` stops the
+// `system` feeds from A to B seconds, as a screen lock does: the gap is
+// marked at A, no sample is taken in it, and the rates start afresh after
+// it (#411).
 import CoreGraphics
 import Foundation
 import PsanimHostCore
@@ -17,7 +20,8 @@ enum RenderOnce {
     /// real bar; here there is none.
     static let barPoints = 20.0
 
-    static func run(_ config: HostConfig, out: URL, at elapsed: Double, desktopBoxes: [CGSize] = []) -> Int32 {
+    static func run(_ config: HostConfig, out: URL, at elapsed: Double, gap: ClosedRange<Double>? = nil,
+                    desktopBoxes: [CGSize] = []) -> Int32 {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         print("psanim-menubar --render-once: library \(Movie.version), \(config.widgets.count) widget(s), t=\(formatNumber(elapsed)) s")
         var mismatches = 0
@@ -43,7 +47,7 @@ enum RenderOnce {
                 }
                 if feed.record, let v = signals.removeValue(forKey: name) { log.append(name, t: 0, value: v) }
             }
-            sampleSystem(w, until: elapsed, into: &log, held: &signals)
+            sampleSystem(w, until: elapsed, gap: gap, into: &log, held: &signals)
             let fileEvents = readFiles(w, in: config, until: elapsed, held: &signals)
             var audioFailed = false
             let audio = analyzeAudio(w, in: config, until: elapsed, held: &signals, failed: &audioFailed)
@@ -69,6 +73,7 @@ enum RenderOnce {
                 if let latest = log.latestTime {
                     movie.setSignal("sampletime", pacer.movieTime(latest))
                     movie.setSignal("samplestart", pacer.movieTime(log.samplesStart))
+                    for (k, v) in SampleGaps.signals(log, { pacer.movieTime($0) }) { movie.setSignal(k, v) }
                 }
                 for (k, v) in frameSig { movie.setSignal(k, v) }
                 return try movie.render(at: at)
@@ -246,7 +251,7 @@ enum RenderOnce {
         for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed == .file {
             let path = config.feedFileURL(feed)?.path ?? ""
             let read = feed.replay ? LineTail.readAll(path) : LineTail.read(path, after: nil).map(\.lines)
-            var tracker = AgentTracker(slots: feed.slots, window: feed.window, stale: feed.stale)
+            var tracker = AgentTracker(slots: feed.slots, window: feed.window, stale: feed.stale, settle: feed.settle)
             var clock = AgentClock(replay: feed.replay)
             let wall = Date().timeIntervalSince1970
             switch read {
@@ -257,12 +262,11 @@ enum RenderOnce {
                     let t = clock.widgetTime(line, wallNow: wall, now: until)
                     if t > until { break }
                     count += 1
-                    tracker.advance(now: t)
-                    for e in tracker.apply(line, at: t, events: feed.replay || t >= 0) {
+                    for e in tracker.advance(now: t) + tracker.apply(line, at: t, events: feed.replay || t >= 0) {
                         events.append(("\(name).\(e.name)", e.t))
                     }
                 }
-                tracker.advance(now: until)
+                for e in tracker.advance(now: until) { events.append(("\(name).\(e.name)", e.t)) }
                 print("  \(w.name): file \(name): \(count) lines to t=\(formatNumber(until)) s, \(tracker.runningCount) running, \(events.count) events")
             case .failure(let e):
                 print("  \(w.name): file \(name): \(e.message)")
@@ -319,7 +323,8 @@ enum RenderOnce {
     /// `until` (and at least one interval, for a first rate), recording
     /// each value at its time (or holding the last, when not recorded);
     /// print the last of each.
-    static func sampleSystem(_ w: WidgetConfig, until: Double, into log: inout SignalLog, held: inout [String: Double]) {
+    static func sampleSystem(_ w: WidgetConfig, until: Double, gap: ClosedRange<Double>? = nil,
+                             into log: inout SignalLog, held: inout [String: Double]) {
         let feeds = w.signals.filter { $0.value.feed == .system }.sorted { $0.key < $1.key }
         guard !feeds.isEmpty else { return }
         var groups: [Double: SystemGroup] = [:]
@@ -336,7 +341,19 @@ enum RenderOnce {
         times.sort { $0.0 < $1.0 }
         let start = Date()
         var last: [String: String] = [:]
+        var stopped = false
         for (t, every) in times {
+            if let gap, t >= gap.lowerBound {
+                // Stopped, as Widget.stopFeeds does: the gap is marked where
+                // it starts, and each group forgets its last sample, so a
+                // rate's first value comes an interval after the gap.
+                if !stopped {
+                    stopped = true
+                    log.markGap(at: gap.lowerBound)
+                    for k in groups.keys { groups[k]!.reset() }
+                }
+                if t < gap.upperBound { continue }
+            }
             let wait = t - Date().timeIntervalSince(start)
             if wait > 0 { Thread.sleep(forTimeInterval: wait) }
             let now = Date().timeIntervalSince(start)

@@ -156,7 +156,7 @@ the MP4's `psanim render` (`--poster`, `--contact-sheet`): the poster is
 the video's own frame, and the sheet renders at its 400-px size on a
 second thread beside the video. Before, `frame` and `sheet` each played a
 stateful or persistent film from the start, one after the other.
-`check` is still its own pass. Murmuration's shard, every film rendered:
+`check` was still its own pass (until #417, below). Murmuration's shard, every film rendered:
 
 | Run | CPU | Video render | Whole build, wall | CPU s | Whole / video |
 |---|---|--:|--:|--:|--:|
@@ -174,6 +174,228 @@ film; the wall time does. In that run murmuration's shard was no longer
 the slowest: the tail was a 15-film shard on a Xeon Platinum 8370C (647 s
 of render). The other shards took 437 s (16 films) and 440 s (14 films),
 both on a Xeon 6975P-C.
+
+### `check` beside a one-threaded render
+
+Since #417 a stateful or persistent film's `check` runs in a second
+process beside the MP4's render, with `--sweep 8`, which takes the clock
+out of what it looks at (with `--sweep` the look around storyboard beat
+starts has no time limit either), so a busy machine does not change its
+findings. A pure film's `check` still runs first, on its own: its render
+keeps every core busy, and `--sweep 8` would cost the slowest pure films
+much more than their time-sized scan (on an Apple M4, halftone's `check`
+7.9 s against 57.0 s with `--sweep 8`, trailer's 8.9 s against 32.1 s).
+
+Murmuration alone, `FORCE=1 NOGIF=1 scripts/build_gallery.sh murmuration`
+on an Apple M4 (10 cores, shared with other work), main's script and this
+one alternated with the same binary:
+
+| Run | Script | Video render | Whole build, wall | CPU s | Whole / video |
+|--:|---|--:|--:|--:|--:|
+| 1 | main | 97.6 s | 155.2 s | 228 | 1.59 |
+| 2 | #417 | 100.3 s | 101.1 s | 237 | 1.01 |
+| 3 | #417 | 100.5 s | 101.3 s | 239 | 1.01 |
+| 4 | main | 97.8 s | 155.4 s | 228 | 1.59 |
+
+The build is now the video's length: 54 s less wall time, about 4% more
+CPU, from three passes at once. `check.json` is
+the same but for `pop_scan.sized_by` ("flag" for "time"), and the same
+as a standalone `check --sweep 8`.
+
+## CI wall time (#237)
+
+Every completed run of `ci.yml`, `pages.yml`, `release.yml` and
+`compare.yml` from 2026-12-03 to 2026-12-10 (466, 220, 32 and 5 runs),
+per job and per step from `gh api .../actions/runs/ID/jobs?filter=all`,
+on GitHub's hosted runners. Wall time is from the run's creation to the
+end of `ci-ok`, for runs that finished (not those a newer push replaced),
+so it starts with #397's `ci-ok`, 2026-12-08. "Since #448" is the last
+day and a half, after the sharded Pages build, the finer engine id, the
+per-SHA push groups and the browser checks had all landed.
+
+A pull request's kind is the jobs its `changes` job started: **engine**
+when `msrv` ran (a Rust source, manifest or widget changed), **host**
+when `ffi-macos` or `wasm-smoke` ran but not `msrv` (web/, hosts/,
+npm/, their scripts), **docs** when only the platform jobs ran.
+
+| Kind | Runs | Median | p90 | Runs since #448 | Median | p90 |
+|---|--:|--:|--:|--:|--:|--:|
+| PR, docs | 17 | 8.6 min | 16.9 min | 6 | 9.2 min | 10.3 min |
+| PR, host | 15 | 10.5 min | 23.1 min | 5 | 10.1 min | 10.6 min |
+| PR, engine | 47 | 9.4 min | 11.0 min | 26 | 8.6 min | 14.5 min |
+| push to main | 59 | 9.8 min | 12.6 min | 27 | 9.8 min | 12.5 min |
+
+The kinds take the same time because they wait on the same jobs: the
+platform jobs run for every change a test reads, and `test-windows` is
+the longest. Per job, pull requests since #448, final attempts
+(minutes; 23 to 38 runs each):
+
+| Job | Queue, median / p90 | Run, median / p90 |
+|---|--:|--:|
+| `test` (Linux) | 0.0 / 0.1 | 6.1 / 6.7 |
+| `test-macos` | 0.1 / 0.3 | 6.2 / 7.3 |
+| `test-windows` | 0.0 / 0.1 | 7.9 / 10.1 |
+| `ffi-macos` | 0.1 / 0.1 | 4.4 / 5.7 |
+| `wasm-smoke` | 0.0 / 0.0 | 1.4 / 2.0 |
+| `msrv` | 0.0 / 0.0 | 0.5 / 0.5 |
+
+Over the week, of the 84 successful pull-request runs that started
+`test-windows`, it finished last in 62. In each platform job the `Test`
+step is nearly all of it (medians since #448: Linux 298 s, macOS 308 s,
+Windows 372 s), in two halves:
+compiling the workspace in release (rust-cache restores the
+dependencies, not the workspace's own crates: 83 s, 118 s and 164 s in
+run 48469830968) and then some forty test binaries, one after another
+(238 s, 210 s and 284 s). The longest binaries are `templates` (40 to
+52 s), the CLI's `visualizers` (39 to 44 s), `docs` (25 to 29 s),
+`pachinko` (17 to 23 s) and `check` (14 to 23 s). Sharing one release
+build between jobs cannot help here: each platform job builds for its
+own OS, and a Pages shard's CLI build from the shared cache (about 30 s)
+is shorter than waiting for another job's.
+
+Nor does less debug information. PR #523 tried
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` (line tables in place of
+Cargo.toml's `debug = 1`) in the jobs that build the tests. On its warm
+run (48526006918, dependencies restored with a full match) the
+workspace's release compile took 87 s on Linux and 172 s on Windows,
+against 83 s and 164 s with full debug info in 48469830968, and the test
+binaries 265 s and 295 s against 238 s and 284 s: no gain beyond the
+noise between runners. It was not kept.
+
+**The test binaries side by side (#528).** Since #528 the platform jobs
+run the suite with cargo-nextest (`scripts/test.sh`): every test in a
+process of its own, tests from every binary at once, then the 7 doctests.
+The run phase below is from the release build's `Finished` line to the
+last `test result:` line of the job, from the jobs' logs (the median of
+an even count is the mean of the middle two). Before: the 15 green
+`ci.yml` runs on 2026-12-10 just before PR #531's first (48519889102 to
+48542479619, pull requests and pushes to main), less 48526006918, PR
+#523's line-tables experiment: 14 runs. After: the three runs of PR
+#531 (48542817038, 48544194269, 48546021011). Seconds:
+
+| Job | Before: median (range), n=14 | After: runs 1, 2, 3 |
+|---|--:|--:|
+| `test` (Linux) | 205 (164 to 269) | 197, 154, 115 |
+| `test-macos` | 259 (174 to 274) | 199, 157, 186 |
+| `test-windows` | 265 (182 to 310) | 170, 176, 133 |
+
+The whole `Test` step (the release compile, 58 to 127 s on these runs,
+plus the run phase) took 284, 220 and 173 s on Linux, 313, 260 and 312
+on macOS, 298, 304 and 238 on Windows, against medians of 288, 366 and
+426 s over the 30 green runs before. Three runs are a small sample
+beside runners whose run phase varies by 100 s: every one is below the
+median before, on Windows, the job that finishes last, by 90 to 130 s
+and below every one of the 14; on macOS by 60 to 100 s; on Linux by 10
+to 90 s, one of them inside the range before.
+
+That is not the 3 to 4 minutes #528 hoped for. The binaries did not
+leave the cores as idle as their one-after-another order suggested: each
+runs its own tests in parallel, and the suite is CPU-bound. On run 1 the
+tests' own times add up to 686 s on Linux, 510 on macOS and 591 on
+Windows, run in 196, 196 and 169 s: 2.6 to 3.5 tests running at any
+moment on average. What nextest most likely removes is each binary's
+tail, where its last long test ran alone (`templates`, the CLI's
+`visualizers`, `docs`); the slowest single test, `visualizers`' check of
+every visualizer (37 to 45 s), now overlaps the rest. Less work or more
+cores is what would shorten the run phase further.
+
+**The macOS queue** is no longer the problem #237 was filed for: the
+median wait over the week is 0.1 min and the p90 under 3. What remains
+is a job that never gets a runner: 12 macOS jobs (`ffi-macos` 10,
+`test-macos` 2) in 9 runs that week waited 15 to 25 minutes and were
+cancelled with no runner assigned and no step run, the last on
+2026-12-08; 242 other cancelled jobs were in runs a newer push replaced.
+Two of those runs starved again on their second attempt and passed on
+the third. Since #237 `ci-rerun.yml` reruns such a run once by itself,
+and since #551 a second attempt that starved again once more.
+
+**apt.** The `ffmpeg` step on Ubuntu (`apt-get update && apt-get
+install ffmpeg`) takes 15 s at the median, but 15 of 705 took over two
+minutes and the worst 34: the Azure Ubuntu mirror served the packages
+at tens of kB/s (run 47269587855's `test`; nightly 48379931223's shard
+2, which made that run 36 minutes instead of about 13). In `test` it
+lands on the critical path. Since #527 every such step runs
+`scripts/ci_install_ffmpeg.sh`, which gives `apt-get update` 90 s and the
+download 240 s and tries once more when either runs out, so a slow mirror
+costs at most about 12 minutes before the step fails; not yet measured on
+a slow run.
+
+The same mirror held `wasm-smoke`'s browser install (`playwright install
+--with-deps chromium webkit`, which runs apt for the browsers' system
+libraries) to the job's 30-minute limit once (#547). Of the 116 runs of
+that step from 2026-12-09 06:34, when the browser checks landed, to
+2026-12-10 16:00 (its first name, "Chromium and its system libraries",
+included; not the six installs of a one-off trial run), 113 passed: 24 s
+at the median, 44 s at p90, 62 s at p95, 261 s at the most, 2 over two
+minutes. Three failed. Run 48579311632 (main at e4cbfe2) fetched packages
+at tens of kB/s for 29 minutes until the job's limit cancelled it.
+48464197344 and 48518305039 failed in 2 s: their `apt-get update` read
+no Ubuntu source at all (no mirror list, only packages.microsoft.com), so
+apt found none of the packages; both ran on runner image ubuntu-26.04
+20261207.23.1, which other runs that day used without trouble. All three
+passed on a second attempt, on another runner. Installing the
+`playwright` package itself took 1 to 3 s in all 116 runs. Since #547 the
+step runs `scripts/ci_install_playwright.sh`: Playwright's package list
+for the runner's Ubuntu, `apt-get update` in 60 s and the download in
+240 s, then the browsers (a no-op when the cache has them; 16 to 20 s
+each cold in PR #503's runs) in 150 s, each tried once more; at most
+about 15 minutes before it fails. And `ci-rerun.yml` reruns a run once
+when the only thing wrong besides a job that never started is an install
+step whose last attempt ran out of time (this one, or `test`'s
+`ffmpeg`): 48579311632 would have been rerun. Since #551 the scripts
+tell the fast failure apart: a retry on the same runner reads the same
+sources, so after an `apt-get update` that succeeded and a download that
+failed fast they ask `apt-cache policy` whether any Ubuntu archive is
+listed, and when none is they fail at once with "no Ubuntu apt sources:",
+which `ci-rerun.yml` also reruns once (another runner). Any other fast
+install failure is still left alone. The check has run on the recorded
+apt output of 48464197344 with stand-ins, and on a healthy runner's real
+`apt-cache policy` (CI job `test`); not yet on a runner that lacks the
+sources.
+
+**Caches.** Swatinem/rust-cache restored an exact key nearly every time
+(the sampled logs say "full match: true"): its post-job step, which
+saves only under a new key, took 3 s or more in 39 of 1273 CI jobs (3%). The
+Playwright browsers and the build cache the Pages jobs share hit too.
+On 2026-12-10 the repository's caches took 10.47 GB of the 10 GB GitHub
+keeps before it evicts the least recently used: 5.3 GB of rust-cache on
+main, a third of it keys from 2026-12-02 that no job restores any more,
+3.0 GB on pull requests' refs (1.7 of rust-cache, 1.2 of Playwright),
+four gallery entries of 339 MB and five Playwright entries. `scripts/cache_hygiene.py --dry-run` lists 24 of the
+49 entries, 4.61 GB, as ones no run would restore again; since #237
+`cache-hygiene.yml` deletes such entries daily.
+
+**Pages on a pull request.** Sharded (#151, #399), a pull request's
+Pages run took a median of 14.0 min (34 runs) against 41.3 min (19 runs)
+on one runner before: plan 0.1 to 0.6 min, the slowest of four shards 8
+to 12 min, assemble about 2. But 33 of those 34 runs started all four
+shards, and the three plans read (runs 48460137186, 48497965671,
+48509443361) all said "46 of 46 films to render": the cache they
+restored, the 2026-12-09 nightly's, was keyed by an engine id that no
+pull request's matched (48509443361: engine `3742e677...`, cache
+`7c91b65a...`). Only two of the 34 ran after #509 (keyed by what each
+film read) merged on 2026-12-10 08:24, both before any nightly had saved
+films under it, so how often a pull request renders nothing now is not
+measured yet. What can keep it from paying: main merges engine changes
+many times a day, and only the nightly run saves main's films, so a pull
+request whose base moved past the last nightly still renders every film.
+The one run with nothing to render (48173690976) took 3.4 min.
+
+**A release.** The tag's Pages run is the same build. Before sharding,
+v0.2.0's took 59.3 min (run 47410045446) and the two candidates' 48.1
+and 59.6; no tag has run since. A forced render of every film on four
+runners stands in for it: 14.2 min (48170933418) and 12.7 min
+(48193635126). `release.yml` took 20 to 39 min on the three tags:
+`verify` about 5 min, then the macOS binary waited 8 to 17 min in the
+queue on 2026-12-03 and 12-04 for a 2-minute build.
+
+Not adopted, for the owner: **larger runners**. A Pages shard keeps its
+4 vCPUs about 95% busy, so 8- or 16-core Linux runners would shorten
+the render about in proportion; the platform jobs' tests keep their
+cores busy too (above, #528), so a bigger runner would shorten both their
+compile and their tests.
+GitHub bills larger runners by the minute even for a public repository,
+which the standard runners are not. Nothing here moved to one.
 
 ## The cost of the model
 
@@ -289,7 +511,8 @@ did not stall the page at this size. The round trip the page sees (the
 call, the Worker, the `putImageData`) is 0.1 ms more than the engine's
 time.
 
-**The 4 ms target is not met in the browser.** At 30 balls Starfall
+**The 4 ms target is not met in the browser** (restated as measured in
+the next section, #465). At 30 balls Starfall
 takes 5.1 ms a frame in Chrome and Abyss 8.0, a frame budget of 33 ms
 used about 15% and 24%. Native, on this machine and now, is 3.6 and 5.6
 ms: the browser costs 1.4 to 1.5 times the native frame, close to the
@@ -343,6 +566,123 @@ Reading it, and what this is not:
   psanim-cli`, then `PLAYWRIGHT_DIR=<the playwright package> node
   scripts/bench_chrome.mjs --runs 3 --json out.json` (`--scale 2` for the
   second table; the script's header lists the rest).
+
+### Where the frame goes, SIMD, the tray, and the target (#465)
+
+Measured 2026-12-10 on the same M4 (macOS 27.2.1, Rust 1.100.1, the same
+Playwright and Chromium), `main` at `511e12d`, which has Starfall's whip
+(#524) and Abyss's kings and Kraken (#526, #534). Only one machine was
+run. The streams still put 29 balls (26 to 34) on Starfall's board and 33
+(29 to 38) on Abyss's, in the browser and natively alike.
+
+**Where a 30-ball frame goes.** A copy of the module built with its
+function names (`CARGO_PROFILE_WASM_STRIP=false`), driven from Node 24 as
+the Worker drives it (a render every 1/30 s from 0, run mode), under
+`node --cpu-prof`, the samples inside `pa_render` sorted by the first
+frame of each stack that is one of these. The samples cover the 300 frames
+from 0 to 10 s, when the board fills, as well as the 600 timed ones:
+
+| Stream | Drawing (fill, stroke, arc, layers: PSCat's coverage and tiny-skia) | Interpreter and the rest | pkphysics (`worldstep`) | Straight-RGBA conversion |
+|---|---|---|---|---|
+| Starfall, 30 balls | 69% | 22% | 6% | 2.6% |
+| Abyss, 30 balls | 77% | 16% | 6% | 1.3% |
+
+The frame is drawing. The physics step is about a sixteenth of it; the
+conversion to straight RGBA about 0.1 ms. A version of the conversion that
+reuses its buffer and divides only pixels neither opaque nor clear read
+the same to 0.02 ms in Node (three rounds of 300 frames each side) and was
+not kept.
+
+**The tray.** Natively, Abyss's default stream at `Start=1000` (a full
+tray of 180, about 10 balls on the board), three rounds of `psanim bench
+--from 10 --count 600 -j 1`: 4.29 to 4.32 ms a frame; with the tray's
+balls not drawn (a `/tray { pop }` skin) 3.25 to 3.27; with no tray at all
+(`/Tray false`) 3.01 to 3.02; at `Start=100` (77 balls in the tray) 3.60
+to 3.63. Of the tray's 1.3 ms, 1.0 ms is drawing its balls (three discs a
+pearl) and 0.25 ms everything else. The library already stops stepping
+the tray 3 s after it last changed, and pkphysics already sleeps a settled
+ball (#354), so sleeping more of the tray could save at most that 0.25
+ms; it was not done. Drawing the tray more cheaply (fewer discs, or a kept
+picture with `cachedlayer`) changes the picture, which `cachedlayer` does
+too (it rounds differently from drawing straight onto the board): a
+change for a blind review, not this issue. In play the tray takes or
+gives a ball often (a launch, a payout, the feeder), so a kept picture
+would likely be reused little; that was not counted.
+
+**SIMD: kept.** `scripts/build_wasm.sh` now builds with `-C
+target-feature=+simd128`, which turns on tiny-skia's SIMD pipelines. The
+module is 17.32 MB (7.47 MB gzipped by Node's zlib), 0.12 MB smaller than
+without. The pixels are the same byte for byte: every widget, visualizer,
+catalog entry and gallery film the browser can open (95 of 97; two read
+files) rendered at seven times by both modules in Node, and the two
+30-ball streams over 300 frames each, hash the same. Chromium and WebKit
+(`scripts/browser_smoke.mjs --playground ... chromium webkit`, the CI
+browsers) pass every check with it. In Node, three rounds of 300 frames:
+Starfall 4.93 to 4.97 ms without, 4.55 to 4.61 with; Abyss 7.61 to 7.63
+without, 6.99 to 7.01 with.
+
+In Chromium, `scripts/bench_chrome.mjs --wasm old,new` runs each
+configuration with each module in turn in the same browser, then
+natively, three rounds (these ran the module without SIMD first in every
+round; the script now turns the order about each round). Median engine ms a frame over 600 frames, each
+round's figure:
+
+| Scale 1, two cores busy | Without SIMD | With SIMD | p95 without | p95 with | Native | Chrome (SIMD) / native |
+|---|---|---|---|---|---|---|
+| Starfall, default | 4.5, 4.4, 4.5 | 4.1, 4.1, 4.5 | 4.8, 4.8, 4.8 | 4.5, 4.5, 4.8 | 2.91, 2.91, 3.24 | 1.41, 1.41, 1.39 |
+| **Starfall, 30 balls** | 5.0, 5.0, 5.3 | **4.6, 4.6, 4.6** | 5.9, 6.0, 5.9 | 5.5, 5.5, 5.6 | 3.27, 3.27, 3.47 | 1.41, 1.41, 1.32 |
+| Abyss, default | 5.7, 5.7, 5.7 | 5.1, 5.1, 5.0 | 5.9, 5.9, 6.0 | 5.3, 5.4, 5.2 | 3.74, 3.73, 3.70 | 1.37, 1.37, 1.35 |
+| **Abyss, 30 balls** | 7.5, 7.5, 7.5 | **6.8, 6.8, 6.8** | 7.8, 7.8, 7.8 | 7.2, 7.1, 7.1 | 5.11, 5.10, 5.10 | 1.33, 1.33, 1.33 |
+
+| Scale 2, two cores busy | Without SIMD | With SIMD | Native | Chrome (SIMD) / native |
+|---|---|---|---|---|
+| Starfall, default | 7.6, 7.3, 7.9 | 7.0, 6.8, 6.7 | 5.34, 4.48, 4.52 | 1.31, 1.52, 1.48 |
+| Starfall, 30 balls | 8.7, 8.0, 8.4 | 7.5, 7.6, 7.6 | 7.16, 6.46, 6.71 | 1.05, 1.18, 1.13 |
+| Abyss, default | 11.4, 11.9, 11.5 | 9.7, 9.8, 9.8 | 7.37, 7.41, 7.37 | 1.32, 1.32, 1.33 |
+| Abyss, 30 balls | 13.8, 14.4, 13.8 | 12.2, 12.9, 12.2 | 9.27, 11.13, 9.30 | 1.32, 1.16, 1.31 |
+
+SIMD takes 7 to 13% off a frame at scale 1 (in every round but one:
+Starfall's default stream read 4.5 both ways in round 3) and 5 to 18% at
+scale 2. The p95 moves with the median.
+
+**"Two cores busy"**: the runs above had two CPU hogs running beside them
+(`.claude/skills/work-issue/scripts/load-run.sh -n 2`; load average 2 to
+6). Without them, on this machine with nothing else to do (load average 2
+to 4), the same script read medians of 8.2 to 10.8 ms in most runs, where
+the busy runs read 4.1 to 7.5, in both arms, flipping between the two within a round
+(Starfall at 30 balls without SIMD: 9.1, 5.4, 9.3). The Worker renders 5
+ms in every 33 and rests, and macOS then seems to run it slower, on a
+lower clock or an efficiency core: `psanim bench` and Node, which render
+back to back, did not slow down, and Chromium's `--js-flags=--no-liftoff`
+and `--disable-renderer-backgrounding` did not change it. That is what a
+visitor's otherwise idle Mac may do, so a frame can take twice the scale-1
+figures above (headless Chromium only: a page in a visible window was not run);
+it is still under a third of the 33 ms a frame at 30 fps. The
+measurements of #392 above had a load average of 6 to 17 and read like
+the busy runs. The two-module comparison is only read from the busy runs.
+
+**wasm-opt: not kept.** Binaryen's `wasm-opt -O3` (version 132, from npm)
+on either module made it 0.4 to 0.5 MB smaller and no faster in Node:
+Starfall 4.93 to 4.98 ms without SIMD, 4.54 to 4.63 with; Abyss 7.58 to
+7.61 and 6.94 to 7.15, against the figures above; the pixels hash the
+same. It would add a tool to every build of the module for nothing
+measured.
+
+**The target, restated.** #363 asked for about 30 balls at about 4 ms a
+frame in Chrome. Natively the frame alone is 3.3 ms (Starfall) and 5.1
+ms (Abyss), and the browser costs 1.3 to 1.4 times that (Starfall about
+4.4 ms), so 4 ms is not met by the browser build. As
+measured, on an Apple M4 in headless Chromium at scale 1 with the cores
+awake: **with about 30 balls a frame takes under 5 ms on Starfall's board
+and under 7 ms on Abyss's, 1.3 to 1.4 times the native frame**, and under
+8 and 13 ms at scale 2. At scale 1 that is a fifth of the 33 ms frame at
+30 fps, or up to twice as much on a quiet machine as above.
+
+Repeat the comparison: build the old module, copy it aside, build the new
+one (paths are from the repository's root), then `PLAYWRIGHT_DIR=... bash
+.claude/skills/work-issue/scripts/load-run.sh -n 2 -- node
+scripts/bench_chrome.mjs --runs 3 --no-balls --wasm old.wasm,web/psanim.wasm
+--json out.json`.
 
 ## Particles
 

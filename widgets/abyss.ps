@@ -7,8 +7,8 @@
 % king costs him a point of health; one dropped into his BITE cup under him
 % costs five, and while three balls or more swarm round him at once (a frenzy)
 % each strike costs two. At nothing he is beaten: the lamps chase, sparks fly,
-% and he pays out Bounty balls from where he swam, then comes back a level
-% stronger. The clam cups at the sides pay 8, BITE pays 2. Jellyfish spin when
+% he pays out Bounty balls from where he swam and sinks, and a moment later
+% the next level's king rises from the deep, stronger. The clam cups at the sides pay 8, BITE pays 2. Jellyfish spin when
 % struck, urchins kick a ball away.
 %
 % Inputs and replay as widgets/pachinko.ps: the `click` event and the
@@ -16,6 +16,7 @@
 % is random but the sparks, seeded, so a session replays exactly. The water
 % moves only while the board does (its clock is the world's), so a board at
 % rest is a still picture and a live host sleeps.
+% Signals: abyss-session.csv
 /Start 100 param cvi /start exch def      % balls in hand at the start, and a refill
 /Health 12 param cvi /health exch def     % the king's health at level 1 (more each level)
 /Bounty 40 param cvi /bounty exch def     % balls he pays out when beaten
@@ -57,6 +58,9 @@
 
 % ---------------------------------------------------------------- the game
 /level 1 def /hp health def /beatenT -99 def /hits 0 def /hitT -99 def
+% after a win, in seconds: he sinks and fades for `sinks`; the next level's king
+% rises from the deep at `arrive` over `rises`, and can be struck from `back`
+/sinks 1.2 def /arrive 1.5 def /rises 1.2 def /back 3 def
 /frenzy false def
 /bossi 0 def                                              % the king's pin index, set once the machine is made
 /hurt {                                                   % n -> the king loses n (two each while in a frenzy)
@@ -65,14 +69,16 @@
     /hp hp 3 -1 roll sub 0 max def /hits hits 1 add def /hitT sea def
     hp 0 eq {
       /beatenT now def
-      m /jackpot 6 pachinkomode m bounty kx ky pachinkopay
+      m /jackpot back pachinkomode m bounty kx ky pachinkopay
     } if
   } { pop } ifelse
 } def
 /tick {                                                   % m -> the frenzy, and the king's return
   /World get [kx 54 sub ky 54 sub 108 108] worldcountin 3 ge /frenzy exch def
-  beatenT 0 ge { now beatenT sub 6 gt {
-    /level level 1 add def /hp health level 1 sub 12 mul add def /beatenT -99 def } if } if
+  beatenT 0 ge {
+    now beatenT sub arrive ge hp 0 eq and {               % the next king rises, his health full
+      /level level 1 add def /hp health level 1 sub 12 mul add def } if
+    now beatenT sub back ge { /beatenT -99 def } if } if
 } def
 
 % ---------------------------------------------------------------- the skin
@@ -211,15 +217,23 @@
   end
 } def
 
-/king {                                                   % -> the Lantern King, at kx ky
+/king {                                                   % -> this level's king, at kx ky
   /ag m /World get bossi worldpinage def
   /bt beatenT 0 ge { now beatenT sub } { -1 } ifelse def
-  /fade bt 0 ge { bt 1.2 div 1 min 1 exch sub bt 5 sub 0 max 1 min add } { 1 } ifelse def
-  /sink bt 0 ge { bt 1.2 div 1 min 30 mul bt 5 sub 0 max 30 mul sub } { 0 } ifelse def
-  fade 0.02 gt {
-  gsave kx ky sink sub translate fade setalpha
+  /fade bt 0 ge { bt sinks div 1 min 1 exch sub bt arrive sub rises div 0 max 1 min add } { 1 } ifelse def
+  /sink bt 0 ge { bt sinks div 1 min 30 mul bt arrive sub rises div 0 max 1 min 30 mul sub } { 0 } ifelse def
   /fl ag 0.18 lt def
-  /sw sea 3 mul sin 4 mul def                             % a slow sway of the tail
+  /lg hp health level 1 sub 12 mul add div def            % his light, dimming as he weakens
+  fade 0.02 gt {
+    gsave kx ky sink sub translate fade setalpha
+    level 2 mod 0 eq { kraken } { angler } ifelse
+    grestore
+  } if
+} def
+/kingname { level 2 mod 0 eq { (THE KRAKEN) } { (LANTERN KING) } ifelse } def
+
+/angler {                                                 % -> the Lantern King, an anglerfish (odd levels)
+  /sw sea 150 mul sin 4 mul def                           % the tail sways, about every 2.4 s
   0.16 0.08 0.2 setrgbcolor                               % the tail and fins
   newpath 20 0 moveto 38 sw add 14 lineto 34 sw add 0 lineto 38 sw add -14 lineto closepath fill
   newpath -4 18 moveto 0 30 10 30 16 18 curveto fill
@@ -237,11 +251,65 @@
   0.05 0.02 0.06 setrgbcolor -9 7.5 2.2 0 360 arc fill
   0.4 0.25 0.45 setrgbcolor 1.4 setlinewidth               % the lure on its stalk
   newpath -6 kr 0.8 mul moveto -14 44 -30 40 -30 30 curveto stroke
-  /lg hp health level 1 sub 12 mul add div def
-  1 0.9 0.4 setrgbcolor 0.25 lg 0.25 mul add setalpha -30 28 9 0 360 arc fill
+  1 0.9 0.4 setrgbcolor 0.25 lg 0.25 mul add fade mul setalpha -30 28 9 0 360 arc fill
   fade setalpha 1 0.95 0.6 setrgbcolor -30 28 3.2 0 360 arc fill
+} def
+
+% The Kraken (even levels): a crimson octopus, its mantle over the king's
+% bumper, eight arms below that taper and curl, threaded between the coral ring's pins
+% (clear of its pins, the cradle and the BITE guides), and
+% eyes that glow as the lure does.
+/armpts 12 def
+/arm {                                                    % a0 curl len -> one arm, filled and edged
+  /ln_ exch def /cu_ exch def /a0_ exch def
+  /xs armpts 1 add array def /ys armpts 1 add array def
+  /px a0_ cos 13 mul def /py a0_ sin 13 mul 6 sub def /hd a0_ def
+  0 1 armpts { /j_ exch def                               % walk it out, turning more towards the tip
+    xs j_ px put ys j_ py put
+    /t_ j_ armpts div def
+    /hd hd cu_ t_ mul 2 mul armpts div add sea 130 mul a0_ add t_ 200 mul add sin 4 t_ mul mul add def
+    /px px hd cos ln_ armpts div mul add def /py py hd sin ln_ armpts div mul add def } for
+  /edge {                                                 % j side -> x y: the arm's edge at point j
+    /sd exch def /j exch def
+    /j0 j 1 sub 0 max def /j1 j 1 add armpts min def
+    /tx xs j1 get xs j0 get sub def /ty ys j1 get ys j0 get sub def
+    /tl tx dup mul ty dup mul add sqrt 0.001 max def
+    /w 4.6 1 j armpts div sub mul 0.6 add sd mul def
+    xs j get ty tl div w mul sub ys j get tx tl div w mul add } def
+  newpath 0 1 armpts { 1 edge j 0 eq { moveto } { lineto } ifelse } for
+  armpts -1 0 { -1 edge lineto } for closepath
+  gsave fl { 0.66 0.18 0.22 } { 0.46 0.09 0.14 } ifelse setrgbcolor fill grestore
+  0.16 0.02 0.06 setrgbcolor 0.7 setlinewidth stroke
+  1 0.72 0.66 setrgbcolor 0.5 setlinewidth               % suckers along it
+  [4 6 8] { /j_ exch def xs j_ get ys j_ get 1.6 j_ armpts div 1.4 mul sub 0 360 arc stroke } forall
+} def
+/kraken {
+  % the arms, the outer ones first: base angle, curl, length
+  [ [200 -200 30] [340 200 30] [222 -190 28] [318 190 28] [245 -70 29] [295 70 29] [262 -200 24] [278 200 24] ] {
+    aload pop arm } forall
+  /tilt sea 90 mul sin 4 mul def                          % the mantle, swaying a little every 4 s
+  gsave tilt rotate
+  fl { 0.95 0.42 0.4 } { 0.66 0.17 0.2 } ifelse setrgbcolor
+  newpath -17 8 moveto -22 26 -12 42 2 41 curveto 16 40 22 24 17 8 curveto closepath fill
+  fl { 1 0.6 0.55 } { 0.82 0.3 0.3 } ifelse setrgbcolor     % its sheen and spots
+  gsave -6 30 translate 1 0.6 scale newpath 0 0 6 0 360 arc fill grestore
+  0.45 0.08 0.12 setrgbcolor
+  [ [-10 20 1.8] [9 25 2.2] [1 17 1.5] [-2 34 1.2] [12 15 1.4] [-12 30 1.1] ] { aload pop 0 360 arc fill } forall
   grestore
-  } if
+  fl { 0.9 0.34 0.34 } { 0.56 0.12 0.16 } ifelse setrgbcolor     % the head, over the bumper
+  newpath 0 -3 19 0 360 arc fill
+  0.3 0.04 0.08 setrgbcolor 0.8 setlinewidth               % where mantle meets head
+  newpath -15 9 moveto -6 13 6 13 15 9 curveto stroke
+  fl { 1 0.75 0.75 setrgbcolor 1.2 setlinewidth newpath 0 0 kr 0.5 add 0 360 arc stroke } if
+  [-8 8] { /ex exch def                                   % the eyes: a glow, gold, a bar of a pupil
+    1 0.6 0.3 setrgbcolor 0.2 lg 0.3 mul add fade mul setalpha ex -1 7.5 0 360 arc fill fade setalpha
+    0.3 0.04 0.08 setrgbcolor ex -0.4 5.4 0 360 arc fill
+    1 0.82 0.35 setrgbcolor ex -1 4.4 0 360 arc fill
+    0.05 0.02 0.04 setrgbcolor ex 3 sub -1.8 6 1.6 rectfill
+    1 1 0.9 setrgbcolor ex 1.6 sub 0.6 0.9 0 360 arc fill } forall
+  0.3 0.04 0.08 setrgbcolor 1.4 setlinewidth               % brows, frowning
+  newpath -14 4.5 moveto -10 7.3 -6 7.3 -3 5 curveto stroke
+  newpath 14 4.5 moveto 10 7.3 6 7.3 3 5 curveto stroke
 } def
 
 /feature {                                                % m -> the king, his health and level
@@ -250,6 +318,12 @@
   gsave                                                   % the bar over him
   0.02 0.05 0.08 setrgbcolor 92 340 116 20 5 rr fill
   0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 92 340 116 20 5 rr stroke
+  /bt beatenT 0 ge { now beatenT sub } { -1 } ifelse def % his name, bright as he rises
+  /Helvetica-Bold 8.5 selectfont                          % large and light on a dark edge, to read over the water
+  kingname dup stringwidth pop 2 div 150 exch sub 366.5 moveto
+  gsave dup false charpath 0.01 0.03 0.05 setrgbcolor 2.2 setlinewidth 1 setlinejoin stroke grestore
+  bt arrive ge { 1 0.85 0.55 } { 0.88 0.98 0.95 } ifelse setrgbcolor
+  show
   /Helvetica-Bold 7 selectfont 0.6 0.9 0.88 setrgbcolor 97 349 moveto (LV) show
   /Helvetica-Bold 9 selectfont 108 348.5 moveto level 3 string cvs show
   /full health level 1 sub 12 mul add def
@@ -266,8 +340,9 @@
 /overlay {                                                % m -> sparks from the king while he is beaten
   dup /jackpot pachinkomodetime /jt exch def
   jt 0 ge {
-    gsave glass clip newpath
-    [ [0 150 292 26 26 60] [1.4 150 292 30 30 40] ] { dup 0 get jt exch sub 2 index 3 1 roll pachinkoburst } forall
+    gsave glass clip newpath                              % a burst as he is beaten, a second as he sinks:
+    [ [0 150 292 26 26 60] [0.8 150 274 30 30 40] ]       % both thinned out before the next king rises at `arrive`
+    { dup 0 get jt exch sub 2 index 3 1 roll pachinkoburst } forall
     grestore
   } if
   pop

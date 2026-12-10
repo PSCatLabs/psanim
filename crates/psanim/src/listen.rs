@@ -37,8 +37,10 @@
 //! - **Between.** While not following, an onset (`audio.onset`) is a beat
 //!   when the level within 30 ms of it reaches the rule's level and is at
 //!   least 0.05 above its mean over the second before (an accent, not
-//!   every note), and it comes at least the rule's gap after the last
-//!   beat. Without recorded bands this is the only rule; without a
+//!   every note; before the level's first reading counts as silence, as
+//!   before the sound does for the producers' onsets, so a sound that
+//!   starts at the first reading is an accent, #519), and it comes at
+//!   least the rule's gap after the last beat. Without recorded bands this is the only rule; without a
 //!   recorded level every onset passes the level tests (with no level at
 //!   all, once 0.15 s have passed, for a live feed's first readings to
 //!   arrive).
@@ -129,7 +131,13 @@ const FIRST_GAP: f64 = 0.6;
 /// many in a row (the music stopped) stop the following.
 const MISSES: u32 = 4;
 /// An onset between following: how long after it the level is looked at,
-/// and how far above the second before it must be.
+/// and how far above the second before it must be. The wait stays though
+/// a centred reading at the onset already hears some 43 ms past it
+/// (#519): the window has only half the attack in it then, so on Maple
+/// Leaf Rag the onsets an accent needs 30 ms to show rise a median 0.038
+/// at the onset itself and 0.059 within the 30 ms, and with no wait the
+/// accents found fall from 115 to 70 (75 to 37 at 24 dB down), for a beat
+/// shown one frame sooner.
 const ACCENT_WITHIN: f64 = 0.03;
 const ACCENT_RISE: f64 = 0.05;
 /// How long an onset waits for a level when there is none at all.
@@ -479,8 +487,11 @@ impl Scan {
         let peak = (0..=3)
             .map(|k| track.at(t + k as f64 * ACCENT_WITHIN / 3.0))
             .fold(0.0, f64::max);
+        // Before the first reading is silence: a read there would return
+        // the first reading, and a sound that starts with it would not rise.
         let before = (1..=100)
-            .map(|k| track.at(t - k as f64 * STEP))
+            .map(|k| t - k as f64 * STEP)
+            .map(|u| if u < first - 1e-9 { 0.0 } else { track.at(u) })
             .sum::<f64>()
             / 100.0;
         Some(gap && peak >= self.rule.level && peak - before >= ACCENT_RISE)
@@ -1283,6 +1294,19 @@ mod tests {
         }
         flat.push_event(audio::ONSET, 1.0);
         assert_eq!(beats(&flat, RULE, 4.0).count, 0);
+        // Before the first reading is silence (#519): a sound that starts
+        // at the first reading rises from it, and one half a second in
+        // rises over a second half silent; a second in, no longer.
+        let mut late = Signals::default();
+        for k in 0..=400 {
+            late.record(audio::LEVEL, 2.0 + k as f64 * 0.01, 0.8);
+        }
+        late.push_event(audio::ONSET, 2.0);
+        assert_eq!(beats(&late, RULE, 2.03).last, Some(2.0));
+        late.push_event(audio::ONSET, 2.5);
+        late.push_event(audio::ONSET, 3.0);
+        assert_eq!(beats(&late, RULE, 6.0).count, 2);
+        assert_eq!(beats(&late, RULE, 6.0).last, Some(2.5));
         // An onset whose level 30 ms on is not in yet waits.
         let mut live = Signals::default();
         live.record(audio::LEVEL, 0.0, 0.1);

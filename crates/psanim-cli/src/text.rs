@@ -21,6 +21,9 @@ pub struct Drawn {
     /// For each string, whether its box on the canvas shows marks
     /// ([`shows`]).
     pub shows: Vec<bool>,
+    /// For each string, whether marks reach each edge of the canvas
+    /// (left, right, bottom, top) along its box ([`reaches`]).
+    pub reaches: Vec<[bool; 4]>,
     pub next: Option<Vec<DrawnText>>,
 }
 
@@ -56,6 +59,62 @@ pub fn shows(flat: &[u8], w: usize, h: usize, meta: &Meta, t: &DrawnText) -> boo
         }
     }
     false
+}
+
+/// The fewest lines of pixels in from an edge [`reaches`] looks at.
+const EDGE_LINES: usize = 3;
+
+/// Whether marks reach each edge of the canvas (left, right, bottom, top)
+/// where `t`'s box crosses it, in the frame `flat` (RGBA, `w` by `h`
+/// pixels): one of the outermost lines of pixels along that edge, over the
+/// box's extent, holds more than one colour. It looks a quarter of the em
+/// in (the slack a box has past an edge), and at least three lines, so a
+/// gap between letters at the edge is crossed; a run of spaces wider than
+/// that is not, and text cut there, past the gap, is missed. A string cut off at an edge
+/// has glyphs running across it. A string whose box only reaches past it
+/// because a clip, a window or a mask inside the canvas cuts it first (a
+/// rolling digit's neighbours, PSCat's recorded box not knowing the clip)
+/// leaves that edge one flat colour. Each line is judged on its own, so
+/// a rule or a border along the edge is not taken for ink.
+pub fn reaches(flat: &[u8], w: usize, h: usize, meta: &Meta, t: &DrawnText) -> [bool; 4] {
+    let s = meta.scale;
+    let ph = f64::from(meta.pixel_height);
+    let px = |v: f64, n: usize| (v.max(0.0) as usize).min(n);
+    let (x0, x1) = (
+        px((t.bbox[0] * s).floor(), w),
+        px((t.bbox[2] * s).ceil(), w),
+    );
+    let (y0, y1) = (
+        px((ph - t.bbox[3] * s).floor(), h),
+        px((ph - t.bbox[1] * s).ceil(), h),
+    );
+    let colour = |x: usize, y: usize| {
+        let i = (y * w + x) * 4;
+        flat.get(i..i + 3)
+            .map(|p| [p[0] >> 4, p[1] >> 4, p[2] >> 4])
+    };
+    let varies = |cells: &mut dyn Iterator<Item = (usize, usize)>| {
+        let mut first = None;
+        for (x, y) in cells {
+            let c = colour(x, y);
+            match first {
+                None => first = Some(c),
+                Some(f) if f != c => return true,
+                _ => {}
+            }
+        }
+        false
+    };
+    let n = ((EDGE_SLACK * t.size * s).ceil() as usize).max(EDGE_LINES);
+    let row = |y: usize| varies(&mut (x0..x1).map(|x| (x, y)));
+    let col = |x: usize| varies(&mut (y0..y1).map(|y| (x, y)));
+    [
+        (0..n.min(w)).any(col),
+        (w.saturating_sub(n)..w).any(col),
+        // Pixel rows run down: the canvas's bottom is the last row.
+        (h.saturating_sub(n)..h).any(row),
+        (0..n.min(h)).any(row),
+    ]
 }
 
 /// The smallest em `check` takes as legible, as a fraction of the canvas's
@@ -94,6 +153,13 @@ fn held(t: &DrawnText, next: &[DrawnText]) -> bool {
     })
 }
 
+/// How far `t`'s box runs past each edge of a `w` by `h` canvas (left,
+/// right, bottom, top), in canvas units: negative inside it.
+fn past(t: &DrawnText, w: f64, h: f64) -> [f64; 4] {
+    let [x0, y0, x1, y1] = t.bbox;
+    [-x0, x1 - w, -y0, y1 - h]
+}
+
 /// The smallest legible em on this canvas, in canvas units: the movie's
 /// own `/TypeFloor`, if it declares one.
 pub fn min_em(meta: &Meta) -> f64 {
@@ -111,7 +177,7 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
     // Per font: the first string with a character it has no glyph for.
     let mut no_glyph: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
     // Per string: the first frame it was cut off at an edge.
-    let mut cut: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
+    let mut cut: BTreeMap<&str, (&Drawn, &DrawnText, [bool; 4])> = BTreeMap::new();
     // Per string: the first frame it was too small.
     let mut small: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
     for d in drawn {
@@ -139,12 +205,19 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
             if area <= 0.0 || inside * 2.0 < area {
                 continue;
             }
-            let over = (-x0).max(x1 - w).max(-y0).max(y1 - h);
+            // Past an edge, with its marks reaching that edge.
+            let reach = d.reaches.get(i).copied().unwrap_or([true; 4]);
+            let over = past(t, w, h)
+                .iter()
+                .zip(reach)
+                .filter(|(_, r)| *r)
+                .map(|(o, _)| *o)
+                .fold(f64::MIN, f64::max);
             // A string larger than the canvas bleeds off it on purpose.
             let fits = x1 - x0 <= w && y1 - y0 <= h;
             let bleeds = meta.bleed.iter().any(|[a, b]| *a <= d.time && d.time <= *b);
             if fits && !bleeds && over > EDGE_SLACK * t.size {
-                cut.entry(&t.text).or_insert((d, t));
+                cut.entry(&t.text).or_insert((d, t, reach));
             }
             if t.size < floor && t.text.chars().any(char::is_alphanumeric) {
                 small.entry(&t.text).or_insert((d, t));
@@ -160,17 +233,16 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
         ));
     }
     let mut cuts: Vec<_> = cut.values().collect();
-    cuts.sort_by_key(|(d, _)| d.index);
-    for (d, t) in cuts.iter().take(LIST) {
+    cuts.sort_by_key(|(d, _, _)| d.index);
+    for (d, t, reach) in cuts.iter().take(LIST) {
         let [x0, y0, x1, y1] = t.bbox;
         let mut edges = Vec::new();
-        for (over, edge) in [
-            (-x0, "left"),
-            (x1 - w, "right"),
-            (-y0, "bottom"),
-            (y1 - h, "top"),
-        ] {
-            if over > EDGE_SLACK * t.size {
+        for ((over, edge), r) in past(t, w, h)
+            .into_iter()
+            .zip(["left", "right", "bottom", "top"])
+            .zip(reach)
+        {
+            if *r && over > EDGE_SLACK * t.size {
                 edges.push(format!("the {edge} edge by {over:.0}"));
             }
         }

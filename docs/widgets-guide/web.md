@@ -45,7 +45,7 @@ and its events).
 The page needs six files from psanim, served from one folder beside it:
 `widget.js`, `widget-core.js`, `widget-worker.js`, `drivers.js`,
 `psanim.js` and `psanim.wasm`. The `.js` files are in the clone's `web/`
-folder; `psanim.wasm` (the engine, about 17.5 MB, 7.4 MB compressed) is
+folder; `psanim.wasm` (the engine, about 17.4 MB, 7.4 MB compressed) is
 built from the clone. A widget that listens to sound (below, "7.
 Sound") needs three more beside them: `audio-feed.js`,
 `audio-analysis.js` and `audio-worklet.js`; a page without sound never
@@ -86,6 +86,29 @@ given as the signal `clock`.
 
 The widget is as wide as CSS makes it (300 pixels unless you say), and
 as tall as its shape needs.
+
+Or give it a box of its own with `fill`: the widget is then as wide and
+as tall as CSS makes it (100% of its container's width and height unless
+you say; 2:1 when the container has no height of its own), and the
+movie is given the box's shape. A program that takes `/Aspect` (a
+visualizer: [The shape](writing.md#writing-a-visualizer)) is given the
+box's width over its height as its `Aspect` param and lays itself out to
+fill it; when the box changes shape (a window or a container resized),
+the widget opens it again at the new shape once the resize has stopped
+for 0.3 s. A box of the program's own shape gives no `Aspect`, and an
+`Aspect` in `params` wins over the box's. A program that takes no
+`Aspect` keeps its own shape, centred in the box, and is not opened again
+for a new shape (only for a new size, as without `fill`), so a stateful
+one does not start over each time the box is resized (#435):
+
+```html
+<div style="resize: both; overflow: hidden; width: 640px; height: 240px">
+  <psanim-widget src="tunnel.ps" fill audio="mic"></psanim-widget>
+</div>
+```
+
+`widget.aspect` is the `Aspect` it gave (null for none) and
+`widget.takesAspect` whether the program takes one.
 
 ### 3. Settings
 
@@ -230,21 +253,29 @@ page built only from what this guide describes, so it is also an example:
   button sets `audio="mic"` and calls `widget.listen()` from its click. A
   song from another site must send CORS headers: without them the element
   fails to load (the page says so), it is not heard as silence.
+- **The shape.** The widget fills the page's stage (`<psanim-widget
+  fill>`, section 2), so a visualizer that takes `/Aspect` is given the
+  stage's shape and lays itself out to fill it
+  ([The shape](writing.md#writing-a-visualizer)), in full screen and out
+  of it, and is opened again at a new shape 0.3 s after a resize stops
+  (#435). Out of full screen the stage is 2:1, the visualizers' own shape,
+  so they are given none, unless the window is too short for that: the
+  stage is at most 76% of the window's height, and wider than 2:1 below
+  it. A picture within 1% of the stage's shape is stretched over all of
+  it. One that keeps its own 2:1 (the goniometer, the pets, the twiddle)
+  is centred, with black bars (60 pixels above and below it on 1920 by
+  1080), and is not opened again when the shape changes.
 - **Full screen.** The Fullscreen API on the widget's wrapper
-  (`stage.requestFullscreen()`). Once the wrapper has the screen's size,
-  the page gives the widget the screen's shape as its `Aspect` param
-  (`params='{"Aspect": 1.777778}'`, which reopens it; out of full screen
-  the attribute goes again), so a visualizer that takes `/Aspect` lays
-  itself out to the screen and fills it
-  ([The shape](writing.md#writing-a-visualizer)). A picture within 1% of
-  the screen's shape is given the whole width. One that keeps its own 2:1
-  (the goniometer, the pets) has black bars above and below it (60 pixels
-  each on 1920 by 1080). (What was run, #352: in Chromium driven by
-  Playwright, where the Fullscreen API is refused, with the stage made the
-  1280 by 720 viewport and `fullscreenElement` standing in: synthwave and
-  tunnel opened at 320 by 180 units, drawn 1280 by 720; the goniometer at
-  its 360 by 180, 1280 by 640 with bars; and leaving took the param away,
-  back to 360 by 180. A real full screen was not run.) Escape leaves it (a browser does that itself, and the page
+  (`stage.requestFullscreen()`): the stage takes the screen's size, so
+  the visualizer is given the screen's shape. (What was run, #435:
+  `scripts/browser_smoke.mjs` serves this page as the site does and
+  checks it in Playwright 1.65.2's Chromium 159 and WebKit 27.2 on a Mac:
+  in a 1000 by 500 window the stage is 968 by 380, and the tunnel is
+  given `Aspect` 2.547368, opens 459 by 180 units and fills it; at 1000
+  by 900 the stage is 2:1 and the tunnel is given none, 360 by 180; the
+  goniometer stays 360 by 180, centred, and is not opened again when the
+  window changes shape. CI runs it in Chromium. A real full screen was
+  not run.) Escape leaves it (a browser does that itself, and the page
   handles the key too where one passes it on); the arrow keys
   change the visualizer, in full screen too, and Space plays and pauses.
 - **The size it is drawn at.** A widget with no `scale` is drawn at 2
@@ -315,13 +346,14 @@ blooms pile up over some seconds) are judged again every 30 frames, so a
 size can change later than the table shows. The Mac host's numbers are in
 [Full screen](mac.md#full-screen).
 
-**Fit and fill.** Out of full screen a visualizer is a 2:1 picture (360 by 180
-units), and the page keeps that shape. In full screen the page gives the
-widget the screen's shape as its `Aspect` param (section 8 above), and a
-visualizer that takes it lays itself out to the screen and fills it. The
-three that keep their own 2:1 (the goniometer, the pets and the twiddle)
-stay a centred picture with black bars. Which visualizer does which is the
-table in [The shape](writing.md#writing-a-visualizer) (#352, #387).
+**Fit and fill.** The page's stage is 2:1 (360 by 180 units, a
+visualizer's own shape) when the window is tall enough, and the screen's
+shape in full screen; the widget fills it and gives a visualizer that
+takes `/Aspect` its shape (section 8 above, #435), and the visualizer lays
+itself out to it. The three that keep their own 2:1 (the goniometer, the
+pets and the twiddle) stay a centred picture with black bars. Which
+visualizer does which is the table in
+[The shape](writing.md#writing-a-visualizer) (#352, #387).
 
 ## Every attribute
 
@@ -332,6 +364,7 @@ table in [The shape](writing.md#writing-a-visualizer) (#352, #387).
 | `params` | Settings, as a JSON object. Changing it reopens the widget. |
 | `time` | `loop`, `hold` or `run` (above). |
 | `fps` | The most frames a second to draw (default: the program's own). |
+| `fill` | Fill the box CSS gives it (100% of its container unless you say), and give a program that takes `/Aspect` the box's shape, opening it again when the shape changes (section 2, #435). |
 | `scale` | Pixels per unit of the program's canvas, instead of fitting the element's width (without it, at most 2 pixels a unit). Changing it reopens the movie at the new size, so a page can draw a widget it shows large at fewer pixels than it covers ([the visualizers page](#8-visualizers-full-screen) does). |
 | `wasm` | The URL of `psanim.wasm`, if it is not beside `widget.js`. |
 | `thread` | `worker` (the default where the browser can): the widget draws in a Worker of its own, so a slow picture never holds up the page. `main`: on the page's own thread. |
@@ -380,8 +413,15 @@ resuming; a slow frame stopped at its `timeout` while the page stayed
 smooth; clicks reaching the program; printed text arriving as
 `psanim-print`. The player also passed a smaller set in Playwright's
 build of WebKit, and in Safari 27.2 itself (`scripts/browser_smoke.mjs`;
-the player only, not the widgets). **Not run: Firefox, the widgets in
-Safari, a phone, a hidden tab, and a page left open for hours.**
+the player only). The same script checks a widget with `fill` and the
+visualizer page (section 8) in Playwright's Chromium and WebKit (#435;
+CI runs them in Chromium). **Not run: Firefox, the widgets in Safari, a
+phone, a hidden tab, and a page left open for hours.**
+
+The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a
+browser without it cannot load the engine at all. Since then the player
+and the page checks were run in Playwright's Chromium 159 and WebKit 27.2
+only.
 
 **Sound (#198)** was run in Chrome 158 only, on a Mac (Apple silicon),
 driven by Playwright, at the context's rate of 48 kHz:

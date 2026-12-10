@@ -1,9 +1,11 @@
 %!PS
 % tunnel: a warp tunnel of rings rushing at you (ported from twiddle's
 % l_tunnel). The energy sets how fast the rings rush and twist; the tunnel
-% sways with the bass; every beat launches a bright ring from the far end;
-% every 16 beats the rings change shape (square, hexagon, triangle,
-% circle); the energy lights the rings. In silence the tunnel eases to a stop (pkaudio's windphase): a
+% sways with the bass; every beat flashes every ring and launches a bright
+% ring from the far end, both as bright as the beat is loud, the ring's
+% light fading as it comes near (#530); every 16 beats the rings change
+% shape (square, hexagon, triangle, circle); the energy lights the rings,
+% and a soft passage burns dimmer than a loud one. In silence the tunnel eases to a stop (pkaudio's windphase): a
 % still picture, and the host sleeps.
 %
 % Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), and
@@ -24,7 +26,8 @@
 %   by opacity (a beat's ring bright).
 % /Compact 0 (the panel): ice-blue rings on dark, beats in near-white, and a
 %   light at the far end on each beat. The tunnel is full from the first
-%   sound, its rings set going from the rest picture (#432). When the sound
+%   sound, its rings set going from the rest picture (#432) and coming up
+%   to the music's brightness and sway over 0.3 s (#471). When the sound
 %   stops, the same rings coast to a stop and dim to a resting brightness,
 %   the beats' rings losing their light, and the panel holds that picture
 %   until the sound comes back (no second set of resting rings to cut or
@@ -38,7 +41,11 @@
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize); the rings are sized by its short side and sway across all of
-%   it. The menu bar keeps 40 by 20.
+%   it, but no further across than at 2:1 (#435): in a wider panel the far
+%   rings stay near the middle instead of swinging out past the near ones.
+%   Its sides there hold only the near rings.
+%   The menu bar keeps 40 by 20.
+% Signals: fixture/music.csv
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 /Aspect 2 param /shape exch def        % the panel's width over its height
@@ -55,6 +62,7 @@ ifelse
 /tnbase 0.3 def /tnk 1.2 def    % travel a second: 0.3 + 1.2 x the level
 /tnsides [ 4 6 3 0 ] def                % 0 is a circle
 /tnr0 width height min 0.3 mul def      % radius of a ring at depth 1
+/tnswx width height 2 mul min def       % how far across the rings sway: the width, at most 2:1's (#435)
 /tnrmin compact 1 eq { 1.8 } { 3 } ifelse def   % smaller than this is not worth drawing
 /tnrmax width height add 0.6 mul def    % bigger than this is past the screen
 
@@ -68,11 +76,11 @@ ifelse
 %   one ring: a polygon whose size is 1/z, off the centre by the sway
 %   (more the farther it is), brighter the nearer it is, and beats brighter.
 /ring {
-  /rsw exch def /rtw exch def /rlit exch def /rz exch def
+  /rsw exch def /rtw exch def /rlit exch tnkick max def /rz exch def
   /rr tnr0 rz div def
   rr tnrmin lt rr tnrmax gt or not {
     /rf rz tnfar div def
-    /rcx width 2 div  width tnamp mul  rsw 0.9 rz mul add 57.2958 mul sin  mul rf mul add def
+    /rcx width 2 div  tnswx tnamp mul  rsw 0.9 rz mul add 57.2958 mul sin  mul rf mul add def
     /rcy height 2 div height tnamp 0.8 mul mul  0.8 rsw mul 0.7 rz mul add 57.2958 mul cos  mul rf mul add def
     /rnear 0.9 rz div 1 min def
     /rv 0.1 0.55 rnear mul add 0.7 rlit mul rnear sqrt mul add 1 min tnfade mul def
@@ -99,6 +107,13 @@ ifelse
 } def
 
 /tnalpha 1 def          % the menu bar's rings' opacity, times this
+/tnkick 0 def           % every ring's flash on a beat (tnmoving's), 0 at rest
+
+% t tnbloud v: how loud the beat at movie time t was, 0.3 to 1: its beat
+% ring's light, and the flash of every ring, are that much of full (#530),
+% so a soft passage's beats are soft. A reading at a fixed time, so a
+% quiet frame may ask.
+/tnbloud { /audio.level exch signalat 0.2 sub 0.5 div 0.3 max 1 min } def
 
 % The tunnel at rest: a still picture (three rings in the menu bar). The
 % panel draws it only with no feed, or before any sound.
@@ -115,7 +130,9 @@ ifelse
   ifelse
 } def
 /tnrest {
-  /tnfade 0.5 def  /tnamp 0.06 def
+  % the panel's sway is the quiet's (tnmoving with no bass), so the first
+  % sound eases out of this very picture (#471)
+  /tnfade 0.5 def  /tnamp compact 1 eq { 0.06 } { 0.04 } ifelse def
   /tndrawn 0 def
   tnrestrings
 } def
@@ -126,13 +143,34 @@ ifelse
 % audioquiet turns true it is drawn as it was at that moment (tnt, tnu), from
 % steady reads only, so the picture holds still and the host sleeps (#384).
 /tnmoving {
-  /tnfade tnheld 4 mul 1 min def        % rings go dark as the sound dies
+  % the panel's rise (#471): 0 on the first frame of sound, after the rest
+  % or a quiet, and 1 three tenths of a second later, eased in and out.
+  % Over it the rings' brightness, sway and light come up from the rest's,
+  % and so do the beats' rings and the light at the far end, instead of
+  % jumping on that frame. 1 in a quiet (and in the menu bar), so a quiet
+  % frame is drawn as before the rise was added.
+  /tnup compact 0 eq tnq not and
+    { 0.3 audiorise dup dup mul exch 2 mul 3 exch sub mul } { 1 } ifelse def
+  % rings go dark as the sound dies, and burn brighter the louder it is
+  % (#530): a held level of 0.2 or less lights them at 0.6 of full, one of
+  % 0.6 or more at full
+  /tnfade tnheld 4 mul 1 min  tnheld 0.2 sub 0.4 div 0 max 1 min 0.4 mul 0.6 add  mul def
   compact 0 eq { /tnfade tnfade 0.5 max def } if   % the panel's: as far as the rest
   /tnamp 0.04 0.1  0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max  mul add def
+  tnup 1 lt {
+    /tnfade tnfade 0.5 sub tnup mul 0.5 add def
+    /tnamp tnamp 0.04 sub tnup mul 0.04 add def
+  } if
   /ph /audio.level tnbase tnk windphase def
   /hrun /audio.level 1 0 audiophase def                % the time the sound has been heard, in all
   /life tnlife def
-  /lnow tnq { 0 } { /audio.level signal tnenergy 0.4 mul } ifelse def
+  /lnow tnq { 0 } { /audio.level signal tnenergy 0.4 mul tnup mul } ifelse def
+  % On each beat every ring flashes, as loud as the beat (#530): the
+  % tunnel's strongest change is on the kick, not when the beat's ring
+  % comes near a quarter of a second later.
+  /tnkick tnq { 0 } {
+    0.15 beatpulse dup 0 gt { 0.8 mul tnup mul 0 audiobeattime tnbloud mul } if
+  } ifelse def
   % The beats' rings, as [travel old]: the travel at each of the last
   % beats, newest first, until one is past the nearest drawn (or there are
   % no more). The travel does not run in a quiet, so a ring from before
@@ -155,15 +193,18 @@ ifelse
       } if
       /audio.level tnbase tnk tnbt windphaseat
       dup ph life sub lt { pop exit } if
-      tnold 2 array astore
+      tnold tnbt tnbloud 3 array astore
     } for
   ] def
   % Every ring as [depth lit], the beats' and the grid's (a grid ring near
   % a beat's is the same ring), then the nearest first, and in the menu bar
-  % no more than three.
+  % no more than three. A beat's ring is lit as loud as its beat, and its
+  % light fades to a quarter as it comes near (#530), so it does not
+  % outshine the beat that launched it.
   /rs [
-    bph { aload pop { 0 } { 1 tnu sub } ifelse /bl exch def
-      tnfar exch ph exch sub tnspeed mul sub bl 2 array astore } forall
+    bph { aload pop /bld exch def { 0 } { 1 tnu sub tnup mul bld mul } ifelse /bl exch def
+      ph exch sub /bd exch def
+      tnfar bd tnspeed mul sub  bl 1 bd life div 0.4 mul sub mul  2 array astore } forall
     % the grid: in the panel it runs back past the start, so the tunnel is
     % full from the first sound (#432); the menu bar's builds from it
     ph tnevery div floor cvi -1 ph life sub tnevery div ceiling cvi compact 1 eq { 0 max } if {
@@ -194,6 +235,7 @@ ifelse
 } def
 
 /scene {
+  /tnup 1 def           % tnmoving's rise, 1 where it is not drawn
   /live /audio.level hassignal def
   % The panel's quiet (#384): tnq while audioquiet, tnt the time the moving
   % picture is drawn at (the moment audioquiet turned true, once it has),
@@ -232,7 +274,7 @@ ifelse
   } { tnrest } ifelse } ifelse
   compact 0 eq {
     % a light at the far end of the tunnel on each beat
-    0.15 beatpulse dup 0 gt {
+    0.15 beatpulse tnup mul dup 0 gt {
       0.7 0.25 1 sethsbcolor 0.9 mul 0.05 add setalpha
       width 2 div height 2 div 4 0 360 arc fill
     } { pop } ifelse

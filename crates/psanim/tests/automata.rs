@@ -206,36 +206,134 @@ fn a_mask_covers_a_history_taller_than_a_grid() {
 }
 
 #[test]
-fn a_cold_seek_over_the_cap_is_named_as_one() {
-    // 1100 generations of a million cells from nothing: over the cap of
-    // about a billion updates a frame, though in order it costs little.
+fn a_cold_seek_is_charged_as_in_order() {
+    // 1100 generations of a million cells from nothing: over a billion
+    // updates of work, but charged only the 12 since generation 1088 (a
+    // notional checkpoint every 16 generations of this grid), as it would
+    // be played in order (#93).
     let src = format!(
         "{HEAD}/g0 2048 512 << /Seed 1 >> cellgrid def
-         /scene {{ g0 2048 /life 1100 cellsteps pop }} def"
+         /scene {{ g0 2048 /life 1100 cellsteps cellcount = }} def"
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap();
+    m.take_output();
+    m.render_at(0.0).unwrap();
+    assert!(m.take_output().trim().parse::<u64>().unwrap() > 0);
+}
+
+#[test]
+fn the_cap_counts_every_call_in_the_frame() {
+    // 70 calls each charged 15 generations of a million cells: none alone
+    // is near the cap, together they pass it. The work is done once; the
+    // charge is the same however much of it the cache already has.
+    let src = format!(
+        "{HEAD}/a 2048 512 << /Seed 1 >> cellgrid def
+         /scene {{ 70 {{ a 2048 /life 15 cellsteps pop }} repeat }} def"
     );
     let mut m = Movie::load(&src, &Options::default()).unwrap();
     let e = m.render_at(0.0).unwrap_err().to_string();
     for want in [
         "limitcheck",
-        "generation 1100 starts from generation 0",
-        "costs 1153 million cell updates",
-        "If this frame is a cold seek",
+        "charged 16 million",
+        "with this frame's other",
     ] {
         assert!(e.contains(want), "{want}: {e}");
     }
 }
 
 #[test]
-fn the_cap_counts_every_grid_in_the_frame() {
-    // Two grids of 601 million updates each: neither alone is over the
-    // cap, together they are, and the error gives the call's own cost.
-    let src = format!(
-        "{HEAD}/a 2048 512 << /Seed 1 >> cellgrid def /b 2048 512 << /Seed 2 >> cellgrid def
-         /scene {{ a 2048 /life 573 cellsteps pop b 2048 /life 573 cellsteps pop }} def"
-    );
-    let mut m = Movie::load(&src, &Options::default()).unwrap();
-    let e = m.render_at(0.0).unwrap_err().to_string();
-    for want in ["costs 601 million", "with this frame's other"] {
-        assert!(e.contains(want), "{want}: {e}");
+fn a_frame_asking_for_too_long_a_history_fails_however_it_is_reached() {
+    // 2100 generations of 2048 x 2048 cells: 8.8 billion updates from the
+    // grid, over the cap of about 8.6 billion a frame, refused before any
+    // work. Many calls a frame count together: 600 asks for generation
+    // 4096 of 64 x 64 cells (each charged nothing, from the checkpoint
+    // at 4096) are 10 billion updates of history between them.
+    for scene in [
+        "2048 2048 << /Seed 1 >> cellgrid 2048 /life 2100 cellsteps pop",
+        "/g 64 64 << /Seed 1 >> cellgrid def 600 { g 64 /life 4096 cellsteps pop } repeat",
+    ] {
+        let src = format!("{HEAD}/scene {{ {scene} }} def");
+        let mut m = Movie::load(&src, &Options::default()).unwrap();
+        let e = m.render_at(0.0).unwrap_err().to_string();
+        for want in [
+            "limitcheck",
+            "billion cell updates from the grid",
+            "however the frame is reached",
+        ] {
+            assert!(e.contains(want), "{scene}: {want}: {e}");
+        }
+    }
+}
+
+/// A 256 x 256 soup at generation 7k on frame k, with a step budget: a
+/// notional checkpoint every 256 generations (2^24 cell updates).
+const ORDER_SRC: &str = "<< /Size [16 16] /Duration 6 /FPS 10 >> animation
+/g0 256 256 << /Seed 5 >> cellgrid def
+/scene { g0 256 /life frame 7 mul cellsteps pop } def";
+
+fn budgeted(max_steps: u64) -> Options {
+    let mut o = Options::default();
+    o.budget.frame = psanim::Limits::none().with_max_steps(max_steps);
+    o
+}
+
+/// Each frame's steps (`None` where it failed), rendering `order` on one
+/// movie (`fresh` false) or each frame on a movie of its own (a cold seek).
+fn steps_in(order: &[u64], max_steps: u64, fresh: bool) -> Vec<(u64, Option<u64>)> {
+    let opts = budgeted(max_steps);
+    let mut m = Movie::load(ORDER_SRC, &opts).unwrap();
+    let mut out: Vec<(u64, Option<u64>)> = order
+        .iter()
+        .map(|&k| {
+            if fresh {
+                m = Movie::load(ORDER_SRC, &opts).unwrap();
+            }
+            let ok = m.render_frame(k).is_ok();
+            (k, ok.then(|| m.last_frame_steps()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn what_a_frame_is_charged_does_not_depend_on_the_order_it_is_reached_in() {
+    let frames: Vec<u64> = (0..60).collect();
+    let reversed: Vec<u64> = frames.iter().rev().copied().collect();
+    let roomy = 1 << 30;
+    let in_order = steps_in(&frames, roomy, false);
+    assert!(in_order.iter().all(|f| f.1.is_some()), "{in_order:?}");
+    assert_eq!(steps_in(&reversed, roomy, false), in_order, "in reverse");
+    assert_eq!(steps_in(&frames, roomy, true), in_order, "each a cold seek");
+    // On four threads, sharing checkpoints: every frame charged the same.
+    let mut parallel = Vec::new();
+    psanim::render::render_frames(ORDER_SRC, &budgeted(roomy), &frames, 4, |f| {
+        parallel.push((f.index, Some(f.steps)));
+        Ok(())
+    })
+    .unwrap();
+    parallel.sort();
+    assert_eq!(parallel, in_order, "on four threads");
+
+    // A tight budget fails the same frames whichever way they are reached,
+    // and passes the same ones.
+    let tight = 40_000;
+    let a = steps_in(&frames, tight, false);
+    let fails: Vec<u64> = a.iter().filter(|f| f.1.is_none()).map(|f| f.0).collect();
+    assert!(!fails.is_empty() && fails.len() < frames.len(), "{a:?}");
+    assert_eq!(steps_in(&reversed, tight, false), a, "in reverse");
+    assert_eq!(steps_in(&frames, tight, true), a, "each a cold seek");
+    let passes: Vec<u64> = a.iter().filter(|f| f.1.is_some()).map(|f| f.0).collect();
+    let on4 = |ks: &[u64]| {
+        psanim::render::render_frames(ORDER_SRC, &budgeted(tight), ks, 4, |_| Ok(()))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    assert!(on4(&passes).is_ok(), "the passing frames on four threads");
+    for k in [fails[0], *fails.last().unwrap()] {
+        let mut ks = passes.clone();
+        ks.push(k);
+        let e = on4(&ks).unwrap_err();
+        assert!(e.contains("budget") || e.contains("steps"), "{k}: {e}");
     }
 }

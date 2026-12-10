@@ -265,7 +265,18 @@ by its prefix, `audio.band`.
 **Record the level and the bands; do not set them.** pkaudio's beats
 are decided from the recorded past: the tempo from the bands' readings,
 an accent from the level over the second before an onset, a beat heard
-from the level just before it. A host that sets `audio.level` (or a
+from the level just before it. Before the level's first reading counts
+as silence there, as before the sound does for the onsets (#519): a
+sound that starts at the first reading (the fixture's first kick, a
+feed opened mid-song) is an accent, and in the first second of readings
+an onset rises over a second partly silent. Started at ten places in
+Maple Leaf Rag, that gave 49 beats from onsets in the first 3 s against
+37 when a read before the first reading returned the first. An onset's
+beat counts 30 ms after it, once the level there is in: a reading
+centred on the onset hears only half of the attack, so on Maple Leaf Rag
+the accents that need the 30 ms rise a median 0.038 at the onset and
+0.059 within it, and with no wait the accents found (with no bands, the
+accent rule alone) fall from 115 to 70. A host that sets `audio.level` (or a
 band) instead of recording it gives one value with no past, and setting
 it again starts the beats over from the readings there are. With a level
 set rather than recorded, every onset at least /BeatGap after the last

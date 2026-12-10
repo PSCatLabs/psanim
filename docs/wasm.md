@@ -3,8 +3,8 @@
 Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
 as the native build. The engine was run in Node 24; the player in Chrome,
-Safari 27.2 and Playwright's WebKit build; **not yet in Firefox** (see "What was run
-for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
+Safari 27.2 and Playwright's WebKit build, and in Playwright's Firefox on CI's
+Linux runner, in a trial only (see "What was run for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
 player's checks in a browser. Its API, here and in the npm package, is
 **Experimental** ([STABILITY.md](STABILITY.md)): a release may change it
 until a release lists it as Stable.
@@ -18,17 +18,38 @@ scripts/build_wasm.sh                        # writes web/psanim.wasm
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
 small C ABI and the module has **no imports**, so it instantiates with
-`WebAssembly.instantiate(bytes, {})`. Size: about 17.5 MB, 7.4 MB gzipped
-(17.5 MB and 7.4 MB as `scripts/build_wasm.sh` reported with Rust 1.96.1
-at `0243493` in December 2026, all eleven pk libraries and the catalog
-compiled in; the `wasm-smoke` job, on Linux with Rust 1.100.1, built 17.4 MB
-and 7.4 MB gzipped). Most of it is PSCat's embedded fonts and libraries. The pk
-libraries are a small part: their sources are 229 KB (64 KB gzipped), and the
-same module built with every `crates/psanim/lib/*.ps` emptied is 17.23 MB
-(7.35 MB gzipped), so they cost 0.23 MB (65 KB gzipped). The size recorded
-before, 16.4 MB and 7.1 MB, was recorded in `de3821e` (4 December 2026), with nine
-libraries; what else grew between the two (pkaudio, pkphysics, the
-visualizers, a PSCat version) was not separated.
+`WebAssembly.instantiate(bytes, {})`. Size: about 17.4 MB, 7.4 MB gzipped.
+Measured at `511e12d` (10 December 2026) with Rust 1.100.1 on macOS
+(aarch64), all twelve pk libraries and the catalog compiled in:
+`scripts/build_wasm.sh` wrote 17,440,407 bytes, 7,417,587 by `gzip -9`,
+and `scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
+`wasm-smoke` job, on Linux with the same Rust and Node 24, built 17,439,574
+bytes at `c9c8b1e` (7.50 MB by Node's zlib). Most of it is PSCat's embedded
+fonts and libraries. The pk libraries are a small part: their sources are
+229 KB (64 KB by `gzip -9`), and the same module built with every
+`crates/psanim/lib/*.ps` emptied is 17,211,735 bytes (7,354,435 by
+`gzip -9`), so they cost 0.23 MB (63 KB by `gzip -9`). Before them, the
+0.2.0 release's module (in `psanim-web-0.2.0.zip`, nine libraries) is
+16,250,403 bytes, 7,042,942 by `gzip -9`, measured from the release asset;
+what else grew since (pkaudio, pkphysics, pkpachinko, the visualizers, a
+PSCat version) was not separated. That growth went unnoticed,
+so `scripts/wasm_smoke.mjs` now prints the size on every run and fails past
+a budget of 18.0 MB (7.8 MB gzipped), and when this page,
+`docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB
+(0.3 MB gzipped) from what was built: raise the budget on purpose, and
+update the three together.
+
+The module uses WebAssembly's 128-bit SIMD (`-C target-feature=+simd128`
+in `scripts/build_wasm.sh`, #465), which tiny-skia's pipelines use: about
+a tenth off a pachinko frame, the pixels the same byte for byte as without
+([benchmarks.md](benchmarks.md), "Where the frame goes, SIMD, the tray,
+and the target"). A browser without wasm SIMD cannot compile the module
+at all. With it, `scripts/browser_smoke.mjs` passed in Playwright's
+Chromium 159 and WebKit 27.2 (#465); Safari and Firefox were not run with
+the SIMD module.
+The sizes above are of the module without it: with it, at `511e12d` on
+the same Mac, `scripts/build_wasm.sh` wrote 17,324,563 bytes (7,382,640 by
+`gzip -9`, 7.47 MB by Node's zlib), 0.12 MB less.
 
 ## The pk libraries in the browser
 
@@ -54,11 +75,15 @@ runs `build_site.py`: `scripts/playground_check.py` (job `test`) finds each in i
 chapter, checks its title is not another example's and runs it with `psanim check`,
 and the `wasm-smoke` job builds the playground page alone (`scripts/playground_check.py
 --site DIR`) and opens it in Playwright's headless Chromium
-(`node scripts/browser_smoke.mjs --playground DIR --playground-only chromium`): each
+(`node scripts/browser_smoke.mjs --playground DIR chromium`): each
 example, opened at `playground.html#<its title>`, loads in the wasm engine in a Worker,
 draws a frame half way through that is not one colour, and leaves no error in the page,
-its console or its requests. The browser step runs only that part of the script, not
-the timed page checks below, which a shared runner would make flaky.
+its console or its requests. The same job runs the playground in Playwright's WebKit too
+(`--playground-only webkit`; there only, a frame it cannot read back is "NOT VERIFIED"
+rather than failed, which no CI run has needed so far), and the page checks below, timed
+ones included, in Chromium (#462: in 30 runs on the Linux runner the slow frame stopped
+after 301 to 304 ms and the longest animation-frame gap was 17 ms, far inside the checks'
+limits). Not Firefox: see below.
 
 ## From npm
 
@@ -189,12 +214,27 @@ was stopped after 302 ms, and the longest animation-frame gap was 18 ms.
 In Playwright's WebKit a canvas a Worker draws on is blank in the page
 and in its screenshots, even in a six-line page with no psanim in it, so
 that run could not check pixels (the script says "NOT VERIFIED"); Safari
-could. Not run: **Firefox**. Playwright's Firefox (Nightly 159) exits at
-start-up on this machine: headless with "Could not find profile folder",
-headed with exit code 1 and no stated reason. A release Firefox was not
-installed here. Run `node scripts/browser_smoke.mjs firefox` where it
-starts, or install Firefox and open the page that `node
-scripts/browser_smoke.mjs url` prints.
+could. **Firefox**: Playwright's Firefox (Nightly 159) exits at
+start-up on this Mac: headless with "Could not find profile folder",
+headed with exit code 1 and no stated reason. On CI's Linux runner
+(Ubuntu 26.04, Playwright 1.65.2, Firefox 159.0) it starts, and the page
+checks passed in nine runs (stopped after 301 to 302 ms, longest
+animation-frame gap 17 ms) with the Worker's pixels NOT VERIFIED, as in
+WebKit, and the playground's frames mostly read back inked: in 3 of 30
+runs one example's frame (a different one each time) read back blank
+after 5 s, so Firefox is not a CI step (#462). A release Firefox has not been run.
+
+The same run checks `<psanim-widget fill>` (#435): a widget in a 400 by
+100 box gives a program that takes `/Aspect` the shape 4 and, when the
+box is made 300 wide, opens it once more at 3 (two loads in all); one
+that takes no `Aspect` is not opened again when its box gets wider, and
+is centred in it. Then it drives the visualizer page (served as the site
+serves it, with the tunnel and the goniometer): in a 1000 by 500 window
+the tunnel is given the stage's shape and fills it, at 1000 by 900 it is
+given none, and the goniometer is not opened again when the window
+changes shape. These passed in Playwright 1.65.2's Chromium 159 and
+WebKit 27.2 on a Mac; CI runs them in Chromium (its WebKit step runs the
+playground only). They were not run in Safari or Firefox.
 
 Or drive the engine directly (`web/psanim.js`):
 

@@ -8,10 +8,13 @@ mod args;
 mod atomic;
 mod encode;
 mod group;
+mod interrupt;
 mod mcp;
 mod scan;
 mod text;
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -64,10 +67,10 @@ USAGE
 COMMANDS
   info     Show what the program declares: size, duration, frames, mode, parameters.
   check    Load the program and render a sample of frames small. Reports errors,
-           blank frames (around each storyboard beat start too), a movie that
-           never moves, abrupt jumps, text cut off, too small or with no glyph,
-           and the cost of the heaviest frame. The first thing to run on a new
-           or edited program.
+           blank frames (around each storyboard beat start and reel clip start
+           too), a movie that never moves, abrupt jumps, text cut off, too small
+           or with no glyph, and the cost of the heaviest frame. The first thing
+           to run on a new or edited program.
   frame    Render one frame to a PNG:  psanim frame a.ps --at 2.5 -o still.png
   sheet    Render several frames onto one labelled contact sheet PNG.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
@@ -87,7 +90,8 @@ SELECTING FRAMES
   --count N           N frames spread evenly    (sheet, render --contact-sheet; default 12)
   --from T --to T     a time range       (sheet, render, check, bench)
   --seam N            the last N frames then the first N: a loop's join   (sheet)
-  --sweep N           scan exactly N runs of frames for pops, on any machine (check)
+  --sweep N           scan exactly N runs of frames for pops, and every beat start
+                      and reel clip start, on any machine (check)
 
 SIZE AND TIMING
   --scale F           pixels per canvas unit (0.5 for a half-size preview)
@@ -112,6 +116,8 @@ OUTPUT
   -q, --quiet         no progress on stderr
   -j, --threads N     render threads (default: one per core)
   --crf N             video quality, lower is better (default 16 for mp4, 28 for webm)
+  --format F          mp4, webm, gif or png (a PNG sequence), whatever -o's name says;
+                      for an -o with no extension, as /dev/null                  (render)
   --cols N            contact sheet columns (default 4)
   --thumb PX          contact sheet thumbnail width (default 320)
   --poster FILE.png   also write one of the render's frames, as `frame` would  (render)
@@ -166,6 +172,12 @@ fn main() -> ExitCode {
     if command == "mcp" {
         return mcp::run(rest);
     }
+    // The commands that write outputs stop cleanly on Ctrl-C: no temporary
+    // file is left and no target is touched (#449). `frame`, `sheet` and
+    // `render` catch it once their program is read ([`program`]).
+    if command == "catalog" && rest.iter().any(|a| a == "--sheet") {
+        interrupt::install();
+    }
     let result = match command.as_str() {
         "help" | "--help" | "-h" => {
             out!("{HELP}");
@@ -188,11 +200,45 @@ fn main() -> ExitCode {
         ))),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            interrupt::exit_if_caught();
+            // Which compiled-in libraries, catalog entries and visualizers
+            // the run read, for the gallery's film cache (#506). Written
+            // only after a run that succeeded, so a missing file means the
+            // record cannot be trusted.
+            if let Some(path) = std::env::var_os("PSANIM_RECORD_READS")
+                && let Err(e) = std::fs::write(&path, psanim::embedded::reads_text())
+            {
+                eprintln!(
+                    "psanim: cannot write the read record {}: {e}",
+                    Path::new(&path).display()
+                );
+                return ExitCode::from(3);
+            }
+            ExitCode::SUCCESS
+        }
         Err(fail) => {
-            let (code, body) = failure(&fail);
+            let (code, mut body) = failure(&fail);
+            // Ctrl-C stopped a PNG sequence part way into place: say how far.
+            if let Some(p) = atomic::partly_moved().filter(|_| interrupt::caught()) {
+                body["error"]["partly_moved"] =
+                    json!({"dir": p.dir, "moved": p.moved, "total": p.total});
+            }
             if json_errors {
                 outln!("{body}");
+            } else if interrupt::caught() {
+                // Where the movie was when Ctrl-C came is no error of its own.
+                match atomic::partly_moved() {
+                    Some(p) => eprintln!(
+                        "psanim: interrupted while moving the PNG sequence into {}: its first {} of {} frames are new, the rest of the directory is as it was",
+                        p.dir.display(),
+                        p.moved,
+                        p.total
+                    ),
+                    None => {
+                        eprintln!("psanim: interrupted; an output not finished was left as it was")
+                    }
+                }
             } else {
                 match &fail {
                     Fail::Usage(m) => eprintln!("psanim: {m}"),
@@ -204,6 +250,7 @@ fn main() -> ExitCode {
                     Fail::Output(m) => eprintln!("psanim: {m}"),
                 }
             }
+            interrupt::exit_if_caught();
             ExitCode::from(code)
         }
     }
@@ -300,6 +347,17 @@ fn range(c: &Common, meta: &Meta) -> Result<(u64, u64), Fail> {
     Ok((first, end))
 }
 
+/// The program of a command that writes outputs, and from here on Ctrl-C
+/// stops the run cleanly (#449). Not before: a program read from stdin
+/// (`-`) is waited for in a read that a caught signal does not end, and
+/// until it is read there is nothing to clean up, so Ctrl-C ends the
+/// process at once there, as it always did (#510).
+fn program(c: &Common) -> Result<(PathBuf, String), Fail> {
+    let read = c.source().map_err(usage)?;
+    interrupt::install();
+    Ok(read)
+}
+
 fn cmd_info(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &[])?;
     let (path, source) = c.source().map_err(usage)?;
@@ -361,7 +419,7 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
 
 fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["at", "frame"])?;
-    let (path, source) = c.source().map_err(usage)?;
+    let (path, source) = program(&c)?;
     let mut movie = Movie::load(&source, &c.options(Scale::Factor(1.0)).map_err(usage)?)?;
     let meta = movie.meta().clone();
     let frames = select_frames(&c, &meta, 1)?;
@@ -431,7 +489,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
             "at", "frame", "count", "from", "to", "cols", "thumb", "seam",
         ],
     )?;
-    let (path, source) = c.source().map_err(usage)?;
+    let (path, source) = program(&c)?;
     let thumb: u32 = c.extra_num("thumb").map_err(usage)?.unwrap_or(320);
     // Render at thumbnail size directly unless a size was asked for: a
     // sheet is a preview, and small frames are fast.
@@ -537,6 +595,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "from",
             "to",
             "crf",
+            "format",
             "audio",
             "audio-offset",
             "poster",
@@ -547,7 +606,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "thumb",
         ],
     )?;
-    let (path, source) = c.source().map_err(usage)?;
+    let (path, source) = program(&c)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
     if c.has("poster-at") && !c.has("poster") {
         return Err(usage("--poster-at needs --poster FILE.png"));
@@ -565,7 +624,27 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         .output
         .clone()
         .unwrap_or_else(|| format!("{}.mp4", name_of(&path)).into());
-    let format = Format::from_path(&out).map_err(usage)?;
+    let named = c.extra.get("format");
+    let format = match named {
+        Some(name) => Format::from_name(name),
+        None => Format::from_path(&out),
+    }
+    .map_err(usage)?;
+    // A PNG sequence is a directory. A name with no extension that is
+    // already something else (`/dev/null`, a FIFO, a file) is not made
+    // into one: a video goes into it if `--format` names one (#539).
+    if format == Format::PngSequence && std::fs::metadata(&out).is_ok_and(|m| !m.is_dir()) {
+        return Err(usage(match named {
+            Some(_) => format!(
+                "{} is not a directory, so it cannot hold a PNG sequence",
+                out.display()
+            ),
+            None => format!(
+                "{} is not a directory, so it cannot hold a PNG sequence, and has no extension to name a video format: pass --format mp4, webm or gif to write a video into it",
+                out.display()
+            ),
+        }));
+    }
     let audio_offset: f64 = c.extra_num("audio-offset").map_err(usage)?.unwrap_or(0.0);
     if !audio_offset.is_finite() {
         return Err(usage(format!(
@@ -634,6 +713,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         });
     let mut encoder = Encoder::start(
         format,
+        named.is_some(),
         &out,
         FrameShape {
             width: meta.pixel_width,
@@ -863,6 +943,14 @@ impl SheetJob {
     /// Wait for the sheet, write it, and say what was written.
     fn finish(mut self) -> Result<serde_json::Value, Fail> {
         let handle = self.handle.take().expect("a sheet job is finished once");
+        // The sheet renders under its own stop flag: pass Ctrl-C on to it.
+        while !handle.is_finished() {
+            if interrupt::caught() {
+                self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let (made, seconds) = match handle.join() {
             Ok(result) => result?,
             Err(panic) => std::panic::resume_unwind(panic),
@@ -912,6 +1000,24 @@ const MAX_BEATS: usize = 64;
 /// How long looking around the beat starts may take, in milliseconds.
 const BEAT_BUDGET_MS: f64 = 2000.0;
 
+/// What `check` renders, in the order of the frames: a sampled frame, the
+/// frames around a storyboard beat start, or around a reel's clip start
+/// (by index into their lists).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Job {
+    Sample,
+    Beat(usize),
+    Join(usize),
+}
+
+/// A reel's clip start `check` looks around: its first frame, the time it
+/// starts, and the frames around it (index, time, blank).
+struct Join {
+    frame: u64,
+    time: f64,
+    frames: Vec<(u64, f64, bool)>,
+}
+
 fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["count", "from", "to", "all", "sweep"])?;
     let (path, source) = c.source().map_err(usage)?;
@@ -940,6 +1046,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let matte = matte(&meta);
     let (w, h) = (meta.pixel_width as usize, meta.pixel_height as usize);
     let mut samples: Vec<Sample> = Vec::new();
+    let mut last_sample: Option<Vec<u8>> = None;
+    let mut steps = false;
     let mut drawn_text: Vec<text::Drawn> = Vec::new();
     let mut flat = Vec::new();
     let mut next = Vec::new();
@@ -951,11 +1059,18 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // for every frame since the last sample: render_ms divides that out, so
     // the figure is the cost of one frame.)
     let last = end - 1;
+    // The frames looked at around a beat or clip start `f`: two either side,
+    // cut to the range. A start on the range's first frame has no boundary
+    // in it; one after that is looked at, since a blank frame with a
+    // drawing frame on both sides can still be in the range.
+    let looked_around = |f: u64| f > first && f < end;
+    let window_from = |f: u64| f.saturating_sub(2).max(first);
     let mut scan = scan::Scanner::new(&movie, matte, last);
     // The frames around each storyboard beat start, where one beat ends and
     // the next begins: a frame that neither draws is found there without
     // `--all` (which looks at every frame anyway). The first beat starts
-    // the film, so it has no boundary.
+    // the film, so it has no boundary. A start near either end of the range
+    // is looked at in the frames of the range around it.
     let beat_starts: Vec<(u64, &psanim::Beat)> = if c.has("all") {
         Vec::new()
     } else {
@@ -963,13 +1078,13 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             .iter()
             .filter_map(|b| {
                 let f = (b.start * meta.fps - 1e-6).ceil().max(0.0) as u64;
-                (f > first + 1 && f + 2 < end).then_some((f, b))
+                looked_around(f).then_some((f, b))
             })
             .take(MAX_BEATS)
             .collect()
     };
-    // Samples and beat windows in the order of their frames: a movie whose
-    // frames depend on the ones before cannot go back.
+    // Samples, beat windows and reel windows in the order of their frames:
+    // a movie whose frames depend on the ones before cannot go back.
     // Each job is keyed by the first frame its window renders, so a
     // later job never asks for a frame an earlier one has gone past.
     let sample_from = |p: u64| {
@@ -979,72 +1094,156 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             p.saturating_sub(2).max(first)
         }
     };
-    let mut jobs: Vec<(u64, u64, Option<usize>)> =
-        picks.iter().map(|&p| (sample_from(p), p, None)).collect();
+    let mut jobs: BinaryHeap<Reverse<(u64, Job, u64)>> = picks
+        .iter()
+        .map(|&p| Reverse((sample_from(p), Job::Sample, p)))
+        .collect();
     jobs.extend(
         beat_starts
             .iter()
             .enumerate()
-            .map(|(i, (f, _))| (f - 2, f - 2, Some(i))),
+            .map(|(i, (f, _))| Reverse((window_from(*f), Job::Beat(i), window_from(*f)))),
     );
-    jobs.sort_by_key(|j| j.0);
+    // `--sweep N`: exactly N stretches, with no time limit, so a scan the
+    // report names can be repeated on any machine. The looks around the beat
+    // starts and the reels' clip starts then have no time limit either.
+    let fixed: Option<u64> = c.extra_num("sweep").map_err(usage)?;
     let mut beat_frames: Vec<Vec<(u64, f64, bool)>> = vec![Vec::new(); beat_starts.len()];
     let mut beat_ms = 0.0;
     let mut beats_skipped = 0;
-    for (_, index, beat) in jobs {
-        if let Some(i) = beat {
-            // Bounded like the sweep: frames this slow look at fewer beats.
-            if beat_ms > BEAT_BUDGET_MS {
-                beats_skipped += 1;
-                continue;
+    // Where a reel starts a clip, found as the frames that draw it are
+    // rendered (`Movie::reel_joins`): the frame, the time it starts, and the
+    // frames around it. A clip start on a beat start's frame is looked at
+    // there; a clip start near one has frames of its own the beat's look
+    // does not reach, and a blank frame both looks find is reported once.
+    if !c.has("all") {
+        movie.set_join_check(true);
+    }
+    let mut joins: Vec<Join> = Vec::new();
+    let mut joins_seen = 0;
+    let mut joins_skipped = 0;
+    let mut joins_passed = 0;
+    let mut joins_over = 0;
+    let mut join_ms = 0.0;
+    let mut at = 0;
+    while let Some(Reverse((key, job, index))) = jobs.pop() {
+        match job {
+            Job::Beat(i) => {
+                // Bounded like the sweep: frames this slow look at fewer beats.
+                if fixed.is_none() && beat_ms > BEAT_BUDGET_MS {
+                    beats_skipped += 1;
+                    continue;
+                }
+                at = at.max(key);
+                let started = Instant::now();
+                let f = beat_starts[i].0;
+                scan.window(&mut movie, key, f + 2, None)?;
+                for k in key..=f + 2 {
+                    if let Some(cached) = scan.get(k) {
+                        let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
+                        beat_frames[i].push((k, cached.time, blank));
+                    }
+                }
+                beat_ms += started.elapsed().as_secs_f64() * 1e3;
             }
-            let started = Instant::now();
-            let f = beat_starts[i].0;
-            scan.window(&mut movie, f - 2, f + 2, None)?;
-            for k in f - 2..=f + 2 {
-                if let Some(cached) = scan.get(k) {
-                    let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
-                    beat_frames[i].push((k, cached.time, blank));
+            Job::Join(i) => {
+                if fixed.is_none() && join_ms > BEAT_BUDGET_MS {
+                    joins_skipped += 1;
+                    continue;
+                }
+                at = at.max(key);
+                let started = Instant::now();
+                let f = joins[i].frame;
+                scan.window(&mut movie, key, f + 2, None)?;
+                for k in key..=f + 2 {
+                    if let Some(cached) = scan.get(k) {
+                        let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
+                        joins[i].frames.push((k, cached.time, blank));
+                    }
+                }
+                join_ms += started.elapsed().as_secs_f64() * 1e3;
+            }
+            Job::Sample => {
+                at = at.max(key);
+                // A pure movie's pops are looked for by the sweep below; its
+                // samples need only the next frame. Another movie is looked
+                // at around each sample, which costs little beside reaching it.
+                if meta.mode == psanim::Mode::Pure && !c.has("all") {
+                    scan.window(&mut movie, index, index + 1, None)?;
+                } else {
+                    scan.window(
+                        &mut movie,
+                        index.saturating_sub(2).max(first),
+                        index + 3,
+                        None,
+                    )?;
+                }
+                if let Some(f) = scan.get(index) {
+                    // The text it drew, and whether the next frame drew it in
+                    // the same place: text checks judge text that holds still.
+                    let next = scan.get(index + 1).map(|n| n.text.clone());
+                    drawn_text.push(text::Drawn {
+                        index,
+                        time: f.time,
+                        shows: f
+                            .text
+                            .iter()
+                            .map(|t| text::shows(&f.flat, w, h, &meta, t))
+                            .collect(),
+                        reaches: f
+                            .text
+                            .iter()
+                            .map(|t| text::reaches(&f.flat, w, h, &meta, t))
+                            .collect(),
+                        text: f.text.clone(),
+                        next,
+                    });
+                    samples.push(Sample {
+                        index,
+                        time: f.time,
+                        millis: f.millis,
+                        stats: raster::stats(&f.flat, w, h),
+                        motion: scan.motion(index).unwrap_or(0.0),
+                    });
+                    // A picture that changes in steps (typing, a readout) can
+                    // equal the next frame at every sample and still change
+                    // between samples.
+                    steps |= last_sample
+                        .as_deref()
+                        .is_some_and(|p| raster::difference(p, &f.flat) > 1e-5);
+                    last_sample = Some(f.flat.clone());
                 }
             }
-            beat_ms += started.elapsed().as_secs_f64() * 1e3;
-            continue;
         }
-        // A pure movie's pops are looked for by the sweep below; its
-        // samples need only the next frame. Another movie is looked at
-        // around each sample, which costs little beside reaching it.
-        if meta.mode == psanim::Mode::Pure && !c.has("all") {
-            scan.window(&mut movie, index, index + 1, None)?;
-        } else {
-            scan.window(
-                &mut movie,
-                index.saturating_sub(2).max(first),
-                index + 3,
-                None,
-            )?;
+        // The reels these frames drew, and where they start their clips.
+        let found = movie.reel_joins();
+        for &t in found.iter().skip(joins_seen) {
+            let f = (t * meta.fps - 1e-6).ceil().max(0.0) as u64;
+            let new = looked_around(f)
+                && !beat_starts.iter().any(|(b, _)| *b == f)
+                && !joins.iter().any(|j| j.frame == f);
+            if !new {
+                continue;
+            }
+            if joins.len() >= MAX_BEATS {
+                joins_over += 1;
+                continue;
+            }
+            // A movie with history cannot go back to a clip start it has
+            // passed before a frame drew the reel.
+            if meta.mode != psanim::Mode::Pure && window_from(f) < at {
+                joins_passed += 1;
+                continue;
+            }
+            joins.push(Join {
+                frame: f,
+                time: t,
+                frames: Vec::new(),
+            });
+            let from = window_from(f);
+            jobs.push(Reverse((from, Job::Join(joins.len() - 1), from)));
         }
-        let Some(f) = scan.get(index) else { continue };
-        // The text it drew, and whether the next frame drew it in the
-        // same place: text checks judge text that holds still.
-        let next = scan.get(index + 1).map(|n| n.text.clone());
-        drawn_text.push(text::Drawn {
-            index,
-            time: f.time,
-            shows: f
-                .text
-                .iter()
-                .map(|t| text::shows(&f.flat, w, h, &meta, t))
-                .collect(),
-            text: f.text.clone(),
-            next,
-        });
-        samples.push(Sample {
-            index,
-            time: f.time,
-            millis: f.millis,
-            stats: raster::stats(&f.flat, w, h),
-            motion: scan.motion(index).unwrap_or(0.0),
-        });
+        joins_seen = found.len();
     }
     // Pops anywhere else: a pure movie renders in any order, so a fixed
     // set of stretches of consecutive frames spread over it is scanned
@@ -1053,9 +1252,6 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let sweep_started = Instant::now();
     let mut cut_short = false;
     let mut chunks = scan::MAX_CHUNKS;
-    // `--sweep N`: exactly N stretches, with no time limit, so a scan the
-    // report names can be repeated on any machine.
-    let fixed: Option<u64> = c.extra_num("sweep").map_err(usage)?;
     if let (Some(n), false) = (fixed, c.has("all")) {
         chunks = n;
         if meta.mode == psanim::Mode::Pure && n > 0 {
@@ -1131,9 +1327,10 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             meta.shadowed[0]
         ));
     }
-    let moving = samples.iter().filter(|s| s.motion > 1e-5).count();
-    if samples.len() > 1 && moving == 0 {
-        warnings.push("nothing moves: every sampled frame equals the one after it (does the scene read `now`?)".into());
+    let moving = samples.iter().filter(|s| s.motion > 1e-5).count()
+        + scan.pair_motions().iter().filter(|m| **m > 1e-5).count();
+    if samples.len() > 1 && moving == 0 && !steps {
+        warnings.push("nothing moves: every sampled frame equals the one after it, they are all the same picture, and the scan for pops saw no change (does the scene read `now`?)".into());
     }
     let mut motions: Vec<f64> = samples
         .iter()
@@ -1167,40 +1364,71 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 .skip(1)
                 .any(|b| !b.transition_in && (b.start - t).abs() <= slack)
     };
-    // A blank frame or two where one beat ends and the next begins, with
-    // pictures on both sides of it: the beats' spans do not meet.
-    for (i, frames) in beat_frames.iter().enumerate() {
-        let blank: Vec<&(u64, f64, bool)> = frames
+    // A blank frame or two where one beat ends and the next begins, or one
+    // clip of a reel and the next, with pictures on both sides of it: the
+    // spans do not meet.
+    let reported = |k: u64| samples.iter().any(|s| s.index == k && is_blank(s));
+    let gap = |frames: &[(u64, f64, bool)]| -> Vec<(u64, f64)> {
+        frames
             .iter()
             .filter(|(k, _, b)| {
                 *b && frames.iter().any(|(j, _, b)| j < k && !b)
                     && frames.iter().any(|(j, _, b)| j > k && !b)
             })
-            .collect();
-        // A sampled frame already reported as blank is not reported again.
-        let reported = |k: u64| samples.iter().any(|s| s.index == k && is_blank(s));
-        let blank: Vec<_> = blank
-            .into_iter()
+            // A sampled frame already reported as blank is not reported again.
             .filter(|(k, _, _)| !reported(*k))
-            .collect();
-        let Some(&&(k0, t0, _)) = blank.first() else {
+            .map(|(k, t, _)| (*k, *t))
+            .collect()
+    };
+    let sheet_hint = |list: &[(u64, f64)]| {
+        let k0 = list[0].0;
+        format!(
+            "`psanim sheet --frame {},{},{}` to see it",
+            k0.saturating_sub(1),
+            k0,
+            list.last().map_or(k0, |b| b.0) + 1
+        )
+    };
+    // Blank frames a beat start's look found, which a clip start's look
+    // near it does not report again.
+    let mut beat_blanks: Vec<u64> = Vec::new();
+    for (i, frames) in beat_frames.iter().enumerate() {
+        let blank = gap(frames);
+        beat_blanks.extend(blank.iter().map(|b| b.0));
+        let Some(&(_, t0)) = blank.first() else {
             continue;
         };
-        if blank.iter().any(|(k, _, _)| dip(*k)) {
+        if blank.iter().any(|(k, _)| dip(*k)) {
             intended_blanks += 1;
             continue;
         }
         let (_, beat) = beat_starts[i];
         let list: Vec<u64> = blank.iter().map(|b| b.0).collect();
         warnings.push(format!(
-            "blank frame{} {list:?} (t={t0:.2}s) where storyboard beat /{} starts at {:.2}s: the frames either side draw, this draws nothing. The beat before ends before /{} draws: check that the two `inbeat` bodies cover their whole spans (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` (`psanim sheet --frame {},{},{}` to see it)",
+            "blank frame{} {list:?} (t={t0:.2}s) where storyboard beat /{} starts at {:.2}s: the frames either side draw, this draws nothing. The beat before ends before /{} draws: check that the two `inbeat` bodies cover their whole spans (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` ({})",
             if list.len() == 1 { "" } else { "s" },
             beat.name,
             beat.start,
             beat.name,
-            k0.saturating_sub(1),
-            k0,
-            list.last().copied().unwrap_or(k0) + 1
+            sheet_hint(&blank)
+        ));
+    }
+    for j in &joins {
+        let mut blank = gap(&j.frames);
+        blank.retain(|(k, _)| !beat_blanks.contains(k));
+        let Some(&(_, t0)) = blank.first() else {
+            continue;
+        };
+        if blank.iter().any(|(k, _)| dip(*k)) {
+            intended_blanks += 1;
+            continue;
+        }
+        let list: Vec<u64> = blank.iter().map(|b| b.0).collect();
+        warnings.push(format!(
+            "blank frame{} {list:?} (t={t0:.2}s) where a reel's clip starts at {:.2}s: the frames either side draw, this draws nothing. A clip's procedure draws for its whole span: check that the clip ending there and the one starting draw from their first frame to their last (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` ({})",
+            if list.len() == 1 { "" } else { "s" },
+            j.time,
+            sheet_hint(&blank)
         ));
     }
     let mut intended = 0;
@@ -1347,6 +1575,25 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             BEAT_BUDGET_MS / 1e3
         ));
     }
+    if joins_over > 0 {
+        notes.push(format!(
+            "the reels start more than {MAX_BEATS} clips: the frames around {joins_over} more clip starts were not looked at; `--all` checks every frame"
+        ));
+    }
+    if joins_skipped > 0 {
+        notes.push(format!(
+            "frames this slow left the frames around {joins_skipped} of {} reel clip starts unchecked (the look takes about {:.0} s); `--all` checks every frame",
+            joins.len(),
+            BEAT_BUDGET_MS / 1e3
+        ));
+    }
+    if joins_passed > 0 {
+        notes.push(format!(
+            "{joins_passed} reel clip start{} came before the first sampled frame that drew {}, and a movie with history cannot go back: not looked at; `--all` checks every frame",
+            if joins_passed == 1 { "" } else { "s" },
+            if joins_passed == 1 { "its reel" } else { "their reels" }
+        ));
+    }
     // A loop's join, measured directly whatever was sampled: the step from
     // the last frame to the first against the steps on either side of it.
     let mut seam = None;
@@ -1454,6 +1701,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "loop_seam": seam.map(|(join, typical)| json!({"step": join, "typical_step": typical})),
                 "pop_scan": {"pairs_judged": covered, "pairs_possible": possible, "stretches": if c.has("all") || meta.mode != psanim::Mode::Pure { serde_json::Value::Null } else { chunks.into() }, "sized_by": if c.has("all") { "all" } else if fixed.is_some() { "flag" } else { "time" }, "ms": (sweep_ms * 10.0).round() / 10.0},
                 "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "ms": (beat_ms * 10.0).round() / 10.0},
+                "reel_scan": {"clip_starts": joins.len() + joins_passed + joins_over, "looked_at": joins.iter().filter(|j| !j.frames.is_empty()).count(), "ms": (join_ms * 10.0).round() / 10.0},
                 "warnings": warnings, "notes": notes, "printed": printed.text,
                 "output_truncated": printed.truncated,
                 "samples": samples.iter().map(|s| json!({
@@ -1521,6 +1769,13 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             } else {
                 "s"
             }
+        );
+    }
+    let looked = joins.iter().filter(|j| !j.frames.is_empty()).count();
+    if looked > 0 {
+        outln!(
+            "  looked at the frames around {looked} reel clip start{} ({join_ms:.0} ms)",
+            if looked == 1 { "" } else { "s" }
         );
     }
     if let Some((join, typical)) = seam {
@@ -1700,12 +1955,15 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             .unwrap_or_else(|| PathBuf::from("catalog_sheet.png"));
         let opts = Options {
             scale: Scale::Width(thumb),
+            interrupt: Some(interrupt::flag()),
             ..Options::default()
         };
         let mut stills = Vec::new();
         let mut captions = Vec::new();
         // Each entry is loaded once, at thumbnail size: its duration is in its metadata.
-        for (name, src) in psanim::CATALOG {
+        for (name, _) in psanim::CATALOG {
+            // Through `source`, which records the read (#506).
+            let src = psanim::catalog::source(name).expect("a listed entry");
             let mut m = Movie::load(src, &opts)
                 .map_err(|e| Fail::Output(format!("catalog entry /{name} does not load: {e}")))?;
             let t = m.meta().duration * 0.5;
@@ -1736,8 +1994,10 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
         return Ok(());
     }
     let mut entries = Vec::new();
-    for (name, src) in psanim::CATALOG {
-        entries.push((*name, *src, catalog_meta(name, src)?));
+    for (name, _) in psanim::CATALOG {
+        // Through `source`, which records the read (#506).
+        let src = psanim::catalog::source(name).expect("a listed entry");
+        entries.push((*name, src, catalog_meta(name, src)?));
     }
     let params = |m: &psanim::Meta| {
         m.params

@@ -346,6 +346,263 @@ fn text_clipped_away_is_not_judged() {
 }
 
 #[test]
+fn text_cut_at_each_edge_is_reported() {
+    // Held past each edge by more than a quarter of its em. On the right,
+    // the edge falls in the gap between the last two letters (at the
+    // preview's two units a pixel), so the strip has to look past it.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  -20 200 moveto (Left) show
+  (MMMMMWWW) dup stringwidth pop 640 exch sub 30 add 150 moveto show
+  250 -5 moveto (Bottom) show
+  250 345 moveto (Top) show
+  now 100 mul 100 add 100 20 20 rectfill } def";
+    let warnings = check("edges", source, &[]);
+    for (text, edge) in [
+        ("Left", "left"),
+        ("MMMMMWWW", "right"),
+        ("Bottom", "bottom"),
+        ("Top", "top"),
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains(&format!("the text ({text}) runs past the {edge} edge"))),
+            "{text}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn text_a_window_cuts_short_of_the_edge_is_not_cut_off() {
+    // An odometer's wheel: the digits above and below the one in front are
+    // clipped to the window, but their boxes (which PSCat records without
+    // the clip) run past the canvas's top and bottom.
+    let wheel = "
+<< /Size [120 88] /Duration 2 /FPS 30 /Background [0.2 0.2 0.22] >> animation
+/scene { 0 setgray 0 87 120 1 rectfill
+  gsave 40 14 40 60 rectclip 0.06 setgray 40 14 40 60 rectfill
+  0.96 setgray /Helvetica-Bold findfont 47 scalefont setfont
+  50 70 moveto (9) show 50 27 moveto (0) show 50 -16 moveto (1) show grestore
+  now 10 mul 2 4 4 rectfill } def";
+    let warnings = check("wheel", wheel, &[]);
+    assert!(
+        !warnings.iter().any(|w| w.contains("runs past")),
+        "{warnings:?}"
+    );
+    // The same digits unclipped are cut off at the canvas's edges.
+    let warnings = check(
+        "wheel_open",
+        &wheel.replace("40 14 40 60 rectclip", ""),
+        &[],
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("the text (9) runs past the top edge")),
+        "{warnings:?}"
+    );
+}
+
+/// A reel of two clips, the second of which draws nothing for its first
+/// two frames: GAP is when it starts drawing, WRAP wraps the reel.
+const REEL: &str = "
+/first-clip { 0.9 0.3 0.2 setrgbcolor 100 100 400 300 rectfill } def
+/second-clip { GAP 9 { 0.2 0.6 0.9 setrgbcolor 300 200 400 300 rectfill } during } def
+/film [ [3.1 /first-clip] [2.9 /second-clip] ] def
+<< /Size [800 600] /Duration film reelduration 1 add /FPS 30 STEP >> animation
+/step { } def
+/scene { 1 100 { film reel } WRAP } def";
+
+#[test]
+fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
+    let src = REEL.replace("WRAP", "during");
+    for (name, step) in [("reel_gap", ""), ("reel_gap_stateful", "/Step /step")] {
+        let src = src.replace("GAP", "0.05").replace("STEP", step);
+        for flags in [&[][..], &["--sweep", "0"][..]] {
+            let json = run(name, &src, flags);
+            // The reel starts at 1 s, its second clip 3.1 s later.
+            assert_eq!(json["reel_scan"]["clip_starts"], 1, "{json}");
+            let warnings = strings(&json, "warnings");
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains("where a reel's clip starts at 4.10s")),
+                "{name} {flags:?}: {warnings:?}"
+            );
+        }
+    }
+    // A clip that draws from its first frame is clean.
+    let json = run(
+        "reel_nogap",
+        &src.replace("GAP", "0").replace("STEP", ""),
+        &["--sweep", "0"],
+    );
+    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    // A dip declared in /Cuts is not reported.
+    let json = run(
+        "reel_dip",
+        &src.replace("GAP", "0.05").replace("STEP", "/Cuts [4.1]"),
+        &["--sweep", "0"],
+    );
+    assert!(strings(&json, "warnings").is_empty(), "{json}");
+}
+
+/// Ten seconds at 10 frames a second. A reel of two clips, the first CLIP
+/// seconds long and drawing until CUT, the second drawing from GAP; and a
+/// storyboard of BEATS, whose starts `check` also looks around.
+const EDGES: &str = "
+[ BEATS ] storyboard
+<< /Size [320 240] /Duration 10 /FPS 10 /Background [1 1 1] STEP >> animation
+/step { } def
+/first-clip { 0 CUT { 0.9 0.3 0.2 setrgbcolor 50 50 200 100 rectfill } during } def
+/second-clip { GAP 99 { 0.2 0.6 0.9 setrgbcolor 60 60 200 100 rectfill } during } def
+/film [ [CLIP /first-clip] [99 /second-clip] ] def
+/scene { film reel } def";
+
+/// Two beats, /a lasting LEN seconds and drawing until CUT, /b drawing from
+/// GAP.
+const BEAT_EDGES: &str = "
+[ /a LEN /b 99 ] storyboard
+<< /Size [320 240] /Duration 10 /FPS 10 /Background [1 1 1] STEP >> animation
+/step { } def
+/scene {
+  /a { 0 CUT { 1 0 0 setrgbcolor 50 50 200 100 rectfill } during } inbeat
+  /b { GAP 99 { 0 1 0 setrgbcolor 60 60 200 100 rectfill } during } inbeat
+} def";
+
+/// The `blank frame` warnings `check --sweep 0` gives for `src`, as a pure
+/// and as a stateful movie, after making sure no sample is `frame` (so only
+/// the look around a start can find it).
+fn blank_warnings(name: &str, src: &str, frame: u64) -> Vec<Vec<String>> {
+    ["", "/Step /step"]
+        .iter()
+        .map(|step| {
+            let json = run(name, &src.replace("STEP", step), &["--sweep", "0"]);
+            assert!(
+                json["samples"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|s| s["frame"] != frame),
+                "{name}: {json}"
+            );
+            strings(&json, "warnings")
+                .into_iter()
+                .filter(|w| w.starts_with("blank frame"))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_blank_frame_at_a_clip_start_near_a_beat_start_is_found() {
+    // (beats, clip length, blank frame, the clip start the warning names):
+    // a clip starting two frames after a beat start, whose look the beat's
+    // does not cover, and two frames before one.
+    for (beats, clip, frame, at) in [
+        ("/a 1 /b 9", "1.2", 12, "1.20s"),
+        ("/a 1.2 /b 8.8", "1", 10, "1.00s"),
+    ] {
+        let src = EDGES
+            .replace("BEATS", beats)
+            .replace("CLIP", clip)
+            .replace("CUT", "99")
+            .replace("GAP", "0.05");
+        for warnings in blank_warnings("near_beat", &src, frame) {
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].starts_with(&format!("blank frame [{frame}]"))
+                    && warnings[0].contains(&format!("where a reel's clip starts at {at}")),
+                "{beats} {clip}: {warnings:?}"
+            );
+        }
+    }
+    // A clip starting one frame after a beat start, both looks finding the
+    // same blank frame: it is reported once.
+    let src = EDGES
+        .replace("BEATS", "/a 1 /b 9")
+        .replace("CLIP", "1.1")
+        .replace("CUT", "99")
+        .replace("GAP", "0.05");
+    for warnings in blank_warnings("one_frame_from_beat", &src, 11) {
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("blank frame [11]"), "{warnings:?}");
+    }
+}
+
+#[test]
+fn a_blank_frame_at_a_start_near_the_movie_s_ends_is_found() {
+    // (start, cut, gap, blank frame): a start on the second frame; on the
+    // third from last; and on the last, after a span cut short.
+    let cases = [
+        ("0.1", "99", "0.05", 1, "0.10s"),
+        ("9.8", "99", "0.05", 98, "9.80s"),
+        ("9.9", "9.75", "0", 98, "9.90s"),
+    ];
+    for (start, cut, gap, frame, at) in cases {
+        let src = EDGES
+            .replace("BEATS", "/a 99")
+            .replace("CLIP", start)
+            .replace("CUT", cut)
+            .replace("GAP", gap);
+        for warnings in blank_warnings("clip_edge", &src, frame) {
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].starts_with(&format!("blank frame [{frame}]"))
+                    && warnings[0].contains(&format!("where a reel's clip starts at {at}")),
+                "clip at {start}: {warnings:?}"
+            );
+        }
+        let src = BEAT_EDGES
+            .replace("LEN", start)
+            .replace("CUT", cut)
+            .replace("GAP", gap);
+        for warnings in blank_warnings("beat_edge", &src, frame) {
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].starts_with(&format!("blank frame [{frame}]"))
+                    && warnings[0].contains(&format!("where storyboard beat /b starts at {at}")),
+                "beat at {start}: {warnings:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_held_component_s_reel_is_found_once() {
+    // Held after its run, the component's clock stops while the movie's
+    // goes on: the frames that hold it must not each report a clip start.
+    let src = "<< /Size [640 360] /Duration 10 /FPS 30 /Background [1 1 1] >> animation
+/sub << /Size [100 100] /Duration 2
+  /Setup { /a { 0.9 0.2 0.2 setrgbcolor 0 0 100 100 rectfill } def
+           /b { 0.2 0.2 0.9 setrgbcolor 0 0 100 100 rectfill } def
+           /film [ [1 /a] [1 /b] ] def }
+  /Scene { film reel } >> component
+/scene { 0 setgray 300 300 20 20 rectfill
+  /sub << /Box [100 100 200 200] /At 1 /After /hold >> place } def";
+    for step in ["", "/Step /step "] {
+        let src = src.replace(
+            "/Background [1 1 1]",
+            &format!("/Background [1 1 1] {step}"),
+        ) + if step.is_empty() {
+            ""
+        } else {
+            "\n/step { } def"
+        };
+        let json = run("held_reel", &src, &["--sweep", "0"]);
+        assert_eq!(json["reel_scan"]["clip_starts"], 1, "{step}: {json}");
+        assert!(
+            !strings(&json, "notes")
+                .iter()
+                .any(|n| n.contains("reel clip start")),
+            "{step}: {json}"
+        );
+    }
+}
+
+#[test]
 fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
     let source = "
 << /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] KEYS >> animation
@@ -461,6 +718,40 @@ fn a_readout_that_changes_in_steps_is_a_note() {
     assert!(
         notes.iter().any(|n| n.contains("changes in steps")),
         "{notes:?}"
+    );
+}
+
+#[test]
+fn typing_moves_and_a_still_picture_does_not() {
+    // type.md's typing example (#458): the line changes in steps, and every
+    // sampled frame happens to equal the one after it, but the sampled
+    // frames differ. `--sweep 0` leaves only the samples to judge by.
+    let typing = "
+<< /Size [640 360] /Duration 6 /FPS 30 /Background [0.03 0.05 0.04] >> animation
+/pktype use
+/line (git push origin main) 11 << /Think 0.4 /Slips [5] >> typingplan def
+/scene { /mono 28 face /good ink 40 200 moveto (> ) show line now typedat show } def
+";
+    let json = run("typing", typing, &["--sweep", "0"]);
+    assert!(
+        json["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["motion"].as_f64() == Some(0.0)),
+        "the test needs samples that equal their next frame: {json}"
+    );
+    let warnings = strings(&json, "warnings");
+    assert!(
+        !warnings.iter().any(|w| w.contains("nothing moves")),
+        "{warnings:?}"
+    );
+    let still = "<< /Size [320 180] /Duration 2 >> animation
+/scene { 1 0 0 setrgbcolor 10 10 100 100 rectfill } def";
+    let warnings = check("still", still, &[]);
+    assert!(
+        warnings.iter().any(|w| w.contains("nothing moves")),
+        "{warnings:?}"
     );
 }
 
@@ -639,6 +930,33 @@ fn a_fixed_sweep_covers_the_same_pairs_every_run() {
     );
     // Sized by time, it says so.
     assert_eq!(run("sweep_time", src, &[])["pop_scan"]["sized_by"], "time");
+}
+
+/// `--sweep N` looks around every beat start however slow the frames are,
+/// so the gallery's check, run beside a render (#417), sees the same frames
+/// on a busy machine as on an idle one.
+#[test]
+fn a_fixed_sweep_looks_around_every_beat_start() {
+    // Six beat starts, five frames each, at about 200 ms a frame on an M4:
+    // six seconds, three times the 2 s the look is given by default.
+    let src = "[ /a 1 /b 1 /c 1 /d 1 /e 1 /f 1 /g 1 ] storyboard
+        << /Size [64 48] /Duration storylength /FPS 10 /Background [1 1 1] >> animation
+        /scene { 0 1 8000000 { pop } for
+                 0 setgray now 8 mul 40 fmod 10 8 8 rectfill } def";
+    let timed = run("beats_timed", src, &["--count", "2"]);
+    assert_eq!(timed["beat_scan"]["beats"], 6, "{timed}");
+    assert!(
+        timed["beat_scan"]["skipped"].as_u64().unwrap() > 0,
+        "the premise: the default look runs out of time here: {timed}"
+    );
+    let fixed = run("beats_fixed", src, &["--count", "2", "--sweep", "0"]);
+    assert_eq!(fixed["beat_scan"]["skipped"], 0, "{fixed}");
+    assert!(
+        !strings(&fixed, "notes")
+            .iter()
+            .any(|n| n.contains("storyboard beat starts unchecked")),
+        "{fixed}"
+    );
 }
 
 /// The explainer templates and their test contents (skills/psanim/templates)

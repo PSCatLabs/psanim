@@ -1,0 +1,48 @@
+# Deletes Actions cache entries no run can use any more (#237): a closed
+# pull request's, a deleted branch's, and on a live branch the ones a newer
+# entry of the same family replaced. scripts/cache_hygiene.py says which and
+# why, and keeps anything restored in the last 12 hours (a superseded
+# gallery entry three days). The caches share 10 GB, and past it GitHub
+# evicts the least recently used; on 2026-12-10 they stood at 10.47 GB, 4.61
+# of them entries this removes (docs/benchmarks.md, "Actions cache").
+#
+# Daily, and by hand ("Run workflow", with "dry run" to list only). It
+# checks out the script and nothing else runs.
+name: Cache hygiene
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would be deleted, delete nothing
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cache-hygiene
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: The rules, on made-up entries
+        run: python3 scripts/cache_hygiene.py --self-test
+      - name: Delete cache entries nothing restores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          set -o pipefail
+          # DRY_RUN is empty or one flag.
+          # shellcheck disable=SC2086
+          python3 scripts/cache_hygiene.py --repo "$GITHUB_REPOSITORY" $DRY_RUN | tee -a "$GITHUB_STEP_SUMMARY"

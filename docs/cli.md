@@ -14,7 +14,7 @@ working directory.
 | Command | Does |
 |---|---|
 | `info` | Prints what the program declares: canvas, output size, duration, frames, mode, seed, parameters. |
-| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
+| `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
 | `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs. |
@@ -42,7 +42,7 @@ is kept per command; past that the text ends with
 | `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
 | `--all` | every frame | check |
-| `--sweep N` | exactly N runs of 24 frames scanned for pops, the same on any machine | check |
+| `--sweep N` | exactly N runs of 24 frames scanned for pops, and every beat start and reel clip start, the same on any machine | check |
 
 ## Size and timing
 
@@ -74,7 +74,18 @@ a header ending in `!` is an event track. `--audio FILE` and
 
 ## Output
 
-`-o PATH`; the format follows the extension. `--crf N` sets video
+`-o PATH`; the format follows the extension: `.mp4` (`.m4v`, `.mov`),
+`.webm`, `.gif`, or no extension for a directory of PNG frames.
+`render --format mp4|webm|gif|png` names it instead, whatever the name
+says, for an output whose name has no extension or a different one. A
+name with no extension that already exists and is not a directory
+(`/dev/null`, a FIFO, a file) is not made a PNG sequence: the run stops
+(exit 2) and says to pass `--format`; with it, a video is written into
+it (in place, for a device or a FIFO). `render --format gif -o
+/dev/null` renders every frame and keeps nothing. MP4 needs an output
+it can seek, so it cannot go into a FIFO (ffmpeg says so); GIF and WebM
+can. Run on macOS with ffmpeg 9.0: MP4, WebM and GIF into `/dev/null`,
+GIF and WebM into a FIFO with a reader. `--crf N` sets video
 quality (lower is better; default 16 for MP4, 28 for WebM). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
@@ -156,16 +167,57 @@ files there are left alone.
 
 Every file `-o`, `--poster` and `--contact-sheet` name is written whole or
 not at all: the CLI writes it under a hidden name (`.psanim-PID-N.tmp.EXT`)
-in the same directory and renames it into place when it is complete, so a
-reader, or a second run writing the same name, sees the old file or the new
-one, never a truncated or mixed one. A render or write that fails removes
-its temporary file and leaves an existing target as it was (each output
-is its own: a failed poster does not undo the video written before it). A PNG sequence
-is atomic frame by frame, not as a directory. A target that exists and is
-not a regular file (`/dev/null`) is written in place; a symlink is followed
-and stays a link. A run killed outright (Ctrl-C, SIGKILL, power) can leave its
-`.psanim-*` file behind; it is safe to delete. The directory must be
-writable (it was enough before that the file was).
+in the same directory, flushes it to the disk and renames it into place
+when it is complete, so a reader, or a second run writing the same name,
+sees the old file or the new one, never a truncated or mixed one. A render
+or write that fails removes its temporary file and leaves an existing
+target as it was (each output is its own: a failed poster does not undo
+the video written before it). A PNG sequence is rendered into a hidden
+directory (`.psanim-PID-N.tmp`) inside its directory and moved into place
+frame by frame once every frame is made, so a render that fails or is
+stopped leaves the old sequence, every frame of it, as it was. The move is
+not one step: a reader in the moment it takes, or a second run finishing
+into the same directory at the same moment, can see frames of both runs.
+Its frames are not flushed to the disk one by one (a full flush costs 4 to
+50 ms a file on macOS). While it renders, the new sequence sits beside the
+old one, so it needs room for both. Its frames are moved into the
+directory itself: an old frame that is a symlink is followed, but one that
+leads to a regular file on another filesystem fails. A target, or an old
+frame, that exists and is not a regular file (`/dev/null`, a FIFO) is
+written in place; a symlink is followed and stays a link.
+The directory must be writable (it was enough before that the file was).
+
+Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
+--sheet` runs stops the render (at once while frames are drawn; a video
+ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away), removes its
+temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
+(a shell sees an interrupted command); a second Ctrl-C ends it at once.
+Ctrl-C while a PNG sequence is being moved into place moves no further
+frame (those moved stay, and the message says how many of them are
+new), and on Windows a rename waiting for a file another process holds
+stops waiting. On Unix, a FIFO that psanim writes in place (`frame`,
+`sheet`, `--poster`, `--contact-sheet`, a frame of a PNG sequence) is
+written without blocking, so Ctrl-C also stops a write that waits for
+its reader to open it or to read on; the reader keeps what it was sent.
+(`--json` gives the counts as the error's `partly_moved`.) A video into
+a FIFO is written by ffmpeg, not by psanim, and ffmpeg waits for the
+FIFO's reader: one Ctrl-C still ends the run. psanim's write of a frame
+that ffmpeg does not take for 100 ms after it is ended by killing ffmpeg,
+and its wait for ffmpeg to exit stops (ffmpeg is given 3 s, then killed).
+Tested on Unix with ffmpeg waiting on a FIFO nobody reads, and on Unix
+and Windows with a stand-in for ffmpeg that never reads its stdin
+(`src/encode.rs`). Until the program has been read
+(`-` reads it from stdin), Ctrl-C ends the process at once: nothing has
+been written yet. A
+signal the run was started with ignored (`nohup`, a background job of a
+script) stays ignored. Tested on Unix with SIGINT, SIGTERM and SIGHUP,
+and on Windows with Ctrl-Break sent to the render's process group
+(`GenerateConsoleCtrlEvent`; a console Ctrl-C cannot be sent to one
+process group alone, and the same handler takes both). A run killed outright (SIGKILL, a crash, power) can
+leave its `.psanim-*` file or directory behind; the number in its name is
+the process id, and it is safe to delete once that process is gone.
+ffmpeg's log is `psanim-ffmpeg-PID-N.log` in the system's
+temporary directory, removed when the render ends.
 
 ### LED grids at true size
 
@@ -228,11 +280,13 @@ Epicycles: 1280x720 units, 22s at 30 fps = 660 frames, pure
   or a pop.
 
 Warnings: every frame blank; blank frames in the middle; a slow start or
-early end; nothing moves; a cut (a change that fills the frame); a write
+early end; nothing moves (no sampled frame differs from the next, nor
+from the sample before, and no pair the scan for pops looked at changes:
+typing that changes in steps between samples moves); a cut (a change that fills the frame); a write
 into a string made in setup; for a `/Loop true` movie, a join whose step
 is larger than the steps beside it and than the film's other big steps;
 code before `animation` that prints or takes more than 50 ms; a blank
-frame where a storyboard beat starts; text with a character the font has
+frame where a storyboard beat or a reel's clip starts; text with a character the font has
 no glyph for, text cut off at an edge, and type too small to read. Under
 `--all`, also every local abrupt change. Notes (not problems): opening
 from or closing to the background; local abrupt changes in the default
@@ -314,14 +368,40 @@ declared cut too.
 **Around the beat starts.** A single blank frame where one storyboard beat
 ends and the next begins (the two `inbeat` bodies do not meet) falls
 between the sampled frames. So `check` also renders the five frames around
-each beat start (the first beat's excepted, at most 64 of them), and warns
+each beat start (the first beat's excepted, at most 64 of them; near
+either end of the checked range, the ones inside it), and warns
 on a blank frame there with drawn frames on both sides, naming the frame,
 the time and the beat. A dip to the background on purpose is declared with
 `/Cuts [t]`. The look is bounded like the scan for pops: past about 2
-seconds the remaining beats are left out and a note says how many; `--all`
-looks at every frame and skips it. The summary line says how many beat
+seconds the remaining beats are left out and a note says how many. With
+`--sweep N` there is no time limit here either, so every beat start (up to
+64) is looked at on any machine; `--all` looks at every frame and skips it. The summary line says how many beat
 starts were looked at; `--json` has it as `beat_scan` (`beats`, `skipped`,
 `ms`), and the beats themselves in `movie.beats`.
+
+**Around the reel clip starts.** A `reel`'s clips meet in the same way, and
+a clip whose procedure draws nothing for its first frame or two leaves a
+gap there. A reel is played by the frames, not declared, so `check` learns
+where its clips start from the frames it renders: each frame that draws a
+reel reports where each of its clips after the first starts (where a
+transition into it begins), in the movie's time, once two different frames
+have drawn it with its clock at the same offset from the movie's. `check` then renders the
+five frames around each of those (at most 64; one on a beat start's frame
+is looked at there, and a blank frame the looks around a beat start and a
+clip start near it both find is reported once, for the beat) and warns as
+for a beat start, naming the time the clip starts. The reel's clock is taken to run at the movie's
+pace, which holds in a scope that only shifts the clock (`during`,
+`delayed`, `inbeat` were tried). Where a reel's clock drifts from the
+movie's (a component held with `/After /hold`, `timescaled`, `reversed`,
+the backward half of `pingpong`), the frames drawn then are ignored; the
+part of its run at the movie's pace still counts. The window brackets
+a gap of one or two frames; a longer one needs `--all`. A pure movie finds every clip
+start of a reel from the first sampled frame that draws it; a movie with
+history cannot go back, so a clip start before that frame is left out and
+a note says so. The look has its own 2 s limit like the beats', and none
+under `--sweep N`. `--json` has it as `reel_scan` (`clip_starts`, the
+clip starts in the checked range after its first frame that are not on a
+beat start's frame; `looked_at`; `ms`); `--all` looks at every frame and skips it.
 
 **Text.** `check` records the text each sampled frame draws (PSCat's
 record of what `show` painted: the string, its font, its em and its box)
@@ -334,8 +414,15 @@ and reports three things, each with the frame and the time:
   the first sampled frame that drew it.
 - text that runs past an edge of the canvas by more than a quarter of its
   em and holds there (the same string, font and box in the frame after),
-  with most of its box on the canvas. Text sliding in or out, text parked
-  off the canvas, and a string larger than the canvas are not reported.
+  with most of its box on the canvas, and whose marks reach that edge: one
+  of the lines of pixels along the edge, a quarter of the em deep (three
+  at least), holds more than one colour across the box. Text sliding in or
+  out, text parked off the canvas, and a string larger than the canvas are
+  not reported, nor text a clip or a window inside the canvas cuts before
+  the edge (an odometer's rolling digits, whose neighbours above and below
+  are clipped to the wheel's window). Each line is judged alone, so a rule
+  along the edge is not taken for ink. A string whose part past the edge
+  starts after a run of spaces wider than that strip is missed.
   Text a camera move or a strip running off the edge crops on purpose is
   declared with `/Bleed [t0 t1 ...]` in `animation`, spans of seconds:
   not reported in them.
@@ -390,9 +477,10 @@ frames is looked at more thinly (35 ms a frame: 2 runs, about 50 pairs;
 over about 100 ms: none beyond the sampled frames, and a note says so).
 How many runs that is depends on the machine's speed, so when it is fewer
 than 8 a note names the number: `--sweep N` scans exactly N runs, with no
-time limit, and gives the same pairs and the same findings on any machine
-(`--json` has it as `pop_scan.stretches`, with `sized_by` "time", "flag"
-or "all"). The summary line says how many of the frame pairs were
+time limit, and looks around every storyboard beat start ("Around the
+beat starts", above), so it gives the same pairs and the same findings on
+any machine (`--json` has it as `pop_scan.stretches`, with `sized_by`
+"time", "flag" or "all"). The summary line says how many of the frame pairs were
 covered. `--all` covers every one: use it before a long render. If a
 default run is still going after 4 seconds, the scan stops there and a
 note says so. A movie with

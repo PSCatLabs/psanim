@@ -7,7 +7,8 @@
 % pure function of the time, so any frame can be drawn alone. The typing follows
 % the instance's /Seed. To act on the session from the movie (start a progress
 % bar when it reaches a mark), make the plan in the movie, pass it as /Plan, and
-% ask it: `plan /tested planmark`. Place it with /After /hold to keep the last screen.
+% ask it: `plan /tested planmark`. Place it with /After /hold to keep the last screen
+% (with /PowerOff that is a dark tube: the set has been switched off).
 
 /demo [
   [/type (whoami)]
@@ -34,6 +35,7 @@
 /Bezel true param /bezel exch def               % the monitor's frame (false: only the screen)
 /Hold 1.5 param /hold exch def                  % seconds to rest on the last screen
 /PowerOn 0 param /poweron exch def              % seconds the tube takes to warm up at the start (a bright line opening to the screen); 0 for none
+/PowerOff 0 param /poweroff exch def            % seconds the tube takes to switch off at the end, after /Hold (the picture squeezes to a bright line, then a dot, and goes dark); 0 for none. The entry lasts that much longer, and its last frame is a dark screen
 /Plan null param /plan0 exch def                % a plan made in the movie with sessionplan, used instead of Session (so the movie can read its marks)
 
 /phosphors << /green [0.3 1 0.5] /amber [1 0.7 0.14] /white [0.85 0.93 1] >> def
@@ -43,7 +45,7 @@
 % the typing follows the instance's seed: another instance, another typist
 /plan plan0 null eq { session movieseed << /Prompt prompt /Speed speed /Typos typos /Tail 0.4 >> sessionplan } { plan0 } ifelse def
 
-<< /Size [960 720] /Duration plan planlength hold add /Background /transparent
+<< /Size [960 720] /Duration plan planlength hold add poweroff add /Background /transparent
    /Title (Terminal)
    /Description (An old video terminal: phosphor text with glow, scanlines, a bowed screen, persistence and grain, and a session typed as a person types it, slips and backspaces included, with output scrolling up the screen.)
 >> animation
@@ -182,17 +184,51 @@ pixface { 1.0 0.25 } { 1.2 0.3 } ifelse /bl exch def /lead exch def   % a pixel 
 } def
 /vignette-glass {                              % corners darker, by three wide strokes of the outline
   0 setgray
-  [0.05 0.1 0.18] { sw mul 2 mul setlinewidth 0.12 setalpha glass stroke } forall
+  [0.05 0.1 0.18] { sw mul 2 mul setlinewidth 0.12 vigk mul setalpha glass stroke } forall
 } def
 /framing {
   0 0 width height width 0.06 mul rrect 0.19 0.18 0.16 setrgbcolor fill
   0 0 width height width 0.06 mul rrect 1 setgray 0.07 setalpha 2 setlinewidth stroke
   glass 0 setgray 0.7 setalpha bz 0.55 mul setlinewidth stroke
-  % the power light
-  gsave 8 1 { pc aload pop setrgbcolor width bz 1.6 mul sub bz 0.5 mul 3 0 360 arc fill } glowing grestore
+  % the power light, out once the tube has switched off
+  offu offln lt { gsave 8 1 { pc aload pop setrgbcolor width bz 1.6 mul sub bz 0.5 mul 3 0 360 arc fill } glowing grestore } if
+} def
+
+% ---- switching off ---------------------------------------------------------------------
+/offsq 0.45 def  /offln 0.8 def                     % where the squeeze ends and the line becomes a dot, as a share of /PowerOff
+/picture {                                     % everything the tube shows
+  glassfill
+  glow 0 gt { sw 0.012 mul glow 1.1 mul { drawtext } glowing } { drawtext } ifelse
+  scan 0 gt { scanlines rollbar } if
+} def
+/switchoff {
+  offu offsq lt {                                 % the picture squeezes into a line, brightening as the beam gathers
+    offu offsq div dup mul /sqa exch def
+    /sk 1 sqa 0.996 mul sub def
+    gsave
+      sx cy sh sk mul 2 div sub sw sh sk mul sw 0.06 mul sh sk mul 2 div min rrect clip newpath   % the band keeps the glass's rounded corners
+      glassfill                                % the glass's light is not squeezed (a shading under an uneven scale bands)
+      cx cy translate 1 sk scale cx neg cy neg translate
+      glow 0 gt { sw 0.012 mul glow 1.1 mul { drawtext } glowing } { drawtext } ifelse
+      scan 0 gt { scanlines rollbar } if
+      tc aload pop setrgbcolor sqa 0.7 mul setalpha sx sy sw sh rectfill
+    grestore
+  } {
+    offu offln lt { offu offsq sub offln offsq sub div 1 exch sub 2 exp } { 0 } ifelse /lw exch def   % the line's width, 1 .. 0
+    offu offln lt { 1 } { 1 offu offln sub 1 offln sub div sub } ifelse /la exch def                % and its light, which dies with the dot
+    gsave
+      sw 0.02 mul 1.5 {
+        tc aload pop setrgbcolor la setalpha
+        cx sw lw mul 0.5 mul sub cy 2 sub sw lw mul 4 rectfill
+        1 setgray la 0.9 mul setalpha cx cy sw 0.006 mul 0 360 arc fill
+      } glowing
+    grestore
+  } ifelse
 } def
 
 /scene {
+  /offu poweroff 0 gt { now duration poweroff sub sub poweroff div 0 1 clamp } { 0 } ifelse def   % how far the tube has switched off, 0 .. 1
+  /vigk 1 offu offsq div 1 min sub def                            % the vignette goes as the picture squeezes (its steps would show on the bright band)
   /flicker 1 grain 0.25 mul 3 11 1 wiggle abs mul sub def       % the tube's brightness wavers a little
   /warmup poweron 0 gt { now poweron div 0 1 clamp } { 1 } ifelse def
   1 {
@@ -204,9 +240,7 @@ pixface { 1.0 0.25 } { 1.2 0.3 } ifelse /bl exch def /lead exch def   % a pixel 
         sx cy sh warmup 3 exp 0.995 mul 0.005 add mul 2 div sub moveto
         sw 0 rlineto 0 sh warmup 3 exp 0.995 mul 0.005 add mul rlineto sw neg 0 rlineto closepath clip newpath
       } if
-      glassfill
-      glow 0 gt { sw 0.012 mul glow 1.1 mul { drawtext } glowing } { drawtext } ifelse
-      scan 0 gt { scanlines rollbar } if
+      offu 0 gt { switchoff } { picture } ifelse
       vignette-glass
       warmup 1 lt { pc aload pop setrgbcolor 1 warmup sub 0.6 mul setalpha sx sy sh 2 div add 4 sub sw 8 rectfill } if
       gsave sx sw 0.28 mul add sy sh 0.82 mul add translate 1 0.35 scale        % a faint reflection on the glass

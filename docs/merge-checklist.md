@@ -13,11 +13,27 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    and the new binary are evidence that nothing moved (as for a PSCat
    version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version"). Run
    `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4` for it, with the
-   frozen binary as OLD_BIN: every film, widget and visualizer rendered by
-   both and compared frame by frame, with a table of the frames, pixels and
-   largest channel difference that moved (`--help` for a subset, `--fps`,
-   `--scale`; put the table in the pull request body; it exits 1 when
-   anything differs). Not in CI.
+   frozen binary as OLD_BIN: every film, widget and visualizer (one with a
+   `/Compact` param also at its menu-bar size), the macOS host's widgets and every catalog element
+   rendered by both and compared frame by frame, with a table of the
+   frames, pixels and largest channel difference that moved (`--help` for
+   a subset, `--fps`, `--scale`; put the table in the pull request body; it
+   exits 1 when anything differs). Not in CI. To find out fast whether
+   anything moves, `--quick --stop-after 1` (a lower rate and scale, and
+   it stops at the first piece that differs; `--diff-dir DIR` shows where):
+   a DIFFERS row from it is real, but its identical table is not the
+   evidence that nothing moved, which only the full run is.
+   **The full run for an engine change, a PSCat move or a toolchain move
+   goes to the Compare renders workflow** (`.github/workflows/compare.yml`,
+   run by hand: `gh workflow run compare.yml --ref <branch>`), not a
+   laptop: it builds `main` and the branch, each on its own toolchain pin,
+   renders the base from its own checkout (`--old-root`), splits the pieces
+   over four runners and puts one table in the run's summary and in the
+   `compare-renders` artifact, with the `--diff-dir` pictures. Green is
+   every piece identical; red is something differs or failed. `-f
+   base=<ref>`, `-f head=<ref>` (a tag, a commit, `refs/pull/N/head`), `-f
+   patterns="gallery/ catalog/"` and `-f quick=true` narrow it. Link the
+   run and paste its table in the pull request body.
 2. **A visible change gets the blind before-and-after review** in
    `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,
@@ -79,8 +95,21 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
    `mergeStateStatus` reads `UNSTABLE` while the Pages build runs; that
    is expected and does not block. An `ffi-macos` or `test-macos` cancelled after
-   a long queue with no step run is the macOS runner, not the change: rerun it
-   once (`gh run rerun <run id> --failed`).
+   a long queue with no step run is the macOS runner, not the change: the
+   CI rerun workflow (`.github/workflows/ci-rerun.yml`, #237) reruns such a
+   run by itself, a minute or a few after it fails (it first waits, up to
+   about two minutes, until the jobs API shows every job's conclusion,
+   #551), so watch for its second attempt. A second attempt that starved
+   again it reruns once more, for a third and last attempt: at most two
+   automatic reruns per run, the second for starved jobs only. Rerun by
+   hand (`gh run rerun <run id> --failed`) only when the third attempt
+   starved too, or when the workflow's log says it did not rerun (a
+   conclusion still missing after its wait, for one). On the first attempt
+   it also reruns a run whose only other failure is an install step
+   (`wasm-smoke`'s browsers, `test`'s `ffmpeg`) whose last attempt ran out
+   of time (#547) or that found no Ubuntu apt sources on its runner (the
+   error starts "no Ubuntu apt sources:", #551); any other install that
+   failed fast is not rerun.
 
 ## After merge
 

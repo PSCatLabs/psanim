@@ -3,25 +3,53 @@
 ## Run everything
 
 ```sh
-cargo test --release            # all crates: unit, integration, doc and documentation tests
+scripts/test.sh                 # all crates: unit, integration, doc and documentation tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 scripts/build_wasm.sh && node scripts/wasm_smoke.mjs     # the browser build
 ```
 
-The player's checks in real browsers are not in CI: `scripts/build_wasm.sh && node
+The player's checks in real browsers, and the widget's `fill` and the
+visualizer page's (#435): `scripts/build_wasm.sh && node
 scripts/browser_smoke.mjs chromium webkit safari` (or `firefox`; the script's
-header says what it needs, and [Browser](wasm.md) what was last run). What CI
-runs of it, in headless Chromium, is the playground's library examples
-(`--playground`, [Browser](wasm.md)).
+header says what it needs, and [Browser](wasm.md) what was last run). CI
+runs the page checks in headless Chromium and the playground's library examples
+(`--playground`, [Browser](wasm.md)) in headless Chromium and WebKit, with a Playwright version pinned in
+`ci.yml` ([DEVELOPMENT.md](DEVELOPMENT.md), "Moving the Playwright pin").
 
 `--release` matters: the tests render thousands of frames.
+
+`scripts/test.sh` is the gate's test step (`SDLC.md`, `quality_gate`).
+With [cargo-nextest](https://nexte.st) installed it runs every test in a
+process of its own, the test binaries side by side rather than one after
+another, then `cargo test --doc` for the doctests nextest does not run;
+without it, `cargo test --release --no-fail-fast`, the same tests. CI
+installs nextest at a pinned version (`ci.yml`) and sets
+`PSANIM_REQUIRE_NEXTEST=1`, so a runner without it fails rather than
+falling back. Its settings are `.config/nextest.toml`: no retries, so a
+test that fails once fails the run. Arguments go to the runner
+(`scripts/test.sh -p psanim --test docs`), and with any argument the
+doctests are left out (`cargo test --release --doc` runs them). Plain `cargo test --release`
+runs the same tests, and `release.yml` runs it that way. Since each test
+has a process of its own under nextest and binaries run at the same time, a test
+must not share a fixed path under `CARGO_TARGET_TMPDIR` (`target/tmp`,
+one folder for every test binary) with a test in another binary: name it
+for the binary (`atomic-…`, `mcp-…`) or the test.
 
 CI runs the first two on Linux, macOS and Windows (jobs `test`,
 `test-macos`, `test-windows`) and the format check on Linux. On macOS
 and Windows it fails the job if ffmpeg (with the encoders the renders
 use) or node is missing, since the tests that need them pass by skipping
-without them (`scripts/ci_tools_check.sh`). [The roadmap](roadmap.md), "Platform",
+without them (`scripts/ci_tools_check.sh`). On Linux ffmpeg comes from
+apt with a time limit and one retry (`scripts/ci_install_ffmpeg.sh`), as
+`wasm-smoke`'s browsers and their system libraries do
+(`scripts/ci_install_playwright.sh`). `.github/workflows/ci-rerun.yml`
+reruns a CI run once when a job never got a runner or one of those
+installs ran out of time or found no Ubuntu apt sources, and a second
+attempt once more when a job starved again; `scripts/ci_rerun_test.sh`
+(CI job `test`) runs its rules on recorded runs, and the install scripts'
+"no Ubuntu apt sources" check on a recorded apt answer.
+[The roadmap](roadmap.md), "Platform",
 says what runs where.
 
 ## What is tested, and where
@@ -35,7 +63,7 @@ says what runs where.
 | Motions, code, formatting | unit tests in `src/motion.rs`, `src/code.rs`, `src/vocab.rs` | poses at the ends of every built-in motion; tokenized lines round-trip; the diff; number formats; ticks; smooth keys; straightening keeps length |
 | Documentation | `tests/docs.rs` | every `postscript` fence in the skill and docs runs as a movie; every example and gallery piece loads and renders |
 | The command line | `crates/psanim-cli/tests/cli.rs` | `--json` says when printed output was cut at 64 KB; `check` warns about a slow or printing preamble and not about definitions or a component's setup that prints |
-| Atomic outputs | `crates/psanim-cli/tests/atomic.rs` | `frame`, `sheet`, `render` (mp4, webm, gif), `--poster`, `--contact-sheet` and PNG sequences replace the old file whole; a failure leaves the old file and no `.psanim-*` temporary file; parallel runs writing one name leave a whole picture from one of them, seen by a reader that polls; a file held open, a read-only file, `/dev/null` and a symlink |
+| Atomic outputs | `crates/psanim-cli/tests/atomic.rs` | `frame`, `sheet`, `render` (mp4, webm, gif), `--poster`, `--contact-sheet` and PNG sequences replace the old file whole; a failure leaves the old file (for a PNG sequence, every old frame) and no `.psanim-*` temporary file; SIGINT, SIGTERM or SIGHUP part way through a gif, mp4 or PNG sequence render (Unix), or Ctrl-Break sent to its process group (Windows), ends the process as that signal would and leaves the old output and no temporary file; Ctrl-C ends a write into a FIFO nobody reads (and, in `src/atomic.rs`, one whose reader stops reading); Ctrl-C ends a video render whose ffmpeg waits on a FIFO nobody reads, whether psanim is writing a frame or waiting for ffmpeg to exit, and ffmpeg with it (and, in `src/encode.rs`, on every platform, with a stand-in for ffmpeg that never reads); `-o` a name with no extension that is not a directory needs `--format`, and with it writes into `/dev/null` or a file; Ctrl-C part way through moving a PNG sequence into place says how many frames moved; parallel runs writing one name leave a whole picture from one of them, seen by a reader that polls; a file held open, a read-only file, `/dev/null` and a symlink; on Windows, a rename blocked by a holder is retried until it lets go (a unit test in `src/atomic.rs`, released by the first retry) |
 | Parallel rendering | `src/render.rs` tests | parallel equals serial, in order; errors and sink failures stop the render |
 | Contact sheets | `src/sheet.rs` tests | every thumbnail is on the sheet |
 | `psanim check` | `crates/psanim-cli/tests/check.rs`, `raster.rs` tests | a small pop in a busy frame is flagged, also where no sampled frame is; steady fast motion, fades, wipes and counters that step are not; a write into a string made in setup is reported, a copy or a read is not, a stateful movie is left alone |
@@ -52,6 +80,7 @@ another thread.
 psanim bench gallery/epicycles/epicycles.ps          # per-frame timings, serial and parallel
 scripts/bench_gallery.sh                             # every gallery piece, as a table
 node scripts/bench_chrome.mjs --runs 3                   # the pachinko widgets in headless Chromium, beside native
+node scripts/bench_chrome.mjs --wasm old.wasm,web/psanim.wasm   # two builds of the module, turn about, same browser
 ```
 
 Results and their conditions are in [benchmarks.md](benchmarks.md). The Chromium

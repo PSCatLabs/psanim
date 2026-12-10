@@ -176,6 +176,7 @@ Text receding on a tilted plane towards a vanishing point, justified and fading 
 | Param | Default | Meaning |
 |---|---|---|
 | /Color | `[0.98 0.84 0.46]` | text colour |
+| /End | `/gone` | with /Speed 0, what the 40 s are fitted to: /gone, the last line is gone in the distance as the entry ends; /fade, it reaches the start of the fade, so the far zone (where the plane slows on screen) takes none of the clock and the entry ends with text in view. A flat plane (/Tilt 0) has no fade: /gone |
 | /Fade | `[0.38 0.6]` | fractions of the way up to the vanishing point where the text starts to fade and where it is gone |
 | /Font | `/Helvetica-Bold` | the font of the text and the title |
 | /Horizon | `0.95` | height of the vanishing point, as a fraction of the frame |
@@ -269,10 +270,12 @@ A flame that loops: stylized, as flat tongues in two or three colours, or realis
 
 | Param | Default | Meaning |
 |---|---|---|
+| /Color | `null` | [r g b]: the flame's body colour, instead of /Palette; the ramp runs from near white through it to a deeper shade |
 | /Embers | `1` | how many embers rise, 0 for none |
 | /Glow | `1` | the halo of light: 0 is a cheap painted one, above 0 a glowing layer (a few ms a frame, more for a larger box); stylized has none |
 | /Height | `0.55` | flame height, as a fraction of its box's height |
 | /Intensity | `1` | 0.3 a candle .. 1 a fire .. 1.6 a blaze: height, flicker, glow, embers |
+| /Outline | `0` | stylized only: a dark outline round the flame, its width as a fraction of the box's height (0.01 is a sticker's); 0 for none |
 | /Palette | `/fire` | /fire /blue /green /violet |
 | /Smoke | `0.25` | realistic only: 0 none, 1 a heavy plume |
 | /Style | `/realistic` | /realistic or /stylized |
@@ -371,6 +374,8 @@ A grid of round LEDs with a pixel font: a scrolling marquee, a ticker, a news si
 | /Items | `null` | instead of Text: [ [ text effect hold colour ] ... ], shown in turn (text may be /time or /temp) |
 | /Length | `0` | seconds the entry lasts; 0 follows the messages (4 for a pattern with no text) |
 | /Look | `/panel` | /panel (a lit panel), /sign (smoked glass in a housing) or /bare (the lit LEDs only, to lay over a picture) |
+| /Lower | `false` | true: the 5-row font sets lower case as lower case (x-height 3 rows; e s and g j p q y take a row more above it, as the 7-row font's do), not as capitals |
+| /Overflow | `/clip` | a held message (not /scroll or /marquee) wider than the grid: /clip shows its start, /scroll pans across it at /Speed while it holds (its hold lengthened to fit, with a pause at each end; a /time or /temp item pans by the width of a sample of its text) |
 | /Pitch | `12` | canvas units from one LED to the next |
 | /Raw | `false` | true: the movie is the grid itself, one canvas unit an LED, no glow |
 | /Repeat | `true` | start the list again at the end |
@@ -545,6 +550,7 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 | /Persistence | `0.6` | 0 to 1: how long text lingers as it scrolls, is erased or the cursor blinks off |
 | /Phosphor | `/green` | /green /amber /white, or [r g b] |
 | /Plan | `null` | a plan made in the movie with sessionplan, used instead of Session (so the movie can read its marks) |
+| /PowerOff | `0` | seconds the tube takes to switch off at the end, after /Hold (the picture squeezes to a bright line, then a dot, and goes dark); 0 for none. The entry lasts that much longer, and its last frame is a dark screen |
 | /PowerOn | `0` | seconds the tube takes to warm up at the start (a bright line opening to the screen); 0 for none |
 | /Prompt | `(hacker@vax:~$ )` | the prompt printed before each typed command |
 | /Rows | `18` | lines on the screen |

@@ -8,11 +8,13 @@
 %   the grid       its speed is the energy: the lines travel in at about
 %                  1.7 units a second in a soft passage and 3 when it is
 %                  loud, and each beat jolts the whole grid forward and
-%                  brightens it
+%                  brightens it (a lighter cyan, still cyan, not pink)
 %   the sun        swells on the beat (and, in the menu bar, with the bass);
 %                  its stripes drift down at a speed that follows the energy too
-%   the mountains  the 16 bands, mirrored, bass in the middle (panel)
-%   the stars      twinkle with the treble (panel)
+%   the mountains  the 16 bands, mirrored, bass in the middle, each peak
+%                  rising at once and settling over 0.4 s (panel)
+%   the stars      twinkle with the treble, the brightest with a sparkle that
+%                  fades in (panel)
 %   silence        (audioquiet) the grid and the stripes stop where they
 %                  are, the mountains lie flat and the stars hold still;
 %                  the frame reads no clock, so the host sleeps through it
@@ -41,6 +43,7 @@
 %   vizsize). The grid, the mountains and the stars span its width, the
 %   horizon stays at 0.45 of its height, and the sun keeps its size. The
 %   menu bar keeps 40 by 20.
+% Signals: fixture/music.csv
 /Compact 0 param /compact exch def
 /Aspect 2 param /shape exch def        % the panel's width over its height
 /pkaudio use
@@ -77,6 +80,7 @@ compact 1 eq {
 /flrnear [0.03 0.0 0.1] def     /flrhor [0.32 0.03 0.38] def
 /mtnfill [0.05 0.0 0.13] def    /rim [1.0 0.25 0.75] def
 /gridc [0.15 0.85 1.0] def      /kickc [1.0 0.7 0.95] def
+/gridkick [0.55 0.97 1.0] def   % the grid on a beat: lighter, still cyan, not pink
 /starc [0.8 0.9 1.0] def
 % u c0 c1 mixc -> -     set the colour u of the way from c0 to c1
 /mixc { between aload pop setrgbcolor } bind def
@@ -204,7 +208,8 @@ compact 1 eq {
       sb setalpha
       /ss 0.7 stw 0.8 mul add def
       sx ss 2 div sub sy ss 2 div sub ss ss rectfill
-      sb 0.5 gt stw 0.5 gt and {
+      stw 0.5 gt sb 0.5 gt and {     % the sparkle fades in from half bright, not at once
+        sb 0.5 sub 0.3 div 1 min sb mul setalpha
         0.5 setlinewidth
         sx 2.2 sub sy moveto sx 2.2 add sy lineto stroke
         sx sy 2.2 sub moveto sx sy 2.2 add lineto stroke
@@ -218,7 +223,7 @@ compact 1 eq {
 /zy { yh exch div yh exch sub } bind def          % depth -> y
 /panelfloor {
   gsave newpath 0 0 W yh rectclip flrsh shfill grestore
-  kick 0.5 mul gridc kickc mixc
+  kick 0.6 mul gridc gridkick mixc
   zs {
     /gz exch def
     gz zy /gy exch def
@@ -310,7 +315,7 @@ compact 1 eq {
       /bass 0 4 0.04 bandheld 1 4 0.04 bandheld add 2 4 0.04 bandheld add 3 div def
     } if
     compact 0 eq {
-      /bd 16 4 0.04 bandsheld def
+      /bd 16 8 0.05 bandsheld def   % falls over 0.4 s, so the range settles, not snaps
       /treble bd 12 get bd 13 get add bd 14 get add bd 15 get add 4 div 1.6 mul 1 min def
     } if
     rundepths /zs exch def

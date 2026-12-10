@@ -81,6 +81,7 @@
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize), the wall's 64 columns across its width and its 48 rows up
 %   its height. The menu bar keeps 40 by 20.
+% Signals: fixture/music.csv
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 /Aspect 2 param /shape exch def        % the panel's width over its height
@@ -124,12 +125,21 @@ ifelse
 ] def
 
 % The names of the bands, and for each column the two bands it blends and
-% how much of the second: a column's centre in band units.
+% how much of the second: a column's centre in band units. In the panel the
+% centres run evenly from band 0 at the first column to band 15 at the last
+% (#468: placed at the middle of each column's share of the bands, the two
+% outermost columns at each end fell outside 0..15, held to the end band and
+% stood the same colour every frame). The menu bar's 20 columns keep their
+% places (none of them doubles).
 /wfnames [ 0 1 wfbands 1 sub { (audio.band.) exch 2 string cvs strcat cvn } for ] def
 /wflo wfcols array def  /wfhi wfcols array def  /wfw wfcols array def
 0 1 wfcols 1 sub {
   /wfc exch def
-  wfc 0.5 add wfbands mul wfcols div 0.5 sub 0 max wfbands 1 sub min
+  compact 1 eq
+    { wfc 0.5 add wfbands mul wfcols div 0.5 sub }
+    { wfc wfbands 1 sub mul wfcols 1 sub div }
+  ifelse
+  0 max wfbands 1 sub min
   dup floor cvi dup wflo exch wfc exch put
   wfhi wfc 3 -1 roll 1 add wfbands 1 sub min put
   dup floor sub wfw wfc 3 -1 roll put
@@ -186,8 +196,13 @@ ifelse
 % the quiet flip changes nothing in them (#461). Lines across the wall
 % were tried first: over the cells they read as a scan-line glitch
 % through the music, and a blind review preferred the bare wall to them.
+% The names and the ruler's labels are a little brighter than they were
+% (#468: they read small and faint; at a larger size the ruler's labels
+% reach the screen's edge). Narrower margins (15 each side, the ruler's unit
+% said once to fit) failed a blind review: the even 20 each side read as
+% balanced, and the labels crowded the screen's edge.
 /wflabels {
-  /Helvetica findfont 7 selectfont  0.45 0.6 0.55 setrgbcolor
+  /Helvetica findfont 7 selectfont  0.55 0.72 0.66 setrgbcolor
   wfx0 wfytop 3 add moveto (now) show
   wfx0 3 moveto (bass) show
   wfx0 wfcols wfcolw mul add (treble) stringwidth pop sub 3 moveto (treble) show

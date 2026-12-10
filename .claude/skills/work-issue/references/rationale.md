@@ -313,7 +313,7 @@ before the advisor call; a throwaway prototype in a scratch worktree is code tha
 shipped, so it is allowed after the gate, cleaned up by exact path. A no-merge dispatch used to
 stop before 8.12, which left the maintainer a PR with CI possibly red or running; it now waits for
 green and stops before 8.13 only. Timing advice has one home (pitfalls "Prototypes and timing"),
-points at `bench_compare.sh` and the AGENTS.md CPU-time convention, and stays advisory. The
+points at pscat's `bench_compare.sh` and the CPU-time convention in pscat's AGENTS.md, and stays advisory. The
 pitfalls contents list is by section name because line numbers drifted on every edit.
 
 ## Added in #603: owner-merge paths
@@ -324,7 +324,7 @@ behind that policy, so a path-based exception was needed, but a size/risk bar
 (`size-and-risk-bar`) would also have stopped the many ordinary PRs this repo
 wants agents to merge. The rule is therefore a modifier on any mode:
 `merge_policy.owner_merge_file` names the CODEOWNERS file, and step 8.10 runs
-`scripts/codeowners_check.py`, which reads that file from `origin/main` and from
+pscat's `scripts/codeowners_check.py`, which reads that file from `origin/main` and from
 the PR so a PR cannot delete its own protection. It is enforced here, not by
 GitHub: "Require review from Code Owners" needs a required approval, and a
 single-identity repo cannot give one (the sdlcify skill's pitfall). The field is read from
@@ -350,7 +350,7 @@ should come from the owner, not through a chain of agents.
 
 Agents stopped filing issues: many follow-ups filed during a run were polish nobody asked for, and
 the backlog grew faster than it drained. Agents now propose; the dispatcher files only what has a
-user-visible impact and parks polish on the epic. `pr_body_lint.py` exists because a PR body that
+user-visible impact and parks polish on the epic. pscat's `pr_body_lint.py` exists because a PR body that
 said a PR "does not fix #N" closed #N on merge: GitHub reads the keyword, not the sentence.
 
 The goals preamble is at the top of `SKILL.md`, not in a reference, because every agent must read it
@@ -400,7 +400,7 @@ The owner wants one SDLC across all their projects ("make sdlcify generic"); psa
 repo. So this skill and sdlcify read every repo-specific value from `SDLC.md`'s frontmatter (step 0's
 table; the full list with defaults is sdlcify's `references/sdlc-doc-template.md`, "Frontmatter
 reference") and copy unchanged into another repo. The development branch is `<DEV>`, the gate
-`<GATE>`; repo scripts the skill used to call by path (`scripts/review_tier.py`,
+`<GATE>`; pscat's repo scripts the skill used to call by path (`scripts/review_tier.py`,
 `scripts/codeowners_check.py`, `scripts/pr_body_lint.py`, `scripts/worktree_target.sh`) are now
 `work_issue.hooks`, each with a stated fallback when absent; and the pscat-only material (the step-5
 checklist with the identity check, the first-pass limits checklist, render DPIs, what counts as a
@@ -408,7 +408,7 @@ visible render change, demo surfaces) moved to `docs/dev/work-issue/`, named by
 `work_issue.references`. The skill keeps the general rules and points at the repo's file at the step
 that needs it. Codex timing became a per-repo setting (`independent_review.codex_timing`), so step
 8.1 understands a third tier answer, `after-merge`. The 8.12 merge-readiness line is unchanged
-byte for byte: `scripts/pr_merge.sh` and `test-merge-ready.sh` extract it from this file.
+byte for byte: `test-merge-ready.sh` (and pscat's `scripts/pr_merge.sh`; psanim has none) extract it from `SKILL.md`.
 
 ## Added in #1590: what psanim's adoption showed
 

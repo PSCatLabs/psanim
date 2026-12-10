@@ -89,6 +89,13 @@ private func fails(_ widget: String) -> Bool { (try? parse(widget)) == nil }
     let desk = try HostConfig.load(examples.appendingPathComponent("desktop.json"))
     #expect(desk.widgets.map(\.windowPlace) == [.floating, .desktop])
     #expect(desk.widgets.allSatisfy { !$0.place.contains(.menubar) })
+    // The two pachinko games: Starfall also in the menu bar, Abyss only floating (#391).
+    let starfall = try HostConfig.load(examples.appendingPathComponent("pachinko.json"))
+    #expect(starfall.widgets.map(\.windowPlace) == [.floating])
+    let abyss = try HostConfig.load(examples.appendingPathComponent("abyss.json"))
+    #expect(abyss.widgets.map(\.windowPlace) == [.floating])
+    #expect(abyss.widgets.allSatisfy { !$0.place.contains(.menubar) && $0.time == .run })
+    #expect(abyss.widgets[0].source?.hasSuffix("widgets/abyss.ps") == true)
 }
 
 // MARK: remembered places

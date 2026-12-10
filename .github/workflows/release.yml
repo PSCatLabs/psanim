@@ -181,8 +181,10 @@ jobs:
             fi
             echo "::warning::Dry run: the release environment's required reviewers are not exactly the owner yet ($reviewers); docs/RELEASING.md, one-time setup"
           fi
+      # A time limit and one retry on the download (#527).
       - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        timeout-minutes: 15
+        run: bash scripts/ci_install_ffmpeg.sh
       - name: Rust ${{ env.RELEASE_TOOLCHAIN }}
         run: |
           rustup toolchain install "$RELEASE_TOOLCHAIN" --profile minimal --component rustfmt,clippy
@@ -306,7 +308,7 @@ jobs:
         if: matrix.glibc
         run: |
           mkdir -p smoke
-          cp "target/$TARGET/release/psanim" examples/hello.ps smoke/
+          cp "target/$TARGET/release/psanim" examples/hello.ps scripts/ci_install_ffmpeg.sh smoke/
           buster=debian:buster-slim@sha256:bb3dc79fddbca7e8903248ab916bb775c96ec61014b3d02b4f06043b604726dc
           bookworm=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
           docker run --rm -v "$PWD/smoke:/w" "$buster" sh -euc '
@@ -317,8 +319,7 @@ jobs:
             ldd --version | head -1
             /w/psanim --version
             /w/psanim check -q /w/hello.ps
-            apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+            bash /w/ci_install_ffmpeg.sh
             /w/psanim render -q /w/hello.ps --scale 0.25 --fps 10 -o /w/hello.gif
             [ "$(head -c 6 /w/hello.gif)" = GIF89a ] || { echo "not a GIF"; exit 1; }
             ls -l /w/hello.gif'
@@ -362,6 +363,11 @@ jobs:
           rustup default "$RELEASE_TOOLCHAIN"
       - name: Build the browser engine
         run: scripts/build_wasm.sh
+      # The Node ci.yml's `wasm-smoke` pins (#498): the size budget gzips
+      # with Node's zlib, so CI and the release measure with the same one.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Smoke test in Node
         run: node scripts/wasm_smoke.mjs
       # The npm package (#205), packed once here: the `publish` job publishes

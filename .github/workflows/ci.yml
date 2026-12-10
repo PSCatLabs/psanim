@@ -1,5 +1,6 @@
 # The quality gate (SDLC.md, `quality_gate`): format, lint, the whole
-# test suite and the FFI smoke test, on every pull request and every push
+# test suite (scripts/test.sh: cargo-nextest, the test binaries side by
+# side, then the doctests, #528) and the FFI smoke test, on every pull request and every push
 # to main or a release-* branch, on Linux. Branch protection requires one
 # check, `ci-ok` (#397), the last job here: it needs every other job.
 #
@@ -7,7 +8,8 @@
 # on the other two platforms (`test-windows` also the C smoke test, #393);
 # `ffi-macos` (the macOS runner, slow to queue) the FFI and the menu-bar
 # host; `wasm-smoke` the browser engine in Node
-# and the playground in headless Chromium (#457).
+# and the player and the playground in headless Chromium and WebKit
+# (#457, #462).
 # They run on every push to main or a release-* branch and every manual
 # run, but on a pull request only when the pull request can change what
 # they test (#226, #252): the `changes` job decides, and a pull request
@@ -25,8 +27,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run. A push to main or a
+# release-* branch gets a group of its own, keyed by the branch and the
+# commit (#490): a group keeps one pending run, so with one group per ref a
+# merge commit's queued run was replaced by the next merge's, and that
+# commit was never tested alone. A manual run keeps the per-ref group.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && format('{0}-{1}', github.ref, github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -35,8 +42,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # A time limit and one retry on the download (#527). ci-rerun.yml
+      # reruns a run once when its last attempt ran out of time (#547): keep
+      # the step's name.
       - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        timeout-minutes: 15
+        run: bash scripts/ci_install_ffmpeg.sh
+      # ci-rerun.yml's script on recorded runs, with a stand-in for gh that
+      # never reaches GitHub (#547). Seconds.
+      - name: CI rerun rules
+        run: bash scripts/ci_rerun_test.sh
       # SDLC.md's `toolchain` is the pin (#453): Pages reads it from there
       # and the workflows here and in release.yml spell it out, so fail when
       # any of them differs (scripts/toolchain.py).
@@ -50,12 +65,25 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
+      # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
+      # checksum checked; `fallback: none` fails the step rather than
+      # compiling it when the prebuilt is missing. Move the pin in a pull
+      # request of its own.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # The suite (scripts/test.sh): cargo-nextest, the test binaries side
+      # by side (#528), then the doctests.
       - name: Test
-        run: cargo test --release
+        env:
+          PSANIM_REQUIRE_NEXTEST: "1"
+          NEXTEST_PROFILE: ci
+        run: bash scripts/test.sh
       # The native static library from C (crates/psanim-ffi): after the
       # tests, never alongside them (both use target/release).
       - name: FFI smoke (C)
@@ -77,7 +105,8 @@ jobs:
   # whose modules the smoke imports), the movies it opens (hello.ps, the
   # pkphysics determinism fixture), its scripts, the npm package (npm/),
   # the playground it opens (scripts/build_site.py, scripts/site/ and docs/img/, and the
-  # chapters whose movies it offers, skills/psanim/references/) and this file. And what `msrv` tests: the Rust sources of every crate
+  # chapters whose movies it offers, skills/psanim/references/), the two docs
+  # besides npm/README.md that give the module's size and this file. And what `msrv` tests: the Rust sources of every crate
   # (crates/), the visualizers the catalog compiles in (widgets/), the
   # workspace manifests and this file. `test-macos` and `test-windows` run
   # the whole suite, which reads nearly the whole tree (the docs, skills, films and
@@ -118,7 +147,7 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
           echo "ffi=$ffi" >> "$GITHUB_OUTPUT"
-          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|docs/wasm\.md$|docs/widgets-guide/web\.md$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py|ci_install_playwright\.sh)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
@@ -157,10 +186,23 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
+      # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
+      # checksum checked; `fallback: none` fails the step rather than
+      # compiling it when the prebuilt is missing. Move the pin in a pull
+      # request of its own.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # The suite (scripts/test.sh): cargo-nextest, the test binaries side
+      # by side (#528), then the doctests.
       - name: Test
-        run: cargo test --release --no-fail-fast
+        env:
+          PSANIM_REQUIRE_NEXTEST: "1"
+          NEXTEST_PROFILE: ci
+        run: bash scripts/test.sh
 
   # The same on Windows (#2), with the MSVC toolchain. Every step runs in
   # Git's bash unless it names a shell, so a failed command fails its step
@@ -193,10 +235,23 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
+      # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
+      # checksum checked; `fallback: none` fails the step rather than
+      # compiling it when the prebuilt is missing. Move the pin in a pull
+      # request of its own.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # The suite (scripts/test.sh): cargo-nextest, the test binaries side
+      # by side (#528), then the doctests.
       - name: Test
-        run: cargo test --release --no-fail-fast
+        env:
+          PSANIM_REQUIRE_NEXTEST: "1"
+          NEXTEST_PROFILE: ci
+        run: bash scripts/test.sh
       # A checkout that cannot make symlinks (Windows without Developer Mode)
       # writes crates/psanim/catalog/visualizers as a plain file: the build
       # reads the visualizers from widgets/visualizers then (build.rs), and
@@ -253,25 +308,29 @@ jobs:
   # The browser engine (crates/psanim-wasm) built for wasm32 and driven from
   # Node by scripts/wasm_smoke.mjs (#252): load, render, signals and signal
   # banks, errors, limits, parameters at open (pa_param_json), the catalog,
-  # events, the pointer, printed output and widget-core.js. The same steps
+  # events, the pointer, printed output and widget-core.js; and the module's
+  # size, against a budget and against the size docs/wasm.md,
+  # docs/widgets-guide/web.md and npm/README.md give (#458), which is why
+  # those docs are in its paths. The same steps
   # as release.yml's `wasm` job, which runs on tags, manual runs and pull
   # requests that change release.yml, release.sh, build_wasm.sh or
   # cliff.toml. Named
   # `wasm-smoke`, not `wasm`, so a check name never means two jobs. The
   # elements' own Node tests (web/test) run in `test`, inside cargo test
   # (crates/psanim/tests/web.rs). The playground page, built alone, then opened
-  # in Playwright's headless Chromium (scripts/browser_smoke.mjs
-  # --playground-only, #457): each library example loads in the wasm engine,
-  # in a Worker, and draws a frame. Only that part of browser_smoke.mjs: the
-  # rest times frames, which a shared runner would make flaky (run it where a
-  # browser is). Playwright is pinned and installed outside the checkout, its
-  # browser cached by version. `ci-ok` needs this job as before. Not a
-  # required check itself.
+  # in Playwright's headless Chromium and WebKit (scripts/browser_smoke.mjs
+  # --playground, #457, #462): each library example loads in the wasm engine,
+  # in a Worker, and draws a frame. Chromium also runs the script's page
+  # checks, the timed ones included (their margins on this runner are in the
+  # step's comment). Playwright is pinned and installed outside the checkout,
+  # its browsers cached by version, and installed with time limits and one
+  # retry (#547). `ci-ok` needs this job as before. Not a required check
+  # itself.
   wasm-smoke:
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Rust, with the wasm target
@@ -281,6 +340,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the browser engine
         run: scripts/build_wasm.sh
+      # Pinned (#498), as release.yml's `wasm` job pins it: the size budget
+      # gzips the module with Node's zlib, so every run measures with the same one.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Node version
         run: node --version
       - name: Smoke test in Node
@@ -295,7 +359,10 @@ jobs:
       # with the engine just built and every library example in it.
       - name: Playground page
         run: python3 scripts/playground_check.py --site out/playground
+      # Pinned by hand; move it in a pull request of its own
+      # (docs/DEVELOPMENT.md, "Moving the Playwright pin").
       - name: Playwright
+        timeout-minutes: 5
         env:
           PLAYWRIGHT_VERSION: "1.65.2"
         run: |
@@ -305,18 +372,34 @@ jobs:
           npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
           echo "PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" >> "$GITHUB_ENV"
-      - name: Chromium, cached
+      - name: Browsers, cached
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ env.PLAYWRIGHT_VERSION }}
-      # The browser is skipped when the cache has it; its system libraries
-      # are installed every time.
-      - name: Chromium and its system libraries
-        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium
-      - name: Playground in headless Chromium
+          key: playwright-chromium-webkit-${{ env.PLAYWRIGHT_VERSION }}
+      # The browsers are skipped when the cache has them; their system
+      # libraries are installed every time. The script times the downloads
+      # and tries each once more (#547: once the apt mirror held this step
+      # to the job's limit); at most about 15 minutes before it fails, so
+      # it, not this step's limit, says why. ci-rerun.yml reruns a run once
+      # when this step's last attempt ran out of time. Keep the step's name.
+      - name: Browsers and their system libraries
+        timeout-minutes: 20
+        run: bash scripts/ci_install_playwright.sh chromium webkit
+      # One browser per run of the script, so a browser that does not start
+      # (NOT RUN, exit 2) fails its step. Chromium also runs the page checks,
+      # timed ones included (#462: in 30 runs on this runner the slow frame
+      # stopped after 301 to 304 ms against a 250 to 3000 ms window, and the
+      # longest animation-frame gap was 17 ms against 400). Not Firefox: in
+      # 30 runs of the playground there, 3 read a frame back blank (#462).
+      - name: Page checks and playground in headless Chromium
         timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only chromium
+        run: node scripts/browser_smoke.mjs --playground out/playground chromium
+      # Playwright's WebKit may give the page no pixels of a Worker's canvas:
+      # the script then says NOT VERIFIED for a frame it cannot read.
+      - name: Playground in headless WebKit
+        timeout-minutes: 5
+        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only webkit
 
   # The oldest Rust the README promises (#244): `cargo check` of the whole
   # workspace on the toolchain `rust-version` names in the workspace

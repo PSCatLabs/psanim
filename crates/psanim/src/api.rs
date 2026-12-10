@@ -415,7 +415,7 @@ pub const API: &[ApiEntry] = &[
         "cells",
         "cellsteps",
         "cells cols opts n  cellsteps  cells'",
-        "Generation n of a grid `cols` wide: the rule applied n times, natively. opts is the rule or a dictionary of /Rule and /Edge: /dead (the default: dead cells beyond the edge, where a glider becomes a block), /wrap (a torus), or /open (an open plane as near as a grid gets: a lone glider that nears the edge is taken off, as it would fly away for ever; exact while nothing else reaches the edge). A rule is a name (/life /highlife /seeds /daynight /maze /replicator /lifewithoutdeath, or /brain for Brian's Brain) or births and survivals as text ((B3/S23)). A pure function of its operands: a film asks for `now rate mul` and gets that generation however it seeks. States already computed are remembered, so the next frame's generation costs one step, not all of them, and a render's threads share them. Capped at 2048 x 2048 cells and about a billion cell updates a frame, and charged to the budgets: a cold seek (`frame --at` far into a long film) pays for every generation before it, and the error says so.",
+        "Generation n of a grid `cols` wide: the rule applied n times, natively. opts is the rule or a dictionary of /Rule and /Edge: /dead (the default: dead cells beyond the edge, where a glider becomes a block), /wrap (a torus), or /open (an open plane as near as a grid gets: a lone glider that nears the edge is taken off, as it would fly away for ever; exact while nothing else reaches the edge). A rule is a name (/life /highlife /seeds /daynight /maze /replicator /lifewithoutdeath, or /brain for Brian's Brain) or births and survivals as text ((B3/S23)). A pure function of its operands: a film asks for `now rate mul` and gets that generation however it seeks. States already computed are remembered, so the next frame's generation costs one step, not all of them, and a render's threads share them. Capped at 2048 x 2048 cells. What a call is charged depends on its operands alone, so a budget passes or fails the same frames in order, cold (`frame --at`) and on any thread: the generations since a checkpoint every 2^24 cell updates of the grid (at most about 16 million updates a call), against the budgets and about a billion updates a frame; and the generations from the grid (n x the cells, summed over the frame's calls) against about 8.6 billion a frame, which bounds what a cold seek can do.",
     ),
     e(
         "cells",
@@ -728,6 +728,12 @@ pub const API: &[ApiEntry] = &[
         "signalfloor",
         "/name step  signalfloor  num",
         "`/name signal` rounded down to a multiple of step (positive): `/clock 1 signalfloor` is the time of day in whole seconds. To a live host it is a read that changes only when the rounded value does, so a frame that reads a signal only this way sleeps between steps (`Movie::unchanged_at`) though the host sets the signal every frame: a clock showing whole seconds draws once a second.",
+    ),
+    e(
+        "input",
+        "signalclamp",
+        "/name step lo hi  signalclamp  num",
+        "`/name signal` with its part past the last multiple of step held between lo and hi (0 <= lo <= hi <= step): exact inside that window of each step, the window's nearer edge outside it. For a picture that moves for part of each step and holds for the rest: `/clock 1 0 0.12 signalclamp` is the time of day exactly in the first 0.12 s of each second and the second plus 0.12 for the rest of it, so a ticking second hand draws while it ticks and a live host sleeps until the next second. With lo = hi = 0 it is `signalfloor`.",
     ),
     e(
         "input",
@@ -2078,7 +2084,7 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiobeats",
         "-  audiobeats  n",
-        "How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass, and none where nothing sounds (no `audio.level` reading above /QuietLevel just before it: the music stopped). While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before, at least /BeatGap seconds after the last beat (`audiorules`). Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).",
+        "How many beats there have been. A live feed has onsets, not beats (on a piano rag nearly every note is an onset), so the beats follow the music's tempo, found from the recorded bands: once the tempo is clear (some 3 s into the music), a beat every period, kept in line with the strongest flux and the bass, and none where nothing sounds (no `audio.level` reading above /QuietLevel just before it: the music stopped). While no tempo is followed (the first seconds, silence, music with no steady pulse), a beat is an accent: an onset (`audio.onset`) where `audio.level` reaches /BeatLevel and is 0.05 above its mean over the second before (before the first reading is silence, so a sound that starts with the readings is an accent), at least /BeatGap seconds after the last beat (`audiorules`); it counts 30 ms after the onset, once the level there is in. Where the producer gives beats itself (`audio.beat`, an analyzed file) those are the beats. A beat is decided only from readings already recorded, so a beat once counted stays counted, live as offline (src/listen.rs has the rule).",
     ),
     e(
         "pkaudio",
@@ -2102,7 +2108,7 @@ pub const API: &[ApiEntry] = &[
         "pkaudio",
         "audiopattern",
         "n  audiopattern  i",
-        "Which pattern of n beats this is: 0 during the first n beats (`audiobeats`), then 1, and so on. For a visualizer that changes formation every 8 or 16 beats: `8 audiopattern 3 mod`.",
+        "Which pattern of n beats this is: 0 until the first n beats (`audiobeats`) have passed, so the n+1th beat starts pattern 1, and so on (the count less one, divided by n). For a visualizer that changes formation every 8 or 16 beats: `8 audiopattern 3 mod`.",
     ),
     e(
         "pkaudio",

@@ -45,10 +45,11 @@
 % /Compact 1 (the menu bar): the trace alone, white, with a dim glow.
 % /Compact 0 (the panel): a green phosphor on a graticule, with the gain
 %   written in the corner: the trace's gain as it has been over the last two
-%   seconds or so, to the nearest of 1, 2, 5, 10, 20 and 40, so it holds still
-%   for a steady passage (the trace's own gain, to the digit, changed every
-%   frame). A moment's fit to the screen can draw the trace at a lower gain
-%   than the label says.
+%   seconds or so, as one of 1, 2, 5, 10, 20 and 40, with hysteresis, so it
+%   holds still for a steady passage (the trace's own gain, to the digit,
+%   changed every frame; to the nearest step, a gain near the midpoint of two
+%   flipped it every few seconds, #518). A moment's fit to the screen can draw
+%   the trace at a lower gain than the label says.
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
 % it as a noise reference: 0.17 ms panel, 0.05 ms compact): the panel 0.75 ms
@@ -56,12 +57,16 @@
 % draws a flat line and sleeps. Well inside the 33 ms of the declared 30 fps,
 % which the macOS host held for the menu-bar view of a real song (analysed
 % from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
-% The panel was not timed open in the host. The label's own 72 reads of the past
-% (sclabelgain) cost about 0.2 ms a frame more (medians of three runs of bench on a
-% busy Mac, about 1.2 ms before and 1.4 after, so a rough figure).
+% The panel was not timed open in the host. The label reads its 97 readings of the
+% past (sclabelgain) in one signalbetween. The panel's curve (#438) costs about
+% 0.2 ms a frame more than straight pieces did (medians of three runs of bench on
+% a busy Mac, about 1.2 ms before and 1.4 after, so a rough figure), and the
+% label's hysteresis (#518) about 0.4 ms more (medians of three over the
+% fixture's music, 8 to 22 s, on a busy Mac: 1.5 ms before and 1.9 after).
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize), the screen spread over all of it. The menu bar keeps 40 by 20.
+% Signals: fixture/music.csv
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
 /Aspect 2 param /shape exch def        % the panel's width over its height
@@ -95,15 +100,6 @@ ifelse
     /audio.level scj scstep mul signalago  scj scstep mul scfall mul sub max
   } for
 } def
-% t screcentat -> the same as of the fixed moment t (a quiet frame may ask)
-/screcentat {
-  /scat exch def
-  0
-  0 1 screach 1 sub {
-    /scj exch def
-    /audio.level scat scj scstep mul sub signalat  scj scstep mul scfall mul sub max
-  } for
-} def
 
 % The gain for a loudest level: 1 where the loudest sound fills the screen, up to
 % the limit where it is very quiet. The level is a decibel scale (docs/audio.md,
@@ -117,8 +113,8 @@ ifelse
 % The gain the corner writes. The trace's own gain follows the last 1.2 s of
 % level, which moves with every note, so written to the digit it changes every
 % frame. The label is the geometric mean of the gain as of six moments 0.2 s
-% apart, back from a moment t on a grid of half seconds, set to the nearest step
-% of a scope's 1-2-5 knob. While the sound plays t is the last grid moment, so
+% apart, back from a moment t on a grid of half seconds, set to a step of a
+% scope's 1-2-5 knob. While the sound plays t is the last grid moment, so
 % the label is the same for every frame of that half second; in the quiet it is
 % the grid moment at which the quiet began (a fixed moment, so the frame still
 % sleeps), which is the label the last frame before the quiet wrote: the sound
@@ -128,18 +124,86 @@ ifelse
 % the label once when the reading fell on the grid. Checked on a 30 fps lattice,
 % which holds every half second; a host whose frames fall between moments can
 % still step once, when a half second falls in the last gap, and so can a
-% reading within a rounding error of a half second). Over the fixture
-% it changes three times in 38 s, and a steady passage holds it.
+% reading within a rounding error of a half second). Which step: below.
 /scsteps [ 1 2 5 10 20 40 ] def
+/scsteplogs [ scsteps { log } forall ] def
 /scquietfor 1.5 def                    % pkaudio's /QuietFor, which scope leaves as it is
 /scgrid5 { 0.5 div floor 0.5 mul } def
+/scmargin 1.2 log def                  % hysteresis: how far past a midpoint the label holds
+/scwindow 16 def                       % grid moments the label looks back over: 8 s
+/scdwell 6 def                         % grid moments nearer another step that move it: 3 s
+% The step nearest a log gain: its index in scsteps. g scnearest -> i
+/scnearest {
+  /scq exch def  /scbest 0 def  /scbd 99 def
+  0 1 5 { /scii exch def  scsteplogs scii get scq sub abs dup scbd lt { /scbd exch def /scbest scii def } { pop } ifelse } for
+  scbest
+} def
+% Whether a log gain is within step i's hold: its half of the knob on each
+% side widened by the margin. g i schold -> bool
+/schold {
+  /scii exch def  /scq exch def
+  scii 0 eq { true } { scq  scsteplogs scii 1 sub get scsteplogs scii get add 2 div scmargin sub  ge } ifelse
+  scii 5 eq { true } { scq  scsteplogs scii get scsteplogs scii 1 add get add 2 div scmargin add  le } ifelse
+  and
+} def
+% The label at grid moment t (#518). Each grid moment's gain is the geometric
+% mean of the gain as of six moments 0.2 s apart back from it (#430). Set to
+% the nearest step, a gain sitting near the midpoint of two steps (a rag on
+% the panel sits near 28, between 20 and 40) flipped the label every few
+% seconds (Maple Leaf Rag: 23 times in its first minute). So the label holds:
+% it is replayed over the last scwindow grid moments (the moments from time
+% 0, at the start), from the step nearest their mean, and a moment moves it
+% only when its gain is past the label's half of the knob by more than the
+% margin (to the step nearest it), or when scdwell moments in a row are
+% nearer another step. So the label is within the margin past a midpoint
+% (x1.7 of the gain at most, x1.9 between 2 and 5), and never past a
+% midpoint (x1.4, x1.6) for 3 s on end. It is made of readings at fixed
+% times back from t, as the gain's own: it holds no state, so a seek or a
+% quiet frame writes the same label as the frames before it did. Over the
+% fixture it changes three times in 38 s, as it did; over Maple Leaf Rag's
+% first minute three times, and seven over the whole 130 s (54 to the nearest).
+% The memories (twelve readings 0.1 s apart each) of the grid moments' six
+% moments overlap, so they are all made of 5(n - 1) + 22 readings back from t
+% (n moments), which are read at once: one signalbetween, at fixed times, so
+% a quiet frame may ask.
 % t sclabelgain -> the step
 /sclabelgain {
   /sct exch def
-  0  0 1 5 { 0.2 mul sct exch sub screcentat scgainfor log add } for  6 div  /scgl exch def
-  /scbest 1 def  /scbd 99 def
-  scsteps { /scrg exch def  scrg log scgl sub abs dup scbd lt { /scbd exch def /scbest scrg def } { pop } ifelse } forall
-  scbest
+  /scnm sct 0.5 div round cvi 1 add 1 max scwindow min def    % the moments
+  /scnr scnm 1 sub 5 mul 22 add def                           % the readings
+  /scrd /audio.level sct scnr 1 sub scstep mul sub sct scnr signalbetween def   % oldest first, t last
+  % the memory as of t - 0.1 u, as screcent's, for every u the moments use
+  /scmem scnr 11 sub array def
+  0 1 scnr 12 sub {
+    /scu exch def
+    0  0 1 screach 1 sub {
+      /scj exch def
+      scrd scnr 1 sub scu sub scj sub get  scj scstep mul scfall mul sub max
+    } for
+    scmem exch scu exch put
+  } for
+  % each grid moment's log gain, the newest (t) first
+  /scgl scnm array def
+  0 1 scnm 1 sub {
+    /sck exch def
+    0  0 1 5 { 2 mul sck 5 mul add scmem exch get scgainfor log add } for  6 div
+    scgl exch sck exch put
+  } for
+  % the replay, oldest first, from the step nearest the mean
+  0 scgl { add } forall scnm div scnearest /sccur exch def
+  /scrun 0 def
+  scnm 1 sub -1 0 {
+    scgl exch get /scg1 exch def
+    scg1 sccur schold not {
+      scg1 scnearest /sccur exch def  /scrun 0 def
+    } {
+      scg1 scnearest sccur ne {
+        /scrun scrun 1 add def
+        scrun scdwell ge { scg1 scnearest /sccur exch def  /scrun 0 def } if
+      } { /scrun 0 def } ifelse
+    } ifelse
+  } for
+  scsteps sccur get
 } def
 
 % The points as the screen's: the mix of the two channels, each a height from
@@ -159,15 +223,39 @@ ifelse
 } def
 
 % The trace as a path: every point of scmix, times the gain (the flat line when
-% the gain is 0).
+% the gain is 0). In the panel, where 128 points span 336 units and straight
+% pieces between them showed as corners on a peak, the points are joined by a
+% Catmull-Rom curve: through every point, each piece's tangents the slope from
+% the point before to the point after (the ends their own neighbours). It can
+% stray past a peak by at most an eighth of the larger step to the points around
+% it (0 1 1 0 bulges to 1.125); a sudden full swing could take it past the
+% graticule, never off the screen. The menu bar's
+% 38 units keep straight pieces.
+% i scpy -> the height of point i (clamped to the ends)
+/scpy { 0 max scn 1 sub min scmix exch get scg mul schh mul scy add } def
 /scpath {
   newpath
-  0 1 scn 1 sub {
-    /sci exch def
-    scx scw scn 1 sub div sci mul add
-    scy scmix sci get scg mul schh mul add
-    sci 0 eq { moveto } { lineto } ifelse
-  } for
+  /scdx scw scn 1 sub div def
+  compact 0 eq scg 0 ne and {
+    scx 0 scpy moveto
+    0 1 scn 2 sub {
+      /sci exch def
+      /scp0 sci 1 sub scpy def  /scp1 sci scpy def
+      /scp2 sci 1 add scpy def  /scp3 sci 2 add scpy def
+      scx scdx sci mul add                      /scx1 exch def
+      scx1 scdx 3 div add  scp1 scp2 scp0 sub 6 div add
+      scx1 scdx 2 mul 3 div add  scp2 scp3 scp1 sub 6 div sub
+      scx1 scdx add  scp2
+      curveto
+    } for
+  } {
+    0 1 scn 1 sub {
+      /sci exch def
+      scx scw scn 1 sub div sci mul add
+      scy scmix sci get scg mul schh mul add
+      sci 0 eq { moveto } { lineto } ifelse
+    } for
+  } ifelse
 } def
 
 % The flat line of a beam at rest.

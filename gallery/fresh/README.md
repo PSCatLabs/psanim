@@ -9,18 +9,20 @@ stateless animation, with a turn at the end:
 > times a second: what time is it? So where does the motion live? Not here.
 > In you. You remember. So it moves.
 
-Everything lands on a 120 bpm grid. The beat is defined once (`/B`), all
-times are written in beats (`2 b`), and the storyboard is nine named shots
+Everything lands on a 120 bpm grid. The tempo is set once (`120 tempo`),
+all times are written in beats (`2 counts`), and the storyboard is nine named shots
 whose lengths are whole bars or half bars.
 
 ## Techniques
 
-- **Beat grid**: `/b { B mul } def`, a `storyboard` in beats, `inbeat` per shot.
+- **Beat grid**: `tempo` and `counts`, a `storyboard` in beats, `inbeat` per
+  shot; `kick` and `countnow` read the beat from the film's clock.
   A four-square metronome and bar counter in the footer, a live `t =` readout
   in the header, and a faint ground flash on every bar line make the rhythm
   visible without sound.
-- **Scale contrast**: `capset`, a local helper that sizes the display face so
-  a word fills a box by width or cap height. TIME runs up the full height of
+- **Scale contrast**: `capset`, a one-line helper on pktype's `fitface` and
+  `placetext` that sizes the display face so a word fills a box by width or
+  cap height and sets it against an anchor. TIME runs up the full height of
   the frame beside a small stacked lead-in; NO and a two-digit frame counter
   fill the width.
 - **Motions with meaning** (pkmotion): YESTERDAY slides in and greys out,
@@ -42,7 +44,7 @@ whose lengths are whole bars or half bars.
 - **A line that tracks out**: the closing tag widens its letterspacing with
   `eachspaced` / `spacedwidth`.
 - **Aspect independence**: all places are boxes cut from `canvasbox` with a
-  7 vmin margin; `/tall` switches two shots between a stacked and a
+  7 vmin margin, cut with `subbox` and `insetxy`; `aspect 1 lt` switches two shots between a stacked and a
   side-by-side arrangement. Size is a parameter.
 
 ## Sound

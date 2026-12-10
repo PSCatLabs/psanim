@@ -77,11 +77,9 @@ body 0.46 splitx /why-r exch def /why-l exch def
   gsave plot /nw boxpoint 14 add moveto (chance that two share a birthday, %) show grestore
   1 setalpha
 
-  gsave plot boxpath clip newpath
+  {
     % even odds
-    /muted ink 1.5 setlinewidth dash-on
-    [ [0 50] [365 50] ] plotline 0 1.6 2.4 /cubic-out tween trimpath stroke
-    [] 0 setdash
+    << /Y 50 /Draw 1.6 2.4 /cubic-out tween /Size 20 >> plotrule
     % the guess: a straight line, one more person, one more 365th
     /accent2 /muted t-truth t-truth 1 add ramp 0.55 mul mixink ink 3.5 setlinewidth 1 setlinecap
     [ [0 0] [365 100] ] plotline 0 1.6 3.4 /cubic-inout tween trimpath stroke
@@ -93,7 +91,7 @@ body 0.46 splitx /why-r exch def /why-l exch def
     [ [23 0] [23 50.73] ] plotline 0 t-zoom 5.6 add t-zoom 6.2 add /cubic-out tween trimpath stroke
     [ [57 0] [57 99.01] ] plotline 0 t-zoom 8.9 add t-zoom 9.4 add /cubic-out tween trimpath stroke
     [] 0 setdash
-  grestore
+  } inplot
 
   % the guess, marked
   3.5 t-zoom 1.2 add /pop /fade { /accent2 ink 182.5 50 plotpoint 8 disc } onstage
@@ -114,8 +112,7 @@ body 0.46 splitx /why-r exch def /why-l exch def
   [ t-zoom 5.6 add 0  t-zoom 6.1 add 0.5 /cubic-out  t-zoom 7.6 add 0.5  t-zoom 8.1 add 0 /cubic-in ] keyframes spotlight
 
   t-zoom 4.0 add /fade {
-    /fg ink  rn  rn dup floor sub  bd-exact rn floor cvi get  bd-exact rn ceiling cvi get  between
-    plotpoint 5 disc
+    /fg ink  rn  bd-exact rn valueat  plotpoint 5 disc
     /title 28 face /fg ink
     plot /se boxpoint 182 add moveto rn-i 0 fmtnum ( people) strcat showright
     /display 62 face /accent ink

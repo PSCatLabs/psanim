@@ -71,7 +71,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 |---|---|---|
 | `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1; `SDLC.md`'s `toolchain`, which `RELEASE_TOOLCHAIN` in `release.yml` repeats, and `docs/DEVELOPMENT.md`, "Moving the toolchain", says how to move it). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
-| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node, then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
+| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node (which also fails past the module's size budget, or when `docs/wasm.md`, `docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB off, or 0.3 MB gzipped), then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
 | `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
 | `draft` | A **draft** GitHub Release with the assets; a pre-release for `-rc.N`. The notes are the version's `CHANGELOG.md` section (a short testing note for a candidate). | `contents: write` |
 | `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, publishes the npm package (below), makes the release public, then publishes `psanim` and `psanim-cli` to crates.io ([below](#cratesio)). For a release candidate it only checks the assets and makes the draft a public pre-release ([Release candidates](#release-candidates)). | `contents: write`, `id-token: write` (npm and crates.io trusted publishing; no candidate step asks for a token) |
@@ -91,7 +91,9 @@ checksums) before approving.
 The final tag also deploys the site (`.github/workflows/pages.yml`): it
 renders the gallery from the tag (the version is not part of the film
 cache's key, so it can reuse the films main's cache holds and render only
-those whose sources differ; not yet seen on a tag) and deploys it, if the
+those whose sources differ, when a nightly run on `main` saved films under
+the tag's engine id: `docs/DEVELOPMENT.md`, "The deploy and its cache";
+not yet seen on a tag) and deploys it, if the
 tag is the newest final release (a patch to an older series does not
 roll the site back). That deploy does not wait for the `release`
 approval. A candidate's tag builds the site as a check and deploys
@@ -370,8 +372,13 @@ deprecating](#yanking-and-deprecating)).
 declarations and a README. `scripts/build_npm.sh` stages it flat in
 `out/npm/package` (the files of `npm/` and `web/`, with the licences and
 PSCat's notices) and `--pack DIR` writes `DIR/<name>-X.Y.Z.tgz`. About
-7.4 MB packed and 17 MB unpacked; the script fails past a budget (9 MiB and
-20 MiB) so growth is a decision. `docs/wasm.md` says how to use it.
+7.6 MB packed and 17.7 MB unpacked (7.2 MiB and 16.9 MiB): `scripts/build_npm.sh
+--no-build --pack` at `511e12d` (10 December 2026; Rust 1.100.1, Node 24,
+npm 11.9 on macOS) wrote 7,561,596 bytes packed and 17,674,355 unpacked, 25
+files, and the `wasm-smoke` job on Linux 7,561,636 and 17,673,522 at
+`c9c8b1e`. No release's tarball has been measured: 0.2.0 shipped no npm
+package. The script fails past a budget (9 MiB and 20 MiB) so growth is a
+decision. `docs/wasm.md` says how to use it.
 
 **The name is one setting**: `name` in `npm/package.json`. The scripts and
 `release.yml` read it from there (the tarball is `<name>-X.Y.Z.tgz`, with a

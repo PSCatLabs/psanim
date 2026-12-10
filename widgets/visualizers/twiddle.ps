@@ -16,6 +16,7 @@
 %   template image, the face cut out of it: the head bobs on each beat, the
 %   bobble swings with the level, the mouth sings; asleep, a z.
 % /Compact 0 (the panel): the kitchen, the set and Twiddle.
+% Signals: fixture/music.csv
 /Compact 0 param /compact exch def
 compact 1 eq
   { << /Size [40 20] /Duration 60 /FPS 30 /Background /transparent /Title (Twiddle) >> animation }
@@ -176,14 +177,14 @@ compact 0 eq {
   % the sound has gone and he is dropping off: eyes half shut
   /drowsy quiet { false } { /audio.level 8 0.05 heldsignal 0 eq } ifelse def
   % how far his eyes have gone from open to half shut: 0 on the frame he
-  % turns drowsy, 1 a fifth of a second later, so they close instead of
-  % stepping (#432); read only while he is drowsy, so a quiet frame still
-  % sleeps
+  % turns drowsy, 1 three tenths of a second later, so they close instead
+  % of stepping (#432, #471); read only while he is drowsy, so a quiet
+  % frame still sleeps
   /dq 0 def
   drowsy {
     /dq 1 def
-    1 1 6 { /dk exch def
-      dk 30 div drowsyago not { /dq dk 1 sub 6 div def exit } if
+    1 1 9 { /dk exch def
+      dk 30 div drowsyago not { /dq dk 1 sub 9 div def exit } if
     } for
     /dq dq dup mul 3 2 dq mul sub mul def     % eased in and out
   } if
@@ -213,8 +214,8 @@ compact 0 eq {
           % half shut, and closing over the rest of the quiet hold (from
           % about 0.25 s after quietsince, when he turns drowsy, until 0.15 s
           % before audioquiet turns true), into the asleep lines (#384)
-          % (dq: from the open eyes into this, over the first fifth of a
-          % second he is drowsy, #432)
+          % (dq: from the open eyes into this, over the first three tenths
+          % of a second he is drowsy, #432, #471)
           /ec now quietsince sub 0.25 sub /QuietFor audiorule 0.4 sub div 0 max 1 min def
           dq 0 le {
             -3.2 0.6 1.5 2 oval  3.2 0.6 1.5 2 oval
@@ -244,7 +245,8 @@ compact 0 eq {
   grestore
   % asleep: a z, which fades in while he drops off, over the quiet hold
   % (from quietsince), so it is all there when audioquiet turns true (#351)
-  % (and in over dq's fifth of a second as he turns drowsy, #432)
+  % (and in over dq's three tenths of a second as he turns drowsy, #432,
+  % #471)
   /zop quiet { 1 } { drowsy { now quietsince sub /QuietFor audiorule div 0 max 1 min dq mul } { 0 } ifelse } ifelse def
   zop 0 gt {
     zop setalpha

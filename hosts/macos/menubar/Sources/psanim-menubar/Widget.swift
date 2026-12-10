@@ -271,13 +271,16 @@ final class Widget: NSObject, NSPopoverDelegate {
             f.queue.removeFirst()
             // Time passes up to each line, so a batch read at once (the
             // tail read back at the start) gives the slots as live lines would.
-            f.tracker.advance(now: t)
-            for e in f.tracker.apply(line, at: t, events: live) {
+            for e in f.tracker.advance(now: t) + f.tracker.apply(line, at: t, events: live) {
                 events.append("\(name).\(e.name)", t: e.t)
                 changed = true
             }
         }
-        f.tracker.advance(now: now)
+        // Stops that settled since the last line finish their agents.
+        for e in f.tracker.advance(now: now) {
+            events.append("\(name).\(e.name)", t: e.t)
+            changed = true
+        }
         fileFeeds[name] = f
         for (k, v) in f.tracker.signals(prefix: name, now: now) where signals[k] != v {
             signals[k] = v
@@ -622,7 +625,7 @@ struct FileFeedState {
 
     init(config: FeedConfig) {
         self.config = config
-        tracker = AgentTracker(slots: config.slots, window: config.window, stale: config.stale)
+        tracker = AgentTracker(slots: config.slots, window: config.window, stale: config.stale, settle: config.settle)
         clock = AgentClock(replay: config.replay)
     }
 }

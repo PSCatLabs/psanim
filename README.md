@@ -112,7 +112,7 @@ when it arrives and by what motion.
 - **Pachinko games** (`widgets/pachinko.ps`, `widgets/abyss.ps`): games on
   `/pkpachinko use`, a toolkit where a board is data, the game is hooks and
   the look is a skin ([the chapter](skills/psanim/references/pachinko.md)).
-  Starfall is [to play in a browser](https://pscatlabs.github.io/psanim/pachinko.html)
+  Starfall and Abyss are [to play in a browser](https://pscatlabs.github.io/psanim/pachinko.html)
   or float on the Mac's desktop ([the guide](docs/widgets-guide/mac.md)).
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }
@@ -166,12 +166,14 @@ pull request, not a release. The gate and the releases use the pinned
 
 ```sh
 cargo build --release                # target/release/psanim
-cargo test  --release                # about 500 tests; renders thousands of frames
+scripts/test.sh                      # about 500 tests; renders thousands of frames
+                                     # (cargo-nextest if installed, else cargo test --release)
 
 # 3. optional
 scripts/build_wasm.sh                # web/psanim.wasm (needs: rustup target add wasm32-unknown-unknown)
 scripts/build_gallery.sh             # render every gallery film into site/gallery/
-scripts/compare_renders.sh OLD NEW   # two binaries, every film and widget, frame by frame
+scripts/compare_renders.sh OLD NEW   # two binaries, every film, widget and catalog element, frame by frame
+gh workflow run compare.yml --ref BRANCH   # the same, main against BRANCH, on GitHub's runners
 scripts/build_site.py                # the documentation site, into site/
 python3 -m http.server -d site 8000
 ```

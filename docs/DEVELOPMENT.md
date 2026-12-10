@@ -39,7 +39,7 @@ and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
   marketplaces in `.claude-plugin/` and `.agents/plugins/`.
   `plugin/README.md`; the release side is `docs/RELEASING.md`, "The plugin".
 - `crates/psanim-wasm` + `web/`: browser engine, `<psanim-player>`,
-  playground. Exercised in Node and Chromium.
+  playground. Exercised in Node, Chromium and WebKit (CI), and Safari.
 - `npm/` + `scripts/build_npm.sh`: the browser engine and elements as the npm
   package `psanim` (#205); `scripts/npm_smoke.mjs` installs the tarball and
   uses it; `docs/RELEASING.md`, "The npm package", for the owner's setup.
@@ -204,9 +204,10 @@ current, because only runs on `main` save a cache other refs can read),
 and on a release tag; it deploys on a final release tag and on a manual
 run. The comment at the top of the workflow has the trade-off. Each film
 is cached under a key made from its files,
-the render script and options, `ffmpeg -version` and an engine id
+the render script and options, `ffmpeg -version`, the compiled-in
+sources it read and an engine id
 (`scripts/engine_id.py`, which lists each input and why: the engine's
-`src`, `lib`, `catalog` with the visualizers it links to and `build.rs`,
+`src`, the files of `lib` and `catalog` that no table compiles in, and `build.rs`,
 the CLI's `src` but its MCP server, the manifests and `Cargo.lock`
 without psanim's own version, `rustc -V`, the C library and the build
 environment; each shard computes it again after building and stops if it
@@ -215,21 +216,59 @@ stable (see "Moving the toolchain" below), so a Rust release changes
 nothing here. The
 `mod tests` at the end of a source file is left out, as a release build
 leaves it out; the script hashes the whole file when that module is not
-in the shape `rustfmt` gives it, and stops when a source compiles in a
-file it does not hash. `KEYS=hash scripts/build_gallery.sh`, with
+in the shape `rustfmt` gives it or could be inside a string or a comment
+(`python3 scripts/engine_id.py --self-test`, which `cargo test` runs,
+has the cases), and stops when a source compiles in a file it does not
+hash or when the CLI gains a build script. Its own comments are not part
+of the id (its code is), so editing one renders nothing again;
+`build_gallery.sh` is still hashed byte for byte, comments included,
+because a shell script has no comment-free form that is the same on
+every bash. What PSCat reads from outside the tree is not covered: font
+packs and libraries in the user's data directory, beside the binary, or
+in `./fonts/catalog` of a local build, which keys films by the binary's
+hash rather than by the engine id that hashes `fonts/` (CI has none;
+PSCatLabs/pscat#1771 asks for a way to turn them off).
+`KEYS=hash scripts/build_gallery.sh`, with
 `GALLERY_ENGINE_ID` and `GALLERY_ENCODER` set, prints every film's key
 without building or rendering.
+
+The pk libraries, catalog entries and visualizers are keyed per film
+(#506). The engine records each one a run reads (`catalog::source`, and
+`use` and the pixel faces through `vocab::library_source`), with a hash of
+the bytes compiled in; the CLI writes the list to the file
+`PSANIM_RECORD_READS` names. `build_gallery.sh` sets it for each of a
+film's runs (info, check, the MP4, the GIF), checks every source against
+the file `engine_id.py --data` maps it to, and keeps the list in
+`site/gallery/<name>/.deps`; the film's key then hashes those files as they
+are now. So an edit to the spinner renders only the films that place it,
+a library a catalog entry `use`s counts for the films that place the entry,
+and a film whose list is missing or names a source that is gone is
+rendered again. This is sound only while nothing hands a source to a film
+without recording it, so `engine_id.py` stops on a mention of
+`LIBRARIES`, `CATALOG` or `VISUALIZERS` it has not audited
+(`TABLE_MENTIONS`: read the new use, route a source through one of the two
+recording functions, then update the count) and on an include of one of
+those files outside its table. `scripts/gallery_keys_test.py`, which
+`cargo test` runs, has the cases.
 
 - A change to gallery files only: the films that changed are rendered
   and the rest skipped. Measured: 3 of 45 rendered, six minutes. A
   change to docs only starts no pull-request run; the nightly run on
   `main` and the release tag's run build its pages.
-- A change to the engine, the libraries, the catalog, the visualizers,
+- A change to a library, a catalog entry or a visualizer: only the films
+  that read it are rendered again (#506).
+- A change to the engine, the catalog's or libraries' tables,
   the PSCat version or the pinned compiler: every film is rendered again
   (`docs/benchmarks.md`, "The Pages gallery render", has how long). A
   change to tests, docs, the MCP server or a manifest's comments is not.
 - A release's version bump is not in the engine id, so a release tag's
-  run can reuse the films in main's cache (not yet seen on a tag).
+  run can reuse the films in main's cache. A tag's run does read main's
+  cache (v0.2.0 and its candidates restored the nightly entries), but a
+  film is reused only when main saved one under the tag's own engine id:
+  a nightly run after the last engine change the release branch has,
+  still in the cache (an entry not read for 7 days is dropped). Reuse
+  itself is not yet seen on a tag; the first candidate's plan job shows
+  it (its id, the key it restored, and "N of 46").
 - A merge does not wait for the pull request's Pages run, except for a
   film, the catalog or a widget (`docs/merge-checklist.md`), and the run is wasted
   once it merges: cancel it.
@@ -293,7 +332,9 @@ To move it, in a pull request of its own:
 4. A new compiler can generate different floating-point code, so a film
    may draw differently. Compare the old and the new toolchain's binaries
    with `scripts/compare_renders.sh` before merging, as for a visible
-   change (`docs/merge-checklist.md`).
+   change (`docs/merge-checklist.md`): the Compare renders workflow
+   (`gh workflow run compare.yml --ref <branch>`) builds each side on its
+   own commit's pin, so it compares exactly the two toolchains.
 
 ### Moving the PSCat version
 
@@ -304,13 +345,57 @@ whole list). Before merging, render a 16-frame sheet of every gallery
 film and the catalog sheet with the old binary and the new one and
 compare the files: byte-identical sheets are the evidence that nothing
 moved, and a differing one tells you which film to look at.
-`scripts/compare_renders.sh` does it for every film and widget, every frame. (psanim
+`scripts/compare_renders.sh` does it for every film, widget and catalog element, every frame, and
+the Compare renders workflow (`.github/workflows/compare.yml`, run by hand) runs it on GitHub's
+runners for `main` against a branch (`docs/merge-checklist.md`, item 1). (psanim
 writes its PNGs without PSCat's `Software` text chunk, so a new PSCat
 version alone does not change a byte.) A move that changes nothing
 visible is still an hour of rendering. The PSCat session says when it
 releases and what changed; a change psanim needs before a release is
 tried against a local checkout (`docs/pscat-integration.md`), not
 merged as a git dependency.
+
+### Moving the Playwright pin
+
+CI's `wasm-smoke` job opens the playground in Playwright's browsers
+(#457). The version is pinned by hand in one place: `PLAYWRIGHT_VERSION`
+in the job's Playwright step in `ci.yml` (1.65.2 today). The job installs
+that `playwright` package outside the checkout, caches the browsers it
+downloads under a key holding the version, and installs their system
+libraries on every run (`scripts/ci_install_playwright.sh`, #547: the
+packages Playwright names for the runner's Ubuntu, through apt with time
+limits and one retry, then the browsers). Nothing else reads
+the number: `scripts/browser_smoke.mjs` takes whatever package
+`PLAYWRIGHT_DIR` names, locally too.
+
+Nothing moves it for you; move it in a pull request of its own when the
+job breaks on a new runner image, or when a newer browser is wanted:
+
+1. Change `PLAYWRIGHT_VERSION` in `ci.yml`. The new key misses the cache,
+   so the pull request's run downloads the browsers (the cold timings are
+   in PR #460's "What the job adds").
+2. Read that run's install step. `--with-deps` installs packages by
+   name for the runner's Ubuntu release, and only a Playwright release
+   that knows that Ubuntu release names them right: when `ubuntu-latest`
+   moves to a new Ubuntu, a pinned Playwright that predates it is what
+   breaks, and a bump is the fix. When the step fails, its log has
+   the apt error and the packages it asked for. The script reads that
+   list from `install-deps --dry-run`, which asks apt-get to simulate the
+   install; a Playwright that asks some other way leaves the list empty,
+   and the step fails saying so.
+3. Run the same version locally (`npm install playwright@<version>` in
+   a folder outside the checkout, `npx playwright install chromium firefox webkit`, then
+   `PLAYWRIGHT_DIR=<folder>/node_modules/playwright node
+   scripts/browser_smoke.mjs`; the script's header has the rest) and
+   compare with what `docs/wasm.md` says was last run. A browser whose
+   result changed gets its sentence there updated, with the new version.
+4. An install step that fails once, on a run that changed nothing near it,
+   is the network or the runner: rerun it once (`gh run rerun <id>
+   --failed`) and say so in the pull request. A second failure is the
+   version or the image. When the step's last attempt ran out of time, or
+   the runner's apt read no Ubuntu archive (the error starts "no Ubuntu apt
+   sources:"), `ci-rerun.yml` has already rerun the run once by itself
+   (#547, #551).
 
 ### Other sessions
 
@@ -344,7 +429,10 @@ Full reasoning in `docs/architecture.md`.
    `cellsteps`' checkpoints (#94). Each is a function of its key, and
    a frame comes out the same with or without it; the cache-layer tests
    (`tests/layercache.rs`) render every frame warm, cold, in reverse, at
-   budget 0, with eviction and on four threads, and compare.
+   budget 0, with eviction and on four threads, and compare. What
+   `cellsteps` charges the budgets is a function of its operands too, not
+   of what its cache holds (#93), so a budget passes or fails the same
+   frames in any order.
 2. **Time scopes are host state**, a stack in `Ctx`; combinators are
    `native-decide + PostScript-exec` pairs because a native operator
    cannot call a procedure. The prelude never `begin`s a dictionary
@@ -496,7 +584,9 @@ lists for mathematics, `straightenpath`, `plotmark` / `plotrule` /
 `aspect`, multi-box `spotlight`, honest bar labels, printed output shown
 when a frame fails, and about a third of the chapters' text. The films
 themselves were left as their authors wrote them, workarounds included:
-they are the record of what the vocabulary lacked that day.
+they are the record of what the vocabulary lacked that day. Later (#42)
+they were ported to those words wherever a word draws what the author
+drew, and the rest left, with the reasons.
 `docs/vocabulary-evaluation.md` has the numbers and what was *not*
 built; `docs/roadmap.md` ranks it.
 
@@ -511,9 +601,6 @@ built; `docs/roadmap.md` ranks it.
   layer each, about 1 to 1.5 ms at 720p.
 - Cuts between storyboard beats leave single blank frames unless
   something persists across them; only `check --all` sees them.
-- The round-two films' hand-built helpers duplicate words added after
-  them. Porting them is optional tidying, not a fix.
-
 - `reelduration` cannot tell an undefined clip from an undefined
   transition when called before they are defined, so it takes built-in
   names and `t-...` for transitions. A custom transition with another name,
@@ -530,7 +617,8 @@ built; `docs/roadmap.md` ranks it.
   however slow the frames are, so it covers fewer runs of 24 frames
   (none over about 100 ms a frame): a pop elsewhere in a long movie is
   found only by `check --all`. How many runs it covers depends on the
-  machine; `--sweep N` fixes the number. A movie with state is scanned only around
+  machine; `--sweep N` fixes the number (and lifts the time limit on the
+  look around beat starts). A movie with state is scanned only around
   its sampled frames. Rendering a pure movie's frames is cheap enough
   that `--all` costs seconds; for the slowest pieces it is minutes.
 - Code before `animation` still runs twice (see decision 5); `check`
@@ -538,6 +626,11 @@ built; `docs/roadmap.md` ranks it.
 - `MAX_OUTPUT` truncates printed text at 64 KB per collection. The text
   then ends with `[output truncated at 64 KB]` and `--json` says
   `"output_truncated": true`.
+- A `scripts/build_gallery.sh` run killed outright (SIGKILL, a crash,
+  not Ctrl-C) can leave a hidden `.psanim-PID-N.tmp...` file or directory
+  in `site/gallery/<name>/` or beside any other output; it is safe to
+  delete once that process is gone (`docs/cli.md` says how outputs are
+  written).
 - Dropping a `Movie` from thread-local teardown panics (a PSCat interner
   ordering issue; documented in the PSCat note). `psanim-wasm`'s test
   unloads explicitly.
