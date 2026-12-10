@@ -415,9 +415,9 @@ over about 100 ms: none beyond the sampled frames, and a note says so).
 How many runs that is depends on the machine's speed, so when it is fewer
 than 8 a note names the number: `--sweep N` scans exactly N runs, with no
 time limit, and looks around every storyboard beat start ("Around the
-beat starts", above), so it
-gives the same pairs and the same findings on any machine (`--json` has it as `pop_scan.stretches`, with `sized_by` "time", "flag"
-or "all"). The summary line says how many of the frame pairs were
+beat starts", above), so it gives the same pairs and the same findings on
+any machine (`--json` has it as `pop_scan.stretches`, with `sized_by`
+"time", "flag" or "all"). The summary line says how many of the frame pairs were
 covered. `--all` covers every one: use it before a long render. If a
 default run is still going after 4 seconds, the scan stops there and a
 note says so. A movie with

@@ -680,11 +680,11 @@ fn a_fixed_sweep_covers_the_same_pairs_every_run() {
 /// on a busy machine as on an idle one.
 #[test]
 fn a_fixed_sweep_looks_around_every_beat_start() {
-    // Six beat starts, five frames each, at about 100 ms a frame on an M4:
-    // over the 2 s the look is given by default.
+    // Six beat starts, five frames each, at about 200 ms a frame on an M4:
+    // six seconds, three times the 2 s the look is given by default.
     let src = "[ /a 1 /b 1 /c 1 /d 1 /e 1 /f 1 /g 1 ] storyboard
         << /Size [64 48] /Duration storylength /FPS 10 /Background [1 1 1] >> animation
-        /scene { 0 1 4000000 { pop } for
+        /scene { 0 1 8000000 { pop } for
                  0 setgray now 8 mul 40 fmod 10 8 8 rectfill } def";
     let timed = run("beats_timed", src, &["--count", "2"]);
     assert_eq!(timed["beat_scan"]["beats"], 6, "{timed}");

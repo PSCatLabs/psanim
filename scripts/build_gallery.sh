@@ -119,8 +119,11 @@ for name in "${names[@]}"; do
   if [ "$mode" = stateful ] || [ "$mode" = persistent ]; then
     $P check "$src" ${sig[@]+"${sig[@]}"} --sweep 8 --json > "$out/check.json" &
     check_pid=$!
-    trap 'kill "$check_pid" 2>/dev/null' EXIT
-    trap 'kill "$check_pid" 2>/dev/null; exit 130' INT TERM
+    # `jobs -pr`: the check only while it still runs, so a finished one's PID (which
+    # the system may have given to another process) is never signalled.
+    trap 'kill $(jobs -pr) 2>/dev/null || true' EXIT
+    trap 'kill $(jobs -pr) 2>/dev/null || true; exit 130' INT
+    trap 'kill $(jobs -pr) 2>/dev/null || true; exit 143' TERM
   else
     $P check "$src" ${sig[@]+"${sig[@]}"} --json > "$out/check.json"
   fi
