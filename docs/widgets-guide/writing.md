@@ -305,7 +305,7 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `ink` | fills: the paper is the shape, the blooms land all over it, each its own size |
 | `orrery` | fills: the system along the long side (on its side when tall), seen from higher up on a squarer screen, the stars over all of it |
 | `fractal` | fills: cells of the same size, the set as large, the rings further out; the cost goes with the cells, about twice 2:1's at the widest, 900 by 180, with 2.5 times the cells (the numbers are in its header) |
-| `showcase` | fills: the grid of 2:1 tiles in the columns and rows that fit largest, and each solo made at the shape (those that stay 2:1 centred in it, named just under the picture on a tall panel) |
+| `showcase` | fills: the grid of 2:1 tiles in the columns and rows that fit largest, and each solo made at the shape (those that stay 2:1 centred in it), every solo named in the same safe-area place, the caption scaled to the screen's width |
 | `goniometer` | stays 2:1: its figure is square by nature, beside the graticule and the correlation bar |
 | `pets` | stays 2:1: six pets on the floor, one a slot |
 | `twiddle` | stays 2:1: the kitchen set is a picture of its own proportions |
