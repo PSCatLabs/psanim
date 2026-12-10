@@ -191,15 +191,19 @@ stops before rendering when the encoder is missing (exit 3), as it does
 for every format added here. libwebp merges frames that are the same,
 so a movie that never moves comes out as a still WebP.
 
-Run on macOS with Homebrew's ffmpeg 9.0.2: `webm-alpha`, `prores4444`,
-`prores` and `apng`, decoded by ffmpeg back to the same pixels (a clear
-pixel clear, a half-clear one within 8 of half, an opaque one within 8 of
-its colour; the test `render_alpha_formats_keep_transparency_after_decoding`).
-WebP was not run on macOS (no libwebp); its test,
-`render_webp_is_an_animated_webp_with_alpha`, fails rather than skip on
-Linux CI if the encoder is missing. The ffmpeg arguments of MP4, WebM and
-GIF are unchanged (a unit test holds the arguments the binary before these
-formats gave a logging stand-in for ffmpeg). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+`webm-alpha`, `prores4444`, `prores` and `apng` were run, and decoded
+by ffmpeg back to the same pixels (a clear pixel clear, a half-clear one
+within 8 of half, an opaque one within 8 of its colour; the test
+`render_alpha_formats_keep_transparency_after_decoding`), with ffmpeg
+9.0.2 and 9.1 from Homebrew on macOS, 8.0.1 from apt on Ubuntu (CI's
+`test`) and gyan.dev's 9.1 essentials build on Windows. WebP was run on
+Ubuntu (8.0.1) and Windows (9.1 essentials), which have libwebp, not on
+macOS: `render_webp_is_an_animated_webp_with_alpha` reads the file's
+RIFF chunks (alpha and animation flags, loop count, frames carrying
+alpha) and fails rather than skip on Linux CI if the encoder is missing.
+The ffmpeg arguments of MP4, WebM and GIF are unchanged (a unit test
+holds the arguments the binary before these formats gave a logging
+stand-in for ffmpeg). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other
