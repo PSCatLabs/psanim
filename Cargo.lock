@@ -214,6 +214,7 @@ dependencies = [
 name = "psanim-cli"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "psanim",
  "pscat",
  "serde_json",

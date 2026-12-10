@@ -23,10 +23,16 @@ psanim.workspace = true
 pscat.workspace = true
 serde_json = "1"
 
+# Unix only: Ctrl-C stops a render cleanly (interrupt.rs). Already in the
+# build through PSCat; no other crate comes with it.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Windows only: a Job Object keeps what a render starts (ffmpeg) with the
-# server's child, so a cancel or the time limit kills the lot (mcp.rs).
+# server's child, so a cancel or the time limit kills the lot (mcp.rs);
+# Ctrl-C stops a render cleanly (interrupt.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
 
 [dev-dependencies]
 # Its unit tests make an operator panic (see psanim's `test-panic`

@@ -156,16 +156,37 @@ files there are left alone.
 
 Every file `-o`, `--poster` and `--contact-sheet` name is written whole or
 not at all: the CLI writes it under a hidden name (`.psanim-PID-N.tmp.EXT`)
-in the same directory and renames it into place when it is complete, so a
-reader, or a second run writing the same name, sees the old file or the new
-one, never a truncated or mixed one. A render or write that fails removes
-its temporary file and leaves an existing target as it was (each output
-is its own: a failed poster does not undo the video written before it). A PNG sequence
-is atomic frame by frame, not as a directory. A target that exists and is
-not a regular file (`/dev/null`) is written in place; a symlink is followed
-and stays a link. A run killed outright (Ctrl-C, SIGKILL, power) can leave its
-`.psanim-*` file behind; it is safe to delete. The directory must be
-writable (it was enough before that the file was).
+in the same directory, flushes it to the disk and renames it into place
+when it is complete, so a reader, or a second run writing the same name,
+sees the old file or the new one, never a truncated or mixed one. A render
+or write that fails removes its temporary file and leaves an existing
+target as it was (each output is its own: a failed poster does not undo
+the video written before it). A PNG sequence is rendered into a hidden
+directory (`.psanim-PID-N.tmp`) inside its directory and moved into place
+frame by frame once every frame is made, so a render that fails or is
+stopped leaves the old sequence, every frame of it, as it was. The move is
+not one step: a reader in the moment it takes, or a second run finishing
+into the same directory at the same moment, can see frames of both runs.
+Its frames are not flushed to the disk one by one (a full flush costs 4 to
+50 ms a file on macOS). While it renders, the new sequence sits beside the
+old one, so it needs room for both. Its frames are moved into the
+directory itself: an old frame that is a symlink is followed, but one that
+leads to another filesystem or to something not a regular file fails. A target that exists and is not a regular file
+(`/dev/null`) is written in place; a symlink is followed and stays a link.
+The directory must be writable (it was enough before that the file was).
+
+Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
+--sheet` runs stops the render (at once while frames are drawn; a video
+ffmpeg is still encoding is waited for and thrown away), removes its
+temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
+(a shell sees an interrupted command); a second Ctrl-C ends it at once. A
+signal the run was started with ignored (`nohup`, a background job of a
+script) stays ignored. Tested on Unix with SIGINT and SIGTERM; the
+Windows handler (Ctrl-C and Ctrl-Break) is built but has not been run. A run killed outright (SIGKILL, a crash, power) can
+leave its `.psanim-*` file or directory behind; the number in its name is
+the process id, and it is safe to delete once that process is gone.
+ffmpeg's log is `psanim-ffmpeg-PID-N.log` in the system's
+temporary directory, removed when the render ends.
 
 ### LED grids at true size
 

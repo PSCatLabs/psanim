@@ -8,6 +8,7 @@ mod args;
 mod atomic;
 mod encode;
 mod group;
+mod interrupt;
 mod mcp;
 mod scan;
 mod text;
@@ -166,6 +167,16 @@ fn main() -> ExitCode {
     if command == "mcp" {
         return mcp::run(rest);
     }
+    // The commands that write outputs stop cleanly on Ctrl-C: no temporary
+    // file is left and no target is touched (#449).
+    let writes = match command.as_str() {
+        "frame" | "sheet" | "render" => true,
+        "catalog" => rest.iter().any(|a| a == "--sheet"),
+        _ => false,
+    };
+    if writes {
+        interrupt::install();
+    }
     let result = match command.as_str() {
         "help" | "--help" | "-h" => {
             out!("{HELP}");
@@ -188,11 +199,17 @@ fn main() -> ExitCode {
         ))),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            interrupt::exit_if_caught();
+            ExitCode::SUCCESS
+        }
         Err(fail) => {
             let (code, body) = failure(&fail);
             if json_errors {
                 outln!("{body}");
+            } else if interrupt::caught() {
+                // Where the movie was when Ctrl-C came is no error of its own.
+                eprintln!("psanim: interrupted; an output not finished was left as it was");
             } else {
                 match &fail {
                     Fail::Usage(m) => eprintln!("psanim: {m}"),
@@ -204,6 +221,7 @@ fn main() -> ExitCode {
                     Fail::Output(m) => eprintln!("psanim: {m}"),
                 }
             }
+            interrupt::exit_if_caught();
             ExitCode::from(code)
         }
     }
@@ -863,6 +881,14 @@ impl SheetJob {
     /// Wait for the sheet, write it, and say what was written.
     fn finish(mut self) -> Result<serde_json::Value, Fail> {
         let handle = self.handle.take().expect("a sheet job is finished once");
+        // The sheet renders under its own stop flag: pass Ctrl-C on to it.
+        while !handle.is_finished() {
+            if interrupt::caught() {
+                self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let (made, seconds) = match handle.join() {
             Ok(result) => result?,
             Err(panic) => std::panic::resume_unwind(panic),
@@ -1709,6 +1735,7 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             .unwrap_or_else(|| PathBuf::from("catalog_sheet.png"));
         let opts = Options {
             scale: Scale::Width(thumb),
+            interrupt: Some(interrupt::flag()),
             ..Options::default()
         };
         let mut stills = Vec::new();

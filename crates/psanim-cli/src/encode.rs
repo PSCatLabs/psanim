@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
-use crate::atomic::{self, Staged};
+use crate::atomic::{Staged, StagedDir};
 
 /// The container/codec an output path asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +164,13 @@ pub struct FrameShape {
 /// Where frames go.
 pub enum Encoder {
     Ffmpeg(FfmpegJob),
-    Pngs { dir: PathBuf, count: u64 },
+    /// A PNG sequence: frames are made in `stage`, inside `dir`, and moved
+    /// into `dir` when the render has finished.
+    Pngs {
+        dir: PathBuf,
+        stage: StagedDir,
+        count: u64,
+    },
 }
 
 /// An ffmpeg process writing a video to a temporary file beside the
@@ -219,8 +225,11 @@ impl Encoder {
         if format == Format::PngSequence {
             std::fs::create_dir_all(out)
                 .map_err(|e| format!("cannot create {}: {e}", out.display()))?;
+            let stage = StagedDir::create(out)
+                .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
             return Ok(Encoder::Pngs {
                 dir: out.to_path_buf(),
+                stage,
                 count: 0,
             });
         }
@@ -306,9 +315,7 @@ impl Encoder {
         let staged =
             Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
         cmd.arg(staged.path());
-        let log = std::env::temp_dir().join(format!("psanim-ffmpeg-{}.log", std::process::id()));
-        let log_file =
-            std::fs::File::create(&log).map_err(|e| format!("cannot create a log file: {e}"))?;
+        let (log, log_file) = ffmpeg_log()?;
         let mut child = match cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -346,11 +353,11 @@ impl Encoder {
                     format!("ffmpeg stopped accepting frames ({e}): {}", said.trim())
                 })
             }
-            Encoder::Pngs { dir, count } => {
-                let path = dir.join(format!("frame_{:05}.png", *count));
+            Encoder::Pngs { dir, stage, count } => {
+                let name = format!("frame_{:05}.png", *count);
                 *count += 1;
-                atomic::write(&path, &png())
-                    .map_err(|e| format!("cannot write {}: {e}", path.display()))
+                std::fs::write(stage.path().join(&name), png())
+                    .map_err(|e| format!("cannot write {}: {e}", dir.join(&name).display()))
             }
         }
     }
@@ -380,7 +387,35 @@ impl Encoder {
                     None => Ok(()),
                 }
             }
-            Encoder::Pngs { dir, count } => remove_stale_frames(&dir, count),
+            Encoder::Pngs { dir, stage, count } => {
+                stage
+                    .commit()
+                    .map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
+                remove_stale_frames(&dir, count)
+            }
+        }
+    }
+}
+
+/// A new file in the system's temporary directory for what ffmpeg says,
+/// named for this process and this encoder.
+fn ffmpeg_log() -> Result<(PathBuf, std::fs::File), String> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    loop {
+        let log = std::env::temp_dir().join(format!(
+            "psanim-ffmpeg-{}-{}.log",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&log)
+        {
+            Ok(f) => return Ok((log, f)),
+            // A dead process's log under the same name: take the next.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("cannot create a log file: {e}")),
         }
     }
 }

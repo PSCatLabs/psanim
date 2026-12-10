@@ -32,7 +32,7 @@ what the engine does about that, and what it does not.
 | Endless or heavy setup | `Budget::setup` steps and time | none | 400 M steps, 30 s |
 | Endless or heavy frame or tick | `Budget::frame` steps and time | none | 200 M steps, 20 s |
 | Memory | `Limits::max_memory` (needs `pscat::TrackingAllocator`; the CLI installs it) | none | 1 GiB of heap growth |
-| A render that must stop now | `Options::interrupt` flag | unset | (Ctrl-C kills the process) |
+| A render that must stop now | `Options::interrupt` flag | unset | Ctrl-C raises it while `frame`, `sheet`, `render` or `catalog --sheet` writes; a second Ctrl-C kills the process (tested on Unix; Windows built, not run) |
 | Huge canvases | 8000 pixels a side, enforced by PSCat | always | always |
 | Layer and scope depth | 16 layers, 256 nested time scopes | always | always |
 

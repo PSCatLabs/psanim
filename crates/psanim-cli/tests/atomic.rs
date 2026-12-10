@@ -170,18 +170,128 @@ fn poster_contact_sheet_and_png_sequence_are_written_atomically() {
     assert_eq!(listing(&seq), &frames[..3]);
 }
 
+/// A sequence is made in a hidden directory and moved into place when it
+/// is whole (#449): a render that fails part way leaves the old sequence,
+/// every frame of it, and nothing else.
 #[test]
-fn a_failed_png_sequence_leaves_no_temporary_file() {
+fn a_failed_png_sequence_leaves_the_old_sequence_and_no_temporary_file() {
     let d = scratch("fail-seq");
+    let red = movie(&d, "red.ps", "1 0 0", None);
     let bad = movie(&d, "bad.ps", "0 0 1", Some(6));
     let seq = d.join("seq");
+    ok(&psanim(&[&"render", &red, &"-o", &seq]));
+    fs::write(seq.join("notes.txt"), b"mine").unwrap();
+    let before: Vec<_> = listing(&seq)
+        .into_iter()
+        .map(|n| (fs::read(seq.join(&n)).unwrap(), n))
+        .collect();
     let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &seq]);
     assert!(!o.status.success());
+    let after: Vec<_> = listing(&seq)
+        .into_iter()
+        .map(|n| (fs::read(seq.join(&n)).unwrap(), n))
+        .collect();
     assert!(
-        listing(&seq).iter().all(|n| n.starts_with("frame_")),
-        "{:?}",
+        before == after,
+        "the old sequence changed: {:?}",
         listing(&seq)
     );
+    // Into a new directory: no frame appears.
+    let fresh = d.join("fresh");
+    let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &fresh]);
+    assert!(!o.status.success());
+    assert!(listing(&fresh).is_empty(), "{:?}", listing(&fresh));
+}
+
+/// Ctrl-C (SIGINT, as a terminal sends it) or SIGTERM part way through a
+/// render: the process ends by that signal, the old output is as it was,
+/// and no `.psanim-*` file or directory is left (#449).
+#[cfg(unix)]
+#[test]
+fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::{Duration, Instant};
+    let d = scratch("interrupt");
+    // Long enough that it is still rendering when the signal comes.
+    let slow = d.join("slow.ps");
+    fs::write(
+        &slow,
+        "<< /Size [64 48] /Duration 600 /FPS 10 >> animation\n\
+         /scene { 0 1 2000000 { pop } for 1 0 0 setrgbcolor 0 0 64 48 rectfill } def\n",
+    )
+    .unwrap();
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    // SIGINT is 2 and SIGTERM 15 on every Unix the CI runs.
+    for (out, signal, name) in [
+        (d.join("v.gif"), 2, "INT"),
+        (d.join("v.mp4"), 15, "TERM"),
+        (d.join("seq"), 2, "INT"),
+    ] {
+        ok(&psanim(&[&"render", &red, &"--to", &"0.3", &"-o", &out]));
+        let snapshot = |p: &Path| -> Vec<(String, Vec<u8>)> {
+            if p.is_dir() {
+                listing(p)
+                    .into_iter()
+                    .map(|n| (n.clone(), fs::read(p.join(n)).unwrap()))
+                    .collect()
+            } else {
+                vec![(String::new(), fs::read(p).unwrap())]
+            }
+        };
+        let before = (listing(&d), snapshot(&out));
+        // Killed if an assert fails, so no render is left running.
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut reaped = Reaped(
+            Command::new(env!("CARGO_BIN_EXE_psanim"))
+                .arg("render")
+                .arg(&slow)
+                .args(["-q", "-j", "1", "-o"])
+                .arg(&out)
+                .spawn()
+                .unwrap(),
+        );
+        let child = &mut reaped.0;
+        // Wait until it has begun writing: its temporary file is there.
+        let in_dir = if out.is_dir() { out.clone() } else { d.clone() };
+        let started = Instant::now();
+        while !listing(&in_dir).iter().any(|n| n.starts_with(".psanim-")) {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{name}: no temporary file appeared"
+            );
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{name}: it ended early"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let killed = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(child.id().to_string())
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        let started = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{name}: the render did not stop"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
+        assert_eq!((listing(&d), snapshot(&out)), before, "{name}: {out:?}");
+    }
 }
 
 /// The old file is held open for reading while a new one replaces it, as a
