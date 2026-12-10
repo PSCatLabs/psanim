@@ -29,12 +29,11 @@
   input[type=text] { width: 22ch; padding: 5px 8px; }
   input[type=file] { max-width: 24ch; color: var(--dim); font-size: 13px; }
   #stage { position: relative; display: flex; align-items: center; justify-content: center; width: 100%;
-           background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: var(--aspect, 2); max-height: 76vh; margin: 0 auto; }
+           background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 2; max-height: 76vh; margin: 0 auto; }
   #stage:fullscreen { aspect-ratio: auto; max-height: none; border-radius: 0; width: 100vw; height: 100vh; }
   #stage:fullscreen.idle { cursor: none; }
-  psanim-widget { flex: none; }
-  /* In full screen, a picture of the screen's shape (it took Aspect) is stretched to the whole stage, both ways. */
-  psanim-widget.fill::part(canvas) { height: 100% !important; aspect-ratio: auto !important; }
+  /* The widget fills the stage (its fill attribute): a visualizer that takes Aspect is given the stage's shape. */
+  psanim-widget { position: absolute; inset: 0; }
   psanim-widget::part(listen) { display: none; }
   #hint, #toast { position: absolute; left: 0; right: 0; margin: 0; text-align: center; pointer-events: none; font: 14px/1.4 system-ui, sans-serif; line-height: 1.4; }
   #hint { top: 50%; transform: translateY(-50%); color: #fff; text-shadow: 0 1px 6px #000; }
@@ -75,7 +74,7 @@
   </div>
 
   <div id="stage">
-    <psanim-widget id="w" audio="#song"></psanim-widget>
+    <psanim-widget id="w" audio="#song" fill></psanim-widget>
     <p id="hint">Choose a song, or use the microphone</p>
     <p id="toast"></p>
   </div>
@@ -157,33 +156,18 @@ function show(i, announce = false) {
   restartJudging();
 }
 
-// --- the shape (#352) ---
-// In full screen the visualizer is given the screen's shape as its Aspect param (the width over the
-// height): one that takes it lays itself out to fill the screen; one that does not ignores it and keeps
-// its own 2:1, letterboxed. Out of full screen it has none, so it is its own 2:1.
+// --- the shape (#352, #435) ---
+// The widget fills the stage (its `fill` attribute): it gives a visualizer that takes /Aspect the
+// stage's shape (the width over the height), in full screen and out of it, and opens it again when
+// that shape changes; one that does not keeps its own 2:1, centred. Out of full screen the stage is
+// 2:1 unless the window is too short for that (it is at most 76% of the window's height).
 const FILL_TOLERANCE = 0.01;          // a shape this near the stage's fills it (a canvas is whole units, a hair off)
-function wantedAspect() {
-  if (!fullscreenElement()) return null;
-  const sw = stage.clientWidth, sh = stage.clientHeight;
-  return sw > 0 && sh > 0 ? Math.round((sw / sh) * 1e6) / 1e6 : null;
-}
-
-/** Give the widget the shape it should have; true when that reopens it (its load fits it again). */
-function applyShape() {
-  if (w.fetching) return false;       // a program on its way opens with the params as they are then
-  const a = wantedAspect();
-  const want = a ? JSON.stringify({ Aspect: a }) : null;
-  if ((w.getAttribute("params") ?? null) === want) return false;
-  if (want) w.setAttribute("params", want); else w.removeAttribute("params");
-  return true;
-}
 
 // --- the size ---
 function fitBox() {
-  // The picture's shape (2:1 for the visualizers, the screen's for one laid out to it in full screen),
-  // as large as the stage allows.
+  // The picture's shape (2:1 for the visualizers, the stage's for one laid out to it), as large as
+  // the stage allows: where the widget draws it.
   const ar = w.meta ? w.meta.width / w.meta.height : 2;
-  if (!fullscreenElement()) stage.style.setProperty("--aspect", String(ar));
   const sw = stage.clientWidth, sh = stage.clientHeight;
   const fills = sw > 0 && sh > 0 && Math.abs(ar - sw / sh) / (sw / sh) <= FILL_TOLERANCE;
   const cssW = fills ? sw : Math.max(1, Math.min(sw, sh * ar));
@@ -207,12 +191,6 @@ function wantedScale(name, unitsWide = w.meta?.width ?? 360, ar = w.meta ? w.met
 
 function applyFit() {
   if (!w.meta) return;
-  if (applyShape()) return;           // reopened at the new shape: its psanim-load fits it
-  const { cssW, cssH, fills } = fitBox();
-  w.style.width = `${Math.floor(cssW)}px`;
-  const fill = fills && !!fullscreenElement();
-  w.classList.toggle("fill", fill);
-  w.style.height = fill ? `${Math.floor(cssH)}px` : "";
   const want = wantedScale(names[current]);
   const have = Number(w.getAttribute("scale")) || w.scale;
   if (!(want > 0)) return;
@@ -421,7 +399,7 @@ if (!(stage.requestFullscreen || stage.webkitRequestFullscreen)) $("full").disab
 $("full").addEventListener("click", toggleFull);
 for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(ev, () => {
   $("full").textContent = fullscreenElement() ? "Leave full screen" : "Full screen";
-  // Once the stage has its new size (the resize observer's path), so the shape given is the screen's.
+  // Once the stage has its new size (the resize observer's path).
   clearTimeout(fitTimer); fitTimer = setTimeout(applyFit, 120);
   flash(names[current]);
 });
@@ -478,6 +456,7 @@ setInterval(() => {
 window.viz = {
   widget: w, song, steps, capWidth,
   state: () => ({ name: names[current], px: w.meta && [w.meta.pixel_width, w.meta.pixel_height], scale: w.scale, drawn: w.framesDrawn,
+                  units: w.meta && [w.meta.width, w.meta.height], aspect: w.aspect, takesAspect: w.takesAspect,
                   slept: w.framesSlept, fps: rate, ms: median(recent), feed: w.feed?.state, rows: w.feed?.seq, started,
                   fullscreen: !!fullscreenElement(), paused: song.paused, time: song.currentTime }),
 };

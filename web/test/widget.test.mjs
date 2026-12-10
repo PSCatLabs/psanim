@@ -194,3 +194,139 @@ test("a scale change after a src fetch was superseded by a source still reopens 
   assert.equal(worker.opens.length, before + 1, "and the late fetch does not open its program");
   w.disconnectedCallback();
 });
+
+/** An engine for openMovie whose movie is `own` units ([w, h]) and, when it
+ * `takes` /Aspect, lays itself out to it: `h` high and `h` times the shape
+ * wide. It counts its opens. */
+function shapedEngine(takes, own = [160, 90]) {
+  return {
+    opens: [],
+    open(text, { scale, params }) {
+      this.opens.push({ scale, params });
+      const h = own[1];
+      const w = takes && params.Aspect != null ? Math.round(h * Number(params.Aspect)) : own[0];
+      return { width: w, height: h, pixel_width: Math.round(w * scale), pixel_height: Math.round(h * scale),
+               duration: 1, fps: 10, loop: false, mode: "pure", params: takes ? { Aspect: "2" } : {} };
+    },
+    takePrinted() { return ""; },
+    catalog() { return null; },
+  };
+}
+
+/** A `fill` widget in a box `bw` by `bh` (CSS pixels), open on `engine`. */
+async function filled(engine, bw, bh, attrs = {}) {
+  env.now = 0;
+  env.engine = engine;
+  const w = new PsAnimWidget();
+  w.clientWidth = bw;
+  w.clientHeight = bh;
+  w.setAttribute("fill", "");
+  for (const [k, v] of Object.entries(attrs)) w.setAttribute(k, v);
+  w.connectedCallback();
+  w.source = "% a movie";
+  const deadline = Date.now() + 10000;
+  while (!w.meta && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(w.meta, "the movie opened");
+  return { w, worker: env.workers.at(-1) };
+}
+
+/** Resize `w`'s box to `bw` by `bh`, as a ResizeObserver delivers it. */
+function resize(w, bw, bh) {
+  w.clientWidth = bw;
+  w.clientHeight = bh;
+  w.ro.resized();
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const loads = (w) => w.listeners.filter((e) => e.type === "psanim-load").length;
+
+test("fill gives a movie that takes /Aspect the box's shape, and opens it once more when a resize stops (#435)", async () => {
+  const { w, worker } = await filled(shapedEngine(true, [180, 90]), 400, 100);
+  try {
+    assert.equal(loads(w), 1);
+    assert.equal(w.aspect, 4, "the box's shape");
+    assert.equal(w.takesAspect, true);
+    assert.deepEqual([w.meta.width, w.meta.height], [360, 90]);
+    assert.equal(w.canvas.style.width, "400px", "stretched over the box");
+    assert.equal(w.canvas.style.height, "100px");
+    // Dragged: four sizes, less than 0.3 s apart. One open, after the last.
+    for (const bw of [380, 350, 320, 300]) { resize(w, bw, 100); await pause(60); }
+    assert.equal(loads(w), 1, "not while the box is being resized");
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 2, "once, when it stopped");
+    assert.equal(worker.opens.at(-1).box.join(), "300,100");
+    assert.equal(w.aspect, 3);
+    assert.equal(w.meta.width, 270);
+    // The movie's own shape: no Aspect.
+    resize(w, 200, 100);
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 3);
+    assert.equal(w.aspect, null, "its own shape is given no Aspect");
+    assert.equal(w.meta.width, 180);
+    // Within 1% of the shape it was opened at: nothing.
+    resize(w, 201, 100);
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 3, "a shape within 1% does not open it again");
+    // A hidden box (no size): nothing.
+    resize(w, 0, 0);
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 3, "a box of no size does not open it again");
+  } finally {
+    w.disconnectedCallback();
+    env.engine = null;
+  }
+});
+
+test("fill opens a movie that takes no /Aspect again only for its size, never for a shape; it is centred (#435)", async () => {
+  const engine = shapedEngine(false);
+  const { w, worker } = await filled(engine, 400, 90);
+  try {
+    assert.equal(w.takesAspect, false);
+    assert.equal(w.aspect, null);
+    assert.ok(!Object.hasOwn(worker.opens[0].params ?? {}, "Aspect"));
+    assert.deepEqual([w.meta.pixel_width, w.meta.pixel_height], [160, 90], "fitted to the box's height");
+    assert.equal(w.canvas.style.left, "120px", "centred");
+    assert.equal(w.canvas.style.width, "160px");
+    // A wider box of the same height: the same picture, so nothing opens.
+    resize(w, 600, 90);
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 1, "a new shape does not open it again");
+    assert.equal(w.canvas.style.left, "220px", "centred again at once");
+    // Twice as high: twice the pixels, so it opens again, for its size.
+    resize(w, 600, 180);
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 2);
+    assert.deepEqual([w.meta.pixel_width, w.meta.pixel_height], [320, 180]);
+    // And settles: no more opens.
+    resize(w, 600, 180);
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 2);
+  } finally {
+    w.disconnectedCallback();
+    env.engine = null;
+  }
+});
+
+test("fill: an Aspect in params wins over the box's shape (#435)", async () => {
+  const { w, worker } = await filled(shapedEngine(true), 400, 100, { params: '{"Aspect": 3}' });
+  try {
+    assert.equal(worker.opens[0].params.Aspect, 3);
+    assert.equal(w.aspect, null, "the widget gave none of its own");
+    assert.equal(w.meta.width, 270);
+    resize(w, 360, 100);
+    await pause(400);
+    await settle();
+    assert.equal(loads(w), 1, "a new shape does not open it again");
+    assert.equal(w.canvas.style.left, "30px", "its picture is centred");
+  } finally {
+    w.disconnectedCallback();
+    env.engine = null;
+  }
+});

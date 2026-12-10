@@ -277,9 +277,11 @@ their size; the layout spreads things across the width and up the height
 (`width`, `height`, or factors such as `width 360 div`, which are exactly
 1 at 2:1, so the default picture does not move). The menu bar's view
 keeps its 40 by 20 whatever `/Aspect` says. A host that knows its
-window's shape passes it: the Mac app's full-screen window and the
-browser page's full screen give the screen's, a Mac desktop window with
-`"resize": "free"` gives its own (#388), and `psanim` takes
+window's shape passes it: the Mac app's full-screen window gives the
+screen's, a Mac desktop window with `"resize": "free"` gives its own
+(#388), a `<psanim-widget fill>` in a web page gives its box's, and the
+browser's visualizer page its stage's, in full screen and out (#435,
+[Widgets in a web page](web.md#8-visualizers-full-screen)), and `psanim` takes
 `--param Aspect=1.777778`. A program that does not declare `/Aspect`
 ignores it and is shown in its own shape, letterboxed. The tests check
 each one that takes it at 16:9, 21:9 and 9:16. Which fill:
@@ -290,7 +292,7 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `spectrum` | fills: the 32 bars across the width, the floor and reach in proportion to the height |
 | `starfield` | fills: the field spread over all of it |
 | `synthwave` | fills: the grid, mountains and stars span the width, the horizon at 0.45 of the height, the sun its own size |
-| `tunnel` | fills: the rings sized by the short side, swaying across all of it |
+| `tunnel` | fills: the rings sized by the short side, swaying across all of it; wider than 2:1, they sway no further across than at 2:1 (#435), and only the near rings reach the sides |
 | `fire` | fills: cells of the same size, more columns when wider, more rows when taller |
 | `lasers` | fills: the rigs placed across all of it |
 | `murmuration` | fills: the sky, the reeds and the flock's wander spread over it |
