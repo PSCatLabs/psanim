@@ -57,7 +57,9 @@
 % which the macOS host held for the menu-bar view of a real song (analysed
 % from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
 % The panel was not timed open in the host. The label reads its 22 readings of the
-% past (sclabelgain) in one signalbetween.
+% past (sclabelgain) in one signalbetween. The panel's curve (#438) costs about
+% 0.2 ms a frame more than straight pieces did (medians of three runs of bench on
+% a busy Mac, about 1.2 ms before and 1.4 after, so a rough figure).
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize), the screen spread over all of it. The menu bar keeps 40 by 20.
@@ -160,15 +162,38 @@ ifelse
 } def
 
 % The trace as a path: every point of scmix, times the gain (the flat line when
-% the gain is 0).
+% the gain is 0). In the panel, where 128 points span 336 units and straight
+% pieces between them showed as corners on a peak, the points are joined by a
+% Catmull-Rom curve: through every point, each piece's tangents the slope from
+% the point before to the point after (the ends their own neighbours). It can
+% stray past a peak by at most a thirteenth of the rise into it; a sudden full
+% swing could take it past the graticule, never off the screen. The menu bar's
+% 38 units keep straight pieces.
+% i scpy -> the height of point i (clamped to the ends)
+/scpy { 0 max scn 1 sub min scmix exch get scg mul schh mul scy add } def
 /scpath {
   newpath
-  0 1 scn 1 sub {
-    /sci exch def
-    scx scw scn 1 sub div sci mul add
-    scy scmix sci get scg mul schh mul add
-    sci 0 eq { moveto } { lineto } ifelse
-  } for
+  /scdx scw scn 1 sub div def
+  compact 0 eq scg 0 ne and {
+    scx 0 scpy moveto
+    0 1 scn 2 sub {
+      /sci exch def
+      /scp0 sci 1 sub scpy def  /scp1 sci scpy def
+      /scp2 sci 1 add scpy def  /scp3 sci 2 add scpy def
+      scx scdx sci mul add                      /scx1 exch def
+      scx1 scdx 3 div add  scp1 scp2 scp0 sub 6 div add
+      scx1 scdx 2 mul 3 div add  scp2 scp3 scp1 sub 6 div sub
+      scx1 scdx add  scp2
+      curveto
+    } for
+  } {
+    0 1 scn 1 sub {
+      /sci exch def
+      scx scw scn 1 sub div sci mul add
+      scy scmix sci get scg mul schh mul add
+      sci 0 eq { moveto } { lineto } ifelse
+    } for
+  } ifelse
 } def
 
 % The flat line of a beam at rest.
