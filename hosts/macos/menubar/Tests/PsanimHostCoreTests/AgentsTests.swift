@@ -107,11 +107,21 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     #expect(tr.advance(now: 90).isEmpty)
 
     // A stop read back from before the widget opened finishes its agent
-    // when it settles, but is no event.
+    // when it settles, at that stop, and is no event.
     _ = tr.apply(start("d"), at: 100, events: false)
     _ = tr.apply(stop("d"), at: 101, events: false)
     #expect(tr.advance(now: 107).isEmpty)
     #expect(tr.runningCount == 0)
+    #expect(tr.slots.first { $0.key == "s1/d" }?.until == 101)
+}
+
+/// A held agent past `stale` still finishes when its stop settles.
+@Test func aHeldStopOutlivesStale() {
+    var tr = AgentTracker(slots: 1, stale: 100, settle: 5)
+    _ = tr.apply(start("a"), at: 0, events: true)
+    _ = tr.apply(stop("a"), at: 98, events: true)
+    #expect(tr.advance(now: 104).map(\.t) == [103])
+    #expect(tr.slots[0].state == .finished && tr.slots[0].ran == 98)
 }
 
 /// Two held stops settle in time order, each at its own moment, and the
@@ -144,11 +154,11 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
         #"{"t":1796882149.201,"event":"SessionEnd","session":"r","reason":"other"}"#,
     ].compactMap(AgentLine.parse)
     #expect(recorded.count == 8)
-    func play(settle: Double, until: Double) -> (tracker: AgentTracker, finishes: [Double]) {
+    func play(settle: Double, until: Double, lines: [AgentLine]) -> (tracker: AgentTracker, finishes: [Double]) {
         var tr = AgentTracker(settle: settle)
         var clock = AgentClock(replay: true)
         var finishes: [Double] = []
-        for l in recorded {
+        for l in lines {
             let t = clock.widgetTime(l, wallNow: 0, now: until)
             if t > until { break }
             finishes += (tr.advance(now: t) + tr.apply(l, at: t, events: true)).filter { $0.name == "finish" }.map(\.t)
@@ -158,13 +168,23 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     }
     // At once (settle 0), the first agent shows finished at its first stop,
     // 2.8 s before it really stopped.
-    #expect(play(settle: 0, until: 6).tracker.runningCount == 1)
+    #expect(play(settle: 0, until: 6, lines: recorded).tracker.runningCount == 1)
     // Settled, both still run until the session ends, and each finishes once.
-    #expect(play(settle: 5, until: 9).tracker.runningCount == 2)
-    let end = play(settle: 5, until: 20)
+    #expect(play(settle: 5, until: 9, lines: recorded).tracker.runningCount == 2)
+    let end = play(settle: 5, until: 20, lines: recorded)
     #expect(end.tracker.runningCount == 0 && end.finishes.count == 2)
     let af4 = end.tracker.slots.first { $0.key == "r/af4a" }
     #expect(abs((af4?.ran ?? 0) - (1796882148.389 - 1796882143.567)) < 1e-3)
+    // Without the session's end (here it came before either stop settled),
+    // the stops settle: each agent finishes once, 5 s after its last stop.
+    let noEnd = play(settle: 5, until: 20, lines: Array(recorded.dropLast()))
+    #expect(noEnd.tracker.runningCount == 0)
+    let t0 = 1796882139.832
+    #expect(noEnd.finishes.count == 2)
+    #expect(abs(noEnd.finishes[0] - (1796882146.416 - t0 + 5)) < 1e-3)
+    #expect(abs(noEnd.finishes[1] - (1796882148.389 - t0 + 5)) < 1e-3)
+    let af4b = noEnd.tracker.slots.first { $0.key == "r/af4a" }
+    #expect(abs((af4b?.ran ?? 0) - (1796882148.389 - 1796882143.567)) < 1e-3)
 }
 
 @Test func aSessionsEndFinishesItsAgentsOnly() {

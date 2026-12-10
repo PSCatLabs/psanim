@@ -191,7 +191,8 @@ public struct AgentTracker: Sendable {
     public struct Slot: Equatable, Sendable {
         public var state: SlotState = .empty
         /// When its agent started, and when it was shown finished (0
-        /// while running): its last stop, plus the tracker's `settle`.
+        /// while running): its last stop plus the tracker's `settle`, or
+        /// its session's end.
         public var since: Double = 0
         public var until: Double = 0
         /// How long its agent ran, start to last stop: 0 while it runs,
@@ -298,14 +299,17 @@ public struct AgentTracker: Sendable {
         for d in due {
             // Time passes up to each finish, as for lines.
             pass(now: d.at)
-            if finish(d.key, at: d.at, lastStop: d.stop) && d.live { out.append(("finish", d.at)) }
+            // A stop read back from before the widget opened is no event:
+            // its agent finished then, at that stop, so nothing animates.
+            if finish(d.key, at: d.live ? d.at : d.stop, lastStop: d.stop) && d.live { out.append(("finish", d.at)) }
         }
         pass(now: now)
         return out
     }
 
     private mutating func pass(now: Double) {
-        for (k, r) in running where now - r.since > stale {
+        // A held stop settles within `settle`: its agent is not stale.
+        for (k, r) in running where r.stopAt == nil && now - r.since > stale {
             running[k] = nil
             waiting.removeAll { $0 == k }
             if let s = r.slot { slots[s] = Slot() }

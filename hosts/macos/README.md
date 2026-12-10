@@ -567,7 +567,10 @@ working) ends the wait. When the wait runs out the agent finishes, then:
 the `agents.finish` event, its `until` and the `finished` count are at
 that moment, so the widget's finish cue plays when it is drawn, and
 `ran` runs to its last stop (`ran` is set already while the stop is
-held, with the slot still running, and goes back to 0 if it goes on). The finish shows `settle` seconds after the
+held, with the slot still running; a further stop moves it on, and a
+start while it is held sets it back to 0). A held stop read back from
+before the widget opened finishes its agent at that stop, with no
+event. The finish shows `settle` seconds after the
 real one. A session's end finishes its agents at once, held or not. A
 Stop hook that keeps an agent going for longer than `settle` still
 shows it finished at its first stop, and its later stops change
@@ -1334,14 +1337,16 @@ Xcode; Swift Testing ships with them), one external display at scale
   events, then 2, 1 and 0 with 6 events, though each agent's
   `SubagentStop` came two or three times.
 - Issue #427 (the agent visualizer's second pass): `swift test` adds
-  three tests and extends two: a held stop finishing once at its last
+  four tests and extends two: a held stop finishing once at its last
   stop plus `settle` (a second stop 2.8 s later moving it on, a start
   while held meaning it went on, a session's end finishing a held stop at
   once, a stop after the finish and a read-back stop giving no event);
   held stops of two agents settling in time order; a recorded headless
   run (Claude Code 2.1.341, `claude -p --settings` with a scratch settings
   file and `PSANIM_AGENTS_FILE` in scratch, two subagents) whose double
-  stop finishes once with `settle` 5 and early with 0; the `ran` bank;
+  stop shows finished early with `settle` 0, and with 5 keeps both
+  running until the session ends (and, without that end, finishes each
+  once, 5 s after its last stop); a held stop outliving `stale`; the `ran` bank;
   and `settle` in the config (default 5, below 0, above 60 and on another
   feed refused). Live, the host (`--timer --stats`) followed a scratch
   file while a script appended a start, a stop and a second stop 2.8 s
