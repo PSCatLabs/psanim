@@ -75,9 +75,12 @@ a header ending in `!` is an event track. `--audio FILE` and
 ## Output
 
 `-o PATH`; the format follows the extension: `.mp4` (`.m4v`, `.mov`),
-`.webm`, `.gif`, or no extension for a directory of PNG frames.
-`render --format mp4|webm|gif|png` names it instead, whatever the name
-says, for an output whose name has no extension or a different one. A
+`.webm`, `.gif`, `.apng`, `.webp`, or no extension for a directory of PNG
+frames. `render --format mp4|webm|gif|png` names it instead, whatever the
+name says, for an output whose name has no extension or a different one;
+`--format` also names the formats that have no extension of their own
+(`webm-alpha`, `prores`, `prores4444`; "Alpha, ProRes, APNG and WebP",
+below). A
 name with no extension that already exists and is not a directory
 (`/dev/null`, a FIFO, a file) is not made a PNG sequence: the run stops
 (exit 2) and says to pass `--format`; with it, a video is written into
@@ -157,9 +160,46 @@ soundtrack with a `% Audio: FILE` comment, which `scripts/build_gallery.sh`
 passes to the MP4 render; Fresh is the first.
 
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
-WebM (VP9, yuv420p), GIF, PNG sequence. PNG frames keep transparency;
-video is flattened onto the background colour (black when the background
-is transparent). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. PNG frames
+keep transparency, as do `webm-alpha`, `prores4444`, APNG and WebP; MP4,
+WebM, GIF and `prores` are flattened onto the background colour (black
+when the background is transparent).
+
+### Alpha, ProRes, APNG and WebP
+
+A movie whose `/Background` is `/transparent` renders frames with alpha.
+These formats keep it, for compositing over other footage:
+
+| `--format` | extension | file |
+|---|---|---|
+| `webm-alpha` | `.webm` | VP9 with alpha (yuva420p) in a WebM; `--crf` as for WebM; `--audio` as Opus |
+| `prores4444` | `.mov` | ProRes 4444 with alpha (prores_ks, yuva444p10le, 16-bit alpha) |
+| `prores` | `.mov` | ProRes 422 HQ (prores_ks, yuv422p10le), opaque: flattened like MP4 |
+| `apng` | `.apng` | animated PNG, lossless RGBA; plays once, or for ever for a `/Loop true` movie |
+| `webp` | `.webp` | animated WebP with alpha (libwebp, lossy at quality 90); loops as APNG does |
+
+`.mov` alone is still H.264: ProRes is asked for by name, `--format
+prores -o cut.mov`. `.apng` and `.webp` name their formats. Asked of a
+movie with a background colour, a format with alpha still renders, with a
+note that every frame is opaque. ProRes, APNG and WebP carry no sound
+(`--audio` is ignored, with a warning), and `--crf` does not apply to
+them. VP9's alpha is a second stream that ffmpeg's own VP9 decoder
+drops: decode a `webm-alpha` file with `-c:v libvpx-vp9` before `-i`
+(browsers and libvpx-based players keep it). WebP needs an ffmpeg built
+with libwebp (encoder `libwebp_anim`); Homebrew's is not, and the run
+stops before rendering when the encoder is missing (exit 3), as it does
+for every format added here.
+
+Run on macOS with Homebrew's ffmpeg 9.0.2: `webm-alpha`, `prores4444`,
+`prores` and `apng`, decoded by ffmpeg back to the same pixels (a clear
+pixel clear, a half-clear one within 8 of half, an opaque one its
+colour; the test `render_alpha_formats_keep_transparency_after_decoding`,
+also run in CI with apt's ffmpeg on Ubuntu, Homebrew's on macOS and
+Chocolatey's on Windows). WebP was not run on macOS: it runs in CI's
+Linux job, on apt's ffmpeg (`render_webp_is_an_animated_webp_with_alpha`,
+which fails there rather than skip if the encoder is missing). The
+ffmpeg arguments of MP4, WebM and GIF are unchanged (a unit test holds
+them as the binary before these formats gave them). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other
