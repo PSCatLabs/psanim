@@ -38,7 +38,8 @@ whose lengths are whole bars or half bars.
 - **Colour as punctuation**: one accent. It floods the frame for IN YOU (the
   hud is redrawn in the ground colour, clipped to the flood) and drains off
   upward for the last shot.
-- **Trail**: MOVES. sways under `echoed`.
+- **Trail**: MOVES. sways under `echoed`; the echoes are drawn as outlines
+  behind the filled word, so a still reads as motion, not a misprint.
 - **A line that tracks out**: the closing tag widens its letterspacing with
   `eachspaced` / `spacedwidth`.
 - **Aspect independence**: all places are boxes cut from `canvasbox` with a
