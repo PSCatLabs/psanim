@@ -83,7 +83,11 @@ ifelse
 % rln ridges deep, one every rldt seconds; the newest at the front (slot 0),
 % the slot of a ridge going up by one for each rldt it is older.
 % base0/base1: the baseline of the front and the back ridge; amp0/amp1: how
-% high a band of 1 stands in each; hw0/hw1: half the width of each.
+% high a band of 1 stands in each; hw0/hw1: half the width of each. The
+% panel's range climbs to 122 and its back ridge is 50 high and 236 wide
+% (#461: at 104, 42 and 212 the top third of the panel stood empty and the
+% older ridges crowded into a knot on the bass side); a band of 1 at the
+% back still stops below the top.
 compact 1 eq {
   /rln 4 def /rldt 0.5 def
   /rlbase0 2.5 def /rlbase1 11.5 def /rlamp0 6.5 def /rlamp1 3.5 def
@@ -91,8 +95,8 @@ compact 1 eq {
 } {
   /rln 24 def /rldt 0.1 def
   /rlkx width 360 div def /rlky height 180 div def   % (laid out for 360 by 180)
-  /rlbase0 15 rlky mul def /rlbase1 104 rlky mul def /rlamp0 84 rlky mul def /rlamp1 42 rlky mul def
-  /rlhw0 166 rlkx mul def /rlhw1 106 rlkx mul def /rlcx width 2 div def
+  /rlbase0 15 rlky mul def /rlbase1 122 rlky mul def /rlamp0 92 rlky mul def /rlamp1 50 rlky mul def
+  /rlhw0 166 rlkx mul def /rlhw1 118 rlkx mul def /rlcx width 2 div def
 } ifelse
 /rllag 0.06 def                        % a live reading can be this late
 /rlsub 3 def                           % readings a ridge takes the largest of
@@ -135,6 +139,10 @@ compact 1 eq {
           /rlcol rlcols rlk get def
           rlcol rlc 1 sub get rlcol rlc get max rlcol rlc 1 add get max rlg rlk get liftlevel
           rlq 1 lt { rlkk rli sub rldt mul quietsince lt { rlq mul } if } if
+          % In the panel a ridge from before the feed began lies flat: it
+          % would read as the first reading repeated, and at the start the
+          % whole range stood as one ridge copied up the stack (#461).
+          compact 0 eq rlkk rli sub 0 lt and { pop 0 } if
         } for ]
     } for ]
 } def
