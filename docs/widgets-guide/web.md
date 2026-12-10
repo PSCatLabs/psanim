@@ -418,6 +418,11 @@ visualizer page (section 8) in Playwright's Chromium and WebKit (#435;
 CI runs them in Chromium). **Not run: Firefox, the widgets in Safari, a
 phone, a hidden tab, and a page left open for hours.**
 
+The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a
+browser without it cannot load the engine at all. Since then the player
+and the page checks were run in Playwright's Chromium 159 and WebKit 27.2
+only.
+
 **Sound (#198)** was run in Chrome 158 only, on a Mac (Apple silicon),
 driven by Playwright, at the context's rate of 48 kHz:
 

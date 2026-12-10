@@ -477,7 +477,8 @@ did not stall the page at this size. The round trip the page sees (the
 call, the Worker, the `putImageData`) is 0.1 ms more than the engine's
 time.
 
-**The 4 ms target is not met in the browser.** At 30 balls Starfall
+**The 4 ms target is not met in the browser** (restated as measured in
+the next section, #465). At 30 balls Starfall
 takes 5.1 ms a frame in Chrome and Abyss 8.0, a frame budget of 33 ms
 used about 15% and 24%. Native, on this machine and now, is 3.6 and 5.6
 ms: the browser costs 1.4 to 1.5 times the native frame, close to the
@@ -531,6 +532,123 @@ Reading it, and what this is not:
   psanim-cli`, then `PLAYWRIGHT_DIR=<the playwright package> node
   scripts/bench_chrome.mjs --runs 3 --json out.json` (`--scale 2` for the
   second table; the script's header lists the rest).
+
+### Where the frame goes, SIMD, the tray, and the target (#465)
+
+Measured 2026-12-10 on the same M4 (macOS 27.2.1, Rust 1.100.1, the same
+Playwright and Chromium), `main` at `511e12d`, which has Starfall's whip
+(#524) and Abyss's kings and Kraken (#526, #534). Only one machine was
+run. The streams still put 29 balls (26 to 34) on Starfall's board and 33
+(29 to 38) on Abyss's, in the browser and natively alike.
+
+**Where a 30-ball frame goes.** A copy of the module built with its
+function names (`CARGO_PROFILE_WASM_STRIP=false`), driven from Node 24 as
+the Worker drives it (a render every 1/30 s from 0, run mode), under
+`node --cpu-prof`, the samples inside `pa_render` sorted by the first
+frame of each stack that is one of these. The samples cover the 300 frames
+from 0 to 10 s, when the board fills, as well as the 600 timed ones:
+
+| Stream | Drawing (fill, stroke, arc, layers: PSCat's coverage and tiny-skia) | Interpreter and the rest | pkphysics (`worldstep`) | Straight-RGBA conversion |
+|---|---|---|---|---|
+| Starfall, 30 balls | 69% | 22% | 6% | 2.6% |
+| Abyss, 30 balls | 77% | 16% | 6% | 1.3% |
+
+The frame is drawing. The physics step is about a sixteenth of it; the
+conversion to straight RGBA about 0.1 ms. A version of the conversion that
+reuses its buffer and divides only pixels neither opaque nor clear read
+the same to 0.02 ms in Node (three rounds of 300 frames each side) and was
+not kept.
+
+**The tray.** Natively, Abyss's default stream at `Start=1000` (a full
+tray of 180, about 10 balls on the board), three rounds of `psanim bench
+--from 10 --count 600 -j 1`: 4.29 to 4.32 ms a frame; with the tray's
+balls not drawn (a `/tray { pop }` skin) 3.25 to 3.27; with no tray at all
+(`/Tray false`) 3.01 to 3.02; at `Start=100` (77 balls in the tray) 3.60
+to 3.63. Of the tray's 1.3 ms, 1.0 ms is drawing its balls (three discs a
+pearl) and 0.25 ms everything else. The library already stops stepping
+the tray 3 s after it last changed, and pkphysics already sleeps a settled
+ball (#354), so sleeping more of the tray could save at most that 0.25
+ms; it was not done. Drawing the tray more cheaply (fewer discs, or a kept
+picture with `cachedlayer`) changes the picture, which `cachedlayer` does
+too (it rounds differently from drawing straight onto the board): a
+change for a blind review, not this issue. In play the tray takes or
+gives a ball often (a launch, a payout, the feeder), so a kept picture
+would likely be reused little; that was not counted.
+
+**SIMD: kept.** `scripts/build_wasm.sh` now builds with `-C
+target-feature=+simd128`, which turns on tiny-skia's SIMD pipelines. The
+module is 17.32 MB (7.47 MB gzipped by Node's zlib), 0.12 MB smaller than
+without. The pixels are the same byte for byte: every widget, visualizer,
+catalog entry and gallery film the browser can open (95 of 97; two read
+files) rendered at seven times by both modules in Node, and the two
+30-ball streams over 300 frames each, hash the same. Chromium and WebKit
+(`scripts/browser_smoke.mjs --playground ... chromium webkit`, the CI
+browsers) pass every check with it. In Node, three rounds of 300 frames:
+Starfall 4.93 to 4.97 ms without, 4.55 to 4.61 with; Abyss 7.61 to 7.63
+without, 6.99 to 7.01 with.
+
+In Chromium, `scripts/bench_chrome.mjs --wasm old,new` runs each
+configuration with each module in turn in the same browser, then
+natively, three rounds (these ran the module without SIMD first in every
+round; the script now turns the order about each round). Median engine ms a frame over 600 frames, each
+round's figure:
+
+| Scale 1, two cores busy | Without SIMD | With SIMD | p95 without | p95 with | Native | Chrome (SIMD) / native |
+|---|---|---|---|---|---|---|
+| Starfall, default | 4.5, 4.4, 4.5 | 4.1, 4.1, 4.5 | 4.8, 4.8, 4.8 | 4.5, 4.5, 4.8 | 2.91, 2.91, 3.24 | 1.41, 1.41, 1.39 |
+| **Starfall, 30 balls** | 5.0, 5.0, 5.3 | **4.6, 4.6, 4.6** | 5.9, 6.0, 5.9 | 5.5, 5.5, 5.6 | 3.27, 3.27, 3.47 | 1.41, 1.41, 1.32 |
+| Abyss, default | 5.7, 5.7, 5.7 | 5.1, 5.1, 5.0 | 5.9, 5.9, 6.0 | 5.3, 5.4, 5.2 | 3.74, 3.73, 3.70 | 1.37, 1.37, 1.35 |
+| **Abyss, 30 balls** | 7.5, 7.5, 7.5 | **6.8, 6.8, 6.8** | 7.8, 7.8, 7.8 | 7.2, 7.1, 7.1 | 5.11, 5.10, 5.10 | 1.33, 1.33, 1.33 |
+
+| Scale 2, two cores busy | Without SIMD | With SIMD | Native | Chrome (SIMD) / native |
+|---|---|---|---|---|
+| Starfall, default | 7.6, 7.3, 7.9 | 7.0, 6.8, 6.7 | 5.34, 4.48, 4.52 | 1.31, 1.52, 1.48 |
+| Starfall, 30 balls | 8.7, 8.0, 8.4 | 7.5, 7.6, 7.6 | 7.16, 6.46, 6.71 | 1.05, 1.18, 1.13 |
+| Abyss, default | 11.4, 11.9, 11.5 | 9.7, 9.8, 9.8 | 7.37, 7.41, 7.37 | 1.32, 1.32, 1.33 |
+| Abyss, 30 balls | 13.8, 14.4, 13.8 | 12.2, 12.9, 12.2 | 9.27, 11.13, 9.30 | 1.32, 1.16, 1.31 |
+
+SIMD takes 7 to 13% off a frame at scale 1 (in every round but one:
+Starfall's default stream read 4.5 both ways in round 3) and 5 to 18% at
+scale 2. The p95 moves with the median.
+
+**"Two cores busy"**: the runs above had two CPU hogs running beside them
+(`.claude/skills/work-issue/scripts/load-run.sh -n 2`; load average 2 to
+6). Without them, on this machine with nothing else to do (load average 2
+to 4), the same script read medians of 8.2 to 10.8 ms in most runs, where
+the busy runs read 4.1 to 7.5, in both arms, flipping between the two within a round
+(Starfall at 30 balls without SIMD: 9.1, 5.4, 9.3). The Worker renders 5
+ms in every 33 and rests, and macOS then seems to run it slower, on a
+lower clock or an efficiency core: `psanim bench` and Node, which render
+back to back, did not slow down, and Chromium's `--js-flags=--no-liftoff`
+and `--disable-renderer-backgrounding` did not change it. That is what a
+visitor's otherwise idle Mac may do, so a frame can take twice the scale-1
+figures above (headless Chromium only: a page in a visible window was not run);
+it is still under a third of the 33 ms a frame at 30 fps. The
+measurements of #392 above had a load average of 6 to 17 and read like
+the busy runs. The two-module comparison is only read from the busy runs.
+
+**wasm-opt: not kept.** Binaryen's `wasm-opt -O3` (version 132, from npm)
+on either module made it 0.4 to 0.5 MB smaller and no faster in Node:
+Starfall 4.93 to 4.98 ms without SIMD, 4.54 to 4.63 with; Abyss 7.58 to
+7.61 and 6.94 to 7.15, against the figures above; the pixels hash the
+same. It would add a tool to every build of the module for nothing
+measured.
+
+**The target, restated.** #363 asked for about 30 balls at about 4 ms a
+frame in Chrome. Natively the frame alone is 3.3 ms (Starfall) and 5.1
+ms (Abyss), and the browser costs 1.3 to 1.4 times that (Starfall about
+4.4 ms), so 4 ms is not met by the browser build. As
+measured, on an Apple M4 in headless Chromium at scale 1 with the cores
+awake: **with about 30 balls a frame takes under 5 ms on Starfall's board
+and under 7 ms on Abyss's, 1.3 to 1.4 times the native frame**, and under
+8 and 13 ms at scale 2. At scale 1 that is a fifth of the 33 ms frame at
+30 fps, or up to twice as much on a quiet machine as above.
+
+Repeat the comparison: build the old module, copy it aside, build the new
+one (paths are from the repository's root), then `PLAYWRIGHT_DIR=... bash
+.claude/skills/work-issue/scripts/load-run.sh -n 2 -- node
+scripts/bench_chrome.mjs --runs 3 --no-balls --wasm old.wasm,web/psanim.wasm
+--json out.json`.
 
 ## Particles
 

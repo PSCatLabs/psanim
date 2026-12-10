@@ -21,12 +21,17 @@
 //   --games a,b     pachinko,abyss     --streams a,b   default,dense
 //   --scale F       pixels per canvas unit, in both arms (1)
 //   --bin PATH      the psanim CLI (target/release/psanim)
+//   --wasm A[,B]    the module(s) the widget loads (web/psanim.wasm; paths from the repository's root, as
+//                   --bin). Two or more: each round runs every configuration once with each module in
+//                   turn (the order turned about each round), in the same browser, then natively, so two
+//                   builds are compared under the same conditions (#465)
+//   --no-balls      skip the untimed pass that counts the balls
 //   --json FILE     write every figure there
 // A dense stream: Starfall's `Interval` param; Abyss has none, so the script patches the machine's
 // /Launcher in a copy, and fails if the text does not match.
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdtemp } from "node:fs/promises";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -41,6 +46,8 @@ const FRAMES = Number(opt("frames", 600));
 const FROM = Number(opt("from", 10));
 const SCALE = Number(opt("scale", 1));
 const BIN = resolve(root, opt("bin", "target/release/psanim"));
+const WASMS = opt("wasm", "web/psanim.wasm").split(",").map((p) => resolve(root, p));
+for (const w of WASMS) if (!existsSync(w)) throw new Error(`--wasm: no file ${w}`);
 const GAMES = opt("games", "pachinko,abyss").split(",");
 const STREAMS = opt("streams", "default,dense").split(",");
 const FPS = 30;
@@ -106,6 +113,7 @@ w.setAttribute("fps", String(cfg.fps));
 w.setAttribute("scale", String(cfg.scale));
 w.setAttribute("params", JSON.stringify(cfg.params));
 w.setAttribute("timeout", "20000");
+w.setAttribute("wasm", location.origin + "/arm/" + cfg.arm + "/psanim.wasm");
 w.style.width = "300px";
 w.addEventListener("psanim-print", (e) => { if (e.detail?.phase === "frame") for (const l of String(e.detail.text).split("\\n")) if (l.startsWith("B ")) prints.push(l); });
 let error = null;
@@ -143,6 +151,11 @@ const server = createServer(async (req, res) => {
     res.writeHead(204); res.end();
     return onResult(JSON.parse(body));
   }
+  const arm = url.pathname.match(/^\/arm\/(\d+)\/psanim\.wasm$/);
+  if (arm && WASMS[+arm[1]]) {
+    res.writeHead(200, { "content-type": "application/wasm" });
+    return res.end(await readFile(WASMS[+arm[1]]));
+  }
   const inProg = url.pathname.startsWith("/prog/");
   const base = inProg ? dir : join(root, "web");
   const path = normalize(join(base, inProg ? url.pathname.slice(6) : url.pathname.replace(/^\/web\//, "")));
@@ -163,9 +176,9 @@ const browserVersion = browser.version();
 let seq = 0;
 
 /** One run of a configuration in a fresh page; `file` is the program to run. */
-async function inBrowser(c, file, frames, limitMs) {
+async function inBrowser(c, file, frames, limitMs, arm = 0) {
   const id = ++seq;
-  const cfg = { id, file, params: c.params, scale: SCALE, fps: FPS, from: FROM, frames, limitMs };
+  const cfg = { id, file, params: c.params, scale: SCALE, fps: FPS, from: FROM, frames, limitMs, arm };
   const got = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("no result")), limitMs + 30000);
     onResult = (r) => { clearTimeout(timer); resolve(r); };
@@ -226,7 +239,7 @@ const env = {
   memory_gb: Math.round(Number(sh("sysctl", ["-n", "hw.memsize"])) / 2 ** 30), os: `${sh("sw_vers", ["-productName"])} ${sh("sw_vers", ["-productVersion"])}`,
   rustc: sh("rustc", ["-V"]), browser: `Chromium ${browserVersion}, Playwright ${playwright.version ?? require(join(process.env.PLAYWRIGHT_DIR ?? "playwright", "package.json")).version}`,
   node: process.version, commit: sh("git", ["-C", root, "rev-parse", "--short", "HEAD"]),
-  wasm_bytes: Number(sh("stat", ["-f", "%z", join(root, "web/psanim.wasm")])), scale: SCALE, from: FROM, frames: FRAMES, fps: FPS,
+  wasm: WASMS.map((w) => ({ path: w, bytes: Number(sh("stat", ["-f", "%z", w])) })), bin: BIN, scale: SCALE, from: FROM, frames: FRAMES, fps: FPS,
 };
 const load = () => sh("sysctl", ["-n", "vm.loadavg"]).replace(/[{}]/g, "").trim();
 console.error(JSON.stringify(env));
@@ -234,7 +247,7 @@ console.error(JSON.stringify(env));
 const results = { env, balls: {}, runs: [] };
 try {
   // Untimed: the balls on the board and in hand, in the browser and natively.
-  for (const c of configs) {
+  for (const c of argv.includes("--no-balls") ? [] : configs) {
     const b = await inBrowser(c, c.name + "-probe.ps", FRAMES, 180000);
     results.balls[c.name] = { browser: balls(b.prints), native: balls(nativeBalls(c).split("\n")) };
     console.error(c.name, "balls", JSON.stringify(results.balls[c.name].browser.in_play), "native", JSON.stringify(results.balls[c.name].native.in_play));
@@ -242,11 +255,15 @@ try {
   for (let round = 1; round <= RUNS; round++) {
     for (const c of configs) {
       const l0 = load();
-      const r = await inBrowser(c, c.name + ".ps", FRAMES, 180000);
-      const chrome = summarize(r, FRAMES);
+      const chromes = [];
+      const order = WASMS.map((_, k) => k);
+      if (round % 2 === 0) order.reverse();
+      for (const arm of order) chromes[arm] = summarize(await inBrowser(c, c.name + ".ps", FRAMES, 180000, arm), FRAMES);
       const native = nativeBench(c);
-      results.runs.push({ round, config: c.name, load_before: l0, load_after: load(), chrome, native });
-      console.error(`round ${round} ${c.name}: chrome ${chrome.engine_ms.median.toFixed(2)} ms (p95 ${chrome.engine_ms.p95.toFixed(2)}, max ${chrome.engine_ms.max.toFixed(1)}, ${chrome.skipped_frames} skipped), native ${native.median.toFixed(2)} ms; load ${l0}`);
+      const [chrome, ...others] = chromes;
+      results.runs.push({ round, config: c.name, load_before: l0, load_after: load(), chrome, native, ...(others.length ? { chrome_arms: chromes } : {}) });
+      const show = (x) => `${x.engine_ms.median.toFixed(2)} ms (p95 ${x.engine_ms.p95.toFixed(2)}, max ${x.engine_ms.max.toFixed(1)}, ${x.skipped_frames} skipped)`;
+      console.error(`round ${round} ${c.name}: chrome ${chromes.map(show).join(" | ")}, native ${native.median.toFixed(2)} ms; load ${l0}`);
     }
   }
 } finally {
