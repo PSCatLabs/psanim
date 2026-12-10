@@ -170,8 +170,8 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
           JOBS: ${{ inputs.jobs }}
-          QUICK: ${{ inputs.quick }}
-          PATTERNS: ${{ inputs.patterns }}
+          QUICK: ${{ inputs.quick || 'true' }}
+          PATTERNS: ${{ inputs.patterns || 'visualizers/bars' }}
         run: |
           chmod +x bin/psanim-base/psanim bin/psanim-head/psanim
           out=$PWD/out/shard-$SHARD
