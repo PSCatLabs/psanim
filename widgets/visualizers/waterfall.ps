@@ -132,7 +132,10 @@ ifelse
 % too dim to draw).
 /wfxs [ 0 1 wfcols 1 sub { wfcolw mul wfx0 add } for ] def
 /wfw1 [ 0 1 wfcols 1 sub { wfw exch get 1 exch sub } for ] def
-/wfcw wfcolw wfov add def
+% A cell's width: each reaches wfov into the next, so no seam shows where
+% cells meet between pixels; the last has no next, and stops at the wall's
+% edge (#461: it ran past it).
+/wfcws [ 0 1 wfcols 1 sub { wfcols 1 sub lt { wfcolw wfov add } { wfcolw } ifelse } for ] def
 /wfscale wfsteps 1 sub def
 
 % [16 gated levels] y h wfrow -
@@ -153,7 +156,7 @@ ifelse
     wfscale mul 0.5 add cvi /wfk exch def
     wfk 0 gt {
       wfk wfpaint
-      wfxs wfc get  wfy  wfcw  wfh  rectfill
+      wfxs wfc get  wfy  wfcws wfc get  wfh  rectfill
     } if
   } for
 } bind def
