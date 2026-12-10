@@ -430,7 +430,7 @@ ifelse
 
 % The parade's wings (#530): the parade walks off one edge and back on the
 % other, so a pet is always cut by an edge; instead the sides of the stage
-% fade into the dark, 30 px each, and a pet walks into the wings and out
+% (above the floor) fade into the dark, 20 px each, and a pet walks into the wings and out
 % of the other. wp, 0 to 1, is how far they are up: they come up over the
 % parade's first step and go over the walk home's last, from the beat
 % count and how far through its step the newest beat's walk is (1 in a
@@ -440,19 +440,19 @@ ifelse
     form 0 eq pat 0 gt and kin 8 lt and { kin 7 eq { 1 e sub } { 1 } ifelse } { 0 } ifelse
   } ifelse def
   wp 0 gt {
-    % Thirty layers, from the full 30 px down to the outermost one, each a
+    % Twenty layers, from the full 20 px down to the outermost one, each a
     % whole pixel narrower than the last, so their edges meet on pixels
     % and leave no seam: layer k (k px wide) adds just enough to bring
-    % the dark at its inner pixel up to (1 - (k - 0.5)/30)^1.5 of full.
+    % the dark at its inner pixel up to (1 - (k - 0.5)/20)^2 of full. Over
+    % the stage only: the floor's lit tiles, which show the spectrum, keep
+    % their edges.
     /wprev 0 def
-    30 -1 1 { /wk exch def
-      /wt 1 wk 0.5 sub 30 div sub 1.5 exp wp mul def
+    0.085 0.06 0.13 setrgbcolor                             % the background
+    20 -1 1 { /wk exch def
+      /wt 1 wk 0.5 sub 20 div sub dup mul wp mul def
       1 1 wt sub 1 wprev sub div sub setalpha
       /wprev wt def
-      0.12 0.09 0.17 setrgbcolor                            % the floor's dark
-      0 0 wk floory 3 sub rectfill  360 wk sub 0 wk floory 3 sub rectfill
-      0.085 0.06 0.13 setrgbcolor                           % the background
-      0 floory 3 sub wk 180 rectfill  360 wk sub floory 3 sub wk 180 rectfill
+      0 floory 2.8 sub wk 180 rectfill  360 wk sub floory 2.8 sub wk 180 rectfill
     } for
     1 setalpha
   } if
@@ -472,6 +472,11 @@ ifelse
     x pose i drawpet
     x 332 gt { x 360 sub pose i drawpet } if
     x 28 lt { x 360 add pose i drawpet } if
+  } for
+  pwings                % over the pets, under the z's (#530)
+  0 1 5 { /i exch def
+    /x i 60 mul 30 add sh add cl 7 mul i 2 mod 0 eq { 1 } { -1 } ifelse mul add def
+    x 360 ge { /x x 360 sub def } if
     % a z once the eyes have shut, coming in as they drop off
     /za quiet { 1 } { settle 0.6 sub 2.5 mul 0 max } ifelse def
     za 0 gt {
@@ -483,7 +488,6 @@ ifelse
       1 setalpha
     } if
   } for
-  pwings
   live not {
     /Helvetica findfont 11 selectfont 0.6 setgray
     12 164 moveto (no audio feed) show
