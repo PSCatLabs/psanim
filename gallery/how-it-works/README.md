@@ -34,7 +34,7 @@ A 65.9 second architecture explainer of psanim, written in psanim
   path, `circled`.
 - `pkcode` `codetokens` / `codeblock` with `/Reveal` and `/Focus`.
 - `pkmotion` `enters`, `onstage`, `staged`, `leaving`, `cascade`.
-- `pktype` `captions`, `kinetic`, `typewrite`, `showin`.
+- `pktype` `captions`, `kinetic`, `typewrite`, `showin`, `placetext`.
 - `lookat` over `keyframes` / `between` of boxes for the two camera moves.
 - The little ball movie shown throughout is a real procedure placed with
   `within`, `attime`, `looped`, `during` and `timescaled`: the film uses
