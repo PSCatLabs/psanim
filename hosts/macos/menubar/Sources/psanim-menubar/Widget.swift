@@ -293,6 +293,10 @@ final class Widget: NSObject, NSPopoverDelegate {
             signals[k] = v
             changed = true
         }
+        for (k, v) in f.tracker.texts(prefix: name) where texts[k] != v {
+            texts[k] = v
+            changed = true
+        }
         if changed { markAllDirty() }
         updateStatus()
         return taken
