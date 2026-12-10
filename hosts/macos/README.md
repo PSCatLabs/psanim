@@ -220,7 +220,10 @@ are the first gap's, `samplegap.2` and `samplegap.3` the next, and so on
 earliest of the last readings before it of the signals that have read
 since, as `samplestart` is the latest of their first after it, so with
 signals read at different rates no signal is joined across it (a signal
-read every minute moves it back up to a minute). A movie may join readings
+read every minute moves it back up to a minute). A signal that was silent
+across an earlier gap (its next reading came after a later stop, or was
+taken before it and delivered late) widens that gap too: from its last
+reading before it to its first after it. A movie may join readings
 up to a gap's first value and from its second on. `widgets/monitor.ps`
 draws its sparklines in parts, one either side of each gap, with the gap
 left empty, so after a lock the minute before it is still there; with a

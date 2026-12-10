@@ -422,6 +422,50 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     #expect(fresh.gaps == [SignalLog.Gap(before: 0, after: 4)])
 }
 
+@Test func aSignalThatFirstReadsAfterALaterStopWidensTheEarlierGaps() {
+    // #511: the network reads at 0 and next at 60; memory every second.
+    var log = SignalLog()
+    log.append("net", t: 0, value: 1)
+    for t in 0...9 { log.append("mem", t: Double(t), value: 1) }
+    log.markGap(at: 10)
+    for t in 20...29 { log.append("mem", t: Double(t), value: 1) }
+    #expect(log.gaps == [SignalLog.Gap(before: 9, after: 20)])
+    log.markGap(at: 30)
+    for t in 40...49 { log.append("mem", t: Double(t), value: 1) }
+    #expect(log.gaps == [SignalLog.Gap(before: 9, after: 20), SignalLog.Gap(before: 29, after: 40)])
+    log.markGap(at: 50)
+    log.append("mem", t: 55, value: 1)
+    log.append("net", t: 60, value: 1)
+    // net is joined across none of the three stops: each gap runs from
+    // its reading at 0 to its reading at 60, not where memory's end.
+    #expect(log.gaps == [SignalLog.Gap(before: 0, after: 60), SignalLog.Gap(before: 0, after: 60),
+                         SignalLog.Gap(before: 0, after: 60)])
+    // A signal that read between the stops leaves the earlier gap as it was.
+    var between = SignalLog()
+    for t in 0...9 { between.append("mem", t: Double(t), value: 1) }
+    between.append("net", t: 9, value: 1)
+    between.markGap(at: 10)
+    between.append("mem", t: 20, value: 1)
+    between.append("net", t: 21, value: 1)
+    between.markGap(at: 30)
+    between.append("mem", t: 40, value: 1)
+    between.append("net", t: 60, value: 1)
+    #expect(between.gaps == [SignalLog.Gap(before: 9, after: 21), SignalLog.Gap(before: 20, after: 60)])
+    // Its first reading after the first stop sampled before the second
+    // and delivered after it: the first gap still runs from 0 to it.
+    var late = SignalLog()
+    late.append("net", t: 0, value: 1)
+    late.append("mem", t: 9, value: 1)
+    late.markGap(at: 10)
+    late.append("mem", t: 20, value: 1)
+    late.append("mem", t: 29, value: 1)
+    late.markGap(at: 30)
+    late.append("net", t: 25, value: 1)
+    late.append("mem", t: 40, value: 1)
+    late.append("net", t: 60, value: 1)
+    #expect(late.gaps == [SignalLog.Gap(before: 0, after: 25), SignalLog.Gap(before: 25, after: 60)])
+}
+
 @Test func theGapsAreGivenAsTheSamplegapBank() {
     var log = SignalLog()
     #expect(SampleGaps.signals(log, { $0 }).map(\.0) == ["samplegaps"])

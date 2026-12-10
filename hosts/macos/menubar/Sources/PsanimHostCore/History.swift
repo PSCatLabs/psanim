@@ -29,8 +29,11 @@ public struct SignalLog {
     private var resumed: [String: Double] = [:]
     /// Each signal's newest reading before the gap at `gapAt`.
     private var stopped: [String: Double] = [:]
-    /// The gaps before the one at `gapAt`, oldest first.
-    private var earlier: [Gap] = []
+    /// The gaps before the one at `gapAt`, oldest first, each with the
+    /// time of its stop. A signal that was silent across one and first
+    /// reads after it later (after a later stop, or delivered late) still
+    /// widens it (#511).
+    private var earlier: [(stop: Double, gap: Gap)] = []
 
     /// A gap in the readings: `before` is the last reading before it and
     /// `after` the first after it, so a movie may join readings up to
@@ -58,14 +61,27 @@ public struct SignalLog {
         if let g = gapAt {
             if t < g {
                 // Sampled before the stop, delivered after it.
+                if let s = stopped[name], s < t { widenEarlier(silentFrom: s, until: t) }
                 stopped[name] = max(stopped[name] ?? t, t)
             } else if resumed[name] == nil {
                 resumed[name] = t
                 continuousSince = resumed.values.max()
+                if let s = stopped[name] { widenEarlier(silentFrom: s, until: t) }
             }
         }
         // Dropped in batches, so an append is cheap on average.
         if readings.count >= 2 * capacity { compact() }
+    }
+
+    /// A signal read at `s` and next at `t`: each earlier gap whose stop
+    /// falls between them is one it was silent across, so the gap starts
+    /// no later than `s` and ends no earlier than `t`, as `currentGap`
+    /// does for the signals that have resumed (#511).
+    private mutating func widenEarlier(silentFrom s: Double, until t: Double) {
+        for i in earlier.indices where earlier[i].stop > s && earlier[i].stop <= t {
+            earlier[i].gap.before = min(earlier[i].gap.before, s)
+            earlier[i].gap.after = max(earlier[i].gap.after, t)
+        }
     }
 
     /// The feeds stopped at `t` (sleep, a screen lock): each signal's next
@@ -75,7 +91,9 @@ public struct SignalLog {
     /// not end the gap. A second stop before any reading keeps the first.
     public mutating func markGap(at t: Double) {
         if gapAt == nil || !resumed.isEmpty {
-            if let g = currentGap { earlier = Array((earlier + [g]).suffix(Self.maxGaps - 1)) }
+            if let g = currentGap, let stop = gapAt {
+                earlier = Array((earlier + [(stop, g)]).suffix(Self.maxGaps - 1))
+            }
             gapAt = t
             resumed = [:]
             stopped = [:]
@@ -97,8 +115,9 @@ public struct SignalLog {
     /// the `samplegap` bank, so a movie draws the readings either side of
     /// each as their own lines.
     public var gaps: [Gap] {
-        if let g = currentGap { return earlier + [g] }
-        return earlier
+        let old = earlier.map(\.gap)
+        if let g = currentGap { return old + [g] }
+        return old
     }
 
     /// Where the readings a movie may join start: the first reading after
