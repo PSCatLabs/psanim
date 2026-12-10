@@ -852,7 +852,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         };
         let track = sounds.render(total as f64 / meta.fps, bed);
         mixed = encoder
-            .finish_with_mix(format, named.is_some(), &track, mix::RATE)
+            .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE)
             .map_err(Fail::Output)?;
     }
     if !sounds.is_empty() && !mixed && !c.quiet {

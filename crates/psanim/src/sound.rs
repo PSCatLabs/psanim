@@ -117,8 +117,9 @@ impl Sounds {
 }
 
 /// A movie's sounds not yet taken: at most [`MAX_SOUNDS`], the oldest
-/// dropped first (a ring, so a host that never takes them, as `render`
-/// before the mix, pays nothing per sound once it is full).
+/// dropped first (a ring, so a host that never takes them, as the movie
+/// `render --contact-sheet` draws its sheet with, pays nothing per sound
+/// once it is full).
 #[derive(Debug, Default)]
 pub(crate) struct Outbox {
     /// Each sound with the tick that made it.

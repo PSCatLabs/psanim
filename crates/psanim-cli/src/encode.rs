@@ -275,14 +275,33 @@ impl Soundtrack {
         f + "[a]"
     }
 
+    /// How many channels the file's first audio stream has, from `ffprobe`.
+    fn channels(&self) -> Option<u32> {
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "a:0"])
+            .args(["-show_entries", "stream=channels", "-of", "csv=p=0"])
+            .arg(&self.path)
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    }
+
     /// The soundtrack as it is muxed (lined up, padded, cut and faded as
     /// [`Soundtrack::filter`] has it), decoded to interleaved stereo at
     /// `rate`: what `render` mixes a movie's sounds over (#475).
     pub fn decode(&self, rate: u32) -> Result<Vec<f32>, String> {
+        let mut chain = self.filter_on(0);
+        if self.channels() == Some(1) {
+            // A mono file on both sides at its own level, as a player plays
+            // the mono track muxed without sounds: ffmpeg's own upmix would
+            // put it 3 dB down on each.
+            chain.truncate(chain.len() - "[a]".len());
+            chain += ",pan=stereo|c0=c0|c1=c0[a]";
+        }
         let out = Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-i"])
             .arg(&self.path)
-            .args(["-filter_complex", &self.filter_on(0), "-map", "[a]"])
+            .args(["-filter_complex", &chain, "-map", "[a]"])
             .args(["-f", "f32le", "-ac", "2", "-ar", &rate.to_string(), "-"])
             .stdin(Stdio::null())
             .output()
@@ -608,8 +627,9 @@ impl Encoder {
         }
     }
 
-    /// Finish the video with `mix` as its sound in place of any soundtrack
-    /// it was started with: interleaved stereo at `rate` (#475). ffmpeg
+    /// Finish the video at `out` (the path [`Encoder::start`] was given)
+    /// with `mix` as its sound in place of any soundtrack it was started
+    /// with: interleaved stereo at `rate` (#475). ffmpeg
     /// has finished the pictures by then; a second ffmpeg copies them as
     /// they are and encodes `mix` beside them into a file of its own,
     /// which then takes the target's place, so the target is the video
@@ -619,6 +639,7 @@ impl Encoder {
         self,
         format: Format,
         named: bool,
+        out: &Path,
         mix: &[f32],
         rate: u32,
     ) -> Result<bool, String> {
@@ -632,8 +653,10 @@ impl Encoder {
         if video.path() == video.target() {
             return Ok(false);
         }
-        let staged = Staged::create(video.target())
-            .map_err(|e| format!("cannot write {}: {e}", video.target().display()))?;
+        // Named as the first was, from the path asked for: its extension
+        // names the container when `--format` does not.
+        let staged =
+            Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
         let mut cmd = Command::new("ffmpeg");
         cmd.args(mux_args(format, named, video.path(), rate, staged.path()));
         let mut second = Encoder::Ffmpeg(FfmpegJob::spawn(

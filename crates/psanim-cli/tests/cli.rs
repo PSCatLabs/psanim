@@ -722,6 +722,24 @@ fn render_mixes_the_sounds_a_step_makes_once_each_where_they_play() {
     assert_eq!(code, 0, "{r}");
     assert_eq!(r["audio"]["codec"], "aac", "{r}");
     assert_eq!(r["sounds"]["count"], 3, "{r}");
+    // The mono soundtrack is on both sides at its own level (its clicks
+    // peak at 20000 / 32768), not 3 dB down as ffmpeg's upmix would have it.
+    let pcm = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&out)
+        .args(["-t", "0.1", "-f", "f32le", "-ac", "2", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    let peak = pcm
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .fold(0f32, |m, b| m.max(f32::from_le_bytes(*b).abs()));
+    assert!(
+        (peak - 0.61).abs() < 0.06,
+        "the soundtrack's click peaks at {peak}"
+    );
     let got = click_onsets_apart(&out, 0.1);
     let want = [
         0.0,

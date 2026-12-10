@@ -232,10 +232,14 @@ psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice 
   for a movie that made none. `"audio"` still describes only `--audio`.
 
 Measured on a three-ball version of the example (60 ticks a second,
-one ball sounding per render, the decoded film's onsets against the
-ticks' times): each thud started within 1.6 ms of where the rule puts
-it, at 24, 30 and 60 fps, never before the frame that shows the
-landing and at most a frame after it. The test
+one ball sounding per render, the decoded MP4's onsets against the
+times the step printed for its thuds), at 24, 30 and 60 fps: the big
+and the small ball's thuds (19 a render) each started within 2.1 ms of
+where the rule puts them, which is as fine as the onset finder reads
+an AAC track, and so between the frame that shows the landing and the
+frame after it. The middle ball's last thuds come 0.1 s apart while
+its 61 Hz thud before still rings, which the finder cannot pull apart;
+its first four, in silence, start where the rule puts them. The test
 `render_mixes_the_sounds_a_step_makes_once_each_where_they_play` holds
 the same for a click every 0.75 s, in MP4 and WebM, with `--from`, over a
 soundtrack, and for a persistent movie.
