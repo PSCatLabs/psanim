@@ -862,7 +862,8 @@ out (design notes)"), voiced by the engine's built-in voices (#474,
 `volume` (0 to 1, default 0.6) is the mix's gain; `sounds` maps a
 sound's name to a file (relative to the config; its first 10 s, the
 channels' mean, resampled to the output's rate by straight lines),
-used before a built-in voice of that name. A name in neither is silence
+used before a built-in voice of that name; of the sound's options only
+`/Gain` and `/Pan` apply to a file. A name in neither is silence
 and one line on stderr. `examples/sound.json` is a metronome
 (`examples/metronome.ps`): a knock and three ticks a bar, panned left
 and right in turn, each with a flash of its dot and of a wide bar.

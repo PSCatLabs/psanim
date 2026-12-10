@@ -288,7 +288,7 @@ widget plays them only if you turn sound on:
 |---|---|
 | `on` | `true` plays the program's sounds. Default `false`. |
 | `volume` | 0 to 1 (default 0.6), for all of this widget's sounds. |
-| `sounds` | Your own sound files, by the name the program gives: `{ "thud": "thud.wav" }` plays `thud.wav` (relative to the folder `widgets.json` is in) where the program says `/thud`. Any other name plays psanim's built-in sound of that name (`click`, `tick`, `thud`, `knock`, `pluck`, `chime`, `tone`, `glide`, `whoosh`); a name that is neither is silent, with a message. |
+| `sounds` | Your own sound files, by the name the program gives: `{ "thud": "thud.wav" }` plays `thud.wav` (relative to the folder `widgets.json` is in) where the program says `/thud`, at the program's loudness and place left or right (its other options, such as pitch, are for the built-in sounds). Any other name plays psanim's built-in sound of that name (`click`, `tick`, `thud`, `knock`, `pluck`, `chime`, `tone`, `glide`, `whoosh`); a name that is neither is silent, with a message. |
 
 Only the view you are using sounds: the full-screen view, else the open
 panel, else the desktop window. The menu bar's small picture never does.
