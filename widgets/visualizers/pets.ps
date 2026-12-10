@@ -133,7 +133,15 @@ ifelse
       pstep 2 mul mul
     } { pq 16 sub 2 div 1 min 1 sub pstep mul } ifelse
   } ifelse def
-  /walklean pq 0 lt { 0 } { kin 1 sub pdir 1 e sub mul kin pdir e mul add 0.06 mul } ifelse def
+  /walklean pq 0 lt { 0 } {
+    pq 16 lt { kin 1 sub pdir 1 e sub mul kin pdir e mul add } { 15 pdir 1 e sub mul } ifelse 0.06 mul
+  } ifelse def
+  % into and out of the parade: 0 to 1 over 0.35 s from the beat that
+  % starts it (pairs to the line) and from the beat that ends it (the line
+  % to the dance); 1 at any other time
+  /pin form 3 eq kin 0 eq and quiet not and def
+  /pout form 0 eq pat 0 gt and kin 0 eq and quiet not and def
+  /ta pin pout or { since 0.35 div 0 max 1 min /cubic-out ease } { 1 } ifelse def
 } def
 % i petx x: where pet i stands, before partners close in
 /petx { 2.5 sub gap mul 180 add sh add } def
@@ -141,8 +149,10 @@ ifelse
 /pclose {
   form 2 eq {
     kin 0 gt quiet or { 1 } { since 0.4 div 0 max 1 min /cubic-out ease } ifelse
-  } { 0 } ifelse
+  } { pin { 1 ta sub } { 0 } ifelse } ifelse
 } def
+% i petxc x: where pet i stands
+/petxc { dup petx exch 2 mod 0 eq { 1 } { -1 } ifelse cl 7 mul mul add } def
 
 % ---- poses ---------------------------------------------------------------
 /idlepose {
@@ -157,6 +167,25 @@ ifelse
 } def
 % pose k v pset pose: put, leaving the pose
 /pset { 2 index 3 1 roll put } def
+% pose n pairpose pose: partners (n the beat): the left one mirrors the
+% right, both lean in, and on every other beat their inner hands meet
+/pairpose {
+  /pn exch def
+  /left pi 2 mod 0 eq def
+  left {
+    dup /ArmL get exch dup /ArmR get /ArmL exch pset exch /ArmR exch pset
+    dup /Look get neg /Look exch pset
+  } if
+  dup /Lean get 0.4 mul left { 0.1 } { -0.1 } ifelse add /Lean exch pset
+  pn 2 mod 1 eq { left { /ArmR 84 pset } { /ArmL 84 pset } ifelse } if
+} def
+% pose paradepose pose: arms out, hands linked, leaning into the walk (the
+% end pets' outer hands, holding no one, stay down)
+/paradepose {
+  pi 0 eq { 18 } { 88 } ifelse /ArmL exch pset
+  pi 5 eq { 18 } { 88 } ifelse /ArmR exch pset
+  dup /Lean get 0.3 mul walklean add /Lean exch pset
+} def
 % i petpose pose
 /petpose {
   /pi exch def
@@ -176,24 +205,13 @@ ifelse
     step dup length 4 add dict copy
     % hops scaled to the beat's loudness: a soft beat is a small bounce
     dup /Hop get loud 0.5 div 1 min 0.3 max mul 1.6 mul /Hop exch pset
-    form 2 eq {
-      % partners: the left one mirrors the right, both lean in, and on
-      % every other beat their inner hands meet
-      /left pi 2 mod 0 eq def
-      left {
-        dup /ArmL get exch dup /ArmR get /ArmL exch pset exch /ArmR exch pset
-        dup /Look get neg /Look exch pset
-      } if
-      dup /Lean get 0.4 mul left { 0.1 } { -0.1 } ifelse add /Lean exch pset
-      nb 2 mod 1 eq { left { /ArmR 84 pset } { /ArmL 84 pset } ifelse } if
-    } if
+    form 2 eq { nb pairpose } if
     form 3 eq {
-      % the parade: arms out, hands linked, leaning into the walk
-      % (the end pets' outer hands, holding no one, stay down)
-      pi 0 eq { 18 } { 88 } ifelse /ArmL exch pset
-      pi 5 eq { 18 } { 88 } ifelse /ArmR exch pset
-      dup /Lean get 0.3 mul walklean add /Lean exch pset
+      % into the parade: from the pairs' pose (as of the beat before)
+      pin { dup dup length dict copy nb 1 sub pairpose exch paradepose ta blendpose } { paradepose } ifelse
     } if
+    % out of it: from the parade's pose
+    pout { dup dup length dict copy paradepose exch ta blendpose } if
     % the head's sway in time with the beat
     dup /Lean get sway 0.05 mul add /Lean exch pset
     % no heard beat for two beats (or none yet): stand at ease, awake
@@ -439,19 +457,25 @@ ifelse
 % the parade's linked hands: from each pet's right hand to the next one's
 % left, each half in its own pet's colour
 /links {
-  form 3 eq quiet not and {
+  form 3 eq pout or quiet not and {
     /hy floory pp0 /Hop get cy add 0.1 sub S mul add def
-    % reaching from each hand: let go as they settle, joined as they wake
-    /lu 1 settle 4 mul sub 0 max wake dup mul mul 0.3 sub 0.7 div def
-    /reach gap 44 sub 2 div lu mul def
+    % reaching from each hand: let go as they settle, joined as they wake,
+    % reaching once the arms are nearly out as the line forms, and letting
+    % go before they come down as it ends (a stub under 1 px is not drawn)
+    /lu 1 settle 4 mul sub 0 max wake dup mul mul 0.3 sub 0.7 div
+      pin { ta 0.6 sub 0.4 div 0 max mul } if pout { 1 ta 0.35 div sub 0 max mul } if def
     0.3 S mul setlinewidth 1 setlinecap
     lu 0 gt {
       0 1 4 { /i exch def
-        /xa i petx def
+        /xa i petxc def
+        /xb i 1 add petxc def
+        /reach xb xa sub 44 sub 2 div 0 max lu mul def
+        reach 1 ge {
         species i get /Body get 0.9 scale3 setrgbcolor
         xa 22 add hy moveto reach 0 rlineto stroke
         species i 1 add get /Body get 0.9 scale3 setrgbcolor
-        xa gap add 22 sub hy moveto reach neg 0 rlineto stroke
+        xb 22 sub hy moveto reach neg 0 rlineto stroke
+        } if
       } for
     } if
   } if
@@ -466,7 +490,7 @@ ifelse
   links
   0 1 5 { /i exch def
     /pose i 0 eq { pp0 } { i petpose } ifelse def
-    /x i petx cl 7 mul i 2 mod 0 eq { 1 } { -1 } ifelse mul add def
+    /x i petxc def
     x pose i drawpet
     % a z once the eyes have shut, coming in as they drop off
     /za quiet { 1 } { settle 0.6 sub 2.5 mul 0 max } ifelse def
