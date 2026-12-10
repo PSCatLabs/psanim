@@ -416,3 +416,105 @@ fn the_body_sees_its_callers_operands_and_must_close_what_it_opens() {
     let e = error_of(&scene("/k { beginlayer 0 0 5 5 rectfill } cachedlayer"), 0);
     assert!(e.to_string().contains("left a layer open"), "{e}");
 }
+
+/// Each frame's steps under a step cap (`None` where the frame failed),
+/// rendering `order` on one movie (or each frame on a fresh one, a cold
+/// seek), with `budget` bytes of cache and verification on or off.
+fn steps_in(
+    src: &str,
+    max_steps: u64,
+    order: &[u64],
+    fresh: bool,
+    budget: Option<usize>,
+    verify: bool,
+) -> Vec<(u64, Option<u64>)> {
+    let mut opts = Options::default();
+    opts.budget.frame = psanim::Limits::none().with_max_steps(max_steps);
+    let open = || {
+        let mut m = Movie::load(src, &opts).unwrap_or_else(|e| panic!("{e}"));
+        if let Some(b) = budget {
+            m.set_layer_cache_bytes(b);
+        }
+        m.set_layer_cache_verify(verify);
+        m
+    };
+    let mut m = open();
+    let mut out: Vec<(u64, Option<u64>)> = order
+        .iter()
+        .map(|&k| {
+            if fresh {
+                m = open();
+            }
+            let ok = m.render_frame(k).is_ok();
+            (k, ok.then(|| m.last_frame_steps()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn what_a_frame_is_charged_does_not_depend_on_what_the_cache_holds() {
+    // #545: a kept picture is charged what drawing it cost, so a step cap
+    // passes or fails the same frames however they are reached.
+    let src = pure();
+    let n = load(&src, None).meta().frames;
+    let forward: Vec<u64> = (0..n).collect();
+    let backward: Vec<u64> = (0..n).rev().collect();
+    let roomy = 1 << 40;
+    let played = steps_in(&src, roomy, &forward, false, None, false);
+    assert!(played.iter().all(|f| f.1.is_some()), "{played:?}");
+    for (what, got) in [
+        (
+            "in reverse",
+            steps_in(&src, roomy, &backward, false, None, false),
+        ),
+        (
+            "each a cold seek",
+            steps_in(&src, roomy, &forward, true, None, false),
+        ),
+        (
+            "never kept",
+            steps_in(&src, roomy, &forward, false, Some(0), false),
+        ),
+        (
+            "evicting",
+            steps_in(&src, roomy, &forward, false, Some(60_000), false),
+        ),
+        (
+            "verified (check)",
+            steps_in(&src, roomy, &forward, false, None, true),
+        ),
+    ] {
+        assert_eq!(got, played, "{what}");
+    }
+    let mut opts = Options::default();
+    opts.budget.frame = psanim::Limits::none().with_max_steps(roomy);
+    let mut on4 = Vec::new();
+    render::render_frames(&src, &opts, &forward, 4, |r| {
+        on4.push((r.index, Some(r.steps)));
+        Ok(())
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    on4.sort();
+    assert_eq!(on4, played, "on four threads");
+
+    // A cap below what drawing the strokes costs: the frames that show
+    // them fail in every order, the others pass in every order.
+    let most = played.iter().filter_map(|f| f.1).max().unwrap();
+    let least = played.iter().filter_map(|f| f.1).min().unwrap();
+    let tight = (most + least) / 2;
+    let a = steps_in(&src, tight, &forward, false, None, false);
+    let fails: Vec<u64> = a.iter().filter(|f| f.1.is_none()).map(|f| f.0).collect();
+    assert!(!fails.is_empty() && fails.len() < a.len(), "{a:?}");
+    assert_eq!(
+        steps_in(&src, tight, &backward, false, None, false),
+        a,
+        "in reverse"
+    );
+    assert_eq!(
+        steps_in(&src, tight, &forward, true, None, false),
+        a,
+        "cold"
+    );
+}

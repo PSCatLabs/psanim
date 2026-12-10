@@ -31,6 +31,9 @@
 //! - The canvas is swapped out and back on a hit as on a miss: a swap drops
 //!   PSCat's 16-bit fill shadow, and a later translucent fill rounds from
 //!   whatever the shadow holds.
+//! - Under a step cap nothing is kept and every call draws (#545): a hit
+//!   runs nothing and so is charged no steps, where a miss is charged the
+//!   body, and a cap would pass or fail a frame by what the cache held.
 //! - `Movie::set_layer_cache_verify` draws the body on a hit too and fails
 //!   if its pixels differ from the kept ones: a key that does not cover
 //!   what the body draws is found, not shipped. `psanim check` turns it on.
@@ -395,7 +398,13 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let mut c = ctx.borrow_mut();
         let cache = &mut c.layer_cache;
         let kept = cache.get(&key);
-        let hit = kept.is_some() && !cache.verify;
+        // Under a step cap every picture is drawn (#545): a hit runs no
+        // procedure, so it would be charged nothing where a miss is charged
+        // the procedure, and a cap would pass or fail a frame by what the
+        // cache happened to hold. PSCat gives an operator no exact count of
+        // the steps run so far, so a hit cannot be charged what its miss
+        // cost instead.
+        let hit = kept.is_some() && !cache.verify && i.limits().max_steps.is_none();
         cache.note(hit);
         if hit {
             cache.place = kept;
@@ -530,7 +539,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "cachedlayer's procedure drew a different picture under a key it drew before: the key must name everything the procedure draws from (the stroke, its seed and options); the graphics state and the component instance are added for you",
             );
         }
-        if pure {
+        // Nothing is kept under a step cap: it would never be put down.
+        if pure && i.limits().max_steps.is_none() {
             c.layer_cache.insert(d.key, raster.clone());
         }
         c.layer_cache.place = Some(raster);

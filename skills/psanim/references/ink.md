@@ -90,7 +90,9 @@ newpath 70 180 moveto 220 300 400 60 570 180 curveto
   makes the frame timings `check` prints for a film that uses
   `cachedlayer` uncached: the body is built on every frame, as if the
   word were not there. Time such a film with `psanim bench`, which keeps
-  the pictures.
+  the pictures. Under a step cap (`--max-steps`, `--untrusted`, the
+  browser player) nothing is kept either, so a cap passes or fails the
+  same frames however they are reached.
 - **The body must not depend on the moment.** One that reads the clock, a
   signal or `rand` is drawn every time and never kept. It starts with no
   current path, forgets what it defines, must leave the operand and

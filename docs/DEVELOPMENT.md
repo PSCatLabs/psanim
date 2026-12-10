@@ -424,7 +424,9 @@ Full reasoning in `docs/architecture.md`.
    budget 0, with eviction and on four threads, and compare. What
    `cellsteps` charges the budgets is a function of its operands too, not
    of what its cache holds (#93), so a budget passes or fails the same
-   frames in any order.
+   frames in any order. `cachedlayer` keeps nothing under a step cap
+   (#545): PSCat gives an operator no exact count of the steps run so
+   far, so a kept picture could not be charged what drawing it cost.
 2. **Time scopes are host state**, a stack in `Ctx`; combinators are
    `native-decide + PostScript-exec` pairs because a native operator
    cannot call a procedure. The prelude never `begin`s a dictionary

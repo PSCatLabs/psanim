@@ -224,6 +224,8 @@
 % not kept. It runs inside save/restore, rand is put back after it, and it
 % must leave the operand and dictionary stacks as it found them, so a kept
 % picture, which runs nothing, leaves the interpreter as a drawn one does.
+% Under a step cap nothing is kept, so a frame's charge does not depend on
+% the cache (#545).
 /.cachestate {
   currentdash currentlinecap currentlinejoin currentmiterlimit currentflat
   rrand
