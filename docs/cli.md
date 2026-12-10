@@ -229,8 +229,8 @@ Epicycles: 1280x720 units, 22s at 30 fps = 660 frames, pure
 
 Warnings: every frame blank; blank frames in the middle; a slow start or
 early end; nothing moves (no sampled frame differs from the next, nor
-from the sample before: typing that changes in steps between samples
-moves); a cut (a change that fills the frame); a write
+from the sample before, and no pair the scan for pops looked at changes:
+typing that changes in steps between samples moves); a cut (a change that fills the frame); a write
 into a string made in setup; for a `/Loop true` movie, a join whose step
 is larger than the steps beside it and than the film's other big steps;
 code before `animation` that prints or takes more than 50 ms; a blank

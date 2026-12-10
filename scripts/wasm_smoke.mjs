@@ -23,7 +23,8 @@ console.log(`psanim.wasm: ${bytes.length} bytes, ${mb.toFixed(2)} MB of ${BUDGET
 assert.ok(mb <= BUDGET_MB, `psanim.wasm is ${mb.toFixed(2)} MB, over the ${BUDGET_MB} MB budget`);
 assert.ok(gzMb <= BUDGET_GZ_MB, `psanim.wasm is ${gzMb.toFixed(2)} MB gzipped, over the ${BUDGET_GZ_MB} MB budget`);
 // The docs give the size as "about X MB, Y MB gzipped" (or "compressed"):
-// each must say it at least once, within half a megabyte of what was built.
+// each must say it at least once, within 0.5 MB of what was built (0.3 MB
+// gzipped; Node's zlib reads about 0.08 MB above gzip -9).
 for (const doc of ["docs/wasm.md", "docs/widgets-guide/web.md", "npm/README.md"]) {
   const text = readFileSync(new URL(`../${doc}`, import.meta.url), "utf8");
   const said = [...text.matchAll(/about\s+(\d+(?:\.\d+)?)\s+MB,\s+(\d+(?:\.\d+)?)\s+MB\s+(?:gzipped|compressed)/g)];

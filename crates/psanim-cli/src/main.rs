@@ -1142,7 +1142,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let moving = samples.iter().filter(|s| s.motion > 1e-5).count()
         + scan.pair_motions().iter().filter(|m| **m > 1e-5).count();
     if samples.len() > 1 && moving == 0 && !steps {
-        warnings.push("nothing moves: every sampled frame equals the one after it and they are all the same picture (does the scene read `now`?)".into());
+        warnings.push("nothing moves: every sampled frame equals the one after it, they are all the same picture, and the scan for pops saw no change (does the scene read `now`?)".into());
     }
     let mut motions: Vec<f64> = samples
         .iter()
