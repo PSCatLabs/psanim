@@ -27,6 +27,18 @@
 //            most 2). Changing it reopens the movie at the new size, so a
 //            page can cap the render size of a widget it shows large
 //            (web/visualizers.html does)
+//   fill     the widget fills the box the page gives it (its CSS width and
+//            height; 100% of its container's by default, 2:1 when the
+//            container has no height of its own), and gives the movie the
+//            box's shape: a movie that takes `/Aspect` (a visualizer: docs/
+//            widgets-guide/writing.md, "The shape") is given the box's width
+//            over its height as its `Aspect` param, and opened again when
+//            the box's shape changes (0.3 s after a resize stops), so it lays
+//            itself out to fill it. A box of the movie's own shape gives none,
+//            and an `Aspect` in `params` wins. A movie that takes no `Aspect`
+//            is not opened again for a new shape (a stateful one would start
+//            over): it keeps its own shape, centred in the box. A picture
+//            within 1% of the box's shape is stretched over the whole box.
 //   wasm     URL of psanim.wasm (default: beside this file)
 //   thread   worker  render in a Worker of its own, off the page's main
 //                    thread (the default where the browser has
@@ -86,7 +98,7 @@
 // waiting (for a gesture), starting, listening, denied, error, stopped).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings } from "./widget-core.js";
+import { pointerReadings, fillsBox } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** audio-feed.js, loaded on first use (fetched as soon as a widget has an
@@ -112,6 +124,9 @@ const css = `
    would grow it on every resize. */
 :host(:focus-visible) { outline: 2px solid #ffc94d; outline-offset: 2px; }
 canvas { display: block; width: 100%; height: auto; }
+/* fill: the page gives the box; the canvas is placed in it from the script. */
+:host([fill]) { display: block; width: 100%; height: 100%; aspect-ratio: 2; overflow: hidden; }
+:host([fill]) canvas { position: absolute; }
 .err { position: absolute; inset: 0; margin: 0; padding: 8px; overflow: auto; background: rgba(60, 12, 16, 0.94);
        color: #ffd9d4; white-space: pre-wrap; font: 11px/1.4 ui-monospace, Menlo, monospace; }
 .err:empty { display: none; }
@@ -122,7 +137,7 @@ canvas { display: block; width: 100%; height: auto; }
 `;
 
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params", "audio", "scale"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill"];
 
   constructor() {
     super();
@@ -138,6 +153,8 @@ export class PsAnimWidget extends HTMLElement {
     this.audioHeld = false;         // this widget holds the feed running
     this.driver = null;             // the engine, in the page or in a Worker
     this.meta = null;
+    this.shape = null;              // fill: { own, takes } of the program as it is (openMovie)
+    this.boxAspect = null;          // fill: the Aspect the movie was opened with for its box, or null
     this.signals = new Map();       // the page's own signals, kept across reopens
     this.eventNames = new Set();    // event tracks used so far
     this.pointer = { x: 0, y: 0, down: 0, hover: 0, key: 0 };
@@ -372,8 +389,14 @@ export class PsAnimWidget extends HTMLElement {
       this.fetching = null;   // a src still on its way is superseded
       this._entry = value;
       this._source = null;
+      this.shape = null;
       this.#open();
+    } else if (name === "fill") {
+      this.shape = null;
+      this.#layout();
+      if (this._source || this._entry) this.#open();
     } else if (name === "params" && (this._source || this._entry)) {
+      this.shape = null;      // other params, maybe another shape
       this.#open();
     } else if (name === "scale" && (this._source || this._entry) && !this.fetching) {
       // Not while a new src is being fetched: it opens at this scale when it
@@ -392,6 +415,7 @@ export class PsAnimWidget extends HTMLElement {
     this.fetching = null;
     this._source = text;
     this._entry = null;
+    this.shape = null;
     this.#open();
   }
 
@@ -529,7 +553,12 @@ export class PsAnimWidget extends HTMLElement {
       const text = this._entry ? null : this._source;
       if (!this._entry && !text) return;
       let scale = Number(this.getAttribute("scale"));
-      const want = (this.clientWidth || 0) * Math.min(devicePixelRatio || 1, 2);
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      const want = (this.clientWidth || 0) * dpr;
+      // fill: the box, when it has a size (a hidden one has none: the
+      // movie opens at its own shape, and again once the box has one).
+      const fill = this.hasAttribute("fill");
+      const box = fill && this.clientWidth > 0 && this.clientHeight > 0 ? [this.clientWidth, this.clientHeight] : null;
       // No frames while the movie opens: one sent now would be drawn after
       // the open, from the old movie's clock, and its timeout would count
       // the open's time as its own.
@@ -537,12 +566,16 @@ export class PsAnimWidget extends HTMLElement {
       openedOn = this.driver;
       const opened = await this.#guard(this.driver.open({
         text, entry: this._entry, params: this.params, scale: scale > 0 ? scale : null, want,
+        wantHeight: box ? box[1] * dpr : 0, box, shape: box ? this.shape : null,
       }), "opening the movie");
       if (generation !== this.generation || !this.isConnected) return;
       this.scale = opened.scale;
       this.meta = opened.meta;
+      if (box) this.shape = opened.shape ?? null;
+      this.boxAspect = opened.aspect ?? null;
       // The canvas's pixel size is set where it is drawn; its shape here.
       this.canvas.style.aspectRatio = `${this.meta.pixel_width} / ${this.meta.pixel_height}`;
+      this.#layout();
       this.err.textContent = "";
       this.t0 ??= performance.now();   // a reopen keeps the widget's clock
       this.lastFrame = -1;
@@ -554,6 +587,8 @@ export class PsAnimWidget extends HTMLElement {
       this.dispatchEvent(new CustomEvent("psanim-load", { detail: this.meta }));
       this.#printed(opened.printed, "setup");
       this.#wake();
+      // The box may have changed while it opened.
+      if (fill) queueMicrotask(() => this.#resized());
     } catch (e) {
       if (e?.closed) return;
       // A timeout stops the Worker that was stuck, even when a newer open
@@ -575,11 +610,76 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   #resized() {
-    if (!this.meta || this.hasAttribute("scale")) return;
-    const want = this.clientWidth * Math.min(devicePixelRatio || 1, 2);
-    if (!(want > 0) || Math.abs(want - this.meta.pixel_width) < this.meta.pixel_width * 0.15) return;
+    this.#layout();
+    if (!this.#wantsReopen()) return;
     clearTimeout(this.resizeTimer);
-    this.resizeTimer = setTimeout(() => this.#open(), 200);
+    // fill: a new shape opens the movie again, so wait for the resize to
+    // stop (the macOS host waits 0.3 s too).
+    this.resizeTimer = setTimeout(() => { if (this.#wantsReopen()) this.#open(); }, this.hasAttribute("fill") ? 300 : 200);
+  }
+
+  /** Whether the box asks for another open: for its size (without
+   * `scale`, 15% off the pixels drawn), and with `fill` for its shape (a
+   * movie that takes `Aspect`, 1% off the shape it was opened at). */
+  #wantsReopen() {
+    if (!this.meta || this.fetching || !(this._source || this._entry)) return false;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const pw = this.meta.pixel_width;
+    if (!this.hasAttribute("fill")) {
+      if (this.hasAttribute("scale")) return false;
+      const want = this.clientWidth * dpr;
+      return want > 0 && Math.abs(want - pw) >= pw * 0.15;
+    }
+    // An open under way read the box as it was: it looks again when it is done.
+    if (this.opening != null) return false;
+    const bw = this.clientWidth, bh = this.clientHeight;
+    if (!(bw > 0 && bh > 0)) return false;   // hidden: nothing to fit
+    let given = false;
+    try { given = Object.hasOwn(this.params, "Aspect"); } catch { return false; }   // params that are not JSON fail at the open
+    if (!given) {
+      if (!this.shape) return true;          // opened with no box: learn its shape now
+      if (this.shape.takes) {
+        const fits = fillsBox(this.shape.own, bw, bh);
+        if (fits !== (this.boxAspect == null)) return true;
+        if (!fits && !fillsBox(this.boxAspect, bw, bh)) return true;
+      }
+    }
+    if (this.hasAttribute("scale")) return false;
+    // The pixels across that an open would draw: the picture fitted in the
+    // box, at most 2 a unit, at least 0.05 (openMovie's limits).
+    const ar = this.meta.width / this.meta.height;
+    const cssW = fillsBox(ar, bw, bh) || bw / bh <= ar ? bw : bh * ar;
+    const target = Math.max(0.05 * this.meta.width, Math.min(cssW * dpr, 2 * this.meta.width));
+    return Math.abs(target - pw) >= pw * 0.15;
+  }
+
+  /** fill: place the canvas in the box, the picture's shape, centred;
+   * stretched over the whole box when it is within 1% of its shape. */
+  #layout() {
+    const st = this.canvas.style;
+    if (!this.hasAttribute("fill")) {
+      if (st.position) Object.assign(st, { position: "", left: "", top: "", width: "", height: "" });
+      return;
+    }
+    const bw = this.clientWidth, bh = this.clientHeight;
+    if (!this.meta || !(bw > 0 && bh > 0)) return;
+    const ar = this.meta.width / this.meta.height;
+    let w = bw, h = bh;
+    if (!fillsBox(ar, bw, bh)) {
+      if (bw / bh > ar) w = bh * ar;
+      else h = bw / ar;
+    }
+    Object.assign(st, { position: "absolute", left: `${(bw - w) / 2}px`, top: `${(bh - h) / 2}px`, width: `${w}px`, height: `${h}px` });
+  }
+
+  /** fill: whether the movie takes `/Aspect` (null until it is known). */
+  get takesAspect() {
+    return this.shape ? this.shape.takes : null;
+  }
+
+  /** fill: the `Aspect` the movie was given for its box, or null for none. */
+  get aspect() {
+    return this.boxAspect;
   }
 
   #fail(e) {

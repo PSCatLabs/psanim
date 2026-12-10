@@ -2,13 +2,42 @@
 // engine, wherever the engine runs (in the page, or in the element's
 // Worker: widget-worker.js).
 
+/** A picture this near a box's shape fills it (it is stretched over the
+ * whole box): a canvas is whole units, so a picture made to a box's shape
+ * can be a hair off it. The macOS host's `fillTolerance`. */
+export const FILL_TOLERANCE = 0.01;
+
+/** Whether a picture of shape `aspect` (width over height) fills a box
+ * `w` by `h`, within FILL_TOLERANCE. */
+export function fillsBox(aspect, w, h) {
+  if (!(aspect > 0 && w > 0 && h > 0)) return false;
+  const s = w / h;
+  return Math.abs(aspect - s) / s <= FILL_TOLERANCE;
+}
+
+/** The `Aspect` param for a box `w` by `h`: its width over its height, to
+ * six places (as the macOS host passes it). */
+export function aspectParam(w, h) {
+  return Math.round((w / h) * 1e6) / 1e6;
+}
+
 /**
  * Open a widget's movie on `engine` and size `canvas` to it.
- * `o`: { text, entry, params, scale, want }: the program text or a catalog
- * entry's name; its params; pixels per canvas unit, or none to fit `want`
- * device pixels across, at most `maxScale` pixels per unit (2 unless
- * given). Returns { meta, scale, printed }: `printed` is what the program
- * printed while it opened (the code before `animation` and the setup).
+ * `o`: { text, entry, params, scale, want, wantHeight, box, shape }: the
+ * program text or a catalog entry's name; its params; pixels per canvas
+ * unit, or none to fit `want` device pixels across (and, given
+ * `wantHeight`, that many down: the picture fits inside both), at most
+ * `maxScale` pixels per unit (2 unless given).
+ * `box` ([width, height], a widget with `fill`): the box the picture
+ * fills. A movie that takes `/Aspect` (it asks for it in its setup) is
+ * given the box's shape as its `Aspect` param, unless it is its own shape
+ * already (within FILL_TOLERANCE) or `params` has an `Aspect`. `shape`
+ * ({ own, takes }: the movie's shape with no `Aspect` given, and whether
+ * it takes one), when an earlier open found it; else a probe finds it.
+ * Returns { meta, scale, printed, shape, aspect }: `printed` is what the
+ * program printed while it opened (the code before `animation` and the
+ * setup); `shape` as above (null without `box`), `aspect` the `Aspect`
+ * given for the box (null for none).
  */
 export function openMovie(engine, canvas, o) {
   let text = o.text;
@@ -17,17 +46,34 @@ export function openMovie(engine, canvas, o) {
     if (text == null) throw new Error(`no catalog entry named ${o.entry}`);
   }
   if (!text) throw new Error("the widget has no program");
-  const params = o.params ?? {};
+  let params = o.params ?? {};
+  let shape = null;
+  let aspect = null;
+  if (o.box && !Object.hasOwn(params, "Aspect")) {
+    shape = o.shape ?? null;
+    if (!shape) {
+      const own = engine.open(text, { scale: 0.05, params });
+      engine.takePrinted();   // printed again by the open below
+      shape = { own: own.width / own.height, takes: Object.hasOwn(own.params ?? {}, "Aspect") };
+    }
+    const [w, h] = o.box;
+    if (shape.takes && !fillsBox(shape.own, w, h)) {
+      aspect = aspectParam(w, h);
+      params = { ...params, Aspect: aspect };
+    }
+  }
   let scale = o.scale;
   if (!(scale > 0)) {
     const probe = engine.open(text, { scale: 0.05, params });
     const want = o.want || probe.width;
-    scale = Math.max(0.05, Math.min(o.maxScale > 0 ? Math.min(2, o.maxScale) : 2, want / probe.width));
+    let fit = want / probe.width;
+    if (o.wantHeight > 0) fit = Math.min(fit, o.wantHeight / probe.height);
+    scale = Math.max(0.05, Math.min(o.maxScale > 0 ? Math.min(2, o.maxScale) : 2, fit));
   }
   const meta = engine.open(text, { scale, params });
   canvas.width = meta.pixel_width;
   canvas.height = meta.pixel_height;
-  return { meta, scale, printed: engine.takePrinted() };
+  return { meta, scale, printed: engine.takePrinted(), shape, aspect };
 }
 
 /**
