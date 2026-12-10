@@ -12,6 +12,16 @@ use std::process::Command;
 
 #[test]
 fn engine_id_cuts_only_what_cannot_change_a_film() {
+    // The script needs Python 3.11 (tomllib); macOS's own python3 is 3.9.
+    // CI's Linux runner has a newer one, so the cases always run there.
+    let modern = Command::new("python3")
+        .args(["-c", "import tomllib"])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !modern {
+        eprintln!("skipped: python3 is missing or older than 3.11");
+        return;
+    }
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/engine_id.py");
     let out = Command::new("python3")
         .arg(&script)

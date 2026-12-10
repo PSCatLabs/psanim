@@ -420,7 +420,10 @@ def without_comments(source):
     statements left out, so that only a change Python can see changes it
     (docstrings are strings, and stay). The first line is kept as it is
     (the shebang, which is a comment to Python). Source that does not
-    tokenize: all of its bytes."""
+    tokenize: all of its bytes. One known blind spot: the spaces around the
+    `=` of a self-documenting f-string (`f"{x = }"`) are not tokens, so
+    they do not count; they change only text the script prints, never the
+    id, which is a hash of its inputs."""
     try:
         toks = [(t.type, t.string) for t in tokenize.tokenize(io.BytesIO(source).readline)
                 if t.type not in (tokenize.COMMENT, tokenize.NL)]
@@ -452,16 +455,17 @@ def self_test():
             bad.append(f"{'not cut' if cut else 'cut'}: {name}")
     src = b"#!/usr/bin/env python3\nX = 1  # one\n# two\n\ndef f():\n    return '# not a comment'\n"
     same = src.replace(b"# one", b"# uno").replace(b"# two\n", b"")
-    for name, other, equal in [("a comment edited or removed", same, True),
-                               ("a string's text", src.replace(b"# not", b"# now"), False),
-                               ("a value", src.replace(b"X = 1", b"X = 2"), False),
-                               ("an indent", src.replace(b"    return", b"  return"), False),
-                               ("the first line", src.replace(b"python3", b"python"), False)]:
+    pairs = [("a comment edited or removed", same, True),
+             ("a string's text", src.replace(b"# not", b"# now"), False),
+             ("a value", src.replace(b"X = 1", b"X = 2"), False),
+             ("an indent", src.replace(b"    return", b"  return"), False),
+             ("the first line", src.replace(b"python3", b"python"), False)]
+    for name, other, equal in pairs:
         if (without_comments(src) == without_comments(other)) != equal:
             bad.append(f"{'differs' if equal else 'same'}: {name}")
     for b in bad:
         print(f"engine_id self-test: {b}")
-    print(f"engine_id self-test: {len(cases) + 5 - len(bad)} of {len(cases) + 5} cases pass")
+    print(f"engine_id self-test: {len(cases) + len(pairs) - len(bad)} of {len(cases) + len(pairs)} cases pass")
     sys.exit(1 if bad else 0)
 
 

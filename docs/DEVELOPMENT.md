@@ -224,7 +224,8 @@ of the id (its code is), so editing one renders nothing again;
 because a shell script has no comment-free form that is the same on
 every bash. What PSCat reads from outside the tree is not covered: font
 packs and libraries in the user's data directory, beside the binary, or
-in `./fonts/catalog` of a local build (CI has none;
+in `./fonts/catalog` of a local build, which keys films by the binary's
+hash rather than by the engine id that hashes `fonts/` (CI has none;
 PSCatLabs/pscat#1771 asks for a way to turn them off).
 `KEYS=hash scripts/build_gallery.sh`, with
 `GALLERY_ENGINE_ID` and `GALLERY_ENCODER` set, prints every film's key
