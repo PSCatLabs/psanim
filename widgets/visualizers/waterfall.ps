@@ -14,7 +14,7 @@
 %                  gated (pkaudio's gatelevel, so a quiet room is dark) and
 %                  spread 1.25 times, since real music seldom reaches the top of
 %                  the scale and the palette's hot end would never show.
-%   the picture    48 rows (2 s) of 16 bands, shown as 32 columns that blend
+%   the picture    48 rows (2 s) of 16 bands, shown as 64 columns that blend
 %                  the bands (the original stretches its bands over the
 %                  width). The panel scrolls smoothly: the top row grows
 %                  from the newest reading as the others slide; the menu
@@ -54,7 +54,7 @@
 % 800 rectangle fills, 0.5 the cells' own bookkeeping and 0.5 the reads and
 % the row maxima (16 probes a frame). Coarsened to 16 columns (one a band)
 % the panel took 1.2 ms but the blocks were plainly bands, not a spectrum, so
-% it keeps 32. In the macOS host, built from this branch, the menu-bar view
+% it kept 32 (64 since #461). In the macOS host, built from this branch, the menu-bar view
 % drew its 30 frames a second from a real song (`maple-leaf-rag.m4a`,
 % analysed from the file, `--timer --stats`; about 40% of them unchanged in
 % pixels, as the rows step 12 times a second, and so not presented). The
@@ -64,13 +64,22 @@
 % runs (three interleaved, this Mac shared, bars 0.33 and 0.70 ms), about
 % 10% of a core.
 %
+% The panel's 64 columns (#461): at 32 a column was 35 pixels wide on a
+% 1280-pixel screen and the wall read as coarse blocks. Each band now spans
+% four columns blended between its neighbours, so the spectrum runs across
+% the wall in finer steps; the rows are untouched. Twice the cells again:
+% 4.7 to 4.9 ms against 2.9 ms at 360x180, the ruler included (three
+% interleaved runs, this Mac shared, bars 0.29 ms; the columns alone at
+% 1440x720, 9.0 ms against 6.0), about 15% of a core at 30 fps. The menu
+% bar keeps its 20 columns.
+%
 % /Compact 1 (the menu bar): 20 rows of 20 columns in white on nothing,
 %   loudness as opacity. A faint line at the top where rows enter, at rest.
-% /Compact 0 (the panel): 48 rows of 32 columns in the aurora palette,
+% /Compact 0 (the panel): 48 rows of 64 columns in the aurora palette,
 %   with "now" at the top and the bass and treble named below.
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
-%   vizsize), the wall's 32 columns across its width and its 48 rows up
+%   vizsize), the wall's 64 columns across its width and its 48 rows up
 %   its height. The menu bar keeps 40 by 20.
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
@@ -96,8 +105,8 @@ ifelse
 compact 1 eq
   { /wfn 20 def /wfcols 20 def /wfx0 0 def /wfytop 20 def /wfybot 0 def
     /wfrowh 1 def /wfcolw 2 def /wfquant 1 def /wfov 0 def }
-  { /wfn 48 def /wfcols 32 def /wfx0 20 def /wfytop height 12 sub def /wfybot 12 def
-    /wfrowh height 24 sub 48 div def /wfcolw width 40 sub 32 div def /wfquant 0 def /wfov 0.6 def }
+  { /wfn 48 def /wfcols 64 def /wfx0 20 def /wfytop height 12 sub def /wfybot 12 def
+    /wfrowh height 24 sub 48 div def /wfcolw width 40 sub 64 div def /wfquant 0 def /wfov 0.6 def }
 ifelse
 
 % The aurora palette (twiddle's), as a table of colours from dark to hot.
@@ -132,7 +141,10 @@ ifelse
 % too dim to draw).
 /wfxs [ 0 1 wfcols 1 sub { wfcolw mul wfx0 add } for ] def
 /wfw1 [ 0 1 wfcols 1 sub { wfw exch get 1 exch sub } for ] def
-/wfcw wfcolw wfov add def
+% A cell's width: each reaches wfov into the next, so no seam shows where
+% cells meet between pixels; the last has no next, and stops at the wall's
+% edge (#461: it ran past it).
+/wfcws [ 0 1 wfcols 1 sub { wfcols 1 sub lt { wfcolw wfov add } { wfcolw } ifelse } for ] def
 /wfscale wfsteps 1 sub def
 
 % [16 gated levels] y h wfrow -
@@ -153,7 +165,7 @@ ifelse
     wfscale mul 0.5 add cvi /wfk exch def
     wfk 0 gt {
       wfk wfpaint
-      wfxs wfc get  wfy  wfcw  wfh  rectfill
+      wfxs wfc get  wfy  wfcws wfc get  wfh  rectfill
     } if
   } for
 } bind def
@@ -166,12 +178,32 @@ ifelse
   ifelse
 } def
 
-% The frame around the panel's wall: its labels.
+% The frame around the panel's wall: its labels, and the time on it: a
+% ruler in the left margin, a tick every half second of age with the
+% seconds named, and the wall's top edge, where the rows enter, lit a
+% little (wfguides, drawn over the newest row). The same in music and in
+% quiet, so silence is an instrument waiting and not an empty panel, and
+% the quiet flip changes nothing in them (#461). Lines across the wall
+% were tried first: over the cells they read as a scan-line glitch
+% through the music, and a blind review preferred the bare wall to them.
 /wflabels {
   /Helvetica findfont 7 selectfont  0.45 0.6 0.55 setrgbcolor
   wfx0 wfytop 3 add moveto (now) show
   wfx0 3 moveto (bass) show
   wfx0 wfcols wfcolw mul add (treble) stringwidth pop sub 3 moveto (treble) show
+  /Helvetica findfont 6 selectfont
+  [ 0.5 (0.5 s) 1 (1 s) 1.5 (1.5 s) ] aload pop 3 {   % the wall is 2 s from top to bottom
+    /wfsec exch def
+    wfytop wfybot sub 2 div mul wfytop exch sub /wfty exch def
+    wfx0 3 sub wfty 0.3 sub 2.5 0.6 rectfill
+    wfx0 4.5 sub wfsec stringwidth pop sub wfty 2 sub moveto wfsec show
+  } repeat
+} def
+/wfguides {
+  gsave
+    wflut 16 get aload pop setrgbcolor 0.6 setalpha
+    wfx0 wfytop 0.8 sub wfcols wfcolw mul 0.8 rectfill
+  grestore
 } def
 
 % The bands the wall's rows are made of: for every band the readings on the
@@ -236,7 +268,7 @@ ifelse
   audioquiet {
     wfrest
     compact 0 eq {
-      wflabels
+      wflabels wfguides
       /audio.level hassignal not {
         /Helvetica findfont 11 selectfont 0.6 setgray
         wfx0 wfcols wfcolw mul 2 div add (no audio feed) stringwidth pop 2 div sub height 2 div 4 add moveto (no audio feed) show
@@ -245,5 +277,6 @@ ifelse
   } {
     compact 0 eq { wfrest wflabels } if
     wfdraw
+    compact 0 eq { wfguides } if
   } ifelse
 } def

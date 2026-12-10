@@ -83,7 +83,11 @@ ifelse
 % rln ridges deep, one every rldt seconds; the newest at the front (slot 0),
 % the slot of a ridge going up by one for each rldt it is older.
 % base0/base1: the baseline of the front and the back ridge; amp0/amp1: how
-% high a band of 1 stands in each; hw0/hw1: half the width of each.
+% high a band of 1 stands in each; hw0/hw1: half the width of each. The
+% panel's range climbs to 122 and its back ridge is 50 high and 236 wide
+% (#461: at 104, 42 and 212 the top third of the panel stood empty and the
+% older ridges crowded into a knot on the bass side); a band of 1 at the
+% back still stops below the top.
 compact 1 eq {
   /rln 4 def /rldt 0.5 def
   /rlbase0 2.5 def /rlbase1 11.5 def /rlamp0 6.5 def /rlamp1 3.5 def
@@ -91,8 +95,8 @@ compact 1 eq {
 } {
   /rln 24 def /rldt 0.1 def
   /rlkx width 360 div def /rlky height 180 div def   % (laid out for 360 by 180)
-  /rlbase0 15 rlky mul def /rlbase1 104 rlky mul def /rlamp0 84 rlky mul def /rlamp1 42 rlky mul def
-  /rlhw0 166 rlkx mul def /rlhw1 106 rlkx mul def /rlcx width 2 div def
+  /rlbase0 15 rlky mul def /rlbase1 122 rlky mul def /rlamp0 92 rlky mul def /rlamp1 50 rlky mul def
+  /rlhw0 166 rlkx mul def /rlhw1 118 rlkx mul def /rlcx width 2 div def
 } ifelse
 /rllag 0.06 def                        % a live reading can be this late
 /rlsub 3 def                           % readings a ridge takes the largest of
@@ -123,6 +127,7 @@ compact 1 eq {
   % at the flip every ridge is flat, as the quiet picture is (#329). The
   % first 0.3 s are grace, so a gap between notes does not dip them.
   /rlq 1 def
+  /rlhold now quietsince sub 0.3 sub /QuietFor audiorule 0.3 sub 0.1 max div 0 max 1 min def
   compact 1 eq {
     /rlq 1 now quietsince sub 0.3 sub /QuietFor audiorule 0.3 sub 0.1 max div 0 max 1 min sub def
   } if
@@ -135,6 +140,10 @@ compact 1 eq {
           /rlcol rlcols rlk get def
           rlcol rlc 1 sub get rlcol rlc get max rlcol rlc 1 add get max rlg rlk get liftlevel
           rlq 1 lt { rlkk rli sub rldt mul quietsince lt { rlq mul } if } if
+          % In the panel a ridge from before the feed began lies flat: it
+          % would read as the first reading repeated, and at the start the
+          % whole range stood as one ridge copied up the stack (#461).
+          compact 0 eq rlkk rli sub 0 lt and { pop 0 } if
         } for ]
     } for ]
 } def
@@ -190,7 +199,26 @@ compact 1 eq {
 /rlpoints {
   /rlv exch def /rls exch def
   /rlu rls rln div def
-  /rlborn rls 0.6 div 1 min def                  % a new ridge fades in over its first slots
+  /rlborn rls 0.6 div 1 min def                  % a new ridge is born over its first slots
+  % In the panel a new ridge is born over the whole of its first slot
+  % (#461): it rises from its baseline and its crest lights as it does,
+  % together, and its hill is opaque from the first frame. Faded in at full
+  % height over 0.6 of a slot, it stood for a frame as a dim ghost of a
+  % line across the ridge behind, which showed through its half-drawn
+  % hill; risen over 0.6 at full brightness, it flashed as a bright flat
+  % line at the foot ten times a second and then popped up (a blind
+  % review). In quiet no ridge is new (the slots are fixed), so all stand
+  % at full height and light; so that the flip to quiet does not pop the
+  % front ridge up to full (a quiet band can still stand, gated at 0.08
+  % and lifted by its gain), the birth eases away over the quiet hold
+  % (rlhold, from rlgrid; after the same 0.3 s grace as the menu bar's
+  % sinking, so a gap between notes does not touch it). The menu bar
+  % still fades its ridges in.
+  compact 0 eq rlgrowing and {
+    /rlnew rls 1 min def
+    /rlnew 1 rlnew sub rlhold mul rlnew add def
+    /rlrise rlnew dup mul 3 rlnew 2 mul sub mul def     % smoothstep
+  } { /rlnew 1 def /rlrise 1 def } ifelse
   /rlyb rlbase0 rlbase1 rlbase0 sub rlu mul add def
   /rlhw rlhw0 rlhw1 rlhw0 sub rlu mul add def
   /rlamp rlamp0 rlamp1 rlamp0 sub rlu mul add def
@@ -199,7 +227,7 @@ compact 1 eq {
     rlpx rlj rlcx rlhw sub rlhw 2 mul rlxf rlj get mul add put
     rlpy rlj
       rlj 0 eq rlj 17 eq or { rlyb } {
-        rlyb rlv rlj 1 sub get 1.15 exp rlamp mul rlenv rlj get mul add
+        rlyb rlv rlj 1 sub get 1.15 exp rlamp mul rlenv rlj get mul rlrise mul add
       } ifelse
     put
   } for
@@ -253,10 +281,10 @@ compact 1 eq {
   rlcrest
   gsave
     rlpx 17 get -2 lineto rlpx 0 get -2 lineto closepath
-    rlbg aload pop setrgbcolor rlborn setalpha fill
+    rlbg aload pop setrgbcolor fill
   grestore
   % The farthest slot lets go of the picture.
-  1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlborn mul setalpha
+  1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlnew mul setalpha
   rlcc aload pop setrgbcolor
   /rlw 1.5 rlu 0.8 mul sub def
   [ rlwidths { rlw mul } forall ] taperpath fill
@@ -288,6 +316,7 @@ compact 1 eq {
 
 /scene {
   /rllive /audio.level hassignal def
+  /rlgrowing rllive audioquiet not and def
   rllive {
     audioquiet { rlseries } { rlgrid } ifelse
   } {
