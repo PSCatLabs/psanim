@@ -1,9 +1,11 @@
 %!PS
 % tunnel: a warp tunnel of rings rushing at you (ported from twiddle's
 % l_tunnel). The energy sets how fast the rings rush and twist; the tunnel
-% sways with the bass; every beat launches a bright ring from the far end;
-% every 16 beats the rings change shape (square, hexagon, triangle,
-% circle); the energy lights the rings. In silence the tunnel eases to a stop (pkaudio's windphase): a
+% sways with the bass; every beat flashes every ring and launches a bright
+% ring from the far end, both as bright as the beat is loud, the ring's
+% light fading as it comes near (#530); every 16 beats the rings change
+% shape (square, hexagon, triangle, circle); the energy lights the rings,
+% and a soft passage burns dimmer than a loud one. In silence the tunnel eases to a stop (pkaudio's windphase): a
 % still picture, and the host sleeps.
 %
 % Reads (docs/audio.md): audio.level, audio.band.0-2 (the bass), and
@@ -74,7 +76,7 @@ ifelse
 %   one ring: a polygon whose size is 1/z, off the centre by the sway
 %   (more the farther it is), brighter the nearer it is, and beats brighter.
 /ring {
-  /rsw exch def /rtw exch def /rlit exch def /rz exch def
+  /rsw exch def /rtw exch def /rlit exch tnkick max def /rz exch def
   /rr tnr0 rz div def
   rr tnrmin lt rr tnrmax gt or not {
     /rf rz tnfar div def
@@ -105,6 +107,13 @@ ifelse
 } def
 
 /tnalpha 1 def          % the menu bar's rings' opacity, times this
+/tnkick 0 def           % every ring's flash on a beat (tnmoving's), 0 at rest
+
+% t tnbloud v: how loud the beat at movie time t was, 0.3 to 1: its beat
+% ring's light, and the flash of every ring, are that much of full (#530),
+% so a soft passage's beats are soft. A reading at a fixed time, so a
+% quiet frame may ask.
+/tnbloud { /audio.level exch signalat 0.2 sub 0.5 div 0.3 max 1 min } def
 
 % The tunnel at rest: a still picture (three rings in the menu bar). The
 % panel draws it only with no feed, or before any sound.
@@ -142,7 +151,10 @@ ifelse
   % frame is drawn as before the rise was added.
   /tnup compact 0 eq tnq not and
     { 0.3 audiorise dup dup mul exch 2 mul 3 exch sub mul } { 1 } ifelse def
-  /tnfade tnheld 4 mul 1 min def        % rings go dark as the sound dies
+  % rings go dark as the sound dies, and burn brighter the louder it is
+  % (#530): a held level of 0.2 or less lights them at 0.6 of full, one of
+  % 0.6 or more at full
+  /tnfade tnheld 4 mul 1 min  tnheld 0.2 sub 0.4 div 0 max 1 min 0.4 mul 0.6 add  mul def
   compact 0 eq { /tnfade tnfade 0.5 max def } if   % the panel's: as far as the rest
   /tnamp 0.04 0.1  0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max  mul add def
   tnup 1 lt {
@@ -153,6 +165,12 @@ ifelse
   /hrun /audio.level 1 0 audiophase def                % the time the sound has been heard, in all
   /life tnlife def
   /lnow tnq { 0 } { /audio.level signal tnenergy 0.4 mul tnup mul } ifelse def
+  % On each beat every ring flashes, as loud as the beat (#530): the
+  % tunnel's strongest change is on the kick, not when the beat's ring
+  % comes near a quarter of a second later.
+  /tnkick tnq { 0 } {
+    0.15 beatpulse dup 0 gt { 0.8 mul tnup mul 0 audiobeattime tnbloud mul } if
+  } ifelse def
   % The beats' rings, as [travel old]: the travel at each of the last
   % beats, newest first, until one is past the nearest drawn (or there are
   % no more). The travel does not run in a quiet, so a ring from before
@@ -175,15 +193,18 @@ ifelse
       } if
       /audio.level tnbase tnk tnbt windphaseat
       dup ph life sub lt { pop exit } if
-      tnold 2 array astore
+      tnold tnbt tnbloud 3 array astore
     } for
   ] def
   % Every ring as [depth lit], the beats' and the grid's (a grid ring near
   % a beat's is the same ring), then the nearest first, and in the menu bar
-  % no more than three.
+  % no more than three. A beat's ring is lit as loud as its beat, and its
+  % light fades to a quarter as it comes near (#530), so it does not
+  % outshine the beat that launched it.
   /rs [
-    bph { aload pop { 0 } { 1 tnu sub tnup mul } ifelse /bl exch def
-      tnfar exch ph exch sub tnspeed mul sub bl 2 array astore } forall
+    bph { aload pop /bld exch def { 0 } { 1 tnu sub tnup mul bld mul } ifelse /bl exch def
+      ph exch sub /bd exch def
+      tnfar bd tnspeed mul sub  bl 1 bd life div 0.4 mul sub mul  2 array astore } forall
     % the grid: in the panel it runs back past the start, so the tunnel is
     % full from the first sound (#432); the menu bar's builds from it
     ph tnevery div floor cvi -1 ph life sub tnevery div ceiling cvi compact 1 eq { 0 max } if {
