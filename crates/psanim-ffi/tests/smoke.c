@@ -142,7 +142,7 @@ int main(int argc, char **argv) {
     CHECK(strstr(psanim_voice_names(), "thud") != NULL, "voice names: %s", psanim_voice_names());
     size_t nvoice = 0;
     float *thud = psanim_voice("thud", "{\"Gain\":1,\"Pan\":0}", 48000, &nvoice);
-    CHECK(thud != NULL && nvoice == 21600, "thud: %zu samples, %s", nvoice, psanim_voice_error());
+    CHECK(thud != NULL && nvoice == (size_t)21600, "thud: %zu samples, %s", nvoice, psanim_voice_error());
     float loudest = 0;
     for (size_t i = 0; thud && i < nvoice; i++) {
         float a = thud[i] < 0 ? -thud[i] : thud[i];
