@@ -189,6 +189,10 @@ assert.deepEqual(engine.takeSounds(), [], "taken once");
 engine.open("<< /Size [8 8] /Duration 2 /FPS 10 >> animation /step { stepnow 3 eq { /tick sound } if } def /scene { } def");
 assert.deepEqual(drawFrame(engine, ctx, 0, []).sounds, []);
 assert.deepEqual(drawFrame(engine, ctx, 0.5, []).sounds.map((s) => [s.name, s.t, s.catchup]), [["tick", 0.3, false]]);
+// A frame takes texts in and gives sounds out, both (#427, #473).
+engine.open("<< /Size [8 8] /Duration 2 /FPS 10 >> animation /step { stepnow 3 eq { /title () textsignal cvn sound } if } def /scene { } def");
+assert.deepEqual(drawFrame(engine, ctx, 0, [], [], null, [["title", "bell"]]).sounds, []);
+assert.deepEqual(drawFrame(engine, ctx, 0.5, [], [], null, []).sounds.map((s) => s.name), ["bell"]);
 engine.open("<< /Size [8 8] /Duration 2 /FPS 10 >> animation /scene { /tick sound } def");
 assert.throws(() => engine.render(0.5), (e) => e.info.kind === "soundplace");
 // pkphysics (#310): the same world, steps and inputs give the same bits as
