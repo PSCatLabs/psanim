@@ -26,6 +26,10 @@ export class PsAnimWidget extends HTMLElement {
   stopListening(): void;
   /** The feed's own <audio> element, for `audio="file:URL"`, else null. */
   readonly audioElement: HTMLAudioElement | null;
+  /** With `fill`: the `Aspect` the program was given for its box, or null for none. */
+  readonly aspect: number | null;
+  /** With `fill`: whether the program takes `/Aspect` (null until it is known). */
+  readonly takesAspect: boolean | null;
 
   addEventListener<K extends keyof PsAnimWidgetEventMap>(
     type: K,
