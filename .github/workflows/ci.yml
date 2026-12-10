@@ -321,18 +321,50 @@ jobs:
           npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
           echo "PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" >> "$GITHUB_ENV"
-      - name: Chromium, cached
+      - name: Browsers, cached
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ env.PLAYWRIGHT_VERSION }}
-      # The browser is skipped when the cache has it; its system libraries
-      # are installed every time.
+          key: playwright-chromium-firefox-webkit-${{ env.PLAYWRIGHT_VERSION }}
+      # The browsers are skipped when the cache has them; their system
+      # libraries are installed every time.
       - name: Chromium and its system libraries
         run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium
-      - name: Playground in headless Chromium
-        timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only chromium
+      - name: Firefox and its system libraries
+        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps firefox
+      - name: WebKit and its system libraries
+        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps webkit
+      # TRIAL (#462): ten runs each, to measure the timed checks' margins.
+      - name: Page checks and playground in headless Chromium (trial x10)
+        timeout-minutes: 15
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "::group::chromium run $i"
+            node scripts/browser_smoke.mjs --playground out/playground chromium || echo "TRIAL_FAIL chromium $i"
+            echo "::endgroup::"
+          done
+      - name: Playground in headless Firefox (trial x10)
+        timeout-minutes: 15
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "::group::firefox run $i"
+            node scripts/browser_smoke.mjs --playground out/playground --playground-only firefox || echo "TRIAL_FAIL firefox $i"
+            echo "::endgroup::"
+          done
+      - name: Playground in headless WebKit (trial x10)
+        timeout-minutes: 15
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "::group::webkit run $i"
+            node scripts/browser_smoke.mjs --playground out/playground --playground-only webkit || echo "TRIAL_FAIL webkit $i"
+            echo "::endgroup::"
+          done
+      - name: Firefox page checks (trial x3, information only)
+        timeout-minutes: 10
+        run: |
+          for i in 1 2 3; do
+            node scripts/browser_smoke.mjs firefox || echo "TRIAL_FAIL firefox-page $i"
+          done
 
   # The oldest Rust the README promises (#244): `cargo check` of the whole
   # workspace on the toolchain `rust-version` names in the workspace
