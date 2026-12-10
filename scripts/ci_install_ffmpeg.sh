@@ -13,7 +13,12 @@
 # An attempt that runs out of time or fails is retried once; a second
 # failure fails the step; when the last attempt ran out of time the error
 # starts "install timed out:", which ci-rerun.yml reads as a reason to
-# rerun the run once (#547). Runs as root (a container) or through sudo.
+# rerun the run once (#547). An attempt that failed fast on a runner whose
+# apt reads no Ubuntu archive at all (only packages.microsoft.com: runs
+# 48464197344 and 48518305039, #551) is not retried, since a retry here reads the same
+# sources: the step fails at once with an error that starts "no Ubuntu apt
+# sources:", which ci-rerun.yml also reruns once. Runs as root (a
+# container) or through sudo.
 #
 #   bash scripts/ci_install_ffmpeg.sh
 #
@@ -27,6 +32,22 @@ packages=(ffmpeg)
 sudo=()
 [ "$(id -u)" = 0 ] || sudo=(sudo)
 apt=(apt-get -q -o Dpkg::Use-Pty=0)
+
+# Ran out of time: timeout's 124, or 137 when it had to kill (-k).
+timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
+
+# True when apt's package lists name no Ubuntu archive (a release whose
+# origin is Ubuntu). Asked only after `apt-get update` succeeded and the
+# download then failed fast, so a wrong answer cannot fail a good install;
+# when apt-cache cannot say, false. Only on Ubuntu: release.yml runs the
+# ffmpeg script in a Debian container too, whose archive is o=Debian.
+# (OS_RELEASE: another os-release file, for scripts/ci_rerun_test.sh.)
+no_ubuntu_sources() {
+  local policy
+  grep -qx 'ID=ubuntu' "${OS_RELEASE:-/etc/os-release}" 2>/dev/null || return 1
+  policy=$(apt-cache policy 2>/dev/null) || return 1
+  ! grep -Eq '(^|[ ,])o=Ubuntu(,|$)' <<< "$policy"
+}
 
 updated=
 fetch() {
@@ -53,9 +74,13 @@ for attempt in 1 2; do
     exit 0
   fi
   echo "::warning::apt could not fetch ffmpeg (attempt $attempt, $((SECONDS - start)) s, exit $rc; limits ${update_s} s update, ${download_s} s download)"
+  if [ -n "$updated" ] && ! timed_out "$rc" && no_ubuntu_sources; then
+    echo "apt's source lists:" /etc/apt/sources.list /etc/apt/sources.list.d/*
+    echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive, so it finds no ffmpeg; not retried on this runner"
+    exit 1
+  fi
 done
-# Ran out of time: timeout's 124, or 137 when it had to kill (-k).
-if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+if timed_out "$rc"; then
   echo "::error::install timed out: apt could not fetch ffmpeg in two attempts, the last out of time"
 else
   echo "::error::apt could not fetch ffmpeg after two attempts"

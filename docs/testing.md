@@ -45,8 +45,10 @@ apt with a time limit and one retry (`scripts/ci_install_ffmpeg.sh`), as
 `wasm-smoke`'s browsers and their system libraries do
 (`scripts/ci_install_playwright.sh`). `.github/workflows/ci-rerun.yml`
 reruns a CI run once when a job never got a runner or one of those
-installs ran out of time; `scripts/ci_rerun_test.sh` (CI job `test`)
-runs its rules on recorded runs.
+installs ran out of time or found no Ubuntu apt sources, and a second
+attempt once more when a job starved again; `scripts/ci_rerun_test.sh`
+(CI job `test`) runs its rules on recorded runs, and the install scripts'
+"no Ubuntu apt sources" check on a recorded apt answer.
 [The roadmap](roadmap.md), "Platform",
 says what runs where.
 

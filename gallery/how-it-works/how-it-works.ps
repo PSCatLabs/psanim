@@ -343,7 +343,7 @@
         /body 34 face /fg ink sm-lines s-i get s-b 50 0 shifted /w showin } entering
     } cascade } after
     3.8 { /mono 26 face /good ink
-      stagebox /s boxpoint 4 sub exch (psanim render ball.ps -o ball.mp4) stringwidth pop 2 div sub exch moveto
+      (psanim render ball.ps -o ball.mp4) stagebox 0 -4 shifted /s placetext
       (psanim render ball.ps -o ball.mp4) 0 1.3 ramp typewrite } after
   } leaving } during
 } def

@@ -99,18 +99,12 @@
 
 % ------------------------------------------------------------------- rings
 % One ring of mid-radius rho and thickness lw, u of the way from a circle to
-% a straight strip: an arc of constant length 2 pi rho whose curvature falls
-% to zero, held at its lowest point. Area = length x thickness throughout.
+% a straight strip of the same length, held at its lowest point (the middle
+% of a circle drawn from the top). Area = length x thickness throughout.
 /ringstrip {                               % rho lw u  ->  -
-  8 dict begin /u exch def /lw exch def /rho exch def
-  /th 360 1 u sub mul def
+  3 dict begin /u exch def /lw exch def /rho exch def
   lw setlinewidth 0 setlinecap newpath
-  u 0 le { CX CY rho 0 360 arc closepath } {
-    th 0.2 lt
-      { CX rho PI mul sub CY rho sub moveto CX rho PI mul add CY rho sub lineto }
-      { /rc rho 360 mul th div def
-        CX CY rho sub rc add rc -90 th 2 div sub -90 th 2 div add arc } ifelse
-  } ifelse
+  u 0 le { CX CY rho 0 360 arc closepath } { CX CY rho 90 450 arc u 0.5 straightenpath } ifelse
   stroke end
 } def
 % The disc as N rings. sl 0..1 opens the cuts and spreads the colours;

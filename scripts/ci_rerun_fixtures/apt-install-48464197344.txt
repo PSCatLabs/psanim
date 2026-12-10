@@ -1,0 +1,14 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Package fonts-freefont-ttf is not available, but is referred to by another package.
+This may mean that the package is missing, has been obsoleted, or
+is only available from another source
+
+E: Unable to locate package fonts-unifont
+E: Unable to locate package xfonts-cyrillic
+E: Unable to locate package xfonts-scalable
+E: Unable to locate package fonts-ipafont-gothic
+E: Unable to locate package fonts-wqy-zenhei
+E: Unable to locate package fonts-tlwg-loma-otf
+E: Package 'fonts-freefont-ttf' has no installation candidate

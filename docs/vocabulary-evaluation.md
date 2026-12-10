@@ -96,14 +96,79 @@ column is what was done about it the same day.
 | time in beats, a value that pulses on the beat | fresh | `tempo`, `counts`, `countnow`, `kick` |
 | fractional sub-boxes, one-axis inset, orientation | fresh | `subbox`, `insetxy`, `aspect`; `cells` takes two gaps |
 | painting only the new part of a translucent stroke | heron | `revealband` |
-| a stroke scheduler for a persistent canvas (about 60 lines) | heron | **not built**: first item of the [roadmap](roadmap.md) |
+| a stroke scheduler for a persistent canvas (about 60 lines) | heron | built later: pkink's `paintplan` |
 | a camera inside a region under fixed furniture | how-it-works | documented: `lookat` inside `within` |
 | transitions between storyboard beats | birthday, circle-area, how-it-works | built later: `[seconds /transition]` between two beats of a `storyboard` (how-it-works now uses it) |
-| tracking, cap-height fitting, vertical text | fresh | **not built** |
-| a tracer on a series, unit charts, cross-fading ticks | birthday | **not built** |
+| tracking, cap-height fitting, vertical text | fresh | cap-height fitting built later: `fitface`; tracking and vertical text **not built** |
+| a tracer on a series, unit charts, cross-fading ticks | birthday | tracer and ticks built later: `tracer`, `plotaxes /Fade`; unit charts **not built** |
 
-The films were left as their authors wrote them, hand-built helpers
-included.
+The films were first left as their authors wrote them, hand-built
+helpers included. They were then ported to these words (#42), with the
+rule that a film's frames must not change visibly.
+
+### The films ported to the words built for them
+
+Lines of each film before and after (`wc -l`; "before" is the film as it
+stood on `main`, which for how-it-works and fresh is a little longer than
+the count above, from later fixes). Pixels: every frame at the declared
+rate and size, old and new rendered by one binary
+(`scripts/compare_renders.sh`).
+
+| film | lines before | after | ported to | frames | pixels |
+|---|---|---|---|---|---|
+| [circle-area](../gallery/circle-area/README.md) | 346 | 340 | `straightenpath` | 803 of 1890 differ | antialiasing along the rings (`straightenpath` returns a polyline where the film stroked arcs), up to 25,000 pixels a frame among the 50 thin rings, at most 101 of 255; side by side at full size the frames look the same |
+| [birthday](../gallery/birthday/README.md) | 260 | 257 | `plotrule`, `inplot`, `valueat` | 316 of 2010 differ | 2 pixels a frame, at most 31 of 255: the end of the dashed even-odds line, which now ends at the frame instead of being clipped there |
+| [how-it-works](../gallery/how-it-works/README.md) | 377 | 377 | `placetext` (one line) | 1977, identical | none |
+| [fresh](../gallery/fresh/README.md) | 297 | 277 | `tempo`, `counts`, `countnow`, `kick`, `subbox`, `insetxy`, `aspect`, `fitface` and `placetext` | 1020, identical | none (also identical at 1280x720 and 1080x1080, compared at 10 frames a second) |
+| [heron](../gallery/heron/README.md) | 180 | 180 | nothing | not changed | |
+| all five | 1460 | 1431 | | | |
+
+Of the 29 lines, 20 are fresh's beat, box and type helpers; the other
+films barely move, because most of what they built by hand is not what
+the new words draw. The largest saving, circle-area's typesetter, was
+not taken (below): with run lists the film is 302 lines, 44 fewer.
+
+What was left, and why, is a finding as much as what was ported: a word
+that draws something a little different from what the author drew is not
+a replacement for it.
+
+- **how-it-works.** `edge`'s `/Label` (with `/LabelSize`) sets the label
+  on the line, 0.45 em up on a ground plate, and fades it in with the
+  draw; the film's `elabel` sits 14 units up, with no plate, at its own
+  time. A `[/s /s]` route rounds its corners and leaves a 6-unit gap; the
+  way back from scene to snapshot has square corners 8 units off. `lookat`
+  inside `within` fits the box to the region, so the pull-back to the whole
+  canvas under the stage's clip would need the band's preimage as its box:
+  more arithmetic, not less. Only the typed command line moved to
+  `placetext`.
+- **circle-area.** Run lists replace the 50-line typesetter with three
+  short words (`showruns`, `runwidth`, `showrun`), and every formula sets
+  the same pixels but the ½: the run list's fraction is larger and wider
+  than the one the author hand-set, which re-centres the line by a few
+  pixels. (Setting the headline's πr² as a run list in the title face
+  also changed its superscript; keeping the maths in Times put it back.)
+  Two blind before-and-after rounds, two reviewers each with the labels
+  swapped, split 1-1 both times, each reviewer by half a point: two found
+  the larger ½ more readable, two found it oversized. A change that is
+  not judged at least as good does not merge, so the film keeps its
+  typesetter. The rim kept along the outer ring is the outer edge of
+  that ring's bend, not a circle unbent to its own length, so
+  `straightenpath` would leave it too long. The brace labels sit under the
+  formula, 86 units below the brace, not at `bracepoint`'s tip 45 below.
+- **birthday.** `plotmark` draws one dot and drop lines to both axes, in
+  the muted role and the theme's widths; the film's marks at 23 and 57 are
+  a two-tone dot with one drop line, so they stay hand-drawn.
+- **fresh.** `barkick` (a kick once a bar), the letterspaced `tracked`,
+  `noun` (three words at one size) and `sideways` (vertical text) have no
+  word.
+- **heron.** `revealband` paints only the stretch a pen covered since the
+  last frame. On the film's opaque pen strokes that leaves a seam at every
+  frame's join, plainly visible (a striped heron); repainting from the
+  start each frame, as the film does, has none. Its sweeps clip a band in
+  x, not along a path: a horizontal path for `revealband` would be longer
+  than the `rectclip` it replaces. `paintplan` (not tried here) would
+  replace the whole scheduler; the [roadmap](roadmap.md) notes that it
+  would change how Heron's pen strokes look.
 
 ### Where the skill misled
 

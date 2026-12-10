@@ -45,14 +45,17 @@ not a running tally.
   the film's clock with `onstage` (`/mask-up` in, `/fade` out).
 - pkchart: `plotframe` whose x range is a `between` of two ranges (the
   zoom), `plotaxes`, `plotline` with `trimpath` for the draw-on,
-  `plotpoint` for every mark, `bars` between two datasets with the y
-  range interpolated alongside.
+  `plotpoint` for every mark, `plotrule` for even odds, `inplot` to clip
+  the lines to the plot, `bars` between two datasets with the y range
+  interpolated alongside.
 - pkdiagram `note` for labels with leaders; pkstage `spotlight` for the
   dimming at 23; `keyframes` driving the counter that reads the exact
-  table; `fmtnum` and `showright` for steady numbers.
-- Hand-drawn: axis titles (to keep the y title horizontal, above the axis), and where the libraries have no word, dashed
-  reference and drop lines, clipping the lines to the plot, the ring of
-  253 chords, the 10 by 10 grid of rooms (`cells` + `cascade`).
+  table (`valueat` puts its dot on the curve between rooms); `fmtnum` and `showright` for steady numbers.
+- Hand-drawn: axis titles (to keep the y title horizontal, above the axis);
+  the marks at 23 and 57 (a two-tone dot and one drop line to the x axis:
+  `plotmark` draws one dot and drop lines to both axes, in another style);
+  where the libraries have no word, the ring of 253 chords and the 10 by 10
+  grid of rooms (`cells` + `cascade`).
 
 ## Commands
 

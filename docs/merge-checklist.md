@@ -97,12 +97,19 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    is expected and does not block. An `ffi-macos` or `test-macos` cancelled after
    a long queue with no step run is the macOS runner, not the change: the
    CI rerun workflow (`.github/workflows/ci-rerun.yml`, #237) reruns such a
-   run once by itself, a minute or so after it fails, so watch for its second
-   attempt; rerun it by hand (`gh run rerun <run id> --failed`) only when that
-   attempt starved too. It does the same for a run whose only other failure
-   is an install step (`wasm-smoke`'s browsers, `test`'s `ffmpeg`) whose
-   last attempt ran out of time (#547); an install that failed fast is not
-   rerun.
+   run by itself, a minute or a few after it fails (it first waits, up to
+   about two minutes, until the jobs API shows every job's conclusion,
+   #551), so watch for its second attempt. A second attempt that starved
+   again it reruns once more, for a third and last attempt: at most two
+   automatic reruns per run, the second for starved jobs only. Rerun by
+   hand (`gh run rerun <run id> --failed`) only when the third attempt
+   starved too, or when the workflow's log says it did not rerun (a
+   conclusion still missing after its wait, for one). On the first attempt
+   it also reruns a run whose only other failure is an install step
+   (`wasm-smoke`'s browsers, `test`'s `ffmpeg`) whose last attempt ran out
+   of time (#547) or that found no Ubuntu apt sources on its runner (the
+   error starts "no Ubuntu apt sources:", #551); any other install that
+   failed fast is not rerun.
 
 ## After merge
 

@@ -392,8 +392,10 @@ job breaks on a new runner image, or when a newer browser is wanted:
 4. An install step that fails once, on a run that changed nothing near it,
    is the network or the runner: rerun it once (`gh run rerun <id>
    --failed`) and say so in the pull request. A second failure is the
-   version or the image. When the step's last attempt ran out of time,
-   `ci-rerun.yml` has already rerun the run once by itself (#547).
+   version or the image. When the step's last attempt ran out of time, or
+   the runner's apt read no Ubuntu archive (the error starts "no Ubuntu apt
+   sources:"), `ci-rerun.yml` has already rerun the run once by itself
+   (#547, #551).
 
 ### Other sessions
 
@@ -582,7 +584,9 @@ lists for mathematics, `straightenpath`, `plotmark` / `plotrule` /
 `aspect`, multi-box `spotlight`, honest bar labels, printed output shown
 when a frame fails, and about a third of the chapters' text. The films
 themselves were left as their authors wrote them, workarounds included:
-they are the record of what the vocabulary lacked that day.
+they are the record of what the vocabulary lacked that day. Later (#42)
+they were ported to those words wherever a word draws what the author
+drew, and the rest left, with the reasons.
 `docs/vocabulary-evaluation.md` has the numbers and what was *not*
 built; `docs/roadmap.md` ranks it.
 
@@ -597,9 +601,6 @@ built; `docs/roadmap.md` ranks it.
   layer each, about 1 to 1.5 ms at 720p.
 - Cuts between storyboard beats leave single blank frames unless
   something persists across them; only `check --all` sees them.
-- The round-two films' hand-built helpers duplicate words added after
-  them. Porting them is optional tidying, not a fix.
-
 - `reelduration` cannot tell an undefined clip from an undefined
   transition when called before they are defined, so it takes built-in
   names and `t-...` for transitions. A custom transition with another name,
