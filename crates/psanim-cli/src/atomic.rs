@@ -19,10 +19,15 @@
 //! 4 to 50 ms a file on macOS). After Ctrl-C nothing is committed
 //! ([`crate::interrupt`]): no rename is tried again, and no further frame
 //! of a sequence is moved.
+//!
+//! A FIFO written in place is opened and written without blocking (Unix),
+//! so Ctrl-C stops a write that waits for a reader to open it or to read
+//! more (#495); its reader keeps what it was sent.
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A file being made: write to [`Staged::path`], then [`Staged::commit`].
@@ -185,19 +190,51 @@ impl StagedDir {
     /// that exists and is not a regular file (`/dev/null`, a FIFO) is
     /// written in place, as [`Staged`] does, since a rename would replace
     /// it (#510). After Ctrl-C no further frame is moved: those moved
-    /// already stay.
+    /// already stay, and [`partly_moved`] says how many (#495). Any other
+    /// failure after a frame has moved says so in its message.
     pub fn commit(self) -> io::Result<()> {
+        let dir = self.target.clone();
         self.commit_with(crate::interrupt::caught)
+            .map_err(|(e, moved, total)| {
+                if moved == 0 {
+                    e
+                } else if e.kind() == io::ErrorKind::Interrupted {
+                    *PARTLY_MOVED.lock().unwrap_or_else(|p| p.into_inner()) =
+                        Some(PartlyMoved { dir, moved, total });
+                    e
+                } else {
+                    io::Error::new(
+                        e.kind(),
+                        format!(
+                            "{e} (its first {moved} of {total} frames had been moved in; the rest of the directory is as it was)"
+                        ),
+                    )
+                }
+            })
     }
 
     /// [`StagedDir::commit`], asking `stopped` before each frame (a test's
-    /// hook for Ctrl-C).
-    fn commit_with(self, stopped: impl Fn() -> bool) -> io::Result<()> {
+    /// hook for Ctrl-C). A failure comes with how many frames had moved
+    /// and how many there are.
+    fn commit_with(self, stopped: impl Fn() -> bool) -> Result<(), (io::Error, usize, usize)> {
+        let mut moved = 0;
+        let mut total = 0;
+        self.move_frames(&stopped, &mut moved, &mut total)
+            .map_err(|e| (e, moved, total))
+    }
+
+    fn move_frames(
+        &self,
+        stopped: &dyn Fn() -> bool,
+        moved: &mut usize,
+        total: &mut usize,
+    ) -> io::Result<()> {
         refuse_if(stopped())?;
         let mut names = fs::read_dir(&self.tmp)?
             .map(|e| e.map(|e| e.file_name()))
             .collect::<io::Result<Vec<_>>>()?;
         names.sort();
+        *total = names.len();
         let targets = names
             .iter()
             .map(|n| resolve(&self.target.join(n)))
@@ -223,13 +260,104 @@ impl StagedDir {
             refuse_if(stopped())?;
             let from = self.tmp.join(name);
             if special {
-                let mut out = OpenOptions::new().write(true).truncate(true).open(to)?;
-                io::copy(&mut fs::File::open(&from)?, &mut out)?;
+                write_in_place(to, &mut fs::File::open(&from)?, stopped)?;
             } else {
-                replace_with(&from, to, &stopped, || {})?;
+                replace_with(&from, to, stopped, || {})?;
             }
+            *moved += 1;
         }
         Ok(())
+    }
+}
+
+/// A PNG sequence that Ctrl-C stopped part way through its move into
+/// place: its first `moved` frames of `total` are the new ones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartlyMoved {
+    pub dir: PathBuf,
+    pub moved: usize,
+    pub total: usize,
+}
+
+static PARTLY_MOVED: Mutex<Option<PartlyMoved>> = Mutex::new(None);
+
+/// The PNG sequence Ctrl-C stopped after some of its frames had moved in,
+/// if one did: the CLI says so in place of "nothing was touched".
+pub fn partly_moved() -> Option<PartlyMoved> {
+    PARTLY_MOVED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
+/// Write `src` into `to`, a target that exists and is not a regular file
+/// (`/dev/null`, a FIFO), as it is. A FIFO is opened and written without
+/// blocking, asking `stopped` while it waits for a reader to open it or to
+/// read more, so Ctrl-C ends the wait (#495); its reader keeps what it was
+/// sent. Anything else is written as it always was.
+fn write_in_place(to: &Path, src: &mut dyn Read, stopped: &dyn Fn() -> bool) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if fs::metadata(to).is_ok_and(|m| m.file_type().is_fifo()) {
+            return write_fifo(to, src, stopped);
+        }
+    }
+    // Anything else is written as it always was.
+    let _ = stopped;
+    let mut out = OpenOptions::new().write(true).truncate(true).open(to)?;
+    io::copy(src, &mut out)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn write_fifo(to: &Path, src: &mut dyn Read, stopped: &dyn Fn() -> bool) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    // With no reader yet the open fails at once (ENXIO) instead of waiting.
+    let out = loop {
+        match OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(to)
+        {
+            Ok(f) => break f,
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {
+                refuse_if(stopped())?;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = match src.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let mut rest = &buf[..n];
+        while !rest.is_empty() {
+            match (&out).write(rest) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(k) => rest = &rest[k..],
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    refuse_if(stopped())?;
+                    // Wait for room, or a signal, a gone reader (the next
+                    // write says EPIPE) or a tenth of a second.
+                    let mut p = libc::pollfd {
+                        fd: out.as_raw_fd(),
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
+                    // SAFETY: one pollfd for a descriptor `out` holds open.
+                    unsafe { libc::poll(&mut p, 1, 100) };
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
     }
 }
 
@@ -258,13 +386,16 @@ impl Drop for Staged {
 pub fn write(target: &Path, bytes: &[u8]) -> io::Result<()> {
     refuse_if_interrupted()?;
     let staged = Staged::create(target)?;
-    let mut f = OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .create(true)
-        .open(staged.path())?;
-    f.write_all(bytes)?;
-    drop(f);
+    if staged.tmp.is_none() {
+        write_in_place(staged.path(), &mut &bytes[..], &crate::interrupt::caught)?;
+    } else {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .create(true)
+            .open(staged.path())?;
+        f.write_all(bytes)?;
+    }
     staged.commit()
 }
 
@@ -525,13 +656,14 @@ mod tests {
         // Asked once before the commit and once before each frame: the
         // stop comes after the first frame has moved.
         let asked = Cell::new(0);
-        let err = s
+        let (err, moved, total) = s
             .commit_with(|| {
                 asked.set(asked.get() + 1);
                 asked.get() > 2
             })
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!((moved, total), (1, 2));
         assert_eq!(names(&d), ["frame_00000.png", "frame_00001.png"]);
         assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"new0");
         assert_eq!(fs::read(d.join("frame_00001.png")).unwrap(), b"old1");
@@ -593,6 +725,63 @@ mod tests {
             names(&d),
             ["frame_00000.png", "frame_00001.png", "frame_00002.png"]
         );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Make a FIFO at `path`.
+    #[cfg(unix)]
+    fn mkfifo(path: &Path) {
+        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: mkfifo on a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    }
+
+    /// A stop that comes `ms` milliseconds from now.
+    #[cfg(unix)]
+    fn stop_after(ms: u64) -> impl Fn() -> bool {
+        let at = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        move || std::time::Instant::now() >= at
+    }
+
+    /// A FIFO nobody opens, and one whose reader stops reading with more to
+    /// come: each write waits, and the stop ends the wait (#495). A blocking
+    /// open or write would wait for ever.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_into_a_fifo_that_waits_stops_on_ctrl_c() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let d = dir("fifo-stop");
+        let fifo = d.join("out.png");
+        mkfifo(&fifo);
+        let err = write_in_place(&fifo, &mut &b"never read"[..], &stop_after(200)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        // A reader that never reads: 4 MB is more than any pipe holds.
+        let _reader = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
+        let big = vec![7u8; 4 << 20];
+        let err = write_in_place(&fifo, &mut &big[..], &stop_after(200)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A FIFO whose reader reads it all gets every byte, more than the pipe
+    /// holds at once, through the non-blocking writes.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_written_in_place_gets_every_byte() {
+        let d = dir("fifo-all");
+        let fifo = d.join("out.png");
+        mkfifo(&fifo);
+        let big: Vec<u8> = (0..(3u32 << 20)).map(|i| (i % 251) as u8).collect();
+        let reader = {
+            let fifo = fifo.clone();
+            std::thread::spawn(move || fs::read(&fifo).unwrap())
+        };
+        write_in_place(&fifo, &mut &big[..], &|| false).unwrap();
+        assert!(reader.join().unwrap() == big);
         fs::remove_dir_all(&d).unwrap();
     }
 
