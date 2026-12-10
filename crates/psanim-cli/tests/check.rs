@@ -450,6 +450,38 @@ fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
 }
 
 #[test]
+fn a_held_component_s_reel_is_found_once() {
+    // Held after its run, the component's clock stops while the movie's
+    // goes on: the frames that hold it must not each report a clip start.
+    let src = "<< /Size [640 360] /Duration 10 /FPS 30 /Background [1 1 1] >> animation
+/sub << /Size [100 100] /Duration 2
+  /Setup { /a { 0.9 0.2 0.2 setrgbcolor 0 0 100 100 rectfill } def
+           /b { 0.2 0.2 0.9 setrgbcolor 0 0 100 100 rectfill } def
+           /film [ [1 /a] [1 /b] ] def }
+  /Scene { film reel } >> component
+/scene { 0 setgray 300 300 20 20 rectfill
+  /sub << /Box [100 100 200 200] /At 1 /After /hold >> place } def";
+    for step in ["", "/Step /step "] {
+        let src = src.replace(
+            "/Background [1 1 1]",
+            &format!("/Background [1 1 1] {step}"),
+        ) + if step.is_empty() {
+            ""
+        } else {
+            "\n/step { } def"
+        };
+        let json = run("held_reel", &src, &["--sweep", "0"]);
+        assert_eq!(json["reel_scan"]["clip_starts"], 1, "{step}: {json}");
+        assert!(
+            !strings(&json, "notes")
+                .iter()
+                .any(|n| n.contains("reel clip start")),
+            "{step}: {json}"
+        );
+    }
+}
+
+#[test]
 fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
     let source = "
 << /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] KEYS >> animation

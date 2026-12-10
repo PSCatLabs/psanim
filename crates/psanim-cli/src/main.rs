@@ -1059,7 +1059,6 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let mut join_ms = 0.0;
     let mut at = 0;
     while let Some(Reverse((key, job, index))) = jobs.pop() {
-        at = at.max(key);
         match job {
             Job::Beat(i) => {
                 // Bounded like the sweep: frames this slow look at fewer beats.
@@ -1067,6 +1066,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                     beats_skipped += 1;
                     continue;
                 }
+                at = at.max(key);
                 let started = Instant::now();
                 let f = beat_starts[i].0;
                 scan.window(&mut movie, f - 2, f + 2, None)?;
@@ -1083,6 +1083,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                     joins_skipped += 1;
                     continue;
                 }
+                at = at.max(key);
                 let started = Instant::now();
                 let f = joins[i].frame;
                 scan.window(&mut movie, f - 2, f + 2, None)?;
@@ -1095,6 +1096,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 join_ms += started.elapsed().as_secs_f64() * 1e3;
             }
             Job::Sample => {
+                at = at.max(key);
                 // A pure movie's pops are looked for by the sweep below; its
                 // samples need only the next frame. Another movie is looked
                 // at around each sample, which costs little beside reaching it.

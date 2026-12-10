@@ -2662,11 +2662,22 @@ fn reel_joins_are_where_the_clips_start_in_the_movies_time() {
     let mut d = Movie::load(&delayed, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     d.set_join_check(true);
     d.render_frame(20).unwrap();
+    // One frame is not enough: a second at the same offset confirms it.
+    assert!(d.reel_joins().is_empty());
+    d.render_frame(21).unwrap();
     let joins = d.reel_joins();
     assert!(
         joins.len() == 2 && (joins[0] - 3.0).abs() < 1e-9 && (joins[1] - 5.5).abs() < 1e-9,
         "{joins:?}"
     );
+    // Sped up, the reel's clock drifts from the movie's: nothing is listed.
+    let fast = source.replace("1 100 { film reel } during", "2 { film reel } timescaled");
+    let mut q = Movie::load(&fast, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    q.set_join_check(true);
+    for k in [5, 6, 20, 21] {
+        q.render_frame(k).unwrap();
+    }
+    assert!(q.reel_joins().is_empty(), "{:?}", q.reel_joins());
     let mut m = Movie::load(source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     // Off by default.
     m.render_frame(20).unwrap();

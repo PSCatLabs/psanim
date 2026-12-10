@@ -352,19 +352,23 @@ a clip whose procedure draws nothing for its first frame or two leaves a
 gap there. A reel is played by the frames, not declared, so `check` learns
 where its clips start from the frames it renders: each frame that draws a
 reel reports where each of its clips after the first starts (where a
-transition into it begins), in the movie's time. `check` then renders the
+transition into it begins), in the movie's time, once two different frames
+have drawn it with its clock at the same offset from the movie's. `check` then renders the
 five frames around each of those (at most 64; one within two frames of a
 beat start is looked at there) and warns as for a beat start, naming the
 time the clip starts. The reel's clock is taken to run at the movie's
 pace, which holds in a scope that only shifts the clock (`during`,
-`delayed`, `inbeat` were tried) but not under `timescaled` or `reversed`,
-where the frames looked at are not the clip's start. The window brackets
+`delayed`, `inbeat` were tried); a reel in a component held with
+`/After /hold`, sped up, run backwards or ping-ponged (`timescaled`,
+`reversed`, `pingpong`) has a clock that drifts from the movie's, and is
+not looked around. The window brackets
 a gap of one or two frames; a longer one needs `--all`. A pure movie finds every clip
 start of a reel from the first sampled frame that draws it; a movie with
 history cannot go back, so a clip start before that frame is left out and
 a note says so. The look has its own 2 s limit like the beats', and none
-under `--sweep N`. `--json` has it as `reel_scan` (`clip_starts`,
-`looked_at`, `ms`); `--all` looks at every frame and skips it.
+under `--sweep N`. `--json` has it as `reel_scan` (`clip_starts`, the
+clip starts in the checked range that are not within two frames of a beat
+start; `looked_at`; `ms`); `--all` looks at every frame and skips it.
 
 **Text.** `check` records the text each sampled frame draws (PSCat's
 record of what `show` painted: the string, its font, its em and its box)

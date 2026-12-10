@@ -1882,11 +1882,12 @@ impl Movie {
         self.ctx.borrow_mut().record_joins = on;
     }
 
-    /// The film times, in seconds, at which a reel drawn by any frame
+    /// The film times, in seconds, at which a reel drawn by the frames
     /// rendered since [`Movie::set_join_check`] was turned on starts a clip
     /// after its first (where a transition into it begins), in the order
-    /// first seen. A reel's clock is taken to run at the movie's pace: under
-    /// `timescaled` or `reversed` the times are not where its clips start.
+    /// found. A reel counts once two different frames have drawn it with
+    /// its clock at the same offset from the movie's: a reel in a held,
+    /// sped-up or reversed scope is not listed.
     pub fn reel_joins(&self) -> Vec<f64> {
         self.ctx.borrow().reel_joins.clone()
     }

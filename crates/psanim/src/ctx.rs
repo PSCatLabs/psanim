@@ -175,6 +175,9 @@ pub(crate) struct Ctx {
     /// movie's clock, when [`Ctx::record_joins`] is on (`psanim check`).
     pub reel_joins: Vec<f64>,
     pub record_joins: bool,
+    /// Reels drawn but not yet confirmed: the offset of each one's clock
+    /// from the movie's, its clip starts, and the frame that drew it.
+    pub reel_offsets: Vec<(f64, Vec<f64>, i64)>,
 
     /// Components being set up or drawn, innermost last. Inside one, the
     /// movie-level facts (`globaltime`, `duration`, `movieseed`, `param`)
@@ -359,6 +362,7 @@ impl Ctx {
             measured_reels: Vec::new(),
             reel_joins: Vec::new(),
             record_joins: false,
+            reel_offsets: Vec::new(),
             hint: None,
             failure: None,
             raised: None,
@@ -607,22 +611,47 @@ impl Ctx {
     }
 
     /// Note where a reel drawn now starts its clips (`starts`, in the reel's
-    /// own time, of which `t` is now): in the movie's time, taking the reel's
-    /// clock to run at the movie's pace, which holds for every scope but
-    /// `timescaled` and `reversed`. Only while a frame draws, on the clock,
-    /// and without noting a read of it: recording changes nothing drawn.
+    /// own time, of which `t` is now), in the movie's time. A reel's clock
+    /// is taken at the movie's pace, offset by `global time - t`; a clip
+    /// start is kept only once two different frames have drawn the reel at
+    /// the same offset. A scope that only shifts the clock (`during`,
+    /// `delayed`, `inbeat`) keeps it the same from frame to frame; one that
+    /// holds it (a component placed with /After /hold), speeds it or runs it
+    /// backwards (`timescaled`, `reversed`, `pingpong`) moves it, and its
+    /// clip starts, which are not at those times, are not kept. Only while a
+    /// frame draws, and without noting a read of the clock: recording
+    /// changes nothing drawn.
     pub fn note_reel_joins(&mut self, t: f64, starts: impl Iterator<Item = f64>) {
         if !self.record_joins || self.running != Running::Frame {
             return;
         }
-        for s in starts {
-            let at = self.global_t - t + s;
-            if self.reel_joins.len() >= 256 {
-                return;
+        let offset = self.global_t - t;
+        let starts: Vec<f64> = starts.collect();
+        if !offset.is_finite() {
+            return;
+        }
+        let same = |o: &(f64, Vec<f64>, i64)| {
+            (o.0 - offset).abs() < 1e-6
+                && o.1.len() == starts.len()
+                && o.1.iter().zip(&starts).all(|(a, b)| (a - b).abs() < 1e-9)
+        };
+        match self.reel_offsets.iter().position(same) {
+            // Seen at this offset in another frame: its clip starts are real.
+            Some(k) if self.reel_offsets[k].2 != self.frame => {
+                for s in &starts {
+                    let at = offset + s;
+                    if self.reel_joins.len() < 256
+                        && !self.reel_joins.iter().any(|j| (j - at).abs() < 1e-6)
+                    {
+                        self.reel_joins.push(at);
+                    }
+                }
             }
-            if at.is_finite() && !self.reel_joins.iter().any(|j| (j - at).abs() < 1e-6) {
-                self.reel_joins.push(at);
+            Some(_) => {}
+            None if self.reel_offsets.len() < 256 => {
+                self.reel_offsets.push((offset, starts, self.frame));
             }
+            None => {}
         }
     }
 
