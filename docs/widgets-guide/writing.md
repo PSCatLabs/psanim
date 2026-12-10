@@ -297,7 +297,7 @@ each one that takes it at 16:9, 21:9 and 9:16. Which fill:
 | `neon` | fills: the wall over all of it, the word in the middle, as large as at 2:1 if it fits |
 | `ridgelines` | fills: the range stretched to it |
 | `scope` | fills: the screen spread over it |
-| `waterfall` | fills: the wall's 32 columns across the width, its 48 rows (1/24 s each) up the height |
+| `waterfall` | fills: the wall's 64 columns across the width, its 48 rows (1/24 s each) up the height |
 | `harmonograph` | fills: the figure's two swings spread to the width and the height |
 | `ink` | fills: the paper is the shape, the blooms land all over it, each its own size |
 | `orrery` | fills: the system along the long side (on its side when tall), seen from higher up on a squarer screen, the stars over all of it |
