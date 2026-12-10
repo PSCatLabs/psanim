@@ -256,7 +256,8 @@
 } def
 
 % The Kraken (even levels): a crimson octopus, its mantle over the king's
-% bumper, eight arms below that taper and curl inside the coral ring, and
+% bumper, eight arms below that taper and curl, threaded between the coral ring's pins
+% (clear of its pins, the cradle and the BITE guides), and
 % eyes that glow as the lure does.
 /armpts 12 def
 /arm {                                                    % a0 curl len -> one arm, filled and edged
@@ -284,7 +285,7 @@
 } def
 /kraken {
   % the arms, the outer ones first: base angle, curl, length
-  [ [208 -100 32] [332 100 32] [228 -115 34] [312 115 34] [248 -125 33] [292 125 33] [263 -135 30] [277 135 30] ] {
+  [ [200 -200 30] [340 200 30] [222 -190 28] [318 190 28] [245 -70 29] [295 70 29] [262 -200 24] [278 200 24] ] {
     aload pop arm } forall
   /tilt sea 1.7 mul sin 4 mul def                         % the mantle, swaying a little
   gsave tilt rotate
