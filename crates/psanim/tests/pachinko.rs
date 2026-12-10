@@ -437,7 +437,10 @@ fn the_session_sounds_its_pins_pockets_jackpot_and_payout() {
     let mut m = load(&[], session(), PROBE);
     let got = sounds(&mut m, 29.5);
     let jack = read(&mut m, 29.5)[2];
-    assert!(got.iter().all(|s| !s.catchup), "played in order, none catch-up");
+    assert!(
+        got.iter().all(|s| !s.catchup),
+        "played in order, none catch-up"
+    );
     let named = |n: &str| got.iter().filter(|s| s.name == n).collect::<Vec<_>>();
     // A pin's tick: its row's pitch, panned to where it is, at most 8 a tick.
     let ticks = named("tick");
@@ -456,7 +459,10 @@ fn the_session_sounds_its_pins_pockets_jackpot_and_payout() {
         .iter()
         .map(|s| s.opts.pitch.unwrap().round() as i64)
         .collect::<std::collections::BTreeSet<_>>();
-    assert!(distinct.len() >= 5, "rows have their own notes: {distinct:?}");
+    assert!(
+        distinct.len() >= 5,
+        "rows have their own notes: {distinct:?}"
+    );
     // The jackpot's fanfare: four chimes rising, from the tick it began.
     let fanfare: Vec<(f64, f64)> = named("chime")
         .iter()
@@ -466,7 +472,10 @@ fn the_session_sounds_its_pins_pockets_jackpot_and_payout() {
     let want = [(0.0, 784.0), (0.11, 988.0), (0.22, 1175.0), (0.33, 1568.0)];
     assert_eq!(fanfare.len(), 4, "four notes: {fanfare:?}");
     for ((t, p), (wt, wp)) in fanfare.iter().zip(want) {
-        assert!((t - wt).abs() <= 1.0 / 120.0, "note at {t}, not {wt}: {fanfare:?}");
+        assert!(
+            (t - wt).abs() <= 1.0 / 120.0,
+            "note at {t}, not {wt}: {fanfare:?}"
+        );
         assert_eq!(*p, wp);
     }
     // A paying pocket's chime, outside the fanfare.

@@ -3678,7 +3678,11 @@ fn barcues_starts_each_bar_s_glide_as_it_rises_at_its_height_s_pitch() {
     assert_eq!(heard.len(), 3, "{heard:?}");
     for (i, s) in heard.iter().enumerate() {
         let start = 0.5 + 1.2 * i as f64;
-        assert!((s.t - start).abs() < 1.0 / 30.0 + 1e-9, "bar {i} at {}", s.t);
+        assert!(
+            (s.t - start).abs() < 1.0 / 30.0 + 1e-9,
+            "bar {i} at {}",
+            s.t
+        );
         assert_eq!(s.name, "glide");
         let want = 220.0 * 2f64.powf(2.0 * [25.0, 100.0, 50.0][i] / 100.0);
         assert!((s.opts.pitch.unwrap() - want).abs() < 1e-6);
@@ -3695,8 +3699,14 @@ fn barcues_starts_each_bar_s_glide_as_it_rises_at_its_height_s_pitch() {
             })
         };
         let mut fresh = Movie::load(HEARD, &Options::default()).unwrap();
-        assert!(!col(&mut fresh, s.t - 1.0 / 30.0), "bar {i} up before its cue");
-        assert!(col(&mut fresh, s.t + 2.0 / 30.0), "bar {i} not up after its cue");
+        assert!(
+            !col(&mut fresh, s.t - 1.0 / 30.0),
+            "bar {i} up before its cue"
+        );
+        assert!(
+            col(&mut fresh, s.t + 2.0 / 30.0),
+            "bar {i} not up after its cue"
+        );
     }
 }
 
