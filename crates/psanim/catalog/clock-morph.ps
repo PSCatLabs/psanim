@@ -106,7 +106,7 @@ D 9 { matrix currentmatrix 50 100 translate 180 rotate -50 -100 translate D 6 ge
 /colon { % x : two dots in the gap at x, blinking if asked to
   /co-x exch def
   /hot role
-  /co-a blink 1 eq { frac 0.5 lt { 1 } { unlit } ifelse } { 1 } ifelse def
+  /co-a lit { 1 } { unlit } ifelse def
   [ 65 135 ] { /co-y exch def
     gsave 1 setlinejoin
       co-a 0.05 mul setalpha co-x co-y 32 0 360 arc fill
@@ -128,9 +128,27 @@ D 9 { matrix currentmatrix 50 100 translate 180 rotate -50 -100 translate D 6 ge
 
 /scene {
   panel 1 eq { /bg role 0 0 width height 28 rrect fill } if
-  /T start sig daytime def
+  % On a signal, read it exactly only while a digit melts, in the last
+  % /Melt seconds of each second (of each minute without the seconds),
+  % and as a microsecond before the melt starts until then (not the start
+  % itself, which rounds to a sliver of melt half the time), so a live
+  % host draws while the digits melt and sleeps while they hold (#420).
+  /T sig null eq { start sig daytime } {
+    sig dup type /stringtype eq { cvn } if
+    showsec 1 eq { 1 } { 60 } ifelse
+    dup dup melt 1 min 0.01 max sub 1e-6 sub 0 max exch signalclamp
+    dup 86400 div floor 86400 mul sub
+  } ifelse def
   /t0 T floor def
   /frac T t0 sub def
+  % Blinking colons are lit for the first half of each second; on a
+  % signal that is read on its own, as finely as it blinks.
+  /lit blink 1 ne { true } {
+    sig null eq { frac 0.5 lt } {
+      sig dup type /stringtype eq { cvn } if 0.5 signalfloor
+      dup floor sub 0.5 lt
+    } ifelse
+  } ifelse def
   /now6 t0 digits def
   /next6 t0 1 add digits def
   % The melt ends on the stroke of the second, so the new digit is whole

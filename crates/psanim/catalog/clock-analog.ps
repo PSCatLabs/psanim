@@ -46,8 +46,20 @@
 
 /scene {
   320 320 translate
-  /tod start sig daytime def
+  % The hands move only in the first hold seconds of each second (the
+  % tick's overshoot, the whole second for a sweep, not at all without a
+  % second hand): the minute and hour hands step when the second turns,
+  % glide on through the tick, and stand still for the rest of it. On a signal, read it only
+  % that finely, so a live host draws while the hands move and sleeps
+  % until the next second (#420).
+  /hold secmode /tick eq { 0.12 } { secmode /none eq { 0 } { 1 } ifelse } ifelse def
+  /tod sig null eq hold 1 ge or { start sig daytime } {
+    sig dup type /stringtype eq { cvn } if
+    1 0 hold signalclamp
+    dup 86400 div floor 86400 mul sub
+  } ifelse def
   tod clockparts /fr exch def /ss exch def /mm exch def /hh exch def
+  /fr fr hold min def
   panel 1 eq {
     /ink role 0.9 setalpha 0 0 R 0 360 arc fill                   % bezel
     1 setalpha /bg role 0 0 R 14 sub 0 360 arc fill               % face

@@ -731,6 +731,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "signalclamp",
+        "/name step lo hi  signalclamp  num",
+        "`/name signal` with its part past the last multiple of step held between lo and hi (0 <= lo <= hi <= step): exact inside that window of each step, the window's nearer edge outside it. For a picture that moves for part of each step and holds for the rest: `/clock 1 0 0.12 signalclamp` is the time of day exactly in the first 0.12 s of each second and the second plus 0.12 for the rest of it, so a ticking second hand draws while it ticks and a live host sleeps until the next second. With lo = hi = 0 it is `signalfloor`.",
+    ),
+    e(
+        "input",
         "sinceevent",
         "/name  sinceevent  seconds",
         "Seconds since the most recent event on track name; a million if there has been none.",
