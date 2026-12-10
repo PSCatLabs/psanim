@@ -385,8 +385,6 @@ jobs:
       # when this step's last attempt ran out of time. Keep the step's name.
       - name: Browsers and their system libraries
         timeout-minutes: 20
-        env:
-          APT_DOWNLOAD_SECONDS: "1"
         run: bash scripts/ci_install_playwright.sh chromium webkit
       # One browser per run of the script, so a browser that does not start
       # (NOT RUN, exit 2) fails its step. Chromium also runs the page checks,
