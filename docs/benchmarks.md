@@ -262,6 +262,43 @@ against 83 s and 164 s with full debug info in 48469830968, and the test
 binaries 265 s and 295 s against 238 s and 284 s: no gain beyond the
 noise between runners. It was not kept.
 
+**The test binaries side by side (#528).** Since #528 the platform jobs
+run the suite with cargo-nextest (`scripts/test.sh`): every test in a
+process of its own, tests from every binary at once, then the 7 doctests.
+The run phase below is from the release build's `Finished` line to the
+last `test result:` line of the job, from the jobs' logs (the median of
+an even count is the mean of the middle two). Before: the 15 green
+`ci.yml` runs on 2026-12-10 just before PR #531's first (48519889102 to
+48542479619, pull requests and pushes to main), less 48526006918, PR
+#523's line-tables experiment: 14 runs. After: the three runs of PR
+#531 (48542817038, 48544194269, 48546021011). Seconds:
+
+| Job | Before: median (range), n=14 | After: runs 1, 2, 3 |
+|---|--:|--:|
+| `test` (Linux) | 205 (164 to 269) | 197, 154, 115 |
+| `test-macos` | 259 (174 to 274) | 199, 157, 186 |
+| `test-windows` | 265 (182 to 310) | 170, 176, 133 |
+
+The whole `Test` step (the release compile, 58 to 127 s on these runs,
+plus the run phase) took 284, 220 and 173 s on Linux, 313, 260 and 312
+on macOS, 298, 304 and 238 on Windows, against medians of 288, 366 and
+426 s over the 30 green runs before. Three runs are a small sample
+beside runners whose run phase varies by 100 s: every one is below the
+median before, on Windows, the job that finishes last, by 90 to 130 s
+and below every one of the 14; on macOS by 60 to 100 s; on Linux by 10
+to 90 s, one of them inside the range before.
+
+That is not the 3 to 4 minutes #528 hoped for. The binaries did not
+leave the cores as idle as their one-after-another order suggested: each
+runs its own tests in parallel, and the suite is CPU-bound. On run 1 the
+tests' own times add up to 686 s on Linux, 510 on macOS and 591 on
+Windows, run in 196, 196 and 169 s: 2.6 to 3.5 tests running at any
+moment on average. What nextest most likely removes is each binary's
+tail, where its last long test ran alone (`templates`, the CLI's
+`visualizers`, `docs`); the slowest single test, `visualizers`' check of
+every visualizer (37 to 45 s), now overlaps the rest. Less work or more
+cores is what would shorten the run phase further.
+
 **The macOS queue** is no longer the problem #237 was filed for: the
 median wait over the week is 0.1 min and the p90 under 3. What remains
 is a job that never gets a runner: 12 macOS jobs (`ffi-macos` 10,
@@ -320,8 +357,9 @@ queue on 2026-12-03 and 12-04 for a 2-minute build.
 
 Not adopted, for the owner: **larger runners**. A Pages shard keeps its
 4 vCPUs about 95% busy, so 8- or 16-core Linux runners would shorten
-the render about in proportion; a bigger Windows runner would shorten
-the compile, not the forty test binaries that run one after another.
+the render about in proportion; the platform jobs' tests keep their
+cores busy too (above, #528), so a bigger runner would shorten both their
+compile and their tests.
 GitHub bills larger runners by the minute even for a public repository,
 which the standard runners are not. Nothing here moved to one.
 

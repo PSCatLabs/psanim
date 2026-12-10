@@ -3,7 +3,7 @@
 ## Run everything
 
 ```sh
-cargo test --release            # all crates: unit, integration, doc and documentation tests
+scripts/test.sh                 # all crates: unit, integration, doc and documentation tests
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 scripts/build_wasm.sh && node scripts/wasm_smoke.mjs     # the browser build
@@ -18,6 +18,23 @@ runs the page checks in headless Chromium and the playground's library examples
 `ci.yml` ([DEVELOPMENT.md](DEVELOPMENT.md), "Moving the Playwright pin").
 
 `--release` matters: the tests render thousands of frames.
+
+`scripts/test.sh` is the gate's test step (`SDLC.md`, `quality_gate`).
+With [cargo-nextest](https://nexte.st) installed it runs every test in a
+process of its own, the test binaries side by side rather than one after
+another, then `cargo test --doc` for the doctests nextest does not run;
+without it, `cargo test --release --no-fail-fast`, the same tests. CI
+installs nextest at a pinned version (`ci.yml`) and sets
+`PSANIM_REQUIRE_NEXTEST=1`, so a runner without it fails rather than
+falling back. Its settings are `.config/nextest.toml`: no retries, so a
+test that fails once fails the run. Arguments go to the runner
+(`scripts/test.sh -p psanim --test docs`), and with any argument the
+doctests are left out (`cargo test --release --doc` runs them). Plain `cargo test --release`
+runs the same tests, and `release.yml` runs it that way. Since each test
+has a process of its own under nextest and binaries run at the same time, a test
+must not share a fixed path under `CARGO_TARGET_TMPDIR` (`target/tmp`,
+one folder for every test binary) with a test in another binary: name it
+for the binary (`atomic-…`, `mcp-…`) or the test.
 
 CI runs the first two on Linux, macOS and Windows (jobs `test`,
 `test-macos`, `test-windows`) and the format check on Linux. On macOS
