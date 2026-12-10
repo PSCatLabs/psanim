@@ -271,10 +271,11 @@ fn reads_json(r: &psanim::FrameReads) -> String {
         format!("[{}]", items.join(","))
     };
     format!(
-        "{{\"time\":{},\"signals\":{},\"events\":{},\"complete\":{}}}",
+        "{{\"time\":{},\"signals\":{},\"events\":{},\"texts\":{},\"complete\":{}}}",
         r.time,
         list(&r.signals),
         list(&r.events),
+        list(&r.texts),
         r.complete
     )
 }
@@ -1004,6 +1005,43 @@ pub unsafe extern "C" fn psanim_set_signal(
             return bad_argument(inner, "the signal name");
         };
         inner.quick(move |movie| movie.set_signal(&name, value))
+    })
+}
+
+/// Set the text signal `name`, read by the program with
+/// `/name (default) textsignal`, for the frames rendered from now on:
+/// UTF-8, cut to at most 256 bytes at a character's boundary, and only
+/// ever data to the program. A null `text` forgets it, so the word gives
+/// its default (`psanim::Movie::set_text`).
+///
+/// # Safety
+/// `h` must be a live handle; `name` a NUL-terminated string; `text` null
+/// or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_set_text(
+    h: *mut PsanimMovie,
+    name: *const c_char,
+    text: *const c_char,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let Some(m) = (unsafe { handle(h) }) else {
+        return -1;
+    };
+    status(m, |inner| {
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }).map(str::to_string) else {
+            return bad_argument(inner, "the text signal's name");
+        };
+        let text = if text.is_null() {
+            None
+        } else {
+            // SAFETY: the caller's contract.
+            let Some(t) = (unsafe { arg(text) }) else {
+                return bad_argument(inner, "the text");
+            };
+            Some(psanim::Signals::cut_text(t).to_string())
+        };
+        inner.quick(move |movie| movie.set_text(&name, text.as_deref()))
     })
 }
 

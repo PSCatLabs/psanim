@@ -105,6 +105,16 @@ records `audio.band.0`, `audio.band.1` and so on, which the program reads
 with `/audio.band 16 signalbank`. The audio names and scales a live feed
 gives are in [audio.md](audio.md).
 
+Text goes as a text signal: `movie.set_text("now.playing", Some(title))`,
+read with `/now.playing (nothing playing) textsignal`, which gives the
+default until a host sets one (offline too) and after `set_text(name,
+None)`. It is cut to 256 bytes of UTF-8 at a character's boundary, and the
+program only ever gets it as a string: nothing in it runs. A frame that
+reads it sleeps until it changes, as for a number. Text signals have names
+of their own: `/x signal` and `/x () textsignal` are two signals.
+`psanim_set_text(h, name, text)` is the same call in C (a null `text`
+forgets it), `engine.setText(name, text)` in the browser.
+
 ## Errors
 
 `psanim::Error` is data: `phase` (load, setup, frame *k*, step *n*),
@@ -200,7 +210,7 @@ psanim_close(h);
   signals, ask, and keep the picture on 1 (`docs/widgets.md`, "Sleeping
   when nothing changes"). `Movie::last_frame_reads()` lists the reads;
   `psanim_frame_reads(h)` gives them as JSON (`time`, `signals`,
-  `events`, `complete`), empty when the last render drew nothing.
+  `events`, `texts`, `complete`), empty when the last render drew nothing.
 - **Pointers** into the handle: the pixels and the meta stay valid until
   the next load, render, unload or close; the error strings until the
   next call that returns a status; the output until the next

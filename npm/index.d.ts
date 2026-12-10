@@ -91,6 +91,9 @@ export class PsAnim {
   unchanged(time: number): boolean;
   /** Set a signal the program reads with `/name signal`. */
   setSignal(name: string, value: number): void;
+  /** Set a text signal the program reads with `/name (default) textsignal`
+   *  (cut to 256 bytes of UTF-8; only ever data). `null` forgets it. */
+  setText(name: string, text: string | null): void;
   /** Add an event at movie time `time`, read with `/name sinceevent`. */
   event(name: string, time: number): void;
   /** Forget the events of a track. */
