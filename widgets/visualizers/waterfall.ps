@@ -177,32 +177,31 @@ ifelse
   ifelse
 } def
 
-% The frame around the panel's wall: its labels, and the time on it. A
-% faint line every half second across the wall, at a fixed age (the rows
-% slide past them), with the seconds named in the margin, and the wall's
-% top edge, where the rows enter, lit a little (wfguides). The lines are
-% drawn over the cells, faint, the same in music and in quiet, so silence
-% is an instrument waiting and not an empty panel, and the quiet flip
-% changes nothing in them (#461).
+% The frame around the panel's wall: its labels, and the time on it: a
+% ruler in the left margin, a tick every half second of age with the
+% seconds named, and the wall's top edge, where the rows enter, lit a
+% little (wfguides, drawn over the newest row). The same in music and in
+% quiet, so silence is an instrument waiting and not an empty panel, and
+% the quiet flip changes nothing in them (#461). Lines across the wall
+% were tried first: over the cells they read as a scan-line glitch
+% through the music, and a blind review preferred the bare wall to them.
 /wflabels {
   /Helvetica findfont 7 selectfont  0.45 0.6 0.55 setrgbcolor
   wfx0 wfytop 3 add moveto (now) show
   wfx0 3 moveto (bass) show
   wfx0 wfcols wfcolw mul add (treble) stringwidth pop sub 3 moveto (treble) show
   /Helvetica findfont 6 selectfont
-  [ 1 (1 s) 2 (2 s) ] aload pop 2 {            % the wall is 2 s from top to bottom
+  [ 0.5 (0.5 s) 1 (1 s) 1.5 (1.5 s) ] aload pop 3 {   % the wall is 2 s from top to bottom
     /wfsec exch def
-    wfytop wfybot sub 2 div mul wfytop exch sub 2 sub
-    wfx0 3 sub wfsec stringwidth pop sub exch moveto wfsec show
+    wfytop wfybot sub 2 div mul wfytop exch sub /wfty exch def
+    wfx0 3 sub wfty 0.3 sub 2.5 0.6 rectfill
+    wfx0 4.5 sub wfsec stringwidth pop sub wfty 2 sub moveto wfsec show
   } repeat
 } def
 /wfguides {
-  /wfwallw wfcols wfcolw mul def
   gsave
-    wflut 10 get aload pop setrgbcolor 0.45 setalpha
-    1 1 3 { wfytop wfybot sub 4 div mul wfytop exch sub wfx0 exch 0.35 sub wfwallw 0.7 rectfill } for
     wflut 16 get aload pop setrgbcolor 0.6 setalpha
-    wfx0 wfytop 0.8 sub wfwallw 0.8 rectfill
+    wfx0 wfytop 0.8 sub wfcols wfcolw mul 0.8 rectfill
   grestore
 } def
 
