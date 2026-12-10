@@ -453,6 +453,14 @@ pub struct Movie {
     output: String,
     /// `output` was cut at [`MAX_OUTPUT`].
     output_truncated: bool,
+    /// The sounds the ticks made that nobody has taken yet (#473).
+    sounds: crate::sound::Outbox,
+    /// The first tick whose sound is not a catch-up: ticks before it ran
+    /// already, or run only to reach the frame being drawn. `None` before
+    /// the first frame of a movie with ticks.
+    fresh_from: Option<u64>,
+    /// The time of the last frame tried, to tell a frame that goes back.
+    last_frame_time: Option<f64>,
     /// The persistent canvas, set aside while a frame's overlay is shown.
     kept: Option<Page>,
     /// The overlay procedure of a persistent movie, if it defines one.
@@ -597,7 +605,7 @@ fn storyboard_beats(interp: &Interp) -> Vec<Beat> {
 const NATIVE_WORDS: &[&str] = &[
     "now", "progress", "span", "frame", "fps", "dt", "steprate", "stepnow", "stepat", "duration",
     "width", "height", "turns", "ease", "tween", "ramp", "between", "clamp", "remap", "signal",
-    "param", "grain", "vignette", "wiggle", "fmod",
+    "param", "grain", "vignette", "wiggle", "fmod", "sound",
 ];
 
 /// The most printed text a movie keeps between calls of `take_output`.
@@ -1069,6 +1077,9 @@ impl Movie {
             last_steps: 0,
             output: setup_output,
             output_truncated: setup_truncated,
+            sounds: crate::sound::Outbox::default(),
+            fresh_from: None,
+            last_frame_time: None,
             byte_font_text,
             text_check: false,
             kept: None,
@@ -1590,6 +1601,7 @@ impl Movie {
             },
             Mode::Stateful => {
                 let ticks = last_step_at(time, self.meta.tick_rate).max(0) as u64;
+                self.mark_fresh(time, ticks);
                 self.wake(time)?;
                 self.seek(ticks)?;
                 self.frame_settled = self
@@ -1613,6 +1625,7 @@ impl Movie {
             Mode::Persistent => {
                 // Frame j of the declared rate is painted by tick j.
                 let ticks = last_step_at(time, self.meta.tick_rate).max(0) as u64 + 1;
+                self.mark_fresh(time, ticks);
                 self.seek(ticks)?;
                 self.forget_tick_reads();
                 if let Some(overlay) = self.overlay.clone() {
@@ -1941,6 +1954,17 @@ impl Movie {
             .collect()
     }
 
+    /// The sounds the movie's ticks made (`sound`, in a simulation's
+    /// `step` or a persistent movie's scene) since the last call, oldest
+    /// first, each stamped with its tick's time. A live host takes them
+    /// after each render and plays the ones not marked
+    /// [`catchup`](crate::Sound::catchup); see `docs/audio.md`, "Sound
+    /// out". At most [`MAX_SOUNDS`](crate::sound::MAX_SOUNDS) are kept
+    /// between calls; past that the oldest are dropped and counted.
+    pub fn take_sounds(&mut self) -> crate::sound::Sounds {
+        self.sounds.take()
+    }
+
     pub fn take_printed(&mut self) -> Printed {
         Printed {
             text: std::mem::take(&mut self.output),
@@ -2147,6 +2171,11 @@ impl Movie {
                 time: 0.0,
             };
             self.rollback(k, phase)?;
+            // What the ticks from the checkpoint on said and no host took
+            // yet is said again (or not, on new inputs) as they run again.
+            if let Some(m) = self.sounds.retract_from(self.checkpoints[k].tick) {
+                self.fresh_from = Some(self.fresh_from.map_or(m, |f| f.min(m)));
+            }
             if self.meta.mode == Mode::Persistent {
                 match self.checkpoints[k].canvas.clone() {
                     Some(pixels) => {
@@ -2194,11 +2223,87 @@ impl Movie {
     }
 
     /// Apply one tick: advance the simulation, and for a persistent movie
-    /// paint that tick's frame over the canvas.
+    /// paint that tick's frame over the canvas. The sounds the tick said
+    /// are kept only if it finished: one cut short runs again.
     fn tick(&mut self) -> Result<(), Error> {
         let tick = self.cursor;
         let dt = 1.0 / self.meta.tick_rate;
         let time = tick as f64 * dt;
+        let phase = Phase::Step { tick, time };
+        self.ctx.borrow_mut().sounding = Some(Vec::new());
+        let ran = self.run_tick(tick, time, dt);
+        let said = self.ctx.borrow_mut().sounding.take().unwrap_or_default();
+        ran?;
+        self.cursor += 1;
+        // `tick / rate`, not `tick * dt`: 3 / 10 is 0.3, 3 * 0.1 is not.
+        self.keep_sounds(tick, tick as f64 / self.meta.tick_rate, said);
+        if self.cursor.is_multiple_of(self.checkpoint_every) {
+            let save = self.take_save(phase, "cleardictstack grestoreall save")?;
+            let canvas = (self.meta.mode == Mode::Persistent)
+                .then(|| self.interp.canvas_premultiplied_rgba8().to_vec());
+            self.checkpoints.push(Checkpoint {
+                tick: self.cursor,
+                save,
+                canvas,
+            });
+            self.thin_checkpoints();
+        }
+        Ok(())
+    }
+
+    /// Stamp the sounds tick `tick` said with its time and keep them for
+    /// [`Movie::take_sounds`], marking those of a tick run only to catch up.
+    fn keep_sounds(&mut self, tick: u64, time: f64, said: Vec<crate::sound::Said>) {
+        let catchup = self.fresh_from.is_some_and(|f| tick < f);
+        if !catchup {
+            self.fresh_from = Some(tick + 1);
+        }
+        for s in said {
+            self.sounds.push(
+                tick,
+                crate::sound::Sound {
+                    t: time,
+                    name: s.name,
+                    opts: s.opts,
+                    catchup,
+                },
+            );
+        }
+    }
+
+    /// Before the ticks for a frame at `time` run (up to `target` applied):
+    /// on the first frame, or one earlier than the last (a loop, a seek
+    /// back), the ticks it runs to reach the step a frame one interval (at
+    /// the movie's FPS) before it would show are catch-up; the rest are
+    /// fresh, as in play. Otherwise a tick that runs again stays catch-up.
+    fn mark_fresh(&mut self, time: f64, target: u64) {
+        // The ticks a frame one frame interval before would have reached:
+        // the ones after it are this frame's own, as in play.
+        let before = time - 1.0 / self.meta.fps;
+        let first = if before < 0.0 {
+            0
+        } else {
+            let k = last_step_at(before, self.meta.tick_rate).max(0) as u64;
+            k + u64::from(self.meta.mode == Mode::Persistent)
+        };
+        let back = self.last_frame_time.is_some_and(|l| time < l - 1e-9);
+        self.last_frame_time = Some(time);
+        self.fresh_from = match self.fresh_from {
+            None => Some(first),
+            // Gone back (a loop, a seek, a retry from earlier): fresh from
+            // the frame's own ticks. Ticks already run stay catch-up unless
+            // a rollback runs them again.
+            Some(f) if back => Some(f.min(if target < self.cursor {
+                first
+            } else {
+                first.max(self.cursor)
+            })),
+            keep => keep,
+        };
+    }
+
+    /// Run tick `tick`'s `step`, and a persistent movie's scene for it.
+    fn run_tick(&mut self, tick: u64, time: f64, dt: f64) -> Result<(), Error> {
         let phase = Phase::Step { tick, time };
         // Each tick gets its own seed: `rand` inside `step` is repeatable
         // on replay, and differs from tick to tick.
@@ -2238,18 +2343,6 @@ impl Movie {
             self.give_back(phase, &guard)?;
             drawn?;
             self.check_layers(phase)?;
-        }
-        self.cursor += 1;
-        if self.cursor.is_multiple_of(self.checkpoint_every) {
-            let save = self.take_save(phase, "cleardictstack grestoreall save")?;
-            let canvas = (self.meta.mode == Mode::Persistent)
-                .then(|| self.interp.canvas_premultiplied_rgba8().to_vec());
-            self.checkpoints.push(Checkpoint {
-                tick: self.cursor,
-                save,
-                canvas,
-            });
-            self.thin_checkpoints();
         }
         Ok(())
     }

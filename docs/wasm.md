@@ -255,6 +255,7 @@ engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, ke
 engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
 engine.setText("now.playing", "Maple Leaf Rag"); // text: /now.playing () textsignal; null forgets it
 engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
+engine.takeSounds();                         // what its step said with `sound` in that render
 engine.voice("thud", { Gain: 0.5 }, 48000);  // a built-in voice's samples: a Float32Array of 21600
 ```
 
@@ -269,6 +270,16 @@ voices", has their options. Playing them is the page's own Web Audio.
 text; after `render`, that frame's. The engine keeps 64 KB between
 calls, then ends the text with a line saying it was cut. A failed frame's
 text is also in its error's `info.printed`.
+
+`takeSounds()` returns the sounds the last `render` made (`sound` in a
+simulation's `step` or a persistent movie's scene), oldest first, each
+`{ t, name, opts, catchup }`: the tick's movie time, the name, the
+options given (`Gain`, `Pitch`, `Length`, `Pan`, `From`, `Hold`) and whether the tick ran
+only to catch up (drop those). `[]` when it made none, after a failed
+render (which leaves its sounds for the next render that draws) and on a
+second call. The element's frame result carries them as `sounds`
+(`docs/audio.md`, "Sound out"). The module export is
+`pa_sounds_ptr`/`pa_sounds_len`, a JSON array.
 
 A parameter that is a string or a number is a number if it parses as
 one, else text (`"[SALE]"` stays text: a string is never read as

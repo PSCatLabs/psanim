@@ -365,8 +365,10 @@ sees two windows blended.
 
 How a movie should make sounds: effects on its events, and data heard
 as pitch. This is the design from the spike #201, with the issues that
-build it. The built-in voices exist (#474); none of the words or keys
-below do yet. The demo works today with no engine change.
+build it. The built-in voices (#474) and the `sound` word with its
+outbox (#473: below, "When a movie may sound" and "Live") are built;
+`/Cues` (#194), the render mix (#475) and the hosts' playback (#476,
+#477) are not yet. The demo works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -447,6 +449,24 @@ A sound is said only where code runs exactly once for each moment:
   through `eventcount` on the tick it landed, and each of pkaudio's
   `audiobeats` 33 ms after its onset (0.533 s for the onset at 0.5,
   at 60 ticks a second). A beat can therefore be sounded from `step`.
+
+  ```postscript
+  %!PS
+  << /Size [160 90] /Duration 4 /FPS 30 >> animation
+  /n 0 def /hits 0 def
+  /step {
+    /n n 1 add def
+    % once a second (30 ticks), a tick a little higher each time
+    n 30 mod 1 eq {
+      /hits hits 1 add def
+      /tick << /Gain 0.5 /Pitch 440 hits 110 mul add >> sound
+    } if
+  } def
+  /scene { 0.9 setgray 0 0 160 90 rectfill 0.2 setgray 10 10 hits 20 mul 20 rectfill } def
+  ```
+
+  `psanim check` lists what a run said (`sounds the ticks made: /tick
+  4`), so the sounds can be seen with no host.
 - **In a persistent movie's scene** (`/Persist true`), too: it paints
   each step once, in order, so `t stepat stepnow eq` already says "once"
   there. Its overlay runs once per frame shown and may not sound.
@@ -475,8 +495,11 @@ a moment inside a pure component needs #74 first, as #194 does.
 
 ### What a sound is
 
-A name and options: `/Gain` 0 to 1, `/Pitch` in Hz, `/Length` in
-seconds, `/Pan` -1 to 1. Names resolve in order:
+A name and options: `/Gain` 0 to 1, `/Pitch` 20 to 20000 Hz, `/Length`
+0.02 to 10 s, `/Pan` -1 to 1, and for `glide` `/From` (20 to 20000 Hz)
+and `/Hold` (0 to 10 s, with `/Length` at most 10 in all): the built-in
+voices' own keys and ranges (`crate::voice`), so a step can say anything
+a voice can make. Names resolve in order:
 
 1. the host's sound map, a name to a file and a gain (#194's `render
    --sounds map.json`, the Mac widget's `"sounds"`, the page's `sounds`
@@ -570,8 +593,21 @@ same file.
 
 - **The channel.** After each render the host drains the movie's sound
   outbox: Rust `Movie::take_sounds`, C `psanim_sounds` (JSON, like
-  `psanim_frame_reads`), wasm `pa_sounds_ptr`/`pa_sounds_len`, and the
-  web widget worker's frame result, which already carries `printed`.
+  `psanim_frame_reads`), wasm `pa_sounds_ptr`/`pa_sounds_len` (JS
+  `engine.takeSounds()`), and the web widget worker's frame result,
+  which carries `sounds` beside `printed`. Each sound is `{t, name,
+  opts, catchup}`. `catchup` is true for a tick run only to catch up: run
+  again from a checkpoint (a seek back, a tick that failed and ran
+  again), or run by the first frame drawn, or one earlier than the last,
+  to reach the frame one interval (at the movie's FPS) before it
+  (`render --from`, a host that starts late, a seek). That frame's own
+  ticks are fresh, as in play, so a loop that wraps sounds again. Sounds
+  no host took yet of ticks a rollback runs again are taken back and
+  said again as those ticks run. A host
+  drops those. A failed frame leaves its ticks' sounds for the next
+  frame that draws, and a tick that failed part way keeps none (it runs
+  again). At most 64 sounds a tick, and 4096 kept between takes (the
+  oldest dropped).
   The printed text (`psanim_output`, `takePrinted`) carries the
   demo's cues today, but it is shared with a program's debugging
   output, unstructured and unvalidated, and `render` ignores it: fine

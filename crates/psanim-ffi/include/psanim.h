@@ -183,6 +183,20 @@ double psanim_last_steps(psanim_movie *h);
  * input at all (a desktop widget that reads no pointer). */
 const char *psanim_frame_reads(psanim_movie *h);
 
+/* The sounds the last frame drawn made (`sound` in a simulation's step or
+ * a persistent movie's scene), oldest first, as a JSON array:
+ * [{"t":0.5,"name":"thud","opts":{"Gain":0.5,"Pitch":660},"catchup":false}]
+ * t is the movie time of the tick that made it; opts holds only the keys
+ * given (Gain 0..1, Pitch and From 20..20000 Hz, Length 0.02..10 s, Hold
+ * 0..10 s, Pan -1..1: the built-in voices' keys); catchup is true for a
+ * tick run only to catch up (run again after a seek back, or run by the
+ * first or a backward frame to reach the frame one interval before it),
+ * which a host drops. "[]" when the last render drew
+ * nothing (none yet, a failed or refused one, after a load or unload): a
+ * failed frame leaves its ticks' sounds for the next frame that draws.
+ * Valid until the next render, load, unload or close. */
+const char *psanim_sounds(psanim_movie *h);
+
 /* 1 if a panic in the engine stopped the movie, else 0. */
 int32_t psanim_poisoned(psanim_movie *h);
 

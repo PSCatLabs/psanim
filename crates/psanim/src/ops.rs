@@ -824,6 +824,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     crate::playlist::install(interp, ctx);
     crate::ca::install(interp, ctx);
     crate::physics::install(interp, ctx);
+    crate::sound::install(interp, ctx);
     crate::layercache::install(interp, ctx);
     // --- declaration ----------------------------------------------------
     reg(interp, ctx, ".animation", |i, ctx| {

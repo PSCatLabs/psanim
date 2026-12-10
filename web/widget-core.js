@@ -117,8 +117,9 @@ export function pointerReadings(rec, at, x, y) {
  * { recordBanks: [[prefix, t, values]], record: [[name, t, value]],
  * events: [[name, t]], setBanks: [[prefix, values]] }: the bands and the
  * level recorded, the onsets added and the waveform banks set, in that
- * order, before everything else. Returns { ms, steps, slept, printed }, `printed` being what
- * the frame printed. When the engine knows the frame
+ * order, before everything else. Returns { ms, steps, slept, printed, sounds }, `printed` being what
+ * the frame printed and `sounds` the sounds its ticks made (engine.takeSounds(): a
+ * simulation's `step` says them; [] when it slept). When the engine knows the frame
  * would be the picture already on the canvas (it read no clock, or the
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
@@ -133,7 +134,7 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   for (const [name, t, value] of readings) engine.recordSignal(name, t, value);
   for (const [name, value] of signals) engine.setSignal(name, value);
   for (const [name, text] of texts) engine.setText(name, text);
-  if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true, printed: "" };
+  if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true, printed: "", sounds: [] };
   const started = performance.now();
   let frame;
   try {
@@ -146,5 +147,7 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   }
   const ms = performance.now() - started;
   ctx.putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
-  return { ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted() };
+  return {
+    ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted(), sounds: engine.takeSounds(),
+  };
 }

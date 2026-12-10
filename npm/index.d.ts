@@ -127,6 +127,12 @@ export class PsAnim {
   /** What the program printed since the last call, and forget it. */
   takePrinted(): string;
   /**
+   * The sounds the last render made (`sound` in a simulation's `step` or a
+   * persistent movie's scene), oldest first; [] on a second call for the
+   * same render. Play the ones whose `catchup` is false.
+   */
+  takeSounds(): Sound[];
+  /**
    * The samples of a built-in voice, mono, -1 to 1, at `rate` samples a
    * second (48000 by default), the same to the bit as the native engine's.
    * Throws PsAnimError for an unknown name or a bad option.
@@ -137,6 +143,20 @@ export class PsAnim {
   /** Interpreter steps the last frame took. */
   readonly lastSteps: number;
   close(): void;
+}
+
+/** A sound a movie's tick made (`/name opts sound`). */
+export interface Sound {
+  /** The movie time of the tick that made it, in seconds. */
+  t: number;
+  /** The sound's name, without the slash. */
+  name: string;
+  /** Only the keys the movie gave. */
+  opts: { Gain?: number; Pitch?: number; Length?: number; Pan?: number; From?: number; Hold?: number };
+  /** The tick ran only to catch up (again after a seek back, or by the
+   * first or a backward frame to reach the frame one interval before it):
+   * drop it. */
+  catchup: boolean;
 }
 
 /**

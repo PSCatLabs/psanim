@@ -151,7 +151,7 @@ globalThis.Worker = class FakeWorker {
       if (d.type === "frame") {
         const frame = { at: d.at, signals: Object.fromEntries(d.signals), texts: Object.fromEntries(d.texts ?? []), audio: d.audio };
         this.frames.push(frame);
-        value = { ms: 0, steps: 0, slept: this.sleeps(frame), printed: this.printed(d) };
+        value = { ms: 0, steps: 0, slept: this.sleeps(frame), printed: this.printed(d), sounds: [] };
       }
       const answer = () => { if (!this.terminated) this.onmessage?.({ data: { id: d.id, ok: true, value } }); };
       if (this.holds(d)) this.held.push(answer);

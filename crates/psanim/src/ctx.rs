@@ -162,6 +162,10 @@ pub(crate) struct Ctx {
     pub signals: Signals,
     /// What the moment being drawn has read of the clock and the inputs.
     pub reads: crate::reads::Reads,
+    /// The sounds the tick running has said (`sound`, #473): `Some` only
+    /// while the engine runs a tick's `step` or a persistent movie's
+    /// scene, the places a sound is said once for its moment.
+    pub sounding: Option<Vec<crate::sound::Said>>,
     /// The step running promised `stepsettled` (#358). The engine clears
     /// it before each tick.
     pub step_settled: bool,
@@ -349,6 +353,7 @@ impl Ctx {
             params: BTreeMap::new(),
             signals: Signals::default(),
             reads: crate::reads::Reads::default(),
+            sounding: None,
             step_settled: false,
             params_seen: BTreeMap::new(),
             comps: Vec::new(),

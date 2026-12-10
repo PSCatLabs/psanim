@@ -780,6 +780,50 @@ fn frame_reads_list_what_the_last_frame_read() {
 }
 
 #[test]
+fn sounds_are_the_last_frames_and_a_failed_frame_keeps_them() {
+    let h = H::new();
+    // SAFETY: a live handle.
+    let sounds = || s(unsafe { psanim_sounds(h.0) });
+    assert_eq!(sounds(), "[]", "nothing loaded");
+    // Sounds on ticks 2 and 4; tick 4 fails while /boom is set.
+    let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+               /step { stepnow 2 eq { /tick << /Gain 0.5 >> sound } if
+                       stepnow 4 eq { /thud sound /boom signal 0 gt { nosuchword } if } if } def
+               /scene { } def";
+    assert_eq!(h.load(src, opts(1.0)), 0, "{}", h.error());
+    assert_eq!(sounds(), "[]", "nothing rendered yet");
+    assert_eq!(h.render(0.0), 0, "{}", h.error());
+    assert_eq!(sounds(), "[]");
+    assert_eq!(h.render(0.35), 0, "{}", h.error());
+    assert_eq!(
+        sounds(),
+        r#"[{"catchup":false,"name":"tick","opts":{"Gain":0.5},"t":0.2}]"#
+    );
+    assert_eq!(h.render(0.35), 0);
+    assert_eq!(sounds(), "[]", "taken once");
+    // SAFETY: a live handle and a C string.
+    assert_eq!(unsafe { psanim_set_signal(h.0, c"boom".as_ptr(), 1.0) }, 0);
+    assert_eq!(h.render(0.55), 1, "tick 4 fails");
+    assert_eq!(sounds(), "[]");
+    // SAFETY: as above.
+    assert_eq!(unsafe { psanim_set_signal(h.0, c"boom".as_ptr(), 0.0) }, 0);
+    assert_eq!(h.render(0.55), 0, "{}", h.error());
+    // Ticks 0 to 3 ran again from the checkpoint: tick 2's sound is
+    // catch-up; tick 4's is new.
+    let got = sounds();
+    assert!(
+        got.contains(r#"{"catchup":true,"name":"tick","opts":{"Gain":0.5},"t":0.2}"#)
+            && got.contains(r#"{"catchup":false,"name":"thud","opts":{},"t":0.4}"#),
+        "{got}"
+    );
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_unload(h.0) }, 0);
+    assert_eq!(sounds(), "[]", "unloaded");
+    // SAFETY: a null handle is allowed.
+    assert_eq!(s(unsafe { psanim_sounds(std::ptr::null_mut()) }), "[]");
+}
+
+#[test]
 fn text_signals_reach_the_program_as_data_and_wake_a_sleeping_frame() {
     let h = H::new();
     let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
