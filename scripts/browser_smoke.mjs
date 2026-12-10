@@ -151,6 +151,8 @@ await check("the engine runs in a Worker and the frame is drawn", async () => {
   ok(await until(() => events.some((e) => e.n === "psanim-load")), "no psanim-load");
   ok(pl.thread === "worker", "thread is " + pl.thread);
   ok((await pl.seek(1.5)) === true, "seek did not draw");
+  // Chromium reads them back (it is CI's gate, #462): there an unreadable canvas is a failure.
+  ok(readable || new URLSearchParams(location.search).get("browser") !== "chromium", "the page reads no pixels of a Worker's canvas");
   if (!readable) return "frame reported drawn; pixels NOT VERIFIED (this browser gives the page no pixels of a Worker's canvas)";
   const [n, all] = lit(pl);
   ok(n > all / 2, "the canvas looks empty (" + n + " of " + all + " pixels bright)");
@@ -350,15 +352,15 @@ async function playgroundChecks(browser, url, name) {
         }
         if (ink <= 50 && mayBeUnreadable) {
           // The page checks' probe: a Worker fills a 4x4 canvas red; is it red in the page?
-          const src = "onmessage = (e) => { const g = e.data.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 4, 4); postMessage(1); }";
-          const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+          const code = "onmessage = (e) => { const g = e.data.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 4, 4); postMessage(1); }";
+          const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
           const c = document.createElement("canvas");
           c.width = c.height = 4;
           document.body.append(c);
           const off = c.transferControlToOffscreen();
-          const done = new Promise((r) => { w.onmessage = r; });
+          const done = new Promise((r, no) => { w.onmessage = r; w.onerror = () => no(new Error("the probe Worker failed")); });
           w.postMessage(off, [off]);
-          await done;
+          ok(await Promise.race([done, new Promise((r) => setTimeout(() => r(false), 5000))]), "the probe Worker did not answer in 5 s");
           await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
           w.terminate();
           const g = Object.assign(document.createElement("canvas"), { width: 4, height: 4 }).getContext("2d");
@@ -387,7 +389,7 @@ async function playgroundChecks(browser, url, name) {
 class NotRun extends Error {}
 
 async function run(name, url) {
-  const test = `${url}/test.html?run=${++runId}`;
+  const test = `${url}/test.html?run=${++runId}&browser=${name}`;
   if (playgroundOnly && !["chromium", "firefox", "webkit"].includes(name)) {
     throw new NotRun("--playground-only runs in Playwright's browsers only");
   }

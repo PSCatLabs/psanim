@@ -59,7 +59,7 @@ runs `build_site.py`: `scripts/playground_check.py` (job `test`) finds each in i
 chapter, checks its title is not another example's and runs it with `psanim check`,
 and the `wasm-smoke` job builds the playground page alone (`scripts/playground_check.py
 --site DIR`) and opens it in Playwright's headless Chromium
-(`node scripts/browser_smoke.mjs --playground DIR --playground-only chromium`): each
+(`node scripts/browser_smoke.mjs --playground DIR chromium`): each
 example, opened at `playground.html#<its title>`, loads in the wasm engine in a Worker,
 draws a frame half way through that is not one colour, and leaves no error in the page,
 its console or its requests. The same job runs the playground in Playwright's WebKit too

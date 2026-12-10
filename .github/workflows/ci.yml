@@ -270,12 +270,12 @@ jobs:
   # `wasm-smoke`, not `wasm`, so a check name never means two jobs. The
   # elements' own Node tests (web/test) run in `test`, inside cargo test
   # (crates/psanim/tests/web.rs). The playground page, built alone, then opened
-  # in Playwright's headless Chromium (scripts/browser_smoke.mjs
-  # --playground-only, #457): each library example loads in the wasm engine,
-  # in a Worker, and draws a frame. Only that part of browser_smoke.mjs: the
-  # rest times frames, which a shared runner would make flaky (run it where a
-  # browser is). Playwright is pinned and installed outside the checkout, its
-  # browser cached by version. `ci-ok` needs this job as before. Not a
+  # in Playwright's headless Chromium and WebKit (scripts/browser_smoke.mjs
+  # --playground, #457, #462): each library example loads in the wasm engine,
+  # in a Worker, and draws a frame. Chromium also runs the script's page
+  # checks, the timed ones included (their margins on this runner are in the
+  # step's comment). Playwright is pinned and installed outside the checkout,
+  # its browsers cached by version. `ci-ok` needs this job as before. Not a
   # required check itself.
   wasm-smoke:
     needs: changes
