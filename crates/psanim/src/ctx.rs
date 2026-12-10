@@ -615,10 +615,10 @@ impl Ctx {
     /// is taken at the movie's pace, offset by `global time - t`; a clip
     /// start is kept only once two different frames have drawn the reel at
     /// the same offset. A scope that only shifts the clock (`during`,
-    /// `delayed`, `inbeat`) keeps it the same from frame to frame; one that
-    /// holds it (a component placed with /After /hold), speeds it or runs it
-    /// backwards (`timescaled`, `reversed`, `pingpong`) moves it, and its
-    /// clip starts, which are not at those times, are not kept. Only while a
+    /// `delayed`, `inbeat`) keeps it the same from frame to frame; while a
+    /// scope holds it (a component placed with /After /hold), speeds it or
+    /// runs it backwards (`timescaled`, `reversed`, `pingpong`) it moves,
+    /// and what those frames report is not kept. Only while a
     /// frame draws, and without noting a read of the clock: recording
     /// changes nothing drawn.
     pub fn note_reel_joins(&mut self, t: f64, starts: impl Iterator<Item = f64>) {

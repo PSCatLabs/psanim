@@ -358,10 +358,10 @@ five frames around each of those (at most 64; one within two frames of a
 beat start is looked at there) and warns as for a beat start, naming the
 time the clip starts. The reel's clock is taken to run at the movie's
 pace, which holds in a scope that only shifts the clock (`during`,
-`delayed`, `inbeat` were tried); a reel in a component held with
-`/After /hold`, sped up, run backwards or ping-ponged (`timescaled`,
-`reversed`, `pingpong`) has a clock that drifts from the movie's, and is
-not looked around. The window brackets
+`delayed`, `inbeat` were tried). Where a reel's clock drifts from the
+movie's (a component held with `/After /hold`, `timescaled`, `reversed`,
+the backward half of `pingpong`), the frames drawn then are ignored; the
+part of its run at the movie's pace still counts. The window brackets
 a gap of one or two frames; a longer one needs `--all`. A pure movie finds every clip
 start of a reel from the first sampled frame that draws it; a movie with
 history cannot go back, so a clip start before that frame is left out and
