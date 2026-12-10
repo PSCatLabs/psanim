@@ -293,8 +293,10 @@ final class Surface {
         var signals = signals
         if let latest = log.latestTime {
             signals.append(("sampletime", p.movieTime(latest)))
-            // Where the readings resume after the last gap (sleep, a lock).
+            // Where the readings resume after the last gap (sleep, a lock),
+            // and each recent gap's last reading before it and first after.
             signals.append(("samplestart", p.movieTime(log.samplesStart)))
+            signals += SampleGaps.signals(log) { p.movieTime($0) }
         }
         inflight = true
         let gen = generation

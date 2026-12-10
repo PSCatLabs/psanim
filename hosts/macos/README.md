@@ -75,6 +75,7 @@ The panel has a Quit button. Other flags:
 |---|---|
 | `--render-once DIR` | No UI. Polls each feed once, then renders each widget's menu-bar view (at 2x and 1x) and panel view (2x) to PNG files in `DIR`. Each is also composited over a light and a dark background (a menu bar, a popover). A `system` feed is sampled every `every` seconds from the start to `--at`, in real time, so a widget with one takes `--at` seconds (at least one interval; the example config's monitor, 1 s at the default). A `file` feed is read at once: a replay's lines up to `--at`, or a live file's tail as if the widget had opened `--at` seconds ago. Exits 1 if a widget failed without `"expect_error": true`, or if an image could not be written. Uses the same code as the app: config, feeds, load, signals, render, premultiplied `CGImage`. |
 | `--at S` | With `--render-once`: seconds since the widget opened (default 1). |
+| `--gap A-B` | With `--render-once`: the `system` feeds stop from A to B seconds, as under a screen lock. The gap is marked at A, no sample is taken in it, and each feed forgets its last sample, so a rate's first value comes one interval after B. For seeing how a widget draws a gap without locking the screen. It does not run the app's stop and start of the pollers (`Widget.stopFeeds`). |
 | `--desktop-box WxH` | With `--render-once`, repeatable: also draws each desktop or floating widget with `"resize": "free"` as its window shows it in a box of W by H points (2x, transparent around the picture, and over a light and a dark desktop), as `NAME-desktop-WxH.png`, through the same shape, size and placement code as the window (it always passes the shape; the app passes none to a window within 1% of the movie's own shape, which loads that shape anyway). For checking a free window at several shapes without the screen. |
 | `--stats` | Every second, prints to stderr the display-link ticks, and per widget the frames drawn, the frames whose pixels were unchanged, and the ticks skipped, and per surface `ms R/I/M`: the mean milliseconds per frame drawn in that second spent in the movie's render, making the `CGImage`, and on the main thread. |
 | `--timer` | Diagnostics. Paces frames with a 30 Hz timer instead of the display link, and ignores lock and sleep. The display link does not tick while the screen is locked. A full-screen window is drawn even while macOS counts it as covered (as it does under the lock), so its frames can be timed there. |
@@ -206,12 +207,25 @@ between two readings either side of it would draw a straight line across
 it. The host sets `samplestart` to the movie time from which the readings
 after the last gap start: the latest of each recorded signal's first
 reading after it, among those that have read since (0 when there has
-been no gap, as in `--render-once`). A window read from `samplestart` on
+been no gap, as in `--render-once` without `--gap`). A window read from `samplestart` on
 joins only readings that follow each other. A signal read less often
 than the others (a longer `every`, or a rate's first value one interval
 late) moves `samplestart` on when its first reading comes; until then
-its track holds its last reading from before the gap. `widgets/monitor.ps` starts its sparklines there, so after a lock
-they begin again at the right of the card and fill in. A reading taken
+its track holds its last reading from before the gap. The host also sets the recent gaps themselves:
+`samplegaps`, how many (0 when there has been none, at most 4), and the
+bank `samplegap`, each gap's last reading before it and first reading
+after it, oldest first, as movie times: `samplegap.0` and `samplegap.1`
+are the first gap's, `samplegap.2` and `samplegap.3` the next, and so on
+(`/samplegap n 2 mul signalbank`). The last reading before a gap is the
+earliest of the last readings before it of the signals that have read
+since, as `samplestart` is the latest of their first after it, so with
+signals read at different rates no signal is joined across it (a signal
+read every minute moves it back up to a minute). A movie may join readings
+up to a gap's first value and from its second on. `widgets/monitor.ps`
+draws its sparklines in parts, one either side of each gap, with the gap
+left empty, so after a lock the minute before it is still there; with a
+host that sets only `samplestart` it starts its sparklines there, as
+before. A reading taken
 before the stop and delivered after it is dropped. Recording needs `"time":
 "run"`: on a loop the movie's clock goes back, and a reading earlier than
 a track's newest starts the track again; held, the clock stops at the
@@ -254,8 +268,8 @@ number.
 
 `widgets/monitor.ps` reads the `system` signals the example config names
 (`cpu`, `core`, `memory`, `memory_used`, `memory_total`, `pressure`,
-`net_in`, `net_out`, `battery`, `charging`), `sampletime` and
-`samplestart`. With
+`net_in`, `net_out`, `battery`, `charging`), `sampletime`,
+`samplestart` and the `samplegap` bank. With
 `/Compact 1` (the menu bar, a template image) it draws a sparkline of the
 last 30 seconds of CPU and the CPU share as a number, 56 by 20 points. In
 the panel (360 by 226) it draws four cards with pkchart's `panel`,
@@ -957,6 +971,20 @@ Xcode; Swift Testing ships with them), one external display at scale
   999,700 and 999.6 bytes a second read 1.0 MB/s and 1.0 KB/s (they
   read 1,000 KB/s and 1,000 B/s before). Renders from a CSV with no gap
   are byte-identical to the old program's.
+- Readings before a gap (#411). `widgets/monitor.ps` rendered with
+  `psanim frame` from CSVs of readings with gaps and the host's
+  `samplegap` signals: a 20 s lock, two locks a minute apart, one reading
+  after an unlock, a gap partly left of the window, and the menu bar with
+  a gap in its 30 s window. Each sparkline is drawn before and after each
+  gap with the gap empty. With no gap list (no gap, `samplestart` alone,
+  neither, or `samplegaps` 0) the panel and the menu bar are
+  byte-identical to the old program's. `--render-once --at 50 --gap
+  20-35` drew the monitor's readings either side of 20 to 35 s, through
+  the host's own sampling and `SignalLog`. `--timer --stats` for 60 s:
+  59 frames drawn, one a reading. Three Swift tests: the gap list
+  (a late reading, a second stop before any reading, the cap of 4), the
+  earliest last reading across signals read at different rates, and the
+  `samplegap` bank.
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote
@@ -1293,10 +1321,12 @@ Xcode; Swift Testing ships with them), one external display at scale
   lock. That a lock leaves a gap that the monitor's sparklines start
   after, rather than a ramp across it, was seen only in a render from a
   CSV. Whether the widget's clock runs on through a system sleep (so
-  that a sleep leaves a gap too) was not measured. Readings before a gap
-  are not drawn, so a sparkline is short after even a brief lock. The
-  owner's check: run the monitor an hour, lock and unlock the screen,
-  and compare its network numbers with Activity Monitor's with a VPN on.
+  that a sleep leaves a gap too) was not measured. Drawing the readings
+  before a gap as their own part (#411) was seen in renders from CSVs and
+  through `--render-once --gap`, which marks the gap as `stopFeeds` does
+  but does not stop and start the pollers. The owner's check: run the
+  monitor an hour, lock the screen for about 20 s and unlock it, and
+  compare its network numbers with Activity Monitor's with a VPN on.
 
 - **The live microphone has not been run.** The permission prompt can
   only be answered by a person, so no agent run touched the input device:
