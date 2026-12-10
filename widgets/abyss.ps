@@ -339,8 +339,9 @@
 /overlay {                                                % m -> sparks from the king while he is beaten
   dup /jackpot pachinkomodetime /jt exch def
   jt 0 ge {
-    gsave glass clip newpath
-    [ [0 150 292 26 26 60] [1.4 150 292 30 30 40] ] { dup 0 get jt exch sub 2 index 3 1 roll pachinkoburst } forall
+    gsave glass clip newpath                              % a burst as he is beaten, a second as he sinks:
+    [ [0 150 292 26 26 60] [0.8 150 274 30 30 40] ]       % both thinned out before the next king rises at `arrive`
+    { dup 0 get jt exch sub 2 index 3 1 roll pachinkoburst } forall
     grestore
   } if
   pop
