@@ -295,8 +295,8 @@ panel, else the desktop window. The menu bar's small picture never does.
 **Mute Sound**, in the widget's menu (right-click it in the menu bar or
 on the desktop), silences it until you quit the app. With an `audio`
 feed of `"source": "output"`, the widget does not hear its own sounds.
-A widget with sound on keeps the Mac from sleeping on its own while it
-runs (the audio output stays open); mute it to let the Mac sleep.
+A widget only in the menu bar sounds only while its panel is open, and
+a desktop window that is covered makes no sound.
 **Not heard yet:** see [Widgets on your Mac](mac.md#what-has-and-has-not-been-checked).
 
 ### A feed

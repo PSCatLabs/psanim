@@ -143,7 +143,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         if config.sound.on {
             let name = config.name
             let out = SoundOut(config: config.sound, files: host.soundFileURLs(config), label: name,
-                               voice: { Movie.voice($0, $1, rate: $2) }, clock: { seconds($0) })
+                               voice: { Movie.voice($0, $1, rate: $2) }, clock: SoundOut.hostClock)
             out.warn = { m in FileHandle.standardError.write(Data("psanim-menubar: \(name): \(m)\n".utf8)) }
             soundOut = out
         }
@@ -663,7 +663,18 @@ final class Widget: NSObject, NSPopoverDelegate {
             audioPart = "; audio rows \(rows) newest \(age) ago"
         }
         let fullPart = fullScreen.map { "; \($0.stats()) \(s($0.surface))" } ?? ""
-        let soundPart = soundOut.map { "; \($0.running ? "" : "(stopped) ")\(soundStats.take())" } ?? ""
+        let soundPart = soundOut.map { out -> String in
+            var part = "; \(out.running ? "" : "(stopped) ")\(soundStats.take())"
+            // Where the mixer put them: on their sample, or late at a
+            // buffer's start; and how far ahead of now a buffer is heard.
+            if let (m, lead) = out.takeTiming(), m.onTime + m.late > 0 || m.hostTimed + m.guessed > 0 {
+                if let lead { part += String(format: " lead %.1f ms", lead * 1000) }
+                part += String(format: " mix on time %d late %d (max %.1f ms)", m.onTime, m.late, m.lateMax * 1000)
+                if m.aheadCount > 0 { part += String(format: " ahead %.1f ms", m.aheadSum / Double(m.aheadCount) * 1000) }
+                if m.guessed > 0 { part += " (no host time in \(m.guessed) of \(m.hostTimed + m.guessed) renders)" }
+            }
+            return part
+        } ?? ""
         // Each file feed: agents running, and events given so far.
         let filePart = fileFeeds.sorted { $0.key < $1.key }
             .map { "; \($0.key) running \($0.value.tracker.runningCount) events \(events.lastSeq)" }.joined()

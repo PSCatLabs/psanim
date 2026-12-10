@@ -187,8 +187,25 @@ private func firstSound(_ x: [Float], from: Int = 0) -> Int? {
     let m = SoundMixer(rate: rate)
     let b = VoiceBuffer([1, 1, 1])        // kept alive by the caller, as `schedule` asks
     m.schedule(b, at: 4.9, pan: -1)       // 0.1 s before the buffer
-    let (l, _) = mix(m, from: 5, seconds: 0.001, keep: [b])
+    m.schedule(b, at: 5.0005, pan: -1)    // on time
+    let (l, _) = mix(m, from: 5, seconds: 0.002, block: 48, keep: [b])
     #expect(Array(l[0..<4]) == [1, 1, 1, 0], "\(Array(l[0..<4]))")
+    // Counted, and handed over at the next render's lock.
+    let t = m.takeTiming()
+    #expect(t.late == 1 && t.onTime == 1 && abs(t.lateMax - 0.1) < 1e-9)
+    #expect(t.hostTimed > 0 && t.guessed == 0)
+    #expect(VoiceBuffer([]).count == 0)
+}
+
+@Test func theLeadIsTheRendersHeadStartAndABuffer() {
+    let m = SoundMixer(rate: rate)
+    #expect(m.lead == 0.025)               // before any render
+    let l = UnsafeMutablePointer<Float>.allocate(capacity: 512), r = UnsafeMutablePointer<Float>.allocate(capacity: 512)
+    defer { l.deallocate(); r.deallocate() }
+    m.render(left: l, right: r, frames: 512, time: 1, ahead: 0.0116)
+    #expect(abs(m.lead - (0.0116 + 512 / rate + 0.002)) < 1e-9)
+    m.render(left: l, right: r, frames: 512, time: 1, ahead: 0.5)
+    #expect(m.lead == 0.06)
 }
 
 @Test func atMostThirtyTwoVoicesAndTheMixIsClipped() {
@@ -269,7 +286,7 @@ private func stream(fps: Double, every: Int, jitter: (Int) -> Double) -> [Double
             made.withLock { $0.append("\(name) \(opts) \(formatNumber(r))") }
             return name == "tick" ? .success([0.5, 0.25]) : .failure(.init("no voice \(name)"))
         },
-        clock: { ts in base + ts.pointee.mSampleTime / rate })
+        clock: { ts in (base + ts.pointee.mSampleTime / rate, true) }, lead: 0)
     let warned = OSAllocatedUnfairLock(initialState: [String]())
     out.warn = { m in warned.withLock { $0.append(m) } }
     #expect(out.attach(to: engine, rate: rate) == nil)
@@ -315,7 +332,7 @@ private func stream(fps: Double, every: Int, jitter: (Int) -> Double) -> [Double
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
     let out = SoundOut(config: SoundConfig(on: true, volume: 1, sounds: ["pin": "pin.wav"]), files: ["pin": url],
                        label: "file", voice: { _, _, _ in .failure(.init("not a voice")) },
-                       clock: { ts in ts.pointee.mSampleTime / rate })
+                       clock: { ts in (ts.pointee.mSampleTime / rate, true) }, lead: 0)
     #expect(out.attach(to: engine, rate: rate) == nil)
     try engine.start()
     defer { engine.stop() }

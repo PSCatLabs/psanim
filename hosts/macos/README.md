@@ -879,7 +879,9 @@ and right in turn, each with a flash of its dot and of a wide bar.
   open, else the open panel, else the desktop window if not hidden. The
   menu bar's picture never does. Only that surface reads
   `psanim_sounds` after each frame; the others' sounds are dropped with
-  their outbox, which every render empties.
+  their outbox, which every render empties. So a desktop window that is
+  covered (not drawn) makes no sound, and a widget only in the menu bar
+  sounds only while its panel is open.
 - **When.** After a frame of the sounding surface is drawn, on the main
   thread as its picture is put up (`shown`, `CACurrentMediaTime`), each
   sound of tick time `t` in a frame of movie time `tF` plays at
@@ -892,6 +894,15 @@ and right in turn, each with a flash of its dot and of a wide bar.
   a sound more than 0.25 s older than its frame (or one `D`, if longer)
   is dropped, so a frame drawn on waking does not play the backlog and
   does not wait out the gap. `SoundTiming` in `Sound.swift`.
+- **The lead.** The output renders each buffer about 11.6 ms before it
+  is heard, a buffer (10.7 ms) at a time, so a sound handed over at its
+  time would already be due: it would start late, at the next buffer's
+  first sample, 12 to 22 ms late and uneven (measured). Every sound's
+  time therefore gets the same lead, measured by the mixer: the newest
+  render's head start, plus one buffer, plus 2 ms (24.2 ms here; 25 ms
+  before the first render, at most 60). Every sound then starts on its
+  own sample and keeps its spacing; the price is that much more delay
+  after the picture. This departs from the issue's bare formula.
 - **The mix** (`SoundMixer`). The main thread hands sounds to a serial
   queue of the sound out's, which makes each voice (or finds it: up to
   128 buffers and 8 M samples, by name, options without `Pan`, and rate,
@@ -914,10 +925,13 @@ and right in turn, each with a flash of its dot and of a wide bar.
 - **Cues** (`/Cues`, #194) are not played: the declaration does not
   exist yet.
 - `--stats` adds, per widget with sound on, the sounds played and
-  dropped each second, how long after its picture each plays (mean and
-  largest), and the sounding surface's frame jitter: how far apart two
-  frames were put up against how far apart their movie times are, the
-  error in the spacing of two sounds from different frames.
+  dropped each second, how long after its picture each is scheduled
+  (mean and largest, before the lead), the sounding surface's frame
+  jitter (how far apart two frames were put up against how far apart
+  their movie times are: the error in the spacing of two sounds from
+  different frames), the lead, how many sounds the mixer started on
+  their own sample and how many late (and by how much), how far ahead
+  of now a buffer is rendered, and any render without a host time.
 
 **Measured** (Apple M4 Mac mini, macOS 27.2.1, the screen locked):
 
@@ -927,29 +941,39 @@ and right in turn, each with a flash of its dot and of a wide bar.
   (no device opened); twelve hits a second over 15 fps keep 1/12 s gaps
   to the sample with frames put up evenly, and within the jitter (4 ms
   here) when they are not.
-- Live, 30 s of `examples/sound.json` at `"volume": 0` (exact silence:
-  tested), `--timer --stats --full-screen metronome` (the full-screen
-  window draws while the screen is locked): one sound a second, none
-  dropped, each played 0 ms after its picture (a beat's tick is the
-  first of a frame, so its age is one frame and it plays with the
-  picture), and catch-up sounds from the first frame and a reload not
-  played. Frame jitter, per second: mean 0.5 to 2.2 ms, largest 7.3 ms
-  (at 30 fps, with a timer rather than the display link, so the screen's
-  own refresh is not in it). Below a frame, so the plain formula is
-  kept: no smoothed offset from movie time to the audio clock (the
-  design's alternative).
+- Live, `examples/sound.json` at `"volume": 0` (exact silence: tested),
+  `--timer --stats --full-screen metronome` (the full-screen window
+  draws while the screen is locked), 20 to 30 s each:
+  - one sound a second at 30 fps: none dropped, each scheduled 0 ms
+    after its picture (a beat's tick is the first of a frame, so its age
+    is one frame), catch-up sounds from the first frame and a reload not
+    played. Every render carried a host time, 11.6 ms ahead of now.
+    Without the lead every sound started late (12 to 22 ms); with it
+    (24.2 ms) every one started on its own sample. Frame jitter per
+    second: mean 0.5 to 2.2 ms, largest 7.9 ms;
+  - twelve a second at 15 fps (a copy of the metronome beating every 5
+    ticks): 12 played a second, none dropped, all on their own sample,
+    scheduled 0 to 50 ms after the picture (mean 25), frame jitter mean
+    2.1 to 4.3 ms, largest 8.4 ms.
+
+  The jitter is with a timer, not the display link, so the screen's own
+  refresh is not in it. It is well under a frame, so the bare formula
+  is kept with no smoothed offset from movie time to the audio clock
+  (the design's alternative).
 - The default output's own latency, as the device reports it (read with
   `AudioObjectGetPropertyData`, no sound played; Mac mini speakers at
   48 kHz): latency 60 frames (1.25 ms), safety offset 48 (1.00 ms), IO
   buffer 512 (10.67 ms), stream latency 183 (3.81 ms), 16.7 ms in all.
-  A sound therefore reaches the speaker about 17 ms plus at most one
-  frame (`D`) after the picture is put up, before the display's own
-  delay. **Not the acoustic delay**: nobody has recorded a click against
-  the flash yet (the owner's steps below).
-- While the sound out runs, `coreaudiod` holds a
-  `PreventUserIdleSystemSleep` assertion for the speakers (`pmset -g
-  assertions`): a widget with sound on keeps the Mac from idle sleep.
-  Mute Sound stops the engine and lets it sleep.
+  Adding it up, a sound should reach the speaker the lead (about 24
+  ms) plus the device's 17 ms plus 0 to one frame (`D`) after its
+  picture is put up, before the display's own delay: about 41 to 74 ms
+  at 30 fps. **Not the acoustic delay**: nobody has recorded a click
+  against the flash yet (the owner's steps below).
+- While the sound out ran (in a `--timer` run, which ignores lock and
+  sleep), `coreaudiod` held a `PreventUserIdleSystemSleep` assertion for
+  the speakers (`pmset -g assertions`). The app stops the engine with
+  the feeds on a lock, display sleep or system sleep, and on Mute Sound;
+  whether a running widget keeps an idle Mac awake was not checked.
 
 **The owner's check** (sound plays out loud, so a person runs it):
 
@@ -966,7 +990,8 @@ and right in turn, each with a flash of its dot and of a wide bar.
 4. The delay: film the screen and the speaker with a phone at 240 fps
    (or record the speaker with a microphone beside the flash's light
    sensor), and count the frames from the wide bar's flash to the
-   tick's onset. Expected about 17 to 50 ms, sound after the picture.
+   tick's onset. Expected about 41 to 74 ms (above), sound after the
+   picture.
 5. Feedback: add `"signals": { "audio": { "feed": "audio", "source": "output" } }`
    to the widget, play music, and check that the ticks do not show as
    onsets (`--stats` audio rows; a visualizer beside it).
@@ -1535,9 +1560,9 @@ Xcode; Swift Testing ships with them), one external display at scale
   to the ear and to a camera (the acoustic delay), Mute Sound, the panel
   taking over from the desktop window, a device change, and the tap
   leaving the app's own sounds out were none of them heard or seen. The
-  owner's steps are in "Sound out". Not built: `/Cues` (#194), idle
-  stop of the engine (it keeps the Mac from idle sleep while it runs),
-  the mute remembered across launches.
+  owner's steps are in "Sound out". Not built: `/Cues` (#194), an idle
+  stop of the engine (it holds a sleep assertion while it runs), the
+  mute remembered across launches.
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at
   on an unlocked screen, so these are untested: the clock's legibility on

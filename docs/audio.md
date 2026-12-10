@@ -625,15 +625,17 @@ same file.
   shown, unless the host keeps a smoothed offset from movie time to its
   audio clock and schedules `t + offset + D` (falling back to the
   formula when the offset jumps, as on a wake). On the Mac (#476) the
-  frames' jitter measured 0.5 to 2.2 ms a second on average, 7.3 ms at
-  most, so the plain formula is kept there; #477 measures the browser. Add the render's own time and the output
+  frames' jitter measured 0.5 to 4.3 ms a second on average, 8.4 ms at
+  most, so the plain formula is kept there, with one constant lead (about
+  24 ms) so that a sound handed to the output starts on its own sample;
+  #477 measures the browser. Add the render's own time and the output
   buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms
   of sound early, 125 ms late, before viewers notice) were not checked
   against the text here, but the direction is the point: sound late is
   forgiven more, and this design is only ever late. These are the
-  design's bounds. On the Mac the output device reports 16.7 ms of its
-  own (`hosts/macos/README.md`, "Sound out"); the delay from a sound to
-  the speaker has not been recorded yet.
+  design's bounds. On the Mac the lead and the output device's own 16.7
+  ms come on top (`hosts/macos/README.md`, "Sound out"); the delay from
+  a sound to the speaker has not been recorded yet.
 - **Stale sounds are dropped.** A frame drawn on waking from
   `stepsettled` sleep, after a stall or a reload, runs many ticks at
   once. A sound more than 0.25 s older than the frame (or than one

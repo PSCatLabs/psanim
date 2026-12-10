@@ -204,7 +204,9 @@ public final class VoiceBuffer: @unchecked Sendable {
     public init(_ samples: [Float]) {
         count = samples.count
         base = .allocate(capacity: max(1, samples.count))
-        samples.withUnsafeBufferPointer { base.initialize(from: $0.baseAddress!, count: samples.count) }
+        samples.withUnsafeBufferPointer { p in
+            if let b = p.baseAddress { base.initialize(from: b, count: samples.count) }
+        }
     }
 
     deinit { base.deallocate() }
@@ -246,6 +248,32 @@ public final class SoundMixer: @unchecked Sendable {
         var pending: [Voice] = []
         var volume: Float = 1
         var dropped = 0
+        var timing = MixTiming()
+        /// The newest render's frames and how far ahead of now it was heard.
+        var lastFrames = 0
+        var lastAhead: Double?
+    }
+
+    /// How the audio thread met its voices, since the last `takeTiming`.
+    public struct MixTiming: Equatable, Sendable {
+        /// Voices whose time had passed when their buffer was rendered:
+        /// they started at its first sample, late by up to `lateMax` s.
+        public var late = 0
+        public var lateMax = 0.0
+        /// Voices that started on their own sample.
+        public var onTime = 0
+        /// Renders whose time stamp carried a host time, and those that did not.
+        public var hostTimed = 0
+        public var guessed = 0
+        /// How far ahead of the clock's now the rendered buffer is heard (s): sum and count.
+        public var aheadSum = 0.0
+        public var aheadCount = 0
+
+        mutating func add(_ o: MixTiming) {
+            late += o.late; lateMax = max(lateMax, o.lateMax); onTime += o.onTime
+            hostTimed += o.hostTimed; guessed += o.guessed
+            aheadSum += o.aheadSum; aheadCount += o.aheadCount
+        }
     }
 
     public let rate: Double
@@ -255,6 +283,8 @@ public final class SoundMixer: @unchecked Sendable {
     private let playing: UnsafeMutablePointer<Playing>
     private var playingCount = 0
     private var volume: Float = 1
+    /// The audio thread's own, handed over when it next gets the lock.
+    private var timing = MixTiming()
 
     public init(rate: Double, volume: Double = 1) {
         self.rate = rate
@@ -296,30 +326,64 @@ public final class SoundMixer: @unchecked Sendable {
         shared.withLockUnchecked { s in defer { s.dropped = 0 }; return s.dropped }
     }
 
+    /// How far ahead of now a sound must be handed over to start on its own
+    /// sample: the render runs `ahead` of the time it is heard, and the next
+    /// one may be a whole buffer away, plus 2 ms. At most 60 ms; 25 ms
+    /// before the first render says.
+    public var lead: Double {
+        shared.withLockUnchecked { s in
+            guard let a = s.lastAhead, s.lastFrames > 0 else { return 0.025 }
+            return min(0.06, max(0, a + Double(s.lastFrames) / rate + 0.002))
+        }
+    }
+
+    /// What the audio thread has said of its timing since the last call.
+    public func takeTiming() -> MixTiming {
+        shared.withLockUnchecked { s in defer { s.timing = MixTiming() }; return s.timing }
+    }
+
     /// Voices sounding or waiting to (audio thread, or while it is stopped).
     public var voicesPlaying: Int { playingCount }
 
     /// On the audio thread: `frames` samples of the mix into `left` and
     /// `right` (overwritten), the first of them heard at host time `time`.
-    public func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int, time: Double) {
+    /// `hostTimed`: `time` came from the render's time stamp (else it is a
+    /// guess); `ahead`: how far `time` is ahead of now, for the stats.
+    public func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int, time: Double,
+                       hostTimed: Bool = true, ahead: Double? = nil)
+    {
+        if hostTimed { timing.hostTimed += 1 } else { timing.guessed += 1 }
+        if let ahead { timing.aheadSum += ahead; timing.aheadCount += 1 }
         left.update(repeating: 0, count: frames)
         right.update(repeating: 0, count: frames)
         var n = 0
         let taken = self.taken
+        let said = timing
         if let (k, vol) = shared.withLockIfAvailableUnchecked({ s -> (Int, Float) in
+            s.lastFrames = frames
+            if let ahead { s.lastAhead = ahead }
             let k = s.pending.count
             for i in 0..<k { taken[i] = s.pending[i] }
             s.pending.removeAll(keepingCapacity: true)
+            s.timing.add(said)
             return (k, s.volume)
         }) {
             n = k
             volume = vol
+            timing = MixTiming()
         }
         for i in 0..<n {
             let v = taken[i]
             // A voice due before this buffer (handed over late) starts now,
             // whole, rather than losing its attack.
-            let offset = max(0, Int(((v.at - time) * rate).rounded()))
+            let raw = Int(((v.at - time) * rate).rounded())
+            if raw < 0 {
+                timing.late += 1
+                timing.lateMax = max(timing.lateMax, time - v.at)
+            } else {
+                timing.onTime += 1
+            }
+            let offset = max(0, raw)
             let p = Playing(base: v.base, count: v.count, pos: -offset, left: v.left, right: v.right)
             if playingCount < Self.maxVoices {
                 playing[playingCount] = p
@@ -397,9 +461,25 @@ public final class SoundOut: @unchecked Sendable {
     /// The samples of a built-in voice: name, options as JSON, rate; nil
     /// (and why) when it cannot be made.
     public typealias VoiceMaker = @Sendable (String, String, Double) -> Result<[Float], SoundError>
-    /// The host time (seconds) of the first sample of a render: the
-    /// timestamp's host time when valid, else the caller's guess.
-    public typealias Clock = @Sendable (UnsafePointer<AudioTimeStamp>) -> Double
+    /// The host time (seconds) of the first sample of a render, and
+    /// whether it came from the time stamp (else it is a guess).
+    public typealias Clock = @Sendable (UnsafePointer<AudioTimeStamp>) -> (time: Double, hostTimed: Bool)
+
+    /// Seconds on CACurrentMediaTime's clock (mach absolute time).
+    public static func hostNow() -> Double { Double(mach_absolute_time()) * ticksToSeconds }
+
+    private static let ticksToSeconds: Double = {
+        var tb = mach_timebase_info_data_t()
+        mach_timebase_info(&tb)
+        return Double(tb.numer) / Double(tb.denom) / 1e9
+    }()
+
+    /// The render's host time stamp when valid, else now.
+    public static let hostClock: Clock = { ts in
+        let s = ts.pointee
+        if s.mFlags.contains(.hostTimeValid) { return (Double(s.mHostTime) * ticksToSeconds, true) }
+        return (hostNow(), false)
+    }
 
     public struct SoundError: Error, Equatable, Sendable {
         public var message: String
@@ -431,10 +511,18 @@ public final class SoundOut: @unchecked Sendable {
     private var inUse: [(buffer: VoiceBuffer, until: Double)] = []
     private var warned = Set<String>()
     private var fileSamples: [String: (samples: [Float], rate: Double)] = [:]
+    /// Added to every sound's time: the mixer's measured `lead`, or this.
+    private let fixedLead: Double?
+    /// The lead added to the newest sounds (the queue's; `--stats`).
+    private var leadUsed: Double?
 
+    /// `lead`: a fixed time added to every sound's (a test's 0); nil, the
+    /// mixer's measured `SoundMixer.lead`, so a sound handed over at once
+    /// still starts on its own sample and every sound keeps its spacing.
     public init(config: SoundConfig, files: [String: URL], label: String, voice: @escaping VoiceMaker,
-                clock: @escaping Clock)
+                clock: @escaping Clock, lead: Double? = nil)
     {
+        self.fixedLead = lead
         self.config = config
         self.files = files
         self.voice = voice
@@ -467,7 +555,7 @@ public final class SoundOut: @unchecked Sendable {
         ) { [weak self] _ in
             guard let self, self.wanted else { return }
             self.halt()
-            self.start()
+            if let why = self.start() { self.warn("restarting on the new output: \(why)") }
         }
         return nil
     }
@@ -485,7 +573,9 @@ public final class SoundOut: @unchecked Sendable {
             guard let outL = abl.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let outR = abl.count > 1 ? abl[1].mData?.assumingMemoryBound(to: Float.self) ?? outL : outL
             // One buffer (not expected for this format): both sides into it.
-            mixer.render(left: outL, right: outR, frames: Int(frames), time: clock(ts))
+            let (t, timed) = clock(ts)
+            mixer.render(left: outL, right: outR, frames: Int(frames), time: t, hostTimed: timed,
+                         ahead: t - SoundOut.hostNow())
             return noErr
         }
         engine.attach(source)
@@ -525,10 +615,12 @@ public final class SoundOut: @unchecked Sendable {
             guard let mixer else { return }
             let now = sounds.map(\.1).min() ?? 0
             inUse.removeAll { $0.until < now }
+            let lead = fixedLead ?? mixer.lead
+            leadUsed = lead
             for (s, at) in sounds {
                 guard let (buffer, gain) = buffer(for: s, rate: mixer.rate) else { continue }
-                inUse.append((buffer, at + Double(buffer.count) / mixer.rate + 1))
-                mixer.schedule(buffer, at: at, gain: gain, pan: s.pan)
+                inUse.append((buffer, at + lead + Double(buffer.count) / mixer.rate + 1))
+                mixer.schedule(buffer, at: at + lead, gain: gain, pan: s.pan)
             }
         }
     }
@@ -548,11 +640,17 @@ public final class SoundOut: @unchecked Sendable {
         }
         let samples: [Float]
         if let file {
-            guard let f = readFile(s.name, file) else { return nil }
+            guard let f = readFile(s.name, file), !f.samples.isEmpty else {
+                once("sound \(s.name): no samples in \(file.path); not played")
+                return nil
+            }
             samples = resample(f.samples, from: f.rate, to: rate)
         } else {
             switch voice(s.name, s.voiceOptionsJSON, rate) {
-            case .success(let x): samples = x
+            case .success(let x) where !x.isEmpty: samples = x
+            case .success:
+                once("sound \(s.name): the voice gave no samples; not played")
+                return nil
             case .failure(let e):
                 once("sound \(s.name): \(e.message); not played")
                 return nil
@@ -586,6 +684,11 @@ public final class SoundOut: @unchecked Sendable {
 
     private func once(_ message: String) {
         if warned.insert(message).inserted { warn(message) }
+    }
+
+    /// What the mixer said of its timing since the last call (`--stats`).
+    public func takeTiming() -> (mix: SoundMixer.MixTiming, lead: Double?)? {
+        queue.sync { mixer.map { ($0, leadUsed) } }.map { ($0.0.takeTiming(), $0.1) }
     }
 
     /// The voices the cache holds (tests).
