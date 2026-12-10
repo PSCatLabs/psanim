@@ -393,11 +393,12 @@ run below decides.
 
 Two more unknowns come from clocking the aggregate by the default
 output device (as AudioCap does). The feed analyzes at the aggregate's
-nominal rate and says on stderr when the tap's format has another one;
-whether that ever happens was not seen. And if the output device also
-has inputs (a headset with a microphone), their channels might arrive in
-the same buffers, be averaged into the analysis, and open that
-microphone.
+nominal rate, says on stderr when the tap's format has another one, and
+restarts when either changes; whether that ever happens was not seen.
+And an output device with inputs of its own (a headset with a
+microphone) would put its microphone's channels in the same buffers, so
+for such a device the aggregate holds the tap alone, unclocked by any
+device; whether a tap-only aggregate delivers sound was not seen.
 
 **What a person must check** (the issue's perceptual check):
 
@@ -415,10 +416,13 @@ microphone.
    app that started it, run again.
    Expected: the bars stay still with no error. If instead an error
    shows, or the run at step 2 never asked, write it here.
-6. Once with a headset that has a microphone as the output: watch for a
+6. Once with a headset that has a microphone as the output (the
+   tap-only aggregate): the bars should move with the music; watch for a
    microphone prompt or the orange microphone indicator, a drop in the
    headset's sound quality, and bars that move when you speak with the
-   music paused (they should not).
+   music paused (none of them should happen).
+7. Change the output's sample rate in Audio MIDI Setup while it plays:
+   the feed restarts and the bars stay in step.
 
 If the embedded plist is not enough (no prompt and silence, or a
 crash), the next step is an `.app` bundle for the host, a separate
