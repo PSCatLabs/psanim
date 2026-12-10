@@ -48,8 +48,9 @@ apt=(apt-get -q -o Dpkg::Use-Pty=0)
 timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
 
 # True when apt's package lists name no Ubuntu archive (a release whose
-# origin is Ubuntu). Asked only after a fetch failed, so a wrong answer
-# cannot fail a good install; when apt-cache cannot say, false.
+# origin is Ubuntu). Asked only after `apt-get update` succeeded and the
+# download then failed fast, so a wrong answer cannot fail a good install;
+# when apt-cache cannot say, false.
 no_ubuntu_sources() {
   local policy
   policy=$(apt-cache policy 2>/dev/null) || return 1
@@ -110,7 +111,7 @@ for attempt in 1 2; do
     break
   fi
   echo "::warning::apt could not fetch the browsers' system packages (attempt $attempt, $((SECONDS - start)) s, exit $rc; limits ${update_s} s update, ${download_s} s download)"
-  if ! timed_out "$rc" && no_ubuntu_sources; then
+  if [ -n "$updated" ] && ! timed_out "$rc" && no_ubuntu_sources; then
     echo "apt's source lists:" /etc/apt/sources.list /etc/apt/sources.list.d/*
     echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive, so it finds none of the browsers' system packages; not retried on this runner"
     exit 1

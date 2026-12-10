@@ -342,13 +342,16 @@ each cold in PR #503's runs) in 150 s, each tried once more; at most
 about 15 minutes before it fails. And `ci-rerun.yml` reruns a run once
 when the only thing wrong besides a job that never started is an install
 step whose last attempt ran out of time (this one, or `test`'s
-`ffmpeg`): 48579311632 would have been rerun. Since #551 the fast
-failure is covered too: a retry on the same runner reads the same
-sources, so after a fetch that failed fast the scripts ask `apt-cache
-policy` whether any Ubuntu archive is listed, and when none is they fail
-at once with "no Ubuntu apt sources:", which `ci-rerun.yml` also reruns
-once (another runner). Any other fast install failure is still left
-alone.
+`ffmpeg`): 48579311632 would have been rerun. Since #551 the scripts
+tell the fast failure apart: a retry on the same runner reads the same
+sources, so after an `apt-get update` that succeeded and a download that
+failed fast they ask `apt-cache policy` whether any Ubuntu archive is
+listed, and when none is they fail at once with "no Ubuntu apt sources:",
+which `ci-rerun.yml` also reruns once (another runner). Any other fast
+install failure is still left alone. The check has run on the recorded
+apt output of 48464197344 with stand-ins, and on a healthy runner's real
+`apt-cache policy` (CI job `test`); not yet on a runner that lacks the
+sources.
 
 **Caches.** Swatinem/rust-cache restored an exact key nearly every time
 (the sampled logs say "full match: true"): its post-job step, which

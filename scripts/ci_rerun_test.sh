@@ -11,10 +11,12 @@
 #
 # The stand-ins fail closed: they answer only the calls the scripts make
 # (gh for a repository that does not exist, example/none), and exit
-# non-zero on anything else. The real gh, sudo and apt are never reached:
+# non-zero on anything else. The real gh, sudo and apt-get are never reached:
 # each stand-in comes first on PATH (checked before each case), and no
 # token or gh configuration is passed in. A rerun is a line written to a
-# file; a wait is a line too (sleep is a stand-in).
+# file; a wait is a line too (sleep is a stand-in). On a GitHub Ubuntu runner
+# the scripts' sources check also reads the runner's real `apt-cache
+# policy` (read only).
 #
 #   bash scripts/ci_rerun_test.sh
 set -euo pipefail
@@ -79,6 +81,7 @@ must_resolve() {
 
 abin="$work/abin"
 mkdir -p "$abin"
+command -v node > /dev/null || { echo "node not found: the browser script's cases need it" >&2; exit 1; }
 ln -s "$(command -v node)" "$abin/node"
 cat > "$abin/sudo" <<'EOF'
 #!/usr/bin/env bash
@@ -97,10 +100,12 @@ EOF
 cat > "$abin/apt-get" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in for apt-get: run 48464197344's update (it read only
-# packages.microsoft.com) and its install's answer (exit 100).
+# packages.microsoft.com; with UPDATE_FAILS set, an update that fails) and
+# its install's answer (exit 100).
 echo "apt-get $*" >> "$CASE/calls.log"
 case "$*" in
   "-q -o Dpkg::Use-Pty=0 update")
+    [ -z "$UPDATE_FAILS" ] || { echo "E: Some index files failed to download." >&2; exit 100; }
     cat "$FIXTURES/apt-update-48464197344.txt" ;;
   "-q -o Dpkg::Use-Pty=0 install -y --no-install-recommends --download-only "*)
     cat "$FIXTURES/apt-install-48464197344.txt" >&2; exit 100 ;;
@@ -148,8 +153,8 @@ with_ubuntu="$microsoft_only
 # install_case NAME SCRIPT ERROR_PREFIX DOWNLOADS POLICY|- [ARGS...]: run an
 # install script, which must fail with an error line that starts with the
 # prefix after trying the download that many times (- for POLICY: apt-cache
-# fails). Its error line, without `::error::`, is left in
-# $work/<script>.error.
+# fails; UPDATE_FAILS from the environment: apt-get update fails). Its error
+# line, without `::error::`, is left in $work/<script>.error.
 install_case() {
   local name=$1 script=$2 want=$3 downloads=$4 policy=$5
   shift 5
@@ -161,7 +166,7 @@ install_case() {
   must_resolve "$abin" "$path" sudo timeout apt-get apt-cache node
   local status=0
   env -i PATH="$path" HOME="$work" CASE="$case_dir" FIXTURES="$fixtures" \
-    PLAYWRIGHT_DIR="$work/playwright" \
+    PLAYWRIGHT_DIR="$work/playwright" UPDATE_FAILS="${UPDATE_FAILS:-}" \
     bash "$root/scripts/$script" "$@" > "$case_dir/out.log" 2>&1 || status=$?
   local error got
   error=$(grep '^::error::' "$case_dir/out.log" | tail -1 || true)
@@ -184,11 +189,35 @@ install_case "ffmpeg, Ubuntu sources, a fast failure: retried" ci_install_ffmpeg
   "apt could not fetch ffmpeg after two attempts" 2 "$with_ubuntu"
 install_case "ffmpeg, apt-cache cannot say: retried" ci_install_ffmpeg.sh \
   "apt could not fetch ffmpeg after two attempts" 2 -
+UPDATE_FAILS=1 install_case "ffmpeg, apt-get update failed: retried, sources not asked" ci_install_ffmpeg.sh \
+  "apt could not fetch ffmpeg after two attempts" 0 "$microsoft_only"
 install_case "browsers, no Ubuntu sources (48464197344's apt)" ci_install_playwright.sh \
   "no Ubuntu apt sources:" 1 "$microsoft_only" chromium
 cp "$work/ci_install_playwright.error" "$work/browsers-no-sources.error"
 install_case "browsers, Ubuntu sources, a fast failure: retried" ci_install_playwright.sh \
   "apt could not fetch the browsers' system packages after two attempts" 2 "$with_ubuntu" chromium
+UPDATE_FAILS=1 install_case "browsers, apt-get update failed: retried, sources not asked" ci_install_playwright.sh \
+  "apt could not fetch the browsers' system packages after two attempts" 0 "$microsoft_only" chromium
+
+# On a GitHub Ubuntu runner (CI job `test`, after its ffmpeg step ran
+# `apt-get update`), each script's own check against the real `apt-cache
+# policy`, read only: it must find the Ubuntu archive.
+if [ "${GITHUB_ACTIONS:-}" = true ] && grep -qx 'ID=ubuntu' /etc/os-release 2>/dev/null \
+    && [ -x /usr/bin/apt-cache ]; then
+  for script in ci_install_ffmpeg.sh ci_install_playwright.sh; do
+    n=$((n + 1))
+    check=$(sed -n '/^no_ubuntu_sources() {$/,/^}$/p' "$root/scripts/$script")
+    if [ -n "$check" ] && ! bash -c "$check"$'\n''no_ubuntu_sources'; then
+      echo "ok   $script's check on this runner's real apt-cache policy: an Ubuntu archive"
+    else
+      echo "FAIL $script's check on this runner's real apt-cache policy: no Ubuntu archive found"
+      /usr/bin/apt-cache policy | sed 's/^/    /'
+      fail=1
+    fi
+  done
+else
+  echo "--   the checks on a real apt-cache policy: not on a GitHub Ubuntu runner"
+fi
 
 # --- ci-rerun.yml's step ------------------------------------------------
 
@@ -258,12 +287,18 @@ run_case() {
       INSTALL_STEPS="$install_steps" \
       bash "$work/step.sh"
   ) > "$case_dir/out.log" 2>&1 || status=$?
-  local reruns=0 reads=0 got
+  local reruns=0 reads=0 sleeps=0 got
   [ -f "$case_dir/rerun.log" ] && reruns=$(wc -l < "$case_dir/rerun.log" | tr -d ' ')
   [ -f "$case_dir/reads.log" ] && reads=$(wc -l < "$case_dir/reads.log" | tr -d ' ')
+  # A wait of 10 s between reads, none after the last.
+  [ -f "$case_dir/sleep.log" ] && sleeps=$(grep -cx 'sleep 10' "$case_dir/sleep.log" || true)
+  local want_sleeps=$((reads > 0 ? reads - 1 : 0)) all_sleeps=0
+  [ -f "$case_dir/sleep.log" ] && all_sleeps=$(wc -l < "$case_dir/sleep.log" | tr -d ' ')
   case $reruns in 0) got=none ;; 1) got=rerun ;; *) got="$reruns reruns" ;; esac
-  if [ "$status" != 0 ] || [ "$got" != "$expect" ] || { [ -n "${READS:-}" ] && [ "$reads" != "$READS" ]; }; then
-    echo "FAIL $name: expected $expect${READS:+ after $READS read(s)}, got $got after $reads read(s) (exit $status)"
+  if [ "$status" != 0 ] || [ "$got" != "$expect" ] || { [ -n "${READS:-}" ] && [ "$reads" != "$READS" ]; } \
+      || [ "$sleeps" != "$want_sleeps" ] || [ "$all_sleeps" != "$want_sleeps" ]; then
+    echo "FAIL $name: expected $expect${READS:+ after $READS read(s)}, got $got after $reads read(s)," \
+      "$all_sleeps wait(s) ($sleeps of 10 s) (exit $status)"
     sed 's/^/    /' "$case_dir/out.log"
     fail=1
   else
