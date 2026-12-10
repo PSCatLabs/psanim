@@ -26,8 +26,15 @@ three days (GALLERY_IDLE_HOURS): the plan restores by the engine id first,
 so a release tag whose engine is an older main's reuses that main's films
 for as long as its entry is there. Needs `gh` with a token that may
 write to Actions (the workflow `cache-hygiene.yml` gives it `actions: write`).
+
+An entry already gone when its delete is sent (HTTP 404: GitHub evicted it
+meanwhile) is counted apart; any other failed delete (a 403, a 5xx) is
+reported, the rest are still tried, and the script exits 1 (#527), so a
+prune that cannot delete does not pass.
 """
 import argparse
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -94,6 +101,58 @@ def select(entries, open_prs, branches, now, idle):
     return doomed
 
 
+def delete(repo, e):
+    """Delete one entry: "ok", "gone" (HTTP 404) or "failed: <why>"."""
+    r = subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{e['id']}"],
+                       capture_output=True, text=True)
+    return outcome(r.returncode, r.stdout, r.stderr)
+
+
+def outcome(code, out, err):
+    if code == 0:
+        return "ok"
+    # gh prints "gh: Not Found (HTTP 404)" on stderr and the error body on stdout.
+    if "(HTTP 404)" in err:
+        return "gone"
+    return "failed: " + " ".join((err.strip() or out.strip() or f"gh exited {code}").split())[:200]
+
+
+def prune(entries, doomed, dry_run, delete_one):
+    """List each doomed entry, delete it unless a dry run, and report.
+
+    Returns the exit status: 1 when any delete failed for a reason other
+    than the entry being gone already."""
+    total = sum(e["size_in_bytes"] for e in entries)
+    freed, vanished, deleted, gone, failed = 0, 0, 0, 0, 0
+    for e, why in sorted(doomed, key=lambda d: (d[0]["ref"], d[0]["key"])):
+        print(f"{e['size_in_bytes'] / 1e6:8.1f} MB  {e['ref']}  {e['key']}  ({why})")
+        if dry_run:
+            freed += e["size_in_bytes"]
+            continue
+        got = delete_one(e)
+        if got == "ok":
+            deleted += 1
+            freed += e["size_in_bytes"]
+        elif got == "gone":
+            gone += 1
+            vanished += e["size_in_bytes"]
+            print("          already gone (HTTP 404)")
+        else:
+            failed += 1
+            print(f"          not deleted: {got[len('failed: '):]}")
+    if dry_run:
+        print(f"{len(entries)} entries, {total / 1e9:.2f} GB; would delete {len(doomed)}, "
+              f"{freed / 1e9:.2f} GB; {(total - freed) / 1e9:.2f} GB left")
+        return 0
+    print(f"{len(entries)} entries, {total / 1e9:.2f} GB; deleted {deleted} of {len(doomed)}, "
+          f"{freed / 1e9:.2f} GB; {gone} already gone; {failed} failed; "
+          f"{(total - freed - vanished) / 1e9:.2f} GB left")
+    if failed:
+        print(f"cache_hygiene: {failed} of {len(doomed)} deletes failed", file=sys.stderr)
+        return 1
+    return 0
+
+
 def self_test():
     now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
 
@@ -122,6 +181,45 @@ def self_test():
     got = {e["id"] for e, _ in select(entries, {6}, {"main", "release-0.3"}, now, timedelta(hours=12))}
     want = {1, 6, 8, 10, 13}
     assert got == want, f"deleted {sorted(got)}, want {sorted(want)}"
+
+    # The delete loop (#527): a 404 is tolerated, any other failure fails the run.
+    # The texts are what gh 2.x prints for each (stderr; the body goes to stdout).
+    assert outcome(0, "", "") == "ok"
+    assert outcome(1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 404)\n") == "gone"
+    for code, err in [(1, "gh: Resource not accessible by integration (HTTP 403)\n"),
+                      (1, "gh: Server Error (HTTP 500)\n"),
+                      (1, "error connecting to api.github.com\n"), (4, "")]:
+        got = outcome(code, "", err)
+        assert got.startswith("failed: "), (code, err, got)
+    doomed = select(entries, {6}, {"main", "release-0.3"}, now, timedelta(hours=12))
+
+    def run(answers, dry_run=False):
+        tried = []
+
+        def fake(e):
+            if dry_run:
+                raise AssertionError("a dry run sent a delete")
+            tried.append(e["id"])
+            return answers.get(e["id"], "ok")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            status = prune(entries, doomed, dry_run, fake)
+        return status, sorted(tried), out.getvalue()
+
+    status, tried, out = run({})
+    assert status == 0 and tried == sorted(want), (status, tried)
+    assert "deleted 5 of 5" in out and "0 already gone; 0 failed" in out, out
+    status, tried, out = run({6: "gone"})
+    assert status == 0 and "deleted 4 of 5" in out and "1 already gone; 0 failed" in out, out
+    for why in ["failed: gh: Resource not accessible by integration (HTTP 403)",
+                "failed: gh: Server Error (HTTP 502)"]:
+        status, tried, out = run({1: why, 8: "gone"})
+        assert status == 1, f"a failed delete ({why}) exited {status}"
+        assert tried == sorted(want), f"a failure stopped the rest: tried {tried}"
+        assert "deleted 3 of 5" in out and "1 already gone; 1 failed" in out, out
+        assert why[len("failed: "):] in out, out
+    status, tried, out = run({1: "failed: x"}, dry_run=True)
+    assert status == 0 and tried == [] and "would delete 5" in out, out
     print("cache_hygiene self-test: ok")
 
 
@@ -148,24 +246,7 @@ def main():
         sys.exit("cache_hygiene: the branch list has no main; deleting nothing")
     doomed = select(entries, open_prs, branches, now, timedelta(hours=a.min_idle_hours))
 
-    total = sum(e["size_in_bytes"] for e in entries)
-    freed = 0
-    for e, why in sorted(doomed, key=lambda d: (d[0]["ref"], d[0]["key"])):
-        print(f"{e['size_in_bytes'] / 1e6:8.1f} MB  {e['ref']}  {e['key']}  ({why})")
-        if a.dry_run:
-            freed += e["size_in_bytes"]
-            continue
-        # An entry GitHub evicted meanwhile is already gone: say so, go on.
-        r = subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{e['id']}"],
-                           capture_output=True, text=True)
-        if r.returncode == 0:
-            freed += e["size_in_bytes"]
-        else:
-            print(f"          not deleted: {(r.stderr or r.stdout).strip()[:200]}")
-    verb = "would delete" if a.dry_run else "deleted"
-    print(f"{len(entries)} entries, {total / 1e9:.2f} GB; {verb} {len(doomed)}, "
-          f"{freed / 1e9:.2f} GB; {(total - freed) / 1e9:.2f} GB left")
-    return 0
+    return prune(entries, doomed, a.dry_run, lambda e: delete(repo, e))
 
 
 if __name__ == "__main__":
