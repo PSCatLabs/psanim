@@ -658,8 +658,10 @@ earlier run's files; resume decisions are made from GitHub state
   "<exact dir>"`) once the run is finished.
 - **psanim: the identity check is `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4`**
   (`docs/merge-checklist.md`, before-merge item 1): every film, widget and
-  visualizer with a frozen binary and the branch's, frame by frame, as a
-  table. Do not write a one-off sweep script.
+  visualizer (and its menu-bar view) with a frozen binary and the branch's,
+  frame by frame, as a table. Do not write a one-off sweep script or `cmp`
+  menu-bar renders by hand. `--quick --stop-after 1` answers "does anything
+  move?" fast; only the full run is evidence that nothing did.
 - **Step 5.5's `rebase origin/main` is a no-op when the branch is already up
   to date.** Do not treat "Current branch is up to date" as a problem.
 - **Run the gate in the foreground when the last one took under ~60 s**

@@ -13,11 +13,16 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    and the new binary are evidence that nothing moved (as for a PSCat
    version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version"). Run
    `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4` for it, with the
-   frozen binary as OLD_BIN: every film, widget and visualizer rendered by
-   both and compared frame by frame, with a table of the frames, pixels and
-   largest channel difference that moved (`--help` for a subset, `--fps`,
-   `--scale`; put the table in the pull request body; it exits 1 when
-   anything differs). Not in CI.
+   frozen binary as OLD_BIN: every film, widget and visualizer (also at
+   its menu-bar size), the macOS host's widgets and every catalog element
+   rendered by both and compared frame by frame, with a table of the
+   frames, pixels and largest channel difference that moved (`--help` for
+   a subset, `--fps`, `--scale`; put the table in the pull request body; it
+   exits 1 when anything differs). Not in CI. To find out fast whether
+   anything moves, `--quick --stop-after 1` (a lower rate and scale, and
+   it stops at the first piece that differs; `--diff-dir DIR` shows where):
+   a DIFFERS row from it is real, but its identical table is not the
+   evidence that nothing moved, which only the full run is.
 2. **A visible change gets the blind before-and-after review** in
    `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,

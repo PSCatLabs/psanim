@@ -171,7 +171,7 @@ cargo test  --release                # about 500 tests; renders thousands of fra
 # 3. optional
 scripts/build_wasm.sh                # web/psanim.wasm (needs: rustup target add wasm32-unknown-unknown)
 scripts/build_gallery.sh             # render every gallery film into site/gallery/
-scripts/compare_renders.sh OLD NEW   # two binaries, every film and widget, frame by frame
+scripts/compare_renders.sh OLD NEW   # two binaries, every film, widget and catalog element, frame by frame
 scripts/build_site.py                # the documentation site, into site/
 python3 -m http.server -d site 8000
 ```

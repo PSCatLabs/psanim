@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare two directories of PNG frames, frame by frame (standard library only).
 
-    compare_frames.py OLD_DIR NEW_DIR
+    compare_frames.py OLD_DIR NEW_DIR [--decode-limit N] [--diff-dir DIR]
 
 Prints one tab-separated line:
     frames  frames_differing  pixels_differing  max_channel_difference  first_differing_frames
@@ -10,7 +10,16 @@ A frame is "differing" when its pixels differ, or when only one directory has it
 A pixel differs when any channel does; the largest difference is over every channel of
 every pixel of every frame. Byte-identical files are not decoded. Reads 8-bit,
 non-interlaced PNGs, which is what psanim writes; anything else exits 2.
+
+--decode-limit N  decode at most N frames whose bytes differ (a fully differing 1080x1920
+                  frame takes about half a second); every later frame whose bytes differ is
+                  counted as differing without being decoded, the pixel count and the largest
+                  difference are of the decoded frames only, and the last field says so.
+--diff-dir DIR    write a picture of each of the first three differing frames (those the last
+                  field names) to DIR/FRAME.png: the new frame at a third of its brightness,
+                  and each differing pixel from yellow (a difference of 1) to red (55 or more).
 """
+
 import os
 import struct
 import sys
@@ -75,26 +84,31 @@ def unfilter(ftype, row, prev, bpp):
     return out
 
 
-def compare(pa, pb):
-    """(pixels differing, largest channel difference) of two PNG files."""
+def compare(pa, pb, keep=False):
+    """(pixels differing, largest channel difference, rows) of two PNG files; rows is
+    (width, samples per pixel, old rows, new rows) when keep is set, else None."""
     wa, ha, bpp, ra = read_png(pa)
     wb, hb, bpb, rb = read_png(pb)
     if (wa, ha, bpp) != (wb, hb, bpb):
         return None  # a different size or format: the whole frame differs
     if ra == rb:
-        return 0, 0
+        return 0, 0, None
     stride = wa * bpp + 1
     zero = bytearray(wa * bpp)
     pa_row = pb_row = zero
     pixels = biggest = 0
+    rows_a, rows_b = [], []
     for y in range(ha):
         fa, fb = ra[y * stride:(y + 1) * stride], rb[y * stride:(y + 1) * stride]
         if fa == fb and pa_row == pb_row:
             # The same bytes over the same row above: the same pixels, decoded once.
             pa_row = pb_row = unfilter(fa[0], fa[1:], pa_row, bpp)
-            continue
-        pa_row = unfilter(fa[0], fa[1:], pa_row, bpp)
-        pb_row = unfilter(fb[0], fb[1:], pb_row, bpp)
+        else:
+            pa_row = unfilter(fa[0], fa[1:], pa_row, bpp)
+            pb_row = unfilter(fb[0], fb[1:], pb_row, bpp)
+        if keep:
+            rows_a.append(pa_row)
+            rows_b.append(pb_row)
         if pa_row == pb_row:
             continue
         for x in range(0, len(pa_row), bpp):
@@ -102,33 +116,78 @@ def compare(pa, pb):
             if ca != cb:
                 pixels += 1
                 biggest = max(biggest, max(map(abs, map(int.__sub__, ca, cb))))
-    return pixels, biggest
+    return pixels, biggest, ((wa, bpp, rows_a, rows_b) if keep else None)
+
+
+def write_diff(path, rows):
+    """A picture of where two frames differ (see --diff-dir), as an 8-bit RGB PNG."""
+    w, bpp, rows_a, rows_b = rows
+    dim = bytes(range(256)).translate(bytes(v // 3 for v in range(256)))
+    chans = (0, 1, 2) if bpp >= 3 else (0, 0, 0)
+    raw = bytearray()
+    for a, b in zip(rows_a, rows_b):
+        out = bytearray(w * 3)
+        for i, c in enumerate(chans):
+            out[i::3] = bytes(b[c::bpp]).translate(dim)
+        if a != b:
+            for x in range(w):
+                ca, cb = a[x * bpp:(x + 1) * bpp], b[x * bpp:(x + 1) * bpp]
+                if ca != cb:
+                    d = max(map(abs, map(int.__sub__, ca, cb)))
+                    out[x * 3:x * 3 + 3] = bytes((255, max(0, 220 - 4 * d), 0))
+        raw += b"\0" + out
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    head = struct.pack(">IIBBBBB", w, len(rows_b), 8, 2, 0, 0, 0)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+                + chunk(b"IEND", b""))
 
 
 def main():
-    if len(sys.argv) != 3:
+    args, limit, diff_dir = sys.argv[1:], None, None
+    while len(args) > 2 and args[-2] in ("--decode-limit", "--diff-dir"):
+        if args[-2] == "--decode-limit":
+            limit = int(args[-1])
+        else:
+            diff_dir = args[-1]
+        args = args[:-2]
+    if len(args) != 2 or args[0].startswith("-") or (limit is not None and limit < 0):
         sys.exit(__doc__)
-    old, new = sys.argv[1:]
+    old, new = args
     names_old = {f for f in os.listdir(old) if f.endswith(".png")}
     names_new = {f for f in os.listdir(new) if f.endswith(".png")}
     names = sorted(names_old | names_new)
     differing, pixels, biggest, first = 0, 0, 0, []
+    decoded = undecoded = 0
     for name in names:
         result = None
         if name in names_old and name in names_new:
             a, b = os.path.join(old, name), os.path.join(new, name)
             if open(a, "rb").read() == open(b, "rb").read():
                 continue
-            result = compare(a, b)
-            if result == (0, 0):
-                continue
+            if limit is not None and decoded >= limit:
+                undecoded += 1
+            else:
+                decoded += 1
+                keep = diff_dir is not None and len(first) < 3
+                result = compare(a, b, keep)
+                if result and result[:2] == (0, 0):
+                    continue
+                if result and result[2]:
+                    os.makedirs(diff_dir, exist_ok=True)
+                    write_diff(os.path.join(diff_dir, name), result[2])
         differing += 1
         if result:
             pixels += result[0]
             biggest = max(biggest, result[1])
         if len(first) < 3:
             first.append(name.rsplit(".", 1)[0])
-    print(f"{len(names)}\t{differing}\t{pixels}\t{biggest}\t{' '.join(first)}")
-
+    note = ""
+    if undecoded:
+        note = (f" (pixels of the first {decoded} frames that differ in bytes;"
+                f" {undecoded} more differ in bytes, not decoded)")
+    print(f"{len(names)}\t{differing}\t{pixels}\t{biggest}\t{' '.join(first)}{note}")
 
 main()
