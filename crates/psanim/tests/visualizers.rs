@@ -895,7 +895,7 @@ fn the_showcase_names_every_solo_in_one_place() {
                 "{aspect}, {at} s: the caption's bar in rows {rows:?}"
             );
             assert!(
-                (rows.end + 1..h).all(|y| !amber(f.premultiplied, w, 19, y)),
+                (rows.end..h).all(|y| !amber(f.premultiplied, w, 19, y)),
                 "{aspect}, {at} s: nothing of the caption below the safe area"
             );
         }
