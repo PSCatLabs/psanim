@@ -92,8 +92,10 @@ ifelse
 % c inkhue -> h: the ink for a centre of mass, bass to treble round the
 % colour wheel the warm way down: vermilion, crimson, magenta, violet,
 % indigo, teal (no muddy greens or yellows). At a beat the sound sits
-% between 0.25 (a kick) and 0.55 (a bright chord) on the fixture, and 0.3
-% to 0.5 on a piano rag, so the inks span 0.28 to 0.5.
+% between 0.3 and 0.5 on a piano rag, so the inks span 0.28 to 0.5. (The
+% fixture read 0.2 to 0.85 when its kick was a click in the treble; with
+% the kick a bass drum, #467, it reads 0.01 to 0.14 at its beats, every
+% bloom vermilion.)
 /inkhue { 0.28 sub 0.22 div 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
 
 % The outline of bloom bn, radius 1 about the origin: a circle pushed about
