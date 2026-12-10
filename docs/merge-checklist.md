@@ -95,8 +95,11 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
    `mergeStateStatus` reads `UNSTABLE` while the Pages build runs; that
    is expected and does not block. An `ffi-macos` or `test-macos` cancelled after
-   a long queue with no step run is the macOS runner, not the change: rerun it
-   once (`gh run rerun <run id> --failed`).
+   a long queue with no step run is the macOS runner, not the change: the
+   CI rerun workflow (`.github/workflows/ci-rerun.yml`, #237) reruns such a
+   run once by itself, a minute or so after it fails, so watch for its second
+   attempt; rerun it by hand (`gh run rerun <run id> --failed`) only when that
+   attempt starved too.
 
 ## After merge
 
