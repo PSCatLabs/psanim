@@ -1,7 +1,7 @@
 // sound-out.js: a widget plays the sounds its movie makes (`sound` in a
 // simulation's step, #473) with Web Audio, for <psanim-widget sound> (#477).
 // The design is docs/audio.md, "Sound out (design notes)"; the macOS host
-// does the same with its own mixer (#476), by the same timing rule.
+// is to do the same with its own mixer (#476), by the same timing rule.
 //
 // Each frame's result carries the sounds its ticks made ({t, name, opts,
 // catchup}) and the samples of any built-in voice (#474) it had not sent yet,
@@ -13,10 +13,13 @@
 //   when = shown + D - (tF - t), never before shown nor after shown + D
 //
 // where `shown` is the context's time as the frame's result arrives (the
-// picture goes up with it), `D` the interval between frames, `tF` the
-// frame's movie time and `t` the tick's. A sound is thus at most one frame
-// after its picture and never before it, and the sounds of one frame keep
-// their spacing to the sample. Older than its frame by more than 0.25 s (or
+// picture goes up with it) plus a lead of the context's own processing
+// time (`baseLatency`, at least one render quantum: a time already past
+// when the audio thread sees it would start late, and closer to the next
+// sound), `D` the interval between frames, `tF` the frame's movie time and
+// `t` the tick's. A sound is thus at most one frame after its picture and
+// never before it, and the sounds of one frame keep their spacing (to the
+// sample in an OfflineAudioContext). Older than its frame by more than 0.25 s (or
 // one interval, when that is longer) it is dropped: a frame drawn on waking
 // runs many ticks at once. A catch-up sound (a replay) is never played. At
 // most 32 sound at once; a new one stops the one that started first.
@@ -32,7 +35,7 @@ import { voiceKey } from "./widget-core.js";
 export const STALE_AFTER = 0.25;
 /** At most this many sounds play at once. */
 export const MAX_VOICES = 32;
-/** The widget's mix gain (the macOS host's `volume` default). */
+/** The widget's mix gain (the default `volume` #476 plans for the macOS host). */
 export const VOLUME = 0.6;
 
 /**
@@ -41,8 +44,8 @@ export const VOLUME = 0.6;
  * coming every `interval` seconds: `shown + interval - (frameTime - t)`,
  * never before `shown` nor after `shown + interval`. Null when the sound is
  * stale: older than the frame by more than 0.25 s, or than one interval
- * when that is longer (a widget drawing twice a second still sounds). The
- * macOS host's `SoundTiming.playTime`.
+ * when that is longer (a widget drawing twice a second still sounds). As
+ * #476 plans the macOS host's `SoundTiming.playTime`.
  */
 export function playTime(t, frameTime, shown, interval) {
   const d = Math.max(0, interval);
@@ -152,8 +155,25 @@ export class SoundOut {
     this.voices.clear();
   }
 
-  /** The voices a frame's result carried (drawFrame's `voices`). */
+  /** The time a frame's sounds count from: now, plus the lead (above). */
+  shownTime() {
+    const c = this.ctx;
+    if (!c) return 0;
+    const quantum = 128 / c.sampleRate;
+    return c.currentTime + Math.max(quantum, Number(c.baseLatency) || 0);
+  }
+
+  /** The voices a frame's result carried (drawFrame's `voices`). Never
+   * throws: a voice the context cannot take is a warning. */
   addVoices(v) {
+    try {
+      this.#addVoices(v);
+    } catch (e) {
+      this.#warnOnce("addVoices", `psanim-widget: cannot keep a voice: ${e?.message ?? e}`);
+    }
+  }
+
+  #addVoices(v) {
     if (!v || !this.ctx) return;
     if (v.reset) this.voices.clear();
     if (v.rate !== this.ctx.sampleRate) return;
@@ -169,10 +189,11 @@ export class SoundOut {
   /**
    * Play a frame's `sounds` ({t, name, opts, catchup}), the frame being of
    * movie time `frameTime`, frames coming every `interval` seconds, shown at
-   * context time `shown` (now, by default). Returns how many were played
-   * and dropped (a catch-up sound is neither).
+   * context time `shown` (`shownTime()`, by default). Returns how many were
+   * played and dropped (a catch-up sound is neither). Never throws: a
+   * sound the context cannot start is dropped, with a warning.
    */
-  play(sounds, { frameTime, interval, shown = this.ctx?.currentTime } = {}) {
+  play(sounds, { frameTime, interval, shown = this.shownTime() } = {}) {
     let played = 0;
     let dropped = 0;
     const fresh = (sounds ?? []).filter((s) => !s.catchup);
@@ -198,7 +219,13 @@ export class SoundOut {
         dropped++;
         continue;
       }
-      if (!this.#start(buffer, when, gain || 0, clamp(Number(opts.Pan ?? 0) || 0, -1, 1))) {
+      let started = false;
+      try {
+        started = this.#start(buffer, when, gain || 0, clamp(Number(opts.Pan ?? 0) || 0, -1, 1));
+      } catch (e) {
+        this.#warnOnce("start", `psanim-widget: cannot start a sound: ${e?.message ?? e}`);
+      }
+      if (!started) {
         dropped++;
         continue;
       }
@@ -256,8 +283,13 @@ export class SoundOut {
       if (k >= 0) this.playing.splice(k, 1);
       this.#end(voice, false);
     };
+    try {
+      src.start(Math.max(when, 0));
+    } catch (e) {
+      this.#end(voice, false);
+      throw e;
+    }
     this.playing.splice(Math.max(0, i), 0, voice);
-    src.start(Math.max(when, 0));
     return true;
   }
 

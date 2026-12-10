@@ -11,8 +11,3 @@ export function audioContext() {
   shared ??= new AudioContext({ latencyHint: "interactive" });
   return shared;
 }
-
-/** The page's AudioContext if one was made, else null. */
-export function existingAudioContext() {
-  return shared;
-}

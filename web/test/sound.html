@@ -8,7 +8,8 @@
     http://localhost:8000/web/test/sound.html
   then click the page: the square flashes and clicks twice a second. Query:
   thread=main|worker, fps=N (the most frames a second), every=N (ticks
-  between clicks, at 30 a second; default 15), voice=NAME (default click).
+  between clicks, at 30 a second; default 15), voice=NAME (default click),
+  quiet=MS (the silence before an onset, default 100).
   The panel shows the widget's soundStats and what the browser says of its
   latency. measure=1 also records the widget's own sound in the page (an
   AudioWorklet tap after its gain, so it hears only this widget) and puts
@@ -58,6 +59,7 @@ w.addEventListener("psanim-print", (e) => {
 // timed on the page's clock as the context says it is heard
 // (getOutputTimestamp), or as it is processed where the browser cannot say.
 const onsets = [];
+const quiet = (Number(q.get("quiet")) || 100) / 1000;
 let tapping = false;
 async function tap() {
   if (tapping || !w.soundOut?.out) return;
@@ -74,7 +76,7 @@ async function tap() {
   node.port.onmessage = ({ data: { frame, left, right } }) => {
     for (let i = 0; i < left.length; i++) {
       const loud = Math.abs(left[i]) + Math.abs(right[i]) > 1e-4;
-      if (loud && quietFor > 0.1 * ctx.sampleRate) {
+      if (loud && quietFor > quiet * ctx.sampleRate) {
         const at = (frame + i) / ctx.sampleRate;
         const ts = ctx.getOutputTimestamp?.();
         const heard = ts && ts.contextTime > 0 && ts.performanceTime > 0
@@ -113,6 +115,13 @@ window.soundReport = () => {
     stats: w.soundStats, flashes: flashes.length, onsets: onsets.length,
     heardMinusShown: stat(pairs.filter((p) => p.timed === "heard").map((p) => p.heardMinusShown)),
     processedMinusShown: stat(pairs.map((p) => p.processedMinusShown)),
+    // From one onset to the next, in samples: a tick's spacing kept or not.
+    gapSamples: stat(onsets.slice(1).map((o, i) => Math.round((o.at - onsets[i].at) * (c?.sampleRate ?? 48000)))),
+    gapCounts: onsets.slice(1).reduce((m, o, i) => {
+      const g = Math.round((o.at - onsets[i].at) * (c?.sampleRate ?? 48000));
+      m[g] = (m[g] ?? 0) + 1;
+      return m;
+    }, {}),
   };
 };
 

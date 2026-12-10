@@ -79,7 +79,8 @@ test("one frame's sounds keep their spacing to the sample, at their pan; catch-u
   const sounds = [tick(1.0 - 2 / 60, { opts: { Pan: -1 } }), tick(1.0 - 1 / 60, { catchup: true }), tick(1.0 - 1 / 60), tick(1.0, { opts: { Pan: 0.5 } })];
   const r = out.play(sounds, { frameTime: 1.0, interval: 1 / 30 });
   assert.deepEqual(r, { played: 3, dropped: 0 });
-  const at = ctx.started.map((s) => Math.round((s.when - 5) * 48000));
+  // Shown now, plus the context's own lead (its baseLatency, 5 ms here).
+  const at = ctx.started.map((s) => Math.round((s.when - 5.005) * 48000));
   assert.deepEqual(at, [0, 800, 1600], "1/60 s apart is 800 samples at 48 kHz");
   assert.deepEqual(ctx.started.map((s) => s.pan), [-1, 0, 0.5]);
   assert.deepEqual(ctx.started.map((s) => s.gain), [1, 1, 1], "a voice has its /Gain built in");
@@ -200,7 +201,7 @@ test("the widget sounds only with the `sound` attribute, from the page's first g
   await frames(4);
   assert.equal(worker.frames.at(-1).sound.rate, 48000);
   assert.ok(ctx.started.length >= 3, `played ${ctx.started.length}`);
-  near(ctx.started.at(-1).when - ctx.currentTime, 0.1, "a sound of the frame's own time: one frame (at 10 fps) on");
+  near(ctx.started.at(-1).when - ctx.currentTime, 0.105, "a sound of the frame's own time: one frame (at 10 fps) on, past the lead");
 
   w.sounds = { door: "door.wav" };
   assert.deepEqual(w.sounds, { door: "door.wav" });
@@ -212,4 +213,18 @@ test("the widget sounds only with the `sound` attribute, from the page's first g
   await frames(2);
   assert.ok(worker.frames.slice(-2).every((f) => f.sound === null), "off again");
   w.disconnectedCallback();
+});
+
+test("a context that cannot start a sound or keep a voice is a warning, never the frame's error", async () => {
+  const warned = [];
+  const ctx = new StandInContext({ state: "running" });
+  ctx.createStereoPanner = () => { throw new Error("no panner here"); };
+  const out = new SoundOut({ context: ctx, warn: (m) => warned.push(m) });
+  await out.start();
+  out.addVoices({ epoch: 1, rate: 48000, list: [[voiceKey("tick", {}), new Float32Array(8)]] });
+  assert.deepEqual(out.play([tick(1), tick(1)], { frameTime: 1, interval: 0.1 }), { played: 0, dropped: 2 });
+  assert.equal(out.playing.length, 0);
+  ctx.createBuffer = () => { throw new Error("no buffer here"); };
+  out.addVoices({ epoch: 1, rate: 48000, list: [[voiceKey("tone", {}), new Float32Array(8)]] });
+  assert.equal(warned.length, 2, warned.join(" | "));
 });

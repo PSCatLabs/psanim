@@ -681,13 +681,17 @@ neither is a warning, once, and silence. Each sound is an
 started with `start(when)`:
 
 - `when` is the rule above, `shown + D - (tF - t)` clamped to `shown` ...
-  `shown + D`, the macOS host's `SoundTiming.playTime`: `shown` is the
-  context's `currentTime` as the frame's result comes (the page puts the
-  picture up then, or the Worker already has), `D` one interval at the
-  rate the widget draws. A sound older than its frame by more than 0.25
-  s, or than `D` when that is longer, is dropped; so is a catch-up sound,
-  uncounted. At most 32 sound at once: a new one stops the one that
-  starts first (or is dropped, when it would be that one).
+  `shown + D`, as #476 plans it for the macOS host
+  (`SoundTiming.playTime` on its branch): `shown` is the context's
+  `currentTime` as the frame's result comes (the page puts the picture up
+  then, or the Worker already has), plus a lead of the context's
+  `baseLatency` (at least one render quantum, 128 samples): a time
+  already past when the audio thread sees it starts late, and closer to
+  the sound after it. `D` is one interval at the rate the widget draws. A
+  sound older than its frame by more than 0.25 s, or than `D` when that is
+  longer, is dropped; so is a catch-up sound, uncounted. At most 32 sound
+  at once: a new one stops the one that starts first (or is dropped, when
+  it would be that one).
 - A frame's own step is stamped with the start of its tick: the frame at
   0.5 s of a 30 fps movie carries the sound of the tick at 0.4667 s. So
   in steady running at the movie's rate `tF - t` is one interval and the
@@ -704,21 +708,29 @@ frame every 15 ticks at 30 fps; an AudioWorklet tap after the widget's
 gain records its sound, each onset is timed on the page's clock by
 `getOutputTimestamp` (when the context says it is heard), and set
 against the animation frame after the result of the frame that flashed
-(on the page's thread, the canvas is drawn as that result comes).
+(on the page's thread, the canvas is drawn as that result comes). 20 s
+each in Google Chrome 158, headless:
 
-| Browser | Thread | Clicks | Dropped | `when - shown` | Frame jitter, mean / most | Heard onset minus that animation frame | `baseLatency` / `outputLatency` |
+| Thread | Clicks | Dropped | `when - shown` | Frame jitter, mean / most | Heard onset minus that animation frame | Onset to onset (24 000 samples wanted) | `baseLatency` / `outputLatency` |
 |---|---|---|---|---|---|---|---|
-| Google Chrome 158, headless | page | 40 | 0 | 0 ms | 4.9 / 20 ms | 4.6 ms mean, 0.6 to 7.7 | 5.3 / 16.0 ms |
-| Google Chrome 158, headless | Worker | 40 | 0 | 0 ms | 2.2 / 6.7 ms | 4.5 ms mean, 0.9 to 7.6 | 5.3 / 16.0 ms |
-| Playwright's Chromium 159, headless | page | 12 | 0 | 0 ms | 2.3 / 4.0 ms | 3.9 ms mean, -12.0 to 8.1 | 5.3 / 16.0 ms |
+| page | 40 | 0 | 0 ms | 2.0 / 4.0 ms | 10.4 ms mean, 7.2 to 13.5 | 23 808 (10), 24 064 (29) | 5.3 / 16.0 ms |
+| Worker | 40 | 0 | 0 ms | 2.3 / 6.7 ms | 11.0 ms mean, 7.1 to 16.0 | 23 808 (12), 24 064 (26), 24 320 (1) | 5.3 / 16.0 ms |
 
 The same onsets as processed by the graph (before the output's delay)
-came 14 to 21 ms before that animation frame in Chrome, so the heard
-time is the context's processing time plus about the reported 16 + 5
-ms. These are numbers from a muted, headless browser on its output
-device's reported latency, not a recording from a speaker: an animation
-frame's time is when the browser starts the frame, before the picture is
-on the screen. Not run: Firefox (Playwright's does not start on this
+came 6 to 15 ms before that animation frame, so the heard time is the
+graph's time plus about what the context reported (16 + 5 ms; its
+`outputLatency` read 0 until the first sound played). Between frames the
+spacing moves by the quantum `currentTime` advances in (128 samples,
+2.7 ms) and the frames' own jitter: in the Worker at 10 frames a second
+with a click every 2 ticks (`fps=10&every=2&quiet=15`, 300 clicks, 3200
+samples wanted), the gaps within one frame's batch were exact (3200, 98
+of them) and those across frames 3008 to 3520, with one of 2240 (−6 to
++7 ms, once −20). No smoothed offset from movie time to the context's
+clock was built for that; whether a stream of pin hits needs one is for
+a person listening to say. These are numbers from a muted, headless browser and what
+its context reported, not a recording from a speaker, and an animation
+frame's time is when the browser starts the frame, before the picture
+is on the screen. Not run: Firefox (Playwright's does not start on this
 Mac), Safari (it would play aloud), and a person listening.
 `scripts/browser_smoke.mjs` checks the rule to the sample in an
 `OfflineAudioContext` (Chromium and WebKit: three ticks of one frame at
