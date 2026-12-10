@@ -121,6 +121,35 @@ fn the_fixture_has_waveform_banks() {
     assert!(!m.unchanged_at(10.1));
 }
 
+/// The quiet passage is the music quieter, not the music without its bass
+/// (#467): the kick is a bass drum, so in the music the lowest bands are
+/// at least as often above a reading of 0.08 as the highest, and 24 dB
+/// down (0.4 off every band) they still are, kick by kick.
+#[test]
+fn the_quiet_passage_keeps_the_bass() {
+    let s = fixture();
+    let share = |k: usize, section: usize| {
+        let r: Vec<f64> = s.tracks[&format!("audio.band.{k}")]
+            .samples
+            .iter()
+            .filter(|x| in_section(x.0, section))
+            .map(|x| x.1)
+            .collect();
+        r.iter().filter(|v| **v > 0.08).count() as f64 / r.len() as f64
+    };
+    let lows = |sec: usize| (0..2).map(|k| share(k, sec)).fold(1.0, f64::min);
+    let highs = |sec: usize| (12..16).map(|k| share(k, sec)).fold(0.0, f64::max);
+    for sec in [0, 1] {
+        assert!(
+            lows(sec) >= highs(sec),
+            "section {sec}: bands 0-1 above 0.08 at least {:.2} of the time, bands 12-15 at most {:.2}",
+            lows(sec),
+            highs(sec)
+        );
+    }
+    assert!(lows(1) > 0.1, "{}", lows(1));
+}
+
 /// Without a producer of waveforms (the browser's feed, an analyzer that
 /// gives none), the banks read 128 zeros, `hassignal` says they are absent,
 /// and the frame sleeps; set as a host sets them, they are present, and a
