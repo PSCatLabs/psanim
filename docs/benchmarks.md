@@ -266,10 +266,12 @@ noise between runners. It was not kept.
 run the suite with cargo-nextest (`scripts/test.sh`): every test in a
 process of its own, tests from every binary at once, then the 7 doctests.
 The run phase below is from the release build's `Finished` line to the
-last `test result:` line of the job, from the jobs' logs: 14 green CI
-runs on 2026-12-10 before (48519889102 to 48542479619, pull requests and
-pushes to main; not 48526006918, PR #523's line-tables experiment)
-against the two runs of PR #531 (48542817038, 48544194269). Seconds:
+last `test result:` line of the job, from the jobs' logs (the median of
+an even count is the mean of the middle two). Before: the 15 green
+`ci.yml` runs on 2026-12-10 just before PR #531's first (48519889102 to
+48542479619, pull requests and pushes to main), less 48526006918, PR
+#523's line-tables experiment: 14 runs. After: the two runs of PR #531
+(48542817038, 48544194269). Seconds:
 
 | Job | Before: median (range), n=14 | After: run 1, run 2 |
 |---|--:|--:|
@@ -281,10 +283,10 @@ The whole `Test` step (the release compile, 65 to 127 s on these runs,
 plus the run phase) took 284 and 220 s on Linux, 313 and 260 on macOS,
 298 and 304 on Windows, against medians of 288, 366 and 426 s over the
 30 green runs before. Two runs are a small sample beside runners whose
-run phase varies by 100 s: on Linux both fall inside the range before,
-so its gain cannot be told from the noise; on macOS and Windows both are
-below the median, by 60 to 100 s, and on Windows, the job that
-finishes last, below every one of the 14.
+run phase varies by 100 s: on Linux one falls inside the range before
+and one just below it, so its gain cannot be told from the noise; on
+macOS and Windows both are below the median, by 60 to 100 s, and on
+Windows, the job that finishes last, below every one of the 14.
 
 That is not the 3 to 4 minutes #528 hoped for. The binaries did not
 leave the cores as idle as their one-after-another order suggested: each
