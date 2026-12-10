@@ -10,6 +10,7 @@
 //   engine.event("click", 3.2);                         // an event at movie time 3.2
 //   if (!engine.unchanged(1.3)) draw(engine.render(1.3)); // skip a frame that would repeat
 //   console.log(engine.takePrinted());                  // what the program printed since
+//   const thud = engine.voice("thud", { Gain: 0.5 }, 48000); // a built-in voice's samples
 //
 // The module is the same engine as the native `psanim` binary; there is no
 // generated glue, only the C ABI in crates/psanim-wasm.
@@ -222,6 +223,37 @@ export class PsAnim {
   takePrinted() {
     const n = this.x.pa_take_printed();
     return n > 0 ? this.#string(this.x.pa_out_ptr(), n) : "";
+  }
+
+  /**
+   * The samples of a built-in voice (`thud`, `tone`, ...: `voiceNames()`),
+   * mono, from -1 to 1, at `rate` samples a second, the sound starting at
+   * the first sample: the same to the bit as the native engine makes them,
+   * so a page sounds as the rendered film does. `opts` takes `Gain` (0 to
+   * 1), `Pitch` (Hz), `Length` (s), and for `glide` `From` and `Hold`;
+   * `Pan` is accepted and left to the caller's mix. Needs no open movie.
+   * Throws PsAnimError (kind `voice`) for an unknown name or a bad option.
+   * @returns {Float32Array} a copy, the caller's to keep
+   */
+  voice(name, opts = {}, rate = 48000) {
+    if (!Number.isInteger(rate) || rate < 0 || rate > 0xffffffff) {
+      const message = `sample rate ${rate} is not a whole number of samples a second`;
+      throw new PsAnimError({ phase: "voice", kind: "voice", message }, message);
+    }
+    const json = JSON.stringify(opts ?? {});
+    const n = this.#withString(name, (np, nn) =>
+      this.#withString(json, (op, on) => this.x.pa_voice(np, nn, op, on, rate)));
+    if (n < 0) {
+      const message = this.#string(this.x.pa_out_ptr(), this.x.pa_out_len());
+      throw new PsAnimError({ phase: "voice", kind: "voice", message }, message);
+    }
+    return new Float32Array(this.x.memory.buffer, this.x.pa_voice_ptr(), n).slice();
+  }
+
+  /** The names of the built-in voices. */
+  voiceNames() {
+    const n = this.x.pa_voice_names();
+    return this.#string(this.x.pa_out_ptr(), n).split("\n");
   }
 
   /** Interpreter steps the last frame took. */

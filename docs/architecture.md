@@ -257,6 +257,7 @@ Generated PostScript is treated as untrusted when the host says so. See
 | Workers each load the program | sharing an interpreter | `Interp` is `Rc`-based by design; loading is milliseconds |
 | ffmpeg as a subprocess of the CLI | a Rust encoder in the engine | keeps the engine portable and its dependency tree small |
 | C ABI for wasm | wasm-bindgen | no toolchain beyond `rustup target add`; matches PSCat's own browser build |
+| Built-in voices made by the engine (`psanim::voice`), with its own sine, exponential and logarithm | each host synthesizing its own (Web Audio, Swift, ffmpeg) | a film and its widget sound the same, to the bit; samples are computed like pixels, with no audio I/O (owner, 12-10, #201) |
 
 ## The libraries
 

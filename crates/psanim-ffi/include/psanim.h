@@ -194,6 +194,22 @@ size_t psanim_stuck_threads(void);
 const char *psanim_catalog_names(void);
 const char *psanim_catalog_source(const char *name);
 
+/* The built-in voices (docs/audio.md, "Built-in voices"), with no handle
+ * and no PostScript. psanim_voice_names: their names, one per line (a
+ * static string). psanim_voice: the samples of the voice `name`, mono
+ * floats from -1 to 1 at `rate` samples a second (8000 to 192000), the
+ * sound starting at the first sample and the same to the bit on every
+ * platform and in the browser build; `opts_json` is NULL, "" or a JSON
+ * object ({"Gain":0.5,"Pitch":660}; keys Gain, Pitch, Length, Pan, From,
+ * Hold). It writes the sample count to *len and returns a buffer to free
+ * with psanim_voice_free(buf, len), or NULL (and *len 0) on an error, whose
+ * reason psanim_voice_error gives until the next psanim_voice on that
+ * thread. Thread-safe. */
+const char *psanim_voice_names(void);
+float *psanim_voice(const char *name, const char *opts_json, uint32_t rate, size_t *len);
+void psanim_voice_free(float *samples, size_t len);
+const char *psanim_voice_error(void);
+
 #ifdef __cplusplus
 }
 #endif

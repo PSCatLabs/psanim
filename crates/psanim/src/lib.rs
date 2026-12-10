@@ -35,6 +35,9 @@
 //! - [`api`] is the animation vocabulary as data, the reference's source.
 //! - [`audio`] is the audio contract: the signal names and scales every
 //!   producer of sound signals gives a movie.
+//! - [`voice`] makes the built-in voices' samples (`thud`, `tone`, ...),
+//!   the same to the bit everywhere, for a host to schedule and mix. It
+//!   decodes, analyses and plays nothing.
 //! - [`render`] renders ranges of frames on several threads.
 //! - [`sheet`] lays frames out as a contact sheet.
 //! - [`raster`], [`ease`], [`pathmath`], [`plane`] and [`signals`] are the pure
@@ -77,6 +80,7 @@ pub mod sheet;
 pub mod signals;
 pub mod terminal;
 mod vocab;
+pub mod voice;
 
 pub use catalog::CATALOG;
 pub use engine::{

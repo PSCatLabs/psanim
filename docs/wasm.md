@@ -255,7 +255,14 @@ engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, ke
 engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
 engine.setText("now.playing", "Maple Leaf Rag"); // text: /now.playing () textsignal; null forgets it
 engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
+engine.voice("thud", { Gain: 0.5 }, 48000);  // a built-in voice's samples: a Float32Array of 21600
 ```
+
+`voice(name, opts, rate)` makes a built-in voice's samples (mono, the
+sound from the first sample), the same to the bit as the native engine
+makes them, so a page sounds as the rendered film does; no movie need be
+open. `voiceNames()` lists the voices; [audio.md](audio.md), "Built-in
+voices", has their options. Playing them is the page's own Web Audio.
 
 `takePrinted()` returns what the program printed (`print`, `=`, `==`,
 `pstack`) since the last call and forgets it: after `open`, the setup's

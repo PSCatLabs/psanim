@@ -22,6 +22,7 @@ fn c_type(rust: &str) -> String {
         "c_char" => "char",
         "u8" => "uint8_t",
         "u32" => "uint32_t",
+        "f32" => "float",
         "i32" => "int32_t",
         "usize" => "size_t",
         "f64" => "double",

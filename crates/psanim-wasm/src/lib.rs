@@ -33,6 +33,8 @@ struct State {
     params: BTreeMap<String, Param>,
     /// The result of [`pa_catalog`] or [`pa_catalog_names`].
     out: String,
+    /// The samples of the last [`pa_voice`].
+    voice: Vec<f32>,
 }
 
 thread_local! {
@@ -531,6 +533,53 @@ pub extern "C" fn pa_last_steps() -> f64 {
     })
 }
 
+/// The samples of the built-in voice `name` (`psanim::voice::render`) at
+/// `rate` samples a second, with options as a JSON object (or nothing):
+/// returns the sample count and leaves the samples (`f32`, mono) where
+/// [`pa_voice_ptr`] reads them, until the next `pa_voice`. On an error (an
+/// unknown name, a bad option or rate) returns -1 and puts the reason where
+/// [`pa_out_ptr`] reads it. Needs no movie and does not touch one.
+///
+/// # Safety
+/// `name` and `opts` must point to `nlen` and `olen` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_voice(
+    name: *const u8,
+    nlen: usize,
+    opts: *const u8,
+    olen: usize,
+    rate: u32,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let (name, opts) = unsafe { (text(name, nlen), text(opts, olen)) };
+    with(|s| match psanim::voice::render_json(name, opts, rate) {
+        Ok(samples) => {
+            s.voice = samples;
+            s.voice.len() as i32
+        }
+        Err(e) => {
+            s.voice = Vec::new();
+            s.out = e.message;
+            -1
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_voice_ptr() -> *const f32 {
+    with(|s| s.voice.as_ptr())
+}
+
+/// Put the built-in voices' names, one per line, where [`pa_out_ptr`]
+/// reads them. Returns the length.
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_voice_names() -> i32 {
+    with(|s| {
+        s.out = psanim::voice::names().collect::<Vec<_>>().join("\n");
+        s.out.len() as i32
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,6 +587,28 @@ mod tests {
     fn string(ptr: *const u8, len: usize) -> String {
         // SAFETY: the exports return pointers into live state.
         String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned()
+    }
+
+    #[test]
+    fn a_voice_is_the_engines_samples() {
+        let (name, opts) = ("chime", r#"{"Pitch":660}"#);
+        // SAFETY: live strings.
+        let n = unsafe { pa_voice(name.as_ptr(), name.len(), opts.as_ptr(), opts.len(), 44100) };
+        assert!(n > 0);
+        // SAFETY: `n` samples at the pointer.
+        let got = unsafe { std::slice::from_raw_parts(pa_voice_ptr(), n as usize) };
+        assert_eq!(
+            got,
+            &psanim::voice::render_json(name, opts, 44100).unwrap()[..]
+        );
+        // SAFETY: live strings; no options.
+        assert_eq!(
+            unsafe { pa_voice(name.as_ptr(), name.len(), opts.as_ptr(), 0, 1) },
+            -1
+        );
+        assert!(string(pa_out_ptr(), pa_out_len()).contains("sample rate"));
+        let n = pa_voice_names();
+        assert!(string(pa_out_ptr(), n as usize).starts_with("click\ntick\n"));
     }
 
     /// The same calls the page makes, natively.
