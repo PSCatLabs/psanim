@@ -4,3 +4,7 @@
 # tests and the golden comparisons do not expect (#2). Git decides what is
 # text; images, audio and other binaries are left alone.
 * text=auto eol=lf
+
+# GitHub's PR diffs showed every *.ps change as binary, 0/0 lines (#488).
+# Mark PostScript as diffable text. Checkout is unchanged (the rule above).
+*.ps diff

@@ -117,7 +117,8 @@ OUTPUT
   -j, --threads N     render threads (default: one per core)
   --crf N             video quality, lower is better (default 16 for mp4, 28 for webm)
   --format F          mp4, webm, gif or png (a PNG sequence), whatever -o's name says;
-                      for an -o with no extension, as /dev/null                  (render)
+                      for an -o with no extension, as /dev/null; also webm-alpha,
+                      prores, prores4444, apng, webp (docs/cli.md)          (render)
   --cols N            contact sheet columns (default 4)
   --thumb PX          contact sheet thumbnail width (default 320)
   --poster FILE.png   also write one of the render's frames, as `frame` would  (render)
@@ -655,7 +656,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         return Err(usage("--audio-offset needs --audio FILE"));
     }
     let audio_file = c.extra.get("audio").map(std::path::PathBuf::from);
-    let with_sound = matches!(format, Format::Mp4 | Format::WebM);
+    let with_sound = format.audio_codec().is_some();
     if let Some(f) = &audio_file {
         if !f.is_file() {
             return Err(usage(format!("--audio: no such file {}", f.display())));
@@ -663,7 +664,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         if !with_sound {
             // GIFs and PNG sequences have no sound; the frames are still worth having.
             eprintln!(
-                "warning: --audio is ignored: a {} has no sound (use .mp4 or .webm)",
+                "warning: --audio is ignored: a {} has no sound (use .mp4, .webm or --format webm-alpha)",
                 format.name()
             );
         }
@@ -679,6 +680,17 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     };
     let mut movie = Movie::load(&source, &opts)?;
     let meta = movie.meta().clone();
+    if format.keeps_alpha()
+        && format != Format::PngSequence
+        && meta.background.is_some()
+        && !c.quiet
+    {
+        // Not an error: the file is still right, only every pixel is opaque.
+        eprintln!(
+            "note: the movie's /Background is a colour, so every frame of this {} is opaque; /Background /transparent leaves the background clear",
+            format.name()
+        );
+    }
     let mut printed = movie.take_printed();
     let (first, end) = range(&c, &meta)?;
     let frames: Vec<u64> = (first..end).collect();
@@ -726,6 +738,9 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     )
     .map_err(Fail::Output)?;
     let matte = matte(&meta);
+    // A format that keeps alpha takes the frames as they are, straight;
+    // the others take them flattened onto the background colour.
+    let keeps_alpha = format.keeps_alpha();
     let started = Instant::now();
     let total = frames.len();
     let mut done = 0usize;
@@ -751,7 +766,11 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             let png = psanim::encode_png(&page).map_err(|e| e.to_string())?;
             poster_png = Some((png, f.time));
         }
-        raster::flatten_onto(&f.premultiplied, matte, &mut flat);
+        if keeps_alpha {
+            encode::unpremultiply_into(&f.premultiplied, &mut flat);
+        } else {
+            raster::flatten_onto(&f.premultiplied, matte, &mut flat);
+        }
         encoder.write(&flat, || {
             psanim::Page::from_premultiplied_rgba8(f.width, f.height, f.premultiplied.clone())
                 .and_then(|p| psanim::encode_png(&p).ok())
@@ -804,7 +823,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         std::fs::metadata(&out).map_or(0, |m| m.len())
     };
     let audio_json = soundtrack.as_ref().map(|a| {
-        json!({"file": a.path, "codec": if format == Format::Mp4 { "aac" } else { "opus" },
+        json!({"file": a.path, "codec": format.audio_codec(),
                "offset": a.offset, "start": a.start, "seconds": a.seconds,
                "source_seconds": a.source_seconds, "cut": a.is_cut()})
     });
@@ -824,14 +843,10 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "wrote {} ({}{}, {total} frames, {}x{}, {:.1} s on {threads} thread{}, {:.1} fps{})",
             out.display(),
             format.name(),
-            if soundtrack.is_some() {
-                if format == Format::Mp4 {
-                    " + AAC audio"
-                } else {
-                    " + Opus audio"
-                }
-            } else {
-                ""
+            match soundtrack.as_ref().and(format.audio_codec()) {
+                Some("aac") => " + AAC audio",
+                Some(_) => " + Opus audio",
+                None => "",
             },
             meta.pixel_width,
             meta.pixel_height,
