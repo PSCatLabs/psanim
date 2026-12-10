@@ -1,8 +1,9 @@
 %!PS
 % ink: each beat drops a bloom of ink on paper. The bloom's colour is the
-% sound's colour at that beat (bass warm, vermilion and crimson; the middle
-% magenta and violet; the treble cool, indigo and teal), its size the level
-% then, so a quiet note leaves a small dot. A bloom spreads over its first half
+% sound's colour at that beat against the beats just before it (lower than
+% they were, warm: vermilion and crimson; between, magenta and violet;
+% higher, cool: indigo and teal), its size the level then, so a quiet note
+% leaves a small dot. A bloom spreads over its first half
 % second, feathers at the edge, and dries lighter, the pigment pooling in a
 % darker rim as it goes; old ink fades away over six seconds, so the page
 % never fills. It is psanim's own look: no twiddle original.
@@ -22,9 +23,11 @@
 %                    quiet and goes on when the sound comes back, so the
 %                    page holds still in silence and nothing jumps after.
 %   colour and size  the 16 bands and the level as they were just after
-%                    the beat (0.06 s, signalat that one moment):
-%                    the bands' centre of mass picks the ink, the level the
-%                    size.
+%                    the beat (0.06 s, signalat that one moment): the
+%                    level picks the size; the bands' centre of mass, set
+%                    against the centres of the 15 beats before it, the
+%                    ink. Those beats are past, so a bloom keeps its
+%                    colour (#483).
 %   where and shape  a hash of the beat's number (audiobeats less n): its
 %                    place on the page, the wobble of its edge, its
 %                    splashes.
@@ -49,7 +52,11 @@
 % (3.2 to 3.4 ms at the 95th) over two minutes of Maple Leaf Rag, which
 % carries more and larger blooms; the menu bar 0.1 ms. Most of it is
 % filling the blooms' layers, so the wide feather is drawn only while a
-% bloom is wet. The timing is of the engine, not of the macOS host.
+% bloom is wet. Placing the inks against the beats before (#483) reads
+% the bands at up to 15 more beats: timed old and new by turns (Apple M4,
+% load about 2), the panel went from 1.85 to 2.05-2.11 ms a frame over the
+% fixture and from 2.42-2.45 to 2.78-2.79 ms over the rag's first minute
+% (medians). The timing is of the engine, not of the macOS host.
 % Silence is a still frame, and the host sleeps through it (the folder's
 % test checks it).
 % /Aspect (the panel's width over its height, 2 by default; a host's full
@@ -90,14 +97,29 @@ ifelse
 } def
 /bandnames [ 0 1 15 { (audio.band.) exch 2 string cvs strcat cvn } for ] def
 
-% c inkhue -> h: the ink for a centre of mass, bass to treble round the
-% colour wheel the warm way down: vermilion, crimson, magenta, violet,
-% indigo, teal (no muddy greens or yellows). At a beat the sound sits
-% between 0.3 and 0.5 on a piano rag, so the inks span 0.28 to 0.5. (The
-% fixture read 0.2 to 0.85 when its kick was a click in the treble; with
-% the kick a bass drum, #467, it reads 0.01 to 0.14 at its beats, every
-% bloom vermilion.)
-/inkhue { 0.28 sub 0.22 div 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
+% The ink is relative, not absolute (#483): where a beat's centre sits on
+% the spectrum depends on the mix far more than on the music. A piano rag
+% sits between 0.3 and 0.5 at its beats; the fixture, whose kick is a bass
+% drum on every beat (#467), between 0.01 and 0.14, so a fixed scale tuned
+% for the one made every bloom on the other vermilion. So a bloom's centre
+% is placed between the lowest and the highest centre of its own beat and
+% the 15 before it (inkwin), 0 to 1, over a span of at least 0.1 (inkspan;
+% the rag's centres spread 0.12 over 16 beats, the median, the fixture's
+% 0.075) so a mix that never moves does not flicker through every ink on
+% noise. At 120 beats a minute that is the last 8 s of music: on the
+% fixture the inks go round with its chords, warm to cool and back every
+% 4 s, from 0.15 to 0.85 of the span (in its quiet passage,
+% where the kick is all that is left, the blooms are warm); on the rag,
+% measured at its beats over three minutes, 16 to 24% of the blooms fall in
+% each fifth of the span (the old fixed scale put 81% in the middle
+% three fifths, 11% at the warm end).
+/inkwin 16 def
+/inkspan 0.1 def
+
+% p inkhue -> h: the ink for a place 0 (low) to 1 (high), round the colour
+% wheel the warm way down: vermilion, crimson, magenta, violet, indigo,
+% teal (no muddy greens or yellows).
+/inkhue { 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
 
 % The outline of bloom bn, radius 1 about the origin: a circle pushed about
 % by five waves of the bloom's own phases, the finer ones growing as the
@@ -142,7 +164,7 @@ ifelse
   setmatrix
 } def
 
-% bn age lv c bloom: one bloom
+% bn age lv p bloom: one bloom, its ink at place p (inkhue)
 /bloom {
   /bc exch def /blv exch def /bage exch def /bn exch def
   /grow 1 2.71828 bage 0.3 div neg exp sub def          % spreading, 0 to 1
@@ -207,16 +229,19 @@ ifelse
 } def
 
 /panel {
-  % every bloom still on the page as [n age level centre], newest first:
-  % the level and the bands read just after the beat (at most now), where
-  % the beat's own sound is
+  % every bloom still on the page as [n age level centre], newest first,
+  % then the inkwin - 1 beats before the oldest, which place its ink: the
+  % level and the bands read just after the beat (at most now), where the
+  % beat's own sound is. The first inkb of them are the blooms.
+  /inkb -1 def
   /bl [
     0 1 63 {
       /bj exch def
       bj audiobeattime /bt exch def
       bt -1.0e5 lt { exit } if
       /ba clk /audio.level 1 0 bt audiophaseat sub def
-      ba inklife gt { exit } if
+      inkb 0 lt ba inklife gt and { /inkb bj def } if
+      inkb 0 ge { bj inkb sub inkwin 1 sub ge { exit } if } if
       /bs bt 0.06 add tn min def
       audiobeats bj sub  ba
       /audio.level bs signalat 0.15 sub 0.6 div 0 max 1 min
@@ -224,8 +249,20 @@ ifelse
       4 array astore
     } for
   ] def
-  % oldest first, so new ink lies over old
-  bl length 1 sub -1 0 { bl exch get aload pop bloom } for
+  inkb 0 lt { /inkb bl length def } if
+  % oldest first, so new ink lies over old; each placed between the lowest
+  % and highest centre of its beat and the ones before it
+  inkb 1 sub -1 0 {
+    /bi exch def
+    /iwlo 1 def /iwhi 0 def
+    bl bi  bl length bi sub inkwin min  getinterval {
+      3 get dup iwlo min /iwlo exch def  iwhi max /iwhi exch def
+    } forall
+    iwhi iwlo sub inkspan lt {
+      /iwlo iwhi iwlo add inkspan sub 2 div def  /iwhi iwlo inkspan add def
+    } if
+    bl bi get aload pop  iwlo sub iwhi iwlo sub div  bloom
+  } for
   1 setalpha
   live not {
     /Helvetica findfont 11 selectfont 0.45 setgray
