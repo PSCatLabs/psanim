@@ -386,7 +386,8 @@ again after any push, which restarts CI).
 - **The query exits 0 when it prints `false`.** `gh ... --jq` reports the expression's value, not a status, so
   `query && gh pr merge <PR#>` merges on `false` too (it did on PR #1632, whose checks happened to be green).
   Test the printed value: `[ "$(gh pr view <PR#> --json mergeable,mergeStateStatus,statusCheckRollup --jq '<the 8.12 expression>')" = true ] && gh pr merge <PR#> --squash`
-  (`scripts/pr_merge.sh` already does this).
+  (pscat's `scripts/pr_merge.sh` does this; psanim has no merge script: after the `ci.yml` watch in `docs/merge-checklist.md`, before-merge
+  item 4, run that line by hand with that item's `--jq` expression).
 - The `true` query also requires `mergeable == "MERGEABLE"` and
   `mergeStateStatus != "DIRTY"`: a conflicted PR still shows green checks
   from its last run, and right after a push GitHub reports `UNKNOWN` for both
