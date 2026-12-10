@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Render every gallery piece: the film (MP4 and GIF), a poster frame, a contact sheet, and
 # its metadata. The poster and the sheet come from the MP4's render (`psanim render
-# --poster --contact-sheet`), and `psanim check` runs beside it. Output goes to
-# site/gallery/<name>/ (ignored by git: every file there is reproducible from the source
-# with the commands below).
+# --poster --contact-sheet`); for a film that renders on one thread, `psanim check` runs
+# beside it. Output goes to site/gallery/<name>/ (ignored by git: every file there is
+# reproducible from the source with the commands below).
 #   scripts/build_gallery.sh [name ...]        # all pieces, or just the named ones
 #   PREVIEW=1 scripts/build_gallery.sh         # half size, for a quick look
 #   NOGIF=1 scripts/build_gallery.sh           # no GIFs (what the published site uses)
@@ -106,16 +106,24 @@ for name in "${names[@]}"; do
   # A piece that reads host data names its recording: "% Signals: FILE.csv" (beside it).
   for f in $(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$src"); do sig+=(--signals "gallery/$name/$f"); done
   $P info "$src" ${sig[@]+"${sig[@]}"} --json > "$out/info.json"
-  # The check runs beside the MP4's render (#417), in a process of its own: a film that
-  # renders on one thread leaves the other cores idle, and the check is a pass through
-  # the film at its own small size. `--sweep 8` (the most the scan for pops covers by
-  # default) fixes what it looks at, so its findings do not depend on how busy the
-  # machine is. If the render fails or is interrupted, the check is stopped; if the
-  # check fails, so does the build.
-  $P check "$src" ${sig[@]+"${sig[@]}"} --sweep 8 --json > "$out/check.json" &
-  check_pid=$!
-  trap 'kill "$check_pid" 2>/dev/null' EXIT
-  trap 'kill "$check_pid" 2>/dev/null; exit 130' INT TERM
+  # A film that renders on one thread (stateful or persistent: each frame needs the
+  # one before) leaves the other cores idle, so its check runs beside the MP4's render
+  # (#417), in a process of its own: it is a pass through the whole film at its own
+  # small size. `--sweep 8` takes the clock out of what it looks at (the look around
+  # storyboard beat starts is otherwise cut at about 2 s), so its findings do not depend
+  # on the render beside it. If the render fails or is interrupted, the check is
+  # stopped; if the check fails, so does the build. A pure film's render keeps every
+  # core busy, so its check runs first, on its own, as before.
+  check_pid=
+  mode=$(python3 -c "import json;print(json.load(open('$out/info.json'))['movie']['mode'])")
+  if [ "$mode" = stateful ] || [ "$mode" = persistent ]; then
+    $P check "$src" ${sig[@]+"${sig[@]}"} --sweep 8 --json > "$out/check.json" &
+    check_pid=$!
+    trap 'kill "$check_pid" 2>/dev/null' EXIT
+    trap 'kill "$check_pid" 2>/dev/null; exit 130' INT TERM
+  else
+    $P check "$src" ${sig[@]+"${sig[@]}"} --json > "$out/check.json"
+  fi
   # The poster: the frame named by a "% Poster: SECONDS" comment, else 60% through.
   at=$(sed -n 's/^% *Poster: *\([0-9.]*\).*/\1/p' "$src" | head -1)
   [ -n "$at" ] || at=$(python3 -c "import json;print(json.load(open('$out/info.json'))['movie']['duration']*0.6)")
@@ -130,8 +138,10 @@ for name in "${names[@]}"; do
   $P render "$src" ${sig[@]+"${sig[@]}"} ${aud[@]+"${aud[@]}"} -o "$out/$name.mp4" $scale \
     --poster "$out/poster.png" --poster-at "$at" \
     --contact-sheet "$out/sheet.png" --count 12 --cols 4 --thumb 400 --json > "$out/render.json"
-  wait "$check_pid"
-  trap - EXIT INT TERM
+  if [ -n "$check_pid" ]; then
+    wait "$check_pid"
+    trap - EXIT INT TERM
+  fi
   # A small still for docs/gallery.md, which is kept in git.
   mkdir -p docs/img/gallery
   ffmpeg -v error -y -i "$out/poster.png" -vf scale=480:-2 -q:v 4 "docs/img/gallery/$name.jpg"
