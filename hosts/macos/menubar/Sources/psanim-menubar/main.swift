@@ -2,7 +2,7 @@
 //
 //   psanim-menubar [CONFIG] [--stats] [--timer] [--open-panel NAME] [--positions FILE]
 //                  [--full-screen NAME [--screen N]]
-//   psanim-menubar [CONFIG] --render-once DIR [--at SECONDS] [--desktop-box WxH]...
+//   psanim-menubar [CONFIG] --render-once DIR [--at SECONDS] [--gap A-B] [--desktop-box WxH]...
 //
 // CONFIG defaults to ~/.config/psanim/widgets.json; without it the clock
 // alone runs. hosts/macos/README.md has the format.
@@ -12,7 +12,7 @@ import PsanimHostCore
 let usage = """
     usage: psanim-menubar [CONFIG] [--stats] [--timer] [--open-panel NAME] [--positions FILE]
                           [--full-screen NAME [--screen N]]
-           psanim-menubar [CONFIG] --render-once DIR [--at SECONDS] [--desktop-box WxH]...
+           psanim-menubar [CONFIG] --render-once DIR [--at SECONDS] [--gap A-B] [--desktop-box WxH]...
 
     CONFIG     the widgets file (default ~/.config/psanim/widgets.json)
     --stats    print frames drawn and skipped per widget every second
@@ -38,6 +38,8 @@ let usage = """
                panel views to PNG files in DIR, and exit (1 if a widget failed
                that was not marked "expect_error")
     --at S     with --render-once: seconds since the widget opened (default 1)
+    --gap A-B  with --render-once: the system feeds stop from A to B seconds,
+               as under a screen lock (a gap in the recorded readings)
     --desktop-box WxH
                with --render-once: also draw each desktop widget that has
                "resize": "free" as its window shows it in a box of W by H
@@ -48,6 +50,7 @@ var args = Array(CommandLine.arguments.dropFirst())
 var configPath: String?
 var renderOnce: String?
 var at = 1.0
+var gap: ClosedRange<Double>?
 var desktopBoxes: [CGSize] = []
 var stats = false
 var timerPacing = false
@@ -66,6 +69,11 @@ while !args.isEmpty {
         guard let v = args.first.flatMap(Double.init) else { log(usage); exit(2) }
         args.removeFirst()
         at = v
+    case "--gap":
+        let parts = args.first?.split(separator: "-", omittingEmptySubsequences: false).map { Double($0) } ?? []
+        guard parts.count == 2, let a = parts[0], let b = parts[1], a >= 0, b > a else { log(usage); exit(2) }
+        args.removeFirst()
+        gap = a...b
     case "--desktop-box":
         let parts = args.first?.split(separator: "x", omittingEmptySubsequences: false).map { Double($0) } ?? []
         guard parts.count == 2, let w = parts[0], let h = parts[1], [w, h].allSatisfy({ $0 >= 1 && $0 <= 20_000 }) else {
@@ -104,6 +112,11 @@ if !desktopBoxes.isEmpty && renderOnce == nil {
     exit(2)
 }
 
+if gap != nil && renderOnce == nil {
+    log("psanim-menubar: --gap goes with --render-once DIR")
+    exit(2)
+}
+
 if (fullScreenScreen != nil || fullScreenNative) && fullScreenName == nil {
     log("psanim-menubar: --screen and --full-screen-native go with --full-screen NAME")
     exit(2)
@@ -125,7 +138,7 @@ do {
 }
 
 if let dir = renderOnce {
-    exit(RenderOnce.run(config, out: URL(fileURLWithPath: dir), at: at, desktopBoxes: desktopBoxes))
+    exit(RenderOnce.run(config, out: URL(fileURLWithPath: dir), at: at, gap: gap, desktopBoxes: desktopBoxes))
 }
 
 let app = NSApplication.shared
