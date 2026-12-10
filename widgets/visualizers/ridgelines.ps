@@ -275,13 +275,17 @@ compact 1 eq {
 % Where a ridge lies flat along its baseline at an end (no bass, or the empty
 % treble of a recording with nothing above 5 kHz), that run stood out past the
 % hills as a short flat stub, and the stubs of the whole range made a comb at
-% the side (#468). So the thinning at each end starts where the hill leaves
-% the baseline: rlflatrun measures the flat run from the ridge's values (not
-% its risen heights, so a ridge being born does not slide it), each band
-% counting as flat as far as it is low, so the run grows and shrinks smoothly
-% with the sound; a run under three steps of the list leaves the ends as
-% they were. A ridge that is low all along (the rest picture, a quiet stretch)
-% keeps its whole line: the run is weighed by how high the ridge's peak stands.
+% the side (#468). So a flat run is drawn as a hairline (rlhair of the
+% width), and the crest thickens where the hill leaves the baseline; the
+% very ends still thin to nothing as before. rlflatrun measures the run from
+% the ridge's values (not its risen heights, so a ridge being born does not
+% slide it), each band counting as flat as far as it is low, so the run grows
+% and shrinks smoothly with the sound; a run under a step of the list leaves
+% the ends as they were. A ridge that is low all along (the rest picture, a
+% quiet stretch) keeps its whole line: the run is weighed by how high the
+% ridge's peak stands. Removing the runs outright failed a blind review: the
+% front ridge stopped halfway across, and the quiet stack's lines started
+% and ended at ragged places.
 /rlramp [ 0 0.04 0.12 0.25 0.42 0.6 0.76 0.89 0.97 1 ] def
 /rlrampat {                            % x (steps into the thinning) -> share of the width
   dup 0 le { pop 0 } {
@@ -292,7 +296,8 @@ compact 1 eq {
   } ifelse
 } bind def
 /rlflatT 4 def                         % a point this high (layout units) is off the baseline
-/rlpeakT 8 def                         % a ridge whose peak stands this high trims its runs in full
+/rlpeakT 30 def                        % a ridge whose peak stands this high thins its runs in full
+/rlhair 0.3 def                         % a flat run's share of the crest's width
 % -> sets rlaL and rlaR, the flat runs at the two ends in steps of the width
 % list (51 to the whole path). Needs rlpoints' rlv, rlamp, rlhw, rlpx, rlpy.
 /rlflatrun {
@@ -330,7 +335,8 @@ compact 1 eq {
   rlflatrun
   /rlaL rlaL 1 sub 0 max def  /rlaR rlaR 1 sub 0 max def
   [ 0 1 51 { /rli5 exch def
-      rli5 rlaL sub rlrampat  51 rli5 sub rlaR sub rlrampat  min rlw mul } for ] taperpath fill
+      rli5 rlaL sub rlrampat  51 rli5 sub rlaR sub rlrampat  min rlhair max
+      rli5 rlrampat  51 rli5 sub rlrampat  min  min rlw mul } for ] taperpath fill
   1 setalpha
 } def
 
