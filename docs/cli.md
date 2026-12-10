@@ -192,14 +192,13 @@ for every format added here.
 
 Run on macOS with Homebrew's ffmpeg 9.0.2: `webm-alpha`, `prores4444`,
 `prores` and `apng`, decoded by ffmpeg back to the same pixels (a clear
-pixel clear, a half-clear one within 8 of half, an opaque one its
-colour; the test `render_alpha_formats_keep_transparency_after_decoding`,
-also run in CI with apt's ffmpeg on Ubuntu, Homebrew's on macOS and
-Chocolatey's on Windows). WebP was not run on macOS: it runs in CI's
-Linux job, on apt's ffmpeg (`render_webp_is_an_animated_webp_with_alpha`,
-which fails there rather than skip if the encoder is missing). The
-ffmpeg arguments of MP4, WebM and GIF are unchanged (a unit test holds
-them as the binary before these formats gave them). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+pixel clear, a half-clear one within 8 of half, an opaque one within 8 of
+its colour; the test `render_alpha_formats_keep_transparency_after_decoding`).
+WebP was not run on macOS (no libwebp); its test,
+`render_webp_is_an_animated_webp_with_alpha`, fails rather than skip on
+Linux CI if the encoder is missing. The ffmpeg arguments of MP4, WebM and
+GIF are unchanged (a unit test holds the arguments the binary before these
+formats gave a logging stand-in for ffmpeg). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other
