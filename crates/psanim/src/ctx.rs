@@ -190,6 +190,9 @@ pub(crate) struct Ctx {
     /// Cell updates the cellular automaton words did this moment (see
     /// `ca::MAX_WORK`).
     pub cell_work: f64,
+    /// Cell updates the `cellsteps` calls of this moment would cost from
+    /// their grids (see `ca::MAX_HISTORY`).
+    pub cell_history: f64,
     /// States `cellsteps` has computed, kept across frames: the answer is
     /// a function of the operands alone, the cache only saves the work.
     pub cells: crate::ca::Cache,
@@ -352,6 +355,7 @@ impl Ctx {
             particles: Vec::new(),
             gust_work: 0.0,
             cell_work: 0.0,
+            cell_history: 0.0,
             cells: crate::ca::Cache::default(),
             layer_cache: crate::layercache::LayerCache::default(),
             worlds: Vec::new(),
@@ -680,6 +684,7 @@ impl Ctx {
         self.particles.clear();
         self.gust_work = 0.0;
         self.cell_work = 0.0;
+        self.cell_history = 0.0;
         self.planes.clear();
         self.layer_cache.begin_moment();
         self.beat_sides.clear();

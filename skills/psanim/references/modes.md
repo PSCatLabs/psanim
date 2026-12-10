@@ -101,10 +101,14 @@ thin tracks of gliders that flew away): frame a camera on it and it
 pulls back as the pattern spreads. `cellcount` counts the live cells.
 `cellrows` gives the whole history of an elementary rule at once, one row a
 generation: compute it in setup and show as many rows as the clock has
-reached. Each grid is capped (2048 x 2048 cells, about a billion cell
-updates a frame) and charged to the budgets. A cold seek (`frame --at` far
-into a long film) pays for every generation before it, once: a render's
-threads share what each has computed.
+reached. Each grid is capped at 2048 x 2048 cells. A cold seek (`frame
+--at` far into a long film) computes every generation before it, once: a
+render's threads share what each has computed. What a frame is charged
+does not depend on that: each call pays for the generations since a
+checkpoint every 2^24 cell updates of its grid, as if played in order, so
+a budget passes or fails the same frames however they are reached. A
+frame's calls may ask for at most about 8.6 billion cell updates from their
+grids (generation n of c cells is n x c), the most a cold seek may do.
 
 ## Persistent: paint over the last frame
 
