@@ -23,6 +23,17 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    it stops at the first piece that differs; `--diff-dir DIR` shows where):
    a DIFFERS row from it is real, but its identical table is not the
    evidence that nothing moved, which only the full run is.
+   **The full run for an engine change, a PSCat move or a toolchain move
+   goes to the Compare renders workflow** (`.github/workflows/compare.yml`,
+   run by hand: `gh workflow run compare.yml --ref <branch>`), not a
+   laptop: it builds `main` and the branch, each on its own toolchain pin,
+   renders the base from its own checkout (`--old-root`), splits the pieces
+   over four runners and puts one table in the run's summary and in the
+   `compare-renders` artifact, with the `--diff-dir` pictures. Green is
+   every piece identical; red is something differs or failed. `-f
+   base=<ref>`, `-f head=<ref>` (a tag, a commit, `refs/pull/N/head`), `-f
+   patterns="gallery/ catalog/"` and `-f quick=true` narrow it. Link the
+   run and paste its table in the pull request body.
 2. **A visible change gets the blind before-and-after review** in
    `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,

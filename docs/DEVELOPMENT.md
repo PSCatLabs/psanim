@@ -332,7 +332,9 @@ To move it, in a pull request of its own:
 4. A new compiler can generate different floating-point code, so a film
    may draw differently. Compare the old and the new toolchain's binaries
    with `scripts/compare_renders.sh` before merging, as for a visible
-   change (`docs/merge-checklist.md`).
+   change (`docs/merge-checklist.md`): the Compare renders workflow
+   (`gh workflow run compare.yml --ref <branch>`) builds each side on its
+   own commit's pin, so it compares exactly the two toolchains.
 
 ### Moving the PSCat version
 
@@ -343,7 +345,9 @@ whole list). Before merging, render a 16-frame sheet of every gallery
 film and the catalog sheet with the old binary and the new one and
 compare the files: byte-identical sheets are the evidence that nothing
 moved, and a differing one tells you which film to look at.
-`scripts/compare_renders.sh` does it for every film, widget and catalog element, every frame. (psanim
+`scripts/compare_renders.sh` does it for every film, widget and catalog element, every frame, and
+the Compare renders workflow (`.github/workflows/compare.yml`, run by hand) runs it on GitHub's
+runners for `main` against a branch (`docs/merge-checklist.md`, item 1). (psanim
 writes its PNGs without PSCat's `Software` text chunk, so a new PSCat
 version alone does not change a byte.) A move that changes nothing
 visible is still an hour of rendering. The PSCat session says when it
