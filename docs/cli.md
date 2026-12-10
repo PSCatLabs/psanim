@@ -203,8 +203,10 @@ its reader to open it or to read on; the reader keeps what it was sent.
 a FIFO is written by ffmpeg, not by psanim, and ffmpeg waits for the
 FIFO's reader: one Ctrl-C still ends the run. psanim's write of a frame
 that ffmpeg does not take for 100 ms after it is ended by killing ffmpeg,
-and its wait for ffmpeg to exit stops (ffmpeg is given 3 s, then killed),
-on Unix and Windows. Until the program has been read
+and its wait for ffmpeg to exit stops (ffmpeg is given 3 s, then killed).
+Tested on Unix with ffmpeg waiting on a FIFO nobody reads, and on Unix
+and Windows with a stand-in for ffmpeg that never reads its stdin
+(`src/encode.rs`). Until the program has been read
 (`-` reads it from stdin), Ctrl-C ends the process at once: nothing has
 been written yet. A
 signal the run was started with ignored (`nohup`, a background job of a

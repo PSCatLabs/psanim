@@ -531,10 +531,14 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
             fn drop(&mut self) {
                 let _ = self.0.kill();
                 let _ = self.0.wait();
-                let _ = fs::OpenOptions::new()
+                // Held a moment: a writer still in its open may miss a
+                // reader that comes and goes at once.
+                let reader = fs::OpenOptions::new()
                     .read(true)
                     .custom_flags(libc::O_NONBLOCK)
                     .open(&self.1);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                drop(reader);
             }
         }
         let mut reaped = Reaped(
@@ -550,36 +554,25 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
             fifo.clone(),
         );
         let child = &mut reaped.0;
-        // ffmpeg starts at once and waits on the FIFO.
-        let started = Instant::now();
-        let ffmpeg = loop {
-            let out = Command::new("pgrep")
-                .arg("-P")
-                .arg(child.id().to_string())
-                .output()
-                .unwrap();
-            if let Some(pid) = String::from_utf8_lossy(&out.stdout)
-                .split_whitespace()
-                .next()
-            {
-                break pid.to_string();
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(30),
-                "{case}: no ffmpeg started"
-            );
-            assert!(
-                child.try_wait().unwrap().is_none(),
-                "{case}: it ended early"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        // psanim's frames are drawn in well under this: it then waits.
+        // ffmpeg starts at once and waits on the FIFO; psanim's frames are
+        // drawn in well under this, and it then waits too.
         std::thread::sleep(Duration::from_millis(1500));
         assert!(
             child.try_wait().unwrap().is_none(),
             "{case}: it ended early"
         );
+        // The encoder, the one child left (`ffmpeg -version` has ended).
+        let out = Command::new("pgrep")
+            .arg("-P")
+            .arg(child.id().to_string())
+            .output()
+            .unwrap();
+        let children: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(children.len(), 1, "{case}: psanim's children: {children:?}");
+        let ffmpeg = children[0].clone();
         let status = signal_and_wait(child, "INT", &format!("render -o FIFO ({case})"));
         let mut said = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
