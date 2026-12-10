@@ -436,9 +436,9 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     log.markGap(at: 50)
     log.append("mem", t: 55, value: 1)
     log.append("net", t: 60, value: 1)
-    // net is joined across none of the three stops: each gap starts no
-    // later than its reading at 0, not where memory's readings end.
-    #expect(log.gaps == [SignalLog.Gap(before: 0, after: 20), SignalLog.Gap(before: 0, after: 40),
+    // net is joined across none of the three stops: each gap runs from
+    // its reading at 0 to its reading at 60, not where memory's end.
+    #expect(log.gaps == [SignalLog.Gap(before: 0, after: 60), SignalLog.Gap(before: 0, after: 60),
                          SignalLog.Gap(before: 0, after: 60)])
     // A signal that read between the stops leaves the earlier gap as it was.
     var between = SignalLog()
@@ -451,6 +451,19 @@ private func ticks(_ u: UInt32, _ s: UInt32, _ i: UInt32, _ n: UInt32 = 0) -> CP
     between.append("mem", t: 40, value: 1)
     between.append("net", t: 60, value: 1)
     #expect(between.gaps == [SignalLog.Gap(before: 9, after: 21), SignalLog.Gap(before: 20, after: 60)])
+    // Its first reading after the first stop sampled before the second
+    // and delivered after it: the first gap still runs from 0 to it.
+    var late = SignalLog()
+    late.append("net", t: 0, value: 1)
+    late.append("mem", t: 9, value: 1)
+    late.markGap(at: 10)
+    late.append("mem", t: 20, value: 1)
+    late.append("mem", t: 29, value: 1)
+    late.markGap(at: 30)
+    late.append("net", t: 25, value: 1)
+    late.append("mem", t: 40, value: 1)
+    late.append("net", t: 60, value: 1)
+    #expect(late.gaps == [SignalLog.Gap(before: 0, after: 25), SignalLog.Gap(before: 25, after: 60)])
 }
 
 @Test func theGapsAreGivenAsTheSamplegapBank() {
