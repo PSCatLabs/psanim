@@ -25,8 +25,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run. A push to main or a
+# release-* branch gets a group of its own, keyed by the branch and the
+# commit (#490): a group keeps one pending run, so with one group per ref a
+# merge commit's queued run was replaced by the next merge's, and that
+# commit was never tested alone. A manual run keeps the per-ref group.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && format('{0}-{1}', github.ref, github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

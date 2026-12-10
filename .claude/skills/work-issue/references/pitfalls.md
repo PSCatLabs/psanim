@@ -405,10 +405,10 @@ again after any push, which restarts CI).
 ### Main CI after merge (#257, #273)
 
 With `strict` off, two PRs can each pass alone and break `main` together.
-The push-to-main `ci` run for your merge commit is the net. Since #273
-`ci.yml` never cancels a push run (each push has its own concurrency group
-keyed by the commit SHA), so your merge commit gets its own run to
-completion, even when another agent merges seconds later. After step 9's
+The push-to-main `ci` run for your merge commit is the net. `ci.yml` never
+cancels a push run (each push has its own concurrency group keyed by the
+commit SHA: pscat's since #273, psanim's since #490), so your merge commit
+gets its own run to completion, even when another agent merges seconds later. After step 9's
 cleanup, in a fresh Bash call, with `SHA` from `gh pr view <PR#> --json
 mergeCommit --jq .mergeCommit.oid`, wait for that run. **Run it with
 `run_in_background: true`** (#709): the loop below can last up to 20 minutes, past the
@@ -435,7 +435,7 @@ is green.
   `main` exists, look at the newer run, provided its head contains your commit
   (`git fetch origin main`, then `git merge-base --is-ancestor <SHA>
   <newer-sha>`), and repeat if that one is cancelled too (this is also the
-  path for a merge made before #273's `ci.yml` change was on `main`).
+  path for a merge made before that `ci.yml` change was on `main`: pscat's #273, psanim's #490).
 - A `cancelled` run with zero steps run and no newer push is an infrastructure
   failure, not red. Check it as in "Rerun after an infrastructure failure
   only" above (`ran: 0` for every job, `headSha` is `SHA`) and rerun with
