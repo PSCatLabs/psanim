@@ -14,16 +14,33 @@
 # when the last attempt runs out of time they fail with an error that
 # starts "install timed out:".
 #
+# A runner whose apt reads no Ubuntu archive at all fails the install in
+# seconds (runs 48464197344 and 48518305039: only packages.microsoft.com,
+# #551); a retry on that runner reads the same sources, so the install
+# scripts do not retry it and fail with an error that starts "no Ubuntu apt
+# sources:". A rerun gets another runner.
+#
 # This reruns the failed and cancelled jobs of the run's first attempt, once,
 # and only when every job that did not pass or skip is a starved job
-# (cancelled, no runner, no step), a timed-out install (every step that
+# (cancelled, no runner, no step), a failed install (every step that
 # failed or was cancelled is a named install step, and the job's
-# annotations say it ran out of time: the script's "install timed out:" or
-# the job's own limit) or `ci-ok` itself. A run with a real failure, an
-# install that failed fast (a retry inside the script already had its
-# chance), a job whose annotations cannot be read, a run cancelled because
-# a newer push replaced it (its conclusion is `cancelled`, not `failure`)
-# and a second attempt are left alone.
+# annotations say why: the script's "install timed out:" or "no Ubuntu apt
+# sources:", or the job's own time limit) or `ci-ok` itself. It reruns a
+# second attempt once more only when everything wrong with it is starved
+# jobs (two of the nine starved runs in the week to 2026-12-10 starved
+# again and passed on a third attempt), so a run gets at most two automatic
+# reruns; the `if` below and the script both stop at attempt 2, and a third
+# attempt's completion reruns nothing. A run with a real failure, an install
+# that failed fast for another reason (a retry inside the script already
+# had its chance), a job whose annotations cannot be read, a run cancelled
+# because a newer push replaced it (its conclusion is `cancelled`, not
+# `failure`) and a third attempt are left alone.
+#
+# Right after the run completes the jobs API can still show a job's
+# conclusion as null (run 48599034463: its starved ffi-macos read as null 9 s
+# after the run completed, and it was not rerun). The script reads the jobs
+# again, 10 s apart, for up to about two minutes, until every job has one;
+# a job still without one then counts as a real failure.
 #
 # scripts/ci_rerun_test.sh runs this step's script against recorded runs,
 # with a stand-in for gh; keep it the only `run: |` block here.
@@ -46,15 +63,16 @@ jobs:
   rerun-starved:
     if: >-
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.run_attempt == 1
+      github.event.workflow_run.run_attempt <= 2
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Rerun a run whose only failures are jobs that never started or installs that ran out of time
+      - name: Rerun a run whose only failures are jobs that never started or installs that failed for the runner
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           EVENT: ${{ github.event.workflow_run.event }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -64,7 +82,21 @@ jobs:
           INSTALL_STEPS: '{"test": ["ffmpeg"], "wasm-smoke": ["Browsers and their system libraries"]}'
         run: |
           set -euo pipefail
-          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" > jobs.json
+          # Attempt 1 reruns for starved jobs and failed installs, attempt 2
+          # for starved jobs only; anything else (a third attempt, or no
+          # number) reruns nothing.
+          case "${ATTEMPT:-}" in
+            1|2) ;;
+            *) echo "Attempt '${ATTEMPT:-}': not rerunning."; exit 0 ;;
+          esac
+          # Read the jobs until every one has a conclusion: 12 reads, 10 s apart.
+          for read_n in $(seq 1 12); do
+            gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" > jobs.json
+            pending=$(jq -r '[.jobs[] | select(.conclusion == null) | .name] | join(", ")' jobs.json)
+            [ -z "$pending" ] && break
+            echo "read $read_n: no conclusion yet for $pending"
+            [ "$read_n" = 12 ] || sleep 10
+          done
           # Starved: cancelled with no runner and no step.
           starved=$(jq -r '[.jobs[] | select(.conclusion == "cancelled"
               and (.runner_name // "") == "" and ((.steps // []) | length) == 0) | .name] | join(", ")' jobs.json)
@@ -78,10 +110,13 @@ jobs:
               | [(.steps // [])[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .name] as $bad
               | select(($bad | length) > 0 and all($bad[]; IN($names[$job][]?)))
               | "\(.check_run_url | split("/") | last)\t\(.name)"' jobs.json > candidates.tsv
-          # A candidate counts only when its annotations say it ran out of
-          # time; one whose annotations cannot be read does not.
-          timed_ids='[]'
+          # A candidate counts only on the first attempt, and only when its
+          # annotations say why: out of time, or no Ubuntu apt sources. One
+          # whose annotations cannot be read does not.
+          [ "$ATTEMPT" = 1 ] || : > candidates.tsv
+          install_ids='[]'
           timed_out=""
+          no_sources=""
           while IFS=$'\t' read -r id name; do
             if ! gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" > annotations.json; then
               echo "could not read the annotations of $name; not counting it"
@@ -89,21 +124,26 @@ jobs:
             fi
             if jq -e 'any(.[]; .annotation_level == "failure" and (.message | test(
                 "^install timed out:|has exceeded the maximum execution time")))' annotations.json > /dev/null; then
-              timed_ids=$(jq -c --argjson id "$id" '. + [$id]' <<< "$timed_ids")
+              install_ids=$(jq -c --argjson id "$id" '. + [$id]' <<< "$install_ids")
               timed_out="${timed_out:+$timed_out, }$name"
+            elif jq -e 'any(.[]; .annotation_level == "failure"
+                and (.message | startswith("no Ubuntu apt sources:")))' annotations.json > /dev/null; then
+              install_ids=$(jq -c --argjson id "$id" '. + [$id]' <<< "$install_ids")
+              no_sources="${no_sources:+$no_sources, }$name"
             fi
           done < candidates.tsv
           # Other: anything else that neither passed nor was skipped, ci-ok aside.
-          other=$(jq -r --argjson timed "$timed_ids" '[.jobs[] | select(.name != "ci-ok"
+          other=$(jq -r --argjson installs "$install_ids" '[.jobs[] | select(.name != "ci-ok"
               and .conclusion != "success" and .conclusion != "skipped"
               and ((.conclusion == "cancelled" and (.runner_name // "") == ""
                     and ((.steps // []) | length) == 0) | not)
-              and ((.check_run_url | split("/") | last | tonumber) | IN($timed[]) | not))
+              and ((.check_run_url | split("/") | last | tonumber) | IN($installs[]) | not))
               | "\(.name) (\(.conclusion))"] | join(", ")' jobs.json)
           echo "never started: ${starved:-none}"
           echo "install timed out: ${timed_out:-none}"
+          echo "install found no Ubuntu apt sources: ${no_sources:-none}"
           echo "other failures: ${other:-none}"
-          if [ -z "$starved$timed_out" ] || [ -n "$other" ]; then
+          if [ -z "$starved$timed_out$no_sources" ] || [ -n "$other" ]; then
             echo "Nothing to rerun automatically."
             exit 0
           fi
@@ -118,13 +158,14 @@ jobs:
             fi
           fi
           # The event is a snapshot: someone may have rerun the run since.
-          # Rerun only a run still on its first attempt, finished and failed.
+          # Rerun only a run still on this attempt, finished and failed.
           now=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status) \(.conclusion)"')
-          if [ "$now" != "1 completed failure" ]; then
+          if [ "$now" != "$ATTEMPT completed failure" ]; then
             echo "The run is now at: $now (attempt, status, conclusion); not rerunning."
             exit 0
           fi
           why="${starved:+$starved never got a runner}"
-          why="${why}${starved:+${timed_out:+; }}${timed_out:+$timed_out ran out of time installing}"
-          echo "::notice::rerunning run $RUN_ID once: $why"
+          why="${why}${timed_out:+${why:+; }$timed_out ran out of time installing}"
+          why="${why}${no_sources:+${why:+; }$no_sources found no Ubuntu apt sources}"
+          echo "::notice::rerunning run $RUN_ID (attempt $ATTEMPT): $why"
           gh run rerun "$RUN_ID" --failed -R "$REPO"
