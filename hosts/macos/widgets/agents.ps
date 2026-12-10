@@ -218,26 +218,16 @@ ifelse
   /tx { now exch sub span div x1 x0 sub mul x1 exch sub x0 max } def
   any {
     /muted ink /body 8 face
-    x0 lt0 4 add moveto span 60 idiv 0 fmtnum ( min ago) strcat show
-    x1 lt0 4 add moveto (now) showright
+    x0 lt0 5 add moveto span 60 idiv 0 fmtnum ( min ago) strcat show
+    x1 lt0 5 add moveto (now) showright
   } if
   0 1 ns 1 sub { /k exch def
     % the line low in its lane, its label above it
     /y lt0 k 0.6 add lh mul sub def
-    % the lane, drawn only while a slot holds an agent, and what its
-    % agent is doing above it, up to the token at now
+    % the lane, drawn only while a slot holds an agent
     k shown {
       gsave /line ink 0.5 setalpha 0.8 setlinewidth [1 3] 0 setdash
       x0 y moveto x1 y lineto stroke grestore
-      /lbl (label.) k 0 fmtnum strcat sname () textsignal def
-      lbl length 0 gt fsz 4 ge and {
-        gsave
-        st k get 1 eq { /fg ink 0.9 setalpha }
-          { /muted ink now un k get sub win lt { 1 } { 0.55 } ifelse setalpha } ifelse
-        /body fsz face x0 y tr 0.5 mul add 1.6 add moveto
-        lbl x1 tr 1.7 mul sub 3 sub x0 sub fitw show
-        grestore
-      } if
     } if
     st k get 1 eq {
       /age now si k get sub def
@@ -263,6 +253,26 @@ ifelse
         si k get tx y moveto xe y lineto stroke grestore
         tr 0.55 mul setlinewidth xe tr 0.3 mul add y tr 0.6 mul sub tr 2.4 mul p mul 0.01 max check
         /body 10 face xr y 3.5 sub moveto (ran ) rn k get hms strcat showright
+        grestore
+      } if
+    } if
+  } for
+  % what each lane's agent is doing, just above its line, ending clear of
+  % the token at now; drawn last, edged in the panel's colour, so a check
+  % mark under it does not cut into the letters
+  0 1 ns 1 sub { /k exch def
+    k shown {
+      /y lt0 k 0.6 add lh mul sub def
+      /lbl (label.) k 0 fmtnum strcat sname () textsignal def
+      lbl length 0 gt fsz 4 ge and {
+        gsave
+        /body fsz face
+        lbl x1 tr 1.7 mul sub 8 sub x0 sub fitw /lbl exch def
+        x0 y tr 0.35 mul add 1.4 add moveto
+        gsave /surface ink lbl false charpath 2.2 setlinewidth 1 setlinejoin stroke grestore
+        st k get 1 eq { /fg ink 0.9 setalpha }
+          { /muted ink now un k get sub win lt { 1 } { 0.75 } ifelse setalpha } ifelse
+        lbl show
         grestore
       } if
     } if

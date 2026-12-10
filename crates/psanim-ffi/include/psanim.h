@@ -175,7 +175,7 @@ const char *psanim_output(psanim_movie *h);
 double psanim_last_steps(psanim_movie *h);
 
 /* What the last frame drawn read of its inputs, as JSON:
- * {"time":bool,"signals":[names],"events":[names],"complete":bool}; time
+ * {"time":bool,"signals":[names],"events":[names],"texts":[names],"complete":bool}; time
  * is a read of the clock, complete false when the frame read more than
  * the engine keeps track of. Empty when the last render drew nothing (none
  * yet, a failed one, after a load or unload). Valid until the next render,
