@@ -88,7 +88,8 @@ SELECTING FRAMES
   --count N           N frames spread evenly    (sheet, render --contact-sheet; default 12)
   --from T --to T     a time range       (sheet, render, check, bench)
   --seam N            the last N frames then the first N: a loop's join   (sheet)
-  --sweep N           scan exactly N runs of frames for pops, on any machine (check)
+  --sweep N           scan exactly N runs of frames for pops, and every beat start,
+                      on any machine (check)
 
 SIZE AND TIMING
   --scale F           pixels per canvas unit (0.5 for a half-size preview)
@@ -1016,13 +1017,17 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             .map(|(i, (f, _))| (f - 2, f - 2, Some(i))),
     );
     jobs.sort_by_key(|j| j.0);
+    // `--sweep N`: exactly N stretches, with no time limit, so a scan the
+    // report names can be repeated on any machine. The look around the beat
+    // starts then has no time limit either.
+    let fixed: Option<u64> = c.extra_num("sweep").map_err(usage)?;
     let mut beat_frames: Vec<Vec<(u64, f64, bool)>> = vec![Vec::new(); beat_starts.len()];
     let mut beat_ms = 0.0;
     let mut beats_skipped = 0;
     for (_, index, beat) in jobs {
         if let Some(i) = beat {
             // Bounded like the sweep: frames this slow look at fewer beats.
-            if beat_ms > BEAT_BUDGET_MS {
+            if fixed.is_none() && beat_ms > BEAT_BUDGET_MS {
                 beats_skipped += 1;
                 continue;
             }
@@ -1087,9 +1092,6 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let sweep_started = Instant::now();
     let mut cut_short = false;
     let mut chunks = scan::MAX_CHUNKS;
-    // `--sweep N`: exactly N stretches, with no time limit, so a scan the
-    // report names can be repeated on any machine.
-    let fixed: Option<u64> = c.extra_num("sweep").map_err(usage)?;
     if let (Some(n), false) = (fixed, c.has("all")) {
         chunks = n;
         if meta.mode == psanim::Mode::Pure && n > 0 {

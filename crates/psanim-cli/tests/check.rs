@@ -675,6 +675,33 @@ fn a_fixed_sweep_covers_the_same_pairs_every_run() {
     assert_eq!(run("sweep_time", src, &[])["pop_scan"]["sized_by"], "time");
 }
 
+/// `--sweep N` looks around every beat start however slow the frames are,
+/// so the gallery's check, run beside a render (#417), sees the same frames
+/// on a busy machine as on an idle one.
+#[test]
+fn a_fixed_sweep_looks_around_every_beat_start() {
+    // Six beat starts, five frames each, at about 100 ms a frame on an M4:
+    // over the 2 s the look is given by default.
+    let src = "[ /a 1 /b 1 /c 1 /d 1 /e 1 /f 1 /g 1 ] storyboard
+        << /Size [64 48] /Duration storylength /FPS 10 /Background [1 1 1] >> animation
+        /scene { 0 1 4000000 { pop } for
+                 0 setgray now 8 mul 40 fmod 10 8 8 rectfill } def";
+    let timed = run("beats_timed", src, &["--count", "2"]);
+    assert_eq!(timed["beat_scan"]["beats"], 6, "{timed}");
+    assert!(
+        timed["beat_scan"]["skipped"].as_u64().unwrap() > 0,
+        "the premise: the default look runs out of time here: {timed}"
+    );
+    let fixed = run("beats_fixed", src, &["--count", "2", "--sweep", "0"]);
+    assert_eq!(fixed["beat_scan"]["skipped"], 0, "{fixed}");
+    assert!(
+        !strings(&fixed, "notes")
+            .iter()
+            .any(|n| n.contains("storyboard beat starts unchecked")),
+        "{fixed}"
+    );
+}
+
 /// The explainer templates and their test contents (skills/psanim/templates)
 /// pass the real `check` with no warnings: no blank frames, no pops in the
 /// stretches scanned, no redefined words. (`check --all` on each was run by

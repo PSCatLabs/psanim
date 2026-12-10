@@ -530,7 +530,8 @@ built; `docs/roadmap.md` ranks it.
   however slow the frames are, so it covers fewer runs of 24 frames
   (none over about 100 ms a frame): a pop elsewhere in a long movie is
   found only by `check --all`. How many runs it covers depends on the
-  machine; `--sweep N` fixes the number. A movie with state is scanned only around
+  machine; `--sweep N` fixes the number (and lifts the time limit on the
+  look around beat starts). A movie with state is scanned only around
   its sampled frames. Rendering a pure movie's frames is cheap enough
   that `--all` costs seconds; for the slowest pieces it is minutes.
 - Code before `animation` still runs twice (see decision 5); `check`

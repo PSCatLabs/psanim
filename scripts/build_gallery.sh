@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Render every gallery piece: the film (MP4 and GIF), a poster frame, a contact sheet, and
 # its metadata. The poster and the sheet come from the MP4's render (`psanim render
-# --poster --contact-sheet`). Output goes to site/gallery/<name>/ (ignored by git: every
-# file there is reproducible from the source with the commands below).
+# --poster --contact-sheet`), and `psanim check` runs beside it. Output goes to
+# site/gallery/<name>/ (ignored by git: every file there is reproducible from the source
+# with the commands below).
 #   scripts/build_gallery.sh [name ...]        # all pieces, or just the named ones
 #   PREVIEW=1 scripts/build_gallery.sh         # half size, for a quick look
 #   NOGIF=1 scripts/build_gallery.sh           # no GIFs (what the published site uses)
@@ -105,7 +106,16 @@ for name in "${names[@]}"; do
   # A piece that reads host data names its recording: "% Signals: FILE.csv" (beside it).
   for f in $(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$src"); do sig+=(--signals "gallery/$name/$f"); done
   $P info "$src" ${sig[@]+"${sig[@]}"} --json > "$out/info.json"
-  $P check "$src" ${sig[@]+"${sig[@]}"} --json > "$out/check.json"
+  # The check runs beside the MP4's render (#417), in a process of its own: a film that
+  # renders on one thread leaves the other cores idle, and the check is a pass through
+  # the film at its own small size. `--sweep 8` (the most the scan for pops covers by
+  # default) fixes what it looks at, so its findings do not depend on how busy the
+  # machine is. If the render fails or is interrupted, the check is stopped; if the
+  # check fails, so does the build.
+  $P check "$src" ${sig[@]+"${sig[@]}"} --sweep 8 --json > "$out/check.json" &
+  check_pid=$!
+  trap 'kill "$check_pid" 2>/dev/null' EXIT
+  trap 'kill "$check_pid" 2>/dev/null; exit 130' INT TERM
   # The poster: the frame named by a "% Poster: SECONDS" comment, else 60% through.
   at=$(sed -n 's/^% *Poster: *\([0-9.]*\).*/\1/p' "$src" | head -1)
   [ -n "$at" ] || at=$(python3 -c "import json;print(json.load(open('$out/info.json'))['movie']['duration']*0.6)")
@@ -120,6 +130,8 @@ for name in "${names[@]}"; do
   $P render "$src" ${sig[@]+"${sig[@]}"} ${aud[@]+"${aud[@]}"} -o "$out/$name.mp4" $scale \
     --poster "$out/poster.png" --poster-at "$at" \
     --contact-sheet "$out/sheet.png" --count 12 --cols 4 --thumb 400 --json > "$out/render.json"
+  wait "$check_pid"
+  trap - EXIT INT TERM
   # A small still for docs/gallery.md, which is kept in git.
   mkdir -p docs/img/gallery
   ffmpeg -v error -y -i "$out/poster.png" -vf scale=480:-2 -q:v 4 "docs/img/gallery/$name.jpg"
