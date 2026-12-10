@@ -126,8 +126,8 @@ export interface Sound {
   name: string;
   /** Only the keys the movie gave. */
   opts: { Gain?: number; Pitch?: number; Length?: number; Pan?: number };
-  /** The tick ran only to catch up (again after a seek back, or before the
-   * first frame's time): drop it. */
+  /** The tick ran only to catch up (again after a seek back, or by the
+   * first frame to reach its own step): drop it. */
   catchup: boolean;
 }
 

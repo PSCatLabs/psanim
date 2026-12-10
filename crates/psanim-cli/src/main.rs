@@ -1142,7 +1142,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let mut join_ms = 0.0;
     let mut at = 0;
     // The sounds the run's ticks made (`sound`), by name: those of ticks run
-    // only to catch up (before the first frame checked) are not counted.
+    // only to catch up (to reach the first frame checked) are not counted.
     let mut sounds: BTreeMap<String, u64> = BTreeMap::new();
     let mut sounds_dropped = 0;
     let mut count_sounds = |movie: &mut Movie| {

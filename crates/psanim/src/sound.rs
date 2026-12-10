@@ -70,10 +70,11 @@ pub struct Sound {
     pub name: String,
     pub opts: SoundOpts,
     /// The tick ran only to catch up: run again after a seek back or a
-    /// failed tick (its sound was given out the first time), or run to
-    /// reach the first frame drawn, before that frame's time (`render
-    /// --from`, a host that starts late). A consumer that plays or mixes
-    /// sounds drops these.
+    /// failed tick (its sound was given out the first time), or run by the
+    /// first frame drawn, or one that went back, to reach that frame's own
+    /// step (`render --from`, a host that starts late, a seek). A consumer
+    /// that plays or mixes sounds drops these. A loop that wraps to its
+    /// start sounds again.
     pub catchup: bool,
 }
 
@@ -104,15 +105,31 @@ impl Sounds {
     pub fn list_json(&self) -> String {
         serde_json::Value::Array(self.list.iter().map(Sound::to_json).collect()).to_string()
     }
+}
 
-    /// Add a sound, dropping the oldest past [`MAX_SOUNDS`].
+/// A movie's sounds not yet taken: at most [`MAX_SOUNDS`], the oldest
+/// dropped first (a ring, so a host that never takes them, as `render`
+/// before the mix, pays nothing per sound once it is full).
+#[derive(Debug, Default)]
+pub(crate) struct Outbox {
+    list: std::collections::VecDeque<Sound>,
+    dropped: usize,
+}
+
+impl Outbox {
     pub(crate) fn push(&mut self, s: Sound) {
         if self.list.len() >= MAX_SOUNDS {
-            let over = self.list.len() + 1 - MAX_SOUNDS;
-            self.list.drain(..over);
-            self.dropped += over;
+            self.list.pop_front();
+            self.dropped += 1;
         }
-        self.list.push(s);
+        self.list.push_back(s);
+    }
+
+    pub(crate) fn take(&mut self) -> Sounds {
+        Sounds {
+            list: std::mem::take(&mut self.list).into(),
+            dropped: std::mem::take(&mut self.dropped),
+        }
     }
 }
 
@@ -284,7 +301,7 @@ mod tests {
 
     #[test]
     fn the_outbox_keeps_the_newest() {
-        let mut s = Sounds::default();
+        let mut s = Outbox::default();
         for k in 0..MAX_SOUNDS + 3 {
             s.push(Sound {
                 t: k as f64,
@@ -293,6 +310,7 @@ mod tests {
                 catchup: false,
             });
         }
+        let s = s.take();
         assert_eq!(s.list.len(), MAX_SOUNDS);
         assert_eq!(s.dropped, 3);
         assert_eq!(s.list[0].t, 3.0);

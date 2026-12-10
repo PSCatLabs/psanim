@@ -75,6 +75,44 @@ fn the_ticks_before_the_first_frame_are_catchup() {
 }
 
 #[test]
+fn a_frame_between_ticks_keeps_the_next_tick_fresh() {
+    // Sounds on tick 0 only.
+    let sim = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+        /step { stepnow 0 eq { /tick sound } if } def /scene { } def";
+    let mut m = load(sim);
+    m.render_at(0.05).unwrap();
+    m.render_at(0.15).unwrap();
+    let got = m.take_sounds().list;
+    assert!(close(&fresh(&got), &[0.0]), "{got:?}");
+    // A persistent movie paints tick 0 on the frame at 0.05 itself.
+    let mut m = load(
+        "<< /Size [8 8] /Duration 2 /FPS 10 /Persist true >> animation
+         /scene { stepnow 0 eq { /tick sound } if } def",
+    );
+    m.render_at(0.05).unwrap();
+    assert!(close(&fresh(&m.take_sounds().list), &[0.0]));
+    // 100 ticks a second shown at 30 fps, from frame 1 (t = 1/30): ticks
+    // 0 to 2 reach it and catch up; tick 3 on is fresh.
+    let mut m = load(
+        "<< /Size [8 8] /Duration 1 /FPS 30 /StepRate 100 >> animation
+         /step { stepnow 5 lt { /tick sound } if } def /scene { } def",
+    );
+    m.render_frame(1).unwrap();
+    m.render_frame(2).unwrap();
+    let got = m.take_sounds().list;
+    assert!(close(&catchup(&got), &[0.0, 0.01, 0.02]), "{got:?}");
+    assert!(close(&fresh(&got), &[0.03, 0.04]), "{got:?}");
+    // Back to a frame before tick 1 (a loop, a seek): tick 0 runs after
+    // it, in play, so it sounds again.
+    let mut m = load(sim);
+    play(&mut m, 0, 5);
+    m.render_at(0.05).unwrap();
+    m.render_at(0.15).unwrap();
+    let got = m.take_sounds().list;
+    assert!(close(&fresh(&got), &[0.0]), "{got:?}");
+}
+
+#[test]
 fn a_persistent_scene_sounds_once_a_step_with_its_options() {
     let mut m = load(
         "<< /Size [8 8] /Duration 1 /FPS 10 /Persist true >> animation

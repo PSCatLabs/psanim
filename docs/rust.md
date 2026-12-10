@@ -207,8 +207,8 @@ psanim_close(h);
   last call, oldest first: each `Sound` has the tick's time `t`, the
   `name`, the `opts` given (`/Gain`, `/Pitch`, `/Length`, `/Pan`) and
   `catchup`, true for a tick run only to catch up (again after a seek
-  back, or before the first frame's time: `render --from`, a host that
-  starts late), which a host drops. `psanim_sounds(h)` gives the last
+  back, or by the first frame to reach its own step: `render --from`, a
+  host that starts late), which a host drops. `psanim_sounds(h)` gives the last
   frame's as a JSON array
   (`[{"t":0.5,"name":"thud","opts":{"Gain":0.5},"catchup":false}]`),
   `[]` when it drew nothing; a failed frame leaves its ticks' sounds for

@@ -454,7 +454,7 @@ pub struct Movie {
     /// `output` was cut at [`MAX_OUTPUT`].
     output_truncated: bool,
     /// The sounds the ticks made that nobody has taken yet (#473).
-    sounds: crate::sound::Sounds,
+    sounds: crate::sound::Outbox,
     /// The first tick whose sound is not a catch-up: ticks before it ran
     /// already, or run only to reach the frame being drawn. `None` before
     /// the first frame of a movie with ticks.
@@ -1075,7 +1075,7 @@ impl Movie {
             last_steps: 0,
             output: setup_output,
             output_truncated: setup_truncated,
-            sounds: crate::sound::Sounds::default(),
+            sounds: crate::sound::Outbox::default(),
             fresh_from: None,
             byte_font_text,
             text_check: false,
@@ -1949,7 +1949,7 @@ impl Movie {
     /// out". At most [`MAX_SOUNDS`](crate::sound::MAX_SOUNDS) are kept
     /// between calls; past that the oldest are dropped and counted.
     pub fn take_sounds(&mut self) -> crate::sound::Sounds {
-        std::mem::take(&mut self.sounds)
+        self.sounds.take()
     }
 
     pub fn take_printed(&mut self) -> Printed {
@@ -2252,10 +2252,11 @@ impl Movie {
 
     /// Before the ticks for a frame at `time` run (up to `target` applied):
     /// on the first frame, or one that goes back (a loop, a seek back), the
-    /// ticks before the frame's time are catch-up and the rest are fresh.
-    /// Otherwise a tick that runs again stays catch-up.
+    /// ticks it runs to reach its own step (the last step at its time) are
+    /// catch-up and the rest are fresh. Otherwise a tick that runs again
+    /// stays catch-up.
     fn mark_fresh(&mut self, time: f64, target: u64) {
-        let first = (time * self.meta.tick_rate - 1e-9).ceil().max(0.0) as u64;
+        let first = last_step_at(time, self.meta.tick_rate).max(0) as u64;
         self.fresh_from = match self.fresh_from {
             None => Some(first),
             Some(f) if target < self.cursor => Some(f.min(first)),
