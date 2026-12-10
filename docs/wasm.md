@@ -39,6 +39,13 @@ a budget of 18.0 MB (7.8 MB gzipped), and when this page,
 (0.3 MB gzipped) from what was built: raise the budget on purpose, and
 update the three together.
 
+The module uses WebAssembly's 128-bit SIMD (`-C target-feature=+simd128`
+in `scripts/build_wasm.sh`, #465), which tiny-skia's pipelines use: about
+a tenth off a pachinko frame, the pixels the same byte for byte as without
+([benchmarks.md](benchmarks.md), "Where the frame goes, SIMD, the tray,
+and the target"). A browser without SIMD cannot compile the module; every
+browser above has it (Chrome 91, Firefox 89, Safari 16.4 and later).
+
 ## The pk libraries in the browser
 
 `/pkmotion use` and the rest need no file: the libraries are compiled into

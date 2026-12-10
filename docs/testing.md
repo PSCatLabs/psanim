@@ -73,6 +73,7 @@ another thread.
 psanim bench gallery/epicycles/epicycles.ps          # per-frame timings, serial and parallel
 scripts/bench_gallery.sh                             # every gallery piece, as a table
 node scripts/bench_chrome.mjs --runs 3                   # the pachinko widgets in headless Chromium, beside native
+node scripts/bench_chrome.mjs --wasm old.wasm,web/psanim.wasm   # two builds of the module, turn about, same browser
 ```
 
 Results and their conditions are in [benchmarks.md](benchmarks.md). The Chromium
