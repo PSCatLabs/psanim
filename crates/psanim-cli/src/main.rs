@@ -876,6 +876,14 @@ impl SheetJob {
     /// Wait for the sheet, write it, and say what was written.
     fn finish(mut self) -> Result<serde_json::Value, Fail> {
         let handle = self.handle.take().expect("a sheet job is finished once");
+        // The sheet renders under its own stop flag: pass Ctrl-C on to it.
+        while !handle.is_finished() {
+            if interrupt::caught() {
+                self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let (made, seconds) = match handle.join() {
             Ok(result) => result?,
             Err(panic) => std::panic::resume_unwind(panic),
