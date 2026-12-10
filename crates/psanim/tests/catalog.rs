@@ -1009,6 +1009,29 @@ fn a_terminal_switches_off_at_the_end_when_asked() {
     assert!(brightest(row(180)) > 150 && brightest(row(90)) < 20);
 }
 
+// ---- /crawl -------------------------------------------------------------------
+
+#[test]
+fn a_crawl_can_end_as_its_last_line_reaches_the_fade() {
+    let at = |end: &str, t: f64| {
+        let src = format!(
+            "<< /Size [320 180] /Duration 40 /FPS 10 /Background [0 0 0] >> animation
+             /c /crawl << /Params << /Stars 0 /End {end} >> >> instance
+             /scene {{ /c << /Box [0 0 320 180] >> place }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        m.render_at(t).unwrap().premultiplied.to_vec()
+    };
+    let lit = |px: &[u8]| px.as_chunks::<4>().0.iter().filter(|p| p[0] > 60).count();
+    // Fitted to the fade, the last lines are still there to read as the entry ends;
+    // fitted to the vanishing (the default), they are gone.
+    assert!(lit(&at("/fade", 39.9)) > 100, "{}", lit(&at("/fade", 39.9)));
+    assert!(lit(&at("/gone", 39.9)) < 5, "{}", lit(&at("/gone", 39.9)));
+    // A name it does not know is the default.
+    assert!(at("/bogus", 20.0) == at("/gone", 20.0));
+    assert!(at("/fade", 20.0) != at("/gone", 20.0));
+}
+
 // ---- /automaton -------------------------------------------------------------
 
 fn automaton(params: &str) -> Movie {

@@ -176,6 +176,7 @@ Text receding on a tilted plane towards a vanishing point, justified and fading 
 | Param | Default | Meaning |
 |---|---|---|
 | /Color | `[0.98 0.84 0.46]` | text colour |
+| /End | `/gone` | with /Speed 0, what the 40 s are fitted to: /gone, the last line is gone in the distance as the entry ends; /fade, it reaches the start of the fade, so the far zone (where the plane slows on screen) takes none of the clock and the entry ends with text in view. A flat plane (/Tilt 0) has no fade: /gone |
 | /Fade | `[0.38 0.6]` | fractions of the way up to the vanishing point where the text starts to fade and where it is gone |
 | /Font | `/Helvetica-Bold` | the font of the text and the title |
 | /Horizon | `0.95` | height of the vanishing point, as a fraction of the frame |
