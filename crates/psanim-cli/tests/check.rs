@@ -465,6 +465,40 @@ fn a_readout_that_changes_in_steps_is_a_note() {
 }
 
 #[test]
+fn typing_moves_and_a_still_picture_does_not() {
+    // type.md's typing example (#458): the line changes in steps, and every
+    // sampled frame happens to equal the one after it, but the sampled
+    // frames differ. `--sweep 0` leaves only the samples to judge by.
+    let typing = "
+<< /Size [640 360] /Duration 6 /FPS 30 /Background [0.03 0.05 0.04] >> animation
+/pktype use
+/line (git push origin main) 11 << /Think 0.4 /Slips [5] >> typingplan def
+/scene { /mono 28 face /good ink 40 200 moveto (> ) show line now typedat show } def
+";
+    let json = run("typing", typing, &["--sweep", "0"]);
+    assert!(
+        json["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["motion"].as_f64() == Some(0.0)),
+        "the test needs samples that equal their next frame: {json}"
+    );
+    let warnings = strings(&json, "warnings");
+    assert!(
+        !warnings.iter().any(|w| w.contains("nothing moves")),
+        "{warnings:?}"
+    );
+    let still = "<< /Size [320 180] /Duration 2 >> animation
+/scene { 1 0 0 setrgbcolor 10 10 100 100 rectfill } def";
+    let warnings = check("still", still, &[]);
+    assert!(
+        warnings.iter().any(|w| w.contains("nothing moves")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn steady_fast_motion_is_not_flagged() {
     // Twenty units a frame, a third of the way across a tile at preview
     // size: fast, and the same in every pair.
