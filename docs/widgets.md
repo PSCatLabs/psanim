@@ -496,19 +496,19 @@ as the one before:
 
 | Clock | Before: drawn, same | After: drawn, same |
 |---|---|---|
-| `clock-analog`, ticking | 29.1, 19.2 | 4.90, 0.12 |
-| `clock-analog`, `/Second /none` | 30.0, 23.4 | 0.98, 0 |
-| `clock-analog`, `/Second /sweep` | 30.0, 0.93 | 30.0, 0.93 |
-| `clock-morph` | 30.0, 11.0 | 18.95, 0 |
-| `clock-morph`, blinking colons | 30.0, 11.0 | 18.95, 0 |
-| `clock-morph`, minutes | 30.0, 29.7 | 0.31, 0 |
+| `clock-analog`, ticking | 29.07, 19.24 | 4.90, 0.12 |
+| `clock-analog`, `/Second /none` | 29.98, 23.44 | 0.98, 0 |
+| `clock-analog`, `/Second /sweep` | 29.98, 0.93 | 30.00, 0.93 |
+| `clock-morph` | 29.98, 10.97 | 18.95, 0 |
+| `clock-morph`, blinking colons | 29.98, 10.97 | 18.95, 0 |
+| `clock-morph`, minutes | 29.98, 29.66 | 0.31, 0 |
 
 They read the clock with `signalclamp`: the analog clock exactly for the
-tick's 0.12 s (the minute and hour hands move with it and stand for the
-rest of the second), the morphing clock exactly while a digit melts.
+tick's 0.12 s (the minute and hour hands step when the second turns,
+glide a little during the tick and stand for the rest of the second), the morphing clock exactly while a digit melts.
 Before, the ticking analog clock had about 10 frames a second with new
 pixels, most of them its minute hand gliding by a fraction of a pixel;
-now its hands step once a second with the tick. 0.12 frames a second
+now its hands step once a second, at the tick. 0.12 frames a second
 had the same pixels: in offline renders on the signal, that is the first
 frame past the tick when the frame before it fell just short of the
 tick's end, where the overshoot has settled. The morphing clock draws the same pictures as
