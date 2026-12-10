@@ -1,9 +1,10 @@
 // Smoke test of <psanim-player> in real browsers: the Worker, printed output,
 // the time budget, an error's text, the main-thread fallback, `src` with
 // autoplay, and removing and re-adding the element. And, with --playground,
-// the playground page loading each library example (#457). CI runs only the
-// playground part, in Playwright's headless Chromium (the `wasm-smoke` job:
-// the page checks above time frames, which a shared runner would make flaky);
+// the playground page loading each library example (#457). CI's `wasm-smoke`
+// job runs the page checks and the playground in Playwright's headless
+// Chromium, and the playground alone in its WebKit (#462; not Firefox,
+// whose Worker canvas sometimes read back blank there);
 // docs/wasm.md says what was last run of the rest, and where.
 //
 //   scripts/build_wasm.sh
@@ -150,6 +151,8 @@ await check("the engine runs in a Worker and the frame is drawn", async () => {
   ok(await until(() => events.some((e) => e.n === "psanim-load")), "no psanim-load");
   ok(pl.thread === "worker", "thread is " + pl.thread);
   ok((await pl.seek(1.5)) === true, "seek did not draw");
+  // Chromium reads them back (it is CI's gate, #462): there an unreadable canvas is a failure.
+  ok(readable || new URLSearchParams(location.search).get("browser") !== "chromium", "the page reads no pixels of a Worker's canvas");
   if (!readable) return "frame reported drawn; pixels NOT VERIFIED (this browser gives the page no pixels of a Worker's canvas)";
   const [n, all] = lit(pl);
   ok(n > all / 2, "the canvas looks empty (" + n + " of " + all + " pixels bright)");
@@ -292,8 +295,10 @@ function reported(ms) {
  * must load in the engine (the wasm, in a Worker), draw a frame half way through that is not
  * one colour, and leave no error in the page, its console or its requests. The state is polled,
  * not waited for as events, because the page's own script has run before this one can listen.
+ * Playwright's WebKit often gives the page no pixels of a Worker's canvas (docs/wasm.md): there,
+ * and only there, a frame with no ink is "NOT VERIFIED" when a probe finds those pixels unreadable.
  */
-async function playgroundChecks(browser, url) {
+async function playgroundChecks(browser, url, name) {
   const titles = JSON.parse(await readFile(join(playground, "library-examples.json"), "utf8"));
   const out = [{ name: "the playground lists library examples", ok: titles.length > 0, note: `${titles.length} of them` }];
   for (const title of titles) {
@@ -306,7 +311,7 @@ async function playgroundChecks(browser, url) {
     let note = "";
     try {
       await page.goto(`${url}/site/playground.html#${encodeURIComponent(title)}`);
-      note = await page.evaluate(async (title) => {
+      note = await page.evaluate(async ([title, mayBeUnreadable]) => {
         const player = document.getElementById("player");
         const src = document.getElementById("src");
         const until = async (f, ms) => {
@@ -345,10 +350,33 @@ async function playgroundChecks(browser, url) {
           await new Promise((r) => requestAnimationFrame(r));
           [ink, all] = readInk();
         }
+        if (ink <= 50 && mayBeUnreadable) {
+          // The page checks' probe: a Worker fills a 4x4 canvas red; is it red in the page?
+          const code = "onmessage = (e) => { const g = e.data.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 4, 4); postMessage(1); }";
+          const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+          const c = document.createElement("canvas");
+          c.width = c.height = 4;
+          document.body.append(c);
+          const off = c.transferControlToOffscreen();
+          const done = new Promise((r, no) => { w.onmessage = r; w.onerror = () => no(new Error("the probe Worker failed")); });
+          w.postMessage(off, [off]);
+          ok(await Promise.race([done, new Promise((r) => setTimeout(() => r(false), 5000))]), "the probe Worker did not answer in 5 s");
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          w.terminate();
+          const g = Object.assign(document.createElement("canvas"), { width: 4, height: 4 }).getContext("2d");
+          g.drawImage(c, 0, 0);
+          const readable = g.getImageData(0, 0, 4, 4).data[0] === 255;
+          c.remove();
+          if (!readable) {
+            ok(!err(), "the engine reported: " + err().slice(0, 300));
+            return `${m.width}x${m.height}, ${m.duration} s; frame at ${t} s reported drawn; pixels NOT VERIFIED ` +
+              "(this browser gives the page no pixels of a Worker's canvas)";
+          }
+        }
         ok(ink > 50, `the frame at ${t} s is one colour (${ink} pixels differ from the first)`);
         ok(!err(), "the engine reported: " + err().slice(0, 300));
         return `${m.width}x${m.height}, ${m.duration} s; ${ink} of ${all} pixels inked after a seek to ${t} s`;
-      }, title);
+      }, [title, name === "webkit"]);
     } catch (e) {
       problems.unshift(String(e?.message ?? e).split("\n")[0]);
     }
@@ -361,7 +389,7 @@ async function playgroundChecks(browser, url) {
 class NotRun extends Error {}
 
 async function run(name, url) {
-  const test = `${url}/test.html?run=${++runId}`;
+  const test = `${url}/test.html?run=${++runId}&browser=${name}`;
   if (playgroundOnly && !["chromium", "firefox", "webkit"].includes(name)) {
     throw new NotRun("--playground-only runs in Playwright's browsers only");
   }
@@ -397,7 +425,7 @@ async function run(name, url) {
       r = await wait;
     }
     if (playground) {
-      r.results.push(...(await playgroundChecks(browser, url)));
+      r.results.push(...(await playgroundChecks(browser, url, name)));
     }
     r.version = `${name} ${browser.version()}`;
     return r;

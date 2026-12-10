@@ -7,7 +7,8 @@
 # on the other two platforms (`test-windows` also the C smoke test, #393);
 # `ffi-macos` (the macOS runner, slow to queue) the FFI and the menu-bar
 # host; `wasm-smoke` the browser engine in Node
-# and the playground in headless Chromium (#457).
+# and the player and the playground in headless Chromium and WebKit
+# (#457, #462).
 # They run on every push to main or a release-* branch and every manual
 # run, but on a pull request only when the pull request can change what
 # they test (#226, #252): the `changes` job decides, and a pull request
@@ -269,12 +270,12 @@ jobs:
   # `wasm-smoke`, not `wasm`, so a check name never means two jobs. The
   # elements' own Node tests (web/test) run in `test`, inside cargo test
   # (crates/psanim/tests/web.rs). The playground page, built alone, then opened
-  # in Playwright's headless Chromium (scripts/browser_smoke.mjs
-  # --playground-only, #457): each library example loads in the wasm engine,
-  # in a Worker, and draws a frame. Only that part of browser_smoke.mjs: the
-  # rest times frames, which a shared runner would make flaky (run it where a
-  # browser is). Playwright is pinned and installed outside the checkout, its
-  # browser cached by version. `ci-ok` needs this job as before. Not a
+  # in Playwright's headless Chromium and WebKit (scripts/browser_smoke.mjs
+  # --playground, #457, #462): each library example loads in the wasm engine,
+  # in a Worker, and draws a frame. Chromium also runs the script's page
+  # checks, the timed ones included (their margins on this runner are in the
+  # step's comment). Playwright is pinned and installed outside the checkout,
+  # its browsers cached by version. `ci-ok` needs this job as before. Not a
   # required check itself.
   wasm-smoke:
     needs: changes
@@ -290,6 +291,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the browser engine
         run: scripts/build_wasm.sh
+      # Pinned (#498), as release.yml's `wasm` job pins it: the size budget
+      # gzips the module with Node's zlib, so every run measures with the same one.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Node version
         run: node --version
       - name: Smoke test in Node
@@ -304,6 +310,8 @@ jobs:
       # with the engine just built and every library example in it.
       - name: Playground page
         run: python3 scripts/playground_check.py --site out/playground
+      # Pinned by hand; move it in a pull request of its own
+      # (docs/DEVELOPMENT.md, "Moving the Playwright pin").
       - name: Playwright
         env:
           PLAYWRIGHT_VERSION: "1.65.2"
@@ -314,18 +322,29 @@ jobs:
           npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
           echo "PLAYWRIGHT_DIR=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" >> "$GITHUB_ENV"
-      - name: Chromium, cached
+      - name: Browsers, cached
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ env.PLAYWRIGHT_VERSION }}
-      # The browser is skipped when the cache has it; its system libraries
-      # are installed every time.
-      - name: Chromium and its system libraries
-        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium
-      - name: Playground in headless Chromium
+          key: playwright-chromium-webkit-${{ env.PLAYWRIGHT_VERSION }}
+      # The browsers are skipped when the cache has them; their system
+      # libraries are installed every time.
+      - name: Browsers and their system libraries
+        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium webkit
+      # One browser per run of the script, so a browser that does not start
+      # (NOT RUN, exit 2) fails its step. Chromium also runs the page checks,
+      # timed ones included (#462: in 30 runs on this runner the slow frame
+      # stopped after 301 to 304 ms against a 250 to 3000 ms window, and the
+      # longest animation-frame gap was 17 ms against 400). Not Firefox: in
+      # 30 runs of the playground there, 3 read a frame back blank (#462).
+      - name: Page checks and playground in headless Chromium
         timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only chromium
+        run: node scripts/browser_smoke.mjs --playground out/playground chromium
+      # Playwright's WebKit may give the page no pixels of a Worker's canvas:
+      # the script then says NOT VERIFIED for a frame it cannot read.
+      - name: Playground in headless WebKit
+        timeout-minutes: 5
+        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only webkit
 
   # The oldest Rust the README promises (#244): `cargo check` of the whole
   # workspace on the toolchain `rust-version` names in the workspace

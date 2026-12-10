@@ -39,7 +39,7 @@ and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
   marketplaces in `.claude-plugin/` and `.agents/plugins/`.
   `plugin/README.md`; the release side is `docs/RELEASING.md`, "The plugin".
 - `crates/psanim-wasm` + `web/`: browser engine, `<psanim-player>`,
-  playground. Exercised in Node and Chromium.
+  playground. Exercised in Node, Chromium and WebKit (CI), and Safari.
 - `npm/` + `scripts/build_npm.sh`: the browser engine and elements as the npm
   package `psanim` (#205); `scripts/npm_smoke.mjs` installs the tarball and
   uses it; `docs/RELEASING.md`, "The npm package", for the owner's setup.
@@ -311,6 +311,40 @@ visible is still an hour of rendering. The PSCat session says when it
 releases and what changed; a change psanim needs before a release is
 tried against a local checkout (`docs/pscat-integration.md`), not
 merged as a git dependency.
+
+### Moving the Playwright pin
+
+CI's `wasm-smoke` job opens the playground in Playwright's browsers
+(#457). The version is pinned by hand in one place: `PLAYWRIGHT_VERSION`
+in the job's Playwright step in `ci.yml` (1.65.2 today). The job installs
+that `playwright` package outside the checkout, caches the browsers it
+downloads under a key holding the version, and installs their system
+libraries on every run (`cli.js install --with-deps`). Nothing else reads
+the number: `scripts/browser_smoke.mjs` takes whatever package
+`PLAYWRIGHT_DIR` names, locally too.
+
+Nothing moves it for you; move it in a pull request of its own when the
+job breaks on a new runner image, or when a newer browser is wanted:
+
+1. Change `PLAYWRIGHT_VERSION` in `ci.yml`. The new key misses the cache,
+   so the pull request's run downloads the browsers (the cold timings are
+   in PR #460's "What the job adds").
+2. Read that run's install step. `--with-deps` installs packages by
+   name for the runner's Ubuntu release, and only a Playwright release
+   that knows that Ubuntu release names them right: when `ubuntu-latest`
+   moves to a new Ubuntu, a pinned Playwright that predates it is what
+   breaks, and a bump is the fix. When the step fails, its log has
+   the apt error and the packages it asked for.
+3. Run the same version locally (`npm install playwright@<version>` in
+   a folder outside the checkout, `npx playwright install chromium firefox webkit`, then
+   `PLAYWRIGHT_DIR=<folder>/node_modules/playwright node
+   scripts/browser_smoke.mjs`; the script's header has the rest) and
+   compare with what `docs/wasm.md` says was last run. A browser whose
+   result changed gets its sentence there updated, with the new version.
+4. An install step that fails once, on a run that changed nothing near it,
+   is the network or the runner: rerun it once (`gh run rerun <id>
+   --failed`) and say so in the pull request. A second failure is the
+   version or the image.
 
 ### Other sessions
 

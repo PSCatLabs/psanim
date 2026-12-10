@@ -3,8 +3,8 @@
 Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
 as the native build. The engine was run in Node 24; the player in Chrome,
-Safari 27.2 and Playwright's WebKit build; **not yet in Firefox** (see "What was run
-for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
+Safari 27.2 and Playwright's WebKit build, and in Playwright's Firefox on CI's
+Linux runner, in a trial only (see "What was run for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
 player's checks in a browser. Its API, here and in the npm package, is
 **Experimental** ([STABILITY.md](STABILITY.md)): a release may change it
 until a release lists it as Stable.
@@ -59,11 +59,15 @@ runs `build_site.py`: `scripts/playground_check.py` (job `test`) finds each in i
 chapter, checks its title is not another example's and runs it with `psanim check`,
 and the `wasm-smoke` job builds the playground page alone (`scripts/playground_check.py
 --site DIR`) and opens it in Playwright's headless Chromium
-(`node scripts/browser_smoke.mjs --playground DIR --playground-only chromium`): each
+(`node scripts/browser_smoke.mjs --playground DIR chromium`): each
 example, opened at `playground.html#<its title>`, loads in the wasm engine in a Worker,
 draws a frame half way through that is not one colour, and leaves no error in the page,
-its console or its requests. The browser step runs only that part of the script, not
-the timed page checks below, which a shared runner would make flaky.
+its console or its requests. The same job runs the playground in Playwright's WebKit too
+(`--playground-only webkit`; there only, a frame it cannot read back is "NOT VERIFIED"
+rather than failed, which no CI run has needed so far), and the page checks below, timed
+ones included, in Chromium (#462: in 30 runs on the Linux runner the slow frame stopped
+after 301 to 304 ms and the longest animation-frame gap was 17 ms, far inside the checks'
+limits). Not Firefox: see below.
 
 ## From npm
 
@@ -194,12 +198,15 @@ was stopped after 302 ms, and the longest animation-frame gap was 18 ms.
 In Playwright's WebKit a canvas a Worker draws on is blank in the page
 and in its screenshots, even in a six-line page with no psanim in it, so
 that run could not check pixels (the script says "NOT VERIFIED"); Safari
-could. Not run: **Firefox**. Playwright's Firefox (Nightly 159) exits at
-start-up on this machine: headless with "Could not find profile folder",
-headed with exit code 1 and no stated reason. A release Firefox was not
-installed here. Run `node scripts/browser_smoke.mjs firefox` where it
-starts, or install Firefox and open the page that `node
-scripts/browser_smoke.mjs url` prints.
+could. **Firefox**: Playwright's Firefox (Nightly 159) exits at
+start-up on this Mac: headless with "Could not find profile folder",
+headed with exit code 1 and no stated reason. On CI's Linux runner
+(Ubuntu 26.04, Playwright 1.65.2, Firefox 159.0) it starts, and the page
+checks passed in nine runs (stopped after 301 to 302 ms, longest
+animation-frame gap 17 ms) with the Worker's pixels NOT VERIFIED, as in
+WebKit, and the playground's frames mostly read back inked: in 3 of 30
+runs one example's frame (a different one each time) read back blank
+after 5 s, so Firefox is not a CI step (#462). A release Firefox has not been run.
 
 Or drive the engine directly (`web/psanim.js`):
 
