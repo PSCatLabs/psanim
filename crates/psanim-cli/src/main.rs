@@ -14,7 +14,7 @@ mod scan;
 mod text;
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1141,6 +1141,17 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let mut joins_over = 0;
     let mut join_ms = 0.0;
     let mut at = 0;
+    // The sounds the run's ticks made (`sound`), by name: those of ticks run
+    // only to catch up (before the first frame checked) are not counted.
+    let mut sounds: BTreeMap<String, u64> = BTreeMap::new();
+    let mut sounds_dropped = 0;
+    let mut count_sounds = |movie: &mut Movie| {
+        let taken = movie.take_sounds();
+        sounds_dropped += taken.dropped;
+        for s in taken.list.into_iter().filter(|s| !s.catchup) {
+            *sounds.entry(s.name).or_insert(0) += 1;
+        }
+    };
     while let Some(Reverse((key, job, index))) = jobs.pop() {
         match job {
             Job::Beat(i) => {
@@ -1230,6 +1241,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 }
             }
         }
+        count_sounds(&mut movie);
         // The reels these frames drew, and where they start their clips.
         let found = movie.reel_joins();
         for &t in found.iter().skip(joins_seen) {
@@ -1283,6 +1295,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         }
     }
     let sweep_ms = sweep_started.elapsed().as_secs_f64() * 1e3;
+    count_sounds(&mut movie);
     let possible = (end - first).saturating_sub(5) as usize;
     // Judgements an agent would otherwise have to look at pixels to make.
     let mut warnings: Vec<String> = Vec::new();
@@ -1609,6 +1622,12 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             if joins_passed == 1 { "its reel" } else { "their reels" }
         ));
     }
+    if sounds_dropped > 0 {
+        notes.push(format!(
+            "{sounds_dropped} sounds were dropped uncounted: more than {} between two looks, so the counts are low",
+            psanim::sound::MAX_SOUNDS
+        ));
+    }
     // A loop's join, measured directly whatever was sampled: the step from
     // the last frame to the first against the steps on either side of it.
     let mut seam = None;
@@ -1649,6 +1668,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             ));
         }
     }
+    // The seam's frames run the film again from the start: not counted.
+    let _ = movie.take_sounds();
     // A scene that writes into a string made in setup: `restore` does not
     // roll string contents back, so the write outlives the frame.
     if let Some(before) = &strings_before
@@ -1718,6 +1739,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "ms": (beat_ms * 10.0).round() / 10.0},
                 "reel_scan": {"clip_starts": joins.len() + joins_passed + joins_over, "looked_at": joins.iter().filter(|j| !j.frames.is_empty()).count(), "ms": (join_ms * 10.0).round() / 10.0},
                 "warnings": warnings, "notes": notes, "printed": printed.text,
+                "sounds": sounds,
                 "output_truncated": printed.truncated,
                 "samples": samples.iter().map(|s| json!({
                     "frame": s.index, "time": s.time, "ms": (s.millis * 100.0).round() / 100.0,
@@ -1798,6 +1820,16 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     }
     for n in &notes {
         outln!("  note: {n}");
+    }
+    if !sounds.is_empty() {
+        outln!(
+            "  sounds the ticks made: {}",
+            sounds
+                .iter()
+                .map(|(name, n)| format!("/{name} {n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     if !printed.text.is_empty() {
         outln!("  printed by the program:");

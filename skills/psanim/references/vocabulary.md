@@ -886,6 +886,12 @@ A promise to a live host: this frame's picture stays the same for the next d sec
 
 In a simulation's `step`: a promise to a live host that the ticks after this one change nothing the scene shows, as long as the signals and events this tick read answer the same (a physics world whose balls all rest, nothing left to spawn, no glow still fading). The host can then sleep through the frames (`Movie::unchanged_at`) instead of drawing every one, and wakes when an input the tick read changes (read `/click eventcount` in every tick, not only some) or the scene's own reads do. Nothing is skipped: the frame drawn on waking runs every tick up to its time. The engine believes it only after two frames drawn under it at different ticks came out the same picture, so a step that promises while it still moves keeps drawing; past that it trusts the program: promise only while the next ticks would change nothing shown. Say it again each tick it holds. Outside a stateful movie's step it does nothing; it changes nothing offline.
 
+### `sound`
+
+`/name  sound  -   or   /name opts  sound  -`
+
+Make a sound now, in a simulation's `step` or a persistent movie's scene: PostScript says when and what kind, the host makes it. /name names the sound (`/thud`, `/tick`, `/tone`: a voice or the host's sound map decides what it is); opts is a dictionary of any of /Gain (0 to 1), /Pitch (hertz), /Length (seconds) and /Pan (-1 left to 1 right): `/tone << /Pitch 660 /Gain 0.5 >> sound`. The sound is stamped with the tick's time (the movie's, inside a time scope or a component too) and kept until the host takes it after the frame (`Movie::take_sounds`, C `psanim_sounds`, the browser's `takeSounds`); a tick run only to catch up (a replay after a seek back, the ticks before the first frame of `render --from`) marks its sounds so the host can drop them. At most 64 a tick. Anywhere else (a pure scene, an overlay, setup) it is an error: those run any number of times a moment. A sound at a time known in advance belongs in the declaration's `/Cues` once #194 adds it. A step that will sound later must not say `stepsettled` while it waits, or a live host sleeps through the sound. `psanim check` counts the sounds a run made.
+
 ## Viewports and libraries
 
 ### `within`

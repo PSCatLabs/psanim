@@ -254,6 +254,7 @@ engine.catalogNames();                       // ["clock-analog", "clock-digital"
 engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, keeping the earlier ones
 engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
 engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
+engine.takeSounds();                         // what its step said with `sound` in that render
 ```
 
 `takePrinted()` returns what the program printed (`print`, `=`, `==`,
@@ -261,6 +262,16 @@ engine.takePrinted();                        // what it printed since the last c
 text; after `render`, that frame's. The engine keeps 64 KB between
 calls, then ends the text with a line saying it was cut. A failed frame's
 text is also in its error's `info.printed`.
+
+`takeSounds()` returns the sounds the last `render` made (`sound` in a
+simulation's `step` or a persistent movie's scene), oldest first, each
+`{ t, name, opts, catchup }`: the tick's movie time, the name, the
+options given (`Gain`, `Pitch`, `Length`, `Pan`) and whether the tick ran
+only to catch up (drop those). `[]` when it made none, after a failed
+render (which leaves its sounds for the next render that draws) and on a
+second call. The element's frame result carries them as `sounds`
+(`docs/audio.md`, "Sound out"). The module export is
+`pa_sounds_ptr`/`pa_sounds_len`, a JSON array.
 
 A parameter that is a string or a number is a number if it parses as
 one, else text (`"[SALE]"` stays text: a string is never read as

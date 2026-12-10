@@ -57,6 +57,13 @@ whatever *it* changes is rolled back as usual.
   ticks after it change nothing shown, it says `stepsettled`, each tick
   that holds: the host then sleeps until an input that tick read changes.
   Read the inputs that should wake it in every tick, not only some.
+- **Sounds.** `/name sound` or `/name << /Gain 0.5 /Pitch 660 >> sound`
+  in `step` (a ball hits a pin, a pocket pays) says "now, this kind of
+  sound": the host makes it, stamped with the tick's time
+  (`docs/audio.md`, "Sound out"). Only `step` and a persistent scene may
+  sound; anywhere else it is an error. `psanim check` lists the sounds a
+  run made, by name. A step that will sound later must not say
+  `stepsettled` meanwhile.
 - No motion blur.
 - **Iteration cost.** Every CLI invocation starts from tick 0, so `psanim
   frame --at 20` simulates twenty seconds before it draws, and a sheet of

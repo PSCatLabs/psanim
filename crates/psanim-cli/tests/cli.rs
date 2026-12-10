@@ -121,6 +121,27 @@ fn check_json_says_when_output_was_cut() {
     assert_eq!(quiet["output_truncated"], false);
 }
 
+#[test]
+fn check_counts_the_sounds_a_step_made() {
+    // 4 s at 30 ticks a second; the sampled run reaches frame 119, so ticks
+    // 0 to 118 run: n is 1 to 119.
+    let src = "<< /Size [64 48] /Duration 4 /FPS 30 >> animation /n 0 def
+        /step { /n n 1 add def n 15 mod 0 eq { /tick sound } if
+                n 60 mod 0 eq { /thud << /Gain 0.8 >> sound } if } def
+        /scene { 0.5 setgray n 0 8 8 rectfill } def";
+    let all = run_json("check_sounds", src, &["check"]);
+    assert_eq!(all["sounds"], serde_json::json!({"thud": 1, "tick": 7}));
+    // From 2 s on, the ticks before it only catch up: not counted.
+    let late = run_json("check_sounds_from", src, &["check", "--from", "2"]);
+    assert_eq!(late["sounds"], serde_json::json!({"tick": 3}));
+    let quiet = run_json(
+        "check_no_sounds",
+        &format!("{HEAD}/scene {{ 0.5 setgray 0 0 64 48 rectfill }} def"),
+        &["check", "--count", "2"],
+    );
+    assert_eq!(quiet["sounds"], serde_json::json!({}));
+}
+
 fn warnings(result: &serde_json::Value) -> Vec<String> {
     result["warnings"]
         .as_array()

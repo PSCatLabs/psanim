@@ -201,8 +201,21 @@ psanim_close(h);
   when nothing changes"). `Movie::last_frame_reads()` lists the reads;
   `psanim_frame_reads(h)` gives them as JSON (`time`, `signals`,
   `events`, `complete`), empty when the last render drew nothing.
-- **Pointers** into the handle: the pixels and the meta stay valid until
-  the next load, render, unload or close; the error strings until the
+- **Sound.** A simulation's `step` (or a persistent movie's scene) says
+  `/name opts sound`; the host makes the sound (`docs/audio.md`, "Sound
+  out"). `Movie::take_sounds()` returns what the ticks said since the
+  last call, oldest first: each `Sound` has the tick's time `t`, the
+  `name`, the `opts` given (`/Gain`, `/Pitch`, `/Length`, `/Pan`) and
+  `catchup`, true for a tick run only to catch up (again after a seek
+  back, or before the first frame's time: `render --from`, a host that
+  starts late), which a host drops. `psanim_sounds(h)` gives the last
+  frame's as a JSON array
+  (`[{"t":0.5,"name":"thud","opts":{"Gain":0.5},"catchup":false}]`),
+  `[]` when it drew nothing; a failed frame leaves its ticks' sounds for
+  the next frame that draws. A movie keeps 4096 between takes, dropping
+  the oldest.
+- **Pointers** into the handle: the pixels, the meta, the reads and the
+  sounds stay valid until the next load, render, unload or close; the error strings until the
   next call that returns a status; the output until the next
   `psanim_output`. The getters invalidate nothing, and a failed render
   keeps the last good frame.
