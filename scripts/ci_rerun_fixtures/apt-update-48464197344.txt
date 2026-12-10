@@ -1,0 +1,6 @@
+Get:1 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease [3964 B]
+Get:2 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main armhf Packages [1186 B]
+Get:3 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main arm64 Packages [190 kB]
+Get:4 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main amd64 Packages [205 kB]
+Fetched 401 kB in 0s (1393 kB/s)
+Reading package lists...

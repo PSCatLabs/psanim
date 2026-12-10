@@ -392,8 +392,10 @@ job breaks on a new runner image, or when a newer browser is wanted:
 4. An install step that fails once, on a run that changed nothing near it,
    is the network or the runner: rerun it once (`gh run rerun <id>
    --failed`) and say so in the pull request. A second failure is the
-   version or the image. When the step's last attempt ran out of time,
-   `ci-rerun.yml` has already rerun the run once by itself (#547).
+   version or the image. When the step's last attempt ran out of time, or
+   the runner's apt read no Ubuntu archive (the error starts "no Ubuntu apt
+   sources:"), `ci-rerun.yml` has already rerun the run once by itself
+   (#547, #551).
 
 ### Other sessions
 
