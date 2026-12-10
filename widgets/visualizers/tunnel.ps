@@ -24,7 +24,8 @@
 %   by opacity (a beat's ring bright).
 % /Compact 0 (the panel): ice-blue rings on dark, beats in near-white, and a
 %   light at the far end on each beat. The tunnel is full from the first
-%   sound, its rings set going from the rest picture (#432). When the sound
+%   sound, its rings set going from the rest picture (#432) and coming up
+%   to the music's brightness and sway over 0.3 s (#471). When the sound
 %   stops, the same rings coast to a stop and dim to a resting brightness,
 %   the beats' rings losing their light, and the panel holds that picture
 %   until the sound comes back (no second set of resting rings to cut or
@@ -115,7 +116,9 @@ ifelse
   ifelse
 } def
 /tnrest {
-  /tnfade 0.5 def  /tnamp 0.06 def
+  % the panel's sway is the quiet's (tnmoving with no bass), so the first
+  % sound eases out of this very picture (#471)
+  /tnfade 0.5 def  /tnamp compact 1 eq { 0.06 } { 0.04 } ifelse def
   /tndrawn 0 def
   tnrestrings
 } def
@@ -126,13 +129,25 @@ ifelse
 % audioquiet turns true it is drawn as it was at that moment (tnt, tnu), from
 % steady reads only, so the picture holds still and the host sleeps (#384).
 /tnmoving {
+  % the panel's rise (#471): 0 on the first frame of sound, after the rest
+  % or a quiet, and 1 three tenths of a second later, eased in and out.
+  % Over it the rings' brightness, sway and light come up from the rest's,
+  % and so do the beats' rings and the light at the far end, instead of
+  % jumping on that frame. 1 in a quiet (and in the menu bar), so a quiet
+  % frame is drawn as before the rise was added.
+  /tnup compact 0 eq tnq not and
+    { 0.3 audiorise dup dup mul exch 2 mul 3 exch sub mul } { 1 } ifelse def
   /tnfade tnheld 4 mul 1 min def        % rings go dark as the sound dies
   compact 0 eq { /tnfade tnfade 0.5 max def } if   % the panel's: as far as the rest
   /tnamp 0.04 0.1  0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max  mul add def
+  tnup 1 lt {
+    /tnfade tnfade 0.5 sub tnup mul 0.5 add def
+    /tnamp tnamp 0.04 sub tnup mul 0.04 add def
+  } if
   /ph /audio.level tnbase tnk windphase def
   /hrun /audio.level 1 0 audiophase def                % the time the sound has been heard, in all
   /life tnlife def
-  /lnow tnq { 0 } { /audio.level signal tnenergy 0.4 mul } ifelse def
+  /lnow tnq { 0 } { /audio.level signal tnenergy 0.4 mul tnup mul } ifelse def
   % The beats' rings, as [travel old]: the travel at each of the last
   % beats, newest first, until one is past the nearest drawn (or there are
   % no more). The travel does not run in a quiet, so a ring from before
@@ -162,7 +177,7 @@ ifelse
   % a beat's is the same ring), then the nearest first, and in the menu bar
   % no more than three.
   /rs [
-    bph { aload pop { 0 } { 1 tnu sub } ifelse /bl exch def
+    bph { aload pop { 0 } { 1 tnu sub tnup mul } ifelse /bl exch def
       tnfar exch ph exch sub tnspeed mul sub bl 2 array astore } forall
     % the grid: in the panel it runs back past the start, so the tunnel is
     % full from the first sound (#432); the menu bar's builds from it
@@ -194,6 +209,7 @@ ifelse
 } def
 
 /scene {
+  /tnup 1 def           % tnmoving's rise, 1 where it is not drawn
   /live /audio.level hassignal def
   % The panel's quiet (#384): tnq while audioquiet, tnt the time the moving
   % picture is drawn at (the moment audioquiet turned true, once it has),
@@ -232,7 +248,7 @@ ifelse
   } { tnrest } ifelse } ifelse
   compact 0 eq {
     % a light at the far end of the tunnel on each beat
-    0.15 beatpulse dup 0 gt {
+    0.15 beatpulse tnup mul dup 0 gt {
       0.7 0.25 1 sethsbcolor 0.9 mul 0.05 add setalpha
       width 2 div height 2 div 4 0 360 arc fill
     } { pop } ifelse
