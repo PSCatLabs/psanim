@@ -266,7 +266,7 @@ jobs:
           lines += notes
           Path("compare-renders/table.txt").write_text("\n".join(lines) + "\n")
           print("\n".join(lines))
-          verdict = {0: "every piece identical", 1: "something differs", 2: "a render failed"}[min(status, 2)]
+          verdict = {0: "every piece identical", 1: "something differs", 2: "a render failed or a shard did not finish"}[min(status, 2)]
           md = [f"## Compare renders: {verdict}", "",
                 f"base `{os.environ['BASE_REF']}` ({os.environ['BASE'][:10]}) against head "
                 f"`{os.environ['HEAD_REF']}` ({os.environ['HEAD'][:10]})"
