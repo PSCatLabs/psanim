@@ -361,10 +361,11 @@ shard 3, and the two `wasm-smoke` runs above) was on an AWS-hosted runner
 (us-west-2 or us-east-1); its `ubuntu.sources` file was there, but
 `apt-get update` read no mirror list. AWS runners usually work: 10 of 80
 `test`, `wasm-smoke` and Pages shard jobs sampled on 2026-12-10 ran on
-AWS, all with the same image (ubuntu-26.04 20261207.23.1) and the mirror
-list (`us-east-1.ec2.archive.ubuntu.com`), and all passed. One of the
-failures was 54 s into its job, so the sources are not just written a
-few seconds late. Since #567 both install scripts mend such a runner
+AWS, all on the image the failures had (ubuntu-26.04 20261207.23.1),
+all reading the mirror list (`us-east-1.ec2.archive.ubuntu.com` or
+`us-west-2.ec2.archive.ubuntu.com`), and all passed. The three Pages
+failures ran `apt-get update` 5 or 6 s into the job, the two `wasm-smoke`
+ones 54 s in, so the sources are not just written a few seconds late. Since #567 both install scripts mend such a runner
 before their second attempt: they print its source files, wait 15 s and
 run `apt-get update` again, and if there is still no Ubuntu archive they
 add one (`archive.ubuntu.com` and `security.ubuntu.com`, or

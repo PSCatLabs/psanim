@@ -114,15 +114,20 @@ cat > "$abin/apt-get" <<'EOF'
 # Stand-in for apt-get: run 48464197344's update (it read only
 # packages.microsoft.com; with UPDATE_FAILS set, an update that fails) and
 # its install's answer (exit 100); on a mended runner, an update that reads
-# the Ubuntu archive, a download and an install that work.
+# the Ubuntu archive, a download and an install that work (with
+# MENDED_UPDATE_FAILS or MENDED_DOWNLOAD_FAILS, an update or a download
+# that fails there too).
 echo "apt-get $*" >> "$CASE/calls.log"
 case "$*" in
   "-q -o Dpkg::Use-Pty=0 update")
     [ -z "$UPDATE_FAILS" ] || { echo "E: Some index files failed to download." >&2; exit 100; }
+    if mended && [ -n "$MENDED_UPDATE_FAILS" ]; then
+      echo "E: The repository is not signed." >&2; exit 100
+    fi
     cat "$FIXTURES/apt-update-48464197344.txt"
     ! mended || echo "Hit:9 http://archive.ubuntu.com/ubuntu resolute InRelease" ;;
   "-q -o Dpkg::Use-Pty=0 install -y --no-install-recommends --download-only "*)
-    mended && exit 0
+    mended && [ -z "$MENDED_DOWNLOAD_FAILS" ] && exit 0
     cat "$FIXTURES/apt-install-48464197344.txt" >&2; exit 100 ;;
   "-q -o Dpkg::Use-Pty=0 install -y --no-install-recommends "*)
     mended || { echo "stub: install before a download that worked" >&2; exit 97; } ;;
@@ -206,8 +211,9 @@ ubuntu_policy=' 500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Pac
 # order of its apt-get updates, downloads and installs and its waits, as
 # `update download sleep ...`. From the environment, UPDATE_FAILS: apt-get
 # update fails; DISTRO: the runner's os-release, ubuntu when unset;
-# LATE_SOURCES, FALLBACK_BROKEN: the mended runner above. The case's
-# /etc/apt is $case_dir/etc/apt, with run 48464197344's two source files.
+# LATE_SOURCES, FALLBACK_BROKEN, MENDED_UPDATE_FAILS, MENDED_DOWNLOAD_FAILS:
+# the mended runner above. The case's /etc/apt is $case_dir/etc/apt, with
+# made-up files of the names run 48641583661's shard 1 listed.
 # Its error line, without `::error::`, is left in $work/<script>.error.
 printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_CODENAME=resolute\n' > "$work/os-release-ubuntu"
 printf 'NAME="Ubuntu"\nID=ubuntu\n' > "$work/os-release-ubuntu-no-codename"
@@ -231,6 +237,7 @@ install_case() {
   env -i PATH="$path" HOME="$work" CASE="$case_dir" FIXTURES="$fixtures" \
     PLAYWRIGHT_DIR="$work/playwright" UPDATE_FAILS="${UPDATE_FAILS:-}" \
     LATE_SOURCES="${LATE_SOURCES:-}" FALLBACK_BROKEN="${FALLBACK_BROKEN:-}" \
+    MENDED_UPDATE_FAILS="${MENDED_UPDATE_FAILS:-}" MENDED_DOWNLOAD_FAILS="${MENDED_DOWNLOAD_FAILS:-}" \
     OS_RELEASE="$work/os-release-${DISTRO:-ubuntu}" APT_ETC="$case_dir/etc/apt" \
     bash "$root/scripts/$script" "$@" > "$case_dir/out.log" 2>&1 || status=$?
   local error got order
@@ -305,6 +312,10 @@ no_archive "ffmpeg, no Ubuntu sources until a wait"
 FALLBACK_BROKEN=1 install_case "ffmpeg, no Ubuntu sources even with the archive added" ci_install_ffmpeg.sh \
   "no Ubuntu apt sources:" 2 "$microsoft_only" "update download sleep update update download"
 cp "$work/ci_install_ffmpeg.error" "$work/ffmpeg-no-sources.error"
+MENDED_UPDATE_FAILS=1 install_case "ffmpeg, archive added, then its update fails: still the sources" \
+  ci_install_ffmpeg.sh "no Ubuntu apt sources:" 1 "$microsoft_only" "update download sleep update update"
+MENDED_DOWNLOAD_FAILS=1 install_case "ffmpeg, archive added, then the download fails: still the sources" \
+  ci_install_ffmpeg.sh "no Ubuntu apt sources:" 2 "$microsoft_only" "update download sleep update update download"
 DISTRO=ubuntu-no-codename install_case "ffmpeg, no Ubuntu sources, no release name: none added" ci_install_ffmpeg.sh \
   "no Ubuntu apt sources:" 1 "$microsoft_only" "update download sleep update"
 no_archive "ffmpeg, no release name"
@@ -325,6 +336,11 @@ LATE_SOURCES=1 install_case "browsers, no Ubuntu sources until a wait: read agai
 FALLBACK_BROKEN=1 install_case "browsers, no Ubuntu sources even with the archive added" ci_install_playwright.sh \
   "no Ubuntu apt sources:" 2 "$microsoft_only" "update download sleep update update download" chromium
 cp "$work/ci_install_playwright.error" "$work/browsers-no-sources.error"
+MENDED_UPDATE_FAILS=1 install_case "browsers, archive added, then its update fails: still the sources" \
+  ci_install_playwright.sh "no Ubuntu apt sources:" 1 "$microsoft_only" "update download sleep update update" chromium
+MENDED_DOWNLOAD_FAILS=1 install_case "browsers, archive added, then the download fails: still the sources" \
+  ci_install_playwright.sh "no Ubuntu apt sources:" 2 "$microsoft_only" \
+  "update download sleep update update download" chromium
 install_case "browsers, Ubuntu sources, a fast failure: retried" ci_install_playwright.sh \
   "apt could not fetch the browsers' system packages after two attempts" 2 "$with_ubuntu" \
   "update download download" chromium

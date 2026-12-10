@@ -19,9 +19,9 @@
 # every one on an AWS-hosted runner, where other runs of the same image
 # read the mirror list) has its sources mended before the second attempt
 # (repair_sources, below: shown, read again after a wait, and the Ubuntu
-# archive added when still missing). When the second attempt still finds no
-# Ubuntu archive the step fails with an error that starts "no Ubuntu apt
-# sources:", which ci-rerun.yml reruns once. Runs as root (a container) or
+# archive added when still missing). When the second attempt still fails
+# (and did not run out of time), the step fails with an error that starts
+# "no Ubuntu apt sources:", which ci-rerun.yml reruns once. Runs as root (a container) or
 # through sudo.
 #
 #   bash scripts/ci_install_ffmpeg.sh
@@ -67,9 +67,12 @@ repair_sources() {
   local f codename arch archive security
   echo "apt's source files:"
   for f in "$apt_etc/sources.list" "$apt_etc"/sources.list.d/* "$apt_etc/apt-mirrors.txt"; do
-    [ -f "$f" ] || continue
-    echo "--- $f"
-    head -n 40 "$f"
+    if [ -f "$f" ]; then
+      echo "--- $(ls -l "$f")"
+      head -n 40 "$f"
+    else
+      echo "--- $f: missing"
+    fi
   done
   echo "reading apt's lists again in ${sources_wait_s} s"
   sleep "$sources_wait_s"
@@ -100,6 +103,7 @@ repair_sources() {
 }
 
 updated=
+mended=
 fetch() {
   if [ -z "$updated" ]; then
     "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
@@ -125,13 +129,16 @@ for attempt in 1 2; do
   fi
   echo "::warning::apt could not fetch ffmpeg (attempt $attempt, $((SECONDS - start)) s, exit $rc; limits ${update_s} s update, ${download_s} s download)"
   if [ -n "$updated" ] && ! timed_out "$rc" && no_ubuntu_sources; then
-    [ "$attempt" = 1 ] && repair_sources && continue
-    echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive, even after mending its sources, so it finds no ffmpeg"
+    [ "$attempt" = 1 ] && repair_sources && { mended=1; continue; }
+    echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive${mended:+, even after mending its sources}, so it finds no ffmpeg"
     exit 1
   fi
 done
 if timed_out "$rc"; then
   echo "::error::install timed out: apt could not fetch ffmpeg in two attempts, the last out of time"
+elif [ -n "$mended" ]; then
+  # Still the runner's sources, for ci-rerun.yml: another runner may work.
+  echo "::error::no Ubuntu apt sources: apt on this runner read no Ubuntu archive, and after mending its sources it still could not fetch ffmpeg"
 else
   echo "::error::apt could not fetch ffmpeg after two attempts"
 fi

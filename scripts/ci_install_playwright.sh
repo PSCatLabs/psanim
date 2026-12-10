@@ -26,9 +26,9 @@
 # 48464197344 and 48518305039, #551, both on AWS-hosted runners) has its
 # sources mended before the second attempt, as scripts/ci_install_ffmpeg.sh
 # does (#567: shown, read again after a wait, and the Ubuntu archive added
-# when still missing). When the second attempt still finds no Ubuntu
-# archive the step fails with an error that starts "no Ubuntu apt
-# sources:", which ci-rerun.yml reruns once.
+# when still missing). When the second attempt still fails (and did not
+# run out of time), the step fails with an error that starts "no Ubuntu
+# apt sources:", which ci-rerun.yml reruns once.
 #
 #   PLAYWRIGHT_DIR=<the playwright package> bash scripts/ci_install_playwright.sh chromium webkit
 #
@@ -113,9 +113,12 @@ repair_sources() {
   local f codename arch archive security
   echo "apt's source files:"
   for f in "$apt_etc/sources.list" "$apt_etc"/sources.list.d/* "$apt_etc/apt-mirrors.txt"; do
-    [ -f "$f" ] || continue
-    echo "--- $f"
-    head -n 40 "$f"
+    if [ -f "$f" ]; then
+      echo "--- $(ls -l "$f")"
+      head -n 40 "$f"
+    else
+      echo "--- $f: missing"
+    fi
   done
   echo "reading apt's lists again in ${sources_wait_s} s"
   sleep "$sources_wait_s"
@@ -146,6 +149,7 @@ repair_sources() {
 
 # 2. The system packages.
 updated=
+mended=
 fetch() {
   if [ -z "$updated" ]; then
     apt_timed "$update_s" update || return
@@ -164,14 +168,17 @@ for attempt in 1 2; do
   fi
   echo "::warning::apt could not fetch the browsers' system packages (attempt $attempt, $((SECONDS - start)) s, exit $rc; limits ${update_s} s update, ${download_s} s download)"
   if [ -n "$updated" ] && ! timed_out "$rc" && no_ubuntu_sources; then
-    [ "$attempt" = 1 ] && repair_sources && continue
-    echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive, even after mending its sources, so it finds none of the browsers' system packages"
+    [ "$attempt" = 1 ] && repair_sources && { mended=1; continue; }
+    echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive${mended:+, even after mending its sources}, so it finds none of the browsers' system packages"
     exit 1
   fi
 done
 if [ "$rc" != 0 ]; then
   if timed_out "$rc"; then
     echo "::error::install timed out: apt could not fetch the browsers' system packages in two attempts, the last out of time"
+  elif [ -n "$mended" ]; then
+    # Still the runner's sources, for ci-rerun.yml: another runner may work.
+    echo "::error::no Ubuntu apt sources: apt on this runner read no Ubuntu archive, and after mending its sources it still could not fetch the system packages"
   else
     echo "::error::apt could not fetch the browsers' system packages after two attempts"
   fi
