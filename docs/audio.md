@@ -365,10 +365,12 @@ sees two windows blended.
 
 How a movie should make sounds: effects on its events, and data heard
 as pitch. This is the design from the spike #201, with the issues that
-build it. The built-in voices (#474) and the `sound` word with its
-outbox (#473: below, "When a movie may sound" and "Live") are built,
-and the macOS host plays a widget's sounds (#476); `/Cues` (#194), the
-render mix (#475) and the browser's playback (#477) are not yet. The demo works with no engine change.
+build it. The built-in voices (#474), the `sound` word with its
+outbox (#473: below, "When a movie may sound" and "Live"), the render
+mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
+makes") and the macOS host's playback (#476) are built; `/Cues` and the
+sound map (#194) and the browser's playback (#477) are not yet. The demo
+works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -489,7 +491,13 @@ A sound is said only where code runs exactly once for each moment:
 
 One declaration serves both outputs: `/Cues` and the `sound` outbox are
 what `render` mixes into the film (#194, #475) and what a live host
-plays (#476, #477). A sound inside a component or a time scope in `step`
+plays (#476, #477). `render` places a step's sound by the live rule
+below, with the frame shown at its own time: one frame interval after
+the tick, never before the frame that first shows what the tick did (a
+persistent movie's tick paints its own frame, so its sound is on it).
+It mixes only the sounds not marked catch-up: a movie that sounds
+renders on one thread, in order, so each tick's sound is mixed once
+(`docs/cli.md`, "Sounds a movie makes"). A sound inside a component or a time scope in `step`
 is stamped with the movie's tick time. A movie that needs to sound at
 a moment inside a pure component needs #74 first, as #194 does.
 

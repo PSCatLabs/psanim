@@ -17,10 +17,11 @@ working directory.
 | `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
-| `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs. |
+| `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs; the sounds a simulation's step makes are mixed in ("Sounds a movie makes"). |
 | `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
+| `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
 Every command takes `--json` for a machine-readable result on stdout.
@@ -158,6 +159,102 @@ clicks land on the flash frames, within a frame, in MP4 and WebM, for a
 whole render and for `--from 0.4 --to 2.5`. A gallery piece names its
 soundtrack with a `% Audio: FILE` comment, which `scripts/build_gallery.sh`
 passes to the MP4 render; Fresh is the first.
+
+### Sounds a movie makes
+
+A simulation's `step` (or a persistent movie's scene) can say `sound`
+(`docs/audio.md`, "Sound out"): a ball lands, a pin is struck. `render`
+mixes those sounds into the film's sound, with no flag: an MP4 or WebM of
+a movie that sounds has a stereo track at 48 kHz (AAC or Opus, as for
+`--audio`). A movie that makes no sound renders exactly as before.
+
+```postscript
+%!PS
+% A ball that thuds when it lands, panned to where it lands.
+<< /Size [160 90] /Duration 3 /FPS 30 /StepRate 60 >> animation
+/x 20 def /y 80 def /vx 50 def /vy 0 def
+/step {
+  /vy vy -900 dt mul add def
+  /x x vx dt mul add def /y y vy dt mul add def
+  y 6 lt vy 0 lt and {
+    /y 6 def /vy vy neg 0.8 mul def
+    vy 40 gt { /thud << /Gain vy 400 div 1 min /Pan x 80 sub 80 div >> sound } if
+  } if
+} def
+/scene { 0.1 setgray 0 0 160 90 rectfill 1 setgray newpath x y 6 0 360 arc fill } def
+```
+
+```sh
+psanim render bounce.ps -o bounce.mp4                          # the thuds, mixed in
+psanim render bounce.ps --audio song.wav -o bounce.mp4         # over a soundtrack
+psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice alone
+```
+
+- **The voices.** A sound's name is one of the built-in voices
+  (`psanim::voice`: `click`, `tick`, `thud`, `knock`, `pluck`, `chime`,
+  `tone`, `glide`, `whoosh`), made with the options the step gave it.
+  A name no voice has stops the render at the frame that made it
+  (exit 1, the error's kind `sound`), and `check` warns about it first.
+  A sound map of samples is #194's.
+- **When each plays.** A tick's sound plays one frame interval after
+  the tick, and never before the frame that first shows what the tick
+  did, the rule a live host follows (`docs/audio.md`, "Live"). So a sound
+  is never ahead of its picture and at most a frame behind it, and
+  sounds a tick apart stay a tick apart, unless one waits for its frame
+  (frames faster than ticks, at a rate that does not divide into theirs,
+  as 10 ticks a second filmed at 24). With the step rate equal to
+  the frame rate (the default), it is on that frame exactly. A
+  persistent movie's tick paints the frame at its own time, so its sound
+  plays on that frame.
+- **Each once.** Only a simulation or a persistent movie sounds, and
+  either renders on one thread, in order, so every tick runs once and its
+  sounds come with the one frame that shows it. With `--from`, the first
+  frame runs the ticks before it again only to catch up; their sounds
+  are marked catch-up and left out. A sound plays where it plays in the
+  whole film, less the start: a part rendered alone has the same sounds
+  as that part of the whole, except the tails of sounds that started
+  before it.
+- **Pan and level.** `/Pan` places a sound between the speakers with
+  equal power (as the browser's `StereoPannerNode`): in the middle it is
+  1/√2 on each side. The sounds are added over the soundtrack (the file
+  lined up, padded and cut as above), and where the sum would pass −1
+  dBFS a limiter turns the whole mix down, both sides alike, looking
+  5 ms ahead and coming back over 50 ms; below that the mix is the
+  plain sum. A sound still ringing at the end fades out over 50 ms.
+- **How it is written.** The pictures are encoded as they are rendered;
+  the sounds are known only once the last frame is drawn. So the mix is
+  put beside the finished pictures by a second ffmpeg run that copies
+  the video stream as it is, into a new file that then takes the
+  target's place: the target is the film with its sound, or untouched.
+  A video written in place (a FIFO, `/dev/null`) keeps no sound, with a
+  warning, as does a format with none (GIF, PNG, ProRes, APNG, WebP).
+- With `--json` the result has `"sounds"`: `"count"` (mixed), `"names"`
+  (how many of each), `"catchup"` (left out), `"dropped"` (lost: more
+  than 4096 between two frames), `"mixed"` and `"rate"`. It is `null`
+  for a movie that made none. `"audio"` still describes only `--audio`.
+
+Measured on a three-ball version of the example (60 ticks a second,
+one ball sounding per render, the decoded MP4's onsets against the
+times the step printed for its thuds), at 24, 30 and 60 fps: the big
+and the small ball's thuds (19 a render) each started within 2.1 ms of
+where the rule puts them, which is as fine as the onset finder reads
+an AAC track, and so between the frame that shows the landing and the
+frame after it. The middle ball's last thuds come 0.1 s apart while
+its 61 Hz thud before still rings, which the finder cannot pull apart;
+its first four, in silence, start where the rule puts them. The test
+`render_mixes_the_sounds_a_step_makes_once_each_where_they_play` holds
+the same for a click every 0.75 s, in MP4 and WebM, with `--from`, over a
+soundtrack, and for a persistent movie.
+
+### `psanim voice`
+
+`psanim voice NAME` writes a built-in voice to a WAV file (mono, 32-bit
+float, `NAME.wav` unless `-o` says), the samples `render` mixes for
+`/NAME sound`: `--opts JSON` gives the options (`{"Pitch": 660, "Gain":
+0.5}`, the keys of `docs/audio.md`, "Built-in voices"), `--rate R` the
+sample rate (48000; 8000 to 192000). With no name it lists the voices
+and their keys. A name no voice has, or an option out of range, is a
+usage error (exit 2).
 
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
 WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. PNG frames
