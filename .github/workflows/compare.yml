@@ -1,0 +1,294 @@
+# Compare renders: scripts/compare_renders.sh on GitHub's runners (#501).
+#
+# Builds psanim at two commits (the base, `main` unless told otherwise, and
+# the head, the ref the run was started on unless told otherwise), renders
+# every film, widget, menu-bar view and catalog element with both, and
+# compares them frame by frame: the identity check of
+# docs/merge-checklist.md, item 1, for an engine change, a PSCat move or a
+# toolchain move, without tying up a laptop. Run by hand only:
+#
+#   gh workflow run compare.yml --ref <branch>                  # main against <branch>, every piece
+#   gh workflow run compare.yml --ref <branch> -f quick=true    # the --quick screen
+#   gh workflow run compare.yml -f base=v0.2.0 -f head=main -f patterns="gallery/ catalog/"
+#
+# The base is rendered from its own checkout (--old-root), so a film or a
+# widget the head changed is measured too. Each side is built with its own
+# toolchain pin (SDLC.md's `toolchain` at that commit), so a toolchain move
+# is compared as it ships. The pieces are split over `shards` runners
+# (compare_renders.sh --shard); the report job joins their rows into one
+# table, writes it to the run's summary and uploads it with the diff
+# pictures (--diff-dir) as the `compare-renders` artifact. The run fails
+# when anything differs (exit 1 in the table's job) or a render fails
+# (exit 2): green is "nothing moved".
+#
+# It only reads the repository: no deployment, no secrets but the default
+# read-only token, nothing saved to the build cache (it restores main's).
+name: Compare renders
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The old side, a branch, tag or commit
+        type: string
+        default: main
+      head:
+        description: The new side, a branch, tag, commit or refs/pull/N/head (empty is the ref this run is on)
+        type: string
+        default: ""
+      patterns:
+        description: Only the pieces whose name contains one of these words (space-separated; empty is every piece)
+        type: string
+        default: ""
+      quick:
+        description: The --quick screen (5 fps, half scale); a DIFFERS row is real, an identical table is not evidence
+        type: boolean
+        default: false
+      jobs:
+        description: Pieces rendered at once on each runner (-j)
+        type: string
+        default: "4"
+      shards:
+        description: Runners the pieces are split over (1 to 8)
+        type: string
+        default: "4"
+
+permissions:
+  contents: read
+
+jobs:
+  # The two commits, fixed once so every job uses the same ones, and the shards.
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      base: ${{ steps.refs.outputs.base }}
+      head: ${{ steps.refs.outputs.head }}
+      shards: ${{ steps.refs.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve the commits
+        id: refs
+        env:
+          BASE: ${{ inputs.base }}
+          HEAD_REF: ${{ inputs.head }}
+          JOBS: ${{ inputs.jobs }}
+          SHARDS: ${{ inputs.shards }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          BASE=${BASE:-main} HEAD_REF=${HEAD_REF:-$RUN_SHA} JOBS=${JOBS:-4} SHARDS=${SHARDS:-4}
+          case $JOBS in ''|*[!0-9]*|0*) echo "::error::jobs must be a positive number, not '$JOBS'"; exit 1;; esac
+          case $SHARDS in [1-8]) ;; *) echo "::error::shards must be 1 to 8, not '$SHARDS'"; exit 1;; esac
+          resolve() {
+            case $1 in -*|*..*|*' '*) echo "::error::not a ref: '$1'" >&2; return 1;; esac
+            git fetch -q --no-tags --depth 1 origin "$1" >&2 || { echo "::error::cannot fetch '$1'" >&2; return 1; }
+            git rev-parse "FETCH_HEAD^{commit}"
+          }
+          base=$(resolve "$BASE") && head=$(resolve "$HEAD_REF") || exit 1
+          echo "base $BASE = $base; head $HEAD_REF = $head"
+          {
+            echo "base=$base"
+            echo "head=$head"
+            echo "shards=$(python3 -c 'import json, sys; print(json.dumps(list(range(1, int(sys.argv[1]) + 1))))' "$SHARDS")"
+          } >> "$GITHUB_OUTPUT"
+
+  # psanim at each commit, on that commit's own toolchain pin.
+  build:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        side: [base, head]
+    name: build ${{ matrix.side }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.side == 'base' && needs.resolve.outputs.base || needs.resolve.outputs.head }}
+          persist-credentials: false
+      # A commit older than scripts/toolchain.py (#453) gets the stable
+      # toolchain; say so, since it may not be what that commit shipped with.
+      - name: Rust
+        run: |
+          if [ -f scripts/toolchain.py ]; then
+            pin=$(python3 scripts/toolchain.py)
+          else
+            pin=stable
+            echo "::warning::this commit has no scripts/toolchain.py: built with the stable toolchain"
+          fi
+          rustup toolchain install "$pin" --profile minimal
+          rustup default "$pin"
+          rustc -V
+      # main's build cache (ci.yml and pages.yml save it); nothing saved here.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build
+          save-if: false
+      - name: Build the CLI
+        run: |
+          cargo build --release -p psanim-cli
+          mkdir -p bin && cp target/release/psanim bin/psanim
+          bin/psanim --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psanim-${{ matrix.side }}
+          path: bin/psanim
+          retention-days: 1
+
+  # One runner's share of the pieces.
+  sweep:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.resolve.outputs.shards) }}
+    name: shard ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.head }}
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.base }}
+          path: base
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: psanim-*
+          path: bin
+      - name: Compare
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+          JOBS: ${{ inputs.jobs }}
+          QUICK: ${{ inputs.quick }}
+          PATTERNS: ${{ inputs.patterns }}
+        run: |
+          chmod +x bin/psanim-base/psanim bin/psanim-head/psanim
+          out=$PWD/out/shard-$SHARD
+          mkdir -p "$out/diffs"
+          args=(-j "${JOBS:-4}" --shard "$SHARD/$SHARDS" --old-root ../base --diff-dir "$out/diffs")
+          [ "$QUICK" = true ] && args+=(--quick)
+          set -f   # the patterns are words, not file names
+          # shellcheck disable=SC2206
+          pats=($PATTERNS)
+          set +f
+          status=0
+          (cd head && bash scripts/compare_renders.sh ../bin/psanim-base/psanim ../bin/psanim-head/psanim \
+            "${args[@]}" ${pats[@]+"${pats[@]}"}) > "$out/table.txt" || status=$?
+          echo "$status" > "$out/status"
+          cat "$out/table.txt"
+          echo "compare_renders.sh exited $status (0 identical, 1 something differs, 2 a render failed)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # One table from every shard: the run's summary and the artifact.
+  report:
+    needs: [resolve, sweep]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: out
+          merge-multiple: true
+      - name: The table
+        env:
+          BASE_REF: ${{ inputs.base || 'main' }}
+          HEAD_REF: ${{ inputs.head || github.ref_name }}
+          BASE: ${{ needs.resolve.outputs.base }}
+          HEAD: ${{ needs.resolve.outputs.head }}
+          SHARDS: ${{ needs.resolve.outputs.shards }}
+          QUICK: ${{ inputs.quick }}
+          PATTERNS: ${{ inputs.patterns }}
+        run: |
+          mkdir -p compare-renders/diffs
+          python3 - <<'EOF'
+          import json, os, re, sys
+          from pathlib import Path
+
+          out = Path("out")
+          rows, notes, status = [], [], 0
+          frames = identical = differ = failed = 0
+          seconds = []
+          for shard in json.loads(os.environ["SHARDS"]):
+              d = out / f"shard-{shard}"
+              try:
+                  st = int((d / "status").read_text().strip())
+                  table = (d / "table.txt").read_text().split("\n")
+              except (OSError, ValueError):
+                  notes.append(f"shard {shard}: no result (the job failed or was cancelled)")
+                  status = 2
+                  continue
+              status = max(status, st)
+              body = False
+              for line in table:
+                  if line.startswith("piece "):
+                      body = True
+                  elif body and not line.strip():
+                      body = False
+                  elif body:
+                      rows.append(line.split(None, 5))
+                  m = re.match(r"\d+ pieces, (\d+) frames compared: (\d+) identical, (\d+) differ, (\d+) failed, in (\d+)s", line)
+                  if m:
+                      f, i, df, fl, s = map(int, m.groups())
+                      frames += f; identical += i; differ += df; failed += fl
+                      seconds.append(s)
+                  elif line.startswith(("stopped at", "compare_renders:")):
+                      notes.append(f"shard {shard}: {line}")
+          rows.sort(key=lambda r: r[0])
+          w = max([34] + [len(r[0]) + 1 for r in rows])
+          lines = ["%-*s %7s %9s %12s %6s  %s" % (w, "piece", "frames", "differing", "pixels", "maxdiff", "first-differing")]
+          for r in rows:
+              r = r + [""] * (6 - len(r))
+              lines.append("%-*s %7s %9s %12s %6s  %s" % (w, *r))
+          total = (f"{len(rows)} pieces, {frames} frames compared: {identical} identical, {differ} differ, "
+                   f"{failed} failed; the shards took {', '.join(f'{s}s' for s in seconds)}")
+          lines += ["", total]
+          if os.environ.get("QUICK") == "true":
+              lines.append("quick pass (--fps 5 --scale 0.5): a screen, not evidence that nothing moved")
+          lines += notes
+          Path("compare-renders/table.txt").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          verdict = {0: "every piece identical", 1: "something differs", 2: "a render failed"}[min(status, 2)]
+          md = [f"## Compare renders: {verdict}", "",
+                f"base `{os.environ['BASE_REF']}` ({os.environ['BASE'][:10]}) against head "
+                f"`{os.environ['HEAD_REF']}` ({os.environ['HEAD'][:10]})"
+                + (f", pieces matching `{os.environ['PATTERNS']}`" if os.environ.get("PATTERNS") else "") + ".", "",
+                "The table and the diff pictures (`diffs/NAME/FRAME.png`: each differing pixel from yellow, 1, to red, 55 or more) "
+                "are the `compare-renders` artifact of this run.", "",
+                "```", *lines, "```"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("\n".join(md) + "\n")
+          Path("status").write_text(str(min(status, 2)))
+          EOF
+          for d in out/shard-*/diffs; do
+            [ -d "$d" ] && cp -R "$d"/. compare-renders/diffs/
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compare-renders
+          path: compare-renders
+          retention-days: 14
+      - name: The verdict
+        run: |
+          status=$(cat status)
+          case $status in
+            0) echo "every piece identical";;
+            1) echo "::error::something differs: see the table in the summary and the compare-renders artifact";;
+            *) echo "::error::a render failed or a shard did not finish: see the table";;
+          esac
+          exit "$status"

@@ -39,6 +39,9 @@
 #   --old-root DIR render OLD_BIN's side from this checkout of the old commit (`git worktree
 #                  add DIR COMMIT`), not from this tree: a binary older than a source change
 #                  (a new key a film uses) fails on this tree's films, and that row is FAILED.
+#   --shard I/N    only every N-th of the pieces picked, starting at the I-th (1 to N): run N
+#                  of these, one per machine, to split a sweep (the manual Compare renders
+#                  workflow, .github/workflows/compare.yml, does); together they cover every piece.
 #   --list         print the pieces, and stop.
 #
 # OLD_BIN is a frozen binary (CLAUDE.md, "Fresh-agent runs": copy one to out/bin/), never
@@ -58,7 +61,9 @@
 # 0 every piece identical, 1 something differs, 2 a render failed or bad usage.
 # Both binaries render this checkout's films and widgets: a change to a film or a widget is
 # not measured by it (render the old sources with the old binary by hand).
-# Needs python3 (standard library only). Not part of CI: it renders everything twice.
+# Needs python3 (standard library only). Not part of CI: it renders everything twice. The
+# Compare renders workflow (.github/workflows/compare.yml, run by hand) builds two commits and
+# runs it on GitHub's runners.
 set -u
 
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -169,16 +174,17 @@ fi
 ncpu=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)
 JOBS=$((ncpu / 2)); [ "$JOBS" -ge 1 ] || JOBS=1
 FPS="" SCALE="" SECONDS_W=40 KEEP="" OLD_ROOT="" LIST=0 QUICK=0 STOP_AFTER="" DECODE_LIMIT="" DIFF=""
+SHARD=""
 pos=() pats=()
 while [ $# -gt 0 ]; do
   case $1 in
     -h|--help) usage; exit 0;;
-    -j|--fps|--scale|--seconds|--keep|--old-root|--stop-after|--decode-limit|--diff-dir)
+    -j|--fps|--scale|--seconds|--keep|--old-root|--stop-after|--decode-limit|--diff-dir|--shard)
       [ $# -ge 2 ] || { echo "compare_renders: $1 needs a value" >&2; exit 2; }
       case $1 in
         -j) JOBS=$2;; --fps) FPS=$2;; --scale) SCALE=$2;; --seconds) SECONDS_W=$2;;
         --keep) KEEP=$2;; --old-root) OLD_ROOT=$2;; --stop-after) STOP_AFTER=$2;;
-        --decode-limit) DECODE_LIMIT=$2;; --diff-dir) DIFF=$2;;
+        --decode-limit) DECODE_LIMIT=$2;; --diff-dir) DIFF=$2;; --shard) SHARD=$2;;
       esac
       shift 2;;
     --quick) QUICK=1; shift;;
@@ -198,6 +204,16 @@ for b in "$OLD" "$NEW"; do [ -x "$b" ] || { echo "compare_renders: $b is not an 
 case $JOBS in ''|*[!0-9]*|0) echo "compare_renders: -j needs a positive number" >&2; exit 2;; esac
 case $STOP_AFTER in *[!0-9]*|0|0*) echo "compare_renders: --stop-after needs a positive number" >&2; exit 2;; esac
 case $DECODE_LIMIT in *[!0-9]*|0|0*) echo "compare_renders: --decode-limit needs a positive number" >&2; exit 2;; esac
+SHARD_I=1 SHARD_N=1
+if [ -n "$SHARD" ]; then
+  SHARD_I=${SHARD%%/*} SHARD_N=${SHARD#*/}
+  case $SHARD_I/$SHARD_N in
+    [1-9]*/[1-9]*) case $SHARD_I$SHARD_N in *[!0-9]*) SHARD_N=0;; esac;;
+    *) SHARD_N=0;;
+  esac
+  [ "$SHARD_N" -ge 1 ] && [ "$SHARD_I" -le "$SHARD_N" ] ||
+    { echo "compare_renders: --shard needs I/N, 1 <= I <= N" >&2; exit 2; }
+fi
 [ -z "$KEEP" ] || KEEP=$(cd "$caller" && mkdir -p "$KEEP" && cd "$KEEP" && pwd -P)
 [ -z "$DIFF" ] || DIFF=$(cd "$caller" && mkdir -p "$DIFF" && cd "$DIFF" && pwd -P)
 if [ -n "$OLD_ROOT" ]; then
@@ -230,6 +246,15 @@ for p in "${pieces[@]}"; do
   done
 done
 [ ${#picked[@]} -gt 0 ] || { echo "compare_renders: no piece matches ${pats[*]}" >&2; exit 2; }
+if [ "$SHARD_N" -gt 1 ]; then
+  mine=() k=0
+  for p in "${picked[@]}"; do
+    [ $((k % SHARD_N + 1)) = "$SHARD_I" ] && mine+=("$p")
+    k=$((k + 1))
+  done
+  [ ${#mine[@]} -gt 0 ] || { echo "compare_renders: shard $SHARD has no pieces (only ${#picked[@]} picked)" >&2; exit 0; }
+  picked=("${mine[@]}")
+fi
 if [ $LIST = 1 ]; then
   for p in "${picked[@]}"; do printf '%s\n' "${p%"$T"*}"; done
   exit 0
