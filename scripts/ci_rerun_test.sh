@@ -153,8 +153,11 @@ with_ubuntu="$microsoft_only
 # install_case NAME SCRIPT ERROR_PREFIX DOWNLOADS POLICY|- [ARGS...]: run an
 # install script, which must fail with an error line that starts with the
 # prefix after trying the download that many times (- for POLICY: apt-cache
-# fails; UPDATE_FAILS from the environment: apt-get update fails). Its error
+# fails; from the environment, UPDATE_FAILS: apt-get update fails, DISTRO:
+# the runner's os-release ID, ubuntu when unset). Its error
 # line, without `::error::`, is left in $work/<script>.error.
+printf 'NAME="Ubuntu"\nID=ubuntu\n' > "$work/os-release-ubuntu"
+printf 'NAME="Debian GNU/Linux"\nID=debian\n' > "$work/os-release-debian"
 install_case() {
   local name=$1 script=$2 want=$3 downloads=$4 policy=$5
   shift 5
@@ -167,6 +170,7 @@ install_case() {
   local status=0
   env -i PATH="$path" HOME="$work" CASE="$case_dir" FIXTURES="$fixtures" \
     PLAYWRIGHT_DIR="$work/playwright" UPDATE_FAILS="${UPDATE_FAILS:-}" \
+    OS_RELEASE="$work/os-release-${DISTRO:-ubuntu}" \
     bash "$root/scripts/$script" "$@" > "$case_dir/out.log" 2>&1 || status=$?
   local error got
   error=$(grep '^::error::' "$case_dir/out.log" | tail -1 || true)
@@ -189,6 +193,8 @@ install_case "ffmpeg, Ubuntu sources, a fast failure: retried" ci_install_ffmpeg
   "apt could not fetch ffmpeg after two attempts" 2 "$with_ubuntu"
 install_case "ffmpeg, apt-cache cannot say: retried" ci_install_ffmpeg.sh \
   "apt could not fetch ffmpeg after two attempts" 2 -
+DISTRO=debian install_case "ffmpeg in Debian (release.yml), no o=Ubuntu: retried" ci_install_ffmpeg.sh \
+  "apt could not fetch ffmpeg after two attempts" 2 "$microsoft_only"
 UPDATE_FAILS=1 install_case "ffmpeg, apt-get update failed: retried, sources not asked" ci_install_ffmpeg.sh \
   "apt could not fetch ffmpeg after two attempts" 0 "$microsoft_only"
 install_case "browsers, no Ubuntu sources (48464197344's apt)" ci_install_playwright.sh \

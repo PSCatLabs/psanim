@@ -50,9 +50,12 @@ timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
 # True when apt's package lists name no Ubuntu archive (a release whose
 # origin is Ubuntu). Asked only after `apt-get update` succeeded and the
 # download then failed fast, so a wrong answer cannot fail a good install;
-# when apt-cache cannot say, false.
+# when apt-cache cannot say, false. Only on Ubuntu: release.yml runs the
+# ffmpeg script in a Debian container too, whose archive is o=Debian.
+# (OS_RELEASE: another os-release file, for scripts/ci_rerun_test.sh.)
 no_ubuntu_sources() {
   local policy
+  grep -qx 'ID=ubuntu' "${OS_RELEASE:-/etc/os-release}" 2>/dev/null || return 1
   policy=$(apt-cache policy 2>/dev/null) || return 1
   ! grep -Eq '(^|[ ,])o=Ubuntu(,|$)' <<< "$policy"
 }
