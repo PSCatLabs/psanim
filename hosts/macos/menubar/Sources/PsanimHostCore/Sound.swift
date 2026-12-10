@@ -113,28 +113,38 @@ public enum SoundTiming {
 
     /// The time a sound made by the tick at movie time `t` plays, for a
     /// frame of movie time `frameTime` shown at `shown`, a surface drawing
-    /// a frame every `interval` seconds: `shown + interval - (frameTime -
-    /// t)`, never before `shown` nor after `shown + interval`. Anchored to
-    /// this frame, never the last, so a frame drawn on waking does not wait
-    /// out the gap. Nil when the sound is stale: older than the frame by
-    /// more than 0.25 s, or than one interval when that is longer (a
-    /// widget drawing twice a second still sounds).
-    public static func playTime(t: Double, frameTime: Double, shown: Double, interval: Double) -> Double? {
+    /// a frame every `interval` seconds: the rule `render` follows (#475,
+    /// `docs/cli.md`, "Sounds a movie makes"), one frame interval after
+    /// the tick and never before the frame that shows it, put on this
+    /// frame's clock: `shown + max(0, lag - (frameTime - t))`, where `lag`
+    /// is the interval, less one tick (`tickInterval`) for a persistent
+    /// movie, whose tick paints the frame at its own time (so a tick on
+    /// its frame plays with it). Anchored to this frame, never the last, so
+    /// a frame drawn on waking does not wait out the gap. Never after
+    /// `shown + interval`. Nil when the sound is stale: older than the
+    /// frame by more than 0.25 s, or than one interval when that is longer
+    /// (a widget drawing twice a second still sounds).
+    public static func playTime(t: Double, frameTime: Double, shown: Double, interval: Double,
+                                tickInterval: Double = 0) -> Double?
+    {
         let d = max(0, interval)
         let age = frameTime - t
         if age > max(staleAfter, d) { return nil }
-        return min(shown + d, max(shown, shown + d - age))
+        let lag = max(0, d - max(0, tickInterval))
+        return min(shown + d, shown + max(0, lag - age))
     }
 
     /// The sounds of one frame to play, with their times: catch-up sounds
     /// and stale ones left out (counted in `dropped`).
-    public static func schedule(_ sounds: [SoundEvent], frameTime: Double, shown: Double, interval: Double)
-        -> (play: [(SoundEvent, Double)], dropped: Int)
+    public static func schedule(_ sounds: [SoundEvent], frameTime: Double, shown: Double, interval: Double,
+                                tickInterval: Double = 0) -> (play: [(SoundEvent, Double)], dropped: Int)
     {
         var play: [(SoundEvent, Double)] = []
         var dropped = 0
         for s in sounds where !s.catchup {
-            if let at = playTime(t: s.t, frameTime: frameTime, shown: shown, interval: interval) {
+            if let at = playTime(t: s.t, frameTime: frameTime, shown: shown, interval: interval,
+                                 tickInterval: tickInterval)
+            {
                 play.append((s, at))
             } else {
                 dropped += 1

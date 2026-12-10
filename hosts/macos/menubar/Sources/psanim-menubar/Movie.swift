@@ -126,7 +126,8 @@ final class Movie {
         return MovieMeta(
             timing: MovieTiming(
                 duration: num("duration"), fps: num("fps"),
-                loop: (m["loop"] as? Bool) ?? false, pure: (m["mode"] as? String ?? "pure") == "pure"),
+                loop: (m["loop"] as? Bool) ?? false, pure: (m["mode"] as? String ?? "pure") == "pure",
+                persistent: (m["mode"] as? String) == "persistent", tickRate: num("tick_rate")),
             pixelWidth: Int(num("pixel_width")), pixelHeight: Int(num("pixel_height")),
             title: m["title"] as? String ?? "", unitWidth: num("width"), unitHeight: num("height"))
     }

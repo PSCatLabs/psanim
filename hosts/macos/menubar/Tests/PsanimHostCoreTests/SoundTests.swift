@@ -77,6 +77,44 @@ private func widget(_ sound: String) throws -> WidgetConfig {
     #expect(SoundTiming.playTime(t: 2.5, frameTime: 2, shown: 100, interval: d) == 100 + d)
 }
 
+@Test func aPersistentMoviesTickSoundsOnTheFrameItPaints() {
+    // The rule `render` follows (#475): a persistent movie's tick paints
+    // the frame at its own time, so its sound plays with that frame.
+    let d = 1.0 / 30
+    // One tick a frame: the tick at the frame's own time plays on it.
+    #expect(SoundTiming.playTime(t: 2, frameTime: 2, shown: 100, interval: d, tickInterval: d) == 100)
+    // 60 ticks over 30 frames: lag is half a frame; the frame's two ticks
+    // (1/60 apart) play 1/60 apart, the newer half a frame after the picture.
+    let older = SoundTiming.playTime(t: 2 - 1.0 / 60, frameTime: 2, shown: 100, interval: d, tickInterval: 1.0 / 60)!
+    let newer = SoundTiming.playTime(t: 2, frameTime: 2, shown: 100, interval: d, tickInterval: 1.0 / 60)!
+    #expect(abs(older - 100) < 1e-12)
+    #expect(abs(newer - (100 + 1.0 / 60)) < 1e-12)
+    // A simulation (no tick interval) keeps the full frame's lag, as before.
+    #expect(SoundTiming.playTime(t: 2, frameTime: 2, shown: 100, interval: d) == 100 + d)
+}
+
+/// The live rule on a frame's own clock is the render's rule (#475,
+/// `mix::place`: max(t + lag, frame time)) shifted by shown − tF.
+@Test func theLiveRuleIsTheRendersRule() {
+    let fps = 24.0, tickRate = 10.0
+    for persistent in [false, true] {
+        let lag = 1 / fps - (persistent ? 1 / tickRate : 0)
+        for k in 0..<40 {
+            let t = Double(k) / tickRate
+            // The first frame that shows the tick: at its time when it
+            // paints its own frame, else the first frame after it.
+            let f = persistent ? (t * fps - 1e-9).rounded(.up) : (t * fps + 1e-9).rounded(.down) + 1
+            let tF = f / fps
+            let render = max(t + lag, tF)
+            let shown = 500.0
+            guard let live = SoundTiming.playTime(t: t, frameTime: tF, shown: shown, interval: 1 / fps,
+                                                  tickInterval: persistent ? 1 / tickRate : 0)
+            else { Issue.record("dropped"); continue }
+            #expect(abs((live - shown) - (render - tF)) < 1e-9, "persistent \(persistent) tick \(k)")
+        }
+    }
+}
+
 @Test func aFramesTicksKeepTheirSpacing() {
     // A surface drawing 15 frames a second over a movie of 60 ticks: four
     // ticks a frame, each sound 1/60 s after the last (D is the surface's

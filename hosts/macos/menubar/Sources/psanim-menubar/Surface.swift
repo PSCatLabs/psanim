@@ -103,9 +103,10 @@ final class Surface {
     /// sounds are read and passed to `onSounds`.
     var soundOn = false
     /// Each frame drawn while `soundOn`: its sounds (often none), its movie
-    /// time and the surface's frame interval (seconds), on the main thread
-    /// as its picture is put up.
-    var onSounds: (([SoundEvent], Double, Double) -> Void)?
+    /// time, the surface's frame interval and, for a persistent movie, its
+    /// tick interval (else 0), in seconds, on the main thread as its
+    /// picture is put up.
+    var onSounds: (([SoundEvent], Double, Double, Double) -> Void)?
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
@@ -316,6 +317,7 @@ final class Surface {
         let wantReads = watchReads
         let wantSounds = soundOn
         let interval = 1 / p.fps
+        let tickInterval = p.timing.persistent && p.timing.tickRate > 0 ? 1 / p.timing.tickRate : 0
         queue.async { [weak self] in
             for (k, t, v) in readings { movie.recordSignal(k, at: t, v) }
             if let prefix {
@@ -396,7 +398,7 @@ final class Surface {
                     }
                     // Its sounds, timed from now: the picture is up (every
                     // frame, for the timing stats, with sounds or none).
-                    if self.soundOn { self.onSounds?(sounds, at, interval) }
+                    if self.soundOn { self.onSounds?(sounds, at, interval, tickInterval) }
                 case .failure(let e):
                     if e.kind == "timeout" || poisoned {
                         // Dropped, and closed on the queue, not here.

@@ -621,9 +621,13 @@ same file.
   output, unstructured and unvalidated, and `render` ignores it: fine
   for a prototype, not as the contract.
 - **When.** A render runs the ticks up to this frame's time `tF`, so a
-  sound of tick time `t` is played at `shown(F) + D - (tF - t)`, where
-  `D` is one frame interval (33 ms at 30 fps, 17 at 60), and never
-  before `shown(F)`. The time is anchored to this frame, never the one
+  sound of tick time `t` is played at `shown(F) + max(0, L - (tF - t))`,
+  where `L` is one frame interval `D` (33 ms at 30 fps, 17 at 60), less
+  one tick for a persistent movie, whose tick paints the frame at its own
+  time: never before `shown(F)`. It is `render`'s rule (#475: a frame
+  interval after the tick, never before the frame that first shows it),
+  put on the frame's clock, so a film and its widget agree; with one tick
+  a frame, a persistent movie's sound plays on the frame its tick paints. The time is anchored to this frame, never the one
   before. A frame drawn on waking from `stepsettled` sleep may come
   seconds after the last, and a press's sound must not wait that long.
   In steady running, `tF - t` lies within one frame, so a sound is at

@@ -161,7 +161,7 @@ final class Widget: NSObject, NSPopoverDelegate {
                 self?.fullScreenMenuItems(defaultScreen: d?.window.screen) ?? []
             }
             d.soundItems = { [weak self] in self?.soundMenuItems() ?? [] }
-            d.surface.onSounds = { [weak self] s, t, i in self?.sounds(s, frameTime: t, interval: i) }
+            d.surface.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
             desk = d
         }
     }
@@ -268,10 +268,11 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     /// A frame of the sounding surface, as its picture goes up, and its
     /// sounds: each at its time on the sound out's clock (docs/audio.md, "Live").
-    private func sounds(_ s: [SoundEvent], frameTime: Double, interval: Double) {
+    private func sounds(_ s: [SoundEvent], frameTime: Double, interval: Double, tickInterval: Double) {
         guard let out = soundOut, out.running, !muted else { return }
         let shown = CACurrentMediaTime()
-        let (play, dropped) = SoundTiming.schedule(s, frameTime: frameTime, shown: shown, interval: interval)
+        let (play, dropped) = SoundTiming.schedule(s, frameTime: frameTime, shown: shown, interval: interval,
+                                                   tickInterval: tickInterval)
         soundStats.frame(shown: shown, frameTime: frameTime, plays: play.map(\.1), dropped: dropped)
         out.play(play)
     }
@@ -569,7 +570,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             updateStatus()
         }
         f.onImage = { [weak self] _ in self?.updateStatus() }
-        f.surface.onSounds = { [weak self] s, t, i in self?.sounds(s, frameTime: t, interval: i) }
+        f.surface.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
         f.drawWhenOccluded = fullScreenWhenOccluded
         fullScreen = f
         onFullScreenChange?()
@@ -588,7 +589,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             let p = Surface(kind: .panel, widget: config, host: host,
                             heightPx: Int((panelHeightPoints * scale).rounded()))
             p.onImage = { [weak self] img, _, err in self?.showPanel(img, err) }
-            p.onSounds = { [weak self] s, t, i in self?.sounds(s, frameTime: t, interval: i) }
+            p.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
             p.pointerOnScreen = { [weak self] in
                 guard let v = self?.panelImage, let w = v.window, let size = v.image?.size else { return nil }
                 let box = w.convertToScreen(v.convert(v.bounds, to: nil))
