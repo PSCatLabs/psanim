@@ -2374,6 +2374,24 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let v = ctx.borrow().ask(Probe::Floor(name, step));
         push_answer(i, v)
     });
+    // /name step lo hi signalclamp -> v     the signal now, its part past
+    // the last multiple of step held between lo and hi: exact inside that
+    // window of each step, still outside it (#420).
+    reg(interp, ctx, "signalclamp", |i, ctx| {
+        let hi = i.pop_f64()?;
+        let lo = i.pop_f64()?;
+        let step = i.pop_f64()?;
+        let name = i.pop_name()?;
+        if !(step.is_finite() && step > 0.0 && lo >= 0.0 && lo <= hi && hi <= step) {
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "signalclamp wants a positive step and 0 <= lo <= hi <= step: /clock 1 0 0.12 signalclamp",
+            );
+        }
+        let v = ctx.borrow().ask(Probe::Clamp(name, step, lo, hi));
+        push_answer(i, v)
+    });
     // /name dt signalago -> v     the signal dt seconds before now.
     reg(interp, ctx, "signalago", |i, ctx| {
         let dt = i.pop_f64()?;

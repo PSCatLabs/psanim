@@ -411,14 +411,17 @@ records the reads as the frame runs (`crates/psanim/src/reads.rs`):
   sleeps until the window opens or closes. Nested in another scope or
   inside a component they read the clock.
 - **Placing a component** in the movie's own scene keeps only whether the instance is drawn (before its `/At`, past its end), not the clock: its own reads count, so a still instance sleeps (inside a time scope or another component, placing reads the clock).
-- **The inputs.** `signal`, `signalfloor`, `signalago`, `signalat`, `signalseries`,
+- **The inputs.** `signal`, `signalfloor`, `signalclamp`, `signalago`, `signalat`, `signalseries`,
   `signalbetween`, `hassignal`, `sinceevent` and `eventcount` are each
   kept with the answer they gave (a series with every reading, compared
   exactly), up to 4096 different reads a frame: a read already kept with
   the same answer (a loop going round a few signals) is kept once.
   `signalfloor` keeps the value rounded down to its step, so a clock
   showing whole seconds reads a new value once a second though the host
-  sets the signal every frame. To decide, the engine asks each again, against the signals and
+  sets the signal every frame. `signalclamp` keeps it exact inside a
+  window of each step and at the window's edge outside it (#420), so a
+  ticking second hand reads a new value while it ticks and the same one
+  until the next second. To decide, the engine asks each again, against the signals and
   events as they are now and at the new time, exactly as the word would.
   So `/build signal` on a held value answers the same at any time;
   `/click eventcount` stays the same until a click lands; `/click
@@ -485,6 +488,30 @@ After, none of the frames drawn had the same pixels as the one before:
 each was a visible change, and each still clock drew as many as its
 picture changed before.
 
+The analog and morphing clocks (#420), measured the same way (six
+clocks in the menu bar, 3fc2b16 against this change), frames drawn a
+second, and of them how many had the same pixels as the one before:
+
+| Clock | Before: drawn, same | After: drawn, same |
+|---|---|---|
+| `clock-analog`, ticking | 29.1, 19.2 | 4.90, 0.12 |
+| `clock-analog`, `/Second /none` | 30.0, 23.4 | 0.98, 0 |
+| `clock-analog`, `/Second /sweep` | 30.0, 0.93 | 30.0, 0.93 |
+| `clock-morph` | 30.0, 11.0 | 18.95, 0 |
+| `clock-morph`, blinking colons | 30.0, 11.0 | 18.95, 0 |
+| `clock-morph`, minutes | 30.0, 29.7 | 0.31, 0 |
+
+They read the clock with `signalclamp`: the analog clock exactly for the
+tick's 0.12 s (the minute and hour hands move with it and stand for the
+rest of the second), the morphing clock exactly while a digit melts.
+Before, the ticking analog clock had about 10 frames a second with new
+pixels, most of them its minute hand gliding by a fraction of a pixel;
+now its hands step once a second with the tick. At the menu bar's 20
+points the last frames of the tick's overshoot sometimes come out the
+same (0.12 a second). The morphing clock draws the same pictures as
+before (byte-identical renders on the signal), and only those. A sweep
+moves all the time and draws every frame.
+
 What it relies on: a frame is a function of its time and inputs, which
 is the contract of a pure movie. A frame that reads a file, or keeps
 state in global VM from one frame to the next, is assumed unchanged when
@@ -501,14 +528,16 @@ clock that wakes once a second allocates none.
 
 What it does not do:
 
-- **Clocks that move within a second draw at their fps.** The `clock`
+- **Clocks that move all the time draw at their fps.** The `clock`
   signal is set to the second with its fraction every frame. The digital
   clock and the LED sign with `/Scroll 0` read it with `signalfloor`, as
-  finely as they show it, so they draw once per visible change (#181):
-  in the macOS host at 30 fps, see the measurement below. The analog
-  clock (its gliding minute hand, the second hand's overshoot), the
-  morphing clock (its melt) and a scrolling LED sign move within the
-  second and still draw at their `fps`.
+  finely as they show it, so they draw once per visible change (#181);
+  the analog clock reads it exactly only during its tick and the
+  morphing clock only during its melt, with `signalclamp` (#420): in the
+  macOS host at 30 fps, see the measurements above. An analog clock
+  with a sweeping second hand and a scrolling LED sign move all the
+  time and draw at their `fps`. On the movie's own clock (no `/Signal`)
+  the clocks draw every frame.
 - **Comparing pixels after rendering** costs the render and saves only
   the copy to the canvas. The macOS host does it anyway, so an identical
   image is never set on the menu-bar button.

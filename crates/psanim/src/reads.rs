@@ -86,6 +86,11 @@ pub(crate) enum Probe {
     /// `/name step signalfloor`: the value at the moment, rounded down to a
     /// multiple of step (positive), so the read changes only when that does.
     Floor(String, f64),
+    /// `/name step lo hi signalclamp`: the value at the moment, its part
+    /// past the last multiple of step held between lo and hi (`0 <= lo <=
+    /// hi <= step`), so the read is exact inside that window of each step
+    /// and still outside it (#420).
+    Clamp(String, f64, f64, f64),
     /// `/name t signalat`: a fixed time, so only the track matters.
     At(String, f64),
     /// `/name span n signalseries`.
@@ -268,6 +273,16 @@ impl Probe {
             Probe::Floor(name, step) => {
                 Answer::Real((signals.value(name, g).unwrap_or(0.0) / step).floor() * step)
             }
+            Probe::Clamp(name, step, lo, hi) => {
+                let v = signals.value(name, g).unwrap_or(0.0);
+                let base = (v / step).floor() * step;
+                // `clamp` panics on a NaN bound: a value that is not finite
+                // is given as it is.
+                if !base.is_finite() {
+                    return Answer::Real(v);
+                }
+                Answer::Real(v.clamp(base + lo, base + hi))
+            }
             Probe::At(name, t) => Answer::Real(signals.value(name, *t).unwrap_or(0.0)),
             Probe::Series(name, span, n) => Answer::Reals(
                 signals
@@ -336,6 +351,12 @@ impl Probe {
                 bits(h, v);
                 k.hash(h);
             }
+            Probe::Clamp(n, s, a, b) => {
+                n.hash(h);
+                bits(h, s);
+                bits(h, a);
+                bits(h, b);
+            }
             Probe::Between(n, a, b, k) => {
                 n.hash(h);
                 bits(h, a);
@@ -376,6 +397,7 @@ impl Probe {
             Probe::Signal(n)
             | Probe::Ago(n, _)
             | Probe::Floor(n, _)
+            | Probe::Clamp(n, _, _, _)
             | Probe::At(n, _)
             | Probe::Series(n, _, _)
             | Probe::Between(n, _, _, _)
@@ -719,7 +741,7 @@ pub struct FrameReads {
     /// scope that decides by the time what runs, a component's clock and
     /// the like.
     pub time: bool,
-    /// The signals it read (`signal`, `signalfloor`, `signalago`, `signalat`, `signalseries`,
+    /// The signals it read (`signal`, `signalfloor`, `signalclamp`, `signalago`, `signalat`, `signalseries`,
     /// `signalbetween`, `hassignal`), by name, sorted; a bank read with
     /// `signalbank` is listed by its prefix (`audio.band`).
     pub signals: Vec<String>,
@@ -732,7 +754,41 @@ pub struct FrameReads {
 
 #[cfg(test)]
 mod tests {
-    use super::Answer;
+    use super::{Answer, Probe};
+    use crate::signals::Signals;
+
+    /// #420: `signalclamp` is exact inside its window of each step and the
+    /// window's edge outside it, bit for bit the same all through the hold;
+    /// with `lo = hi = 0` it is `signalfloor`.
+    #[test]
+    fn a_clamped_read_is_exact_in_its_window_and_still_outside() {
+        let at = |v: f64, p: &Probe| {
+            let mut s = Signals::default();
+            s.set("clock", v);
+            p.ask(&s, 0.0)
+        };
+        let tick = Probe::Clamp("clock".into(), 1.0, 0.0, 0.12);
+        assert!(at(3600.05, &tick).same(&Answer::Real(3600.05)));
+        let held = at(3600.2, &tick);
+        assert!(held.same(&Answer::Real(3600.0 + 0.12)));
+        assert!(at(3600.5, &tick).same(&held));
+        assert!(at(3600.999, &tick).same(&held));
+        assert!(!at(3601.01, &tick).same(&held));
+        // A window at the end of the step: still before it, exact in it.
+        let melt = Probe::Clamp("clock".into(), 1.0, 0.4, 1.0);
+        assert!(at(3600.1, &melt).same(&at(3600.39, &melt)));
+        assert!(at(3600.7, &melt).same(&Answer::Real(3600.7)));
+        // lo = hi = 0 is the floor.
+        let none = Probe::Clamp("clock".into(), 60.0, 0.0, 0.0);
+        let floor = Probe::Floor("clock".into(), 60.0);
+        for v in [3600.0, 3601.5, 3659.99, 3660.0, -0.5] {
+            assert!(at(v, &none).same(&at(v, &floor)), "{v}");
+        }
+        // Not finite: given as it is, no panic.
+        assert!(at(f64::INFINITY, &tick).same(&Answer::Real(f64::INFINITY)));
+        let nan = at(f64::NAN, &tick);
+        assert!(nan.same(&Answer::Real(f64::NAN)));
+    }
 
     /// #181: answers are compared bit for bit, every reading of a series.
     #[test]

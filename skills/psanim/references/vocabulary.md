@@ -808,6 +808,12 @@ The value of the host's signal name at the current movie time; 0 if there is non
 
 `/name signal` rounded down to a multiple of step (positive): `/clock 1 signalfloor` is the time of day in whole seconds. To a live host it is a read that changes only when the rounded value does, so a frame that reads a signal only this way sleeps between steps (`Movie::unchanged_at`) though the host sets the signal every frame: a clock showing whole seconds draws once a second.
 
+### `signalclamp`
+
+`/name step lo hi  signalclamp  num`
+
+`/name signal` with its part past the last multiple of step held between lo and hi (0 <= lo <= hi <= step): exact inside that window of each step, the window's nearer edge outside it. For a picture that moves for part of each step and holds for the rest: `/clock 1 0 0.12 signalclamp` is the time of day exactly in the first 0.12 s of each second and the second plus 0.12 for the rest of it, so a ticking second hand draws while it ticks and a live host sleeps until the next second. With lo = hi = 0 it is `signalfloor`.
+
 ### `sinceevent`
 
 `/name  sinceevent  seconds`

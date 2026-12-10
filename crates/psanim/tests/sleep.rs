@@ -926,14 +926,16 @@ fn a_frame_reading_64_bands_sleeps_when_none_changed() {
 
 /// #181: the catalog's still clocks read the `clock` signal only as finely
 /// as they show it (`signalfloor`), so a host that sets it every frame
-/// gets one drawn frame per visible change.
+/// gets one drawn frame per visible change. #420: the analog clock's tick
+/// and the morphing clock's melt read it exactly only while they move
+/// (`signalclamp`) and sleep for the rest of the second.
 #[test]
 fn a_clock_on_the_signal_sleeps_until_its_picture_changes() {
     // (entry, params, clock values each frame, whether each is unchanged
     // from the one before)
     type Case = (
         &'static str,
-        &'static [(&'static str, f64)],
+        &'static [(&'static str, &'static str)],
         &'static [(f64, bool)],
     );
     let cases: &[Case] = &[
@@ -951,7 +953,7 @@ fn a_clock_on_the_signal_sleeps_until_its_picture_changes() {
         ),
         (
             "clock-digital",
-            &[("Blink", 0.0)],
+            &[("Blink", "0")],
             &[
                 (3600.1, false),
                 (3600.6, true),
@@ -961,7 +963,7 @@ fn a_clock_on_the_signal_sleeps_until_its_picture_changes() {
         ),
         (
             "clock-digital",
-            &[("Blink", 0.0), ("Seconds", 0.0)],
+            &[("Blink", "0"), ("Seconds", "0")],
             &[
                 (3600.0, false),
                 (3601.0, true),
@@ -971,11 +973,80 @@ fn a_clock_on_the_signal_sleeps_until_its_picture_changes() {
         ),
         (
             "clock-ledsign",
-            &[("Scroll", 0.0)],
+            &[("Scroll", "0")],
             &[(3600.1, false), (3600.8, true), (3601.0, false)],
         ),
         // Scrolling moves on the movie's clock: never asleep.
         ("clock-ledsign", &[], &[(3600.1, false), (3600.2, false)]),
+        // The tick: exact for its first 0.12 s, then held to the next second.
+        (
+            "clock-analog",
+            &[],
+            &[
+                (3600.05, false),
+                (3600.1, false),
+                (3600.2, false),
+                (3600.5, true),
+                (3600.99, true),
+                (3601.03, false),
+                (3601.5, false),
+                (3601.9, true),
+            ],
+        ),
+        // No second hand: the hands step once a second.
+        (
+            "clock-analog",
+            &[("Second", "none")],
+            &[(3600.1, false), (3600.9, true), (3601.0, false)],
+        ),
+        // A sweep moves all the time: never asleep.
+        (
+            "clock-analog",
+            &[("Second", "sweep")],
+            &[(3600.1, false), (3600.2, false)],
+        ),
+        // The melt: the last 0.6 s of each second.
+        (
+            "clock-morph",
+            &[],
+            &[
+                (3600.1, false),
+                (3600.3, true),
+                (3600.39, true),
+                (3600.5, false),
+                (3600.6, false),
+                (3601.0, false),
+                (3601.2, true),
+            ],
+        ),
+        // Without the seconds, the last 0.6 s of each minute.
+        (
+            "clock-morph",
+            &[("Seconds", "0")],
+            &[
+                (3600.5, false),
+                (3601.5, true),
+                (3659.3, true),
+                (3659.5, false),
+                (3659.7, false),
+                (3660.1, false),
+                (3661.0, true),
+            ],
+        ),
+        // Blinking colons dim at the half second, before a short melt.
+        (
+            "clock-morph",
+            &[("Blink", "1"), ("Melt", "0.3")],
+            &[
+                (3600.1, false),
+                (3600.4, true),
+                (3600.5, false),
+                (3600.6, true),
+                (3600.75, false),
+                (3601.1, false),
+                (3601.3, true),
+            ],
+        ),
     ];
     for (name, params, steps) in cases {
         let mut opts = Options {
@@ -985,7 +1056,7 @@ fn a_clock_on_the_signal_sleeps_until_its_picture_changes() {
         opts.params
             .insert("Signal".into(), Param::Text("clock".into()));
         for (k, v) in *params {
-            opts.params.insert((*k).into(), Param::Number(*v));
+            opts.params.insert((*k).into(), Param::parse(v));
         }
         let mut m = Movie::load(psanim::catalog::source(name).unwrap(), &opts).unwrap();
         let mut t = 1.0;

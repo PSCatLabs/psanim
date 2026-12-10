@@ -232,7 +232,10 @@ signal and event it read answers as before. To let a widget sleep:
 
 - Read a signal no finer than the picture shows: `/clock 1 signalfloor`
   is the time of day in whole seconds, so a clock showing seconds draws
-  once a second though the host sets `clock` every frame.
+  once a second though the host sets `clock` every frame. A picture that
+  moves for part of each step and holds for the rest reads it exactly
+  only in that window: `/clock 1 0 0.12 signalclamp` for a second hand
+  that ticks over 0.12 s.
 - A still thing inside `during`, `after` or `before` in the scene, or in
   any scope that only shifts the clock (`delayed`, `looped`), sleeps;
   reading `now` or `progress` inside does not.
