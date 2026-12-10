@@ -418,6 +418,9 @@ The catalog's devices take a face:
 - `/ledmatrix` with `/Font /Diode7` or `/Diode5` lights the face's lamps;
   Diode7's lower case needs a grid 8 rows high for its descenders. Copy in
   capitals never lights that row, so a 7-row sign takes Diode7 as it is.
+  With psanim's own 5-row font (a grid under 7 rows), `/Lower true` sets
+  lower case as lower case, from a table in the entry: x-height 3 rows,
+  e s and g j p q y a row taller. Without it lower case is set as capitals there.
 - `/clock-ledsign` with `/Font /Diode7` shows the time in Diode7's digits.
 
 The face names live in one table at the top of pkpixel, so a rename

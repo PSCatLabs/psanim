@@ -27,6 +27,7 @@
 /Color [0.98 0.84 0.46] param /col exch def            % text colour
 /TitleColor [1 0.93 0.72] param /tcol exch def         % title colour
 /Speed 0 param /speed exch def                         % units a second along the plane; 0 fits the whole text into the entry's 40 s
+/End /gone param dup type /stringtype eq { cvn } if /endat exch def   % with /Speed 0, what the 40 s are fitted to: /gone, the last line is gone in the distance as the entry ends; /fade, it reaches the start of the fade, so the far zone (where the plane slows on screen) takes none of the clock and the entry ends with text in view. A flat plane (/Tilt 0) has no fade: /gone
 /Tilt 58 param /tilt exch def                          % degrees the plane leans back: 0 faces you, 90 is a floor
 /Horizon 0.95 param /horizon exch def                  % height of the vanishing point, as a fraction of the frame
 /Fade [0.38 0.6] param /fade exch def                  % fractions of the way up to the vanishing point where the text starts to fade and where it is gone
@@ -99,8 +100,10 @@ paras {
 
 % --- motion -------------------------------------------------------------
 % At time 0 the first line is just below the bottom edge; it travels up the
-% plane at /Speed, or so the last line is gone as the entry ends.
-/travel textheight vgone add def
+% plane at /Speed, or so the last line is gone as the entry ends (or, with
+% /End /fade, so it reaches the fade).
+/vend endat /fade eq flat not and { fade 0 get fdepth tilt sin div } { vgone } ifelse def   % how far along the plane the last line ends
+/travel textheight vend add def
 /speed speed 0 le { travel duration div } { speed } ifelse def
 
 % --- stars --------------------------------------------------------------

@@ -163,8 +163,9 @@ fn fire_seeds_flicker_differently() {
 
 #[test]
 fn fire_stays_inside_its_box_at_the_extremes() {
-    // Tallest, widest, windiest, in both directions, in the right half of a wide movie.
-    for style in ["realistic", "stylized"] {
+    // Tallest, widest, windiest, in both directions, in the right half of a wide movie;
+    // the stylized one also with a thick outline, which adds width.
+    for style in ["realistic", "stylized", "stylized /Outline 0.02"] {
         for wind in ["1", "-1"] {
             let src = format!(
                 "<< /Size [600 400] /Duration 4 /FPS 10 /Background /transparent >> animation
@@ -191,6 +192,47 @@ fn fire_stays_inside_its_box_at_the_extremes() {
             }
         }
     }
+}
+
+#[test]
+fn fire_takes_a_colour_of_its_own_and_an_outline() {
+    let at = |style: &str, params: &str, t: f64| {
+        fire_movie(style, 3, params, 9)
+            .render_at(t)
+            .unwrap()
+            .premultiplied
+            .to_vec()
+    };
+    // /Color makes the ramp: a blue flame is mostly blue.
+    let px = at("realistic", "/Color [0.2 0.5 1]", 1.2);
+    let (mut blue, mut lit) = (0, 0);
+    for p in px.as_chunks::<4>().0 {
+        if p[0].max(p[1]).max(p[2]) > 60 {
+            lit += 1;
+            if p[2] >= p[0] {
+                blue += 1;
+            }
+        }
+    }
+    assert!(
+        lit > 500 && blue * 10 > lit * 9,
+        "{blue} of {lit} lit pixels blue"
+    );
+    // /Outline draws on the stylized look only, and still loops exactly.
+    let plain = at("stylized", "", 1.3);
+    let outlined = at("stylized", "/Outline 0.012", 1.3);
+    assert!(
+        mean_diff(&plain, &outlined) > 0.1,
+        "the outline drew nothing"
+    );
+    assert!(
+        outlined == at("stylized", "/Outline 0.012", 5.3),
+        "the outline does not loop"
+    );
+    assert!(
+        at("realistic", "/Outline 0.012", 1.3) == at("realistic", "", 1.3),
+        "the realistic look took an outline"
+    );
 }
 
 #[test]
@@ -558,6 +600,147 @@ fn the_pixel_font_sets_text_exactly() {
     // Five rows use the lower font; lower case falls back to capitals there.
     assert_eq!(still("a", 5), still("A", 5));
     assert!(still("a", 5).iter().any(|r| r.contains('#')));
+}
+
+#[test]
+fn the_five_row_font_has_lower_case_when_asked() {
+    // The table in the entry: 26 letters, each 5 rows, none ragged.
+    let src = psanim::catalog::source("ledmatrix").unwrap();
+    let table = src
+        .split("/.lower5 [")
+        .nth(1)
+        .and_then(|t| t.split("] def").next())
+        .expect("the lower case table");
+    let mut letters = Vec::new();
+    for line in table.lines().filter(|l| l.trim_start().starts_with("[ (")) {
+        let strings: Vec<&str> = line
+            .split('(')
+            .skip(1)
+            .map(|p| p.split(')').next().unwrap())
+            .collect();
+        let rows = &strings[1..];
+        assert_eq!(rows.len(), 5, "{line}");
+        assert!(
+            rows.iter().all(|r| r.len() == rows[0].len()),
+            "ragged: {line}"
+        );
+        assert!(
+            rows.iter().all(|r| r.chars().all(|c| c == '.' || c == '#')),
+            "{line}"
+        );
+        letters.push(strings[0].to_string());
+    }
+    let want: Vec<String> = ('a'..='z').map(String::from).collect();
+    assert_eq!(letters, want);
+    // Set on the grid: each lower case letter is its own picture, not its capital's.
+    let still = |t: &str, lower: bool| {
+        let mut extra = vec![("Text", text(t)), ("Effect", text("static"))];
+        if lower {
+            extra.push(("Lower", psanim::Param::Number(1.0)));
+        }
+        led_rows(7, 5, &extra, 0.1)
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for c in 'a'..='z' {
+        let lo = still(&c.to_string(), true);
+        assert!(
+            lo != still(&c.to_ascii_uppercase().to_string(), true),
+            "{c} is its capital"
+        );
+        assert!(lo.iter().any(|r| r.contains('#')), "{c} is blank");
+        assert!(seen.insert(lo), "{c} looks like another letter");
+    }
+    assert_eq!(
+        still("a", true),
+        ["...", "...", ".##", "#.#", ".##"].map(|r| format!("..{r}.."))
+    );
+    // Capitals and the 7-row font are as they were.
+    assert_eq!(still("A", true), still("A", false));
+    let tall = |lower: bool| {
+        let mut extra = vec![("Text", text("ag")), ("Effect", text("static"))];
+        if lower {
+            extra.push(("Lower", psanim::Param::Number(1.0)));
+        }
+        led_rows(14, 7, &extra, 0.1)
+    };
+    assert_eq!(tall(true), tall(false));
+}
+
+#[test]
+fn a_held_message_wider_than_the_grid_pans_across_it_when_asked() {
+    let wide = "WIDER THAN IT";
+    let movie = |overflow: &str| {
+        raw_led(
+            12,
+            5,
+            &[
+                ("Text", text(wide)),
+                ("Effect", text("static")),
+                ("Overflow", text(overflow)),
+                ("Speed", psanim::Param::Number(20.0)),
+            ],
+        )
+    };
+    let picture = |m: &mut Movie, t: f64| m.render_at(t).unwrap().premultiplied.to_vec();
+    let (mut clip, mut pan) = (movie("clip"), movie("scroll"));
+    // It starts where /clip does, and holds there a moment.
+    assert!(picture(&mut pan, 0.1) == picture(&mut clip, 0.1));
+    assert!(picture(&mut pan, 0.5) == picture(&mut clip, 0.1));
+    // Its hold is long enough to pan the whole width at /Speed, with a pause at each end.
+    let font = |t: &str| led_rows(80, 5, &[("Text", text(t)), ("Effect", text("static"))], 0.1);
+    let width = font(wide)
+        .iter()
+        .map(|r| r.trim_end_matches('.').len())
+        .max()
+        .unwrap()
+        - font(wide)
+            .iter()
+            .map(|r| r.len() - r.trim_start_matches('.').len())
+            .min()
+            .unwrap();
+    let hold = (width as f64 - 12.0) / 20.0 + 1.2;
+    let dur = pan.meta().duration;
+    assert!(
+        (dur - (hold + 0.4)).abs() < 1e-9,
+        "duration {dur}, hold {hold}"
+    );
+    // At the end of the hold it shows the message's last columns, its end at the grid's right edge.
+    let end = led_rows(
+        12,
+        5,
+        &[
+            ("Text", text(wide)),
+            ("Effect", text("static")),
+            ("Overflow", text("scroll")),
+            ("Speed", psanim::Param::Number(20.0)),
+        ],
+        hold - 0.1,
+    );
+    assert!(end.iter().any(|r| r.ends_with('#')), "{end:?}");
+    assert!(
+        end != led_rows(
+            12,
+            5,
+            &[("Text", text(wide)), ("Effect", text("static"))],
+            0.1
+        )
+    );
+    // And the loop closes exactly.
+    assert!(picture(&mut pan, 0.0) == picture(&mut pan, dur));
+    // A message that fits does not move.
+    let fits = |o: &str, t: f64| {
+        led_rows(
+            12,
+            5,
+            &[
+                ("Text", text("HI")),
+                ("Effect", text("static")),
+                ("Overflow", text(o)),
+            ],
+            t,
+        )
+    };
+    assert_eq!(fits("scroll", 1.5), fits("clip", 1.5));
 }
 
 #[test]
@@ -930,6 +1113,64 @@ fn theme_given_as_text_selects_the_theme() {
             Movie::load(src, &opts).unwrap_or_else(|e| panic!("/{entry} Theme=(paper): {e}"));
         m.render_at(0.5).unwrap();
     }
+}
+
+// ---- /terminal ----------------------------------------------------------------
+
+#[test]
+fn a_terminal_switches_off_at_the_end_when_asked() {
+    let base = "/Session [ [/type (ls)] [/out (ok)] ] /Bezel false /Grain 0 /Hold 0.5";
+    let movie = |extra: &str| {
+        let src = format!(
+            "/t /terminal << /Seed 1 /Params << {base} {extra} >> >> instance
+             /d /t componentduration def
+             << /Size [480 360] /Duration d /FPS 10 /Background [0 0 0] >> animation
+             /scene {{ /t << /Box [0 0 480 360] >> place }} def"
+        );
+        Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let mut on = movie("");
+    let mut off = movie("/PowerOff 1.2");
+    let (d_on, d_off) = (on.meta().duration, off.meta().duration);
+    assert!((d_off - d_on - 1.2).abs() < 1e-9, "{d_on} then {d_off}");
+    // Up to the hold's end it is the same picture; at the very end the screen is dark.
+    let brightest = |px: &[u8]| px.as_chunks::<4>().0.iter().map(|p| p[1]).max().unwrap();
+    let held = on.render_at(d_on - 0.05).unwrap().premultiplied.to_vec();
+    assert!(held == off.render_at(d_on - 0.05).unwrap().premultiplied.to_vec());
+    assert!(brightest(&held) > 120, "the held screen shows no text");
+    let last = off.render_at(d_off).unwrap().premultiplied.to_vec();
+    assert!(
+        brightest(&last) < 20,
+        "the last frame is not dark: {}",
+        brightest(&last)
+    );
+    // Halfway through it is a bright line across the middle, and dark above it.
+    let mid = off.render_at(d_on + 0.75).unwrap();
+    let row = |y: usize| &mid.premultiplied[y * 480 * 4..(y + 1) * 480 * 4];
+    assert!(brightest(row(180)) > 150 && brightest(row(90)) < 20);
+}
+
+// ---- /crawl -------------------------------------------------------------------
+
+#[test]
+fn a_crawl_can_end_as_its_last_line_reaches_the_fade() {
+    let at = |end: &str, t: f64| {
+        let src = format!(
+            "<< /Size [320 180] /Duration 40 /FPS 10 /Background [0 0 0] >> animation
+             /c /crawl << /Params << /Stars 0 /End {end} >> >> instance
+             /scene {{ /c << /Box [0 0 320 180] >> place }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        m.render_at(t).unwrap().premultiplied.to_vec()
+    };
+    let lit = |px: &[u8]| px.as_chunks::<4>().0.iter().filter(|p| p[0] > 60).count();
+    // Fitted to the fade, the last lines are still there to read as the entry ends;
+    // fitted to the vanishing (the default), they are gone.
+    assert!(lit(&at("/fade", 39.9)) > 100, "{}", lit(&at("/fade", 39.9)));
+    assert!(lit(&at("/gone", 39.9)) < 5, "{}", lit(&at("/gone", 39.9)));
+    // A name it does not know is the default.
+    assert!(at("/bogus", 20.0) == at("/gone", 20.0));
+    assert!(at("/fade", 20.0) != at("/gone", 20.0));
 }
 
 // ---- /automaton -------------------------------------------------------------
