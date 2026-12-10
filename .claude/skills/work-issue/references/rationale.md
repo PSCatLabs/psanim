@@ -313,7 +313,7 @@ before the advisor call; a throwaway prototype in a scratch worktree is code tha
 shipped, so it is allowed after the gate, cleaned up by exact path. A no-merge dispatch used to
 stop before 8.12, which left the maintainer a PR with CI possibly red or running; it now waits for
 green and stops before 8.13 only. Timing advice has one home (pitfalls "Prototypes and timing"),
-points at pscat's `bench_compare.sh` and AGENTS.md CPU-time convention, and stays advisory. The
+points at pscat's `bench_compare.sh` and the CPU-time convention in pscat's AGENTS.md, and stays advisory. The
 pitfalls contents list is by section name because line numbers drifted on every edit.
 
 ## Added in #603: owner-merge paths
@@ -408,7 +408,7 @@ visible render change, demo surfaces) moved to `docs/dev/work-issue/`, named by
 `work_issue.references`. The skill keeps the general rules and points at the repo's file at the step
 that needs it. Codex timing became a per-repo setting (`independent_review.codex_timing`), so step
 8.1 understands a third tier answer, `after-merge`. The 8.12 merge-readiness line is unchanged
-byte for byte: `test-merge-ready.sh` (and pscat's `scripts/pr_merge.sh`; psanim has none) extract it from this file.
+byte for byte: `test-merge-ready.sh` (and pscat's `scripts/pr_merge.sh`; psanim has none) extract it from `SKILL.md`.
 
 ## Added in #1590: what psanim's adoption showed
 
