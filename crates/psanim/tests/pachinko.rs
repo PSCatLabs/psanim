@@ -318,13 +318,18 @@ fn abyss(params: &[(&str, f64)], probe: &str) -> Movie {
 
 const ABYSS_PROBE: &str = "\n/scene0 /scene load def\n\
     /scene { scene0 (balls ) print m /Hand get =only ( level ) print level =only \
-    ( hp ) print hp =only ( hits ) print hits =only ( inplay ) print m /World get worldcount =only (\\n) print } def\n";
+    ( hp ) print hp =only ( hits ) print hits =only ( inplay ) print m /World get worldcount =only \
+    ( beaten ) print beatenT =only (\\n) print } def\n";
 
 #[test]
 fn abyss_beats_the_king_in_its_session_and_replays_exactly() {
     let mut m = abyss(&[], ABYSS_PROBE);
     let start = read(&mut m, 0.5);
-    assert_eq!(start, vec![100.0, 1.0, 12.0, 0.0, 0.0], "the opening state");
+    assert_eq!(
+        start,
+        vec![100.0, 1.0, 12.0, 0.0, 0.0, -99.0],
+        "the opening state"
+    );
     let end = read(&mut m, 29.5);
     assert!(
         end[1] >= 2.0,
@@ -341,6 +346,51 @@ fn abyss_beats_the_king_in_its_session_and_replays_exactly() {
         frame(11.4),
         "the same session, the same victory"
     );
+}
+
+#[test]
+fn abyss_brings_the_next_king_back_soon_after_a_win() {
+    // #391: the water was empty for about 5 s after the king was beaten. Now
+    // the next level's king rises 1.5 s after the win and can be struck from
+    // 3 s, so the session's win (about 9.75 s) is followed by level 2, live,
+    // well inside 4 s.
+    let mut m = abyss(&[], ABYSS_PROBE);
+    let mut beaten = None;
+    let mut back = None;
+    for i in 0..=80 {
+        let t = 8.0 + i as f64 * 0.1;
+        let v = read(&mut m, t);
+        match (beaten, v[5] >= 0.0) {
+            (None, true) => beaten = Some(v[5]),
+            (Some(_), false) if v[1] == 2.0 => {
+                back = Some(t);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let beaten = beaten.expect("the king is beaten in the session");
+    let back = back.expect("the next king comes back");
+    assert!(
+        back - beaten <= 3.2,
+        "beaten at {beaten}, back at {back}: the water is empty too long"
+    );
+}
+
+#[test]
+fn abyss_level_two_is_a_different_boss() {
+    // #391: the level-2 boss used to be drawn as level 1's. Drawing the
+    // Kraken as the angler changes nothing at level 1 and changes level 2.
+    let frame = |t: f64, probe: &str| {
+        abyss(&[], probe)
+            .render_at(t)
+            .unwrap()
+            .premultiplied
+            .to_vec()
+    };
+    let angler = "\n/kraken { angler } def\n";
+    assert_eq!(frame(5.0, ""), frame(5.0, angler), "level 1 is the angler");
+    assert_ne!(frame(18.0, ""), frame(18.0, angler), "level 2 is not");
 }
 
 #[test]
