@@ -455,7 +455,10 @@ scripts/visualizer_sheets.sh bars    # out/visualizers/bars-panel.png and bars-c
 ```
 
 `cargo test` runs the same check for every file in the folder, and the
-sleep test above.
+sleep test above. Name the fixture in the file's header, as
+`% Signals: fixture/music.csv` (the line every visualizer has):
+`scripts/compare_renders.sh` plays the file with the recording it names,
+at its panel size and at its menu-bar size.
 
 **Frame time.** A menu-bar widget draws up to 30 frames a second while
 music plays, so measure:
