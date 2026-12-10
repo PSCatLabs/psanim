@@ -27,10 +27,13 @@ if cargo nextest --version >/dev/null 2>&1; then
   # Every workspace member unless the arguments pick (`-p psanim`), as
   # with `cargo test`. With any argument the doctests are left out: run
   # `cargo test --release --doc` for them.
-  cargo nextest run --release --no-fail-fast "$@"
+  # The doctests run even when a test failed, so one run reports both.
+  status=0
+  cargo nextest run --release --no-fail-fast "$@" || status=$?
   if [ "$#" -eq 0 ]; then
-    cargo test --release --doc
+    cargo test --release --doc || status=$?
   fi
+  exit "$status"
 elif [ "${PSANIM_REQUIRE_NEXTEST:-}" = 1 ]; then
   echo "scripts/test.sh: PSANIM_REQUIRE_NEXTEST=1 and cargo-nextest is not installed" >&2
   exit 1

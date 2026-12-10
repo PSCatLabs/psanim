@@ -264,34 +264,34 @@ noise between runners. It was not kept.
 
 **The test binaries side by side (#528).** Since #528 the platform jobs
 run the suite with cargo-nextest (`scripts/test.sh`): every test in a
-process of its own, tests from every binary at once, then the 7 doctests. The
-run phase below is from the release build's `Finished` line to the last
-`test result:` line of the job, from the jobs' logs: 15 green CI runs
-on 2026-12-10 before (48519889102 to 48542479619, pull requests and
-pushes to main) against the two runs of PR #531 (48542817038,
-48544194269). Seconds:
+process of its own, tests from every binary at once, then the 7 doctests.
+The run phase below is from the release build's `Finished` line to the
+last `test result:` line of the job, from the jobs' logs: 14 green CI
+runs on 2026-12-10 before (48519889102 to 48542479619, pull requests and
+pushes to main; not 48526006918, PR #523's line-tables experiment)
+against the two runs of PR #531 (48542817038, 48544194269). Seconds:
 
-| Job | Before: median (range), n=15 | After: run 1, run 2 |
+| Job | Before: median (range), n=14 | After: run 1, run 2 |
 |---|--:|--:|
-| `test` (Linux, 4 vCPU) | 220 (164 to 269) | 197, 154 |
-| `test-macos` (3 vCPU) | 259 (174 to 274) | 199, 157 |
-| `test-windows` (4 vCPU) | 291 (182 to 310) | 170, 176 |
+| `test` (Linux) | 205 (164 to 269) | 197, 154 |
+| `test-macos` | 259 (174 to 274) | 199, 157 |
+| `test-windows` | 265 (182 to 310) | 170, 176 |
 
 The whole `Test` step (the release compile, 65 to 127 s on these runs,
 plus the run phase) took 284 and 220 s on Linux, 313 and 260 on macOS,
 298 and 304 on Windows, against medians of 288, 366 and 426 s over the
-30 green runs before. The two runs' whole CI took 6.8 and 7.1 min
-from creation to `ci-ok`, against a median of 12.5 min (8.5 to 23.1,
-much of the spread the macOS queue) for the 15. Two runs are a small
-sample beside runners whose run phase varies by 100 s.
+30 green runs before. Two runs are a small sample beside runners whose
+run phase varies by 100 s: on Linux both fall inside the range before,
+so its gain cannot be told from the noise; on macOS and Windows both are
+below the median, by 60 to 100 s, and on Windows, the job that
+finishes last, below every one of the 14.
 
-That is about a minute and a half off Windows, the job that finishes
-last, and less elsewhere, not the 3 to 4 minutes #528 hoped for. The
-binaries did not leave the cores idle as much as their one-after-another
-order suggested: each runs its own tests on every core, and the suite
-is CPU-bound. On run 1 the tests' own times add up to 686 s on Linux,
-510 on macOS and 591 on Windows, run in 196, 196 and 169 s: 3.0 to 3.5
-of the cores busy throughout. What nextest removes is each binary's
+That is not the 3 to 4 minutes #528 hoped for. The binaries did not
+leave the cores as idle as their one-after-another order suggested: each
+runs its own tests in parallel, and the suite is CPU-bound. On run 1 the
+tests' own times add up to 686 s on Linux, 510 on macOS and 591 on
+Windows, run in 196, 196 and 169 s: 2.6 to 3.5 tests running at any
+moment on average. What nextest most likely removes is each binary's
 tail, where its last long test ran alone (`templates`, the CLI's
 `visualizers`, `docs`); the slowest single test, `visualizers`' check of
 every visualizer (37 to 45 s), now overlaps the rest. Less work or more

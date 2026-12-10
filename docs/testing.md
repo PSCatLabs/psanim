@@ -28,7 +28,8 @@ installs nextest at a pinned version (`ci.yml`) and sets
 `PSANIM_REQUIRE_NEXTEST=1`, so a runner without it fails rather than
 falling back. Its settings are `.config/nextest.toml`: no retries, so a
 test that fails once fails the run. Arguments go to the runner
-(`scripts/test.sh -p psanim --test docs`). Plain `cargo test --release`
+(`scripts/test.sh -p psanim --test docs`), and with any argument the
+doctests are left out (`cargo test --release --doc` runs them). Plain `cargo test --release`
 runs the same tests, and `release.yml` runs it that way. Since each test
 has a process of its own under nextest and binaries run at the same time, a test
 must not share a fixed path under `CARGO_TARGET_TMPDIR` (`target/tmp`,
