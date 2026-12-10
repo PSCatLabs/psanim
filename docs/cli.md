@@ -343,7 +343,8 @@ declared cut too.
 **Around the beat starts.** A single blank frame where one storyboard beat
 ends and the next begins (the two `inbeat` bodies do not meet) falls
 between the sampled frames. So `check` also renders the five frames around
-each beat start (the first beat's excepted, at most 64 of them), and warns
+each beat start (the first beat's excepted, at most 64 of them; near
+either end of the checked range, the ones inside it), and warns
 on a blank frame there with drawn frames on both sides, naming the frame,
 the time and the beat. A dip to the background on purpose is declared with
 `/Cuts [t]`. The look is bounded like the scan for pops: past about 2
@@ -360,9 +361,10 @@ where its clips start from the frames it renders: each frame that draws a
 reel reports where each of its clips after the first starts (where a
 transition into it begins), in the movie's time, once two different frames
 have drawn it with its clock at the same offset from the movie's. `check` then renders the
-five frames around each of those (at most 64; one within two frames of a
-beat start is looked at there) and warns as for a beat start, naming the
-time the clip starts. The reel's clock is taken to run at the movie's
+five frames around each of those (at most 64; one on a beat start's frame
+is looked at there, and a blank frame the looks around a beat start and a
+clip start near it both find is reported once, for the beat) and warns as
+for a beat start, naming the time the clip starts. The reel's clock is taken to run at the movie's
 pace, which holds in a scope that only shifts the clock (`during`,
 `delayed`, `inbeat` were tried). Where a reel's clock drifts from the
 movie's (a component held with `/After /hold`, `timescaled`, `reversed`,
@@ -373,8 +375,8 @@ start of a reel from the first sampled frame that draws it; a movie with
 history cannot go back, so a clip start before that frame is left out and
 a note says so. The look has its own 2 s limit like the beats', and none
 under `--sweep N`. `--json` has it as `reel_scan` (`clip_starts`, the
-clip starts in the checked range that are not within two frames of a beat
-start; `looked_at`; `ms`); `--all` looks at every frame and skips it.
+clip starts in the checked range after its first frame that are not on a
+beat start's frame; `looked_at`; `ms`); `--all` looks at every frame and skips it.
 
 **Text.** `check` records the text each sampled frame draws (PSCat's
 record of what `show` painted: the string, its font, its em and its box)
