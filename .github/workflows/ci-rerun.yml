@@ -14,11 +14,12 @@
 # when the last attempt runs out of time they fail with an error that
 # starts "install timed out:".
 #
-# A runner whose apt reads no Ubuntu archive at all fails the install in
+# A runner whose apt reads no Ubuntu archive at all fails the download in
 # seconds (runs 48464197344 and 48518305039: only packages.microsoft.com,
-# #551); a retry on that runner reads the same sources, so the install
-# scripts do not retry it and fail with an error that starts "no Ubuntu apt
-# sources:". A rerun gets another runner.
+# #551). Since #567 the install scripts mend such a runner's sources before
+# their second attempt (read again after a wait, then the Ubuntu archive
+# added); only when that does not help do they fail with an error that
+# starts "no Ubuntu apt sources:". A rerun gets another runner.
 #
 # This reruns the failed and cancelled jobs of the run's first attempt, once,
 # and only when every job that did not pass or skip is a starved job
