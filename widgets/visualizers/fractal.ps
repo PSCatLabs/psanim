@@ -193,7 +193,7 @@ ifelse
 /fset {
   /fdim exch def /fph exch def /ftreble exch def /fbass exch def
   /fkick exch def /fbreathe exch def /fturn exch def /ftheta exch def
-  /fpf fforms fform 0 ge { fform 3 min } { fbeats 16 idiv 4 mod } ifelse get def
+  /fpf fforms fform 0 ge { fform 3 min } { fbeats 1 sub 0 max 16 idiv 4 mod } ifelse get def
   /fp fpf 0 get def /ffo fpf 1 get def
   /fzoom 1.3 1 fbreathe 57.2958 mul sin 0.2 mul add mul 1 fkick 0.25 mul add div def
   /fa fturn 57.2958 mul cos fzoom mul def
