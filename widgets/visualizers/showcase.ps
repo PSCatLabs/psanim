@@ -142,9 +142,9 @@ sc.wide {
 % and 1:1), so a long name never runs most of the way across. The plate is
 % the scene's ground darkened, opaque enough that lines behind it do not
 % show through; on a light ground (ink's paper) it is the paper, with dark
-% words, not a dark block. It comes up after the transition in and leaves
-% with its picture in the transition out, never fading on its own over a
-% still-bright scene.
+% words, not a dark block. It comes up after the transition in and goes
+% down in the first half of the transition out, never fading on its own before it
+% over a still-bright scene, nor lying at full strength over the next one.
 /sc.nameup << /bars true >> def                         % named at the top, in the middle
 /sc.light << /ink true >> def                           % on a light ground
 /sc.m 36 def                                            % the safe-area inset
@@ -180,7 +180,8 @@ sc.wide {
   0 0 0 setrgbcolor 0 0 sc.W sc.H rectfill
   sc.wide { m sc.soloname } { m } ifelse
     << /Box [0 0 sc.W sc.H] /At now sc.now sub /After /run >> place
-  /a now tr sub 0.35 div 0 max 1 min def                % up after the transition in
+  /a now tr sub 0.35 div 0 max 1 min                    % up after the transition in,
+     hold now sub tr 2 div sub tr 2 div div 0 max 1 min min def   % down in the first half of the one out
   a 0 gt { k a sc.caption } if
 } def
 
