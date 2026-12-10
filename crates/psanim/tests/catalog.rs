@@ -163,8 +163,9 @@ fn fire_seeds_flicker_differently() {
 
 #[test]
 fn fire_stays_inside_its_box_at_the_extremes() {
-    // Tallest, widest, windiest, in both directions, in the right half of a wide movie.
-    for style in ["realistic", "stylized"] {
+    // Tallest, widest, windiest, in both directions, in the right half of a wide movie;
+    // the stylized one also with a thick outline, which adds width.
+    for style in ["realistic", "stylized", "stylized /Outline 0.02"] {
         for wind in ["1", "-1"] {
             let src = format!(
                 "<< /Size [600 400] /Duration 4 /FPS 10 /Background /transparent >> animation
@@ -191,6 +192,47 @@ fn fire_stays_inside_its_box_at_the_extremes() {
             }
         }
     }
+}
+
+#[test]
+fn fire_takes_a_colour_of_its_own_and_an_outline() {
+    let at = |style: &str, params: &str, t: f64| {
+        fire_movie(style, 3, params, 9)
+            .render_at(t)
+            .unwrap()
+            .premultiplied
+            .to_vec()
+    };
+    // /Color makes the ramp: a blue flame is mostly blue.
+    let px = at("realistic", "/Color [0.2 0.5 1]", 1.2);
+    let (mut blue, mut lit) = (0, 0);
+    for p in px.as_chunks::<4>().0 {
+        if p[0].max(p[1]).max(p[2]) > 60 {
+            lit += 1;
+            if p[2] >= p[0] {
+                blue += 1;
+            }
+        }
+    }
+    assert!(
+        lit > 500 && blue * 10 > lit * 9,
+        "{blue} of {lit} lit pixels blue"
+    );
+    // /Outline draws on the stylized look only, and still loops exactly.
+    let plain = at("stylized", "", 1.3);
+    let outlined = at("stylized", "/Outline 0.012", 1.3);
+    assert!(
+        mean_diff(&plain, &outlined) > 0.1,
+        "the outline drew nothing"
+    );
+    assert!(
+        outlined == at("stylized", "/Outline 0.012", 5.3),
+        "the outline does not loop"
+    );
+    assert!(
+        at("realistic", "/Outline 0.012", 1.3) == at("realistic", "", 1.3),
+        "the realistic look took an outline"
+    );
 }
 
 #[test]
