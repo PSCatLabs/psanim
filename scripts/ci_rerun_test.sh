@@ -111,6 +111,10 @@ hang=$fixtures/jobs-48579311632.json         # ffi-macos starved, wasm-smoke ran
 fast=$fixtures/jobs-48518305039.json         # ffi-macos starved, wasm-smoke's install failed in 2 s
 starved=$fixtures/jobs-48535909778.json      # ffi-macos starved, nothing else
 hang_ann=$fixtures/ann-149268405551.json
+# wasm-smoke of PR #549's run with a 1 s download limit, by the script's own
+# "install timed out:" error (only it and `changes` kept from that run).
+marker=$fixtures/jobs-48592460258-wasm-smoke.json
+marker_ann=$fixtures/ann-149315951982.json
 fast_ann=$fixtures/ann-149054141048.json
 
 # Made-up variants.
@@ -122,9 +126,6 @@ jq '(.jobs[] | select(.name == "wasm-smoke")) |= (.steps = [.steps[]
   "$hang" > "$work/hang-and-page.json"
 jq '(.jobs[] | select(.name == "ffi-macos")) |= (.conclusion = "success" | .runner_name = "GitHub Actions 1")' \
   "$fast" > "$work/install-only.json"
-mkdir -p "$work/marker"
-jq '[.[] | if .message == "Process completed with exit code 1." then .message = "install timed out: apt could not fetch the browsers'"'"' system packages in two attempts, the last out of time" else . end]' \
-  "$fast_ann" > "$work/marker/ann-149054141048.json"
 jq '(.jobs[] | select(.name == "test")) |= (.conclusion = "failure"
     | .steps = [.steps[] | if .name == "ffmpeg" then .conclusion = "failure" else . end])
     | (.jobs[] | select(.name == "ffi-macos")) |= (.conclusion = "success" | .runner_name = "GitHub Actions 1")
@@ -138,7 +139,7 @@ printf '[{"annotation_level":"failure","message":"install timed out: apt could n
 run_case "starved only (48535909778)" rerun "$starved"
 run_case "starved, and an install at the job's limit (48579311632)" rerun "$hang" "$hang_ann"
 run_case "starved, and an install that failed fast (48518305039)" none "$fast" "$fast_ann"
-run_case "install out of time, by the script's error" rerun "$work/install-only.json" "$work/marker/ann-149054141048.json"
+run_case "install out of time, by the script's error (48592460258)" rerun "$marker" "$marker_ann"
 run_case "install failed fast, nothing else" none "$work/install-only.json" "$fast_ann"
 run_case "ffmpeg out of time in test" rerun "$work/ffmpeg.json" "$work/ffmpeg-ann/ann-$test_id.json"
 jq '(.jobs[] | select(.name == "test-macos")) |= (.conclusion = "failure"
