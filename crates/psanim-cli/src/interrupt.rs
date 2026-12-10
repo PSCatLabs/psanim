@@ -3,7 +3,9 @@
 //! interrupt, so the render stops with an error, and the error path removes
 //! the temporary files, stops ffmpeg and leaves every target as it was
 //! ([`crate::atomic`]). A commit made after the flag is up is refused, so a
-//! video ffmpeg finished on its own Ctrl-C is not moved into place. Then
+//! video ffmpeg finished on its own Ctrl-C is not moved into place. A
+//! write to ffmpeg, or a wait for it, that ffmpeg holds up (it waits for a
+//! FIFO's reader) ends by killing ffmpeg ([`crate::encode`], #539). Then
 //! [`exit_if_caught`] ends the process the way the signal would have, so a
 //! shell or a script sees an interrupted run. A second Ctrl-C ends the
 //! process at once, as it always did. `frame`, `sheet` and `render`

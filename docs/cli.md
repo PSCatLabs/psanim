@@ -74,7 +74,18 @@ a header ending in `!` is an event track. `--audio FILE` and
 
 ## Output
 
-`-o PATH`; the format follows the extension. `--crf N` sets video
+`-o PATH`; the format follows the extension: `.mp4` (`.m4v`, `.mov`),
+`.webm`, `.gif`, or no extension for a directory of PNG frames.
+`render --format mp4|webm|gif|png` names it instead, whatever the name
+says, for an output whose name has no extension or a different one. A
+name with no extension that already exists and is not a directory
+(`/dev/null`, a FIFO, a file) is not made a PNG sequence: the run stops
+(exit 2) and says to pass `--format`; with it, a video is written into
+it (in place, for a device or a FIFO). `render --format gif -o
+/dev/null` renders every frame and keeps nothing. MP4 needs an output
+it can seek, so it cannot go into a FIFO (ffmpeg says so); GIF and WebM
+can. Run on macOS with ffmpeg 9.0: MP4, WebM and GIF into `/dev/null`,
+GIF and WebM into a FIFO with a reader. `--crf N` sets video
 quality (lower is better; default 16 for MP4, 28 for WebM). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
@@ -178,7 +189,7 @@ The directory must be writable (it was enough before that the file was).
 
 Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
 --sheet` runs stops the render (at once while frames are drawn; a video
-ffmpeg is still encoding is waited for and thrown away), removes its
+ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away), removes its
 temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
 (a shell sees an interrupted command); a second Ctrl-C ends it at once.
 Ctrl-C while a PNG sequence is being moved into place moves no further
@@ -189,8 +200,11 @@ stops waiting. On Unix, a FIFO that psanim writes in place (`frame`,
 written without blocking, so Ctrl-C also stops a write that waits for
 its reader to open it or to read on; the reader keeps what it was sent.
 (`--json` gives the counts as the error's `partly_moved`.) A video into
-a FIFO is written by ffmpeg, not by psanim: while ffmpeg waits for the
-FIFO's reader, one Ctrl-C does not end the run; a second one does. Until the program has been read
+a FIFO is written by ffmpeg, not by psanim, and ffmpeg waits for the
+FIFO's reader: one Ctrl-C still ends the run. psanim's write of a frame
+that ffmpeg does not take for 100 ms after it is ended by killing ffmpeg,
+and its wait for ffmpeg to exit stops (ffmpeg is given 3 s, then killed),
+on Unix and Windows. Until the program has been read
 (`-` reads it from stdin), Ctrl-C ends the process at once: nothing has
 been written yet. A
 signal the run was started with ignored (`nohup`, a background job of a

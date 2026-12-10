@@ -258,7 +258,7 @@ fn watch(shared: &Shared) {
     while !shared.done.load(Ordering::SeqCst) {
         std::thread::sleep(TICK);
         let write = shared.writes.load(Ordering::SeqCst);
-        if write % 2 == 0 || !(shared.stopped)() {
+        if write.is_multiple_of(2) || !(shared.stopped)() {
             seen = None;
             continue;
         }
