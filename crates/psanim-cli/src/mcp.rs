@@ -825,7 +825,7 @@ fn tool_list(cfg: &Config) -> Value {
         {
             "name": "start_render",
             "title": "Start a render",
-            "description": format!("Start rendering a movie to a video file (.mp4, .webm or .gif, by out_path's extension) in the background, and return a job_id at once. Poll render_status, then render_result; cancel_render stops it. Needs ffmpeg on the server's PATH. A job may run {}s. {roots}", cfg.job_timeout.as_secs()),
+            "description": format!("Start rendering a movie to a video file (.mp4, .webm or .gif, by out_path's extension) in the background, and return a job_id at once. The sounds a simulation's step makes (`sound`) are mixed into an .mp4's or .webm's sound. Poll render_status, then render_result; cancel_render stops it. Needs ffmpeg on the server's PATH. A job may run {}s. {roots}", cfg.job_timeout.as_secs()),
             "inputSchema": schema(json!({
                 "out_path": {"type": "string", "description": "Where to write: inside the output root, ending in .mp4, .webm or .gif."},
                 "from": {"type": "number", "minimum": 0, "description": "Start of the range, seconds."},

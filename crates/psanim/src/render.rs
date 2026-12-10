@@ -14,6 +14,7 @@ use std::sync::mpsc;
 
 use crate::engine::{Meta, Mode, Movie, Options, Printed};
 use crate::error::{Error, Phase};
+use crate::sound::Sounds;
 
 /// A frame handed to a sink: owned pixels.
 pub struct Rendered {
@@ -30,6 +31,12 @@ pub struct Rendered {
     /// cut at 64 KB. What setup printed is not here: it is what the movie
     /// handed to [`render_frames_from`] holds.
     pub printed: Printed,
+    /// The sounds the ticks run for this frame made (`sound`), taken from
+    /// the movie as the frame is: those of a tick run only to catch up are
+    /// marked [`catchup`](crate::Sound::catchup). Only a simulation or a
+    /// persistent movie sounds, and either renders on one thread, in
+    /// order, so each tick's sound is in exactly one frame's list.
+    pub sounds: Sounds,
 }
 
 /// How many threads a render of `meta` on `requested` threads will use
@@ -104,12 +111,15 @@ where
                 premultiplied: frame.premultiplied.to_vec(),
                 steps: 0,
                 printed: Printed::default(),
+                sounds: Sounds::default(),
             };
             let steps = first.last_frame_steps();
             let printed = first.take_printed();
+            let sounds = first.take_sounds();
             sink(Rendered {
                 steps,
                 printed,
+                sounds,
                 ..rendered
             })
             .map_err(sink_error)?;
@@ -175,15 +185,19 @@ where
                         premultiplied: f.premultiplied.to_vec(),
                         steps: 0,
                         printed: Printed::default(),
+                        sounds: Sounds::default(),
                     });
                     let steps = movie.last_frame_steps();
                     let printed = movie.take_printed();
+                    // Always empty: a pure movie cannot sound.
+                    let sounds = movie.take_sounds();
                     if tx
                         .send((
                             pos,
                             out.map(|r| Rendered {
                                 steps,
                                 printed,
+                                sounds,
                                 ..r
                             }),
                         ))
@@ -323,6 +337,47 @@ mod tests {
         .unwrap();
         assert!(shades.windows(2).all(|w| w[0] < w[1]), "{shades:?}");
     }
+    #[test]
+    fn each_frame_carries_the_sounds_its_ticks_made() {
+        // A tick every 0.1 s, a sound every fifth: at 0, 0.5, 1.0, 1.5.
+        let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation /n 0 def
+                   /step { n 5 mod 0 eq { /tick sound } if /n n 1 add def } def /scene { } def";
+        let take = |indices: &[u64]| {
+            let mut got = Vec::new();
+            render_frames(src, &Options::default(), indices, 4, |f| {
+                for s in f.sounds.list {
+                    got.push((f.index, s.t, s.catchup));
+                }
+                Ok(())
+            })
+            .unwrap();
+            got
+        };
+        // Tick k is first shown by frame k + 1, which carries its sound.
+        let all = take(&(0..20).collect::<Vec<_>>());
+        assert_eq!(
+            all,
+            [
+                (1, 0.0, false),
+                (6, 0.5, false),
+                (11, 1.0, false),
+                (16, 1.5, false)
+            ]
+        );
+        // From frame 8: the ticks before frame 7's are run to catch up, so
+        // 0.5 is marked; each later tick is in one frame, as in the whole run.
+        let from = take(&(8..20).collect::<Vec<_>>());
+        assert_eq!(
+            from,
+            [
+                (8, 0.0, true),
+                (8, 0.5, true),
+                (11, 1.0, false),
+                (16, 1.5, false)
+            ]
+        );
+    }
+
     /// Cell updates `cellsteps` does rendering `indices` on `threads`,
     /// and the frames.
     fn cell_work(src: &str, indices: &[u64], threads: usize) -> (u64, Vec<Vec<u8>>) {

@@ -10,6 +10,7 @@ mod encode;
 mod group;
 mod interrupt;
 mod mcp;
+mod mix;
 mod scan;
 mod text;
 
@@ -75,11 +76,15 @@ COMMANDS
   sheet    Render several frames onto one labelled contact sheet PNG.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
            --poster and --contact-sheet, write a still and a sheet in the same run.
+           The sounds a simulation's step makes (`sound`) are mixed into the film.
   bench    Time loading and rendering, per frame and on all cores.
   api      Print the animation vocabulary. `psanim api tween` shows one word.
   catalog  List the ready-made elements a movie can place as components.
            `psanim catalog spinner` prints one's source; --sheet -o a.png
            draws them all on one contact sheet.
+  voice    Write a built-in voice, the sound `sound` makes, to a WAV file:
+           psanim voice thud --opts '{\"Pitch\": 60}' -o thud.wav. With no
+           name, list the voices.
   mcp      Serve check, sheet, frame, render and api as MCP tools on stdin and
            stdout, for agents (`psanim mcp --help`).
   help     This text.
@@ -196,6 +201,7 @@ fn main() -> ExitCode {
         "bench" => cmd_bench(rest),
         "api" => cmd_api(rest),
         "catalog" => cmd_catalog(rest),
+        "voice" => cmd_voice(rest),
         other => Err(usage(format!(
             "unknown command '{other}' (see `psanim help`)"
         ))),
@@ -758,7 +764,36 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         .get("contact-sheet")
         .map(|file| SheetJob::start(&c, &path, &source, &opts, file, &meta, thumb, cols, count))
         .transpose()?;
+    // The sounds the movie's ticks make, placed where they play in the film
+    // (#475). Only a simulation or a persistent movie sounds; either renders
+    // on this thread, in order.
+    let mut sounds = mix::Mix::default();
+    let place = {
+        let (start, fps, tick_rate) = (first as f64 / meta.fps, meta.fps, meta.tick_rate);
+        let persistent = meta.mode == psanim::Mode::Persistent;
+        move |t: f64, shown: f64| mix::place(t, shown, start, fps, tick_rate, persistent)
+    };
+    // A sound no voice makes is the program's error, at the frame that made it.
+    let mut unsounded: Option<Error> = None;
     let rendered = render_frames_from(movie, &source, &opts, &frames, threads, |f: Rendered| {
+        let mut said = f.sounds;
+        if f.index == first && said.list.first().is_some_and(|s| s.catchup) {
+            // The outbox drops the oldest first, and the first frame's
+            // catch-up ticks run before its own: with a catch-up sound
+            // still kept, every sound dropped was catch-up, left out anyway.
+            said.dropped = 0;
+        }
+        if let Err(e) = sounds.take(said, |t| place(t, f.time)) {
+            let phase = psanim::Phase::Frame {
+                index: f.index,
+                time: f.time,
+            };
+            let mut e = Error::new(phase, "sound", e);
+            e.hint =
+                Some("a film's sounds are the built-in voices; `psanim voice` lists them".into());
+            unsounded = Some(e);
+            return Err("a sound no voice makes".into());
+        }
         if poster.as_ref().is_some_and(|(_, k)| *k == f.index) {
             let page =
                 psanim::Page::from_premultiplied_rgba8(f.width, f.height, f.premultiplied.clone())
@@ -797,11 +832,53 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         }
         report_printed(&printed, c.json);
     });
+    if let Some(e) = unsounded {
+        return Err(Fail::Program(Box::new(e)));
+    }
     rendered?;
     let render_secs = started.elapsed().as_secs_f64();
-    encoder.finish().map_err(Fail::Output)?;
     if show {
         eprintln!();
+    }
+    // With sounds, the film's sound is their mix over the soundtrack;
+    // without, the video is finished as it was started, so a render with
+    // no `sound` is the file it always was.
+    let mut mixed = false;
+    if sounds.is_empty() || !with_sound {
+        encoder.finish().map_err(Fail::Output)?;
+    } else {
+        let bed = match &soundtrack {
+            Some(s) => Some(s.decode(mix::RATE).map_err(Fail::Output)?),
+            None => None,
+        };
+        let track = sounds
+            .render(total as f64 / meta.fps, bed)
+            .map_err(Fail::Output)?;
+        mixed = encoder
+            .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE)
+            .map_err(Fail::Output)?;
+    }
+    if !sounds.is_empty() && !mixed && !c.quiet {
+        // Not an error: the pictures are still right.
+        eprintln!(
+            "warning: the movie made {} sound{} ({}), not in this {}: {}",
+            sounds.len(),
+            if sounds.len() == 1 { "" } else { "s" },
+            sounds.names(),
+            format.name(),
+            if with_sound {
+                "it was written in place, with no file to add them to"
+            } else {
+                "it has no sound (use .mp4, .webm or --format webm-alpha)"
+            }
+        );
+    }
+    if sounds.dropped > 0 && !c.quiet {
+        eprintln!(
+            "warning: {} sounds were lost: the movie's ticks made more than {} between two frames",
+            sounds.dropped,
+            psanim::sound::MAX_SOUNDS
+        );
     }
     report_printed(&printed, c.json);
     let poster_json = match (&poster, poster_png) {
@@ -831,6 +908,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         outln!(
             "{}",
             json!({"ok": true, "output": out, "format": format.name(), "frames": total, "audio": audio_json,
+                   "sounds": (!sounds.is_empty() || sounds.dropped > 0).then(|| sounds.json(mixed)),
                    "width": meta.pixel_width, "height": meta.pixel_height, "fps": meta.fps,
                    "seconds_of_video": total as f64 / meta.fps, "threads": threads,
                    "render_seconds": render_secs, "total_seconds": total_secs,
@@ -843,7 +921,10 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "wrote {} ({}{}, {total} frames, {}x{}, {:.1} s on {threads} thread{}, {:.1} fps{})",
             out.display(),
             format.name(),
-            match soundtrack.as_ref().and(format.audio_codec()) {
+            match (soundtrack.is_some() || mixed)
+                .then_some(format.audio_codec())
+                .flatten()
+            {
                 Some("aac") => " + AAC audio",
                 Some(_) => " + Opus audio",
                 None => "",
@@ -859,6 +940,13 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 String::new()
             }
         );
+        if mixed {
+            eprintln!(
+                "  with {} sounds mixed in: {}",
+                sounds.len(),
+                sounds.names()
+            );
+        }
         if let Some(p) = &poster_json {
             eprintln!(
                 "wrote {} (poster, frame {})",
@@ -875,6 +963,94 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 s["height"]
             );
         }
+    }
+    Ok(())
+}
+
+/// `psanim voice NAME [-o FILE.wav] [--rate R] [--opts JSON]`: a built-in
+/// voice's samples (`psanim::voice`), as `sound` makes it in a film, in a
+/// mono 32-bit float WAV, so a voice can be heard with no movie and no
+/// host. With no name, the voices and their options.
+fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
+    // Ctrl-C leaves no temporary file behind (#449).
+    interrupt::install();
+    let (mut name, mut output, mut rate, mut opts) = (None, None, None, None);
+    let (mut json_out, mut quiet) = (false, false);
+    let mut args = rest.iter();
+    while let Some(a) = args.next() {
+        let (flag, inline) = match a.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f, Some(v.to_string())),
+            _ => (a.as_str(), None),
+        };
+        let mut value = |flag: &str| {
+            inline
+                .clone()
+                .or_else(|| args.next().cloned())
+                .ok_or_else(|| usage(format!("{flag} needs a value")))
+        };
+        match flag {
+            "--json" => json_out = true,
+            "-q" | "--quiet" => quiet = true,
+            "-o" | "--output" => output = Some(PathBuf::from(value(flag)?)),
+            "--rate" => {
+                let v = value(flag)?;
+                rate = Some(v.parse::<u32>().map_err(|_| {
+                    usage(format!(
+                        "--rate: '{v}' is not a whole number of samples a second"
+                    ))
+                })?);
+            }
+            "--opts" => opts = Some(value(flag)?),
+            f if f.starts_with('-') && f != "-" => {
+                return Err(usage(format!(
+                    "voice takes NAME, -o FILE.wav, --rate R, --opts JSON, --json and -q, not {f}"
+                )));
+            }
+            n if name.is_none() => name = Some(n.trim_start_matches('/').to_string()),
+            n => return Err(usage(format!("voice takes one name, not also '{n}'"))),
+        }
+    }
+    let Some(name) = name else {
+        if json_out {
+            let list: Vec<_> = psanim::voice::VOICES
+                .iter()
+                .map(|v| json!({"name": v.name, "keys": v.keys, "doc": v.doc}))
+                .collect();
+            outln!("{}", json!({"ok": true, "voices": list}));
+        } else {
+            for v in psanim::voice::VOICES {
+                outln!(
+                    "{:<7} {:<34} {}",
+                    v.name,
+                    v.keys
+                        .iter()
+                        .map(|k| format!("/{k}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    v.doc
+                );
+            }
+        }
+        return Ok(());
+    };
+    let rate = rate.unwrap_or(mix::RATE);
+    let samples = psanim::voice::render_json(&name, opts.as_deref().unwrap_or(""), rate)
+        .map_err(|e| usage(format!("voice {name}: {e}")))?;
+    let out = output.unwrap_or_else(|| PathBuf::from(format!("{name}.wav")));
+    write_file(&out, &mix::wav_f32(&samples, 1, rate))?;
+    let seconds = samples.len() as f64 / f64::from(rate);
+    let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+    if json_out {
+        outln!(
+            "{}",
+            json!({"ok": true, "output": out, "voice": name, "rate": rate,
+                   "samples": samples.len(), "seconds": seconds, "peak": peak})
+        );
+    } else if !quiet {
+        eprintln!(
+            "wrote {} ({name}, {seconds:.3} s at {rate} Hz, peak {peak:.3})",
+            out.display()
+        );
     }
     Ok(())
 }
@@ -1620,6 +1796,21 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             "{joins_passed} reel clip start{} came before the first sampled frame that drew {}, and a movie with history cannot go back: not looked at; `--all` checks every frame",
             if joins_passed == 1 { "" } else { "s" },
             if joins_passed == 1 { "its reel" } else { "their reels" }
+        ));
+    }
+    let unknown: Vec<String> = sounds
+        .keys()
+        .filter(|n| psanim::voice::info(n).is_none())
+        .map(|n| format!("/{n}"))
+        .collect();
+    if !unknown.is_empty() {
+        warnings.push(format!(
+            "the movie sounds {}, which no built-in voice is, so `render` stops there: the voices are {}",
+            unknown.join(" "),
+            psanim::voice::names()
+                .map(|n| format!("/{n}"))
+                .collect::<Vec<_>>()
+                .join(" ")
         ));
     }
     if sounds_dropped > 0 {
