@@ -1,0 +1,71 @@
+# One automatic rerun of a CI run that failed only because a job never got
+# a runner (#237). On GitHub's hosted macOS runners a job sometimes waits
+# 15 minutes in the queue and is then cancelled with no runner assigned and
+# no step run: 13 times in the week to 2026-12-10, every one of them
+# `ffi-macos` or `test-macos`; a rerun got a runner every time but once
+# (docs/benchmarks.md, "CI wall time"). `ci-ok` then fails, and until now someone had to notice
+# and run `gh run rerun --failed` by hand (docs/merge-checklist.md, item 4).
+#
+# This reruns the failed and cancelled jobs of the run's first attempt, once,
+# and only when every job that did not pass or skip is either such a starved
+# job (cancelled, no runner, no step) or `ci-ok` itself. A run with a real
+# failure, a run cancelled because a newer push replaced it (its conclusion
+# is `cancelled`, not `failure`) and a second attempt are left alone.
+#
+# A `workflow_run` workflow runs from the default branch's copy of this file,
+# with this repository's token, and checks out nothing: no code from the
+# pull request runs here.
+name: CI rerun
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun-starved:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rerun a run whose only failures are jobs that never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" > jobs.json
+          # Starved: cancelled with no runner and no step. Other: anything else
+          # that neither passed nor was skipped, ci-ok aside.
+          starved=$(jq -r '[.jobs[] | select(.conclusion == "cancelled"
+              and (.runner_name // "") == "" and ((.steps // []) | length) == 0) | .name] | join(", ")' jobs.json)
+          other=$(jq -r '[.jobs[] | select(.name != "ci-ok"
+              and .conclusion != "success" and .conclusion != "skipped"
+              and ((.conclusion == "cancelled" and (.runner_name // "") == ""
+                    and ((.steps // []) | length) == 0) | not)) | "\(.name) (\(.conclusion))"] | join(", ")' jobs.json)
+          echo "never started: ${starved:-none}"
+          echo "other failures: ${other:-none}"
+          if [ -z "$starved" ] || [ -n "$other" ]; then
+            echo "Nothing to rerun automatically."
+            exit 0
+          fi
+          # A pull request's run that a newer push has replaced is not worth
+          # a rerun: its head is no longer what would merge.
+          if [ "$EVENT" = pull_request ]; then
+            newest=$(gh run list -R "$REPO" --workflow ci.yml --branch "$BRANCH" --event pull_request \
+              --limit 1 --json headSha --jq '.[0].headSha')
+            if [ "$newest" != "$HEAD_SHA" ]; then
+              echo "A newer push ($newest) replaced $HEAD_SHA; not rerunning."
+              exit 0
+            fi
+          fi
+          echo "::notice::rerunning run $RUN_ID once: $starved never got a runner"
+          gh run rerun "$RUN_ID" --failed -R "$REPO"
