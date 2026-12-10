@@ -4,16 +4,19 @@
 # against real CI runs (scripts/ci_rerun_fixtures/, from `gh api
 # .../runs/ID/attempts/N/jobs` and `.../check-runs/ID/annotations`, trimmed)
 # and made-up variants of them, with a stand-in for gh. And the install
-# scripts' "no Ubuntu apt sources" error (scripts/ci_install_ffmpeg.sh,
-# scripts/ci_install_playwright.sh), on the apt output of run 48464197344,
-# with stand-ins for sudo, timeout, apt-get and apt-cache; the errors they
-# print become the annotations of the rerun cases that need them.
+# scripts' handling of a runner with no Ubuntu apt sources
+# (scripts/ci_install_ffmpeg.sh, scripts/ci_install_playwright.sh: the
+# sources mended, #567, else the "no Ubuntu apt sources" error, #551), on
+# the apt output of run 48464197344, with stand-ins for sudo, timeout, sleep,
+# tee, dpkg, apt-get, apt-cache and ffmpeg; the errors they print become
+# the annotations of the rerun cases that need them.
 #
 # The stand-ins fail closed: they answer only the calls the scripts make
 # (gh for a repository that does not exist, example/none), and exit
 # non-zero on anything else. The real gh, sudo and apt-get are never reached:
 # each stand-in comes first on PATH (checked before each case), and no
-# token or gh configuration is passed in. A rerun is a line written to a
+# token or gh configuration is passed in; the install scripts' /etc/apt is
+# a folder of the case's (APT_ETC), and tee writes nowhere else. A rerun is a line written to a
 # file; a wait is a line too (sleep is a stand-in). On a GitHub Ubuntu runner
 # the scripts' sources check also reads the runner's real `apt-cache
 # policy` (read only).
@@ -97,30 +100,75 @@ echo "timeout $*" >> "$CASE/calls.log"
 shift
 exec "$@"
 EOF
+# The stand-ins' runner is mended when the script added the Ubuntu archive
+# (unless FALLBACK_BROKEN: the archive it added reads nothing either) or,
+# with LATE_SOURCES, once the script has waited (sources written late).
+cat > "$abin/mended" <<'EOF'
+#!/usr/bin/env bash
+# Exit 0 when the case's runner reads the Ubuntu archive now.
+{ [ -f "$APT_ETC/sources.list.d/psanim-ubuntu-archive.sources" ] && [ -z "$FALLBACK_BROKEN" ]; } ||
+  { [ -n "$LATE_SOURCES" ] && [ -f "$CASE/slept" ]; }
+EOF
 cat > "$abin/apt-get" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in for apt-get: run 48464197344's update (it read only
 # packages.microsoft.com; with UPDATE_FAILS set, an update that fails) and
-# its install's answer (exit 100).
+# its install's answer (exit 100); on a mended runner, an update that reads
+# the Ubuntu archive, a download and an install that work (with
+# MENDED_UPDATE_FAILS or MENDED_DOWNLOAD_FAILS, an update or a download
+# that fails there too).
 echo "apt-get $*" >> "$CASE/calls.log"
 case "$*" in
   "-q -o Dpkg::Use-Pty=0 update")
     [ -z "$UPDATE_FAILS" ] || { echo "E: Some index files failed to download." >&2; exit 100; }
-    cat "$FIXTURES/apt-update-48464197344.txt" ;;
+    if mended && [ -n "$MENDED_UPDATE_FAILS" ]; then
+      echo "E: The repository is not signed." >&2; exit 100
+    fi
+    cat "$FIXTURES/apt-update-48464197344.txt"
+    ! mended || echo "Hit:9 http://archive.ubuntu.com/ubuntu resolute InRelease" ;;
   "-q -o Dpkg::Use-Pty=0 install -y --no-install-recommends --download-only "*)
+    mended && [ -z "$MENDED_DOWNLOAD_FAILS" ] && exit 0
     cat "$FIXTURES/apt-install-48464197344.txt" >&2; exit 100 ;;
+  "-q -o Dpkg::Use-Pty=0 install -y --no-install-recommends "*)
+    mended || { echo "stub: install before a download that worked" >&2; exit 97; } ;;
   *)
     echo "stub: unexpected apt-get call: $*" >&2; exit 97 ;;
 esac
 EOF
 cat > "$abin/apt-cache" <<'EOF'
 #!/usr/bin/env bash
-# Stand-in for apt-cache: `policy` prints $CASE/policy.txt, or fails when
-# there is none.
+# Stand-in for apt-cache: `policy` prints $CASE/policy.txt (and the Ubuntu
+# archive on a mended runner), or fails when there is none.
 echo "apt-cache $*" >> "$CASE/calls.log"
 [ "$*" = policy ] || { echo "stub: unexpected apt-cache call: $*" >&2; exit 97; }
 [ -f "$CASE/policy.txt" ] || { echo "stub: apt-cache cannot read the lists" >&2; exit 100; }
 cat "$CASE/policy.txt"
+! mended || cat "$CASE/ubuntu-policy.txt"
+EOF
+cat > "$abin/sleep" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in for sleep: a line, and no wait.
+echo "sleep $*" >> "$CASE/calls.log"
+touch "$CASE/slept"
+EOF
+cat > "$abin/tee" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in for tee: writes one file, only inside the case's folder.
+echo "tee $*" >> "$CASE/calls.log"
+[ "$#" = 1 ] && [ "${1#"$CASE"/}" != "$1" ] || { echo "stub: tee outside the case: $*" >&2; exit 97; }
+cat > "$1"
+EOF
+cat > "$abin/dpkg" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in for dpkg: the architecture of the runners, amd64.
+[ "$*" = --print-architecture ] || { echo "stub: unexpected dpkg call: $*" >&2; exit 97; }
+echo amd64
+EOF
+cat > "$abin/ffmpeg" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in for ffmpeg: `-version` only.
+[ "$*" = -version ] || { echo "stub: unexpected ffmpeg call: $*" >&2; exit 97; }
+echo "ffmpeg version stub"
 EOF
 # Playwright's cli.js: its dry run asks apt-get (the script's own stand-in)
 # to simulate installing some of run 48464197344's missing font packages.
@@ -131,12 +179,15 @@ const a = process.argv.slice(2);
 if (a[0] === "install-deps" && a[1] === "--dry-run") {
   execFileSync("apt-get", ["install", "-s", "--no-install-recommends",
     "fonts-unifont", "xfonts-cyrillic", "fonts-freefont-ttf"], { stdio: "inherit" });
+} else if (a[0] === "install" && a.length > 1 && a.slice(1).every((b) => /^[a-z]+$/.test(b))) {
+  console.log("browsers: stub install of " + a.slice(1).join(" "));
 } else {
   console.error("stub: unexpected playwright call: " + a.join(" "));
   process.exit(97);
 }
 EOF
-chmod +x "$abin/sudo" "$abin/timeout" "$abin/apt-get" "$abin/apt-cache"
+chmod +x "$abin/sudo" "$abin/timeout" "$abin/mended" "$abin/apt-get" "$abin/apt-cache" \
+  "$abin/sleep" "$abin/tee" "$abin/dpkg" "$abin/ffmpeg"
 
 # apt-cache policy, made up in apt's format: run 48464197344's lists
 # (packages.microsoft.com only), and the same with the Ubuntu archive.
@@ -149,61 +200,153 @@ with_ubuntu="$microsoft_only
  500 http://azure.archive.ubuntu.com/ubuntu resolute/main amd64 Packages
      release v=26.04,o=Ubuntu,a=resolute,n=resolute,l=Ubuntu,c=main,b=amd64
      origin azure.archive.ubuntu.com"
+ubuntu_policy=' 500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages
+     release v=26.04,o=Ubuntu,a=resolute,n=resolute,l=Ubuntu,c=universe,b=amd64
+     origin archive.ubuntu.com'
 
-# install_case NAME SCRIPT ERROR_PREFIX DOWNLOADS POLICY|- [ARGS...]: run an
-# install script, which must fail with an error line that starts with the
-# prefix after trying the download that many times (- for POLICY: apt-cache
-# fails; from the environment, UPDATE_FAILS: apt-get update fails, DISTRO:
-# the runner's os-release ID, ubuntu when unset). Its error
-# line, without `::error::`, is left in $work/<script>.error.
-printf 'NAME="Ubuntu"\nID=ubuntu\n' > "$work/os-release-ubuntu"
-printf 'NAME="Debian GNU/Linux"\nID=debian\n' > "$work/os-release-debian"
+# install_case NAME SCRIPT ERROR_PREFIX|ok DOWNLOADS POLICY|- STEPS [ARGS...]:
+# run an install script, which must fail with an error line that starts
+# with the prefix (ok: must install, with no error) after trying the
+# download that many times (- for POLICY: apt-cache fails). STEPS is the
+# order of its apt-get updates, downloads and installs and its waits, as
+# `update download sleep ...`. From the environment, UPDATE_FAILS: apt-get
+# update fails; DISTRO: the runner's os-release, ubuntu when unset;
+# LATE_SOURCES, FALLBACK_BROKEN, MENDED_UPDATE_FAILS, MENDED_DOWNLOAD_FAILS:
+# the mended runner above. The case's /etc/apt is $case_dir/etc/apt, with
+# made-up files of the names run 48641583661's shard 1 listed.
+# Its error line, without `::error::`, is left in $work/<script>.error.
+printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_CODENAME=resolute\n' > "$work/os-release-ubuntu"
+printf 'NAME="Ubuntu"\nID=ubuntu\n' > "$work/os-release-ubuntu-no-codename"
+printf 'NAME="Debian GNU/Linux"\nID=debian\nVERSION_CODENAME=trixie\n' > "$work/os-release-debian"
 install_case() {
-  local name=$1 script=$2 want=$3 downloads=$4 policy=$5
-  shift 5
+  local name=$1 script=$2 want=$3 downloads=$4 policy=$5 steps=$6
+  shift 6
   n=$((n + 1))
   local case_dir="$work/case$n"
-  mkdir -p "$case_dir"
+  mkdir -p "$case_dir/etc/apt/sources.list.d"
+  printf 'deb [arch=amd64,arm64,armhf] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n' \
+    > "$case_dir/etc/apt/sources.list.d/microsoft-prod.list"
+  printf 'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: resolute\n' \
+    > "$case_dir/etc/apt/sources.list.d/ubuntu.sources"
+  : > "$case_dir/calls.log"
   [ "$policy" = - ] || printf '%s\n' "$policy" > "$case_dir/policy.txt"
+  printf '%s\n' "$ubuntu_policy" > "$case_dir/ubuntu-policy.txt"
   local path="$abin:/usr/bin:/bin"
-  must_resolve "$abin" "$path" sudo timeout apt-get apt-cache node
+  must_resolve "$abin" "$path" sudo timeout mended apt-get apt-cache sleep tee dpkg ffmpeg node
   local status=0
   env -i PATH="$path" HOME="$work" CASE="$case_dir" FIXTURES="$fixtures" \
     PLAYWRIGHT_DIR="$work/playwright" UPDATE_FAILS="${UPDATE_FAILS:-}" \
-    OS_RELEASE="$work/os-release-${DISTRO:-ubuntu}" \
+    LATE_SOURCES="${LATE_SOURCES:-}" FALLBACK_BROKEN="${FALLBACK_BROKEN:-}" \
+    MENDED_UPDATE_FAILS="${MENDED_UPDATE_FAILS:-}" MENDED_DOWNLOAD_FAILS="${MENDED_DOWNLOAD_FAILS:-}" \
+    OS_RELEASE="$work/os-release-${DISTRO:-ubuntu}" APT_ETC="$case_dir/etc/apt" \
     bash "$root/scripts/$script" "$@" > "$case_dir/out.log" 2>&1 || status=$?
-  local error got
+  local error got order
   error=$(grep '^::error::' "$case_dir/out.log" | tail -1 || true)
   got=$(grep -c '^apt-get .*--download-only' "$case_dir/calls.log" || true)
-  if [ "$status" = 0 ] || [ "${error#"::error::$want"}" = "$error" ] || [ "$got" != "$downloads" ]; then
-    echo "FAIL $name: expected an error starting '$want' after $downloads download(s);"
-    echo "     got exit $status, $got download(s), error '${error:-none}'"
+  order=$(sed -n -e 's/^apt-get .* update$/update/p' -e 's/^apt-get .*--download-only.*/download/p' \
+    -e 's/^apt-get .* install -y.*/install/p' -e 's/^sleep .*/sleep/p' "$case_dir/calls.log" | paste -sd ' ' -)
+  local wrong=
+  if [ "$want" = ok ]; then
+    [ "$status" = 0 ] && [ -z "$error" ] || wrong=1
+  else
+    [ "$status" != 0 ] && [ "${error#"::error::$want"}" != "$error" ] || wrong=1
+  fi
+  if [ -n "$wrong" ] || [ "$got" != "$downloads" ] || [ "$order" != "$steps" ]; then
+    echo "FAIL $name: expected '$want' after $downloads download(s), steps '$steps';"
+    echo "     got exit $status, $got download(s), steps '$order', error '${error:-none}'"
     sed 's/^/    /' "$case_dir/out.log"
     fail=1
+  elif [ "$want" = ok ]; then
+    echo "ok   $name: installed after $got download(s) ($order)"
   else
-    echo "ok   $name: '${error:9:30}...' after $got download(s)"
+    echo "ok   $name: '${error:9:30}...' after $got download(s) ($order)"
   fi
   printf '%s\n' "${error#::error::}" > "$work/${script%.sh}.error"
+  last_case=$case_dir
 }
 
-install_case "ffmpeg, no Ubuntu sources (48464197344's apt)" ci_install_ffmpeg.sh \
-  "no Ubuntu apt sources:" 1 "$microsoft_only"
+# added_archive NAME: the archive the last case added must be the Ubuntu
+# archive for its release, -updates and -security, main and universe,
+# signed with the archive key.
+added_archive() {
+  local f="$last_case/etc/apt/sources.list.d/psanim-ubuntu-archive.sources"
+  n=$((n + 1))
+  local want="Types: deb
+URIs: http://archive.ubuntu.com/ubuntu/
+Suites: resolute resolute-updates
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.ubuntu.com/ubuntu/
+Suites: resolute-security
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"
+  if [ -f "$f" ] && [ "$(cat "$f")" = "$want" ]; then
+    echo "ok   $1: the source it added"
+  else
+    echo "FAIL $1: the source it added is not the Ubuntu archive for resolute"
+    sed 's/^/    /' "$f" 2> /dev/null || echo "    (no file)"
+    fail=1
+  fi
+}
+
+# no_archive NAME: the last case added no source.
+no_archive() {
+  n=$((n + 1))
+  if [ -e "$last_case/etc/apt/sources.list.d/psanim-ubuntu-archive.sources" ]; then
+    echo "FAIL $1: added a source"
+    fail=1
+  else
+    echo "ok   $1: added no source"
+  fi
+}
+
+mended_steps="update download sleep update update download install"
+install_case "ffmpeg, no Ubuntu sources (48464197344's apt): archive added" ci_install_ffmpeg.sh \
+  ok 2 "$microsoft_only" "$mended_steps"
+added_archive "ffmpeg, no Ubuntu sources"
+LATE_SOURCES=1 install_case "ffmpeg, no Ubuntu sources until a wait: read again" ci_install_ffmpeg.sh \
+  ok 2 "$microsoft_only" "update download sleep update download install"
+no_archive "ffmpeg, no Ubuntu sources until a wait"
+FALLBACK_BROKEN=1 install_case "ffmpeg, no Ubuntu sources even with the archive added" ci_install_ffmpeg.sh \
+  "no Ubuntu apt sources:" 2 "$microsoft_only" "update download sleep update update download"
 cp "$work/ci_install_ffmpeg.error" "$work/ffmpeg-no-sources.error"
+MENDED_UPDATE_FAILS=1 install_case "ffmpeg, archive added, then its update fails: still the sources" \
+  ci_install_ffmpeg.sh "no Ubuntu apt sources:" 1 "$microsoft_only" "update download sleep update update"
+MENDED_DOWNLOAD_FAILS=1 install_case "ffmpeg, archive added, then the download fails: still the sources" \
+  ci_install_ffmpeg.sh "no Ubuntu apt sources:" 2 "$microsoft_only" "update download sleep update update download"
+DISTRO=ubuntu-no-codename install_case "ffmpeg, no Ubuntu sources, no release name: none added" ci_install_ffmpeg.sh \
+  "no Ubuntu apt sources:" 1 "$microsoft_only" "update download sleep update"
+no_archive "ffmpeg, no release name"
 install_case "ffmpeg, Ubuntu sources, a fast failure: retried" ci_install_ffmpeg.sh \
-  "apt could not fetch ffmpeg after two attempts" 2 "$with_ubuntu"
+  "apt could not fetch ffmpeg after two attempts" 2 "$with_ubuntu" "update download download"
 install_case "ffmpeg, apt-cache cannot say: retried" ci_install_ffmpeg.sh \
-  "apt could not fetch ffmpeg after two attempts" 2 -
+  "apt could not fetch ffmpeg after two attempts" 2 - "update download download"
 DISTRO=debian install_case "ffmpeg in Debian (release.yml), no o=Ubuntu: retried" ci_install_ffmpeg.sh \
-  "apt could not fetch ffmpeg after two attempts" 2 "$microsoft_only"
+  "apt could not fetch ffmpeg after two attempts" 2 "$microsoft_only" "update download download"
+no_archive "ffmpeg in Debian"
 UPDATE_FAILS=1 install_case "ffmpeg, apt-get update failed: retried, sources not asked" ci_install_ffmpeg.sh \
-  "apt could not fetch ffmpeg after two attempts" 0 "$microsoft_only"
-install_case "browsers, no Ubuntu sources (48464197344's apt)" ci_install_playwright.sh \
-  "no Ubuntu apt sources:" 1 "$microsoft_only" chromium
+  "apt could not fetch ffmpeg after two attempts" 0 "$microsoft_only" "update update"
+install_case "browsers, no Ubuntu sources (48464197344's apt): archive added" ci_install_playwright.sh \
+  ok 2 "$microsoft_only" "$mended_steps" chromium
+added_archive "browsers, no Ubuntu sources"
+LATE_SOURCES=1 install_case "browsers, no Ubuntu sources until a wait: read again" ci_install_playwright.sh \
+  ok 2 "$microsoft_only" "update download sleep update download install" chromium
+FALLBACK_BROKEN=1 install_case "browsers, no Ubuntu sources even with the archive added" ci_install_playwright.sh \
+  "no Ubuntu apt sources:" 2 "$microsoft_only" "update download sleep update update download" chromium
 cp "$work/ci_install_playwright.error" "$work/browsers-no-sources.error"
+MENDED_UPDATE_FAILS=1 install_case "browsers, archive added, then its update fails: still the sources" \
+  ci_install_playwright.sh "no Ubuntu apt sources:" 1 "$microsoft_only" "update download sleep update update" chromium
+MENDED_DOWNLOAD_FAILS=1 install_case "browsers, archive added, then the download fails: still the sources" \
+  ci_install_playwright.sh "no Ubuntu apt sources:" 2 "$microsoft_only" \
+  "update download sleep update update download" chromium
 install_case "browsers, Ubuntu sources, a fast failure: retried" ci_install_playwright.sh \
-  "apt could not fetch the browsers' system packages after two attempts" 2 "$with_ubuntu" chromium
+  "apt could not fetch the browsers' system packages after two attempts" 2 "$with_ubuntu" \
+  "update download download" chromium
 UPDATE_FAILS=1 install_case "browsers, apt-get update failed: retried, sources not asked" ci_install_playwright.sh \
-  "apt could not fetch the browsers' system packages after two attempts" 0 "$microsoft_only" chromium
+  "apt could not fetch the browsers' system packages after two attempts" 0 "$microsoft_only" \
+  "update update" chromium
 
 # On a GitHub Ubuntu runner (CI job `test`, after its ffmpeg step ran
 # `apt-get update`), each script's own check against the real `apt-cache

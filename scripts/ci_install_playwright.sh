@@ -23,15 +23,20 @@
 # starts "install timed out:", which ci-rerun.yml reads as a reason to rerun
 # the run once. A fetch of the system packages that failed fast on a runner
 # whose apt reads no Ubuntu archive (only packages.microsoft.com: runs
-# 48464197344 and 48518305039, #551) is not retried, since a retry here reads
-# the same sources: the step fails at once with an error that starts "no
-# Ubuntu apt sources:", which ci-rerun.yml also reruns once.
+# 48464197344 and 48518305039, #551, both on AWS-hosted runners) has its
+# sources mended before the second attempt, as scripts/ci_install_ffmpeg.sh
+# does (#567: shown, read again after a wait, and the Ubuntu archive added
+# when still missing). When the second attempt still fails (and did not
+# run out of time), the step fails with an error that starts "no Ubuntu
+# apt sources:", which ci-rerun.yml reruns once.
 #
 #   PLAYWRIGHT_DIR=<the playwright package> bash scripts/ci_install_playwright.sh chromium webkit
 #
 # APT_UPDATE_SECONDS, APT_DOWNLOAD_SECONDS and BROWSER_DOWNLOAD_SECONDS
 # change the limits (60, 240 and 150 by default; at most about 15 minutes
-# in all, under the step's own limit in ci.yml).
+# in all, under the step's own limit in ci.yml); APT_SOURCES_WAIT_SECONDS
+# the wait before the sources are read again (15). (APT_ETC: another
+# /etc/apt, for scripts/ci_rerun_test.sh.)
 set -uo pipefail
 
 cli="${PLAYWRIGHT_DIR:?PLAYWRIGHT_DIR names the playwright package}/cli.js"
@@ -40,6 +45,8 @@ browsers=("$@")
 update_s=${APT_UPDATE_SECONDS:-60}
 download_s=${APT_DOWNLOAD_SECONDS:-240}
 browsers_s=${BROWSER_DOWNLOAD_SECONDS:-150}
+sources_wait_s=${APT_SOURCES_WAIT_SECONDS:-15}
+apt_etc=${APT_ETC:-/etc/apt}
 sudo=()
 [ "$(id -u)" = 0 ] || sudo=(sudo)
 apt=(apt-get -q -o Dpkg::Use-Pty=0)
@@ -95,8 +102,54 @@ apt_timed() {
   "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive timeout -k 10 "$s" "${apt[@]}" "$@"
 }
 
+# Mend a runner whose apt reads no Ubuntu archive (#567), as
+# scripts/ci_install_ffmpeg.sh does: show its source files; wait and read
+# the lists again, in case the runner writes its sources late; and when
+# there is still no Ubuntu archive, add one (the release, -updates and
+# -security, main and universe, signed with the Ubuntu archive key) in a
+# file of its own. Leaves `updated` empty when the next fetch has to read
+# the lists again. Fails when it cannot say which release to add.
+repair_sources() {
+  local f codename arch archive security
+  echo "apt's source files:"
+  for f in "$apt_etc/sources.list" "$apt_etc"/sources.list.d/* "$apt_etc/apt-mirrors.txt"; do
+    if [ -f "$f" ]; then
+      echo "--- $(ls -l "$f")"
+      head -n 40 "$f"
+    else
+      echo "--- $f: missing"
+    fi
+  done
+  echo "reading apt's lists again in ${sources_wait_s} s"
+  sleep "$sources_wait_s"
+  if apt_timed "$update_s" update && ! no_ubuntu_sources; then
+    echo "apt reads an Ubuntu archive now"
+    return 0
+  fi
+  updated=
+  codename=$(sed -n 's/^VERSION_CODENAME="\{0,1\}\([a-z]*\)"\{0,1\}$/\1/p' "${OS_RELEASE:-/etc/os-release}" 2>/dev/null)
+  [ -n "$codename" ] || { echo "no VERSION_CODENAME in os-release: no archive added"; return 1; }
+  arch=$(dpkg --print-architecture 2>/dev/null)
+  case $arch in
+    amd64 | i386)
+      archive=http://archive.ubuntu.com/ubuntu/
+      security=http://security.ubuntu.com/ubuntu/ ;;
+    *)
+      archive=http://ports.ubuntu.com/ubuntu-ports/
+      security=$archive ;;
+  esac
+  f="$apt_etc/sources.list.d/psanim-ubuntu-archive.sources"
+  echo "still no Ubuntu archive: adding $archive ($codename) in $f"
+  printf '%s\n' "Types: deb" "URIs: $archive" "Suites: $codename $codename-updates" \
+    "Components: main universe" "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" "" \
+    "Types: deb" "URIs: $security" "Suites: $codename-security" \
+    "Components: main universe" "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" |
+    "${sudo[@]}" tee "$f" > /dev/null
+}
+
 # 2. The system packages.
 updated=
+mended=
 fetch() {
   if [ -z "$updated" ]; then
     apt_timed "$update_s" update || return
@@ -115,14 +168,17 @@ for attempt in 1 2; do
   fi
   echo "::warning::apt could not fetch the browsers' system packages (attempt $attempt, $((SECONDS - start)) s, exit $rc; limits ${update_s} s update, ${download_s} s download)"
   if [ -n "$updated" ] && ! timed_out "$rc" && no_ubuntu_sources; then
-    echo "apt's source lists:" /etc/apt/sources.list /etc/apt/sources.list.d/*
-    echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive, so it finds none of the browsers' system packages; not retried on this runner"
+    [ "$attempt" = 1 ] && repair_sources && { mended=1; continue; }
+    echo "::error::no Ubuntu apt sources: apt on this runner reads no Ubuntu archive${mended:+, even after mending its sources}, so it finds none of the browsers' system packages"
     exit 1
   fi
 done
 if [ "$rc" != 0 ]; then
   if timed_out "$rc"; then
     echo "::error::install timed out: apt could not fetch the browsers' system packages in two attempts, the last out of time"
+  elif [ -n "$mended" ]; then
+    # Still the runner's sources, for ci-rerun.yml: another runner may work.
+    echo "::error::no Ubuntu apt sources: apt on this runner read no Ubuntu archive, and after mending its sources it still could not fetch the system packages"
   else
     echo "::error::apt could not fetch the browsers' system packages after two attempts"
   fi

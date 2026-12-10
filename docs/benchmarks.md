@@ -353,6 +353,34 @@ apt output of 48464197344 with stand-ins, and on a healthy runner's real
 `apt-cache policy` (CI job `test`); not yet on a runner that lacks the
 sources.
 
+The same failure hit the Pages workflow, which `ci-rerun.yml` does not
+watch: PR #565's run 48641583661 failed on it in shard 1 and, rerun by
+hand, in shard 2, and passed on a third attempt (#567). Every run that
+found no Ubuntu sources so far (those two shards, Pages 48474942924's
+shard 3, and the two `wasm-smoke` runs above) was on an AWS-hosted runner
+(us-west-2 or us-east-1); its `ubuntu.sources` file was there, but
+`apt-get update` read no mirror list. AWS runners usually work: 10 of 80
+`test`, `wasm-smoke` and Pages shard jobs sampled on 2026-12-10 ran on
+AWS, all on the image the failures had (ubuntu-26.04 20261207.23.1),
+all reading the mirror list (`us-east-1.ec2.archive.ubuntu.com` or
+`us-west-2.ec2.archive.ubuntu.com`), and all passed. The three Pages
+failures ran `apt-get update` 5 or 6 s into the job, the two `wasm-smoke`
+ones 54 s in, so the sources are not just written a few seconds late. Since #567 both install scripts mend such a runner
+before their second attempt: they print its source files, wait 15 s and
+run `apt-get update` again, and if there is still no Ubuntu archive they
+add one (`archive.ubuntu.com` and `security.ubuntu.com`, or
+`ports.ubuntu.com` on other architectures; the release, -updates and
+-security, main and universe) in a file of their own. Only when that
+fails too do they fail with "no Ubuntu apt sources:". This has run with
+stand-ins (`scripts/ci_rerun_test.sh`) and, in throwaway run 48661044284,
+on three Azure runners with `ubuntu.sources` moved aside, which made
+`apt-get update` read only packages.microsoft.com as on the failing
+runners: ffmpeg on ubuntu-26.04 (amd64, the archive added) and
+ubuntu-24.04-arm (`ports.ubuntu.com`, noble), and the browsers' system
+packages on ubuntu-26.04, each installed on its second attempt (its
+fetch took 7 to 24 s after the 15 s wait). Not yet on an AWS runner that lacks the
+sources.
+
 **Caches.** Swatinem/rust-cache restored an exact key nearly every time
 (the sampled logs say "full match: true"): its post-job step, which
 saves only under a new key, took 3 s or more in 39 of 1273 CI jobs (3%). The
