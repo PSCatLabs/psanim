@@ -971,6 +971,20 @@ Xcode; Swift Testing ships with them), one external display at scale
   999,700 and 999.6 bytes a second read 1.0 MB/s and 1.0 KB/s (they
   read 1,000 KB/s and 1,000 B/s before). Renders from a CSV with no gap
   are byte-identical to the old program's.
+- Readings before a gap (#411). `widgets/monitor.ps` rendered with
+  `psanim frame` from CSVs of readings with gaps and the host's
+  `samplegap` signals: a 20 s lock, two locks a minute apart, one reading
+  after an unlock, a gap partly left of the window, and the menu bar with
+  a gap in its 30 s window. Each sparkline is drawn before and after each
+  gap with the gap empty. With no gap list (no gap, `samplestart` alone,
+  neither, or `samplegaps` 0) the panel and the menu bar are
+  byte-identical to the old program's. `--render-once --at 50 --gap
+  20-35` drew the monitor's readings either side of 20 to 35 s, through
+  the host's own sampling and `SignalLog`. `--timer --stats` for 60 s:
+  59 frames drawn, one a reading. Three Swift tests: the gap list
+  (a late reading, a second stop before any reading, the cap of 4), the
+  earliest last reading across signals read at different rates, and the
+  `samplegap` bank.
 - `--render-once` with `examples/selftest.json`, then looking at the
   PNGs: a runaway widget (`{ } loop` in its scene, `timeout_ms` 300)
   failed each surface after about 300 ms with `limitexceeded` and wrote
