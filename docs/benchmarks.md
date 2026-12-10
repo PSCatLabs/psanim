@@ -372,8 +372,14 @@ add one (`archive.ubuntu.com` and `security.ubuntu.com`, or
 `ports.ubuntu.com` on other architectures; the release, -updates and
 -security, main and universe) in a file of their own. Only when that
 fails too do they fail with "no Ubuntu apt sources:". This has run with
-stand-ins (`scripts/ci_rerun_test.sh`), not yet on a runner that lacks
-the sources.
+stand-ins (`scripts/ci_rerun_test.sh`) and, in throwaway run 48661044284,
+on three Azure runners with `ubuntu.sources` moved aside, which made
+`apt-get update` read only packages.microsoft.com as on the failing
+runners: ffmpeg on ubuntu-26.04 (amd64, the archive added) and
+ubuntu-24.04-arm (`ports.ubuntu.com`, noble), and the browsers' system
+packages on ubuntu-26.04, each installed on its second attempt (its
+fetch took 7 to 24 s after the 15 s wait). Not yet on an AWS runner that lacks the
+sources.
 
 **Caches.** Swatinem/rust-cache restored an exact key nearly every time
 (the sampled logs say "full match: true"): its post-job step, which
