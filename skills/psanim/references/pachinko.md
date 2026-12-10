@@ -21,7 +21,9 @@ What the library does, so your program does not:
   drained, timed modes that end on time;
 - **sleep**: when nothing has moved for a second it stops stepping and says
   `stepsettled`, so a live widget costs nothing at rest;
-- the drawing, through a skin you can change piece by piece.
+- the drawing, through a skin you can change piece by piece;
+- the sounds: a tick for each pin struck, a chime for a pocket that pays,
+  the jackpot's fanfare, a click for each ball paid ("Sounds" below).
 
 ## A whole game
 
@@ -156,6 +158,28 @@ and `/Busy` says false. So:
   machine sleeps. `pachinkomodetime` reads `now` only while its mode runs.
 - Anything random must be seeded (`[seed n] hash01`), so a session
   replays: Starfall's reels are `[seed spins balls] odds 7 pachinkoreelpick`.
+
+## Sounds
+
+`pachinkostep` sounds what happens on the board (`sound`, in
+[modes.md](modes.md)), so every game on the library makes them:
+
+| What | Sound |
+|---|---|
+| a nail struck | `tick`, pitched by the nail's height on the board (1200 Hz at the bottom of `/Bounds` to 2950 at the top), so each row has its note; panned to where it is |
+| a windmill struck | the same `tick` a fourth lower |
+| a bumper struck | `knock` at 330 Hz |
+| a ball into a pocket that pays | `chime`: 1568 Hz for a `/start` pocket, 1175 for the others |
+| a `/jackpot` mode starts | four rising chimes (784, 988, 1175, 1568 Hz), 0.11 s apart |
+| a ball paid drops into the tray | `click` |
+
+At most 8 pin sounds a tick: a crowd of balls on the nails is one rattle.
+`/Sound false` in the spec turns them all off (the game plays the same).
+A hook may add its own: `/OnPocket { pop /thud sound pop }`. A live host
+plays a widget's sounds only with its sound on (`"sound": {"on": true}`
+on the Mac); `psanim render` mixes them into the film, and `psanim check`
+counts them. The fanfare follows the mode by name: a game whose big win
+is not a `/jackpot` mode sounds its own.
 
 ## The skin
 
