@@ -150,6 +150,43 @@ fn the_quiet_passage_keeps_the_bass() {
     assert!(lows(1) > 0.1, "{}", lows(1));
 }
 
+/// Ink places each bloom's colour against the beats before it (#483): over
+/// the fixture, whose kick puts every beat's sound low on the spectrum, the
+/// blooms in the music still take inks from both ends of the span and the
+/// middle, and a bloom keeps its ink while it is on the page.
+#[test]
+fn ink_varies_its_colour_over_a_drum_heavy_mix() {
+    let path = root().join("widgets/visualizers/ink.ps");
+    // Each bloom prints its beat's number and its place (bn age lv p bloom).
+    let src = std::fs::read_to_string(&path).unwrap()
+        + "\n/bloom { 4 2 roll pop =only ( ) print = pop } def\n";
+    let mut opts = Options {
+        signals: fixture(),
+        ..Options::default()
+    };
+    opts.params.insert("Compact".into(), Param::Number(0.0));
+    let mut m = Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"));
+    let mut places = Vec::new();
+    for t in [6.0, 9.0, 12.0, 15.0, 18.0, 21.0] {
+        let now = read(&mut m, t);
+        let later = read(&mut m, t + 1.0);
+        for b in now.chunks(2) {
+            places.push(b[1]);
+            if let Some(l) = later.chunks(2).find(|l| l[0] == b[0]) {
+                assert_eq!(l[1], b[1], "bloom {} changed its ink after {t}", b[0]);
+            }
+        }
+    }
+    assert!(places.len() > 40, "{} blooms", places.len());
+    assert!(places.iter().all(|p| (0.0..=1.0).contains(p)), "{places:?}");
+    for (lo, hi) in [(0.0, 0.25), (0.375, 0.625), (0.75, 1.0)] {
+        assert!(
+            places.iter().any(|p| (lo..=hi).contains(p)),
+            "no bloom placed in {lo}..{hi}: {places:?}"
+        );
+    }
+}
+
 /// Without a producer of waveforms (the browser's feed, an analyzer that
 /// gives none), the banks read 128 zeros, `hassignal` says they are absent,
 /// and the frame sleeps; set as a host sets them, they are present, and a
