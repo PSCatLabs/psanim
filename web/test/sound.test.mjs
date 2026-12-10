@@ -1,0 +1,215 @@
+// <psanim-widget sound> (#477) in Node: when a frame's sounds start
+// (sound-out.js), which voices a frame carries (widget-core.js voicesFor),
+// and the element turning sound on at the page's first gesture. A stand-in
+// AudioContext records each start(when); nothing makes a sound.
+//   node --test web/test/*.test.mjs   (crates/psanim/tests/web.rs runs it)
+import test from "node:test";
+import assert from "node:assert/strict";
+import { env, animationFrame, settle, emptyWasm, pageEvent } from "./dom.mjs";
+
+/** An AudioContext that plays nothing: it records the sources started. */
+class Node {
+  constructor(ctx) { this.ctx = ctx; this.to = null; }
+  connect(n) { this.to = n; return n; }
+  disconnect() { this.to = null; }
+}
+class StandInContext {
+  constructor({ state = "suspended", rate = 48000 } = {}) {
+    this.state = state;
+    this.sampleRate = rate;
+    this.currentTime = 0;
+    this.baseLatency = 0.005;
+    this.outputLatency = 0.02;
+    this.destination = new Node(this);
+    this.started = [];   // { when, buffer, gain, pan, src }
+    this.resumes = 0;
+  }
+  resume() { this.resumes++; this.state = "running"; return Promise.resolve(); }
+  createGain() { const n = new Node(this); n.gain = { value: 1 }; return n; }
+  createStereoPanner() { const n = new Node(this); n.pan = { value: 0 }; return n; }
+  createBuffer(channels, length, rate) {
+    return { numberOfChannels: channels, length, sampleRate: rate, samples: null, copyToChannel(a) { this.samples = a; } };
+  }
+  createBufferSource() {
+    const src = new Node(this);
+    src.start = (when) => {
+      const g = src.to, p = g.to;
+      this.started.push({ when, buffer: src.buffer, gain: g.gain.value, pan: p.pan.value, src, out: p.to });
+    };
+    src.stop = () => { src.stopped = true; };
+    return src;
+  }
+  decodeAudioData(bytes) { return Promise.resolve({ decoded: bytes, length: 100, sampleRate: this.sampleRate }); }
+}
+globalThis.AudioContext = StandInContext;
+
+const { playTime, SoundOut, MAX_VOICES, STALE_AFTER, VOLUME } = await import("../sound-out.js");
+const { voicesFor, voiceKey } = await import("../widget-core.js");
+const { PsAnimWidget } = await import("../widget.js");
+env.fetches.set(new URL("../psanim.wasm", import.meta.url).href,
+  () => ({ ok: true, arrayBuffer: async () => emptyWasm.buffer }));
+
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} is not ${b}`);
+const tick = (t, o = {}) => ({ t, name: "tick", opts: {}, catchup: false, ...o });
+
+test("a sound starts one frame after its picture less its age, never before it, and a stale one is dropped", () => {
+  const D = 1 / 30;
+  near(playTime(1, 1, 10, D), 10 + D, "a sound of the frame's own time: one interval on");
+  near(playTime(1 - D / 2, 1, 10, D), 10 + D / 2, "half an interval older: half an interval sooner");
+  near(playTime(1 - D, 1, 10, D), 10, "a whole interval older: with the picture");
+  near(playTime(1 - 0.2, 1, 10, D), 10, "older still: with the picture, never before it");
+  near(playTime(1.01, 1, 10, D), 10 + D, "never more than one interval after it");
+  assert.equal(playTime(1 - STALE_AFTER - 0.001, 1, 10, D), null, "older than 0.25 s: dropped");
+  near(playTime(0.6, 1, 10, 0.5), 10.1, "a widget drawing twice a second still sounds");
+  assert.equal(playTime(0.4, 1, 10, 0.5), null, "but not older than its interval");
+});
+
+/** A sound out on a running stand-in context, with a tick's voice. */
+async function running() {
+  const ctx = new StandInContext({ state: "running" });
+  const out = new SoundOut({ context: ctx, warn: () => {} });
+  await out.start();
+  out.addVoices({ epoch: 1, rate: 48000, list: [[voiceKey("tick", {}), new Float32Array(480).fill(0.5)]] });
+  return { ctx, out };
+}
+
+test("one frame's sounds keep their spacing to the sample, at their pan; catch-up sounds are not played", async () => {
+  const { ctx, out } = await running();
+  ctx.currentTime = 5;
+  const sounds = [tick(1.0 - 2 / 60, { opts: { Pan: -1 } }), tick(1.0 - 1 / 60, { catchup: true }), tick(1.0 - 1 / 60), tick(1.0, { opts: { Pan: 0.5 } })];
+  const r = out.play(sounds, { frameTime: 1.0, interval: 1 / 30 });
+  assert.deepEqual(r, { played: 3, dropped: 0 });
+  const at = ctx.started.map((s) => Math.round((s.when - 5) * 48000));
+  assert.deepEqual(at, [0, 800, 1600], "1/60 s apart is 800 samples at 48 kHz");
+  assert.deepEqual(ctx.started.map((s) => s.pan), [-1, 0, 0.5]);
+  assert.deepEqual(ctx.started.map((s) => s.gain), [1, 1, 1], "a voice has its /Gain built in");
+  assert.ok(ctx.started.every((s) => s.buffer.samples.length === 480 && s.out === out.out));
+  assert.equal(out.out.gain.value, VOLUME);
+  assert.equal(out.report().played, 3);
+});
+
+test("sounds before the context runs are dropped, not queued; a sound with no voice is dropped", async () => {
+  const ctx = new StandInContext();
+  const out = new SoundOut({ context: ctx, warn: () => {} });
+  assert.equal(out.request(1), null, "no voices are asked for before it runs");
+  assert.deepEqual(out.play([tick(1)], { frameTime: 1, interval: 0.1 }), { played: 0, dropped: 1 });
+  await out.start();
+  assert.ok(out.running);
+  assert.deepEqual(out.request(3), { rate: 48000, epoch: 3, files: [] });
+  assert.deepEqual(out.play([tick(1)], { frameTime: 1, interval: 0.1 }), { played: 0, dropped: 1 }, "no voice yet");
+  assert.equal(ctx.started.length, 0, "nothing was queued");
+});
+
+test("at most 32 sound at once: a new one stops the one that started first", async () => {
+  const { ctx, out } = await running();
+  // A burst (a frame drawn on waking), oldest first.
+  const many = Array.from({ length: MAX_VOICES + 2 }, (_, i) => tick(0.9 + i / 1000));
+  assert.deepEqual(out.play(many, { frameTime: 1, interval: 0.5 }), { played: MAX_VOICES + 2, dropped: 0 });
+  assert.equal(out.playing.length, MAX_VOICES);
+  assert.deepEqual(ctx.started.map((s, i) => [i, !!s.src.stopped]).filter(([, s]) => s).map(([i]) => i), [0, 1]);
+  // One older than all 32 would go first: it is dropped, not started.
+  assert.deepEqual(out.play([tick(0.8)], { frameTime: 1, interval: 0.5 }), { played: 0, dropped: 1 });
+  // One that ends leaves its place.
+  out.playing[0].src.onended();
+  assert.equal(out.playing.length, MAX_VOICES - 1);
+});
+
+test("a name the sounds map gives plays its file at the sound's /Gain and /Pan; a name in neither warns once", async () => {
+  const warned = [];
+  const ctx = new StandInContext({ state: "running" });
+  const out = new SoundOut({ context: ctx, warn: (m) => warned.push(m) });
+  env.fetches.set("https://example.test/door.wav", () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }));
+  out.setFiles({ door: "https://example.test/door.wav" });
+  await out.start();
+  await settle();
+  assert.deepEqual(out.request(1).files, ["door"]);
+  out.play([{ t: 1, name: "door", opts: { Gain: 0.25, Pan: 1 }, catchup: false }], { frameTime: 1, interval: 0.1 });
+  assert.equal(ctx.started.length, 1);
+  assert.equal(ctx.started[0].gain, 0.25);
+  assert.equal(ctx.started[0].pan, 1);
+  out.addVoices({ epoch: 1, rate: 48000, list: [], warnings: [["boing", "no built-in voice boing"]] });
+  out.addVoices({ epoch: 1, rate: 48000, list: [], warnings: [["boing", "no built-in voice boing"]] });
+  assert.equal(warned.length, 1);
+});
+
+test("a frame carries each voice once for an epoch, keyed without /Pan; files, catch-ups and refusals carry none", () => {
+  const made = [];
+  const engine = {
+    voice(name, opts, rate) {
+      if (name === "boing") throw new Error("no built-in voice boing");
+      made.push([name, opts, rate]);
+      return new Float32Array(4);
+    },
+  };
+  const want = { rate: 44100, epoch: 1, files: ["door"] };
+  const a = voicesFor(engine, [tick(0, { opts: { Pan: 1 } }), tick(0, { opts: { Pan: -1 } }), { t: 0, name: "door", opts: {} },
+    { t: 0, name: "chime", opts: {}, catchup: true }, { t: 0, name: "boing", opts: {} }], want);
+  assert.deepEqual(a.list.map(([k]) => k), ["tick[]"]);
+  assert.deepEqual(made, [["tick", {}, 44100]], "made without its Pan, at the page's rate");
+  assert.deepEqual(a.warnings.map(([n]) => n), ["boing"]);
+  assert.equal(voicesFor(engine, [tick(0), { t: 0, name: "boing", opts: {} }], want).list.length, 0, "sent already; refused once");
+  const b = voicesFor(engine, [tick(0)], { ...want, epoch: 2 });
+  assert.deepEqual([b.reset, b.list.length], [false, 1], "a new epoch: the page has nothing yet");
+});
+
+test("the widget sounds only with the `sound` attribute, from the page's first gesture on", async () => {
+  env.now = 0;
+  env.meta = { duration: 10, fps: 10, loop: false, mode: "stateful", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const w = new PsAnimWidget();
+  w.connectedCallback();
+  w.source = "% a movie that sounds";
+  const deadline = Date.now() + 10000;
+  while (!w.meta && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  const worker = env.workers.at(-1);
+  // Each frame makes a tick at its own time; the voice comes with the first
+  // frame that asks for it, as the engine would send it.
+  let sent = false;
+  worker.answer = (frame) => {
+    const out = { sounds: [tick(frame.at)] };
+    if (frame.sound && !sent) {
+      sent = true;
+      out.voices = { epoch: frame.sound.epoch, rate: frame.sound.rate, reset: false, list: [[voiceKey("tick", {}), new Float32Array(48)]], warnings: [] };
+    }
+    return out;
+  };
+  const frames = async (n) => {
+    for (let i = 0; i < n; i++) {
+      env.now += 100;
+      animationFrame();
+      await settle(5);
+    }
+  };
+  await frames(3);
+  assert.equal(w.soundStats, null, "off without the attribute");
+  assert.ok(worker.frames.every((f) => f.sound === null));
+
+  w.setAttribute("sound", "");
+  await settle(10);
+  assert.ok(w.soundOut, "sound on");
+  await frames(3);
+  assert.ok(worker.frames.slice(-3).every((f) => f.sound === null), "no voices are made before the gesture");
+  assert.equal(w.soundStats.played, 0);
+  assert.ok(w.soundStats.dropped >= 2, "the sounds before the gesture were dropped");
+
+  // A click anywhere on the page.
+  pageEvent("pointerdown");
+  await settle(5);
+  assert.ok(w.soundOut.running);
+  assert.equal(env.pageListeners.get("pointerdown")?.size ?? 0, 0, "the page's gesture is no longer watched");
+  const ctx = w.soundOut.ctx;
+  await frames(4);
+  assert.equal(worker.frames.at(-1).sound.rate, 48000);
+  assert.ok(ctx.started.length >= 3, `played ${ctx.started.length}`);
+  near(ctx.started.at(-1).when - ctx.currentTime, 0.1, "a sound of the frame's own time: one frame (at 10 fps) on");
+
+  w.sounds = { door: "door.wav" };
+  assert.deepEqual(w.sounds, { door: "door.wav" });
+  assert.deepEqual(w.soundOut.request(1).files, ["door"]);
+
+  w.removeAttribute = (k) => { const old = w.getAttribute(k); w._attrs.delete(k); return w.attributeChangedCallback(k, old, null); };
+  w.removeAttribute("sound");
+  assert.equal(w.soundOut, null);
+  await frames(2);
+  assert.ok(worker.frames.slice(-2).every((f) => f.sound === null), "off again");
+  w.disconnectedCallback();
+});

@@ -225,6 +225,25 @@ assert.throws(() => engine.voice("tone", { Gain: 2 }), /\/Gain 2/);
 for (const rate of [48000.5, 4295015296, -4294919296, NaN]) {
   assert.throws(() => engine.voice("tone", {}, rate), (e) => e.info.kind === "voice", `rate ${rate} is refused, not wrapped`);
 }
+// A widget whose sound plays (#477): the frame carries the samples of each
+// voice its sounds need, once for an epoch, by name and options without
+// /Pan; a name the page maps to a file needs none, and a voice the engine
+// refuses is a warning, not the frame's error.
+engine.open(`<< /Size [8 8] /Duration 4 /FPS 10 >> animation /step {
+  stepnow 3 eq { /tick << /Pan -1 >> sound /tick << /Pan 1 >> sound /boing sound /door sound } if
+  stepnow 5 eq { /tick sound /tone << /Pitch 660 /Gain 0.5 >> sound } if } def /scene { } def`);
+const want = { rate: 44100, epoch: 1, files: ["door"] };
+drawFrame(engine, ctx, 0, [], [], null, [], want);
+const v1 = drawFrame(engine, ctx, 0.4, [], [], null, [], want).voices;
+assert.deepEqual(v1.list.map(([k]) => k), ["tick[]"]);
+assert.deepEqual(Array.from(v1.list[0][1]), Array.from(engine.voice("tick", {}, 44100)), "the engine's own samples");
+assert.deepEqual(v1.warnings.map(([n]) => n), ["boing"]);
+const v2 = drawFrame(engine, ctx, 0.6, [], [], null, [], want).voices;
+assert.deepEqual(v2.list.map(([k]) => k), ['tone[["Gain",0.5],["Pitch",660]]'], "tick was sent already");
+assert.equal(drawFrame(engine, ctx, 0.4, [], [], null, [], want).voices.list.length, 0, "sent already");
+assert.deepEqual(drawFrame(engine, ctx, 0.6, [], [], null, [], { ...want, epoch: 2 }).voices.list.map(([k]) => k).sort(),
+  ["tick[]", 'tone[["Gain",0.5],["Pitch",660]]'], "a new epoch sends them again");
+assert.equal(drawFrame(engine, ctx, 0.6, []).voices, undefined, "none without sound");
 // The pk libraries (#41): compiled into the module with include_str!, so a
 // movie that says `/pkmotion use` needs no file. Each one runs here, and
 // what is checked is a picture or a value, not that the call returned.
