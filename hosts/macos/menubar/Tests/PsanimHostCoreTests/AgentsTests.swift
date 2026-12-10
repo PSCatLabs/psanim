@@ -74,6 +74,7 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     #expect(tr.apply(stop("a"), at: 4, events: true).isEmpty)
     #expect(tr.advance(now: 6).isEmpty)
     #expect(tr.runningCount == 1 && tr.slots[0].state == .running)
+    #expect(tr.slots[0].ran == 3)   // the held stop, for the widget to stop its clock at
     // A Stop hook kept it going: it stops again 2.8 s later (as recorded).
     #expect(tr.apply(stop("a"), at: 6.8, events: true).isEmpty)
     #expect(tr.advance(now: 11.7).isEmpty)
@@ -90,6 +91,7 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     _ = tr.apply(start("b"), at: 40, events: true)
     _ = tr.apply(stop("b"), at: 42, events: true)
     #expect(tr.apply(start("b"), at: 43, events: true).isEmpty)
+    #expect(tr.slots.first { $0.key == "s1/b" }?.ran == 0)
     #expect(tr.advance(now: 60).isEmpty)
     #expect(tr.runningCount == 1)
     _ = tr.apply(stop("b"), at: 61, events: true)

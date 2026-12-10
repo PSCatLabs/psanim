@@ -533,9 +533,13 @@ hierarchy). Three parts:
   among the finished of the last `window` seconds (`/Window`, which should
   match the feed's) and dim after, for 60 s (`/Done`) or until another
   agent needs the slot. So a bar's left end says when an agent started and
-  its length how long it ran, on one scale for every lane. Idle, it
-  promises its picture with `steadyfor` until the next thing that would
-  change it, so the engine sleeps through its frames.
+  its length how long it ran, on one scale for every lane. While an
+  agent's stop is held (below) its bar stops at the stop and its lane
+  says how long it ran, in grey, until the finish turns it green. Idle,
+  it promises its picture with `steadyfor` until the next thing that would
+  change it, so the engine sleeps through its frames; in the panel, while
+  finished lanes still show, that is until the lanes have moved by a
+  point, since they scroll with the time.
 
 The hook events, from Claude Code's hooks reference
 (<https://code.claude.com/docs/en/hooks>, read 2026-12-08, Claude Code
@@ -562,7 +566,8 @@ for it starts the wait again, and a `SubagentStart` for it (it went on
 working) ends the wait. When the wait runs out the agent finishes, then:
 the `agents.finish` event, its `until` and the `finished` count are at
 that moment, so the widget's finish cue plays when it is drawn, and
-`ran` runs to its last stop. The finish shows `settle` seconds after the
+`ran` runs to its last stop (`ran` is set already while the stop is
+held, with the slot still running, and goes back to 0 if it goes on). The finish shows `settle` seconds after the
 real one. A session's end finishes its agents at once, held or not. A
 Stop hook that keeps an agent going for longer than `settle` still
 shows it finished at its first stop, and its later stops change
@@ -1338,7 +1343,10 @@ Xcode; Swift Testing ships with them), one external display at scale
   file and `PSANIM_AGENTS_FILE` in scratch, two subagents) whose double
   stop finishes once with `settle` 5 and early with 0; the `ran` bank;
   and `settle` in the config (default 5, below 0, above 60 and on another
-  feed refused). The panel and the menu bar were rendered with
+  feed refused). Live, the host (`--timer --stats`) followed a scratch
+  file while a script appended a start, a stop and a second stop 2.8 s
+  later: `--stats` read 1 running from the start through both stops, then
+  0 running with 2 events about 5 s after the second stop. The panel and the menu bar were rendered with
   `--render-once` from the replay at 1, 4.5, 5, 9.6, 10, 12, 20, 32, 36
   and 60 s with the base commit's host and this one, and two reviewers
   with no context compared them blind (folders shuffled, labels swapped):

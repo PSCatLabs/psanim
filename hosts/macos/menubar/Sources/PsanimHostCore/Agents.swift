@@ -194,7 +194,9 @@ public struct AgentTracker: Sendable {
         /// while running): its last stop, plus the tracker's `settle`.
         public var since: Double = 0
         public var until: Double = 0
-        /// How long its agent ran, start to last stop (0 while running).
+        /// How long its agent ran, start to last stop: 0 while it runs,
+        /// and already set while its stop is held (still running), so the
+        /// widget can stop its clock at the stop.
         public var ran: Double = 0
         var key = ""
     }
@@ -249,8 +251,12 @@ public struct AgentTracker: Sendable {
         case .launch:
             return []
         case .start:
-            guard running[key] == nil else {
-                running[key]?.stopAt = nil   // it went on working
+            if let r = running[key] {
+                if r.stopAt != nil {
+                    // A start while its stop is held: it went on working.
+                    running[key]?.stopAt = nil
+                    if let s = r.slot { slots[s].ran = 0 }
+                }
                 return []
             }
             running[key] = Running(since: t, slot: nil, session: line.session)
@@ -266,6 +272,7 @@ public struct AgentTracker: Sendable {
             if settle > 0 {
                 running[key]?.stopAt = t
                 running[key]?.stopLive = events
+                if let r = running[key], let s = r.slot { slots[s].ran = max(0, t - r.since) }
                 return []
             }
             finish(key, at: t, lastStop: t)
@@ -347,7 +354,8 @@ public struct AgentTracker: Sendable {
 
     private mutating func place(_ key: String, in s: Int) {
         guard let since = running[key]?.since else { return }
-        slots[s] = Slot(state: .running, since: since, until: 0, key: key)
+        let held = running[key]?.stopAt.map { max(0, $0 - since) } ?? 0
+        slots[s] = Slot(state: .running, since: since, until: 0, ran: held, key: key)
         running[key]?.slot = s
     }
 
