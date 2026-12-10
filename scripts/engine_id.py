@@ -16,6 +16,7 @@ hashed when the check fails.
     python3 scripts/engine_id.py            # the id
     python3 scripts/engine_id.py --explain  # each input's own hash, then the id
     python3 scripts/engine_id.py --root DIR # of another checkout
+    python3 scripts/engine_id.py --self-test # the cuts' cases (cargo test runs it)
 
 What is not here, on purpose: tests (crates/*/tests and the `mod tests` at the
 end of a source file, which a release build does not compile), examples,
@@ -25,12 +26,14 @@ mcp.rs, reached only through `psanim mcp`), and the version number (it
 reaches only `psanim --version` and the MCP server's handshake).
 """
 import hashlib
+import io
 import json
 import os
 import platform
 import re
 import subprocess
 import sys
+import tokenize
 import tomllib
 from pathlib import Path
 
@@ -61,12 +64,18 @@ FILES = [
 ]
 # Files that change the build when they are there, absent today.
 OPTIONAL = [
-    "crates/psanim-cli/build.rs",  # Cargo runs one if it is there (env!, cfg)
+    # Cargo runs one if it is there (env!, cfg). The script stops while
+    # there is one (see STOP_IF_PRESENT): a build script can read any file
+    # and generate code from it, which hashing its own text does not cover.
+    "crates/psanim-cli/build.rs",
     ".cargo/config.toml",   # rustflags (target-cpu and the like) change codegen
     ".cargo/config",
     "rust-toolchain.toml",  # the compiler
     "rust-toolchain",
 ]
+# Of those, the ones whose inputs this script cannot see. When one appears,
+# list what it reads (as crates/psanim/build.rs is above) and take it out.
+STOP_IF_PRESENT = {"crates/psanim-cli/build.rs"}
 # Directories that change what the binary draws when they are there, absent
 # today: PSCat reads a font catalog from ./fonts/catalog (the gallery is
 # rendered from the repository's root), and font packs from fonts/packs.
@@ -112,7 +121,104 @@ def strip_test_module(text):
     # a string that only looked like the module; either way, keep it all.
     if any(l and not l[0].isspace() for l in rest[:closes[0]]):
         return text
+    # Those lines can still all be inside a string or a comment (an
+    # indented raw string that ends inside an item closing at column 0), so
+    # read the source as Rust tokens too: the attribute must start outside
+    # every string, comment and brace, and the module's `{` must be closed
+    # by its last `}`, with only blank lines after it.
+    at = line_starts(text)
+    attr, brace, close = at[i], at[i + 1] + len("mod tests {") - 1, at[i + 2 + closes[0]]
+    if lexed_braces(text, attr, brace, close) is not True:
+        return text
     return "\n".join(lines[:i]) + "\n"
+
+
+def line_starts(text):
+    """The offset at which each line of `text` starts."""
+    return [0] + [m.end() for m in re.finditer("\n", text)]
+
+
+RAW_PREFIX = re.compile(r'(?:br|cr|r)(#*)"')
+IDENT = re.compile(r"[A-Za-z0-9_]")
+
+
+def lexed_braces(text, attr, brace, close):
+    """True only when, reading `text` as Rust, offset `attr` is code at
+    brace depth 0, the `{` at offset `brace` is code at depth 0, its
+    matching `}` is at offset `close`, and only whitespace follows it.
+    Strings (plain, byte, C and raw, with any number of #), character
+    literals, lifetimes, and line and nested block comments are skipped;
+    braces count only in code. False or None (unsure: an unterminated
+    string or comment, a quote it cannot place) means keep the whole file."""
+    depth, i, n = 0, 0, len(text)
+    seen_attr = seen_brace = False
+    while i < n:
+        if i == attr:
+            if depth != 0:
+                return False
+            seen_attr = True
+        if i == brace:
+            if text[i] != "{" or depth != 0 or not seen_attr:
+                return False
+            seen_brace = True
+        c = text[i]
+        after_ident = i > 0 and IDENT.match(text[i - 1])
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith("/*", i):
+            level, i = 1, i + 2
+            while i < n and level:
+                if text.startswith("/*", i):
+                    level, i = level + 1, i + 2
+                elif text.startswith("*/", i):
+                    level, i = level - 1, i + 2
+                else:
+                    i += 1
+            if level:
+                return None
+            continue
+        raw = None if after_ident else RAW_PREFIX.match(text, i)
+        if raw:
+            end = text.find('"' + raw.group(1), raw.end())
+            if end < 0:
+                return None
+            i = end + 1 + len(raw.group(1))
+            continue
+        if c == '"' or (not after_ident and text.startswith(('b"', 'c"'), i)):
+            i += 1 if c == '"' else 2
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            if i >= n:
+                return None
+            i += 1
+            continue
+        if c == "'" or (not after_ident and text.startswith("b'", i)):
+            q = i if c == "'" else i + 1
+            if text.startswith("\\", q + 1):
+                # An escaped character: '\n', '\'', '\x7f', '\u{1F600}'.
+                end = text.find("'", q + 3)
+                if end < 0 or end - q > 12 or "\n" in text[q:end]:
+                    return None
+                i = end + 1
+            elif q + 2 < n and text[q + 2] == "'" and text[q + 1] != "\n":
+                i = q + 3  # one character: 'a', '{', '"'
+            elif q + 1 < n and (text[q + 1].isalpha() or text[q + 1] == "_"):
+                i = q + 1  # a lifetime or a label: 'a, 'static, 'outer
+            else:
+                return None
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth < 0:
+                return None
+            if depth == 0 and seen_brace:
+                return i == close and not text[i + 1:].strip()
+        i += 1
+    return None
 
 
 INCLUDE = re.compile(r"\b(?:include_str|include_bytes|include)!")
@@ -281,6 +387,8 @@ def inputs(root):
         out.append(("note", sha(b"mcp.rs can reach other commands, so it is hashed")))
     for f in OPTIONAL:
         p = root / f
+        if f in STOP_IF_PRESENT and p.exists():
+            sys.exit(f"engine_id: {f} is there; say in scripts/engine_id.py what it reads, and hash that")
         out.append((f, sha(p.read_bytes()) if p.exists() else "absent"))
     for t in OPTIONAL_TREES:
         base = root / t
@@ -301,13 +409,70 @@ def inputs(root):
     out.append(("build environment", sha("\n".join(env).encode()) if env else "none"))
     libc = os.confstr("CS_GNU_LIBC_VERSION") if "CS_GNU_LIBC_VERSION" in os.confstr_names else None
     out.append(("platform", f"{platform.system()} {platform.machine()} {libc or 'no glibc'}"))
-    # This script: a change to what it hashes is a change to the id.
-    out.append(("scripts/engine_id.py", sha(Path(__file__).read_bytes())))
+    # This script: a change to what it hashes is a change to the id. Its
+    # comments are left out, so editing one renders nothing again.
+    out.append(("scripts/engine_id.py", sha(without_comments(Path(__file__).read_bytes()))))
     return out
+
+
+def without_comments(source):
+    """Python source as its tokens, comments and the line breaks between
+    statements left out, so that only a change Python can see changes it
+    (docstrings are strings, and stay). The first line is kept as it is
+    (the shebang, which is a comment to Python). Source that does not
+    tokenize: all of its bytes. One known blind spot: the spaces around the
+    `=` of a self-documenting f-string (`f"{x = }"`) are not tokens, so
+    they do not count; they change only text the script prints, never the
+    id, which is a hash of its inputs."""
+    try:
+        toks = [(t.type, t.string) for t in tokenize.tokenize(io.BytesIO(source).readline)
+                if t.type not in (tokenize.COMMENT, tokenize.NL)]
+    except (tokenize.TokenError, SyntaxError):
+        return source
+    return source.split(b"\n", 1)[0] + b"\n" + json.dumps(toks).encode()
+
+
+def self_test():
+    """Cases for the cuts that would otherwise hide a change: each is the
+    text of a source file and whether the test module may be cut from it."""
+    mod = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        let _ = '{';\n    }\n}\n"
+    cases = [
+        ("rustfmt's shape", "fn a() {}\n\n" + mod, True),
+        ("blank lines after it", "fn a() {}\n" + mod + "\n\n", True),
+        ("braces and quotes in strings, chars and comments before it",
+         'fn a() -> &\'static str {\n    let _ = \'"\';\n    // }\n    /* { /* } */ */\n'
+         '    r#"}"# ; b"{"; br##"}"##;\n    "\\"}"\n}\n' + mod, True),
+        ("code after it", "fn a() {}\n" + mod + "fn b() {}\n", False),
+        ("inside an indented raw string that ends in an item closing at column 0",
+         'mod m {\n    pub const X: &str = r"\n#[cfg(test)]\nmod tests {\n    ";\n    pub fn draw() {}\n}\n', False),
+        ("inside a block comment", "/*\n#[cfg(test)]\nmod tests {\n    x\n*/\n}\n", False),
+        ("an unterminated string before it", 'fn a() { let s = "\n' + mod, False),
+        ("a quote it cannot place", "fn a() { let _ = '' ; }\n" + mod, False),
+    ]
+    bad = []
+    for name, text, cut in cases:
+        if (strip_test_module(text) != text) != cut:
+            bad.append(f"{'not cut' if cut else 'cut'}: {name}")
+    src = b"#!/usr/bin/env python3\nX = 1  # one\n# two\n\ndef f():\n    return '# not a comment'\n"
+    same = src.replace(b"# one", b"# uno").replace(b"# two\n", b"")
+    pairs = [("a comment edited or removed", same, True),
+             ("a string's text", src.replace(b"# not", b"# now"), False),
+             ("a value", src.replace(b"X = 1", b"X = 2"), False),
+             ("an indent", src.replace(b"    return", b"  return"), False),
+             ("the first line", src.replace(b"python3", b"python"), False)]
+    for name, other, equal in pairs:
+        if (without_comments(src) == without_comments(other)) != equal:
+            bad.append(f"{'differs' if equal else 'same'}: {name}")
+    for b in bad:
+        print(f"engine_id self-test: {b}")
+    print(f"engine_id self-test: {len(cases) + len(pairs) - len(bad)} of {len(cases) + len(pairs)} cases pass")
+    sys.exit(1 if bad else 0)
 
 
 def main():
     args = sys.argv[1:]
+    if "--self-test" in args:
+        self_test()
     root = ROOT
     if "--root" in args:
         root = Path(args[args.index("--root") + 1]).resolve()

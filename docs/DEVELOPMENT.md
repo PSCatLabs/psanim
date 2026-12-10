@@ -215,8 +215,19 @@ stable (see "Moving the toolchain" below), so a Rust release changes
 nothing here. The
 `mod tests` at the end of a source file is left out, as a release build
 leaves it out; the script hashes the whole file when that module is not
-in the shape `rustfmt` gives it, and stops when a source compiles in a
-file it does not hash. `KEYS=hash scripts/build_gallery.sh`, with
+in the shape `rustfmt` gives it or could be inside a string or a comment
+(`python3 scripts/engine_id.py --self-test`, which `cargo test` runs,
+has the cases), and stops when a source compiles in a file it does not
+hash or when the CLI gains a build script. Its own comments are not part
+of the id (its code is), so editing one renders nothing again;
+`build_gallery.sh` is still hashed byte for byte, comments included,
+because a shell script has no comment-free form that is the same on
+every bash. What PSCat reads from outside the tree is not covered: font
+packs and libraries in the user's data directory, beside the binary, or
+in `./fonts/catalog` of a local build, which keys films by the binary's
+hash rather than by the engine id that hashes `fonts/` (CI has none;
+PSCatLabs/pscat#1771 asks for a way to turn them off).
+`KEYS=hash scripts/build_gallery.sh`, with
 `GALLERY_ENGINE_ID` and `GALLERY_ENCODER` set, prints every film's key
 without building or rendering.
 
@@ -229,7 +240,13 @@ without building or rendering.
   (`docs/benchmarks.md`, "The Pages gallery render", has how long). A
   change to tests, docs, the MCP server or a manifest's comments is not.
 - A release's version bump is not in the engine id, so a release tag's
-  run can reuse the films in main's cache (not yet seen on a tag).
+  run can reuse the films in main's cache. A tag's run does read main's
+  cache (v0.2.0 and its candidates restored the nightly entries), but a
+  film is reused only when main saved one under the tag's own engine id:
+  a nightly run after the last engine change the release branch has,
+  still in the cache (an entry not read for 7 days is dropped). Reuse
+  itself is not yet seen on a tag; the first candidate's plan job shows
+  it (its id, the key it restored, and "N of 46").
 - A merge does not wait for the pull request's Pages run, except for a
   film, the catalog or a widget (`docs/merge-checklist.md`), and the run is wasted
   once it merges: cancel it.

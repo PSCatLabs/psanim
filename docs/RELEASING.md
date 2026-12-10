@@ -91,7 +91,9 @@ checksums) before approving.
 The final tag also deploys the site (`.github/workflows/pages.yml`): it
 renders the gallery from the tag (the version is not part of the film
 cache's key, so it can reuse the films main's cache holds and render only
-those whose sources differ; not yet seen on a tag) and deploys it, if the
+those whose sources differ, when a nightly run on `main` saved films under
+the tag's engine id: `docs/DEVELOPMENT.md`, "The deploy and its cache";
+not yet seen on a tag) and deploys it, if the
 tag is the newest final release (a patch to an older series does not
 roll the site back). That deploy does not wait for the `release`
 approval. A candidate's tag builds the site as a check and deploys
