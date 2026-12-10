@@ -571,7 +571,8 @@ description but comes before its agent exists; the start
 the feed pairs them by order: a new agent's start takes the oldest
 launch of the same session and type not yet taken, from the last 60
 seconds of the recording's clock (first in, first out; at most 16
-waiting per session and type, and a session's end drops its own). That
+waiting per session and type, later ones not kept; a session's end
+drops its own). That
 is right for agents launched one after another; two launched together
 with the same type may swap descriptions. A launch that names no type
 pairs with a start of any type that finds none of its own. A start with
