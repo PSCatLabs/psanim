@@ -974,6 +974,41 @@ fn theme_given_as_text_selects_the_theme() {
     }
 }
 
+// ---- /terminal ----------------------------------------------------------------
+
+#[test]
+fn a_terminal_switches_off_at_the_end_when_asked() {
+    let base = "/Session [ [/type (ls)] [/out (ok)] ] /Bezel false /Grain 0 /Hold 0.5";
+    let movie = |extra: &str| {
+        let src = format!(
+            "/t /terminal << /Seed 1 /Params << {base} {extra} >> >> instance
+             /d /t componentduration def
+             << /Size [480 360] /Duration d /FPS 10 /Background [0 0 0] >> animation
+             /scene {{ /t << /Box [0 0 480 360] >> place }} def"
+        );
+        Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let mut on = movie("");
+    let mut off = movie("/PowerOff 1.2");
+    let (d_on, d_off) = (on.meta().duration, off.meta().duration);
+    assert!((d_off - d_on - 1.2).abs() < 1e-9, "{d_on} then {d_off}");
+    // Up to the hold's end it is the same picture; at the very end the screen is dark.
+    let brightest = |px: &[u8]| px.as_chunks::<4>().0.iter().map(|p| p[1]).max().unwrap();
+    let held = on.render_at(d_on - 0.05).unwrap().premultiplied.to_vec();
+    assert!(held == off.render_at(d_on - 0.05).unwrap().premultiplied.to_vec());
+    assert!(brightest(&held) > 120, "the held screen shows no text");
+    let last = off.render_at(d_off).unwrap().premultiplied.to_vec();
+    assert!(
+        brightest(&last) < 20,
+        "the last frame is not dark: {}",
+        brightest(&last)
+    );
+    // Halfway through it is a bright line across the middle, and dark above it.
+    let mid = off.render_at(d_on + 0.75).unwrap();
+    let row = |y: usize| &mid.premultiplied[y * 480 * 4..(y + 1) * 480 * 4];
+    assert!(brightest(row(180)) > 150 && brightest(row(90)) < 20);
+}
+
 // ---- /automaton -------------------------------------------------------------
 
 fn automaton(params: &str) -> Movie {

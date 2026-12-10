@@ -547,6 +547,7 @@ An old video terminal: phosphor text with glow, scanlines, a bowed screen, persi
 | /Persistence | `0.6` | 0 to 1: how long text lingers as it scrolls, is erased or the cursor blinks off |
 | /Phosphor | `/green` | /green /amber /white, or [r g b] |
 | /Plan | `null` | a plan made in the movie with sessionplan, used instead of Session (so the movie can read its marks) |
+| /PowerOff | `0` | seconds the tube takes to switch off at the end, after /Hold (the picture squeezes to a bright line, then a dot, and goes dark); 0 for none. The entry lasts that much longer, and its last frame is a dark screen |
 | /PowerOn | `0` | seconds the tube takes to warm up at the start (a bright line opening to the screen); 0 for none |
 | /Prompt | `(hacker@vax:~$ )` | the prompt printed before each typed command |
 | /Rows | `18` | lines on the screen |
