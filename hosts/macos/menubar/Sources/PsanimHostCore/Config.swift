@@ -144,11 +144,15 @@ public struct FeedConfig: Decodable, Equatable {
     /// A `file` feed: seconds after which an agent still running is
     /// forgotten (its session died without saying so; default 7200).
     public var stale: Double
+    /// A `file` feed: seconds a SubagentStop is held before its agent
+    /// counts as finished, in case another stop follows (default 5; 0:
+    /// the first stop finishes it).
+    public var settle: Double
 
     enum CodingKeys: String, CodingKey {
         case feed, command, url, path, every, timeout, cwd, map, initial, metric, interface, record
         case file, bands, play, loop, source
-        case format, window, slots, replay, stale
+        case format, window, slots, replay, stale, settle
         case otherwise = "default"
     }
 
@@ -177,6 +181,7 @@ public struct FeedConfig: Decodable, Equatable {
         slots = try c.decodeIfPresent(Int.self, forKey: .slots) ?? 8
         replay = try c.decodeIfPresent(Bool.self, forKey: .replay) ?? false
         stale = try c.decodeIfPresent(Double.self, forKey: .stale) ?? 7200
+        settle = try c.decodeIfPresent(Double.self, forKey: .settle) ?? 5
         switch feed {
         case .command where command == nil:
             throw DecodingError.dataCorruptedError(forKey: .command, in: c, debugDescription: "a command feed needs `command`")
@@ -239,8 +244,11 @@ public struct FeedConfig: Decodable, Equatable {
             if !(stale > 0) {
                 throw DecodingError.dataCorruptedError(forKey: .stale, in: c, debugDescription: "`stale` is above 0 seconds")
             }
+            if !(settle >= 0 && settle <= 60) {
+                throw DecodingError.dataCorruptedError(forKey: .settle, in: c, debugDescription: "`settle` is 0 to 60 seconds")
+            }
         } else {
-            let given = [CodingKeys.format, .window, .slots, .replay, .stale].filter { c.contains($0) }
+            let given = [CodingKeys.format, .window, .slots, .replay, .stale, .settle].filter { c.contains($0) }
             if let k = given.first {
                 throw DecodingError.dataCorruptedError(
                     forKey: k, in: c, debugDescription: "`\(k.stringValue)` is for a file feed")
