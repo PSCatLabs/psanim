@@ -11,10 +11,12 @@ A pixel differs when any channel does; the largest difference is over every chan
 every pixel of every frame. Byte-identical files are not decoded. Reads 8-bit,
 non-interlaced PNGs, which is what psanim writes; anything else exits 2.
 
---decode-limit N  decode at most N frames whose bytes differ (a fully differing 1080x1920
-                  frame takes about half a second); every later frame whose bytes differ is
-                  counted as differing without being decoded, the pixel count and the largest
-                  difference are of the decoded frames only, and the last field says so.
+--decode-limit N  once N frames are found to differ (N at least 1), stop decoding: a fully
+                  differing 1080x1920 frame takes about half a second. Every later frame whose
+                  bytes differ is counted as differing without being decoded (a frame whose
+                  bytes differ but whose pixels do not does not count towards N); the pixel
+                  count and the largest difference are of the decoded frames only, and the
+                  last field says so.
 --diff-dir DIR    write a picture of each of the first three differing frames (those the last
                   field names) to DIR/FRAME.png: the new frame at a third of its brightness,
                   and each differing pixel from yellow (a difference of 1) to red (55 or more).
@@ -153,24 +155,24 @@ def main():
         else:
             diff_dir = args[-1]
         args = args[:-2]
-    if len(args) != 2 or args[0].startswith("-") or (limit is not None and limit < 0):
+    if len(args) != 2 or args[0].startswith("-") or (limit is not None and limit < 1):
         sys.exit(__doc__)
     old, new = args
     names_old = {f for f in os.listdir(old) if f.endswith(".png")}
     names_new = {f for f in os.listdir(new) if f.endswith(".png")}
     names = sorted(names_old | names_new)
     differing, pixels, biggest, first = 0, 0, 0, []
-    decoded = undecoded = 0
+    found = undecoded = 0
     for name in names:
-        result = None
+        result, decoded = None, False
         if name in names_old and name in names_new:
             a, b = os.path.join(old, name), os.path.join(new, name)
             if open(a, "rb").read() == open(b, "rb").read():
                 continue
-            if limit is not None and decoded >= limit:
+            if limit is not None and found >= limit:
                 undecoded += 1
             else:
-                decoded += 1
+                decoded = True
                 keep = diff_dir is not None and len(first) < 3
                 result = compare(a, b, keep)
                 if result and result[:2] == (0, 0):
@@ -179,6 +181,8 @@ def main():
                     os.makedirs(diff_dir, exist_ok=True)
                     write_diff(os.path.join(diff_dir, name), result[2])
         differing += 1
+        if decoded:
+            found += 1  # decoded and found to differ
         if result:
             pixels += result[0]
             biggest = max(biggest, result[1])
@@ -186,7 +190,7 @@ def main():
             first.append(name.rsplit(".", 1)[0])
     note = ""
     if undecoded:
-        note = (f" (pixels of the first {decoded} frames that differ in bytes;"
+        note = (f" (pixels of the first {found} frames that differ;"
                 f" {undecoded} more differ in bytes, not decoded)")
     print(f"{len(names)}\t{differing}\t{pixels}\t{biggest}\t{' '.join(first)}{note}")
 

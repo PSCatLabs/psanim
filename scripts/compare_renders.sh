@@ -28,9 +28,10 @@
 #                  scale does not show that nothing moved. Run without it for that.
 #   --stop-after N stop once N pieces differ or fail: renders under way are stopped, pieces not
 #                  started are not run, and the table has only the pieces compared.
-#   --decode-limit N  in each piece, decode at most N frames whose bytes differ (a fully
-#                  differing 1080x1920 frame takes about half a second); later ones count as
-#                  differing undecoded, and the row says so. Identical bytes are never decoded.
+#   --decode-limit N  in each piece, stop decoding once N frames are found to differ (a
+#                  fully differing 1080x1920 frame takes about half a second): later frames
+#                  whose bytes differ count as differing undecoded, an upper bound, and the row
+#                  says so. The piece still differs. Identical bytes are never decoded.
 #   --diff-dir DIR write a picture of each piece's first three differing frames, in
 #                  DIR/NAME/FRAME.png: the new frame at a third of its brightness, each
 #                  differing pixel from yellow (a difference of 1) to red (55 or more).
@@ -190,7 +191,7 @@ OLD=$(abspath "${pos[0]}") NEW=$(abspath "${pos[1]}")
 for b in "$OLD" "$NEW"; do [ -x "$b" ] || { echo "compare_renders: $b is not an executable" >&2; exit 2; }; done
 case $JOBS in ''|*[!0-9]*|0) echo "compare_renders: -j needs a positive number" >&2; exit 2;; esac
 case $STOP_AFTER in *[!0-9]*|0) echo "compare_renders: --stop-after needs a positive number" >&2; exit 2;; esac
-case $DECODE_LIMIT in *[!0-9]*) echo "compare_renders: --decode-limit needs a number" >&2; exit 2;; esac
+case $DECODE_LIMIT in *[!0-9]*|0) echo "compare_renders: --decode-limit needs a positive number" >&2; exit 2;; esac
 [ -z "$KEEP" ] || KEEP=$(cd "$caller" && mkdir -p "$KEEP" && cd "$KEEP" && pwd -P)
 [ -z "$DIFF" ] || DIFF=$(cd "$caller" && mkdir -p "$DIFF" && cd "$DIFF" && pwd -P)
 if [ -n "$OLD_ROOT" ]; then
