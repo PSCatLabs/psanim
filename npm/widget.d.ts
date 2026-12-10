@@ -14,6 +14,9 @@ export class PsAnimWidget extends HTMLElement {
   readonly thread: "worker" | "main" | null;
   /** Set a signal the program reads with `/name signal`; it holds until set again. */
   setSignal(name: string, value: number): void;
+  /** Set a text signal the program reads with `/name (default) textsignal`;
+   *  `null` forgets it. */
+  setText(name: string, text: string | null): void;
   /** Add an event now to the track the program reads with `/name sinceevent`. */
   event(name: string): void;
   /**

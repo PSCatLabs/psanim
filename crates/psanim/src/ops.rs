@@ -250,6 +250,8 @@ pub(crate) fn push_answer(i: &mut Interp, answer: Answer) -> OpResult {
         Answer::Int(n) => i.push_int(n),
         Answer::Bool(b) => i.push_bool(b),
         Answer::Reals(vs) => i.push_numbers(&vs),
+        // `textsignal` pushes its own answer, or its default.
+        Answer::Text(t) => i.push_string(t.unwrap_or_default().as_bytes()),
     }
     Ok(())
 }
@@ -2463,6 +2465,24 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // The movie time signals are read at: the movie's own, inside a component too.
     reg(interp, ctx, "signaltime", |i, ctx| {
         i.push_real(ctx.borrow().global_time());
+        Ok(())
+    });
+    // /name default textsignal -> string   the host's text signal name, a
+    // new string each time; default (a string) when the host set none.
+    reg(interp, ctx, "textsignal", |i, ctx| {
+        let hint = "textsignal wants a name and a default string: /now.playing () textsignal";
+        let default = match i.pop_string() {
+            Err(PsError::Typecheck) => return fail(ctx, PsError::Typecheck, hint),
+            r => r?,
+        };
+        let name = match i.pop_name() {
+            Err(PsError::Typecheck) => return fail(ctx, PsError::Typecheck, hint),
+            r => r?,
+        };
+        match ctx.borrow().ask(Probe::Text(name)) {
+            Answer::Text(Some(t)) => i.push_string(t.as_bytes()),
+            _ => i.push_string(&default),
+        }
         Ok(())
     });
     reg(interp, ctx, "hassignal", |i, ctx| {

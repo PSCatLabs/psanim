@@ -742,14 +742,14 @@ fn frame_reads_list_what_the_last_frame_read() {
     let reads = || s(unsafe { psanim_frame_reads(h.0) });
     assert_eq!(reads(), "", "nothing loaded");
     let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
-               /scene { /hover signal pop /click eventcount pop
+               /scene { /hover signal pop /click eventcount pop /title () textsignal pop
                         /build signal 100 div 0 0 setrgbcolor 0 0 8 8 rectfill } def";
     assert_eq!(h.load(src, opts(1.0)), 0, "{}", h.error());
     assert_eq!(reads(), "", "nothing rendered yet");
     assert_eq!(h.render(0.5), 0, "{}", h.error());
     assert_eq!(
         reads(),
-        r#"{"time":false,"signals":["build","hover"],"events":["click"],"complete":true}"#
+        r#"{"time":false,"signals":["build","hover"],"events":["click"],"texts":["title"],"complete":true}"#
     );
     // A frame that reads the clock and a pointer signal.
     assert_eq!(h.load(BAR, opts(1.0)), 0);
@@ -757,7 +757,7 @@ fn frame_reads_list_what_the_last_frame_read() {
     assert_eq!(h.render(0.5), 0);
     assert_eq!(
         reads(),
-        r#"{"time":true,"signals":["mousex"],"events":[],"complete":true}"#
+        r#"{"time":true,"signals":["mousex"],"events":[],"texts":[],"complete":true}"#
     );
     // A failed frame drew nothing; nor does an unloaded movie.
     assert_eq!(
@@ -777,4 +777,63 @@ fn frame_reads_list_what_the_last_frame_read() {
     assert_eq!(reads(), "", "unloaded");
     // SAFETY: a null handle is allowed.
     assert_eq!(s(unsafe { psanim_frame_reads(std::ptr::null_mut()) }), "");
+}
+
+#[test]
+fn text_signals_reach_the_program_as_data_and_wake_a_sleeping_frame() {
+    let h = H::new();
+    let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+               /scene { /title (none) textsignal dup print
+                        length 30 div 0 0 setrgbcolor 0 0 8 8 rectfill } def";
+    assert_eq!(h.load(src, opts(1.0)), 0, "{}", h.error());
+    let name = c("title");
+    // SAFETY: a live handle; the strings live to the end of the test.
+    let set = |t: Option<&CStr>| unsafe {
+        psanim_set_text(h.0, name.as_ptr(), t.map_or(std::ptr::null(), CStr::as_ptr))
+    };
+    // SAFETY: a live handle.
+    let printed = || s(unsafe { psanim_output(h.0) });
+    // SAFETY: a live handle.
+    let unchanged = |t: f64| unsafe { psanim_unchanged(h.0, t) };
+    assert_eq!(h.render(0.0), 0, "{}", h.error());
+    assert_eq!(printed(), "none", "the default when none is set");
+    let none = h.pixels();
+    // Text that would run as PostScript is only shown.
+    let code = c("(x) == quit } {");
+    assert_eq!(set(Some(&code)), 0);
+    assert_eq!(unchanged(0.5), 0, "a new text wakes the frame");
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    assert_eq!(printed(), "(x) == quit } {");
+    assert_eq!(set(Some(&code)), 0);
+    assert_eq!(unchanged(1.0), 1, "the same text again sleeps");
+    // UTF-8 kept, cut to 256 bytes at a character.
+    let long = c(&format!("{}é", "a".repeat(255)));
+    assert_eq!(set(Some(&long)), 0);
+    assert_eq!(h.render(1.0), 0, "{}", h.error());
+    assert_eq!(printed(), "a".repeat(255));
+    let accents = c("Grüße 👋");
+    assert_eq!(set(Some(&accents)), 0);
+    assert_eq!(h.render(1.0), 0);
+    assert_eq!(printed(), "Grüße 👋");
+    // Null forgets it: the default again.
+    assert_eq!(set(None), 0);
+    assert_eq!(unchanged(1.0), 0);
+    assert_eq!(h.render(1.0), 0);
+    assert_eq!(printed(), "none");
+    assert_eq!(h.pixels(), none);
+    // Not UTF-8, or no name: an argument error, and nothing changes.
+    let bad = CString::new(vec![0xffu8, 0x41]).unwrap();
+    assert_eq!(set(Some(&bad)), 1);
+    assert!(h.error().contains("not UTF-8"), "{}", h.error());
+    // SAFETY: a live handle; a null name is allowed and refused.
+    assert_eq!(
+        unsafe { psanim_set_text(h.0, std::ptr::null(), code.as_ptr()) },
+        1
+    );
+    assert_eq!(unchanged(1.0), 1, "the refused calls changed nothing");
+    // SAFETY: a null handle is allowed.
+    assert_eq!(
+        unsafe { psanim_set_text(std::ptr::null_mut(), name.as_ptr(), code.as_ptr()) },
+        -1
+    );
 }

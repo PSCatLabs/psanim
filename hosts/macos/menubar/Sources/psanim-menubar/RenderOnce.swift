@@ -48,7 +48,8 @@ enum RenderOnce {
                 if feed.record, let v = signals.removeValue(forKey: name) { log.append(name, t: 0, value: v) }
             }
             sampleSystem(w, until: elapsed, gap: gap, into: &log, held: &signals)
-            let fileEvents = readFiles(w, in: config, until: elapsed, held: &signals)
+            var texts: [String: String] = [:]
+            let fileEvents = readFiles(w, in: config, until: elapsed, held: &signals, texts: &texts)
             var audioFailed = false
             let audio = analyzeAudio(w, in: config, until: elapsed, held: &signals, failed: &audioFailed)
             let clockNames = w.signals.filter { $0.value.feed == .clock }.map(\.key)
@@ -76,6 +77,7 @@ enum RenderOnce {
                     for (k, v) in SampleGaps.signals(log, { pacer.movieTime($0) }) { movie.setSignal(k, v) }
                 }
                 for (k, v) in frameSig { movie.setSignal(k, v) }
+                for (k, v) in texts.sorted(by: { $0.key < $1.key }) { movie.setText(k, v) }
                 return try movie.render(at: at)
             }
             let surfaces: [(SurfaceKind, SurfaceConfig, [Double])] = [
@@ -243,8 +245,10 @@ enum RenderOnce {
     /// after it opened: a replay's lines up to then, or a live file's
     /// whole tail with the widget opened `until` seconds ago (lines from
     /// before that set who is running but are not events). Sets the
-    /// signals in `held`; answers the events.
-    static func readFiles(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double])
+    /// signals in `held` and any text signals in `texts`; answers the
+    /// events.
+    static func readFiles(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double],
+                          texts: inout [String: String])
         -> [(name: String, t: Double)]
     {
         var events: [(name: String, t: Double)] = []

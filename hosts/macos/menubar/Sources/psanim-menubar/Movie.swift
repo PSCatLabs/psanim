@@ -136,6 +136,14 @@ final class Movie {
         _ = psanim_set_signal(h, name, value)
     }
 
+    /// Set the text signal `name` (`/name (default) textsignal`); nil
+    /// forgets it. Cut to 256 bytes by the library; a NUL in it would cut
+    /// it short, so such text is not given.
+    func setText(_ name: String, _ text: String?) {
+        guard let h = handle, !name.contains("\0"), !(text?.contains("\0") ?? false) else { return }
+        if let text { _ = psanim_set_text(h, name, text) } else { _ = psanim_set_text(h, name, nil) }
+    }
+
     /// Add a reading of `name` at movie time `t`, keeping the earlier ones
     /// (`signalago`, `signalseries`, `signalbetween` read them). A reading
     /// earlier than the track's newest starts the track again.

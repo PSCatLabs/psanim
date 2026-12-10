@@ -135,6 +135,12 @@ int32_t psanim_record_signal(psanim_movie *h, const char *name, double t, double
 int32_t psanim_event(psanim_movie *h, const char *name, double t);
 int32_t psanim_clear_events(psanim_movie *h, const char *name);
 
+/* A text signal, read by the program with `/name (default) textsignal`:
+ * UTF-8, cut to at most 256 bytes at a character's boundary, and only
+ * ever data to the program. A NULL text forgets it, so the word gives its
+ * default. 1 (an argument error) for text that is not UTF-8. */
+int32_t psanim_set_text(psanim_movie *h, const char *name, const char *text);
+
 /* A bank of signals in one call: values[k] becomes the signal prefix.k,
  * read by the program with `/prefix n signalbank` (the audio bands are the
  * bank "audio.band", docs/audio.md). n is at most 1024; values may be NULL
@@ -169,7 +175,7 @@ const char *psanim_output(psanim_movie *h);
 double psanim_last_steps(psanim_movie *h);
 
 /* What the last frame drawn read of its inputs, as JSON:
- * {"time":bool,"signals":[names],"events":[names],"complete":bool}; time
+ * {"time":bool,"signals":[names],"events":[names],"texts":[names],"complete":bool}; time
  * is a read of the clock, complete false when the frame read more than
  * the engine keeps track of. Empty when the last render drew nothing (none
  * yet, a failed one, after a load or unload). Valid until the next render,

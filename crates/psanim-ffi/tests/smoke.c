@@ -34,7 +34,7 @@ static void *const exported[] = {
     (void *)psanim_error_text,   (void *)psanim_output,        (void *)psanim_last_steps,
     (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
     (void *)psanim_stuck_threads, (void *)psanim_unchanged,      (void *)psanim_frame_reads,
-    (void *)psanim_set_signal_bank, (void *)psanim_record_signal_bank,
+    (void *)psanim_set_signal_bank, (void *)psanim_record_signal_bank, (void *)psanim_set_text,
     (void *)psanim_voice_names,  (void *)psanim_voice,         (void *)psanim_voice_free,
     (void *)psanim_voice_error,
 };
@@ -225,6 +225,9 @@ int main(int argc, char **argv) {
     CHECK(psanim_record_signal_bank(h, "audio.band", 0.5, bands, 3) == 0, "record bank");
     CHECK(psanim_set_signal_bank(h, "audio.band", NULL, 0) == 0, "empty bank");
     CHECK(psanim_set_signal_bank(h, "audio.band", NULL, 3) == 1, "null values");
+    CHECK(psanim_set_text(h, "agents.label.0", "Find the feed code") == 0, "text");
+    CHECK(psanim_set_text(h, "agents.label.0", NULL) == 0, "text forgotten");
+    CHECK(psanim_set_text(h, "agents.label.0", "\xff") == 1, "text not UTF-8");
     CHECK(psanim_event(h, "click", 0.5) == 0, "event");
     CHECK(psanim_clear_events(h, "click") == 0, "clear events");
     CHECK(psanim_render(h, 2.0) == 0, "render again: %s", psanim_error_text(h));

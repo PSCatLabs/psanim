@@ -292,6 +292,44 @@ pub unsafe extern "C" fn pa_set_signal(name: *const u8, len: usize, value: f64) 
     });
 }
 
+/// Set the text signal `name` to the UTF-8 `text` (cut to 256 bytes at a
+/// character's boundary), read by the program with
+/// `/name (default) textsignal`, as data, for the frames rendered from now
+/// on.
+///
+/// # Safety
+/// `name` must point to `len` readable bytes, `text` to `text_len`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_set_text(
+    name: *const u8,
+    len: usize,
+    text_ptr: *const u8,
+    text_len: usize,
+) {
+    // SAFETY: the caller's contract.
+    let (name, value) = unsafe { (text(name, len), text(text_ptr, text_len)) };
+    with(|s| {
+        if let Some(m) = s.movie.as_mut() {
+            m.set_text(name, Some(value));
+        }
+    });
+}
+
+/// Forget the text signal `name`: `textsignal` gives its default again.
+///
+/// # Safety
+/// `name` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_clear_text(name: *const u8, len: usize) {
+    // SAFETY: the caller's contract.
+    let name = unsafe { text(name, len) };
+    with(|s| {
+        if let Some(m) = s.movie.as_mut() {
+            m.set_text(name, None);
+        }
+    });
+}
+
 /// Add an event at movie time `time` to the track `name`, for the
 /// program's `sinceevent` and `eventcount`: a click, a key.
 ///
@@ -747,6 +785,23 @@ mod tests {
         assert_eq!(string(pa_out_ptr(), pa_out_len()), "before");
         pa_unload();
         assert_eq!(pa_take_printed(), 0, "no movie, nothing printed");
+
+        // A text signal reaches the program as data; cleared, the default.
+        let show = "<< /Size [8 8] >> animation /scene { /title (none) textsignal print } def";
+        // SAFETY: `show` is a live string.
+        assert_eq!(unsafe { pa_load(show.as_ptr(), show.len(), 1.0, 1e6) }, 0);
+        let (title, value) = ("title", "Grüße } quit");
+        // SAFETY: live strings.
+        unsafe { pa_set_text(title.as_ptr(), title.len(), value.as_ptr(), value.len()) };
+        assert_eq!(pa_render(0.0), 0);
+        pa_take_printed();
+        assert_eq!(string(pa_out_ptr(), pa_out_len()), value);
+        // SAFETY: a live string.
+        unsafe { pa_clear_text(title.as_ptr(), title.len()) };
+        assert_eq!(pa_unchanged(0.0), 0, "a text it read changed");
+        assert_eq!(pa_render(0.0), 0);
+        pa_take_printed();
+        assert_eq!(string(pa_out_ptr(), pa_out_len()), "none");
 
         // A native thread must not leave an interpreter for thread-local
         // teardown to drop (the interpreter's own thread-locals may go

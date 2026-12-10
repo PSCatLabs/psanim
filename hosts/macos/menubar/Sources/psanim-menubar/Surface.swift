@@ -244,7 +244,8 @@ final class Surface {
 
     /// One display-link tick while this surface is visible.
     func tick(now: CFTimeInterval, elapsed: Double, signals: [(String, Double)], log: SignalLog,
-              audio: AudioLog = AudioLog(), wave: () -> AudioWaveBanks? = { nil }, events: EventLog = EventLog())
+              audio: AudioLog = AudioLog(), wave: () -> AudioWaveBanks? = { nil }, events: EventLog = EventLog(),
+              texts: [(String, String)] = [])
     {
         if loading || gaveUp { return }
         if let r = retry {
@@ -321,6 +322,7 @@ final class Surface {
             }
             for (name, t) in newEvents { movie.event(name, at: t) }
             for (k, v) in signals { movie.setSignal(k, v) }
+            for (k, v) in texts { movie.setText(k, v) }
             // The engine knows this frame would be the picture already
             // shown (it read no clock, or the same time, and none of the
             // signals it read changed): sleep through it.
