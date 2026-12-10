@@ -426,13 +426,31 @@ A sound is said only where code runs exactly once for each moment:
   inside `step`: a pin hit seen by `worldevents`, a jackpot, a click
   that bought balls, a beat that pkaudio's rules heard. `step` runs
   once a tick, in order, deterministically, and `now` there is the
-  tick's time, so the sound is stamped with it.
+  tick's time, so the sound is stamped with it. The spike ran a
+  `step` against the visualizers' fixture (`--signals
+  widgets/visualizers/fixture/music.csv`): it saw each `audio.onset`
+  through `eventcount` on the tick it landed, and each of pkaudio's
+  `audiobeats` 33 ms after its onset (0.533 s for the onset at 0.5,
+  at 60 ticks a second). A beat can therefore be sounded from `step`.
+- **In a persistent movie's scene** (`/Persist true`), too: it paints
+  each step once, in order, so `t stepat stepnow eq` already says "once"
+  there. Its overlay runs once per frame shown and may not sound.
 - **Never from a pure scene.** A scene runs any number of times a
   moment: `check`, `sheet`, motion blur, frames in parallel, a host that
   sleeps through unchanged frames or draws one twice. "Now, once" has no
-  meaning there. `sound` outside `step` is an error that points at
+  meaning there. `sound` anywhere else is an error that points at
   `/Cues`. A pure movie whose moments depend on live input (a level
-  crossing a line) becomes a simulation to sound.
+  crossing a line) becomes a simulation to sound. That has a price: a
+  stateful movie draws its frames in order only, so a render cannot
+  share them out over cores, and `check`, `sheet` and `frame` replay it
+  from the start. Every visualizer today is a pure movie, so one that
+  ticks on the beat pays this.
+- **Rejected as the main route: a host binding from input to voice**
+  (the host plays `tick` for each `click` it delivers). It has the least
+  latency, since no frame is involved, but it cannot see the movie's
+  state. A press with no balls left would still click, and a pin hit
+  is no input at all. It may come later as a convenience in the host's
+  config.
 
 One declaration serves both outputs: `/Cues` and the `sound` outbox are
 what `render` mixes into the film (#194, #475) and what a live host
@@ -475,16 +493,22 @@ no audio I/O.
   demo's cues today, but it is shared with a program's debugging
   output, unstructured and unvalidated, and `render` ignores it: fine
   for a prototype, not as the contract.
-- **When.** A render runs the ticks between the previous frame and
-  this one, so each sound is played at the moment the frame is shown,
-  plus its tick's offset from the previous frame. It is never before
-  the picture and at most one frame after it (33 ms at 30 fps, 17 at
-  60). The spacing between sounds stays exact to the tick, so a stream of
-  pin hits keeps its rhythm. Add the render's own time and the output
-  buffer. Broadcast practice (ITU-R BT.1359) puts the threshold of
-  noticing at about 45 ms of sound early and 125 ms of sound late, and
-  this design is only ever late. These are the design's bounds; no
-  latency has been measured yet (#476 and #477 measure it).
+- **When.** A render runs the ticks up to this frame's time `tF`, so a
+  sound of tick time `t` is played at `shown(F) + D - (tF - t)`, where
+  `D` is one frame interval (33 ms at 30 fps, 17 at 60), and never
+  before `shown(F)`. The time is anchored to this frame, never the one
+  before. A frame drawn on waking from `stepsettled` sleep may come
+  seconds after the last, and a press's sound must not wait that long.
+  In steady running, `tF - t` lies within one frame, so a sound is at
+  most one frame after the picture that shows it and never before it,
+  and the spacing between sounds stays exact to the tick: a stream of pin
+  hits keeps its rhythm. Add the render's own time and the output
+  buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms
+  of sound early, 125 ms late, before viewers notice) were not checked
+  against the text here, but the direction is the point: sound late is
+  forgiven more, and this design is only ever late. These are the
+  design's bounds; no latency has been measured yet (#476 and #477
+  measure it).
 - **Stale sounds are dropped.** A frame drawn on waking from
   `stepsettled` sleep, after a stall or a reload, runs many ticks at
   once. A sound more than 0.25 s older than the frame is dropped, and at
@@ -523,8 +547,9 @@ commands to a sound file, which would fit `render`. Against it:
 
 - it is a separate program to install, start and keep running;
 - it does not run in a browser (no UDP from a page);
-- it is GPL-3: talking to it over OSC is fine, but bundling `scsynth`
-  with the Mac host would bind the bundle's licence.
+- it is GPL-3. Talking to a separately installed copy over OSC keeps it
+  apart; whether `scsynth` could ever be bundled with the Mac host is a
+  licensing question for the owner, and this design does not need it.
 
 So psanim should not depend on it. The event stream is the interface:
 an optional OSC out in the Mac host (#478) sends every sound, cued or
