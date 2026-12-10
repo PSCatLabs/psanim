@@ -7,4 +7,4 @@
 
 # GitHub's PR diffs showed every *.ps change as binary, 0/0 lines (#488).
 # Mark PostScript as diffable text. Checkout is unchanged (the rule above).
-*.ps text diff
+*.ps diff
