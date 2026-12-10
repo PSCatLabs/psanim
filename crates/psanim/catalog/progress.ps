@@ -4,6 +4,8 @@
 % In a movie:  /load /progress component   then   /load << /Box [x y w h] >> place
 % Three ways to drive it:
 %   /Mode /time            it fills over /Seconds (the default)
+%   /Times [t0 t1 ... tn]  on its own clock, it reads k/n at tk: in step with a stepped bar the
+%                          film prints (the fill glides by /Ease between, the label reads the step)
 %   /Mode /value /Value .6 a fixed fraction (a still: make one instance for each value)
 %   /Signal (build)        follow the host's signal of that name, 0 to 1, frame by frame
 %   /Mode /indeterminate   it does not know how long: it sweeps, forever
@@ -14,6 +16,7 @@
 /Signal () param /signame exch def              % the name of a movie signal (0 to 1) to show, in place of Value or time
 /Seconds 3 param /secs exch def                 % how long /time mode takes to fill
 /Ease /cubic-inout param /easing exch def       % the pace of that fill (/linear for a steady one; use a monotonic easing with FailAt)
+/Times [] param /times exch def                 % in /time mode: [t0 ... tn], it reads k/n at tk, eased by Ease between; empty for one fill over Seconds
 /FailAt -1 param /failat exch def               % the value at which it fails and goes red; -1 never
 /Style /bar param /style exch def               % /bar /ring /segments
 /Segments 20 param /nseg exch def               % how many blocks /segments has
@@ -25,7 +28,10 @@
 
 /lead 0.3 def  /rest 1.1 def
 /timed signame length 0 eq mode /time eq and def                  % driven by its own clock: a signal or a value is not
-/dur timed { lead secs add rest add } { mode /indeterminate eq { 1.6 } { 1 } ifelse } ifelse def
+/given timed times length 1 gt and def                            % its steps' times are data
+/nst times length 1 sub def
+/tend given { times nst get } { lead secs add } ifelse def        % when it reaches 1
+/dur timed { tend rest add } { mode /indeterminate eq { 1.6 } { 1 } ifelse } ifelse def
 
 << /Size style /ring eq { [160 160] } { [520 80] } ifelse /Duration dur /Loop timed not /Background /transparent
    /Title (Progress)
@@ -33,20 +39,36 @@
 >> animation
 
 % ---- what it shows, as a function of time --------------------------------------------
+/stepat { % t -> k : the last step reached by t (-1 before the first)
+  /sa-t exch def -1 0 1 nst { /sa-k exch def times sa-k get sa-t le { pop sa-k } if } for
+} def
+/valat { % t -> v : the fill at t, gliding from step to step
+  /va-t exch def va-t stepat /va-k exch def
+  va-k 0 lt { 0 } { va-k nst ge { 1 } {
+    va-t times va-k get sub times va-k 1 add get times va-k get sub 0.000001 max div 0 1 clamp easing ease
+    va-k add nst div
+  } ifelse } ifelse
+} def
 /vraw {
   signame length 0 gt { signame cvn signal } {
-    timed { lead lead secs add easing tween } { value } ifelse
+    timed { given { now valat } { lead lead secs add easing tween } ifelse } { value } ifelse
   } ifelse
   0 1 clamp
 } def
 % the moment the fill reaches FailAt: bisect the easing, in setup
 /tfail -10 def  /tdone -10 def
 timed {
-  /tdone lead secs add def
+  /tdone tend def
   failat 0 ge {
-    /lo 0 def /hi 1 def
-    24 { /mid lo hi add 2 div def mid easing ease failat lt { /lo mid def } { /hi mid def } ifelse } repeat
-    /tfail lead hi secs mul add def
+    given {
+      /lo times 0 get def /hi tend def
+      40 { /mid lo hi add 2 div def mid valat failat lt { /lo mid def } { /hi mid def } ifelse } repeat
+      /tfail hi def
+    } {
+      /lo 0 def /hi 1 def
+      24 { /mid lo hi add 2 div def mid easing ease failat lt { /lo mid def } { /hi mid def } ifelse } repeat
+      /tfail lead hi secs mul add def
+    } ifelse
   } if
 } if
 /failing failat 0 ge def
@@ -79,8 +101,8 @@ timed {
   grestore
 } def
 
-/labeltext {
-  failed { (FAILED) } { vs 100 mul pct } ifelse
+/labeltext {   % with step times, the label reads the step reached, as the bar it follows does
+  failed { (FAILED) } { given { now stepat 0 max nst div } { vs } ifelse 100 mul pct } ifelse
 } def
 % sets the label font: the percentage a little larger than the word FAILED
 /labelfont {

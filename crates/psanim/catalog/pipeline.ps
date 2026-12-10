@@ -3,11 +3,13 @@
 % A timed run happens once: place it with /After /hold to keep the result on screen.
 % In a movie:  /ci /pipeline component   then   /ci << /Box [x y w h] /After /hold >> place
 % When each stage runs is data:  /Times [0.5 2 4.5 5.5]  (stage i runs from Times[i] to Times[i+1]);
-% leave it out for equal stages over /Seconds. A failing stage:  /Fail 1  (the later ones are skipped).
+% leave it out for equal stages over /Seconds. Or a start and an end for each stage, when a stage
+% waits for the next to begin:  /Times [[0.5 2] [2 4] [4.6 5.5]]  (between them the next is idle).
+% A failing stage:  /Fail 1  (the later ones are skipped).
 % Or drive it by a number: /Value 1.5 (build done, test half way), still; or /Signal (stage).
 
 /Stages [(build) (test) (deploy)] param /stages exch def   % the names, left to right
-/Times [] param /times exch def                 % N+1 times: stage i runs from Times[i] to Times[i+1]; empty for equal stages over /Seconds
+/Times [] param /times exch def                 % N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds
 /Seconds 5 param /secs exch def                 % how long the whole run takes when Times is empty
 /Fail -1 param /fail exch def                   % the stage that fails (from 0), or -1; the stages after it are skipped
 /Value -1 param /value exch def                 % 0 to the number of stages: a still, instead of time (1.5 is build done, test half way)
@@ -21,12 +23,16 @@
 /nw 150 def  /nh 64 def  /gap 56 def  /m 20 def
 /lead 0.4 def  /rest 1.2 def
 % stage boundaries, in seconds
-/bounds [
+/paired times length n eq n 0 gt and { times 0 get type /arraytype eq } { false } ifelse def
+/bounds paired { [] } { [
   times length n 1 add eq { times aload pop } {
     0 1 n { /i exch def lead i secs lead sub mul n div add } for
   } ifelse
-] def
-/dur bounds n get rest add def
+] } ifelse def
+% when each stage starts and ends: by default each ends where the next starts
+/starts paired { [ times { 0 get } forall ] } { [ 0 1 n 1 sub { bounds exch get } for ] } ifelse def
+/ends   paired { [ times { 1 get } forall ] } { [ 1 1 n { bounds exch get } for ] } ifelse def
+/dur paired { ends n 1 sub get } { bounds n get } ifelse rest add def
 /driven value 0 ge signame length 0 gt or def
 
 << /Size [ nw n mul gap n 1 sub mul add m 2 mul add 120 ] /Duration driven { 1 } { dur } ifelse /Loop driven /Background /transparent
@@ -38,10 +44,10 @@
 % stage progress 0..1 and how long ago it ended (large if it is a still)
 /T { driven { signame length 0 gt { signame cvn signal } { value } ifelse } { 0 } ifelse } def    % read each frame: a signal moves
 /stp { /si exch def                                % -> progress
-  driven { T si sub 0 1 clamp } { bounds si get bounds si 1 add get ramp } ifelse
+  driven { T si sub 0 1 clamp } { starts si get ends si get ramp } ifelse
 } def
 /stage-end { /si exch def                          % -> seconds since the stage finished (10 for a still)
-  driven { 10 } { now bounds si 1 add get sub } ifelse
+  driven { 10 } { now ends si get sub } ifelse
 } def
 /pl-check { newpath -9 -1 moveto -3 -8 lineto 9 8 lineto } def
 /pl-cross { newpath -7 -7 moveto 7 7 lineto -7 7 moveto 7 -7 lineto } def

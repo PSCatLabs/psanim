@@ -34,19 +34,26 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
 - **Place**: `/name << /At t /Box [x y w h] /Before /hold /After /hold >> place`
   puts it in time and space. The terminal is placed at its 800 x 600 box,
   the dots and the pipeline in boxes that the host animates from the
-  dashboard to the stage (`u pbox pend between`: boxes are plain arrays).
+  dashboard to the stage (boxes are plain arrays, so `u pbox pend between`
+  is a box). They go on paths that miss the screen and each other (#222):
+  the dots drop down the right side while the tube shuts, then slide left
+  along the bottom; the pipeline leaves once the screen is gone. Their
+  film's `slide` moves x and size by one tween and the height by another.
 - **Time comes from one place.** The terminal's session is a plan the host
   makes (`sessionplan`) and gives to the terminal as `/Plan`, so the host can
-  ask it for marks (`session /built planmark`). The pipeline's stage
-  boundaries are marks (`/Times [ ty tb td tdd ]`), so no stage lights before
-  the screen shows its work: the deploy stage runs from the moment
-  `./deploy` is typed (#156). The dots read the plan
-  itself: its `/Events` say when each line is printed, so on every frame
-  the host counts the `test ` lines on the screen since the run began and
-  places the matching still of the dots (`/Mode /value`, one instance for
-  each count, and one at `/Value -1`, not started, with no dot lit as
-  running before the run begins). On their own clock they ran behind the screen (#141). Slow
-  the typing or add a line and everything after it moves.
+  ask it for marks (`session /built planmark`). The pipeline's stages
+  start and end at marks (`/Times [ [ty tb] [tb td] [tdgo tdd] ]`, a start
+  and an end for each), so no stage lights before the screen shows its
+  work: the deploy stage waits, idle, while `./deploy` is typed, and runs
+  from the Enter (the plan's first new-line event after the mark) until
+  its output ends (#156, #222). The dots read the plan
+  itself: its `/Events` say when each line is printed, so the host lists
+  when each `test ` line appears and gives the list to the dots as
+  `/Times`, and each dot pops in (the failure rings red) on the frame its
+  line is printed (#222). Before the run a still at `/Value -1`, not
+  started, shows no dot lit as running. On their own clock they ran
+  behind the screen (#141). Slow the typing or add a line and everything
+  after it moves.
 - **Persistence, but not while scrolling.** The terminal is made twice,
   with `/Persistence` 0.6 and 0, and the host places the second whenever
   the screen's top rows differ from those of 0.2 s before: a scroll, or the

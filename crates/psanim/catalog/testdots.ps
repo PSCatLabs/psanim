@@ -7,6 +7,8 @@
 %                      /Mode /value /Value .5, the first half in, still;  or /Signal (done), a
 %                      host signal 0 to 1, frame by frame. Below 0 the run has not started:
 %                      no dot is lit as the one being run.
+%                      /Times [t0 t1 ...], the moment each test comes in, on its own clock:
+%                      in step with a log the film prints (a test with no time never comes in).
 
 /Count 24 param /count exch def                 % how many tests
 /Cols 12 param /cols exch def                   % dots per row
@@ -16,6 +18,7 @@
 /Value 0.5 param /value exch def                % 0 to 1, how many are in, in /value mode (below 0: not started)
 /Signal () param /signame exch def              % the name of a movie signal (0 to 1; below 0, not started) to show instead
 /Seconds 3 param /secs exch def                 % how long the run takes in /time mode
+/Times [] param /times exch def                 % in /time mode: when each test comes in, in place of Seconds; empty for an uneven pace over Seconds
 /Label true param /label exch def               % the tally under the dots
 /Pass [0.3 0.85 0.5] param /okc exch def        % a passing test
 /FailColor [1 0.36 0.36] param /failc exch def  % a failing test
@@ -26,7 +29,8 @@
 /cell 40 def
 /pad 22 def                                                       % room round the grid, so no glow or ring is cut off
 /timed signame length 0 eq mode /time eq and def                  % on its own clock: a signal or a value is not
-/dur timed { lead secs add rest add } { 1 } ifelse def
+/given times length 0 gt def                                      % each test's time is data
+/dur timed { given { 0 times { max } forall rest add } { lead secs add rest add } ifelse } { 1 } ifelse def
 
 << /Size [ cols cell mul pad 2 mul add rows cell mul pad add label { 52 } { pad } ifelse add ] /Duration dur /Loop timed not /Background /transparent
    /Title (Test dots)
@@ -44,7 +48,11 @@
 /ws count array def  /tot 0 def
 0 1 count 1 sub { /i exch def ws i [ i 7 ] hash01 0.35 add put /tot tot ws i get add def } for
 /rt count array def  /acc 0 def                          % the time each test finishes: uneven, like real ones
-0 1 count 1 sub { /i exch def /acc acc ws i get add def rt i lead acc tot div secs mul add put } for
+given {
+  0 1 count 1 sub { /i exch def rt i i times length lt { times i get } { 1.0e9 } ifelse put } for
+} {
+  0 1 count 1 sub { /i exch def /acc acc ws i get add def rt i lead acc tot div secs mul add put } for
+} ifelse
 
 % ---- the picture -----------------------------------------------------------------------
 /lh label { 52 } { pad } ifelse def                    % the tally's strip, or the margin under the grid

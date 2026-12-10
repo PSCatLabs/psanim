@@ -51,20 +51,19 @@
 /td ok { session /deploy planmark } { 1000 } ifelse def   /tdd ok { session /deployed planmark } { 1000 } ifelse def
 
 % ---- one clock: the dots read the screen's own session ------------------------------------
-% The plan is data: its /Events are t kind arg triples, where kind 3 prints Texts[arg] as a line. The dots
-% count the test lines the screen has printed, so the two agree on every frame.
+% The plan is data: its /Events are t kind arg triples, where kind 3 prints Texts[arg] as a line. Each dot
+% comes in when the screen prints its test line, so the two agree on every frame.
 /evs session /Events get def  /txs session /Texts get def
-/linesafter { % t0 [(prefix) ...] cap -> n : lines starting with a prefix, printed from t0 to now (at most cap)
-  /la-cap exch def /la-pre exch def /la-t0 exch def /la-n 0 def
-  0 3 evs length 1 sub { /j exch def
-    evs j get now gt { exit } if
-    evs j get la-t0 ge evs j 1 add get 3 eq and {
-      txs evs j 2 add get cvi get /la-s exch def
-      false la-pre { la-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
-      { /la-n la-n 1 add def } if
-    } if
-  } for
-  la-n la-cap min
+/linetimes { % t0 [(prefix) ...] cap -> [t ...] : when each line starting with a prefix is printed, from t0 on (the first cap)
+  /lt-cap exch def /lt-pre exch def /lt-t0 exch def
+  [ 0 3 evs length 1 sub { /j exch def
+      evs j get lt-t0 ge evs j 1 add get 3 eq and {
+        txs evs j 2 add get cvi get /lt-s exch def
+        false lt-pre { lt-s exch anchorsearch { pop pop pop true } { pop } ifelse } forall
+        { evs j get } if
+      } if
+    } for ]
+  dup length lt-cap min 0 exch getinterval
 } def
 % the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
 % that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
@@ -105,13 +104,16 @@
 /ttyopts { << /Plan session /Font crtface /Rows 15 /Cols 42 /Hold ok { 1 } { 5 } ifelse /PowerOn 0.8 >> } def
 /tty  /terminal << /Seed 5 /Params ttyopts dup /Persistence 0.6 put >> instance
 /ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
-/ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse
-         /Times ok { [ ty tb td tdd ] } { [ ty tb tt tt 1 add ] } ifelse >> >> instance   % each stage as the screen does it
-% the dots show what the screen shows: a still for each count of test lines, and one before the run
--1 1 24 { /k exch def
-  (dots-) k 3 string cvs strcat cvn
-    /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value k 24 div >> >> instance
-} for
+/enterafter { % t -> t' : the first Enter (an event of kind 2, a new line) after t
+  /ea-t exch def 1000
+  0 3 evs length 1 sub { /j exch def evs j get ea-t gt evs j 1 add get 2 eq and { pop evs j get exit } if } for
+} def
+/tdgo td enterafter def                                             % ./deploy is typed, and Enter pressed
+/ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse         % each stage as the screen does it: deploy
+         /Times ok { [ [ty tb] [tb td] [tdgo tdd] ] } { [ ty tb tt tt 1 add ] } ifelse >> >> instance   % waits for Enter
+% the dots show what the screen shows: a still before the run, then each test as its line is printed
+/dots0 /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value -1 >> >> instance
+/dots  /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Times tr [(test )] 24 linetimes >> >> instance
 
 % ---- the picture ------------------------------------------------------------------------------
 /term [30 60 800 600] def
@@ -119,6 +121,10 @@
 /dbox [880 150 350 190] 320 172 glowroom def  /dend [300 22 200 112] 320 172 glowroom def   % the test dots, likewise
 
 % /name box opts at: place a component in its box, kicked a little bigger on every burst
+/slide { % from to ux uy -> box : x and size go by ux, height above the floor by uy
+  /sl-uy exch def /sl-ux exch def /sl-b exch def /sl-a exch def
+  [ 0 1 3 { /sl-i exch def sl-i 1 eq { sl-uy } { sl-ux } ifelse sl-a sl-i get sl-b sl-i get between } for ]
+} def
 /at { /o exch def /b exch def
   gsave b /c boxpoint translate
     1 hostbursts sincelast -9 mul 2.718281828 exch exp 0.06 mul add dup scale
@@ -126,7 +132,11 @@
   grestore } def
 
 /scene {
-  ok { fstart 0.3 sub } { tt 1.8 add } ifelse dup 0.8 add /quad-inout tween /u exch def   % 0 on the dashboard, 1 on the stage
+  % from the dashboard to the stage, on paths that miss the screen and each other: the dots drop down the
+  % right side, then slide left along the bottom; the pipeline goes once the screen is gone
+  /g ok { tc 0.35 add } { tt 2.2 add } ifelse def
+  dbox dend g 0.4 add dup 0.6 add /quad-inout tween g dup 0.5 add /quad-inout tween slide /dnow exch def
+  pbox pend g 0.55 add dup 0.5 add /quad-inout tween dup slide /pnow exch def
   fstart fstart 1 add /quad-inout tween /sky exch def
   sky 0 gt { sky { /cheer << /At fstart /After /hold >> place } faded } if       % the night sky comes up behind it
 
@@ -144,8 +154,7 @@
       (1 of 24 tests failed: net::retry_limit) [0 270 width 40] /c showin
     } faded } if
 
-  /ci   u pbox pend between << /After /hold >> at
-  (dots-) now tr lt { -1 } { tr [(test )] 24 linesafter } ifelse 3 string cvs strcat cvn u dbox dend between
-    << >> at                                                                   % dark until the tests start
+  /ci   pnow << /After /hold >> at
+  now tr lt { /dots0 } { /dots } ifelse dnow << /After /hold >> at   % dark until the tests start
   ok { /paper << /At fstart >> place } if
 } def
