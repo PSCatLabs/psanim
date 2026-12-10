@@ -42,7 +42,7 @@ is kept per command; past that the text ends with
 | `--from T --to T` | a time range | sheet, render, check, bench |
 | `--seam N` | the last N frames, then the first N | sheet |
 | `--all` | every frame | check |
-| `--sweep N` | exactly N runs of 24 frames scanned for pops, the same on any machine | check |
+| `--sweep N` | exactly N runs of 24 frames scanned for pops, and every beat start, the same on any machine | check |
 
 ## Size and timing
 
@@ -341,8 +341,9 @@ each beat start (the first beat's excepted, at most 64 of them), and warns
 on a blank frame there with drawn frames on both sides, naming the frame,
 the time and the beat. A dip to the background on purpose is declared with
 `/Cuts [t]`. The look is bounded like the scan for pops: past about 2
-seconds the remaining beats are left out and a note says how many; `--all`
-looks at every frame and skips it. The summary line says how many beat
+seconds the remaining beats are left out and a note says how many. With
+`--sweep N` there is no time limit here either, so every beat start (up to
+64) is looked at on any machine; `--all` looks at every frame and skips it. The summary line says how many beat
 starts were looked at; `--json` has it as `beat_scan` (`beats`, `skipped`,
 `ms`), and the beats themselves in `movie.beats`.
 
@@ -413,9 +414,10 @@ frames is looked at more thinly (35 ms a frame: 2 runs, about 50 pairs;
 over about 100 ms: none beyond the sampled frames, and a note says so).
 How many runs that is depends on the machine's speed, so when it is fewer
 than 8 a note names the number: `--sweep N` scans exactly N runs, with no
-time limit, and gives the same pairs and the same findings on any machine
-(`--json` has it as `pop_scan.stretches`, with `sized_by` "time", "flag"
-or "all"). The summary line says how many of the frame pairs were
+time limit, and looks around every storyboard beat start ("Around the
+beat starts", above), so it gives the same pairs and the same findings on
+any machine (`--json` has it as `pop_scan.stretches`, with `sized_by`
+"time", "flag" or "all"). The summary line says how many of the frame pairs were
 covered. `--all` covers every one: use it before a long render. If a
 default run is still going after 4 seconds, the scan stops there and a
 note says so. A movie with

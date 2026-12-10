@@ -156,7 +156,7 @@ the MP4's `psanim render` (`--poster`, `--contact-sheet`): the poster is
 the video's own frame, and the sheet renders at its 400-px size on a
 second thread beside the video. Before, `frame` and `sheet` each played a
 stateful or persistent film from the start, one after the other.
-`check` is still its own pass. Murmuration's shard, every film rendered:
+`check` was still its own pass (until #417, below). Murmuration's shard, every film rendered:
 
 | Run | CPU | Video render | Whole build, wall | CPU s | Whole / video |
 |---|---|--:|--:|--:|--:|
@@ -174,6 +174,33 @@ film; the wall time does. In that run murmuration's shard was no longer
 the slowest: the tail was a 15-film shard on a Xeon Platinum 8370C (647 s
 of render). The other shards took 437 s (16 films) and 440 s (14 films),
 both on a Xeon 6975P-C.
+
+### `check` beside a one-threaded render
+
+Since #417 a stateful or persistent film's `check` runs in a second
+process beside the MP4's render, with `--sweep 8`, which takes the clock
+out of what it looks at (with `--sweep` the look around storyboard beat
+starts has no time limit either), so a busy machine does not change its
+findings. A pure film's `check` still runs first, on its own: its render
+keeps every core busy, and `--sweep 8` would cost the slowest pure films
+much more than their time-sized scan (on an Apple M4, halftone's `check`
+7.9 s against 57.0 s with `--sweep 8`, trailer's 8.9 s against 32.1 s).
+
+Murmuration alone, `FORCE=1 NOGIF=1 scripts/build_gallery.sh murmuration`
+on an Apple M4 (10 cores, shared with other work), main's script and this
+one alternated with the same binary:
+
+| Run | Script | Video render | Whole build, wall | CPU s | Whole / video |
+|--:|---|--:|--:|--:|--:|
+| 1 | main | 97.6 s | 155.2 s | 228 | 1.59 |
+| 2 | #417 | 100.3 s | 101.1 s | 237 | 1.01 |
+| 3 | #417 | 100.5 s | 101.3 s | 239 | 1.01 |
+| 4 | main | 97.8 s | 155.4 s | 228 | 1.59 |
+
+The build is now the video's length: 54 s less wall time, about 4% more
+CPU, from three passes at once. `check.json` is
+the same but for `pop_scan.sized_by` ("flag" for "time"), and the same
+as a standalone `check --sweep 8`.
 
 ## The cost of the model
 

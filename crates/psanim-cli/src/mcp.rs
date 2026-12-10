@@ -779,7 +779,7 @@ fn tool_list(cfg: &Config) -> Value {
                 "count": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Frames to sample (default 16)."},
                 "from": {"type": "number", "minimum": 0, "description": "Start of the time range, seconds."},
                 "to": {"type": "number", "minimum": 0, "description": "End of the time range, seconds."},
-                "sweep": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Scan exactly N runs of frames for pops."}
+                "sweep": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Scan exactly N runs of frames for pops, and look around every storyboard beat start, with no time limit: the same findings on any machine."}
             }), &[], true),
             "annotations": annotations("Check a movie", true)
         },
