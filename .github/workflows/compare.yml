@@ -26,6 +26,9 @@
 name: Compare renders
 
 on:
+  # TEMPORARY (#501 testing): removed before merging.
+  push:
+    branches: ["feature/501-compare-renders-workflow"]
   workflow_dispatch:
     inputs:
       base:
