@@ -51,7 +51,8 @@
 # widgets read live feeds with no recording, so they are rendered without one. A film that
 # places other films says "% ReadRoot: ..", as build_gallery.sh reads it. A catalog element
 # is each binary's own source (`psanim catalog NAME`); one only a binary has differs in every
-# frame (no frames on the other side). A visualizer without a "% Signals:" line FAILS.
+# frame (no frames on the other side); a binary whose `catalog` listing fails FAILS the
+# element. A visualizer without a "% Signals:" line FAILS.
 #
 # Prints a table: frames compared, frames differing (or missing from one side), pixels
 # differing (any channel), the largest difference in any channel, 0 to 255. Exit status:
@@ -98,7 +99,9 @@ if [ "${1:-}" = "--job" ]; then
         sheet) exec "$bin" catalog --sheet -o "$dir/$side/frame_00000.png";;
         element)
           # An element this binary does not have renders no frames: its row differs.
-          "$bin" catalog | grep -q "^  /$src " || exit 0
+          # A listing that fails is a failure, not an element it does not have.
+          list=$("$bin" catalog) || { echo "psanim: the catalog listing failed (exit $?)"; exit 1; }
+          printf '%s\n' "$list" | grep -q "^  /$src " || exit 0
           "$bin" catalog "$src" > "$dir/$side.ps" || exit 1
           args+=(--to "$SECONDS_W")
           [ -n "$FPS" ] && args+=(--fps "$FPS")
