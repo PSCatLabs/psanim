@@ -113,7 +113,7 @@ newpath x0 y1 moveto x0 y0 lineto /white pen dr item
   newpath
   % stripes from u = 0.22 to 0.89 of the way to the hypotenuse: the first is long
   % enough after the pull-in below to read as a stripe, not a stub at the corner
-  0 1 sh-n 1 sub { sh-n 1 sub div 0.67 mul 0.22 add /sh-u exch def
+  0 1 sh-n 1 sub { sh-n 1 sub 1 max div 0.67 mul 0.22 add /sh-u exch def
     sh-u sh-a sh-b between /sh-p exch def
     sh-u sh-a sh-c between /sh-q exch def
     % both ends lie on the sides of the triangle: pull each in by more than the
