@@ -170,6 +170,7 @@ signal from JavaScript ([Widgets in a web page](web.md)):
 |---|---|---|
 | Settings | `/Name default param` | `params` in `widgets.json` or the page |
 | Numbers that change | `/name signal`, and `/name hassignal` to ask if it has come | a feed, or `setSignal` in a page |
+| Short text that changes | `/name (default) textsignal`: a string, the default until one is set | `setText` in a page, `psanim_set_text` in a host |
 | The past of a recorded number | `/cpu 5 signalago` (5 seconds ago), `/cpu t signalat` (at movie time t), `signalseries`, `signalbetween` | a recorded feed (`system`, `audio`, `"record": true`) |
 | The time of day | `/clock signal`: seconds since midnight | set by every host |
 | The pointer over the widget | `/mousex signal`, `/mousey signal`, `/hover signal`, `/mousedown signal` | the page, and desktop widgets on the Mac |

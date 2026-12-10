@@ -1074,3 +1074,58 @@ fn a_clock_on_the_signal_sleeps_until_its_picture_changes() {
         }
     }
 }
+
+/// #427: a text signal is read with its default, given to the program as
+/// a new string of data, and a frame that read it sleeps until it changes.
+#[test]
+fn a_text_signal_is_data_with_a_default_and_wakes_its_frame() {
+    let mut m = load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { % the string is the program's own: changing it changes no signal
+                  /title (none) textsignal dup 0 65 put print
+                  /title (none) textsignal print
+                  /title (none) textsignal length 16 div 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+    );
+    pixels(&mut m, 0.0);
+    assert_eq!(
+        m.take_output(),
+        "Aonenone",
+        "the default, a fresh copy each read"
+    );
+    let r = reads(&m);
+    assert_eq!(r.texts, vec!["title".to_string()], "{r:?}");
+    assert!(r.signals.is_empty() && !r.time, "{r:?}");
+    // Offline nothing changes it: the frame sleeps at any time.
+    assert!(check(&mut m, 0.0, 1.5, |_| {}));
+    // A text is shown as it is, never run.
+    assert!(!check(&mut m, 1.5, 1.5, |m| m.set_text("title", Some("} quit ("))));
+    m.take_output();
+    pixels(&mut m, 1.5);
+    assert_eq!(m.take_output(), "A quit (} quit (");
+    assert!(check(&mut m, 1.5, 0.5, |m| m.set_text("title", Some("} quit ("))));
+    // A number of the same name is another signal.
+    assert!(check(&mut m, 0.5, 0.5, |m| m.set_signal("title", 3.0)));
+    // Forgotten: the default again.
+    assert!(!check(&mut m, 0.5, 0.5, |m| m.set_text("title", None)));
+    m.take_output();
+    pixels(&mut m, 0.5);
+    assert_eq!(m.take_output(), "Aonenone");
+}
+
+#[test]
+fn textsignal_wants_a_name_and_a_default_string() {
+    for scene in [
+        "(title) () textsignal pop",
+        "/title 0 textsignal pop",
+        "/title /none textsignal pop",
+    ] {
+        let mut m = load(&format!(
+            "<< /Size [8 8] >> animation /scene {{ {scene} }} def"
+        ));
+        let Err(e) = m.render_at(0.0) else {
+            panic!("{scene} drew")
+        };
+        assert_eq!(e.kind, "typecheck", "{scene}: {e}");
+        assert!(e.to_string().contains("textsignal wants"), "{scene}: {e}");
+    }
+}

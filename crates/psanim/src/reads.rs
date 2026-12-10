@@ -16,8 +16,8 @@
 //! - **Windows.** `during`, `after` and `before` at the top of the movie's
 //!   scene keep only whether their window is open: a probe.
 //! - **The inputs.** Each `signal`, `signalfloor`, `signalago`, `signalat`, `signalseries`,
-//!   `signalbetween`, `signalbank`, `sinceevent`, `eventcount` and
-//!   `hassignal` is kept as
+//!   `signalbetween`, `signalbank`, `sinceevent`, `eventcount`,
+//!   `hassignal` and `textsignal` is kept as
 //!   a probe with the answer it gave. Asking again later, against the
 //!   signals and events as they are then and at the new time, says whether
 //!   the frame would see anything different: `/build signal` on a held value
@@ -105,6 +105,8 @@ pub(crate) enum Probe {
     Has(String),
     /// `/prefix n signalbank`: `prefix.0` to `prefix.(n-1)` at the moment.
     Bank(String, usize),
+    /// `/name default textsignal`: the host's text, if it set one.
+    Text(String),
     /// pkaudio's beats under a rule (`audiobeats`, `sinceaudiobeat`,
     /// `beatpulse`): what of them the word gives.
     Beat(BeatRule, BeatRead),
@@ -221,6 +223,8 @@ pub(crate) enum Answer {
     Int(i64),
     Bool(bool),
     Reals(Vec<f64>),
+    /// A text signal, or none.
+    Text(Option<String>),
 }
 
 impl Answer {
@@ -234,6 +238,7 @@ impl Answer {
             (Answer::Reals(a), Answer::Reals(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
             }
+            (Answer::Text(a), Answer::Text(b)) => a == b,
             _ => false,
         }
     }
@@ -257,6 +262,7 @@ impl Answer {
                     v.to_bits().hash(h);
                 }
             }
+            Answer::Text(t) => t.hash(h),
         }
     }
 }
@@ -299,6 +305,7 @@ impl Probe {
             Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
             Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
             Probe::Bank(prefix, n) => Answer::Reals(signals.bank(prefix, g, *n)),
+            Probe::Text(name) => Answer::Text(signals.text(name).map(str::to_string)),
             Probe::Beat(rule, read) => {
                 let b = listen::beats(signals, *rule, g);
                 let since = b.last.map(|t| (g - t).max(0.0));
@@ -341,7 +348,11 @@ impl Probe {
         std::mem::discriminant(self).hash(h);
         let bits = |h: &mut _, v: &f64| v.to_bits().hash(h);
         match self {
-            Probe::Signal(n) | Probe::Since(n) | Probe::Count(n) | Probe::Has(n) => n.hash(h),
+            Probe::Signal(n)
+            | Probe::Since(n)
+            | Probe::Count(n)
+            | Probe::Has(n)
+            | Probe::Text(n) => n.hash(h),
             Probe::Ago(n, v) | Probe::Floor(n, v) | Probe::At(n, v) => {
                 n.hash(h);
                 bits(h, v);
@@ -391,7 +402,8 @@ impl Probe {
     /// The inputs the read depends on: each name, and whether it is an
     /// event track. Each of pkaudio's beat words reads the onsets, the
     /// producer's beats, the bands (the tempo) and the level (an accent, a
-    /// beat heard); `bandgains` the bands and the level.
+    /// beat heard); `bandgains` the bands and the level. A text signal's
+    /// name is not among them: `FrameReads` lists those as `texts`.
     fn names(&self) -> Vec<(&str, bool)> {
         match self {
             Probe::Signal(n)
@@ -416,7 +428,7 @@ impl Probe {
                 vec![(audio::LEVEL, false)]
             }
             Probe::Gains(..) => vec![(audio::BAND, false), (audio::LEVEL, false)],
-            Probe::Place(_) | Probe::Window(..) => Vec::new(),
+            Probe::Place(_) | Probe::Window(..) | Probe::Text(_) => Vec::new(),
         }
     }
 }
@@ -714,7 +726,13 @@ impl Drawn {
     pub fn summary(&self) -> FrameReads {
         let mut signals = Vec::new();
         let mut events = Vec::new();
+        let mut texts = Vec::new();
         for e in &self.log.entries {
+            if let Probe::Text(name) = &e.probe
+                && !texts.contains(name)
+            {
+                texts.push(name.clone());
+            }
             for (name, event) in e.probe.names() {
                 let list = if event { &mut events } else { &mut signals };
                 if !list.iter().any(|n: &String| n == name) {
@@ -724,10 +742,12 @@ impl Drawn {
         }
         signals.sort();
         events.sort();
+        texts.sort();
         FrameReads {
             time: self.log.time,
             signals,
             events,
+            texts,
             complete: self.log.complete,
         }
     }
@@ -747,6 +767,8 @@ pub struct FrameReads {
     pub signals: Vec<String>,
     /// The event tracks it read (`sinceevent`, `eventcount`), sorted.
     pub events: Vec<String>,
+    /// The text signals it read (`textsignal`), sorted.
+    pub texts: Vec<String>,
     /// False when it read more than the engine keeps track of, in which
     /// case the frame is never called unchanged.
     pub complete: bool,

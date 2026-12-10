@@ -6,7 +6,7 @@
 //                                      OffscreenCanvas (transferred)
 //   { type: "open", id, text | entry, params, scale, want, wantHeight, maxScale, box, shape }
 //   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...],
-//     audio }                    (audio: widget-core.js drawFrame)
+//     audio, texts: [[name, text], ...] }   (widget-core.js drawFrame)
 //   { type: "event", name, t }  { type: "clear", name }
 // and gets back, for each message with an id,
 //   { id, begun: true }   when it starts on it (the page times it from here)
@@ -42,7 +42,7 @@ async function handle(d) {
     case "open":
       return openMovie(engine, canvas, d);
     case "frame":
-      return drawFrame(engine, ctx, d.at, d.signals, d.readings, d.audio);
+      return drawFrame(engine, ctx, d.at, d.signals, d.readings, d.audio, d.texts);
     case "event":
       engine.event(d.name, d.t);
       return undefined;

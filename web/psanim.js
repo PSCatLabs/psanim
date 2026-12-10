@@ -157,6 +157,18 @@ export class PsAnim {
     this.#withString(name, (p, n) => this.x.pa_set_signal(p, n, value));
   }
 
+  /** Set a text signal the program reads with `/name (default) textsignal`:
+   *  a short string (cut to 256 bytes of UTF-8), only ever data to the
+   *  program. `null` forgets it, so the word gives its default. */
+  setText(name, text) {
+    if (text == null) {
+      this.#withString(name, (p, n) => this.x.pa_clear_text(p, n));
+      return;
+    }
+    this.#withString(String(text), (tp, tn) =>
+      this.#withString(name, (p, n) => this.x.pa_set_text(p, n, tp, tn)));
+  }
+
   /** Add an event at movie time `time` to the track the program reads with
    * `/name sinceevent` and `/name eventcount`. */
   event(name, time) {

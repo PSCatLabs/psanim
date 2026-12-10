@@ -73,6 +73,9 @@
 //              pointer first moves on the page
 //   key        the code of the last key pressed while it had focus
 //   and any signal the page sets with widget.setSignal(name, value)
+// Text signals (read with `/name (default) textsignal`): any the page sets
+// with widget.setText(name, text), a short string (cut to 256 bytes of
+// UTF-8) that the program only ever gets as data; null forgets it
 // Listening, recorded as the sound comes (so `signalago` and pkaudio's
 // beats work): audio.level and the bank audio.band.0..N-1; set: the
 // waveform banks audio.wave.l.0..127 and audio.wave.r.0..127 (the newest
@@ -156,6 +159,8 @@ export class PsAnimWidget extends HTMLElement {
     this.shape = null;              // fill: { own, takes } of the program as it is (openMovie)
     this.boxAspect = null;          // fill: the Aspect the movie was opened with for its box, or null
     this.signals = new Map();       // the page's own signals, kept across reopens
+    this.texts = new Map();         // and its text signals, kept across reopens
+    this.textClears = new Set();    // texts forgotten, to clear in the next frame only
     this.eventNames = new Set();    // event tracks used so far
     this.pointer = { x: 0, y: 0, down: 0, hover: 0, key: 0 };
     this.page = null;               // the pointer on the page (client coordinates), once it moved
@@ -434,6 +439,21 @@ export class PsAnimWidget extends HTMLElement {
   setSignal(name, value) {
     if (this.signals.get(name) === value) return;
     this.signals.set(name, value);
+    this.dirty = true;
+  }
+
+  /** Set a text signal the program reads with `/name (default) textsignal`;
+   * it holds until set again. null forgets it: the word gives its default. */
+  setText(name, text) {
+    if (text == null) {
+      if (!this.texts.delete(name)) return;
+      this.textClears.add(name);
+    } else {
+      const value = String(text);
+      if (this.texts.get(name) === value) return;
+      this.texts.set(name, value);
+      this.textClears.delete(name);
+    }
     this.dirty = true;
   }
 
@@ -786,7 +806,10 @@ export class PsAnimWidget extends HTMLElement {
     const generation = this.generation;
     this.inflight = true;
     const driver = this.driver;
-    this.#guard(driver.frame(at, signals, readings, audio), "a frame")
+    // The texts held, and each one forgotten since the last frame, once.
+    const texts = [...this.texts, ...[...this.textClears].map((name) => [name, null])];
+    this.textClears.clear();
+    this.#guard(driver.frame(at, signals, readings, audio, texts), "a frame")
       .then((r) => {
         if (generation !== this.generation) return;
         if (r.slept) {

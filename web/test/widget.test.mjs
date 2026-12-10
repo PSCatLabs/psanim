@@ -78,6 +78,39 @@ test("a signal set on a held movie draws a frame at once", async () => {
   w.disconnectedCallback();
 });
 
+test("a text signal set on a held movie draws a frame at once, and holds", async () => {
+  const { w, worker } = await widget(1, { fps: "1" });
+  await run(0, 2);
+  const before = worker.frames.length;
+  env.now += 100;
+  w.setText("title", "Grüße");
+  animationFrame();
+  await settle();
+  assert.equal(worker.frames.length, before + 1);
+  assert.equal(worker.frames.at(-1).texts.title, "Grüße");
+  // The same text again is no new input; null forgets it.
+  w.setText("title", "Grüße");
+  animationFrame();
+  await settle();
+  assert.equal(worker.frames.length, before + 1);
+  w.setText("title", null);
+  animationFrame();
+  await settle();
+  assert.equal(worker.frames.length, before + 2);
+  assert.equal(worker.frames.at(-1).texts.title, null);
+  // The clear is sent once, then nothing for it; forgetting it again is no input.
+  env.now += 1000;
+  animationFrame();
+  await settle();
+  assert.ok(!("title" in worker.frames.at(-1).texts));
+  const n = worker.frames.length;
+  w.setText("title", null);
+  animationFrame();
+  await settle();
+  assert.equal(worker.frames.length, n);
+  w.disconnectedCallback();
+});
+
 /** A feed with `rows` (times on the page's clock, ms) and one onset, as
  * audio-feed.js gives them; it counts who holds it. */
 function fakeFeed() {

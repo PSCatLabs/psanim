@@ -1310,6 +1310,16 @@ impl Movie {
         self.inputs += 1;
     }
 
+    /// Set the text signal `name` from now on, read with `textsignal`: a
+    /// name to show, a title now playing. `None` forgets it, so the word
+    /// gives its default. A text longer than [`crate::Signals::MAX_TEXT`]
+    /// bytes is cut, at a character's boundary. The text is data: the
+    /// program gets it as a string and nothing in it is run.
+    pub fn set_text(&mut self, name: &str, text: Option<&str>) {
+        self.ctx.borrow_mut().signals.set_text(name, text);
+        self.inputs += 1;
+    }
+
     /// Add an event at movie time `t` to the track `name`, for
     /// `sinceevent` and `eventcount`: what a live host calls when the viewer
     /// clicks or presses a key. See [`Signals::push_event`].

@@ -38,6 +38,8 @@ final class Widget: NSObject, NSPopoverDelegate {
     }
     private let t0 = CACurrentMediaTime()
     private var signals: [String: Double] = [:]
+    /// Text signals (`textsignal`), given to every surface each frame.
+    private var texts: [String: String] = [:]
     private var feedErrors: [String: String] = [:]
     /// Signals with nothing to read (a Mac with no battery): left unset,
     /// said once on stderr, not in the panel.
@@ -176,6 +178,7 @@ final class Widget: NSObject, NSPopoverDelegate {
     func tick(now: CFTimeInterval) {
         let elapsed = now - t0
         let sig = frameSignals(signals, clockNames: clockNames)
+        let txt = texts.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
         // The waveform banks, made once a tick and only if a surface draws.
         var waveMade = false
         var waveBanks: AudioWaveBanks?
@@ -184,17 +187,21 @@ final class Widget: NSObject, NSPopoverDelegate {
             return waveBanks
         }
         if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
-            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
+            bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events,
+                     texts: txt)
         }
-        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
+        desk?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events,
+                   texts: txt)
         // The panel's first frame is drawn before its window can be
         // visible: until then the popover has nothing to show, no size.
         if popover.isShown, let panel,
            panel.framesDrawn == 0 || panelImage.window?.occlusionState.contains(.visible) == true
         {
-            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
+            panel.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events,
+                       texts: txt)
         }
-        fullScreen?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events)
+        fullScreen?.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events,
+                         texts: txt)
     }
 
     private func showBar(_ img: CGImage, _ err: MovieError?) {

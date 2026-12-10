@@ -111,7 +111,8 @@ export function pointerReadings(rec, at, x, y) {
 
 /**
  * Record `readings` ([[name, t, value], ...]: the pointer, above), set
- * `signals` ([[name, value], ...]), render the moment `at` and draw it
+ * `signals` ([[name, value], ...]) and `texts` ([[name, text], ...]; a null
+ * text forgets it), render the moment `at` and draw it
  * on `ctx`. `audio`, from a widget that listens (audio-feed.js), is
  * { recordBanks: [[prefix, t, values]], record: [[name, t, value]],
  * events: [[name, t]], setBanks: [[prefix, values]] }: the bands and the
@@ -123,7 +124,7 @@ export function pointerReadings(rec, at, x, y) {
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
  */
-export function drawFrame(engine, ctx, at, signals, readings = [], audio = null) {
+export function drawFrame(engine, ctx, at, signals, readings = [], audio = null, texts = []) {
   if (audio) {
     for (const [prefix, t, values] of audio.recordBanks ?? []) engine.recordSignalBank(prefix, t, values);
     for (const [name, t, value] of audio.record ?? []) engine.recordSignal(name, t, value);
@@ -132,6 +133,7 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null)
   }
   for (const [name, t, value] of readings) engine.recordSignal(name, t, value);
   for (const [name, value] of signals) engine.setSignal(name, value);
+  for (const [name, text] of texts) engine.setText(name, text);
   if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true, printed: "", sounds: [] };
   const started = performance.now();
   let frame;

@@ -797,6 +797,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "textsignal",
+        "/name (default)  textsignal  string",
+        "The host's text signal name, a new string each time: short text a live host sets (`psanim_set_text`, `setText` in the browser), such as a title now playing, a build's name or an agent's task; the default when the host set none (offline, too). UTF-8, at most 256 bytes; it is data, never run. A frame that reads it sleeps until the text changes, as for `signal`. Text signals are their own names: `/x signal` and `/x () textsignal` read two different signals.",
+    ),
+    e(
+        "input",
         "steadyfor",
         "d  steadyfor  -",
         "A promise to a live host: this frame's picture stays the same for the next d seconds of movie time, as long as the signals and events it read do not change, though it read the clock. The host can then sleep through those frames (`Movie::unchanged_at`) instead of drawing every one: eyes that blink now and then sleep between blinks. Within the promise a `sinceevent` read counts as unchanged until a new event lands. The shortest promise in a frame counts; d <= 0 is none. Only the movie's own scene can promise: inside a time scope (`during`, `delayed`, ...) or a component it cancels the frame's promise, since that clock is not the movie's. It changes nothing offline, and it trusts the program: promise only up to the next moment something moves (a blink, a loop's end).",

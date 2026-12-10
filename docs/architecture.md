@@ -198,6 +198,12 @@ the pointer. The program cannot tell which host it has. Nothing in the
 engine assumes a fixed offline frame loop: a host asks for a time and
 gets a frame.
 
+A **text signal** is a short string a live host sets (`Movie::set_text`),
+read with `textsignal`, which gives a default when none is set: an
+offline render, which has none, draws the default. It is held in the same
+signal table, so the reads it makes count for sleeping and for a
+`cachedlayer` like any input. It is data: the program gets it as a string.
+
 ## Rendering and export
 
 - **Frames** are premultiplied RGBA borrowed from the interpreter's
