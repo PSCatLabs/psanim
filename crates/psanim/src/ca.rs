@@ -23,6 +23,15 @@
 //! cache of the states it has computed (keyed on everything it was given)
 //! so that a pure film asking for generation n, then n + 1, does one
 //! generation of work, not n + 1; the answer is the same either way.
+//!
+//! What a call is charged is a function of its operands too, never of the
+//! cache (#93): otherwise a tight budget would pass a frame reached in
+//! order and fail it reached cold, and `check`, a sheet and a parallel
+//! render would disagree. A call to generation n is charged the
+//! generations since the last multiple of [`interval`] at or before n, as
+//! if a checkpoint were kept at each (at most 2^24 cell updates a call),
+//! and its whole history, n generations from the grid, counts against
+//! [`MAX_HISTORY`]: the bound on native work whatever the cache holds.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -44,14 +53,29 @@ pub const MAX_FADE: f64 = 126.0;
 /// The most cell updates the words may do in one moment (a frame, or a
 /// tick): about a second of native work on an Apple M4, where the acorn's
 /// 5206 generations on 300 x 380 cells (593 million updates) took 0.49 s.
-/// They are also charged to the interpreter's budgets as they go.
+/// They are also charged to the interpreter's budgets as they go;
+/// `cellsteps` counts what it is charged (see the module comment), not what
+/// it did.
 pub const MAX_WORK: f64 = 1_073_741_824.0;
+/// The most cell updates the `cellsteps` calls of one moment may ask for
+/// from their grids (n generations of a grid of c cells is n x c, summed
+/// over the calls): about a minute of native work on an Apple M4 for a
+/// renderer that has kept nothing. A frame over it fails however it is
+/// reached, so it bounds the work of a cold seek, which the charge does not
+/// see.
+pub const MAX_HISTORY: f64 = 68_719_476_736.0;
 /// Cell updates charged as one interpreter step.
 const CELLS_PER_STEP: u64 = 256;
 /// Grids (with their rules) `cellsteps` remembers states of, across runs.
 const CACHE_ENTRIES: usize = 8;
 /// Generations between remembered states, in cell updates.
 const CHECKPOINT_WORK: u64 = 1 << 24;
+
+/// Generations between checkpoints of a grid of `cells` cells: where
+/// `cellsteps` keeps them at first, and where it charges from always.
+pub fn interval(cells: usize) -> u64 {
+    (CHECKPOINT_WORK / cells.max(1) as u64).max(1)
+}
 /// The latest states kept per grid, besides the checkpoints.
 const RECENT: usize = 3;
 /// Remembered states per grid before every other one is dropped.
@@ -790,8 +814,9 @@ impl Cache {
     }
 
     /// Generation `n` of `base` under `rule`, starting from the nearest
-    /// state already known. `charge` is told of each generation's work and
-    /// of the generation it started from, and may stop it.
+    /// state already known. `poll` runs before each generation and may stop
+    /// the walk (an interrupt, a time limit): the work itself is charged by
+    /// the caller, from the operands alone.
     pub fn advance(
         &mut self,
         base: &[u8],
@@ -799,7 +824,7 @@ impl Cache {
         rule: Rule,
         edge: Edge,
         n: u64,
-        mut charge: impl FnMut(u64, u64) -> Result<(), PsError>,
+        mut poll: impl FnMut() -> Result<(), PsError>,
     ) -> Result<Vec<u8>, PsError> {
         let key = Key {
             hash: fnv(base),
@@ -828,7 +853,7 @@ impl Cache {
         let clock = s.clock;
         if s.entries.get(&key).is_none_or(|e| e.base != base) {
             make_room(&mut s.entries, |e| e.used);
-            let every = (CHECKPOINT_WORK / base.len().max(1) as u64).max(1);
+            let every = interval(base.len());
             s.entries.insert(
                 key,
                 Entry {
@@ -868,7 +893,7 @@ impl Cache {
         let len = base.len() as u64;
         let (mut g, mut done, mut made, mut failed) = (start, 0u64, Vec::new(), None);
         while g < n {
-            if let Err(err) = charge(len, start) {
+            if let Err(err) = poll() {
                 failed = Some(err);
                 break;
             }
@@ -970,8 +995,9 @@ fn rule_edge(v: &Value, ctx: &Shared, who: &str) -> Result<(Value, Edge), PsErro
 }
 
 /// Count `cells` updates against this moment's cap and the interpreter's
-/// budgets. `seek` is the `cellsteps` call doing them: the generation it
-/// started from, the one it was asked for, and the cells in the grid.
+/// budgets. `seek` is the `cellsteps` call charged for them: the
+/// generation it is charged from, the one it was asked for, and the cells
+/// in the grid.
 fn charge(
     i: &mut Interp,
     ctx: &Shared,
@@ -984,8 +1010,9 @@ fn charge(
         if c.cell_work > MAX_WORK {
             c.hint = Some(match seek {
                 Some((from, n, len)) => format!(
-                    "cellsteps: generation {n} starts from generation {from}, the nearest this renderer has, and costs {:.0} million cell updates; with this frame's other cellular automaton work that passes the cap of {:.0} million a frame. If this frame is a cold seek (the first frame a render thread draws, `frame --at`, or a jump far ahead), it pays for every generation since {from}, where played in order it would pay only for those since the last frame: render from an earlier frame. Otherwise ask for fewer generations a second, use smaller grids, or compute the history in setup",
+                    "cellsteps: generation {n} is charged {:.0} million cell updates, the generations since {from} (a call is charged as if a checkpoint were kept every {} generations of this grid, whatever the renderer has kept); with this frame's other cellular automaton work that passes the cap of {:.0} million a frame. Make fewer cellsteps calls a frame, use smaller grids, or compute the history in setup",
                     (n - from) as f64 * len as f64 / 1e6,
+                    interval(len),
                     MAX_WORK / 1e6
                 ),
                 None => format!(
@@ -1070,11 +1097,26 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 );
             }
         };
-        let mut cache = std::mem::take(&mut ctx.borrow_mut().cells);
+        // Charged from the operands alone, before any work: the same in
+        // order, cold, or on any thread (#93).
         let len = cells.len();
-        let out = cache.advance(&cells, cols, rule, edge, n, |w, from| {
-            charge(i, ctx, w, Some((from, n, len)))
-        });
+        let history = n as f64 * len as f64;
+        {
+            let mut c = ctx.borrow_mut();
+            c.cell_history += history;
+            if c.cell_history > MAX_HISTORY {
+                c.hint = Some(format!(
+                    "cellsteps: generation {n} of a grid of {len} cells is {:.1} billion cell updates from the grid; with this frame's other cellsteps calls that passes the cap of {:.1} billion a frame, however the frame is reached (a renderer that starts cold does all of them). Ask for earlier generations, use smaller grids, or start from a later grid",
+                    history / 1e9,
+                    MAX_HISTORY / 1e9
+                ));
+                return Err(PsError::Limitcheck);
+            }
+        }
+        let from = n - n % interval(len);
+        charge(i, ctx, (n - from) * len as u64, Some((from, n, len)))?;
+        let mut cache = std::mem::take(&mut ctx.borrow_mut().cells);
+        let out = cache.advance(&cells, cols, rule, edge, n, || i.check_limits(0));
         ctx.borrow_mut().cells = cache;
         i.push_string(&out?);
         Ok(())
