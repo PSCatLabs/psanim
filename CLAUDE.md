@@ -25,7 +25,8 @@ current state lives"). Never commit a status or handoff note.
   changes together). Merging covers psanim only, never PSCat.
   `/sdlcify` (`.claude/skills/sdlcify/`) regenerates `SDLC.md` from its
   frontmatter.
-- **Build and test**: `cargo build --release`, `cargo test --release`,
+- **Build and test**: `cargo build --release`, `bash scripts/test.sh`
+  (cargo-nextest when installed, else `cargo test --release`),
   `cargo clippy --all-targets -- -D warnings`, `cargo fmt --all`,
   `bash scripts/ffi_smoke.sh` (after the tests). CI
   (`.github/workflows/ci.yml`) runs the same, with `fmt --check`, in its

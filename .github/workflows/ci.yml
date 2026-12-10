@@ -1,5 +1,6 @@
 # The quality gate (SDLC.md, `quality_gate`): format, lint, the whole
-# test suite and the FFI smoke test, on every pull request and every push
+# test suite (scripts/test.sh: cargo-nextest, the test binaries side by
+# side, then the doctests, #528) and the FFI smoke test, on every pull request and every push
 # to main or a release-* branch, on Linux. Branch protection requires one
 # check, `ci-ok` (#397), the last job here: it needs every other job.
 #
@@ -58,12 +59,25 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
+      # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
+      # checksum checked; `fallback: none` fails the step rather than
+      # compiling it when the prebuilt is missing. Move the pin in a pull
+      # request of its own.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # The suite (scripts/test.sh): cargo-nextest, the test binaries side
+      # by side (#528), then the doctests.
       - name: Test
-        run: cargo test --release
+        env:
+          PSANIM_REQUIRE_NEXTEST: "1"
+          NEXTEST_PROFILE: ci
+        run: bash scripts/test.sh
       # The native static library from C (crates/psanim-ffi): after the
       # tests, never alongside them (both use target/release).
       - name: FFI smoke (C)
@@ -166,10 +180,23 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
+      # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
+      # checksum checked; `fallback: none` fails the step rather than
+      # compiling it when the prebuilt is missing. Move the pin in a pull
+      # request of its own.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # The suite (scripts/test.sh): cargo-nextest, the test binaries side
+      # by side (#528), then the doctests.
       - name: Test
-        run: cargo test --release --no-fail-fast
+        env:
+          PSANIM_REQUIRE_NEXTEST: "1"
+          NEXTEST_PROFILE: ci
+        run: bash scripts/test.sh
 
   # The same on Windows (#2), with the MSVC toolchain. Every step runs in
   # Git's bash unless it names a shell, so a failed command fails its step
@@ -202,10 +229,23 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup default 1.100.1
       - uses: Swatinem/rust-cache@v2
+      # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
+      # checksum checked; `fallback: none` fails the step rather than
+      # compiling it when the prebuilt is missing. Move the pin in a pull
+      # request of its own.
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # The suite (scripts/test.sh): cargo-nextest, the test binaries side
+      # by side (#528), then the doctests.
       - name: Test
-        run: cargo test --release --no-fail-fast
+        env:
+          PSANIM_REQUIRE_NEXTEST: "1"
+          NEXTEST_PROFILE: ci
+        run: bash scripts/test.sh
       # A checkout that cannot make symlinks (Windows without Developer Mode)
       # writes crates/psanim/catalog/visualizers as a plain file: the build
       # reads the visualizers from widgets/visualizers then (build.rs), and

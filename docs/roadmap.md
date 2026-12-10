@@ -48,7 +48,8 @@ What psanim does not do today, stated plainly, and what would come next.
 **Platform**
 
 - Developed on macOS (Apple silicon). CI (`.github/workflows/ci.yml`,
-  #2) runs clippy and the whole test suite, `cargo test --release`, on
+  #2) runs clippy and the whole test suite, `scripts/test.sh`
+  (cargo-nextest, #528), on
   three platforms, each with ffmpeg and node; on macOS and Windows a
   step before the tests fails the job if ffmpeg, ffprobe, an encoder the
   renders use or node is missing (`scripts/ci_tools_check.sh`), so no

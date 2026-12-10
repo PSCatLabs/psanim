@@ -166,7 +166,8 @@ pull request, not a release. The gate and the releases use the pinned
 
 ```sh
 cargo build --release                # target/release/psanim
-cargo test  --release                # about 500 tests; renders thousands of frames
+scripts/test.sh                      # about 500 tests; renders thousands of frames
+                                     # (cargo-nextest if installed, else cargo test --release)
 
 # 3. optional
 scripts/build_wasm.sh                # web/psanim.wasm (needs: rustup target add wasm32-unknown-unknown)

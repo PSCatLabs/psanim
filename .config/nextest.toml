@@ -1,0 +1,22 @@
+# cargo-nextest's settings (#528). `scripts/test.sh` runs the suite with
+# nextest when it is installed, as CI does: every test in a process of its
+# own, the test binaries side by side instead of one after another.
+# docs/testing.md says how to run it; docs/benchmarks.md, "CI wall time",
+# what it saved.
+
+[profile.default]
+# Every failure, not the first: as `cargo test --no-fail-fast`.
+fail-fast = false
+# A test still running after a minute is named in the output; none is
+# killed (the longest, `templates`' and the CLI's `visualizers`', take
+# 40 to 50 s on CI's runners).
+slow-timeout = { period = "60s" }
+# No retries: a test that fails once is a failure, never hidden.
+retries = 0
+
+# CI's profile: the same, and the slowest tests listed at the end.
+[profile.ci]
+fail-fast = false
+slow-timeout = { period = "60s" }
+retries = 0
+final-status-level = "slow"
