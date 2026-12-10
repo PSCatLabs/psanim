@@ -233,7 +233,7 @@
 /kingname { level 2 mod 0 eq { (THE KRAKEN) } { (LANTERN KING) } ifelse } def
 
 /angler {                                                 % -> the Lantern King, an anglerfish (odd levels)
-  /sw sea 3 mul sin 4 mul def                             % a slow sway of the tail
+  /sw sea 150 mul sin 4 mul def                           % the tail sways, about every 2.4 s
   0.16 0.08 0.2 setrgbcolor                               % the tail and fins
   newpath 20 0 moveto 38 sw add 14 lineto 34 sw add 0 lineto 38 sw add -14 lineto closepath fill
   newpath -4 18 moveto 0 30 10 30 16 18 curveto fill
@@ -267,7 +267,7 @@
   0 1 armpts { /j_ exch def                               % walk it out, turning more towards the tip
     xs j_ px put ys j_ py put
     /t_ j_ armpts div def
-    /hd hd cu_ t_ mul 2 mul armpts div add sea 2.2 mul a0_ add t_ 200 mul add sin 3 t_ mul mul add def
+    /hd hd cu_ t_ mul 2 mul armpts div add sea 130 mul a0_ add t_ 200 mul add sin 4 t_ mul mul add def
     /px px hd cos ln_ armpts div mul add def /py py hd sin ln_ armpts div mul add def } for
   /edge {                                                 % j side -> x y: the arm's edge at point j
     /sd exch def /j exch def
@@ -287,7 +287,7 @@
   % the arms, the outer ones first: base angle, curl, length
   [ [200 -200 30] [340 200 30] [222 -190 28] [318 190 28] [245 -70 29] [295 70 29] [262 -200 24] [278 200 24] ] {
     aload pop arm } forall
-  /tilt sea 1.7 mul sin 4 mul def                         % the mantle, swaying a little
+  /tilt sea 90 mul sin 4 mul def                          % the mantle, swaying a little every 4 s
   gsave tilt rotate
   fl { 0.95 0.42 0.4 } { 0.66 0.17 0.2 } ifelse setrgbcolor
   newpath -17 8 moveto -22 26 -12 42 2 41 curveto 16 40 22 24 17 8 curveto closepath fill
