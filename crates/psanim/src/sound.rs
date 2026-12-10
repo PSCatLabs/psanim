@@ -140,13 +140,14 @@ impl Outbox {
 
     /// Take back the sounds not yet taken of ticks `from` on, which a
     /// rollback is about to run again (on the inputs as they are now):
-    /// the earliest such tick, if any.
+    /// the earliest such tick whose sound was fresh, if any. A catch-up
+    /// sound taken back stays catch-up when its tick runs again.
     pub(crate) fn retract_from(&mut self, from: u64) -> Option<u64> {
         let earliest = self
             .list
             .iter()
+            .filter(|(k, s)| *k >= from && !s.catchup)
             .map(|(k, _)| *k)
-            .filter(|k| *k >= from)
             .min();
         self.list.retain(|(k, _)| *k < from);
         earliest

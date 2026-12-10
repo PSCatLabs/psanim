@@ -277,3 +277,23 @@ fn a_failed_frame_then_an_earlier_one_says_nothing_twice_or_stale() {
     assert!(close(&fresh(&got), &want), "{got:?}");
     assert!(catchup(&got).is_empty(), "{got:?}");
 }
+
+#[test]
+fn a_failure_retried_twice_does_not_sound_what_was_taken_again() {
+    // Codex round 2: sounds 0 to 4 taken; then the frame at 1.0 fails at
+    // tick 7 twice (each try runs 0 to 6 again) and the third try draws.
+    let mut m = load(
+        "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+         /step { /tick sound stepnow 7 eq /boom signal 0 gt and { nosuchword } if } def
+         /scene { } def",
+    );
+    let mut got = play(&mut m, 0, 5);
+    m.set_signal("boom", 1.0);
+    assert!(m.render_at(1.0).is_err());
+    assert!(m.render_at(1.0).is_err());
+    m.set_signal("boom", 0.0);
+    m.render_at(1.0).unwrap();
+    got.extend(m.take_sounds().list);
+    let want: Vec<f64> = (0..10).map(|k| k as f64 / 10.0).collect();
+    assert!(close(&fresh(&got), &want), "{got:?}");
+}
