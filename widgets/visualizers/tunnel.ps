@@ -15,17 +15,20 @@
 % it is soft, and eases to a stop in a quiet. A ring is launched every 0.2 of
 % travel (a fifth of a second at a middling level) and at each beat (n
 % audiobeattime, the travel then from audiophaseat), and its depth is how
-% far the tunnel has travelled since. A beat's ring from before a silence is
-% gone when the music comes back (see /bph). pkaudio's beat count (`16
+% far the tunnel has travelled since. A beat's ring from before a silence
+% flies on unlit in the panel, and is gone in the menu bar, when the music
+% comes back (see /bph). pkaudio's beat count (`16
 % audiopattern`) changes the shape, every ring at once.
 %
 % /Compact 1 (the menu bar): the three nearest rings, thin and white, shaded
 %   by opacity (a beat's ring bright).
 % /Compact 0 (the panel): ice-blue rings on dark, beats in near-white, and a
-%   light at the far end on each beat. When the sound stops, the same rings
-%   coast to a stop and dim to a resting brightness, the beats' rings losing
-%   their light, and the panel holds that picture until the sound comes back
-%   (no second set of resting rings to cut or fade to, #384).
+%   light at the far end on each beat. The tunnel is full from the first
+%   sound, its rings set going from the rest picture (#432). When the sound
+%   stops, the same rings coast to a stop and dim to a resting brightness,
+%   the beats' rings losing their light, and the panel holds that picture
+%   until the sound comes back (no second set of resting rings to cut or
+%   fade to, #384); then those rings fly on, unlit, as they stood (#432).
 %
 % Cost (psanim bench over the fixture, Apple M4, median a frame): panel
 % 0.4 ms, compact 0.07 ms, well inside the 33 ms of the declared 30 fps. A
@@ -97,13 +100,18 @@ ifelse
 
 /tnalpha 1 def          % the menu bar's rings' opacity, times this
 
-% The tunnel at rest: ten rings evenly spaced (three in the menu bar), a
-% still picture. The panel draws it only with no feed, before any sound, or
-% after a burst too short to fill the tunnel (#384).
+% The tunnel at rest: a still picture (three rings in the menu bar). The
+% panel draws it only with no feed, or before any sound.
+/tnlife tnfar 0.05 sub tnspeed div def   % travel from launch to the nearest drawn
 /tnrestrings {
   compact 1 eq
     { [ 0.7 1.3 2.2 ] { 0 0 0 ring } forall }
-    { 0 1 9 { 0.7 exch 0.4 mul add 0 0 0 ring } for }
+    { % the grid's rings as they stand before any travel (tnmoving at a
+      % phase of 0), nearest first, so the first sound sets this very
+      % picture going (#432)
+      tnlife tnevery div floor cvi -1 0 {
+        tnevery mul tnspeed mul tnfar exch sub 0 0 0 ring
+      } for }
   ifelse
 } def
 /tnrest {
@@ -123,32 +131,44 @@ ifelse
   /tnamp 0.04 0.1  0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max  mul add def
   /ph /audio.level tnbase tnk windphase def
   /hrun /audio.level 1 0 audiophase def                % the time the sound has been heard, in all
-  /life tnfar 0.05 sub tnspeed div def  % travel from launch to the nearest drawn
+  /life tnlife def
   /lnow tnq { 0 } { /audio.level signal tnenergy 0.4 mul } ifelse def
-  % The beats' rings: the travel at each of the last beats, newest first,
-  % until one is past the nearest drawn (or there are no more), or is
-  % from before a silence. The travel does not run in a quiet, so a ring
-  % from before one would fly again when the music came back: a beat that
-  % the time heard since (the running clock of `1 0 audiophase`, which
-  % stops with the quiet) falls short of the time gone since is from
-  % before a quiet, and so are the older ones.
+  % The beats' rings, as [travel old]: the travel at each of the last
+  % beats, newest first, until one is past the nearest drawn (or there are
+  % no more). The travel does not run in a quiet, so a ring from before
+  % one flies on from where it stood when the music comes back: a beat
+  % that the time heard since (the running clock of `1 0 audiophase`,
+  % which stops with the quiet) falls short of the time gone since is from
+  % before a quiet (old), and so are the older ones. The panel keeps an
+  % old beat's ring, unlit, as it held it through the quiet, so the return
+  % swaps no ring for a grid ring (#432); the menu bar leaves them out.
+  /tnold false def
   /bph [
     0 1 63 {
       audiobeattime dup -1.0e5 lt { pop exit } if
       /tnbt exch def
-      tnt tnbt sub  hrun /audio.level 1 0 tnbt audiophaseat sub sub 0.05 gt { exit } if
+      tnold not {
+        tnt tnbt sub  hrun /audio.level 1 0 tnbt audiophaseat sub sub 0.05 gt {
+          compact 1 eq { exit } if
+          /tnold true def
+        } if
+      } if
       /audio.level tnbase tnk tnbt windphaseat
       dup ph life sub lt { pop exit } if
+      tnold 2 array astore
     } for
   ] def
   % Every ring as [depth lit], the beats' and the grid's (a grid ring near
   % a beat's is the same ring), then the nearest first, and in the menu bar
   % no more than three.
   /rs [
-    bph { tnfar exch ph exch sub tnspeed mul sub 1 tnu sub 2 array astore } forall
-    ph tnevery div floor cvi -1 ph life sub tnevery div ceiling cvi 0 max {
+    bph { aload pop { 0 } { 1 tnu sub } ifelse /bl exch def
+      tnfar exch ph exch sub tnspeed mul sub bl 2 array astore } forall
+    % the grid: in the panel it runs back past the start, so the tunnel is
+    % full from the first sound (#432); the menu bar's builds from it
+    ph tnevery div floor cvi -1 ph life sub tnevery div ceiling cvi compact 1 eq { 0 max } if {
       tnevery mul /gp exch def
-      false bph { gp sub abs tnevery 2 div lt or } forall not {
+      false bph { 0 get gp sub abs tnevery 2 div lt or } forall not {
         tnfar ph gp sub tnspeed mul sub lnow 2 array astore
       } if
     } for
@@ -194,16 +214,13 @@ ifelse
   % moving ones, which go out as the level dies: so neither the level
   % reaching the gate nor audioquiet turning true jumps the picture (#351).
   % The panel has one set of rings instead (tnmoving): a crossfade there
-  % read as a ghost (#351). It rests only with no feed, or before any sound.
+  % read as a ghost (#351). It rests only with no feed, or before any sound
+  % (its grid runs back past the start, so even a short burst leaves a
+  % full tunnel to hold).
   % With a /Gate above /QuietLevel, a level between the two keeps its rings
   % drifting, dim, until audioquiet, instead of resting.
   compact 0 eq {
-    % (and after a burst too short to fill the tunnel, which would freeze
-    % part-built: then the rest, as before)
-    live  quietsince -1.0e5 gt and {
-      tnq { /audio.level tnbase tnk windphase  tnfar 0.05 sub tnspeed div  lt } { false } ifelse
-        { tnrest } { tnmoving } ifelse
-    } { tnrest } ifelse
+    live  quietsince -1.0e5 gt and { tnmoving } { tnrest } ifelse
   } { live  audioquiet not and {
     tnheld 0 gt { tnmoving } if
     /tnx now quietsince sub /QuietFor audiorule div 0 max 1 min def
