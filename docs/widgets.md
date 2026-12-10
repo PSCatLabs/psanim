@@ -209,6 +209,7 @@ A widget that reacts to the pointer:
 | Pointer | before every frame | automatic: `mousex`, `mousey` (canvas units, y up), `mousedown`, `hover` | `/mousex signal` |
 | Pointer anywhere | each frame it has moved | automatic: `pointerx`, `pointery` (canvas units from the widget's corner, outside it too), recorded | `/pointerx 0.1 signalago` |
 | Pointer and keys | as they happen | automatic: events `click`, `keydown`; signal `key` (last key code) | `/click sinceevent` |
+| Sounds out | each frame it draws, from the page's first click or key | `sound` attribute; `widget.sounds` (a name to a file's URL); `widget.soundStats` | `/tick sound` in `step` ([audio.md](audio.md#the-browser)) |
 
 ### The pointer anywhere (#215)
 

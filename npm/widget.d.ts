@@ -29,6 +29,14 @@ export class PsAnimWidget extends HTMLElement {
   stopListening(): void;
   /** The feed's own <audio> element, for `audio="file:URL"`, else null. */
   readonly audioElement: HTMLAudioElement | null;
+  /**
+   * With the `sound` attribute: a sound's name to a sound file's URL,
+   * fetched and decoded once, played at the sound's /Gain and /Pan instead
+   * of the built-in voice of that name (or as a new name).
+   */
+  sounds: Record<string, string>;
+  /** What the widget's sound out has done, or null while `sound` is off. */
+  readonly soundStats: SoundStats | null;
   /** With `fill`: the `Aspect` the program was given for its box, or null for none. */
   readonly aspect: number | null;
   /** With `fill`: whether the program takes `/Aspect` (null until it is known). */
@@ -44,6 +52,21 @@ export class PsAnimWidget extends HTMLElement {
     listener: EventListenerOrEventListenerObject,
     options?: boolean | AddEventListenerOptions,
   ): void;
+}
+
+export interface SoundStats {
+  /** Sounds started, and dropped (before the page's first gesture, stale, or with no voice or file). */
+  played: number;
+  dropped: number;
+  /** How long after its picture a sound starts, ms (null before one played). */
+  afterPictureMeanMs: number | null;
+  afterPictureMaxMs: number | null;
+  /** How much the frames wander against the movie's clock as they come, ms. */
+  jitterMeanMs: number | null;
+  jitterMaxMs: number | null;
+  /** The AudioContext's own figures, seconds (null where the browser gives none). */
+  baseLatency: number | null;
+  outputLatency: number | null;
 }
 
 export interface PsAnimWidgetEventMap {

@@ -6,11 +6,13 @@
 //                                      OffscreenCanvas (transferred)
 //   { type: "open", id, text | entry, params, scale, want, wantHeight, maxScale, box, shape }
 //   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...],
-//     audio, texts: [[name, text], ...] }   (widget-core.js drawFrame)
+//     audio, texts: [[name, text], ...], sound }   (widget-core.js drawFrame)
 //   { type: "event", name, t }  { type: "clear", name }
 // and gets back, for each message with an id,
 //   { id, begun: true }   when it starts on it (the page times it from here)
 //   { id, ok: true, value }  or  { id, ok: false, info, text }
+// A frame's built-in voice samples (`value.voices`, for a widget whose sound
+// plays) are transferred, not copied.
 // Messages are handled one at a time, in the order they came: an event
 // posted after a clear is added after it.
 //
@@ -42,7 +44,7 @@ async function handle(d) {
     case "open":
       return openMovie(engine, canvas, d);
     case "frame":
-      return drawFrame(engine, ctx, d.at, d.signals, d.readings, d.audio, d.texts);
+      return drawFrame(engine, ctx, d.at, d.signals, d.readings, d.audio, d.texts, d.sound);
     case "event":
       engine.event(d.name, d.t);
       return undefined;
@@ -60,7 +62,8 @@ self.onmessage = (m) => {
     if (d.id != null) self.postMessage({ id: d.id, begun: true });
     try {
       const value = await handle(d);
-      if (d.id != null) self.postMessage({ id: d.id, ok: true, value });
+      const transfer = (value?.voices?.list ?? []).map(([, samples]) => samples.buffer);
+      if (d.id != null) self.postMessage({ id: d.id, ok: true, value }, transfer);
     } catch (e) {
       if (d.id == null) return; // an event or clear: nothing waits on it
       self.postMessage({

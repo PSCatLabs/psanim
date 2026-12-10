@@ -10,7 +10,13 @@ export const env = {
   fetches: new Map(),  // url -> a function giving the Response (or a promise of one)
   workers: [],         // FakeWorkers made
   engine: null,        // an engine for openMovie (widget-core.js): opens answer with it, not env.meta
+  pageListeners: new Map(), // the document's listeners: type -> Set of functions
 };
+
+/** Fire the document's listeners for `type` (a gesture anywhere on the page). */
+export function pageEvent(type, e = {}) {
+  for (const f of [...(env.pageListeners.get(type) ?? [])]) f({ type, ...e });
+}
 
 /** Run the waiting animation frames once, at `env.now`. */
 export function animationFrame() {
@@ -65,8 +71,11 @@ function stubFor(selector) {
 globalThis.document = {
   visibilityState: "visible",
   createElement: (tag) => stubFor(tag),
-  addEventListener() {},
-  removeEventListener() {},
+  addEventListener(type, f) {
+    if (!env.pageListeners.has(type)) env.pageListeners.set(type, new Set());
+    env.pageListeners.get(type).add(f);
+  },
+  removeEventListener(type, f) { env.pageListeners.get(type)?.delete(f); },
 };
 
 globalThis.HTMLElement = class HTMLElement {
@@ -122,7 +131,8 @@ globalThis.ImageData = class { constructor(data, width, height) { Object.assign(
  * A Worker that answers the widget worker's protocol (web/widget-worker.js)
  * without an engine: `open` gives `env.meta`; each `frame` is recorded with
  * its time and signals, and answers `slept` when `sleeps(frame)` says so.
- * `printed(d)` is what an open or frame printed. A message `holds(d)` says
+ * `printed(d)` is what an open or frame printed; `answer(frame, d)` adds to a
+ * frame's result (its `sounds`, `voices`). A message `holds(d)` says
  * to keep is begun but not answered until `release()` (a slow frame).
  */
 globalThis.Worker = class FakeWorker {
@@ -131,6 +141,7 @@ globalThis.Worker = class FakeWorker {
     this.opens = [];
     this.sleeps = () => false;
     this.printed = () => "";
+    this.answer = () => ({});
     this.holds = env.holds ?? (() => false);   // env.holds: for the next Workers made
     this.held = [];
     this.terminated = false;
@@ -149,9 +160,10 @@ globalThis.Worker = class FakeWorker {
         } else value = { meta: env.meta, scale: 1, printed: this.printed(d) };
       }
       if (d.type === "frame") {
-        const frame = { at: d.at, signals: Object.fromEntries(d.signals), texts: Object.fromEntries(d.texts ?? []), audio: d.audio };
+        const frame = { at: d.at, signals: Object.fromEntries(d.signals), texts: Object.fromEntries(d.texts ?? []), audio: d.audio, sound: d.sound ?? null };
         this.frames.push(frame);
-        value = { ms: 0, steps: 0, slept: this.sleeps(frame), printed: this.printed(d), sounds: [] };
+        const slept = this.sleeps(frame);
+        value = { ms: 0, steps: 0, slept, printed: this.printed(d), sounds: [], ...(slept ? {} : this.answer(frame, d)) };
       }
       const answer = () => { if (!this.terminated) this.onmessage?.({ data: { id: d.id, ok: true, value } }); };
       if (this.holds(d)) this.held.push(answer);

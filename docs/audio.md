@@ -368,9 +368,9 @@ as pitch. This is the design from the spike #201, with the issues that
 build it. The built-in voices (#474), the `sound` word with its
 outbox (#473: below, "When a movie may sound" and "Live"), the render
 mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
-makes") and the macOS host's playback (#476) are built; `/Cues` and the
-sound map (#194) and the browser's playback (#477) are not yet. The demo
-works with no engine change.
+makes"), the macOS host's playback (#476) and the browser's playback
+(#477: below, "The browser") are built; `/Cues` and the sound map
+(#194) are not yet. The demo works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -632,6 +632,11 @@ same file.
   seconds after the last, and a press's sound must not wait that long.
   In steady running, `tF - t` lies within one frame, so a sound is at
   most one frame after the picture that shows it and never before it.
+  A persistent movie's tick paints the frame at its own time, so its
+  sound comes one tick sooner, `shown(F) + max(0, t + D - tick - tF)`
+  with `tick` one tick (`1 / tick_rate`), as `render` places it (#475):
+  with frames drawn at the tick rate, on the frame it paints. The browser follows this (#477); the
+  macOS host plays it a tick later for now.
   The spacing between sounds is exact to the tick within one frame's
   batch. Across frames it moves with any jitter in when frames are
   shown, unless the host keeps a smoothed offset from movie time to its
@@ -641,14 +646,15 @@ same file.
   most (up to 22 ms on a busy machine), under a frame, so the plain
   formula is kept there, with one constant lead (about
   24 ms) so that a sound handed to the output starts on its own sample;
-  #477 measures the browser. Add the render's own time and the output
+  the browser's are below ("The browser"). Add the render's own time and the output
   buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms
   of sound early, 125 ms late, before viewers notice) were not checked
   against the text here, but the direction is the point: sound late is
   forgiven more, and this design is only ever late. These are the
   design's bounds. On the Mac the lead and the output device's own 16.7
   ms come on top (`hosts/macos/README.md`, "Sound out"); the delay from
-  a sound to the speaker has not been recorded yet.
+  a sound to the speaker has not been recorded yet. The browser's is
+  measured below ("The browser").
 - **Stale sounds are dropped.** A frame drawn on waking from
   `stepsettled` sleep, after a stall or a reload, runs many ticks at
   once. A sound more than 0.25 s older than the frame (or than one
@@ -675,6 +681,86 @@ to the render callback under a lock it only tries, so it never waits. The browse
 `web/audio-feed.js` already shares, `AudioBufferSourceNode.start(when)`
 through a gain and a `StereoPannerNode`, voice buffers made in the
 worker and cached.
+
+### The browser
+
+`<psanim-widget sound>` (#477, `web/sound-out.js`;
+[the guide](widgets-guide/web.md#7-sound) says how a page uses it). Off
+without the attribute. The page's first click or key, anywhere on it,
+makes or resumes the AudioContext that `web/audio-context.js` shares
+with the audio feed; until it runs, a frame asks for no voices and its
+sounds are dropped. Each frame's result carries its sounds, and the
+samples of each built-in voice the page does not hold yet for that
+name, options (without `/Pan`) and rate: made by `engine.voice` in the
+widget's Worker and transferred (`widget-core.js` `voicesFor`). The page
+keeps them as AudioBuffers; a new engine or a new context starts the
+record again. A name in the `sounds` property (a name to a URL) is a
+file, fetched and decoded once per URL and played at `/Gain`; a name in
+neither is a warning, once, and silence. Each sound is an
+`AudioBufferSourceNode` through a `GainNode` and a `StereoPannerNode`
+(`/Pan`) into the widget's gain (0.6, the macOS host's default volume),
+started with `start(when)`:
+
+- `when` is the rule above, `shown + D - (tF - t)` clamped to `shown` ...
+  `shown + D`, as the macOS host's `SoundTiming.playTime` has it, and
+  for a persistent movie one tick sooner, as `render` places it (#475):
+  `shown + max(0, t + D - tick - tF)`. `shown` is the context's
+  `currentTime` as the frame's result comes (the page puts the picture up
+  then, or the Worker already has), plus a lead of the context's
+  `baseLatency` (at least one render quantum, 128 samples): a time
+  already past when the audio thread sees it starts late, and closer to
+  the sound after it. `D` is one interval at the rate the widget draws. A
+  sound older than its frame by more than 0.25 s, or than `D` when that is
+  longer, is dropped; so is a catch-up sound, uncounted. At most 32 sound
+  at once: a new one stops the one that starts first (or is dropped, when
+  it would be that one).
+- A frame's own step is stamped with the start of its tick: the frame at
+  0.5 s of a 30 fps movie carries the sound of the tick at 0.4667 s. So
+  in steady running at the movie's rate `tF - t` is one interval and the
+  sound starts as the picture goes up, which is what was measured. A
+  persistent movie's scene sounds at the frame's own time (the frame at
+  0.5 s carries a sound at 0.5 s), and with the tick taken off it too
+  starts with the picture (measured the same: `persist=1`).
+- The output's own delay comes on top: nothing subtracts `outputLatency`,
+  since a sound cannot start before `currentTime` and moving one sound of
+  a frame would break its spacing.
+
+What was run, on a Mac mini (Mac16,10, Apple M4, macOS 27.2.1), headless,
+so with `--mute-audio` (Playwright's default for headless Chromium):
+nothing was heard, and the sound was recorded inside the page.
+`web/test/sound.html?measure=1` is a metronome, a `click` and a white
+frame every 15 ticks at 30 fps; an AudioWorklet tap after the widget's
+gain records its sound, each onset is timed on the page's clock by
+`getOutputTimestamp` (when the context says it is heard), and set
+against the animation frame after the result of the frame that flashed
+(on the page's thread, the canvas is drawn as that result comes). 20 s
+each in Google Chrome 158, headless:
+
+| Thread | Clicks | Dropped | `when - shown` | Frame jitter, mean / most | Heard onset minus that animation frame | Onset to onset (24 000 samples wanted) | `baseLatency` / `outputLatency` |
+|---|---|---|---|---|---|---|---|
+| page | 40 | 0 | 0 ms | 2.0 / 4.0 ms | 10.4 ms mean, 7.2 to 13.5 | 23 808 (10), 24 064 (29) | 5.3 / 16.0 ms |
+| Worker | 40 | 0 | 0 ms | 2.3 / 6.7 ms | 11.0 ms mean, 7.1 to 16.0 | 23 808 (12), 24 064 (26), 24 320 (1) | 5.3 / 16.0 ms |
+
+The same onsets as processed by the graph (before the output's delay)
+came 6 to 15 ms before that animation frame, so the heard time is the
+graph's time plus about what the context reported (16 + 5 ms; its
+`outputLatency` read 0 until the first sound played). Between frames the
+spacing moves by the quantum `currentTime` advances in (128 samples,
+2.7 ms) and the frames' own jitter: in the Worker at 10 frames a second
+with a click every 2 ticks (`fps=10&every=2&quiet=15`, 300 clicks, 3200
+samples wanted), the gaps within one frame's batch were exact (3200, 98
+of them) and those across frames 3008 to 3520, with one of 2240 (−6 to
++7 ms, once −20). No smoothed offset from movie time to the context's
+clock was built for that; whether a stream of pin hits needs one is for
+a person listening to say. These are numbers from a muted, headless browser and what
+its context reported, not a recording from a speaker, and an animation
+frame's time is when the browser starts the frame, before the picture
+is on the screen. Not run: Firefox (Playwright's does not start on this
+Mac), Safari (it would play aloud), and a person listening.
+`scripts/browser_smoke.mjs` checks the rule to the sample in an
+`OfflineAudioContext` (Chromium and WebKit: three ticks of one frame at
+samples 4800, 5600 and 6400 at 48 kHz, panned left, centre and right),
+and the metronome on both threads in Chromium (CI runs that one).
 
 ### A synth engine (SuperCollider)
 

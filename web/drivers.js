@@ -4,7 +4,7 @@
 // OffscreenCanvas), or the page's main thread where Workers cannot.
 // A driver has the same calls either way:
 //   open(o)                      -> { meta, scale, printed }   (widget-core.js openMovie)
-//   frame(at, signals, readings, audio, texts) -> { ms, steps, slept, printed, sounds } (drawFrame)
+//   frame(at, signals, readings, audio, texts, sound) -> { ms, steps, slept, printed, sounds, voices } (drawFrame)
 //   event(name, t), clear(name), close()
 // and `thread`, "worker" or "main".
 
@@ -84,8 +84,8 @@ export class PageDriver {
     await this.ready;
     return openMovie(this.engine, this.canvas, o);
   }
-  async frame(at, signals, readings, audio, texts) {
-    return drawFrame(this.engine, this.ctx, at, signals, readings, audio, texts);
+  async frame(at, signals, readings, audio, texts, sound) {
+    return drawFrame(this.engine, this.ctx, at, signals, readings, audio, texts, sound);
   }
   event(name, t) { this.engine?.event(name, t); }
   clear(name) { this.engine?.clearEvents(name); }
@@ -142,7 +142,9 @@ export class WorkerDriver {
     this.calls.clear();
   }
   open(o) { return this.#call({ type: "open", ...o }); }
-  frame(at, signals, readings, audio, texts) { return this.#call({ type: "frame", at, signals, readings, audio, texts }); }
+  frame(at, signals, readings, audio, texts, sound) {
+    return this.#call({ type: "frame", at, signals, readings, audio, texts, sound });
+  }
   event(name, t) { this.worker.postMessage({ type: "event", name, t }); }
   clear(name) { this.worker.postMessage({ type: "clear", name }); }
   close() {

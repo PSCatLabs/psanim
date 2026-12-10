@@ -23,17 +23,13 @@
 // them lets go.
 
 import { AudioAnalyzer, WaveTail, waveBanks, waveHistoryFrames, DEFAULT_BANDS } from "./audio-analysis.js";
+import { audioContext } from "./audio-context.js";
 
 /** The rows a feed keeps for a movie opened later: 10 s. */
 const KEEP_ROWS = 1000;
 
-let shared = null;
-/** The page's AudioContext, made on first use (one for every feed: an
- * element's source node belongs to one context for good). */
-export function audioContext() {
-  shared ??= new AudioContext({ latencyHint: "interactive" });
-  return shared;
-}
+/** The page's AudioContext, shared with sound-out.js (audio-context.js). */
+export { audioContext };
 
 const modules = new WeakMap();   // context -> the worklet module, loading or loaded
 const elementSources = new WeakMap(); // media element -> its source node, for good

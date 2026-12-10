@@ -123,8 +123,11 @@ export function pointerReadings(rec, at, x, y) {
  * would be the picture already on the canvas (it read no clock, or the
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
+ * `sound` ({ rate, epoch, files }, from a widget whose sound plays:
+ * sound-out.js `request`) asks for the samples of the built-in voices its
+ * fresh sounds need (`voicesFor`), returned as `voices`.
  */
-export function drawFrame(engine, ctx, at, signals, readings = [], audio = null, texts = []) {
+export function drawFrame(engine, ctx, at, signals, readings = [], audio = null, texts = [], sound = null) {
   if (audio) {
     for (const [prefix, t, values] of audio.recordBanks ?? []) engine.recordSignalBank(prefix, t, values);
     for (const [name, t, value] of audio.record ?? []) engine.recordSignal(name, t, value);
@@ -147,7 +150,60 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   }
   const ms = performance.now() - started;
   ctx.putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
-  return {
-    ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted(), sounds: engine.takeSounds(),
-  };
+  const sounds = engine.takeSounds();
+  const out = { ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted(), sounds };
+  if (sound) out.voices = voicesFor(engine, sounds, sound);
+  return out;
+}
+
+/** A voice's key: its name and the options it is made with, in order,
+ * without `Pan` (where a sound sits is the mix's, so one buffer serves
+ * every pan). */
+export function voiceKey(name, opts = {}) {
+  const keys = Object.keys(opts ?? {}).filter((k) => k !== "Pan").sort();
+  return `${name}${JSON.stringify(keys.map((k) => [k, opts[k]]))}`;
+}
+
+/** The voice samples an engine has sent since its epoch began: at most this
+ * many samples (32 MB of floats) before it starts afresh. */
+export const VOICE_SAMPLES_KEPT = 1 << 23;
+const sent = new WeakMap(); // engine -> { epoch, rate, keys, samples }
+
+/**
+ * The samples of the built-in voices `sounds` need that this engine has
+ * not sent for `sound.epoch` and `sound.rate` yet (the page keeps them:
+ * sound-out.js): { epoch, rate, reset, list: [[key, Float32Array]],
+ * warnings: [[name, message]] }. A catch-up sound needs none, nor a name
+ * in `sound.files` (the page's own file). Past VOICE_SAMPLES_KEPT the
+ * record starts again and `reset` says so, for the page to forget its
+ * copies too. A name or an option the engine refuses is a warning, once,
+ * never the frame's error.
+ */
+export function voicesFor(engine, sounds, sound) {
+  const { epoch, rate } = sound;
+  const files = new Set(sound.files ?? []);
+  let rec = sent.get(engine);
+  let reset = false;
+  if (!rec || rec.epoch !== epoch || rec.rate !== rate || rec.samples > VOICE_SAMPLES_KEPT) {
+    reset = !!rec && rec.epoch === epoch && rec.rate === rate;
+    rec = { epoch, rate, keys: new Set(), samples: 0 };
+    sent.set(engine, rec);
+  }
+  const list = [];
+  const warnings = [];
+  for (const s of sounds) {
+    if (s.catchup || files.has(s.name)) continue;
+    const opts = Object.fromEntries(Object.entries(s.opts ?? {}).filter(([k]) => k !== "Pan"));
+    const key = voiceKey(s.name, opts);
+    if (rec.keys.has(key)) continue;
+    rec.keys.add(key);
+    try {
+      const samples = engine.voice(s.name, opts, rate);
+      rec.samples += samples.length;
+      list.push([key, samples]);
+    } catch (e) {
+      warnings.push([s.name, String(e?.message ?? e)]);
+    }
+  }
+  return { epoch, rate, reset, list, warnings };
 }
