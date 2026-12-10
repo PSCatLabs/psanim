@@ -1,0 +1,14 @@
+{
+  "widgets": [
+    {
+      "name": "metronome",
+      "source": "metronome.ps",
+      "time": "run",
+      "fps": 30,
+      "place": ["menubar", "floating"],
+      "menubar": { "height": 18 },
+      "desktop": { "height": 120 },
+      "sound": { "on": true, "volume": 0.6 }
+    }
+  ]
+}

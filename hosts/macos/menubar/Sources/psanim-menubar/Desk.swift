@@ -212,6 +212,8 @@ final class Desk: NSObject, NSWindowDelegate {
     var onImage: ((MovieError?) -> Void)?
     /// The full-screen items for the menu (set by the widget).
     var fullScreenItems: (() -> [NSMenuItem])?
+    /// "Mute Sound", when the widget sounds (set by the widget).
+    var soundItems: (() -> [NSMenuItem])?
 
     var scale: CGFloat { window.backingScaleFactor }
 
@@ -645,6 +647,7 @@ final class Desk: NSObject, NSWindowDelegate {
         add("Keep in Front", #selector(toggleFront))
         menu.items.last?.state = floats ? .on : .off
         for i in fullScreenItems?() ?? [] { menu.addItem(i) }
+        for i in soundItems?() ?? [] { menu.addItem(i) }
         add("Hide", #selector(hide))
         if anyHidden?() == true { add("Show Hidden Widgets", #selector(showHidden)) }
         menu.addItem(.separator())

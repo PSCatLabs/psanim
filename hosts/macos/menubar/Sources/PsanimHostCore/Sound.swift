@@ -1,0 +1,593 @@
+// Sound out (#476): a widget plays the sounds its movie makes (`sound` in a
+// simulation's step, #473) through the built-in voices (#474) or the
+// config's own files. The design is docs/audio.md, "Sound out (design
+// notes)"; hosts/macos/README.md, "Sound out", says what the host does.
+//
+// The parts here need no library and no device, so `swift test` runs
+// them: the config, the sounds a frame made, when each plays
+// (`SoundTiming`), the mixer the audio thread runs (`SoundMixer`) and the
+// engine around it (`SoundOut`, which a test drives in AVAudioEngine's
+// offline manual rendering mode, so no test plays a sound).
+import AVFoundation
+import Foundation
+import os
+
+// MARK: config
+
+/// A widget's `"sound"` block: off unless `on`.
+public struct SoundConfig: Decodable, Equatable, Sendable {
+    /// Play the movie's sounds (default false: a widget that makes noise
+    /// unasked is a bad surprise).
+    public var on: Bool
+    /// The whole mix's gain, 0 to 1 (default 0.6).
+    public var volume: Double
+    /// A sound's name to a sound file (relative to the config file), used
+    /// instead of the built-in voice of that name, or as a new name.
+    public var sounds: [String: String]
+
+    public init(on: Bool = false, volume: Double = 0.6, sounds: [String: String] = [:]) {
+        self.on = on
+        self.volume = volume
+        self.sounds = sounds
+    }
+
+    enum CodingKeys: String, CodingKey { case on, volume, sounds }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? false
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 0.6
+        sounds = try c.decodeIfPresent([String: String].self, forKey: .sounds) ?? [:]
+        if !(volume >= 0 && volume <= 1) {
+            throw DecodingError.dataCorruptedError(forKey: .volume, in: c, debugDescription: "`volume` is 0 to 1")
+        }
+        for (name, file) in sounds where name.isEmpty || file.isEmpty {
+            throw DecodingError.dataCorruptedError(
+                forKey: .sounds, in: c, debugDescription: "`sounds` maps a sound's name to a file's path, neither empty")
+        }
+    }
+}
+
+// MARK: the sounds a frame made
+
+/// One sound from `psanim_sounds`: the movie time of the tick that made
+/// it, the name, the options given and whether the tick ran only to catch
+/// up (a replay, which is not played).
+public struct SoundEvent: Equatable, Sendable {
+    public var t: Double
+    public var name: String
+    public var opts: [String: Double]
+    public var catchup: Bool
+
+    public init(t: Double, name: String, opts: [String: Double] = [:], catchup: Bool = false) {
+        self.t = t
+        self.name = name
+        self.opts = opts
+        self.catchup = catchup
+    }
+
+    /// The JSON array `psanim_sounds` gives; anything unreadable is left out.
+    public static func parse(_ json: String) -> [SoundEvent] {
+        guard json.count > 2, let data = json.data(using: .utf8),
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        else { return [] }
+        return list.compactMap { d in
+            guard let t = (d["t"] as? NSNumber)?.doubleValue, let name = d["name"] as? String, !name.isEmpty
+            else { return nil }
+            var opts: [String: Double] = [:]
+            for (k, v) in d["opts"] as? [String: Any] ?? [:] {
+                if let n = v as? NSNumber { opts[k] = n.doubleValue }
+            }
+            return SoundEvent(t: t, name: name, opts: opts, catchup: (d["catchup"] as? Bool) ?? false)
+        }
+    }
+
+    /// The options for the voice, as `psanim_voice` takes them: keys in
+    /// order, without `Pan` (where a sound sits is the mix's, so one
+    /// buffer serves every pan).
+    public var voiceOptionsJSON: String {
+        let parts = opts.filter { $0.key != "Pan" }.sorted { $0.key < $1.key }
+            .map { "\"\($0.key)\":\(Self.number($0.value))" }
+        return "{" + parts.joined(separator: ",") + "}"
+    }
+
+    /// -1 (left) to 1 (right); 0 when not given.
+    public var pan: Double { min(1, max(-1, opts["Pan"] ?? 0)) }
+
+    /// The gain a sound file is played at (a built-in voice applies its own).
+    public var gain: Double { min(1, max(0, opts["Gain"] ?? 1)) }
+
+    private static func number(_ d: Double) -> String {
+        d.isFinite ? formatNumber(d) : "0"
+    }
+}
+
+// MARK: when a sound plays
+
+/// When a frame's sounds play, on CACurrentMediaTime's clock
+/// (docs/audio.md, "Live: how the host hears and when it plays").
+public enum SoundTiming {
+    /// A sound this much older than its frame is dropped (a frame drawn on
+    /// waking from sleep, after a stall or a reload, runs many ticks).
+    public static let staleAfter = 0.25
+
+    /// The time a sound made by the tick at movie time `t` plays, for a
+    /// frame of movie time `frameTime` shown at `shown`, a surface drawing
+    /// a frame every `interval` seconds: `shown + interval - (frameTime -
+    /// t)`, never before `shown` nor after `shown + interval`. Anchored to
+    /// this frame, never the last, so a frame drawn on waking does not wait
+    /// out the gap. Nil when the sound is stale: older than the frame by
+    /// more than 0.25 s, or than one interval when that is longer (a
+    /// widget drawing twice a second still sounds).
+    public static func playTime(t: Double, frameTime: Double, shown: Double, interval: Double) -> Double? {
+        let d = max(0, interval)
+        let age = frameTime - t
+        if age > max(staleAfter, d) { return nil }
+        return min(shown + d, max(shown, shown + d - age))
+    }
+
+    /// The sounds of one frame to play, with their times: catch-up sounds
+    /// and stale ones left out (counted in `dropped`).
+    public static func schedule(_ sounds: [SoundEvent], frameTime: Double, shown: Double, interval: Double)
+        -> (play: [(SoundEvent, Double)], dropped: Int)
+    {
+        var play: [(SoundEvent, Double)] = []
+        var dropped = 0
+        for s in sounds where !s.catchup {
+            if let at = playTime(t: s.t, frameTime: frameTime, shown: shown, interval: interval) {
+                play.append((s, at))
+            } else {
+                dropped += 1
+            }
+        }
+        return (play, dropped)
+    }
+}
+
+/// What `--stats` says of a widget's sounds each second: how many played
+/// and were dropped, how long after its picture each plays, and how much
+/// the sounding surface's frames wander against the movie's clock when
+/// they are put up (the error in the spacing of two sounds from different
+/// frames).
+public struct SoundStats: Sendable {
+    public var played = 0
+    public var dropped = 0
+    public var lateSum = 0.0
+    public var lateMax = 0.0
+    /// |(shown − shown′) − (tF − tF′)| between frames in a row.
+    public var jitterSum = 0.0
+    public var jitterMax = 0.0
+    public var jitterCount = 0
+    private var last: (shown: Double, frameTime: Double)?
+
+    public init() {}
+
+    public mutating func frame(shown: Double, frameTime: Double, plays: [Double], dropped: Int) {
+        self.dropped += dropped
+        for at in plays {
+            played += 1
+            lateSum += at - shown
+            lateMax = max(lateMax, at - shown)
+        }
+        if let l = last, frameTime > l.frameTime, frameTime - l.frameTime < 1 {
+            let j = abs((shown - l.shown) - (frameTime - l.frameTime))
+            jitterSum += j
+            jitterMax = max(jitterMax, j)
+            jitterCount += 1
+        }
+        last = (shown, frameTime)
+    }
+
+    /// One line, and counters back to zero (the last frame is kept).
+    public mutating func take() -> String {
+        defer {
+            played = 0; dropped = 0; lateSum = 0; lateMax = 0
+            jitterSum = 0; jitterMax = 0; jitterCount = 0
+        }
+        let ms = { (s: Double) in String(format: "%.1f", s * 1000) }
+        var out = "sound played \(played) dropped \(dropped)"
+        if played > 0 { out += " after picture mean \(ms(lateSum / Double(played))) max \(ms(lateMax)) ms" }
+        if jitterCount > 0 { out += " frame jitter mean \(ms(jitterSum / Double(jitterCount))) max \(ms(jitterMax)) ms" }
+        return out
+    }
+}
+
+// MARK: the mixer
+
+/// Samples the audio thread reads, owned by whoever made them: the mixer
+/// holds only their address, so the owner keeps one alive until every
+/// voice that reads it is over (`SoundOut` does).
+public final class VoiceBuffer: @unchecked Sendable {
+    public let count: Int
+    let base: UnsafeMutablePointer<Float>
+
+    public init(_ samples: [Float]) {
+        count = samples.count
+        base = .allocate(capacity: max(1, samples.count))
+        samples.withUnsafeBufferPointer { base.initialize(from: $0.baseAddress!, count: samples.count) }
+    }
+
+    deinit { base.deallocate() }
+
+    public subscript(i: Int) -> Float { base[i] }
+}
+
+/// Mixes voices at sample offsets into a stereo output, on the audio
+/// thread. Other threads hand it voices through `schedule`, under a short
+/// lock the audio thread only tries (it never waits: a voice handed over
+/// while it holds the lock is taken at the next buffer). Nothing on the
+/// audio thread allocates or frees.
+public final class SoundMixer: @unchecked Sendable {
+    /// At most this many voices sound at once; a new one takes the place
+    /// of the voice that started first.
+    public static let maxVoices = 32
+    /// Voices handed over and not yet taken; more are dropped.
+    public static let maxPending = 256
+
+    struct Voice {
+        var base: UnsafePointer<Float>
+        var count: Int
+        /// The host time (seconds) its first sample plays at.
+        var at: Double
+        var left: Float
+        var right: Float
+    }
+
+    struct Playing {
+        var base: UnsafePointer<Float>
+        var count: Int
+        /// The sample to play next; negative: samples until it starts.
+        var pos: Int
+        var left: Float
+        var right: Float
+    }
+
+    private struct Shared {
+        var pending: [Voice] = []
+        var volume: Float = 1
+        var dropped = 0
+    }
+
+    public let rate: Double
+    private let shared: OSAllocatedUnfairLock<Shared>
+    // The audio thread's own, made here so it never allocates.
+    private let taken: UnsafeMutablePointer<Voice>
+    private let playing: UnsafeMutablePointer<Playing>
+    private var playingCount = 0
+    private var volume: Float = 1
+
+    public init(rate: Double, volume: Double = 1) {
+        self.rate = rate
+        var s = Shared()
+        s.pending.reserveCapacity(Self.maxPending)
+        s.volume = Float(volume)
+        shared = OSAllocatedUnfairLock(uncheckedState: s)
+        self.volume = Float(volume)
+        taken = .allocate(capacity: Self.maxPending)
+        playing = .allocate(capacity: Self.maxVoices)
+    }
+
+    deinit {
+        taken.deallocate()
+        playing.deallocate()
+    }
+
+    /// Play `buffer` from host time `at`, `gain` times, at `pan` (-1 left
+    /// to 1 right, an equal-power law: centre is −3 dB a side). Any thread.
+    /// The caller keeps `buffer` alive until it has played.
+    public func schedule(_ buffer: VoiceBuffer, at: Double, gain: Double = 1, pan: Double = 0) {
+        guard buffer.count > 0 else { return }
+        let a = (min(1, max(-1, pan)) + 1) * Double.pi / 4
+        let g = max(0, gain)
+        let v = Voice(base: UnsafePointer(buffer.base), count: buffer.count, at: at,
+                      left: Float(cos(a) * g), right: Float(sin(a) * g))
+        shared.withLockUnchecked { s in
+            if s.pending.count < Self.maxPending { s.pending.append(v) } else { s.dropped += 1 }
+        }
+    }
+
+    /// The mix's gain, 0 to 1. Any thread.
+    public func setVolume(_ v: Double) {
+        shared.withLockUnchecked { $0.volume = Float(min(1, max(0, v))) }
+    }
+
+    /// Voices dropped since the last call because too many were pending.
+    public func takeDropped() -> Int {
+        shared.withLockUnchecked { s in defer { s.dropped = 0 }; return s.dropped }
+    }
+
+    /// Voices sounding or waiting to (audio thread, or while it is stopped).
+    public var voicesPlaying: Int { playingCount }
+
+    /// On the audio thread: `frames` samples of the mix into `left` and
+    /// `right` (overwritten), the first of them heard at host time `time`.
+    public func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int, time: Double) {
+        left.update(repeating: 0, count: frames)
+        right.update(repeating: 0, count: frames)
+        var n = 0
+        let taken = self.taken
+        if let (k, vol) = shared.withLockIfAvailableUnchecked({ s -> (Int, Float) in
+            let k = s.pending.count
+            for i in 0..<k { taken[i] = s.pending[i] }
+            s.pending.removeAll(keepingCapacity: true)
+            return (k, s.volume)
+        }) {
+            n = k
+            volume = vol
+        }
+        for i in 0..<n {
+            let v = taken[i]
+            // A voice due before this buffer (handed over late) starts now,
+            // whole, rather than losing its attack.
+            let offset = max(0, Int(((v.at - time) * rate).rounded()))
+            let p = Playing(base: v.base, count: v.count, pos: -offset, left: v.left, right: v.right)
+            if playingCount < Self.maxVoices {
+                playing[playingCount] = p
+                playingCount += 1
+            } else {
+                // The voice furthest through (the first to start) gives way.
+                var oldest = 0
+                for j in 1..<playingCount where playing[j].pos > playing[oldest].pos { oldest = j }
+                playing[oldest] = p
+            }
+        }
+        let vol = volume
+        var j = 0
+        while j < playingCount {
+            var p = playing[j]
+            let start = max(0, -p.pos)
+            if start < frames {
+                let from = p.pos + start
+                let m = min(frames - start, p.count - from)
+                let gl = p.left * vol, gr = p.right * vol
+                for i in 0..<m {
+                    let s = p.base[from + i]
+                    left[start + i] += s * gl
+                    right[start + i] += s * gr
+                }
+            }
+            p.pos += frames
+            if p.pos >= p.count {
+                playingCount -= 1
+                playing[j] = playing[playingCount]
+            } else {
+                playing[j] = p
+                j += 1
+            }
+        }
+        for i in 0..<frames {
+            left[i] = min(1, max(-1, left[i]))
+            right[i] = min(1, max(-1, right[i]))
+        }
+    }
+
+    /// Forget every voice (only while the audio thread is not running).
+    public func reset() {
+        playingCount = 0
+        shared.withLockUnchecked { $0.pending.removeAll(keepingCapacity: true) }
+    }
+}
+
+/// `n` samples at `from` Hz to `to` Hz, by straight lines between them
+/// (a sound file at another rate than the output's).
+public func resample(_ x: [Float], from: Double, to: Double) -> [Float] {
+    guard from > 0, to > 0, from != to, x.count > 1 else { return x }
+    let n = Int((Double(x.count) * to / from).rounded(.down))
+    let step = from / to
+    var out = [Float](repeating: 0, count: max(0, n))
+    for i in 0..<out.count {
+        let p = Double(i) * step
+        let k = Int(p)
+        let f = Float(p - Double(k))
+        let a = x[min(k, x.count - 1)], b = x[min(k + 1, x.count - 1)]
+        out[i] = a + (b - a) * f
+    }
+    return out
+}
+
+// MARK: the engine
+
+/// One widget's sound out: its own AVAudioEngine (not the audio feed's,
+/// which may be input-only or stopped) with one AVAudioSourceNode that
+/// runs a `SoundMixer`, on CACurrentMediaTime's clock. Voices are made on
+/// a serial queue of its own, from the built-in voices (`voice`, the
+/// library's `psanim_voice`) or the config's files, and kept by name,
+/// options and rate. `start`, `stop` and `play` are called on the main thread.
+public final class SoundOut: @unchecked Sendable {
+    /// The samples of a built-in voice: name, options as JSON, rate; nil
+    /// (and why) when it cannot be made.
+    public typealias VoiceMaker = @Sendable (String, String, Double) -> Result<[Float], SoundError>
+    /// The host time (seconds) of the first sample of a render: the
+    /// timestamp's host time when valid, else the caller's guess.
+    public typealias Clock = @Sendable (UnsafePointer<AudioTimeStamp>) -> Double
+
+    public struct SoundError: Error, Equatable, Sendable {
+        public var message: String
+        public init(_ message: String) { self.message = message }
+    }
+
+    /// The most voice buffers kept, and the most samples among them.
+    public static let cacheEntries = 128
+    public static let cacheSamples = 8_000_000
+
+    public let config: SoundConfig
+    private let files: [String: URL]
+    private let voice: VoiceMaker
+    private let clock: Clock
+    private let queue: DispatchQueue
+    /// Said once each on stderr (a name with no voice, an unreadable file).
+    public var warn: @Sendable (String) -> Void = { _ in }
+
+    // The main thread's.
+    private var engine: AVAudioEngine?
+    private var observer: NSObjectProtocol?
+    private var wanted = false
+    // The queue's.
+    private var mixer: SoundMixer?
+    private var cache: [String: (buffer: VoiceBuffer, used: Int)] = [:]
+    private var cachedSamples = 0
+    private var useCount = 0
+    /// Buffers scheduled, kept alive until they have played.
+    private var inUse: [(buffer: VoiceBuffer, until: Double)] = []
+    private var warned = Set<String>()
+    private var fileSamples: [String: (samples: [Float], rate: Double)] = [:]
+
+    public init(config: SoundConfig, files: [String: URL], label: String, voice: @escaping VoiceMaker,
+                clock: @escaping Clock)
+    {
+        self.config = config
+        self.files = files
+        self.voice = voice
+        self.clock = clock
+        queue = DispatchQueue(label: "psanim.sound.\(label)", qos: .userInteractive)
+    }
+
+    public var running: Bool { engine != nil }
+
+    /// Start on the default output; nil once it runs, else why not.
+    @discardableResult
+    public func start() -> String? {
+        wanted = true
+        guard engine == nil else { return nil }
+        let engine = AVAudioEngine()
+        let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        guard rate > 0 else { return "no audio output device" }
+        if let why = attach(to: engine, rate: rate) { return why }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            detach()
+            return "the sound engine did not start: \(error.localizedDescription)"
+        }
+        self.engine = engine
+        // Another output chosen, headphones in: start again on it (at its rate).
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.wanted else { return }
+            self.halt()
+            self.start()
+        }
+        return nil
+    }
+
+    /// A source node mixing at `rate` on `engine`, into its main mixer.
+    /// Public for the offline test, which builds the engine itself.
+    public func attach(to engine: AVAudioEngine, rate: Double) -> String? {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else {
+            return "no audio format at \(formatNumber(rate)) Hz"
+        }
+        let mixer = SoundMixer(rate: rate, volume: config.volume)
+        let clock = self.clock
+        let source = AVAudioSourceNode(format: format) { _, ts, frames, list -> OSStatus in
+            let abl = UnsafeMutableAudioBufferListPointer(list)
+            guard let outL = abl.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            let outR = abl.count > 1 ? abl[1].mData?.assumingMemoryBound(to: Float.self) ?? outL : outL
+            // One buffer (not expected for this format): both sides into it.
+            mixer.render(left: outL, right: outR, frames: Int(frames), time: clock(ts))
+            return noErr
+        }
+        engine.attach(source)
+        engine.connect(source, to: engine.mainMixerNode, format: format)
+        queue.sync {
+            self.mixer = mixer
+            // Voices are made at the output's rate: another rate starts afresh.
+            self.cache = [:]
+            self.cachedSamples = 0
+        }
+        return nil
+    }
+
+    private func detach() {
+        queue.sync { self.mixer = nil }
+    }
+
+    private func halt() {
+        if let o = observer { NotificationCenter.default.removeObserver(o) }
+        observer = nil
+        engine?.stop()
+        engine = nil
+        detach()
+    }
+
+    /// Stop (mute, sleep, quit); voices waiting are dropped.
+    public func stop() {
+        wanted = false
+        halt()
+    }
+
+    /// Play each sound at its host time. Its voice is made (or found) on
+    /// the queue; a voice not ready by its time starts as soon as it is.
+    public func play(_ sounds: [(SoundEvent, Double)]) {
+        guard !sounds.isEmpty else { return }
+        queue.async { [self] in
+            guard let mixer else { return }
+            let now = sounds.map(\.1).min() ?? 0
+            inUse.removeAll { $0.until < now }
+            for (s, at) in sounds {
+                guard let (buffer, gain) = buffer(for: s, rate: mixer.rate) else { continue }
+                inUse.append((buffer, at + Double(buffer.count) / mixer.rate + 1))
+                mixer.schedule(buffer, at: at, gain: gain, pan: s.pan)
+            }
+        }
+    }
+
+    /// Wait for the queue (tests: after `play`, before rendering).
+    public func flush() { queue.sync {} }
+
+    /// On the queue: the samples for a sound and the gain to play them at
+    /// (a file's is the sound's `/Gain`; a voice has applied its own).
+    private func buffer(for s: SoundEvent, rate: Double) -> (VoiceBuffer, Double)? {
+        let file = files[s.name]
+        let key = file != nil ? "file \(s.name) \(formatNumber(rate))" : "\(s.name) \(s.voiceOptionsJSON) \(formatNumber(rate))"
+        useCount += 1
+        if let c = cache[key] {
+            cache[key]?.used = useCount
+            return (c.buffer, file != nil ? s.gain : 1)
+        }
+        let samples: [Float]
+        if let file {
+            guard let f = readFile(s.name, file) else { return nil }
+            samples = resample(f.samples, from: f.rate, to: rate)
+        } else {
+            switch voice(s.name, s.voiceOptionsJSON, rate) {
+            case .success(let x): samples = x
+            case .failure(let e):
+                once("sound \(s.name): \(e.message); not played")
+                return nil
+            }
+        }
+        let b = VoiceBuffer(samples)
+        cache[key] = (b, useCount)
+        cachedSamples += b.count
+        // The least recently used go first; one still playing stays alive in `inUse`.
+        while cache.count > Self.cacheEntries || cachedSamples > Self.cacheSamples,
+              let (k, v) = cache.min(by: { $0.value.used < $1.value.used }), k != key
+        {
+            cache[k] = nil
+            cachedSamples -= v.buffer.count
+        }
+        return (b, file != nil ? s.gain : 1)
+    }
+
+    private func readFile(_ name: String, _ url: URL) -> (samples: [Float], rate: Double)? {
+        if let f = fileSamples[name] { return f }
+        do {
+            // A sound effect: its first 10 s, the channels' mean.
+            let (x, rate) = try AudioFile.read(url, maxSeconds: 10)
+            fileSamples[name] = (x, rate)
+            return (x, rate)
+        } catch {
+            once("sound \(name): cannot read \(url.path): \(error.localizedDescription); not played")
+            return nil
+        }
+    }
+
+    private func once(_ message: String) {
+        if warned.insert(message).inserted { warn(message) }
+    }
+
+    /// The voices the cache holds (tests).
+    public var cachedVoices: Int { queue.sync { cache.count } }
+}

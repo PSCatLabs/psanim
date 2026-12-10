@@ -366,9 +366,9 @@ sees two windows blended.
 How a movie should make sounds: effects on its events, and data heard
 as pitch. This is the design from the spike #201, with the issues that
 build it. The built-in voices (#474) and the `sound` word with its
-outbox (#473: below, "When a movie may sound" and "Live") are built;
-`/Cues` (#194), the render mix (#475) and the hosts' playback (#476,
-#477) are not yet. The demo works with no engine change.
+outbox (#473: below, "When a movie may sound" and "Live") are built,
+and the macOS host plays a widget's sounds (#476); `/Cues` (#194), the
+render mix (#475) and the browser's playback (#477) are not yet. The demo works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -624,18 +624,21 @@ same file.
   batch. Across frames it moves with any jitter in when frames are
   shown, unless the host keeps a smoothed offset from movie time to its
   audio clock and schedules `t + offset + D` (falling back to the
-  formula when the offset jumps, as on a wake). #476 and #477 measure
-  which is needed for a stream of pin hits to keep its rhythm. Add the render's own time and the output
+  formula when the offset jumps, as on a wake). On the Mac (#476) the
+  frames' jitter measured 0.5 to 2.2 ms a second on average, 7.3 ms at
+  most, so the plain formula is kept there; #477 measures the browser. Add the render's own time and the output
   buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms
   of sound early, 125 ms late, before viewers notice) were not checked
   against the text here, but the direction is the point: sound late is
   forgiven more, and this design is only ever late. These are the
-  design's bounds; no latency has been measured yet (#476 and #477
-  measure it).
+  design's bounds. On the Mac the output device reports 16.7 ms of its
+  own (`hosts/macos/README.md`, "Sound out"); the delay from a sound to
+  the speaker has not been recorded yet.
 - **Stale sounds are dropped.** A frame drawn on waking from
   `stepsettled` sleep, after a stall or a reload, runs many ticks at
-  once. A sound more than 0.25 s older than the frame is dropped, and at
-  most 32 voices sound at once.
+  once. A sound more than 0.25 s older than the frame (or than one
+  frame interval, if that is longer) is dropped, and at most 32 voices
+  sound at once.
 - **One surface sounds.** A Mac widget draws on up to four surfaces
   (menu bar, desk, panel, full screen), each its own movie, so each
   would emit the same sounds. The one being used sounds; the menu bar's
@@ -646,16 +649,14 @@ same file.
   autoplay rule); sounds before it are dropped.
 - **Feedback.** A widget whose audio feed hears the system output
   (`"source": "output"`) would hear its own sounds as onsets. The tap
-  should exclude the host's own process
-  (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, not tried).
+  excludes the host's own process when a widget has sound on
+  (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`; not heard yet).
 
-The macOS host (#476): its own AVAudioEngine, separate from the audio
-feed's, with one AVAudioSourceNode that mixes pre-made buffers at
-sample offsets. It runs on the CACurrentMediaTime clock the feed already
-uses. The main thread hands voices to the render callback through a
-queue that never blocks it. That is new work: `SampleQueue` takes a short
-unfair lock, and `FilePlayer` is changed only while the engine is
-stopped. The browser (#477): the AudioContext
+The macOS host (#476, built: `hosts/macos/README.md`, "Sound out"): its
+own AVAudioEngine, separate from the audio feed's, with one
+AVAudioSourceNode that mixes pre-made buffers at sample offsets. It runs
+on the CACurrentMediaTime clock the feed already uses. Voices are handed
+to the render callback under a lock it only tries, so it never waits. The browser (#477): the AudioContext
 `web/audio-feed.js` already shares, `AudioBufferSourceNode.start(when)`
 through a gain and a `StereoPannerNode`, voice buffers made in the
 worker and cached.

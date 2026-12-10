@@ -193,6 +193,26 @@ final class Movie {
         return String(cString: p)
     }
 
+    /// The sounds the last frame drawn made (`psanim_sounds`), a JSON
+    /// array; `[]` when it made none.
+    func sounds() -> String {
+        guard let h = handle, let p = psanim_sounds(h) else { return "[]" }
+        return String(cString: p)
+    }
+
+    /// A built-in voice's samples at `rate` (`psanim_voice`): any thread,
+    /// no handle. `opts` is a JSON object of its options.
+    static func voice(_ name: String, _ opts: String, rate: Double) -> Result<[Float], SoundOut.SoundError> {
+        if name.contains("\0") || opts.contains("\0") { return .failure(.init("a NUL in the sound's name")) }
+        var len = 0
+        guard let p = psanim_voice(name, opts, UInt32(rate.rounded()), &len) else {
+            let why = psanim_voice_error().map { String(cString: $0) } ?? ""
+            return .failure(.init(why.isEmpty ? "no such voice" : why))
+        }
+        defer { psanim_voice_free(p, len) }
+        return .success(Array(UnsafeBufferPointer(start: p, count: len)))
+    }
+
     func render(at t: Double) throws -> Frame {
         guard let h = handle else { throw MovieError(kind: "closed", message: "the movie is closed") }
         if psanim_render(h, t) != 0 { throw lastError() }
