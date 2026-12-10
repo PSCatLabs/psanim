@@ -9,8 +9,14 @@ public struct MovieTiming: Equatable {
     public var loop: Bool
     /// "pure" renders at any time; a stateful movie only at its own ticks.
     public var pure: Bool
+    /// A persistent movie (`/Persist true`): each tick paints its own frame.
+    public var persistent: Bool
+    /// The step's ticks a second (`tick_rate`; the movie's fps when not given).
+    public var tickRate: Double
 
-    public init(duration: Double, fps: Double, loop: Bool, pure: Bool) {
+    public init(duration: Double, fps: Double, loop: Bool, pure: Bool, persistent: Bool = false, tickRate: Double = 0) {
+        self.persistent = persistent
+        self.tickRate = tickRate > 0 ? tickRate : fps
         self.duration = duration
         self.fps = fps
         self.loop = loop

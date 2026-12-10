@@ -887,10 +887,14 @@ and right in turn, each with a flash of its dot and of a wide bar.
 - **When.** After a frame of the sounding surface is drawn, on the main
   thread as its picture is put up (`shown`, `CACurrentMediaTime`), each
   sound of tick time `t` in a frame of movie time `tF` plays at
-  `shown + D − (tF − t)`, clamped to `[shown, shown + D]`, where `D` is
-  the surface's frame interval (`1 / fps`, not the movie's tick: a
-  widget drawing 15 frames over 60 ticks keeps the 1/60 s spacing inside
-  a frame). A render at `tF` runs the ticks before `tF`, so the first
+  `shown + max(0, L − (tF − t))`, at most `shown + D`, where `D` is the
+  surface's frame interval (`1 / fps`, not the movie's tick: a widget
+  drawing 15 frames over 60 ticks keeps the 1/60 s spacing inside a
+  frame) and `L` is `D`, less one tick (`tick_rate` in the movie's
+  meta) for a persistent movie, whose tick paints the frame at its own
+  time. That is `render`'s rule (#475, `docs/cli.md`, "Sounds a movie
+  makes") on the frame's clock, so a widget sounds as its film does
+  (tested against it, `theLiveRuleIsTheRendersRule`). A render at `tF` runs the ticks before `tF`, so the first
   frame that shows a tick's effect is the one whose sound it carries.
   Catch-up sounds (a first frame, a reload, a seek back) are not played;
   a sound more than 0.25 s older than its frame (or one `D`, if longer)
