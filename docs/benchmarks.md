@@ -589,7 +589,8 @@ without, 6.99 to 7.01 with.
 
 In Chromium, `scripts/bench_chrome.mjs --wasm old,new` runs each
 configuration with each module in turn in the same browser, then
-natively, three rounds. Median engine ms a frame over 600 frames, each
+natively, three rounds (these ran the module without SIMD first in every
+round; the script now turns the order about each round). Median engine ms a frame over 600 frames, each
 round's figure:
 
 | Scale 1, two cores busy | Without SIMD | With SIMD | p95 without | p95 with | Native | Chrome (SIMD) / native |
@@ -606,7 +607,7 @@ round's figure:
 | Abyss, default | 11.4, 11.9, 11.5 | 9.7, 9.8, 9.8 | 7.37, 7.41, 7.37 | 1.32, 1.32, 1.33 |
 | Abyss, 30 balls | 13.8, 14.4, 13.8 | 12.2, 12.9, 12.2 | 9.27, 11.13, 9.30 | 1.32, 1.16, 1.31 |
 
-SIMD takes 8 to 13% off a frame at scale 1 (in every round but one:
+SIMD takes 7 to 13% off a frame at scale 1 (in every round but one:
 Starfall's default stream read 4.5 both ways in round 3) and 5 to 18% at
 scale 2. The p95 moves with the median.
 
@@ -620,8 +621,8 @@ ms in every 33 and rests, and macOS then seems to run it slower, on a
 lower clock or an efficiency core: `psanim bench` and Node, which render
 back to back, did not slow down, and Chromium's `--js-flags=--no-liftoff`
 and `--disable-renderer-backgrounding` did not change it. That is what a
-visitor's otherwise idle Mac may do, so a frame can take twice the figures
-above (headless Chromium only: a page in a visible window was not run);
+visitor's otherwise idle Mac may do, so a frame can take twice the scale-1
+figures above (headless Chromium only: a page in a visible window was not run);
 it is still under a third of the 33 ms a frame at 30 fps. The
 measurements of #392 above had a load average of 6 to 17 and read like
 the busy runs. The two-module comparison is only read from the busy runs.
@@ -635,15 +636,16 @@ measured.
 
 **The target, restated.** #363 asked for about 30 balls at about 4 ms a
 frame in Chrome. Natively the frame alone is 3.3 ms (Starfall) and 5.1
-ms (Abyss), so 4 ms in a browser cannot be met by the browser build. As
+ms (Abyss), and the browser costs 1.3 to 1.4 times that (Starfall about
+4.4 ms), so 4 ms is not met by the browser build. As
 measured, on an Apple M4 in headless Chromium at scale 1 with the cores
 awake: **with about 30 balls a frame takes under 5 ms on Starfall's board
 and under 7 ms on Abyss's, 1.3 to 1.4 times the native frame**, and under
-8 and 13 ms at scale 2. That is a fifth of the 33 ms frame at 30 fps, or
-at most twice as much on a quiet machine as above.
+8 and 13 ms at scale 2. At scale 1 that is a fifth of the 33 ms frame at
+30 fps, or up to twice as much on a quiet machine as above.
 
 Repeat the comparison: build the old module, copy it aside, build the new
-one, then `PLAYWRIGHT_DIR=... bash
+one (paths are from the repository's root), then `PLAYWRIGHT_DIR=... bash
 .claude/skills/work-issue/scripts/load-run.sh -n 2 -- node
 scripts/bench_chrome.mjs --runs 3 --no-balls --wasm old.wasm,web/psanim.wasm
 --json out.json`.

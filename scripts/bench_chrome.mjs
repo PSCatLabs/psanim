@@ -21,16 +21,17 @@
 //   --games a,b     pachinko,abyss     --streams a,b   default,dense
 //   --scale F       pixels per canvas unit, in both arms (1)
 //   --bin PATH      the psanim CLI (target/release/psanim)
-//   --wasm A[,B]    the module(s) the widget loads (web/psanim.wasm). Two or more: each round runs every
-//                   configuration once with each module in turn, in the same browser, then natively, so
-//                   two builds are compared under the same conditions (#465)
+//   --wasm A[,B]    the module(s) the widget loads (web/psanim.wasm; paths from the repository's root, as
+//                   --bin). Two or more: each round runs every configuration once with each module in
+//                   turn (the order turned about each round), in the same browser, then natively, so two
+//                   builds are compared under the same conditions (#465)
 //   --no-balls      skip the untimed pass that counts the balls
 //   --json FILE     write every figure there
 // A dense stream: Starfall's `Interval` param; Abyss has none, so the script patches the machine's
 // /Launcher in a copy, and fails if the text does not match.
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdtemp } from "node:fs/promises";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -46,6 +47,7 @@ const FROM = Number(opt("from", 10));
 const SCALE = Number(opt("scale", 1));
 const BIN = resolve(root, opt("bin", "target/release/psanim"));
 const WASMS = opt("wasm", "web/psanim.wasm").split(",").map((p) => resolve(root, p));
+for (const w of WASMS) if (!existsSync(w)) throw new Error(`--wasm: no file ${w}`);
 const GAMES = opt("games", "pachinko,abyss").split(",");
 const STREAMS = opt("streams", "default,dense").split(",");
 const FPS = 30;
@@ -254,7 +256,9 @@ try {
     for (const c of configs) {
       const l0 = load();
       const chromes = [];
-      for (let arm = 0; arm < WASMS.length; arm++) chromes.push(summarize(await inBrowser(c, c.name + ".ps", FRAMES, 180000, arm), FRAMES));
+      const order = WASMS.map((_, k) => k);
+      if (round % 2 === 0) order.reverse();
+      for (const arm of order) chromes[arm] = summarize(await inBrowser(c, c.name + ".ps", FRAMES, 180000, arm), FRAMES);
       const native = nativeBench(c);
       const [chrome, ...others] = chromes;
       results.runs.push({ round, config: c.name, load_before: l0, load_after: load(), chrome, native, ...(others.length ? { chrome_arms: chromes } : {}) });
