@@ -1923,6 +1923,15 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         ctx.borrow_mut().fades.pop();
         Ok(())
     });
+    // - .radiusunit d    the device length of the unit blur and glow radii
+    //                     are in: the output scale times the component's.
+    reg(interp, ctx, ".radiusunit", |i, ctx| {
+        let c = ctx.borrow();
+        let d = c.px_scale * c.unit_scale();
+        drop(c);
+        i.push_real(if d.is_finite() && d > 0.0 { d } else { 1.0 });
+        Ok(())
+    });
     // The native halves of blurlayer and glowlayer, after `.clipmask`.
     reg(interp, ctx, ".blurlayer", |i, ctx| {
         refuse_in_group(

@@ -300,7 +300,19 @@ For an opening crawl, text receding over stars, place the catalog's
 
 A halo is the shape's own light spread out, so a solid shape glows at
 `8 1` and a thin stroke needs something like `24 1.6` to show at all.
-Radii are in canvas units whatever the CTM is.
+Radii are in canvas units whatever the CTM is (inside a placed component,
+its own units), so under a camera zoom a blur stays the same size on
+screen while everything else grows. For a blur that grows with the
+picture, multiply the radius by `unitscale`, how many of those units one
+unit of the current coordinates spans (`z` under a zoom of `z`):
+
+```postscript
+gsave
+  640 360  0 4 /sine-inout tween 1 3 between  0  camera   % zoom 1 to 3
+  6 unitscale mul { 0.3 0.6 1 setrgbcolor 600 330 80 60 rectfill } blurred
+  1 0.8 0.3 setrgbcolor 640 360 12 0 360 arc fill
+grestore
+```
 
 Finish a frame with `0.3 vignette` and a little `0.06 filmgrain` when the
 piece wants a filmic surface. Both act on what is already drawn, so they

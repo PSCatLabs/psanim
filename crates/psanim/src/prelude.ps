@@ -201,6 +201,13 @@
 /blended { 3 1 roll .blendbegin { .groupfaded } { exec .layerend } ifelse } bind def % alpha /mode proc     ... with a blend mode
 /blurred { exch   .clipmask .blurbegin pop exec .layerend } bind def     % radius proc          draw proc out of focus
 /glowing { 3 1 roll .clipmask .glowbegin pop exec .layerend } bind def   % radius strength proc draw proc with a halo
+% - unitscale s                 how many radius units (canvas units, or a placed
+%                               component's own) one unit of the current
+%                               coordinates spans: z under a camera of zoom z.
+%                               `r unitscale mul` is a radius that grows with
+%                               the picture. Measured along x, as `place`
+%                               measures a component's unit.
+/unitscale { .unitlen .radiusunit div } bind def
 /blurlayer { .clipmask .blurlayer } bind def                         % radius               blur the layer so far
 /glowlayer { .clipmask .glowlayer } bind def                         % radius strength      add a halo to it
 /vignette { .clipmask .vignette } bind def                           % amount               darken toward the corners
