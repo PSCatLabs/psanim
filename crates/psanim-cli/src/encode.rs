@@ -649,6 +649,8 @@ fn ffmpeg_args(
     let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
     // The same, with a clear pad for a format that keeps alpha.
     let even_clear = "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0";
+    // RGB to BT.709 YUV, then the pixel format named after it.
+    let to_bt709 = "scale=out_color_matrix=bt709:out_range=tv,format=";
     // BT.709 tags so players do not guess.
     let bt709 = [
         "-colorspace",
@@ -694,8 +696,13 @@ fn ffmpeg_args(
             add(&mut args, &["-loop", if looping { "0" } else { "-1" }]);
         }
         Format::ProRes => {
-            // 4:2:2 halves the width's chroma: an odd width is padded.
-            add(&mut args, &["-vf", even]);
+            // 4:2:2 halves the width's chroma: an odd width is padded. The
+            // matrix is BT.709, as tagged: an older ffmpeg converts with
+            // BT.601 unless told.
+            add(
+                &mut args,
+                &["-vf", &format!("{even},{to_bt709}yuv422p10le")],
+            );
             add(
                 &mut args,
                 &["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"],
@@ -704,6 +711,7 @@ fn ffmpeg_args(
             add(&mut args, &bt709);
         }
         Format::ProRes4444 => {
+            add(&mut args, &["-vf", &format!("{to_bt709}yuva444p10le")]);
             add(
                 &mut args,
                 &["-c:v", "prores_ks", "-profile:v", "4", "-vendor", "apl0"],
@@ -920,15 +928,17 @@ mod tests {
             "-vf split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";
         let a0 = audio(0.0);
         let a1 = audio(0.1);
-        let cases: Vec<(
+        // (format, named, shape, crf, looping, soundtrack, the arguments)
+        type Case<'a> = (
             Format,
             bool,
             FrameShape,
             Option<u32>,
             bool,
-            Option<&Soundtrack>,
+            Option<&'a Soundtrack>,
             String,
-        )> = vec![
+        );
+        let cases: Vec<Case> = vec![
             (
                 Format::Mp4,
                 false,

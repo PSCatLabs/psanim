@@ -277,6 +277,8 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
         (d.join("seq"), 2, "INT", false),
         (d.join("w.gif"), 2, "INT", true),
         (d.join("h.gif"), 1, "HUP", false),
+        // A format that keeps alpha (#24) goes the same way.
+        (d.join("v.apng"), 2, "INT", false),
     ] {
         ok(&psanim(&[&"render", &red, &"--to", &"0.3", &"-o", &out]));
         let snapshot = |p: &Path| -> Vec<(String, Vec<u8>)> {
