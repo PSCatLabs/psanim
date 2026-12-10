@@ -116,6 +116,8 @@ OUTPUT
   -q, --quiet         no progress on stderr
   -j, --threads N     render threads (default: one per core)
   --crf N             video quality, lower is better (default 16 for mp4, 28 for webm)
+  --format F          mp4, webm, gif or png (a PNG sequence), whatever -o's name says;
+                      for an -o with no extension, as /dev/null                  (render)
   --cols N            contact sheet columns (default 4)
   --thumb PX          contact sheet thumbnail width (default 320)
   --poster FILE.png   also write one of the render's frames, as `frame` would  (render)
@@ -593,6 +595,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "from",
             "to",
             "crf",
+            "format",
             "audio",
             "audio-offset",
             "poster",
@@ -621,7 +624,27 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         .output
         .clone()
         .unwrap_or_else(|| format!("{}.mp4", name_of(&path)).into());
-    let format = Format::from_path(&out).map_err(usage)?;
+    let named = c.extra.get("format");
+    let format = match named {
+        Some(name) => Format::from_name(name),
+        None => Format::from_path(&out),
+    }
+    .map_err(usage)?;
+    // A PNG sequence is a directory. A name with no extension that is
+    // already something else (`/dev/null`, a FIFO, a file) is not made
+    // into one: a video goes into it if `--format` names one (#539).
+    if format == Format::PngSequence && std::fs::metadata(&out).is_ok_and(|m| !m.is_dir()) {
+        return Err(usage(match named {
+            Some(_) => format!(
+                "{} is not a directory, so it cannot hold a PNG sequence",
+                out.display()
+            ),
+            None => format!(
+                "{} is not a directory, so it cannot hold a PNG sequence, and has no extension to name a video format: pass --format mp4, webm or gif to write a video into it",
+                out.display()
+            ),
+        }));
+    }
     let audio_offset: f64 = c.extra_num("audio-offset").map_err(usage)?.unwrap_or(0.0);
     if !audio_offset.is_finite() {
         return Err(usage(format!(
@@ -690,6 +713,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         });
     let mut encoder = Encoder::start(
         format,
+        named.is_some(),
         &out,
         FrameShape {
             width: meta.pixel_width,

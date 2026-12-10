@@ -6,6 +6,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::atomic::{Staged, StagedDir};
 
@@ -33,8 +36,31 @@ impl Format {
             Some("gif") => Ok(Format::Gif),
             None => Ok(Format::PngSequence),
             Some(other) => Err(format!(
-                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, or a directory name for a PNG sequence"
+                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, a directory name for a PNG sequence, or --format"
             )),
+        }
+    }
+
+    /// The format `--format` names (#539).
+    pub fn from_name(name: &str) -> Result<Format, String> {
+        match name.to_ascii_lowercase().as_str() {
+            "mp4" => Ok(Format::Mp4),
+            "webm" => Ok(Format::WebM),
+            "gif" => Ok(Format::Gif),
+            "png" => Ok(Format::PngSequence),
+            _ => Err(format!(
+                "--format: '{name}' is not a format: use mp4, webm, gif or png (a PNG sequence)"
+            )),
+        }
+    }
+
+    /// The name ffmpeg's `-f` takes for it.
+    fn muxer(self) -> &'static str {
+        match self {
+            Format::Mp4 => "mp4",
+            Format::WebM => "webm",
+            Format::Gif => "gif",
+            Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
         }
     }
 
@@ -178,8 +204,14 @@ pub enum Encoder {
 /// exited cleanly. Dropped before that (a frame failed, a later step
 /// failed) it stops ffmpeg and removes the file, so the target is never a
 /// half-written video.
+///
+/// One Ctrl-C ends a run that waits on ffmpeg (#539), as when ffmpeg
+/// itself waits for a FIFO's reader: a frame's write that ffmpeg does not
+/// take is ended by a watcher thread that kills ffmpeg, and
+/// [`Encoder::finish`] stops waiting for ffmpeg to exit.
 pub struct FfmpegJob {
-    child: Child,
+    shared: Arc<Shared>,
+    watcher: Option<std::thread::JoinHandle<()>>,
     stdin: Option<ChildStdin>,
     log: PathBuf,
     /// The temporary file ffmpeg writes. Declared last: removed after
@@ -189,22 +221,133 @@ pub struct FfmpegJob {
     exited: bool,
 }
 
+/// What an [`FfmpegJob`] shares with its watcher.
+struct Shared {
+    /// Locked for one `try_wait` or `kill` at a time, never across a wait:
+    /// std's `Child` knows when it has been reaped, so a kill after that
+    /// signals nothing (never a reused pid).
+    child: Mutex<Child>,
+    /// The starts and ends of frame writes, counted: odd while one is
+    /// under way.
+    writes: AtomicU64,
+    /// Whether the run is stopping (Ctrl-C, or a test's own stop).
+    stopped: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Set when the job is finished with: the watcher ends.
+    done: AtomicBool,
+}
+
+impl Shared {
+    fn child(&self) -> std::sync::MutexGuard<'_, Child> {
+        self.child.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// How often the watcher and [`Encoder::finish`] look.
+const TICK: Duration = Duration::from_millis(20);
+/// How long a frame's write may go on after the stop before the watcher
+/// calls it stuck. A write that ends sooner ends the run the usual way:
+/// the pipe closed, and ffmpeg given time to exit by itself.
+const STUCK: Duration = Duration::from_millis(100);
+
+/// Kill ffmpeg once the run is stopping and one frame's write has gone on
+/// for [`STUCK`] after it: ffmpeg is not reading, and the write would wait
+/// for ever. The killed ffmpeg's end of the pipe closes, so the write
+/// fails at once.
+fn watch(shared: &Shared) {
+    let mut seen: Option<(u64, Instant)> = None;
+    while !shared.done.load(Ordering::SeqCst) {
+        std::thread::sleep(TICK);
+        let write = shared.writes.load(Ordering::SeqCst);
+        if write % 2 == 0 || !(shared.stopped)() {
+            seen = None;
+            continue;
+        }
+        match seen {
+            Some((w, since)) if w == write => {
+                if since.elapsed() >= STUCK {
+                    let _ = shared.child().kill();
+                    return;
+                }
+            }
+            _ => seen = Some((write, Instant::now())),
+        }
+    }
+}
+
+impl FfmpegJob {
+    /// Start `cmd` (ffmpeg, or a test's stand-in) with frames on its stdin
+    /// and what it says in a log, and a watcher for `stopped`.
+    fn spawn(
+        cmd: &mut Command,
+        staged: Option<Staged>,
+        stopped: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> Result<FfmpegJob, String> {
+        let (log, log_file) = ffmpeg_log()?;
+        let mut child = match cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(log_file)
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = std::fs::remove_file(&log);
+                return Err(format!("cannot start ffmpeg: {e}"));
+            }
+        };
+        let stdin = child.stdin.take();
+        let shared = Arc::new(Shared {
+            child: Mutex::new(child),
+            writes: AtomicU64::new(0),
+            stopped,
+            done: AtomicBool::new(false),
+        });
+        let mut job = FfmpegJob {
+            shared: shared.clone(),
+            watcher: None,
+            stdin,
+            log,
+            staged,
+            exited: false,
+        };
+        // On an error the job is dropped, which stops ffmpeg.
+        job.watcher = Some(
+            std::thread::Builder::new()
+                .name("ffmpeg-watcher".into())
+                .spawn(move || watch(&shared))
+                .map_err(|e| format!("cannot start a thread to watch ffmpeg: {e}"))?,
+        );
+        Ok(job)
+    }
+
+    /// End the watcher; it may have killed ffmpeg already.
+    fn stop_watching(&mut self) {
+        self.shared.done.store(true, Ordering::SeqCst);
+        if let Some(w) = self.watcher.take() {
+            let _ = w.join();
+        }
+    }
+}
+
 impl Drop for FfmpegJob {
     fn drop(&mut self) {
+        self.stop_watching();
         if !self.exited {
             // Closing the pipe ends ffmpeg by itself; kill it only if it
             // does not (and a launcher that runs the real ffmpeg, as some
             // Windows installs have, is not left holding the file).
             drop(self.stdin.take());
-            let patience = std::time::Instant::now();
-            while patience.elapsed() < std::time::Duration::from_secs(3) {
-                if self.child.try_wait().map_or(true, |s| s.is_some()) {
+            // The watcher is gone: nothing else locks the child now.
+            let mut child = self.shared.child();
+            let patience = Instant::now();
+            while patience.elapsed() < Duration::from_secs(3) {
+                if child.try_wait().map_or(true, |s| s.is_some()) {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::thread::sleep(TICK);
             }
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = child.kill();
+            let _ = child.wait();
             let _ = std::fs::remove_file(&self.log);
         }
     }
@@ -214,8 +357,11 @@ impl Encoder {
     /// Start an encoder for frames of `shape`.
     /// `quality` is the codec's constant-quality setting (CRF): lower is
     /// better and larger; `None` picks a visually lossless default.
+    /// `named`: the format was given with `--format`, so ffmpeg is told it
+    /// rather than going by the file's name (`/dev/null` has no extension).
     pub fn start(
         format: Format,
+        named: bool,
         out: &Path,
         shape: FrameShape,
         quality: Option<u32>,
@@ -314,28 +460,15 @@ impl Encoder {
         // file that holds the name).
         let staged =
             Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+        if named {
+            cmd.args(["-f", format.muxer()]);
+        }
         cmd.arg(staged.path());
-        let (log, log_file) = ffmpeg_log()?;
-        let mut child = match cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(log_file)
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(e) => {
-                let _ = std::fs::remove_file(&log);
-                return Err(format!("cannot start ffmpeg: {e}"));
-            }
-        };
-        let stdin = child.stdin.take();
-        Ok(Encoder::Ffmpeg(FfmpegJob {
-            child,
-            stdin,
-            log,
-            staged: Some(staged),
-            exited: false,
-        }))
+        Ok(Encoder::Ffmpeg(FfmpegJob::spawn(
+            &mut cmd,
+            Some(staged),
+            Box::new(crate::interrupt::caught),
+        )?))
     }
 
     /// Add one frame. `rgba` is opaque RGBA for video; for a PNG sequence
@@ -348,7 +481,12 @@ impl Encoder {
                     .stdin
                     .as_mut()
                     .ok_or("the encoder has already been closed")?;
-                pipe.write_all(rgba).map_err(|e| {
+                // Odd while the write is under way: the watcher kills an
+                // ffmpeg that does not take it once Ctrl-C has come.
+                job.shared.writes.fetch_add(1, Ordering::SeqCst);
+                let written = pipe.write_all(rgba);
+                job.shared.writes.fetch_add(1, Ordering::SeqCst);
+                written.map_err(|e| {
                     let said = std::fs::read_to_string(log).unwrap_or_default();
                     format!("ffmpeg stopped accepting frames ({e}): {}", said.trim())
                 })
@@ -367,10 +505,24 @@ impl Encoder {
         match self {
             Encoder::Ffmpeg(mut job) => {
                 drop(job.stdin.take());
-                let status = job
-                    .child
-                    .wait()
-                    .map_err(|e| format!("waiting for ffmpeg: {e}"))?;
+                // Polled, so Ctrl-C ends the wait: an ffmpeg that waits
+                // for a FIFO's reader never exits by itself. The job,
+                // dropped, gives ffmpeg its time to exit, then kills it.
+                let status = loop {
+                    let exited = job
+                        .shared
+                        .child()
+                        .try_wait()
+                        .map_err(|e| format!("waiting for ffmpeg: {e}"))?;
+                    if let Some(status) = exited {
+                        break status;
+                    }
+                    if (job.shared.stopped)() {
+                        return Err("interrupted while ffmpeg finished the video".into());
+                    }
+                    std::thread::sleep(TICK);
+                };
+                job.stop_watching();
                 job.exited = true;
                 let said = std::fs::read_to_string(&job.log).unwrap_or_default();
                 let _ = std::fs::remove_file(&job.log);
@@ -444,4 +596,102 @@ fn remove_stale_frames(dir: &Path, count: u64) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stand-in for an ffmpeg that waits on something else (a FIFO's
+    /// reader) and never reads its stdin.
+    fn deaf_encoder() -> Command {
+        if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "60", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("60");
+            c
+        }
+    }
+
+    /// Whether the stand-in has exited, within a few seconds.
+    fn exits(shared: &Shared) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            if shared.child().try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(TICK);
+        }
+        false
+    }
+
+    /// A stop that comes `ms` milliseconds from now.
+    fn stop_after(ms: u64) -> Box<dyn Fn() -> bool + Send + Sync> {
+        let at = Instant::now() + Duration::from_millis(ms);
+        Box::new(move || Instant::now() >= at)
+    }
+
+    /// A frame's write that the encoder never takes ends soon after the
+    /// stop, and the encoder is killed (#539). Before, the write waited for
+    /// ever, and only a second Ctrl-C ended the run.
+    #[test]
+    fn a_write_the_encoder_never_takes_ends_on_ctrl_c() {
+        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, stop_after(300)).unwrap();
+        let shared = job.shared.clone();
+        let mut enc = Encoder::Ffmpeg(job);
+        let started = Instant::now();
+        // More than any pipe holds.
+        let frame = vec![0u8; 8 << 20];
+        let err = enc.write(&frame, Vec::new).unwrap_err();
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(err.contains("ffmpeg stopped accepting frames"), "{err}");
+        // Killed by the watcher, not by the job's drop.
+        assert!(exits(&shared), "the encoder is still running");
+        drop(enc);
+    }
+
+    /// The same with every frame taken and the encoder not exiting:
+    /// [`Encoder::finish`] stops waiting on the stop, and the job, dropped,
+    /// kills the encoder (#539).
+    #[test]
+    fn finish_stops_waiting_for_an_encoder_that_never_exits_on_ctrl_c() {
+        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, stop_after(300)).unwrap();
+        let shared = job.shared.clone();
+        let started = Instant::now();
+        let err = Encoder::Ffmpeg(job).finish().unwrap_err();
+        assert!(err.contains("interrupted"), "{err}");
+        // The pipe closed does not end it: 3 s, then the kill.
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(exits(&shared));
+    }
+
+    /// Without a stop, a write the encoder takes slowly is waited for, not
+    /// killed: the watcher acts only after Ctrl-C.
+    #[test]
+    fn without_a_stop_the_watcher_leaves_the_encoder_alone() {
+        let job = FfmpegJob::spawn(&mut deaf_encoder(), None, Box::new(|| false)).unwrap();
+        let shared = job.shared.clone();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(shared.child().try_wait().unwrap().is_none());
+        drop(Encoder::Ffmpeg(job));
+        assert!(exits(&shared));
+    }
+
+    #[test]
+    fn format_names() {
+        assert_eq!(Format::from_name("MP4"), Ok(Format::Mp4));
+        assert_eq!(Format::from_name("png"), Ok(Format::PngSequence));
+        assert!(Format::from_name("mov").is_err());
+    }
 }

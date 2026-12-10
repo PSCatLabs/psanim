@@ -499,6 +499,168 @@ fn ctrl_c_ends_a_write_into_a_fifo_nobody_reads() {
     assert_eq!(listing(&d), ["f.png", "red.ps"]);
 }
 
+/// `render -o` a FIFO nobody reads: ffmpeg, which writes the video into
+/// it, waits for a reader, and one Ctrl-C ends the run and ffmpeg (#539).
+/// Large frames fill the pipe to ffmpeg, so psanim's write of a frame
+/// waits; one small frame fits in it, so psanim waits for ffmpeg to exit.
+/// Before, the write and the wait went on after the first Ctrl-C, and only
+/// a second one ended psanim, leaving ffmpeg waiting on the FIFO.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    for (size, to, case) in [("640 480", "1", "write"), ("64 48", "0.1", "finish")] {
+        let d = scratch(&format!("ffmpeg-fifo-{case}"));
+        let src = d.join("m.ps");
+        fs::write(
+            &src,
+            format!(
+                "<< /Size [{size}] /Duration 1 /FPS 10 >> animation\n/scene {{ 1 0 0 setrgbcolor 0 0 640 480 rectfill }} def\n"
+            ),
+        )
+        .unwrap();
+        let fifo = d.join("v.gif");
+        mkfifo(&fifo);
+        // Kills a render left running, then opens the FIFO and closes it,
+        // so an ffmpeg left waiting for a reader gets one and ends.
+        struct Reaped(std::process::Child, PathBuf);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+                let _ = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&self.1);
+            }
+        }
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["render", "-q", "-j", "1", "--to", to, "-o"])
+                    .arg(&fifo)
+                    .arg(&src)
+                    .stderr(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
+            fifo.clone(),
+        );
+        let child = &mut reaped.0;
+        // ffmpeg starts at once and waits on the FIFO.
+        let started = Instant::now();
+        let ffmpeg = loop {
+            let out = Command::new("pgrep")
+                .arg("-P")
+                .arg(child.id().to_string())
+                .output()
+                .unwrap();
+            if let Some(pid) = String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .next()
+            {
+                break pid.to_string();
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{case}: no ffmpeg started"
+            );
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{case}: it ended early"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // psanim's frames are drawn in well under this: it then waits.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "{case}: it ended early"
+        );
+        let status = signal_and_wait(child, "INT", &format!("render -o FIFO ({case})"));
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        assert_eq!(status.signal(), Some(2), "{case}: {status:?}: {said}");
+        assert!(said.contains("interrupted"), "{case}: {said}");
+        // ffmpeg is gone too, not left waiting for a reader.
+        let started = Instant::now();
+        while Command::new("kill")
+            .args(["-0", &ffmpeg])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{case}: ffmpeg {ffmpeg} is still running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        assert_eq!(listing(&d), ["m.ps", "v.gif"], "{case}");
+    }
+}
+
+/// `-o` an existing name with no extension that is not a directory
+/// (`/dev/null`, a file) is not made a PNG sequence: the run says to pass
+/// `--format`, and with it writes the video in place (#539).
+#[test]
+fn an_output_with_no_extension_that_is_not_a_directory_needs_format() {
+    let d = scratch("no-extension");
+    let red = movie(&d, "red.ps", "1 0 0", None);
+    let file = d.join("out");
+    fs::write(&file, b"old").unwrap();
+    let o = psanim(&[&"render", &red, &"-o", &file]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        said.contains("is not a directory") && said.contains("--format"),
+        "{said}"
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"old");
+    // --format png still wants a directory.
+    let o = psanim(&[&"render", &red, &"--format", &"png", &"-o", &file]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(fs::read(&file).unwrap(), b"old");
+    // --format names the video, whatever the name says; a file is
+    // replaced whole, as usual.
+    ok(&psanim(&[
+        &"render",
+        &red,
+        &"--format",
+        &"gif",
+        &"-o",
+        &file,
+    ]));
+    assert!(fs::read(&file).unwrap().starts_with(b"GIF8"));
+    let mp4 = d.join("v.mp4");
+    ok(&psanim(&[
+        &"render",
+        &red,
+        &"--format",
+        &"gif",
+        &"-o",
+        &mp4,
+    ]));
+    assert!(fs::read(&mp4).unwrap().starts_with(b"GIF8"));
+    assert_eq!(listing(&d), ["out", "red.ps", "v.mp4"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        let null = Path::new("/dev/null");
+        let o = psanim(&[&"render", &red, &"-o", &null]);
+        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        for f in ["mp4", "webm", "gif"] {
+            ok(&psanim(&[&"render", &red, &"--format", &f, &"-o", &null]));
+        }
+        assert!(fs::metadata(null).unwrap().file_type().is_char_device());
+    }
+}
+
 /// Ctrl-C part way through moving a PNG sequence into place: the run says
 /// how many frames moved, not that the output was left as it was (#495).
 /// The third frame name is a FIFO nobody reads, so the move waits there
