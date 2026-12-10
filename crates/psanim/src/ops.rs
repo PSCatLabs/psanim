@@ -1200,6 +1200,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             Ok(p) => p,
             Err(msg) => return fail(ctx, PsError::Rangecheck, msg),
         };
+        if s.live {
+            ctx.borrow_mut()
+                .note_reel_joins(t, plan.iter().skip(1).map(|c| c.start));
+        }
         for (k, clip) in plan.iter().enumerate() {
             // A transition into this clip covers [start, start + lead).
             if let Some((kind, lead)) = &clip.lead

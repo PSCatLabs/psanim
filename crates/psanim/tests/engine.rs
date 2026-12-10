@@ -2647,3 +2647,49 @@ fn frame_text_holds_its_place_when_the_raster_height_is_rounded() {
         assert!((a - b).abs() < 0.01, "{boxes:?}");
     }
 }
+
+#[test]
+fn reel_joins_are_where_the_clips_start_in_the_movies_time() {
+    // A reel that starts 1 s in: its second clip starts 2 s later (a cut),
+    // its third where the dissolve into it begins, 0.5 s before the second
+    // ends.
+    let source = "/one { } def /two { } def /three { } def
+/film [ [2 /one] [3 /two] [0.5 /dissolve] [2 /three] ] def
+<< /Size [64 48] /Duration film reelduration 1 add /FPS 10 >> animation
+/scene { 1 100 { film reel } during } def";
+    // The same reel shifted by `delayed` instead is found at the same times.
+    let delayed = source.replace("1 100 { film reel } during", "1 { film reel } delayed");
+    let mut d = Movie::load(&delayed, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    d.set_join_check(true);
+    d.render_frame(20).unwrap();
+    // One frame is not enough: a second at the same offset confirms it.
+    assert!(d.reel_joins().is_empty());
+    d.render_frame(21).unwrap();
+    let joins = d.reel_joins();
+    assert!(
+        joins.len() == 2 && (joins[0] - 3.0).abs() < 1e-9 && (joins[1] - 5.5).abs() < 1e-9,
+        "{joins:?}"
+    );
+    // Sped up, the reel's clock drifts from the movie's: nothing is listed.
+    let fast = source.replace("1 100 { film reel } during", "2 { film reel } timescaled");
+    let mut q = Movie::load(&fast, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    q.set_join_check(true);
+    for k in [5, 6, 20, 21] {
+        q.render_frame(k).unwrap();
+    }
+    assert!(q.reel_joins().is_empty(), "{:?}", q.reel_joins());
+    let mut m = Movie::load(source, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    // Off by default.
+    m.render_frame(20).unwrap();
+    assert!(m.reel_joins().is_empty());
+    m.set_join_check(true);
+    // A frame before the reel draws finds none; one inside it finds all.
+    m.render_frame(5).unwrap();
+    assert!(m.reel_joins().is_empty());
+    m.render_frame(20).unwrap();
+    m.render_frame(60).unwrap();
+    let joins = m.reel_joins();
+    assert_eq!(joins.len(), 2, "{joins:?}");
+    assert!((joins[0] - 3.0).abs() < 1e-9, "{joins:?}");
+    assert!((joins[1] - 5.5).abs() < 1e-9, "{joins:?}");
+}
