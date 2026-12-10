@@ -127,6 +127,7 @@ compact 1 eq {
   % at the flip every ridge is flat, as the quiet picture is (#329). The
   % first 0.3 s are grace, so a gap between notes does not dip them.
   /rlq 1 def
+  /rlhold now quietsince sub 0.3 sub /QuietFor audiorule 0.3 sub 0.1 max div 0 max 1 min def
   compact 1 eq {
     /rlq 1 now quietsince sub 0.3 sub /QuietFor audiorule 0.3 sub 0.1 max div 0 max 1 min sub def
   } if
@@ -206,12 +207,16 @@ compact 1 eq {
   % line across the ridge behind, which showed through its half-drawn
   % hill; risen over 0.6 at full brightness, it flashed as a bright flat
   % line at the foot ten times a second and then popped up (a blind
-  % review). In quiet the slots stand where the grid left them (rlseries),
-  % so the front ridge keeps the rise it had at the flip: a quiet band can
-  % still stand (gated at 0.08, lifted by its gain), and growing it to full
-  % at the flip would pop. The menu bar still fades its ridges in.
+  % review). In quiet no ridge is new (the slots are fixed), so all stand
+  % at full height and light; so that the flip to quiet does not pop the
+  % front ridge up to full (a quiet band can still stand, gated at 0.08
+  % and lifted by its gain), the birth eases away over the quiet hold
+  % (rlhold, from rlgrid; after the same 0.3 s grace as the menu bar's
+  % sinking, so a gap between notes does not touch it). The menu bar
+  % still fades its ridges in.
   compact 0 eq rlgrowing and {
     /rlnew rls 1 min def
+    /rlnew 1 rlnew sub rlhold mul rlnew add def
     /rlrise rlnew dup mul 3 rlnew 2 mul sub mul def     % smoothstep
   } { /rlnew 1 def /rlrise 1 def } ifelse
   /rlyb rlbase0 rlbase1 rlbase0 sub rlu mul add def
@@ -311,7 +316,7 @@ compact 1 eq {
 
 /scene {
   /rllive /audio.level hassignal def
-  /rlgrowing rllive def
+  /rlgrowing rllive audioquiet not and def
   rllive {
     audioquiet { rlseries } { rlgrid } ifelse
   } {
