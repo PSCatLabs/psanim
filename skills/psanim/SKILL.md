@@ -49,11 +49,12 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   for it are uncached: they say nothing of what a render costs. Time such
   a film with `psanim bench`.
 - `check` samples 16 frames, and the frames around each storyboard beat
-  start, so a blank frame where one beat ends and the next has not begun
-  is a warning (declare an intended dip with `/Cuts [t]`). A beat with no
-  transition into it is a cut the storyboard means: not reported. A blank
-  between sections that are not beats, or an error in a branch taken only
-  at t = 31, needs `check --all`.
+  start and each `reel` clip start, so a blank frame where one beat or
+  clip ends and the next has not begun is a warning (declare an intended
+  dip with `/Cuts [t]`). A beat with no transition into it is a cut the
+  storyboard means: not reported. A blank between sections that are
+  neither, or an error in a branch taken only at t = 31, needs
+  `check --all`.
 - `check` reads the text the sampled frames draw and warns, with the
   frame and the time, on a character the font has no glyph for (a byte
   above 127 in a findfont font: type UTF-8 in a `face` instead), on text
