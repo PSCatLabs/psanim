@@ -68,6 +68,8 @@ final class SystemOutputTap {
                 listeners.append((object, address, block))
             }
         }
+        // A change between the snapshot in `open` and the listeners above.
+        if changed() { DispatchQueue.main.async { [weak self] in if self?.live == true { onDeviceChange() } } }
         return nil
     }
 
