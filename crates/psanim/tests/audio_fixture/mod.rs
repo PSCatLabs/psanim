@@ -199,6 +199,9 @@ const CHORDS: [[f64; 3]; 4] = [
 /// which over twiddle's sustained pad and lead found 4 onsets in 38 s. It
 /// stays, so the fixture's levels and bands did not move when the rule
 /// became spectral flux (#315), which finds each kick and each hat in it.
+/// The kick moved once (#467): its sweep had been timed from the start of
+/// the piece, not the beat, so it was a click with no bass, and 24 dB down
+/// the quiet passage kept the hat's treble and lost every bass band.
 pub fn music(rate: u32) -> Vec<f32> {
     music_stereo(rate).0
 }
@@ -229,8 +232,14 @@ pub fn music_stereo(rate: u32) -> (Vec<f32>, Vec<f32>) {
                 _ => 1.0,
             };
             let beat = (t * MUSIC_BPM / 60.0).fract();
-            let kick =
-                (-beat * 18.0).exp() * (tau * (50.0 + 90.0 * (-beat * 30.0).exp()) * t).sin();
+            // The kick falls from 140 Hz to 50 Hz: its phase is the sum of
+            // that frequency since the beat (#467). Multiplying it by the
+            // whole time `t` instead swept each kick far above 140 Hz a
+            // few seconds in, a click in the treble with no bass.
+            let since = beat * 60.0 / MUSIC_BPM;
+            let fall = 30.0 * MUSIC_BPM / 60.0;
+            let phase = 50.0 * since + 90.0 * (1.0 - (-fall * since).exp()) / fall;
+            let kick = (-beat * 18.0).exp() * (tau * phase).sin();
             let chord = CHORDS[(t / 4.0) as usize % CHORDS.len()];
             let pad: f64 = chord.iter().map(|f| (tau * f * t).sin()).sum::<f64>() * 0.01;
             let lead =
