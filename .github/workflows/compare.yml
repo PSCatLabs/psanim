@@ -26,9 +26,6 @@
 name: Compare renders
 
 on:
-  # TEMPORARY (#501 testing): removed before merging.
-  push:
-    branches: ["feature/501-compare-renders-workflow"]
   workflow_dispatch:
     inputs:
       base:
@@ -170,8 +167,8 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
           JOBS: ${{ inputs.jobs }}
-          QUICK: ${{ inputs.quick || 'true' }}
-          PATTERNS: ${{ inputs.patterns || 'visualizers/bars' }}
+          QUICK: ${{ inputs.quick }}
+          PATTERNS: ${{ inputs.patterns }}
         run: |
           chmod +x bin/psanim-base/psanim bin/psanim-head/psanim
           out=$PWD/out/shard-$SHARD
