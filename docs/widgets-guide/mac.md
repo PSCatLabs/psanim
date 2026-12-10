@@ -101,6 +101,9 @@ hold until the gauge is full to fire a stream. Command-drag moves it. Only the d
 bar shows a small machine with its own count (a separate copy, so it does
 not follow the game), and its panel does not take clicks. To try it
 without the app, [play it in your browser](https://pscatlabs.github.io/psanim/pachinko.html).
+`hosts/macos/examples/abyss.json` floats the second game, Abyss
+(`widgets/abyss.ps`, a deep-sea boss to beat), played the same way; it has
+no menu-bar view.
 
 ## Your own widgets.json
 
