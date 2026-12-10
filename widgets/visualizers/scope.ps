@@ -166,8 +166,9 @@ ifelse
 % pieces between them showed as corners on a peak, the points are joined by a
 % Catmull-Rom curve: through every point, each piece's tangents the slope from
 % the point before to the point after (the ends their own neighbours). It can
-% stray past a peak by at most a thirteenth of the rise into it; a sudden full
-% swing could take it past the graticule, never off the screen. The menu bar's
+% stray past a peak by at most an eighth of the larger step to the points around
+% it (0 1 1 0 bulges to 1.125); a sudden full swing could take it past the
+% graticule, never off the screen. The menu bar's
 % 38 units keep straight pieces.
 % i scpy -> the height of point i (clamped to the ends)
 /scpy { 0 max scn 1 sub min scmix exch get scg mul schh mul scy add } def
