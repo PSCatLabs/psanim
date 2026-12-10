@@ -641,7 +641,10 @@ impl Encoder {
             Some(staged),
             Box::new(crate::interrupt::caught),
         )?);
-        second.write(&crate::mix::f32le(mix), Vec::new)?;
+        // In pieces, so a long film's mix is not held twice.
+        for piece in mix.chunks(1 << 16) {
+            second.write(&crate::mix::f32le(piece), Vec::new)?;
+        }
         second.finish()?;
         // The video without the mix, a temporary file, goes.
         drop(video);
