@@ -1,6 +1,9 @@
 // Smoke test of <psanim-player> in real browsers: the Worker, printed output,
 // the time budget, an error's text, the main-thread fallback, `src` with
-// autoplay, and removing and re-adding the element. And, with --playground,
+// autoplay, and removing and re-adding the element; <psanim-widget fill>
+// giving its box's shape as Aspect and opening again when it is resized, and
+// the visualizer page (web/visualizers.html) doing the same with its stage
+// as the window changes (#435; Playwright's browsers only). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,
@@ -58,6 +61,11 @@ const SLOW = `%!PS
 const BROKEN = `%!PS
 << /Size [160 90] /Duration 2 /FPS 30 >> animation
 /scene { (before the error) = nosuchname } def`;
+// A movie that lays itself out to the shape it is given (/Aspect), as a visualizer does.
+const SHAPED = `%!PS
+/Aspect 2 param /shape exch def
+<< /Size [shape 90 mul round cvi 90] /Duration 4 /FPS 30 >> animation
+/scene { 0.2 0.5 0.9 setrgbcolor 0 0 width height rectfill } def`;
 const PRINTS = `%!PS
 << /Size [160 90] /Duration 4 /FPS 30 >> animation
 (setup line) =
@@ -69,7 +77,8 @@ const page = `<!doctype html><meta charset="utf-8"><title>psanim browser smoke</
 <body style="margin:0;background:#222;color:#ccc;font:14px sans-serif"><p id="status">running</p>
 <script type="module">
 import "/web/player.js";
-const PROGRAMS = ${JSON.stringify({ SLOW, BROKEN, PRINTS })};
+import "/web/widget.js";
+const PROGRAMS = ${JSON.stringify({ SLOW, BROKEN, PRINTS, SHAPED })};
 const events = [];
 const gaps = { max: 0, last: 0, n: 0, on: false };
 const raf = (t) => { if (gaps.on) { if (gaps.last) gaps.max = Math.max(gaps.max, t - gaps.last); gaps.last = t; gaps.n++; } requestAnimationFrame(raf); };
@@ -229,6 +238,51 @@ await check("removing a player stops its Worker; putting it back reopens", async
   ok((await pl.seek(1)) === true, "no frame after reopening");
 });
 
+// A <psanim-widget fill> in a box of the page's: the box's element, the widget, and its loads.
+const filling = (width, height, program) => {
+  const box = document.createElement("div");
+  box.style.cssText = "position: relative; width: " + width + "px; height: " + height + "px";
+  document.body.append(box);
+  const w = document.createElement("psanim-widget");
+  w.setAttribute("fill", "");
+  const seen = { loads: 0 };
+  w.addEventListener("psanim-load", () => seen.loads++);
+  box.append(w);
+  w.source = program;
+  return { box, w, seen };
+};
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+await check("a fill widget gives a movie its box's shape as Aspect, and opens it once more when the box is resized (#435)", async () => {
+  const { box, w, seen } = filling(400, 100, PROGRAMS.SHAPED);
+  try {
+    ok(await until(() => w.meta), "did not open");
+    ok(w.aspect === 4 && w.meta.width === 360, "opened at Aspect " + w.aspect + ", " + w.meta.width + " units wide, not 4 and 360");
+    const r = w.canvas.getBoundingClientRect(), b = box.getBoundingClientRect();
+    ok(Math.abs(r.width - b.width) <= 1 && Math.abs(r.height - b.height) <= 1, "the picture is " + r.width + " by " + r.height + ", not the box's " + b.width + " by " + b.height);
+    box.style.width = "300px";
+    ok(await until(() => seen.loads >= 2 && w.meta.width === 270, 5000), "not opened again at Aspect 3 (" + seen.loads + " loads, " + w.meta.width + " units wide)");
+    await pause(700);
+    ok(seen.loads === 2, seen.loads + " loads for one resize, not 2");
+    ok(w.aspect === 3, "Aspect " + w.aspect + ", not 3");
+    return "360 by 90 units at Aspect 4; 270 by 90 at Aspect 3 after the resize, in 2 loads";
+  } finally { box.remove(); }
+});
+
+await check("a fill widget does not open a movie that takes no Aspect again for a new shape; it is centred (#435)", async () => {
+  const { box, w, seen } = filling(400, 90, PROGRAMS.PRINTS);
+  try {
+    ok(await until(() => w.meta), "did not open");
+    ok(w.takesAspect === false && w.aspect === null, "takesAspect " + w.takesAspect + ", Aspect " + w.aspect);
+    box.style.width = "600px";
+    await pause(800);
+    ok(seen.loads === 1, seen.loads + " loads, not 1");
+    const r = w.canvas.getBoundingClientRect(), b = box.getBoundingClientRect();
+    ok(Math.abs(r.left - b.left - 220) <= 1 && Math.abs(r.width - 160) <= 1, "the picture is at " + (r.left - b.left) + ", " + r.width + " wide, not centred at 220, 160 wide");
+    return "1 load; the 160 by 90 picture centred in the 600 by 90 box";
+  } finally { box.remove(); }
+});
+
 await check("no uncaught errors in the page", async () => { ok(logs.length === 0, logs.join(" | ")); });
 
 fresh();
@@ -261,10 +315,19 @@ function serve() {
       const r = JSON.parse(body);
       return String(r.run) === String(runId) ? onReport(r) : undefined;
     }
+    // The visualizer page as the site serves it (scripts/build_site.py), with two of them:
+    // /viz/ is web/, and its visualizers/ the programs of widgets/visualizers/.
+    if (url.pathname === "/viz/visualizers/index.json") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify(VIZ_NAMES));
+    }
+    const viz = url.pathname.startsWith("/viz/") ? url.pathname.slice("/viz/".length) : null;
+    const vizProgram = viz && /^visualizers\/([a-z]+\.ps)$/.exec(viz);
     // The playground page and what it loads (scripts/playground_check.py --site DIR).
     const inSite = playground && url.pathname.startsWith("/site/");
-    const base = inSite ? playground : join(root, "web");
-    const path = inSite ? normalize(join(playground, url.pathname.slice("/site/".length))) : normalize(join(root, url.pathname));
+    const base = vizProgram ? join(root, "widgets", "visualizers") : viz != null ? join(root, "web") : inSite ? playground : join(root, "web");
+    const path = vizProgram ? normalize(join(base, vizProgram[1])) : viz != null ? normalize(join(base, viz))
+      : inSite ? normalize(join(playground, url.pathname.slice("/site/".length))) : normalize(join(root, url.pathname));
     if (!path.startsWith(join(base) + sep)) {
       res.writeHead(404);
       return res.end();
@@ -386,6 +449,83 @@ async function playgroundChecks(browser, url, name) {
   return out;
 }
 
+const VIZ_NAMES = ["tunnel", "goniometer"];
+
+/**
+ * The visualizer page (web/visualizers.html, served as the site does) in this browser (#435): its
+ * stage is 2:1 unless the window is too short for that, and the widget fills it (`fill`). In a
+ * short window the tunnel (it takes /Aspect) is given the stage's shape and fills it; in a tall
+ * one the stage is 2:1 and it is given none; the goniometer (it does not take /Aspect) keeps its
+ * 2:1, centred, and is not opened again when the window changes shape.
+ */
+async function vizPageChecks(browser, url) {
+  const problems = [];
+  const page = await browser.newPage({ viewport: { width: 1000, height: 500 } });
+  page.on("pageerror", (e) => problems.push("page error: " + e.message));
+  page.on("console", (m) => { if (m.type() === "error") problems.push("console: " + m.text()); });
+  page.on("response", (r) => { if (r.status() >= 400) problems.push(`${r.status()} for ${r.url()}`); });
+  const state = () => page.evaluate(() => {
+    const w = window.viz?.widget, stage = document.getElementById("stage");
+    if (!w?.meta) return null;
+    const c = w.canvas.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    return { ...window.viz.state(), stage: [s.width, s.height], pic: [c.left - s.left, c.top - s.top, c.width, c.height],
+             loads: window.vizLoads, opening: !!(w.fetching || w.opening) };
+  });
+  // Until `want(state)` holds and the widget is not opening, for up to `ms`.
+  const settled = async (want, ms = 15000) => {
+    const end = Date.now() + ms;
+    let s = null;
+    while (Date.now() < end) {
+      s = await state();
+      if (s && !s.opening && want(s)) return s;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("not settled: " + JSON.stringify(s));
+  };
+  const near = (a, b) => Math.abs(a - b) <= 1.5;
+  let note = "";
+  try {
+    await page.addInitScript(() => {
+      window.vizLoads = 0;
+      addEventListener("psanim-load", () => window.vizLoads++, true);
+    });
+    await page.goto(`${url}/viz/visualizers.html#tunnel`);
+    const notes = [];
+    // A short window: the stage is wider than 2:1, and the tunnel is laid out to it.
+    let s = await settled((s) => s.name === "tunnel" && s.aspect != null);
+    const shape = s.stage[0] / s.stage[1];
+    if (!(shape > 2.05)) throw new Error(`the stage is ${s.stage.join(" by ")}: not wider than 2:1 in a 1000 by 500 window`);
+    if (Math.abs(s.aspect - shape) > 1e-3) throw new Error(`Aspect ${s.aspect}, not the stage's ${shape.toFixed(6)}`);
+    if (!near(s.pic[2], s.stage[0]) || !near(s.pic[3], s.stage[1])) throw new Error(`the tunnel's picture is ${s.pic.join(", ")}, not the stage's ${s.stage.join(" by ")}`);
+    notes.push(`tunnel in 1000x500: stage ${s.stage.map(Math.round).join("x")}, Aspect ${s.aspect}, ${s.units.join("x")} units, filled`);
+    // A tall window: the stage is 2:1, the tunnel's own shape, so it is given none.
+    await page.setViewportSize({ width: 1000, height: 900 });
+    s = await settled((s) => s.aspect == null && s.units[0] === 360);
+    if (!near(s.pic[2], s.stage[0]) || !near(s.pic[3], s.stage[1])) throw new Error(`the tunnel's picture is ${s.pic.join(", ")}, not the 2:1 stage's ${s.stage.join(" by ")}`);
+    notes.push(`in 1000x900: stage ${s.stage.map(Math.round).join("x")}, no Aspect, 360x180 units`);
+    // The goniometer in a short window: its own 2:1, centred, and not opened again for a new shape.
+    await page.setViewportSize({ width: 1000, height: 500 });
+    await page.selectOption("#pick", "goniometer");
+    s = await settled((s) => s.name === "goniometer" && s.takesAspect === false);
+    await new Promise((r) => setTimeout(r, 800));
+    s = await settled(() => true);
+    if (s.aspect != null || s.units.join() !== "360,180") throw new Error(`the goniometer is ${s.units.join("x")} units at Aspect ${s.aspect}`);
+    if (!near(s.pic[0], (s.stage[0] - s.pic[2]) / 2) || !near(s.pic[2], s.pic[3] * 2)) throw new Error(`the goniometer's picture is ${s.pic.join(", ")} in ${s.stage.join(" by ")}: not 2:1, centred`);
+    const before = s.loads;
+    await page.setViewportSize({ width: 900, height: 500 });
+    await new Promise((r) => setTimeout(r, 1000));
+    s = await settled(() => true);
+    if (s.loads !== before) throw new Error(`the goniometer was opened ${s.loads - before} more times when the window changed shape`);
+    notes.push(`goniometer: 360x180 units, centred, not opened again for a new shape`);
+    note = notes.join("; ");
+  } catch (e) {
+    problems.unshift(String(e?.message ?? e).split("\n")[0]);
+  }
+  await page.close();
+  return [{ name: "the visualizer page gives the tunnel its stage's shape and keeps the goniometer's (#435)", ok: problems.length === 0,
+            note: problems.length ? problems.join(" | ") : note }];
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -423,6 +563,7 @@ async function run(name, url) {
       wait.catch(() => {});   // handled below, unless goto throws first
       await page.goto(test);
       r = await wait;
+      r.results.push(...(await vizPageChecks(browser, url)));
     }
     if (playground) {
       r.results.push(...(await playgroundChecks(browser, url, name)));

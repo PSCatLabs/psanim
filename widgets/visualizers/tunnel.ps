@@ -39,7 +39,9 @@
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize); the rings are sized by its short side and sway across all of
-%   it. The menu bar keeps 40 by 20.
+%   it, but no further across than at 2:1: a wider panel keeps the tunnel
+%   centred, its rings round, and its near rings run off both sides (#435).
+%   The menu bar keeps 40 by 20.
 % Signals: fixture/music.csv
 /Compact 0 param /compact exch def
 /Gate 0.08 param /gate exch def        % levels at or below this rest
@@ -57,9 +59,7 @@ ifelse
 /tnbase 0.3 def /tnk 1.2 def    % travel a second: 0.3 + 1.2 x the level
 /tnsides [ 4 6 3 0 ] def                % 0 is a circle
 /tnr0 width height min 0.3 mul def      % radius of a ring at depth 1
-% A panel wider than 2:1 stretches the rings across: x times its width over
-% twice its height, so the tunnel fills it as at 2:1 (#435). 1 otherwise.
-/tnsx width height div 2 div 1 max def
+/tnswx width height 2 mul min def       % how far across the rings sway: the width, at most 2:1's (#435)
 /tnrmin compact 1 eq { 1.8 } { 3 } ifelse def   % smaller than this is not worth drawing
 /tnrmax width height add 0.6 mul def    % bigger than this is past the screen
 
@@ -77,7 +77,7 @@ ifelse
   /rr tnr0 rz div def
   rr tnrmin lt rr tnrmax gt or not {
     /rf rz tnfar div def
-    /rcx width 2 div  width tnamp mul  rsw 0.9 rz mul add 57.2958 mul sin  mul rf mul add def
+    /rcx width 2 div  tnswx tnamp mul  rsw 0.9 rz mul add 57.2958 mul sin  mul rf mul add def
     /rcy height 2 div height tnamp 0.8 mul mul  0.8 rsw mul 0.7 rz mul add 57.2958 mul cos  mul rf mul add def
     /rnear 0.9 rz div 1 min def
     /rv 0.1 0.55 rnear mul add 0.7 rlit mul rnear sqrt mul add 1 min tnfade mul def
@@ -89,15 +89,12 @@ ifelse
     /tndrawn tndrawn 1 add def
     newpath
     tnsides0 0 eq {
-      tnsx 1 eq
-        { rcx rcy rr 0 360 arc }
-        { matrix currentmatrix  rcx rcy translate tnsx 1 scale  0 0 rr 0 360 arc  setmatrix }
-      ifelse
+      rcx rcy rr 0 360 arc
     } {
       /rrot rtw 0.35 rz mul add 57.2958 mul def
       0 1 tnsides0 1 sub {
         /rj exch def
-        rrot rj 360 tnsides0 div mul add dup cos rr mul tnsx mul rcx add exch sin rr mul rcy add
+        rrot rj 360 tnsides0 div mul add dup cos rr mul rcx add exch sin rr mul rcy add
         rj 0 eq { moveto } { lineto } ifelse
       } for
       closepath
