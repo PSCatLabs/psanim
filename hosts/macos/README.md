@@ -171,7 +171,7 @@ A feed:
 | `initial` | The value before the first poll answers. |
 | `metric`, `interface` | A `system` feed: what it reads (below), and for `net_in` and `net_out` one interface (`en0`, or a virtual one such as `utun4`) instead of the sum below. |
 | `file`, `source`, `bands`, `play`, `loop` | An `audio` feed: a sound file instead of the microphone; without a file, what it hears (`source`: `input`, the microphone, the default, or `output`, what the Mac plays, macOS 14.2 and later: "The audio feed" below); how many bands (default 16, 1 to 64), whether a file is played aloud (default true) and whether it starts again at its end (default true). |
-| `file`, `format`, `window`, `slots`, `replay`, `stale` | A `file` feed: the file (relative to the config file, `~` expanded), how its lines are read (`agents`, the only format so far and the default), the seconds its `started` and `finished` counts span (default 10), how many agents are drawn at once (default 8, 1 to 32), whether to play the file from its first line at the widget's start instead of following its end (default false), and the seconds after which an agent still running is forgotten (default 7200). Its `every` defaults to 0.5 (at least 0.1). |
+| `file`, `format`, `window`, `slots`, `replay`, `stale`, `settle` | A `file` feed: the file (relative to the config file, `~` expanded), how its lines are read (`agents`, the only format so far and the default), the seconds its `started` and `finished` counts span (default 10), how many agents are drawn at once (default 8, 1 to 32), whether to play the file from its first line at the widget's start instead of following its end (default false), the seconds after which an agent still running is forgotten (default 7200), and the seconds a `SubagentStop` is held in case another follows for the same agent (default 5, 0 to 60; 0 finishes an agent at its first stop). Its `every` defaults to 0.5 (at least 0.1). |
 | `record` | Keep every reading with its time, so the movie can read the past (`signalago`, `signalseries`, `signalbetween`), instead of holding the latest value. Default true for a `system` feed, false otherwise. The host keeps the last 300 readings of each recorded signal and gives them to a movie it loads later (the panel, a reload). |
 
 A `system` feed's `metric`, read through the host's APIs (Mach host
@@ -502,9 +502,11 @@ hierarchy). Three parts:
   `agents.started` and `agents.finished` (in the last `window` seconds),
   `agents.slots`, and per slot K the bank `agents.slot.K` (0 empty, 1
   running, 2 its agent finished), `agents.since.K` and `agents.until.K`
-  (when its agent started and finished, in movie time); and it gives the
-  movie an event on `agents.start` and `agents.finish` for each start and
-  finish, at the time the hook wrote it. Each running agent holds a slot;
+  (when its agent started and when it was shown finished, in movie time)
+  and `agents.ran.K` (how long it ran, from its start to its last stop);
+  and it gives the movie an event on `agents.start` and `agents.finish`
+  for each start and finish, a start at the time the hook wrote it and a
+  finish when its stop has settled (below). Each running agent holds a slot;
   a finished agent keeps its slot until another needs it, so the widget can
   draw it leaving and then as done: a new agent takes the first empty slot,
   else at once the one whose agent finished first; an agent waiting for a
@@ -515,16 +517,23 @@ hierarchy). Three parts:
   while any does, with a satellite circling it per running agent, growing
   in place when the agent starts and flying off in green when it
   finishes, as a green ring bursts from the orb. For 8 s after the last
-  finish (`/Afterglow`) a green ring stays round the orb, or the idle ring
-  is green, fading to grey, so a glance a few seconds late still sees that
-  one just finished. In the panel (360 by 216): the count, the starts and
-  finishes of the last `window` seconds, and a lane per slot: its token
-  grows in, a light runs along the lane while the agent works, and the
-  time it has run is at the right; on finish the token slides to the
-  lane's end in green and the lane stays with the time it ran ("ran 0:08"),
-  bright while it counts among the finished of the last `window` seconds
-  (`/Window`, which should match the feed's) and dim after, for 60 s
-  (`/Done`) or until another agent needs the slot. Idle, it
+  finish (`/Afterglow`) a green ring stays round the orb with a dark check
+  mark on it, or the idle ring is green with a green check mark inside,
+  fading to grey, so a glance a few seconds late still sees that one just
+  finished; the check mark is the cue for anyone who cannot tell the green
+  from the amber or the grey (#427). In the panel (360 by 216): the count, the starts and
+  finishes of the last `window` seconds, and a lane per slot. Each lane is
+  a timeline (#427): its right end is now and its left end 1, 2, 5, 10,
+  15, 30, 60 or 120 minutes ago, the shortest span that holds the oldest
+  agent shown, labelled above the lanes. A working agent's bar runs from
+  when it started to now, with a token at its head that grows in and
+  breathes, and the time it has run at the right; a finished agent's bar
+  runs from its start to its last stop, where a green check mark grows,
+  and the lane says how long it ran ("ran 0:08"), bright while it counts
+  among the finished of the last `window` seconds (`/Window`, which should
+  match the feed's) and dim after, for 60 s (`/Done`) or until another
+  agent needs the slot. So a bar's left end says when an agent started and
+  its length how long it ran, on one scale for every lane. Idle, it
   promises its picture with `steadyfor` until the next thing that would
   change it, so the engine sleeps through its frames.
 
@@ -536,12 +545,28 @@ The hook events, from Claude Code's hooks reference
 |---|---|---|
 | `PreToolUse`, matcher `Agent` | An Agent tool call about to launch a subagent (the tool is `Agent`, not `Task`). | `tool_input.subagent_type` and `tool_input.description`; `agent_id`, the calling agent, as `parent` when a subagent launches one. Not `tool_input.prompt`. |
 | `SubagentStart` | A subagent starts. It also fires when a subagent resumes, and each time an agent-team teammate handles a message. | `agent_id`, `agent_type`. |
-| `SubagentStop` | A subagent finished responding. It can fire more than once for one agent (seen: a second time with `stop_hook_active` true), and for Claude Code's internal agents, which have no start. | `agent_id`, `agent_type`. Not `last_assistant_message` or the transcript path. |
+| `SubagentStop` | A subagent finished responding. It can fire more than once for one agent, when a Stop hook keeps it going (seen: a second time with `stop_hook_active` true), and for Claude Code's internal agents, which have no start. | `agent_id`, `agent_type`. Not `last_assistant_message` or the transcript path. |
 | `SessionEnd` | The session ends: its agents still running are finished. | `reason`. |
 
 The feed takes a start for an agent already running, or a stop for one
 not running, as nothing. A start for an agent that finished (a resume)
-is a new start. The docs say the built-in `web-fetch` subagent runs
+is a new start.
+
+**A stop settles before it is a finish** (#427). When another Stop hook
+blocks a subagent's stop, the subagent works on and `SubagentStop` comes
+again for it: in a headless run with Claude Code 2.1.341 and the plugins
+installed here, one of two agents stopped twice, 2.8 s apart, the second
+time with `stop_hook_active` true. So the feed holds a stop for `settle`
+seconds (default 5): the agent still counts as running, a further stop
+for it starts the wait again, and a `SubagentStart` for it (it went on
+working) ends the wait. When the wait runs out the agent finishes, then:
+the `agents.finish` event, its `until` and the `finished` count are at
+that moment, so the widget's finish cue plays when it is drawn, and
+`ran` runs to its last stop. The finish shows `settle` seconds after the
+real one. A session's end finishes its agents at once, held or not. A
+Stop hook that keeps an agent going for longer than `settle` still
+shows it finished at its first stop, and its later stops change
+nothing; raise `settle` if your Stop hooks are slow. The docs say the built-in `web-fetch` subagent runs
 `SubagentStart` and `SubagentStop` hooks from managed settings only, so it
 is not shown.
 
@@ -1303,6 +1328,22 @@ Xcode; Swift Testing ships with them), one external display at scale
   earlier session, read back, gave no events), then 3 running with 3
   events, then 2, 1 and 0 with 6 events, though each agent's
   `SubagentStop` came two or three times.
+- Issue #427 (the agent visualizer's second pass): `swift test` adds
+  three tests and extends two: a held stop finishing once at its last
+  stop plus `settle` (a second stop 2.8 s later moving it on, a start
+  while held meaning it went on, a session's end finishing a held stop at
+  once, a stop after the finish and a read-back stop giving no event);
+  held stops of two agents settling in time order; a recorded headless
+  run (Claude Code 2.1.341, `claude -p --settings` with a scratch settings
+  file and `PSANIM_AGENTS_FILE` in scratch, two subagents) whose double
+  stop finishes once with `settle` 5 and early with 0; the `ran` bank;
+  and `settle` in the config (default 5, below 0, above 60 and on another
+  feed refused). The panel and the menu bar were rendered with
+  `--render-once` from the replay at 1, 4.5, 5, 9.6, 10, 12, 20, 32, 36
+  and 60 s with the base commit's host and this one, and two reviewers
+  with no context compared them blind (folders shuffled, labels swapped):
+  both preferred this one in every state, for the check mark in greyscale
+  and the timeline lanes.
 
 ## Not verified, and limits
 
