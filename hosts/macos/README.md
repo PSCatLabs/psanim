@@ -874,7 +874,9 @@ and right in turn, each with a flash of its dot and of a wide bar.
   It starts with the feeds (unless muted) and stops with them (sleep, a
   lock), on **Mute Sound** (the menu-bar item's menu and the desktop
   window's; for the session) and at quit. A change of output device
-  starts it again on the new one.
+  starts it again on the new one; with no output to start on, it tries
+  again every 3 s. It starts before the widget's audio feed, so the
+  output tap finds this process to leave out.
 - **Which surface sounds.** One a widget: the full-screen window if
   open, else the open panel, else the desktop window if not hidden. The
   menu bar's picture never does. Only that surface reads

@@ -602,6 +602,32 @@ public final class SoundOut: @unchecked Sendable {
     public func start() -> String? {
         wanted = true
         guard engine == nil else { return nil }
+        let why = startOnce()
+        lastWhy = why
+        if why != nil { retryLater() }
+        return why
+    }
+
+    private var retryPending = false
+    private var lastWhy: String?
+
+    /// No output yet (none, or one going away): try again every 3 s while
+    /// wanted, saying a new reason once.
+    private func retryLater() {
+        guard !retryPending else { return }
+        retryPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self else { return }
+            self.retryPending = false
+            guard self.wanted, self.engine == nil else { return }
+            let why = self.startOnce()
+            if let why, why != self.lastWhy { self.warn(why) }
+            self.lastWhy = why
+            if why != nil { self.retryLater() }
+        }
+    }
+
+    private func startOnce() -> String? {
         let engine = AVAudioEngine()
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         guard rate > 0 else { return "no audio output device" }

@@ -253,8 +253,10 @@ final class Widget: NSObject, NSPopoverDelegate {
         pollers.forEach { $0.start() }
         systemPollers.forEach { $0.start() }
         filePollers.forEach { $0.start() }
-        audioFeed?.start()
+        // The sound out first: this process is then known to Core Audio
+        // when the output tap looks for it to leave out.
         if !muted { startSound() }
+        audioFeed?.start()
     }
 
     // MARK: sound
