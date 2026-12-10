@@ -346,6 +346,110 @@ fn text_clipped_away_is_not_judged() {
 }
 
 #[test]
+fn text_cut_at_each_edge_is_reported() {
+    // Held past each edge by more than a quarter of its em. On the right,
+    // the edge falls in the gap between two letters (M and W, at the
+    // preview's two units a pixel).
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  -20 200 moveto (Left) show
+  (MMMMMWWW) dup stringwidth pop 640 exch sub 30 add 150 moveto show
+  250 -5 moveto (Bottom) show
+  250 345 moveto (Top) show
+  now 100 mul 100 add 100 20 20 rectfill } def";
+    let warnings = check("edges", source, &[]);
+    for (text, edge) in [
+        ("Left", "left"),
+        ("MMMMMWWW", "right"),
+        ("Bottom", "bottom"),
+        ("Top", "top"),
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains(&format!("the text ({text}) runs past the {edge} edge"))),
+            "{text}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn text_a_window_cuts_short_of_the_edge_is_not_cut_off() {
+    // An odometer's wheel: the digits above and below the one in front are
+    // clipped to the window, but their boxes (which PSCat records without
+    // the clip) run past the canvas's top and bottom.
+    let wheel = "
+<< /Size [120 88] /Duration 2 /FPS 30 /Background [0.2 0.2 0.22] >> animation
+/scene { 0 setgray 0 87 120 1 rectfill
+  gsave 40 14 40 60 rectclip 0.06 setgray 40 14 40 60 rectfill
+  0.96 setgray /Helvetica-Bold findfont 47 scalefont setfont
+  50 70 moveto (9) show 50 27 moveto (0) show 50 -16 moveto (1) show grestore
+  now 10 mul 2 4 4 rectfill } def";
+    let warnings = check("wheel", wheel, &[]);
+    assert!(
+        !warnings.iter().any(|w| w.contains("runs past")),
+        "{warnings:?}"
+    );
+    // The same digits unclipped are cut off at the canvas's edges.
+    let warnings = check(
+        "wheel_open",
+        &wheel.replace("40 14 40 60 rectclip", ""),
+        &[],
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("the text (9) runs past the top edge")),
+        "{warnings:?}"
+    );
+}
+
+/// A reel of two clips, the second of which draws nothing for its first
+/// two frames: GAP is when it starts drawing, WRAP wraps the reel.
+const REEL: &str = "
+/first-clip { 0.9 0.3 0.2 setrgbcolor 100 100 400 300 rectfill } def
+/second-clip { GAP 9 { 0.2 0.6 0.9 setrgbcolor 300 200 400 300 rectfill } during } def
+/film [ [3.1 /first-clip] [2.9 /second-clip] ] def
+<< /Size [800 600] /Duration film reelduration 1 add /FPS 30 STEP >> animation
+/step { } def
+/scene { 1 100 { film reel } WRAP } def";
+
+#[test]
+fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
+    let src = REEL.replace("WRAP", "during");
+    for (name, step) in [("reel_gap", ""), ("reel_gap_stateful", "/Step /step")] {
+        let src = src.replace("GAP", "0.05").replace("STEP", step);
+        for flags in [&[][..], &["--sweep", "0"][..]] {
+            let json = run(name, &src, flags);
+            // The reel starts at 1 s, its second clip 3.1 s later.
+            assert_eq!(json["reel_scan"]["clip_starts"], 1, "{json}");
+            let warnings = strings(&json, "warnings");
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains("where a reel's clip starts at 4.10s")),
+                "{name} {flags:?}: {warnings:?}"
+            );
+        }
+    }
+    // A clip that draws from its first frame is clean.
+    let json = run(
+        "reel_nogap",
+        &src.replace("GAP", "0").replace("STEP", ""),
+        &["--sweep", "0"],
+    );
+    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    // A dip declared in /Cuts is not reported.
+    let json = run(
+        "reel_dip",
+        &src.replace("GAP", "0.05").replace("STEP", "/Cuts [4.1]"),
+        &["--sweep", "0"],
+    );
+    assert!(strings(&json, "warnings").is_empty(), "{json}");
+}
+
+#[test]
 fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
     let source = "
 << /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] KEYS >> animation

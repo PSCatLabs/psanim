@@ -171,6 +171,10 @@ pub(crate) struct Ctx {
     /// the length it reported. Checked once the program is fully defined: a
     /// custom transition defined after the measurement was counted as a clip.
     pub measured_reels: Vec<(Vec<Value>, f64)>,
+    /// Where the reels drawn so far start their clips, in seconds of the
+    /// movie's clock, when [`Ctx::record_joins`] is on (`psanim check`).
+    pub reel_joins: Vec<f64>,
+    pub record_joins: bool,
 
     /// Components being set up or drawn, innermost last. Inside one, the
     /// movie-level facts (`globaltime`, `duration`, `movieseed`, `param`)
@@ -353,6 +357,8 @@ impl Ctx {
             beat_sides: Vec::new(),
             base_dir: None,
             measured_reels: Vec::new(),
+            reel_joins: Vec::new(),
+            record_joins: false,
             hint: None,
             failure: None,
             raised: None,
@@ -597,6 +603,26 @@ impl Ctx {
     pub fn replace_scope(&mut self, scope: TimeScope) {
         if let Some(s) = self.scopes.last_mut() {
             *s = scope;
+        }
+    }
+
+    /// Note where a reel drawn now starts its clips (`starts`, in the reel's
+    /// own time, of which `t` is now): in the movie's time, taking the reel's
+    /// clock to run at the movie's pace, which holds for every scope but
+    /// `timescaled` and `reversed`. Only while a frame draws, on the clock,
+    /// and without noting a read of it: recording changes nothing drawn.
+    pub fn note_reel_joins(&mut self, t: f64, starts: impl Iterator<Item = f64>) {
+        if !self.record_joins || self.running != Running::Frame {
+            return;
+        }
+        for s in starts {
+            let at = self.global_t - t + s;
+            if self.reel_joins.len() >= 256 {
+                return;
+            }
+            if at.is_finite() && !self.reel_joins.iter().any(|j| (j - at).abs() < 1e-6) {
+                self.reel_joins.push(at);
+            }
         }
     }
 

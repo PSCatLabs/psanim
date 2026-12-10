@@ -13,6 +13,8 @@ mod mcp;
 mod scan;
 mod text;
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -939,6 +941,24 @@ const MAX_BEATS: usize = 64;
 /// How long looking around the beat starts may take, in milliseconds.
 const BEAT_BUDGET_MS: f64 = 2000.0;
 
+/// What `check` renders, in the order of the frames: a sampled frame, the
+/// frames around a storyboard beat start, or around a reel's clip start
+/// (by index into their lists).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Job {
+    Sample,
+    Beat(usize),
+    Join(usize),
+}
+
+/// A reel's clip start `check` looks around: its first frame, the time it
+/// starts, and the frames around it (index, time, blank).
+struct Join {
+    frame: u64,
+    time: f64,
+    frames: Vec<(u64, f64, bool)>,
+}
+
 fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["count", "from", "to", "all", "sweep"])?;
     let (path, source) = c.source().map_err(usage)?;
@@ -997,8 +1017,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             .take(MAX_BEATS)
             .collect()
     };
-    // Samples and beat windows in the order of their frames: a movie whose
-    // frames depend on the ones before cannot go back.
+    // Samples, beat windows and reel windows in the order of their frames:
+    // a movie whose frames depend on the ones before cannot go back.
     // Each job is keyed by the first frame its window renders, so a
     // later job never asks for a frame an earlier one has gone past.
     let sample_from = |p: u64| {
@@ -1008,82 +1028,152 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             p.saturating_sub(2).max(first)
         }
     };
-    let mut jobs: Vec<(u64, u64, Option<usize>)> =
-        picks.iter().map(|&p| (sample_from(p), p, None)).collect();
+    let mut jobs: BinaryHeap<Reverse<(u64, Job, u64)>> = picks
+        .iter()
+        .map(|&p| Reverse((sample_from(p), Job::Sample, p)))
+        .collect();
     jobs.extend(
         beat_starts
             .iter()
             .enumerate()
-            .map(|(i, (f, _))| (f - 2, f - 2, Some(i))),
+            .map(|(i, (f, _))| Reverse((f - 2, Job::Beat(i), f - 2))),
     );
-    jobs.sort_by_key(|j| j.0);
     // `--sweep N`: exactly N stretches, with no time limit, so a scan the
-    // report names can be repeated on any machine. The look around the beat
-    // starts then has no time limit either.
+    // report names can be repeated on any machine. The looks around the beat
+    // starts and the reels' clip starts then have no time limit either.
     let fixed: Option<u64> = c.extra_num("sweep").map_err(usage)?;
     let mut beat_frames: Vec<Vec<(u64, f64, bool)>> = vec![Vec::new(); beat_starts.len()];
     let mut beat_ms = 0.0;
     let mut beats_skipped = 0;
-    for (_, index, beat) in jobs {
-        if let Some(i) = beat {
-            // Bounded like the sweep: frames this slow look at fewer beats.
-            if fixed.is_none() && beat_ms > BEAT_BUDGET_MS {
-                beats_skipped += 1;
-                continue;
+    // Where a reel starts a clip, found as the frames that draw it are
+    // rendered (`Movie::reel_joins`): the frame, the time it starts, and the
+    // frames around it. A clip start near a beat start is looked at there.
+    if !c.has("all") {
+        movie.set_join_check(true);
+    }
+    let mut joins: Vec<Join> = Vec::new();
+    let mut joins_seen = 0;
+    let mut joins_skipped = 0;
+    let mut joins_passed = 0;
+    let mut joins_over = 0;
+    let mut join_ms = 0.0;
+    let mut at = 0;
+    while let Some(Reverse((key, job, index))) = jobs.pop() {
+        at = at.max(key);
+        match job {
+            Job::Beat(i) => {
+                // Bounded like the sweep: frames this slow look at fewer beats.
+                if fixed.is_none() && beat_ms > BEAT_BUDGET_MS {
+                    beats_skipped += 1;
+                    continue;
+                }
+                let started = Instant::now();
+                let f = beat_starts[i].0;
+                scan.window(&mut movie, f - 2, f + 2, None)?;
+                for k in f - 2..=f + 2 {
+                    if let Some(cached) = scan.get(k) {
+                        let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
+                        beat_frames[i].push((k, cached.time, blank));
+                    }
+                }
+                beat_ms += started.elapsed().as_secs_f64() * 1e3;
             }
-            let started = Instant::now();
-            let f = beat_starts[i].0;
-            scan.window(&mut movie, f - 2, f + 2, None)?;
-            for k in f - 2..=f + 2 {
-                if let Some(cached) = scan.get(k) {
-                    let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
-                    beat_frames[i].push((k, cached.time, blank));
+            Job::Join(i) => {
+                if fixed.is_none() && join_ms > BEAT_BUDGET_MS {
+                    joins_skipped += 1;
+                    continue;
+                }
+                let started = Instant::now();
+                let f = joins[i].frame;
+                scan.window(&mut movie, f - 2, f + 2, None)?;
+                for k in f - 2..=f + 2 {
+                    if let Some(cached) = scan.get(k) {
+                        let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
+                        joins[i].frames.push((k, cached.time, blank));
+                    }
+                }
+                join_ms += started.elapsed().as_secs_f64() * 1e3;
+            }
+            Job::Sample => {
+                // A pure movie's pops are looked for by the sweep below; its
+                // samples need only the next frame. Another movie is looked
+                // at around each sample, which costs little beside reaching it.
+                if meta.mode == psanim::Mode::Pure && !c.has("all") {
+                    scan.window(&mut movie, index, index + 1, None)?;
+                } else {
+                    scan.window(
+                        &mut movie,
+                        index.saturating_sub(2).max(first),
+                        index + 3,
+                        None,
+                    )?;
+                }
+                if let Some(f) = scan.get(index) {
+                    // The text it drew, and whether the next frame drew it in
+                    // the same place: text checks judge text that holds still.
+                    let next = scan.get(index + 1).map(|n| n.text.clone());
+                    drawn_text.push(text::Drawn {
+                        index,
+                        time: f.time,
+                        shows: f
+                            .text
+                            .iter()
+                            .map(|t| text::shows(&f.flat, w, h, &meta, t))
+                            .collect(),
+                        reaches: f
+                            .text
+                            .iter()
+                            .map(|t| text::reaches(&f.flat, w, h, &meta, t))
+                            .collect(),
+                        text: f.text.clone(),
+                        next,
+                    });
+                    samples.push(Sample {
+                        index,
+                        time: f.time,
+                        millis: f.millis,
+                        stats: raster::stats(&f.flat, w, h),
+                        motion: scan.motion(index).unwrap_or(0.0),
+                    });
+                    // A picture that changes in steps (typing, a readout) can
+                    // equal the next frame at every sample and still change
+                    // between samples.
+                    steps |= last_sample
+                        .as_deref()
+                        .is_some_and(|p| raster::difference(p, &f.flat) > 1e-5);
+                    last_sample = Some(f.flat.clone());
                 }
             }
-            beat_ms += started.elapsed().as_secs_f64() * 1e3;
-            continue;
         }
-        // A pure movie's pops are looked for by the sweep below; its
-        // samples need only the next frame. Another movie is looked at
-        // around each sample, which costs little beside reaching it.
-        if meta.mode == psanim::Mode::Pure && !c.has("all") {
-            scan.window(&mut movie, index, index + 1, None)?;
-        } else {
-            scan.window(
-                &mut movie,
-                index.saturating_sub(2).max(first),
-                index + 3,
-                None,
-            )?;
+        // The reels these frames drew, and where they start their clips.
+        let found = movie.reel_joins();
+        for &t in found.iter().skip(joins_seen) {
+            let f = (t * meta.fps - 1e-6).ceil().max(0.0) as u64;
+            let new = f > first + 1
+                && f + 2 < end
+                && !beat_starts.iter().any(|(b, _)| b.abs_diff(f) <= 2)
+                && !joins.iter().any(|j| j.frame == f);
+            if !new {
+                continue;
+            }
+            if joins.len() >= MAX_BEATS {
+                joins_over += 1;
+                continue;
+            }
+            // A movie with history cannot go back to a clip start it has
+            // passed before a frame drew the reel.
+            if meta.mode != psanim::Mode::Pure && f - 2 < at {
+                joins_passed += 1;
+                continue;
+            }
+            joins.push(Join {
+                frame: f,
+                time: t,
+                frames: Vec::new(),
+            });
+            jobs.push(Reverse((f - 2, Job::Join(joins.len() - 1), f - 2)));
         }
-        let Some(f) = scan.get(index) else { continue };
-        // The text it drew, and whether the next frame drew it in the
-        // same place: text checks judge text that holds still.
-        let next = scan.get(index + 1).map(|n| n.text.clone());
-        drawn_text.push(text::Drawn {
-            index,
-            time: f.time,
-            shows: f
-                .text
-                .iter()
-                .map(|t| text::shows(&f.flat, w, h, &meta, t))
-                .collect(),
-            text: f.text.clone(),
-            next,
-        });
-        samples.push(Sample {
-            index,
-            time: f.time,
-            millis: f.millis,
-            stats: raster::stats(&f.flat, w, h),
-            motion: scan.motion(index).unwrap_or(0.0),
-        });
-        // A picture that changes in steps (typing, a readout) can equal the
-        // next frame at every sample and still change between samples.
-        steps |= last_sample
-            .as_deref()
-            .is_some_and(|p| raster::difference(p, &f.flat) > 1e-5);
-        last_sample = Some(f.flat.clone());
+        joins_seen = found.len();
     }
     // Pops anywhere else: a pure movie renders in any order, so a fixed
     // set of stretches of consecutive frames spread over it is scanned
@@ -1204,40 +1294,66 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 .skip(1)
                 .any(|b| !b.transition_in && (b.start - t).abs() <= slack)
     };
-    // A blank frame or two where one beat ends and the next begins, with
-    // pictures on both sides of it: the beats' spans do not meet.
-    for (i, frames) in beat_frames.iter().enumerate() {
-        let blank: Vec<&(u64, f64, bool)> = frames
+    // A blank frame or two where one beat ends and the next begins, or one
+    // clip of a reel and the next, with pictures on both sides of it: the
+    // spans do not meet.
+    let reported = |k: u64| samples.iter().any(|s| s.index == k && is_blank(s));
+    let gap = |frames: &[(u64, f64, bool)]| -> Vec<(u64, f64)> {
+        frames
             .iter()
             .filter(|(k, _, b)| {
                 *b && frames.iter().any(|(j, _, b)| j < k && !b)
                     && frames.iter().any(|(j, _, b)| j > k && !b)
             })
-            .collect();
-        // A sampled frame already reported as blank is not reported again.
-        let reported = |k: u64| samples.iter().any(|s| s.index == k && is_blank(s));
-        let blank: Vec<_> = blank
-            .into_iter()
+            // A sampled frame already reported as blank is not reported again.
             .filter(|(k, _, _)| !reported(*k))
-            .collect();
-        let Some(&&(k0, t0, _)) = blank.first() else {
+            .map(|(k, t, _)| (*k, *t))
+            .collect()
+    };
+    let sheet_hint = |list: &[(u64, f64)]| {
+        let k0 = list[0].0;
+        format!(
+            "`psanim sheet --frame {},{},{}` to see it",
+            k0.saturating_sub(1),
+            k0,
+            list.last().map_or(k0, |b| b.0) + 1
+        )
+    };
+    for (i, frames) in beat_frames.iter().enumerate() {
+        let blank = gap(frames);
+        let Some(&(_, t0)) = blank.first() else {
             continue;
         };
-        if blank.iter().any(|(k, _, _)| dip(*k)) {
+        if blank.iter().any(|(k, _)| dip(*k)) {
             intended_blanks += 1;
             continue;
         }
         let (_, beat) = beat_starts[i];
         let list: Vec<u64> = blank.iter().map(|b| b.0).collect();
         warnings.push(format!(
-            "blank frame{} {list:?} (t={t0:.2}s) where storyboard beat /{} starts at {:.2}s: the frames either side draw, this draws nothing. The beat before ends before /{} draws: check that the two `inbeat` bodies cover their whole spans (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` (`psanim sheet --frame {},{},{}` to see it)",
+            "blank frame{} {list:?} (t={t0:.2}s) where storyboard beat /{} starts at {:.2}s: the frames either side draw, this draws nothing. The beat before ends before /{} draws: check that the two `inbeat` bodies cover their whole spans (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` ({})",
             if list.len() == 1 { "" } else { "s" },
             beat.name,
             beat.start,
             beat.name,
-            k0.saturating_sub(1),
-            k0,
-            list.last().copied().unwrap_or(k0) + 1
+            sheet_hint(&blank)
+        ));
+    }
+    for j in &joins {
+        let blank = gap(&j.frames);
+        let Some(&(_, t0)) = blank.first() else {
+            continue;
+        };
+        if blank.iter().any(|(k, _)| dip(*k)) {
+            intended_blanks += 1;
+            continue;
+        }
+        let list: Vec<u64> = blank.iter().map(|b| b.0).collect();
+        warnings.push(format!(
+            "blank frame{} {list:?} (t={t0:.2}s) where a reel's clip starts at {:.2}s: the frames either side draw, this draws nothing. A clip's procedure draws for its whole span: check that the clip ending there and the one starting draw from their first frame to their last (a body that waits for its first frame, or a `during` cut short, leaves a gap), or declare an intended dip with `/Cuts [{t0:.2}]` ({})",
+            if list.len() == 1 { "" } else { "s" },
+            j.time,
+            sheet_hint(&blank)
         ));
     }
     let mut intended = 0;
@@ -1384,6 +1500,25 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             BEAT_BUDGET_MS / 1e3
         ));
     }
+    if joins_over > 0 {
+        notes.push(format!(
+            "the reels start more than {MAX_BEATS} clips: the frames around {joins_over} more clip starts were not looked at; `--all` checks every frame"
+        ));
+    }
+    if joins_skipped > 0 {
+        notes.push(format!(
+            "frames this slow left the frames around {joins_skipped} of {} reel clip starts unchecked (the look takes about {:.0} s); `--all` checks every frame",
+            joins.len(),
+            BEAT_BUDGET_MS / 1e3
+        ));
+    }
+    if joins_passed > 0 {
+        notes.push(format!(
+            "{joins_passed} reel clip start{} came before the first sampled frame that drew {}, and a movie with history cannot go back: not looked at; `--all` checks every frame",
+            if joins_passed == 1 { "" } else { "s" },
+            if joins_passed == 1 { "its reel" } else { "their reels" }
+        ));
+    }
     // A loop's join, measured directly whatever was sampled: the step from
     // the last frame to the first against the steps on either side of it.
     let mut seam = None;
@@ -1491,6 +1626,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 "loop_seam": seam.map(|(join, typical)| json!({"step": join, "typical_step": typical})),
                 "pop_scan": {"pairs_judged": covered, "pairs_possible": possible, "stretches": if c.has("all") || meta.mode != psanim::Mode::Pure { serde_json::Value::Null } else { chunks.into() }, "sized_by": if c.has("all") { "all" } else if fixed.is_some() { "flag" } else { "time" }, "ms": (sweep_ms * 10.0).round() / 10.0},
                 "beat_scan": {"beats": beat_starts.len(), "skipped": beats_skipped, "ms": (beat_ms * 10.0).round() / 10.0},
+                "reel_scan": {"clip_starts": joins.len() + joins_passed + joins_over, "looked_at": joins.iter().filter(|j| !j.frames.is_empty()).count(), "ms": (join_ms * 10.0).round() / 10.0},
                 "warnings": warnings, "notes": notes, "printed": printed.text,
                 "output_truncated": printed.truncated,
                 "samples": samples.iter().map(|s| json!({
@@ -1558,6 +1694,13 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             } else {
                 "s"
             }
+        );
+    }
+    let looked = joins.iter().filter(|j| !j.frames.is_empty()).count();
+    if looked > 0 {
+        outln!(
+            "  looked at the frames around {looked} reel clip start{} ({join_ms:.0} ms)",
+            if looked == 1 { "" } else { "s" }
         );
     }
     if let Some((join, typical)) = seam {

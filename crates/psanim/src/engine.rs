@@ -1876,6 +1876,21 @@ impl Movie {
         self.text_check = on;
     }
 
+    /// Record where each reel drawn starts its clips, for
+    /// [`Movie::reel_joins`]; off by default. Recording changes no pixels.
+    pub fn set_join_check(&mut self, on: bool) {
+        self.ctx.borrow_mut().record_joins = on;
+    }
+
+    /// The film times, in seconds, at which a reel drawn by any frame
+    /// rendered since [`Movie::set_join_check`] was turned on starts a clip
+    /// after its first (where a transition into it begins), in the order
+    /// first seen. A reel's clock is taken to run at the movie's pace: under
+    /// `timescaled` or `reversed` the times are not where its clips start.
+    pub fn reel_joins(&self) -> Vec<f64> {
+        self.ctx.borrow().reel_joins.clone()
+    }
+
     /// The text the last frame drew, in drawing order, when
     /// [`Movie::set_text_check`] is on (empty otherwise): each string with
     /// its font, size and box in canvas units. For a stateful or persistent
