@@ -274,7 +274,8 @@ tall { /no-box stage 0 0.56 1 0.44 frac def  /nouns stage 0 0.08 1 0.36 frac def
 % ---- the tag: the thesis again, small, tracking out ------------------------
 /shot-tag {
   0 span /linear tween /u exch def
-  0 0.6 /cubic-out tween  1 span 1 b sub span /cubic-in tween sub mul {
+  % cut in on the beat at full contrast (f(t) pops); a short fade at the very end
+  1 span 0.5 b sub span /cubic-in tween sub {
     label /fg ink (A FRAME IS A FUNCTION OF TIME) u 0.15 1.0 between vmin stage 0 0.47 1 0.06 frac 0.5 0.5 tracked
     /accent ink stage /c boxpoint exch u 2 14 between vmin 2 div sub exch 5 vmin sub u 2 14 between vmin 0.4 vmin rectfill
     0 [/pop 0.25 /back-out] { /accent ink /display 15 vmin face stage /c boxpoint 6 vmin add moveto (f\(t\)) showcenter } enters
