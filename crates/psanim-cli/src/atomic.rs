@@ -233,7 +233,9 @@ impl StagedDir {
         let mut names = fs::read_dir(&self.tmp)?
             .map(|e| e.map(|e| e.file_name()))
             .collect::<io::Result<Vec<_>>>()?;
-        names.sort();
+        // In frame order: `frame_100000.png` after `frame_99999.png`. Every
+        // name has the same prefix and suffix, so a shorter one is earlier.
+        names.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
         *total = names.len();
         let targets = names
             .iter()

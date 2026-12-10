@@ -502,7 +502,8 @@ fn ctrl_c_ends_a_write_into_a_fifo_nobody_reads() {
 /// Ctrl-C part way through moving a PNG sequence into place: the run says
 /// how many frames moved, not that the output was left as it was (#495).
 /// The third frame name is a FIFO nobody reads, so the move waits there
-/// with two new frames in, for as long as the test likes.
+/// with two new frames in, for as long as the test likes. `--json` gives
+/// the counts too.
 #[cfg(unix)]
 #[test]
 fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
@@ -510,70 +511,90 @@ fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
     use std::os::unix::process::ExitStatusExt;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
-    let d = scratch("partly-moved");
-    let red = movie(&d, "red.ps", "1 0 0", None);
-    let blue = movie(&d, "blue.ps", "0 0 1", None);
-    let seq = d.join("seq");
-    ok(&psanim(&[&"render", &red, &"-j", &"1", &"-o", &seq]));
-    let frame = |n: usize| fs::read(seq.join(format!("frame_{n:05}.png"))).unwrap();
-    let (old0, old1, old3) = (frame(0), frame(1), frame(3));
-    let total = listing(&seq).len();
-    assert_eq!(total, 10, "{:?}", listing(&seq));
-    fs::remove_file(seq.join("frame_00002.png")).unwrap();
-    mkfifo(&seq.join("frame_00002.png"));
-    // Killed if an assert fails, so no render is left waiting on the FIFO.
-    struct Reaped(std::process::Child);
-    impl Drop for Reaped {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+    for json in [false, true] {
+        let d = scratch(if json {
+            "partly-moved-json"
+        } else {
+            "partly-moved"
+        });
+        let red = movie(&d, "red.ps", "1 0 0", None);
+        let blue = movie(&d, "blue.ps", "0 0 1", None);
+        let seq = d.join("seq");
+        ok(&psanim(&[&"render", &red, &"-j", &"1", &"-o", &seq]));
+        let frame = |n: usize| fs::read(seq.join(format!("frame_{n:05}.png"))).unwrap();
+        let (old0, old1, old3) = (frame(0), frame(1), frame(3));
+        let total = listing(&seq).len();
+        assert_eq!(total, 10, "{:?}", listing(&seq));
+        fs::remove_file(seq.join("frame_00002.png")).unwrap();
+        mkfifo(&seq.join("frame_00002.png"));
+        // Killed if an assert fails, so no render is left waiting on the FIFO.
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
         }
-    }
-    let mut reaped = Reaped(
-        default_signals(
-            Command::new(env!("CARGO_BIN_EXE_psanim"))
-                .args(["render", "-q", "-j", "1", "-o"])
-                .arg(&seq)
-                .arg(&blue)
-                .stderr(Stdio::piped()),
-        )
-        .spawn()
-        .unwrap(),
-    );
-    let child = &mut reaped.0;
-    // Wait until the second frame has moved in: the move is at the FIFO.
-    let started = Instant::now();
-    while frame(1) == old1 {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "the move did not start"
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["render", "-q", "-j", "1", "-o"])
+                    .arg(&seq)
+                    .arg(&blue)
+                    .args(if json { &["--json"][..] } else { &[] })
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
         );
-        assert!(child.try_wait().unwrap().is_none(), "it ended early");
-        std::thread::sleep(Duration::from_millis(20));
+        let child = &mut reaped.0;
+        // Wait until the second frame has moved in: the move is at the FIFO.
+        let started = Instant::now();
+        while frame(1) == old1 {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the move did not start"
+            );
+            assert!(child.try_wait().unwrap().is_none(), "it ended early");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let status = signal_and_wait(child, "INT", "a sequence's move");
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        assert_eq!(status.signal(), Some(2), "{status:?}: {said}");
+        if json {
+            let mut out = String::new();
+            std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
+            let v: serde_json::Value = serde_json::from_str(out.trim()).expect(&out);
+            let p = &v["error"]["partly_moved"];
+            assert_eq!(
+                (&p["moved"], &p["total"]),
+                (&2.into(), &total.into()),
+                "{out}"
+            );
+        } else {
+            assert!(
+                said.contains(&format!("its first 2 of {total} frames are new")),
+                "{said}"
+            );
+            assert!(!said.contains("left as it was"), "{said}");
+        }
+        assert_ne!(frame(0), old0);
+        assert_eq!(frame(3), old3);
+        assert!(
+            fs::symlink_metadata(seq.join("frame_00002.png"))
+                .unwrap()
+                .file_type()
+                .is_fifo()
+        );
+        assert!(
+            !listing(&seq).iter().any(|n| n.starts_with(".psanim-")),
+            "{:?}",
+            listing(&seq)
+        );
     }
-    std::thread::sleep(Duration::from_millis(300));
-    let status = signal_and_wait(child, "INT", "a sequence's move");
-    let mut said = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
-    assert_eq!(status.signal(), Some(2), "{status:?}: {said}");
-    assert!(
-        said.contains(&format!("its first 2 of {total} frames are new")),
-        "{said}"
-    );
-    assert!(!said.contains("left as it was"), "{said}");
-    assert_ne!(frame(0), old0);
-    assert_eq!(frame(3), old3);
-    assert!(
-        fs::symlink_metadata(seq.join("frame_00002.png"))
-            .unwrap()
-            .file_type()
-            .is_fifo()
-    );
-    assert!(
-        !listing(&seq).iter().any(|n| n.starts_with(".psanim-")),
-        "{:?}",
-        listing(&seq)
-    );
 }
 
 /// Ctrl-C while `frame -` waits for its program on stdin ends the process

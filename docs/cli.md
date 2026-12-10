@@ -188,8 +188,9 @@ stops waiting. On Unix, a FIFO that psanim writes in place (`frame`,
 `sheet`, `--poster`, `--contact-sheet`, a frame of a PNG sequence) is
 written without blocking, so Ctrl-C also stops a write that waits for
 its reader to open it or to read on; the reader keeps what it was sent.
-A video into a FIFO is written by ffmpeg, which Ctrl-C stops as it stops
-any video. Until the program has been read
+(`--json` gives the counts as the error's `partly_moved`.) A video into
+a FIFO is written by ffmpeg, not by psanim: while ffmpeg waits for the
+FIFO's reader, one Ctrl-C does not end the run; a second one does. Until the program has been read
 (`-` reads it from stdin), Ctrl-C ends the process at once: nothing has
 been written yet. A
 signal the run was started with ignored (`nohup`, a background job of a

@@ -216,7 +216,12 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(fail) => {
-            let (code, body) = failure(&fail);
+            let (code, mut body) = failure(&fail);
+            // Ctrl-C stopped a PNG sequence part way into place: say how far.
+            if let Some(p) = atomic::partly_moved().filter(|_| interrupt::caught()) {
+                body["error"]["partly_moved"] =
+                    json!({"dir": p.dir, "moved": p.moved, "total": p.total});
+            }
             if json_errors {
                 outln!("{body}");
             } else if interrupt::caught() {
