@@ -116,7 +116,7 @@ jobs:
           if [ -f scripts/toolchain.py ]; then
             pin=$(python3 scripts/toolchain.py)
           else
-            pin=$(sed -n '2,/^---$/s/^toolchain: *"\{0,1\}\([0-9][0-9.]*\)"\{0,1\}.*/\1/p' SDLC.md 2>/dev/null | head -1)
+            pin=$(sed -n '2,/^---$/s/^toolchain: *"\{0,1\}\([0-9][0-9.]*\)"\{0,1\}.*/\1/p' SDLC.md 2>/dev/null | head -1 || true)
           fi
           if [ -z "$pin" ]; then
             pin=stable
