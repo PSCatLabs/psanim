@@ -227,20 +227,22 @@ npm/, their scripts), **docs** when only the platform jobs ran.
 
 The kinds take the same time because they wait on the same jobs: the
 platform jobs run for every change a test reads, and `test-windows` is
-the longest. Per job, pull requests, final attempts (minutes):
+the longest. Per job, pull requests since #448, final attempts
+(minutes; 23 to 38 runs each):
 
 | Job | Queue, median / p90 | Run, median / p90 |
 |---|--:|--:|
-| `test` (Linux) | 0.0 / 0.1 | 4.8 / 6.3 |
-| `test-macos` | 0.1 / 1.6 | 6.3 / 7.4 |
-| `test-windows` | 0.0 / 0.1 | 7.7 / 9.8 |
-| `ffi-macos` | 0.1 / 2.7 | 3.7 / 4.9 |
-| `wasm-smoke` | 0.0 / 0.0 | 0.8 / 1.5 |
+| `test` (Linux) | 0.0 / 0.1 | 6.1 / 6.7 |
+| `test-macos` | 0.1 / 0.3 | 6.2 / 7.3 |
+| `test-windows` | 0.0 / 0.1 | 7.9 / 10.1 |
+| `ffi-macos` | 0.1 / 0.1 | 4.4 / 5.7 |
+| `wasm-smoke` | 0.0 / 0.0 | 1.4 / 2.0 |
 | `msrv` | 0.0 / 0.0 | 0.5 / 0.5 |
 
-Of the 84 successful pull-request runs that started `test-windows`, it
-finished last in 62. In each platform job the `Test` step is nearly all
-of it (medians: Linux 300 s, macOS 309 s, Windows 416 s), in two halves:
+Over the week, of the 84 successful pull-request runs that started
+`test-windows`, it finished last in 62. In each platform job the `Test`
+step is nearly all of it (medians since #448: Linux 298 s, macOS 308 s,
+Windows 372 s), in two halves:
 compiling the workspace in release (rust-cache restores the
 dependencies, not the workspace's own crates: 83 s, 118 s and 164 s in
 run 48469830968) and then some forty test binaries, one after another
@@ -261,12 +263,13 @@ binaries 265 s and 295 s against 238 s and 284 s: no gain beyond the
 noise between runners. It was not kept.
 
 **The macOS queue** is no longer the problem #237 was filed for: the
-median wait is 0.1 min and the p90 under 3. What remains is a job that
-never gets a runner: 13 macOS jobs (`ffi-macos` 10, `test-macos` 3) in
-the week waited 15 to 25 minutes and were cancelled with no runner
-assigned and no step run, the last on 2026-12-08; 242 other cancelled
-jobs were in runs a newer push replaced. A rerun got a runner every time
-but once. Since #237 `ci-rerun.yml` reruns such a run once by itself.
+median wait over the week is 0.1 min and the p90 under 3. What remains
+is a job that never gets a runner: 12 macOS jobs (`ffi-macos` 10,
+`test-macos` 2) in 9 runs that week waited 15 to 25 minutes and were
+cancelled with no runner assigned and no step run, the last on
+2026-12-08; 242 other cancelled jobs were in runs a newer push replaced.
+Two of those runs starved again on their second attempt and passed on
+the third. Since #237 `ci-rerun.yml` reruns such a run once by itself.
 
 **apt.** The `ffmpeg` step on Ubuntu (`apt-get update && apt-get
 install ffmpeg`) takes 15 s at the median, but 15 of 705 took over two
@@ -276,14 +279,14 @@ at tens of kB/s (run 47269587855's `test`; nightly 48379931223's shard
 lands on the critical path.
 
 **Caches.** Swatinem/rust-cache restored an exact key nearly every time
-(the sampled logs say "full match: true"); a save after the job, which
-only a new key needs, ran in 0 to 4% of jobs per job and ref. The
+(the sampled logs say "full match: true"): its post-job step, which
+saves only under a new key, took 3 s or more in 39 of 1273 CI jobs (3%). The
 Playwright browsers and the build cache the Pages jobs share hit too.
 On 2026-12-10 the repository's caches took 10.47 GB of the 10 GB GitHub
 keeps before it evicts the least recently used: 5.3 GB of rust-cache on
 main, a third of it keys from 2026-12-02 that no job restores any more,
-2.1 GB on pull requests' refs, four gallery entries of 339 MB and three
-Playwright entries. `scripts/cache_hygiene.py --dry-run` lists 24 of the
+3.0 GB on pull requests' refs (1.7 of rust-cache, 1.2 of Playwright),
+four gallery entries of 339 MB and five Playwright entries. `scripts/cache_hygiene.py --dry-run` lists 24 of the
 49 entries, 4.61 GB, as ones no run would restore again; since #237
 `cache-hygiene.yml` deletes such entries daily.
 
@@ -291,14 +294,17 @@ Playwright entries. `scripts/cache_hygiene.py --dry-run` lists 24 of the
 Pages run took a median of 14.0 min (34 runs) against 41.3 min (19 runs)
 on one runner before: plan 0.1 to 0.6 min, the slowest of four shards 8
 to 12 min, assemble about 2. But 33 of those 34 runs started all four
-shards, and the plans read (runs 48460137186, 48497965671, 48509443361,
-the last a browser-only change) all said "46 of 46 films to render".
-The films are keyed by the engine id, main merges an engine change many
-times a day, and main's film cache is saved only by the nightly run, so
-a pull request's engine id rarely matches a cached one (48509443361:
-engine `3742e677...`, cache `7c91b65a...`). Rendering only what a pull
-request changed (#509) pays once main's cache keeps up with main. The one
-run with nothing to render (48173690976) took 3.4 min.
+shards, and the three plans read (runs 48460137186, 48497965671,
+48509443361) all said "46 of 46 films to render": the cache they
+restored, the 2026-12-09 nightly's, was keyed by an engine id that no
+pull request's matched (48509443361: engine `3742e677...`, cache
+`7c91b65a...`). Only two of the 34 ran after #509 (keyed by what each
+film read) merged on 2026-12-10 08:24, both before any nightly had saved
+films under it, so how often a pull request renders nothing now is not
+measured yet. What can keep it from paying: main merges engine changes
+many times a day, and only the nightly run saves main's films, so a pull
+request whose base moved past the last nightly still renders every film.
+The one run with nothing to render (48173690976) took 3.4 min.
 
 **A release.** The tag's Pages run is the same build. Before sharding,
 v0.2.0's took 59.3 min (run 47410045446) and the two candidates' 48.1

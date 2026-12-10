@@ -1,9 +1,9 @@
 # One automatic rerun of a CI run that failed only because a job never got
 # a runner (#237). On GitHub's hosted macOS runners a job sometimes waits
 # 15 minutes in the queue and is then cancelled with no runner assigned and
-# no step run: 13 times in the week to 2026-12-10, every one of them
-# `ffi-macos` or `test-macos`; a rerun got a runner every time but once
-# (docs/benchmarks.md, "CI wall time"). `ci-ok` then fails, and until now someone had to notice
+# no step run: 12 jobs in 9 runs in the week to 2026-12-10, every one
+# `ffi-macos` or `test-macos`; two of the runs starved again on their
+# second attempt (docs/benchmarks.md, "CI wall time"). `ci-ok` then fails, and until now someone had to notice
 # and run `gh run rerun --failed` by hand (docs/merge-checklist.md, item 4).
 #
 # This reruns the failed and cancelled jobs of the run's first attempt, once,
