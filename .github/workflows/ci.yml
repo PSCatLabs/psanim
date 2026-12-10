@@ -42,10 +42,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # A time limit and one retry on the download (#527).
+      # A time limit and one retry on the download (#527). ci-rerun.yml
+      # reruns a run once when its last attempt ran out of time (#547): keep
+      # the step's name.
       - name: ffmpeg
         timeout-minutes: 15
         run: bash scripts/ci_install_ffmpeg.sh
+      # ci-rerun.yml's script on recorded runs, with a stand-in for gh that
+      # never reaches GitHub (#547). Seconds.
+      - name: CI rerun rules
+        run: bash scripts/ci_rerun_test.sh
       # SDLC.md's `toolchain` is the pin (#453): Pages reads it from there
       # and the workflows here and in release.yml spell it out, so fail when
       # any of them differs (scripts/toolchain.py).
@@ -141,7 +147,7 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
           echo "ffi=$ffi" >> "$GITHUB_OUTPUT"
-          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|docs/wasm\.md$|docs/widgets-guide/web\.md$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|docs/wasm\.md$|docs/widgets-guide/web\.md$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py|ci_install_playwright\.sh)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
@@ -317,13 +323,14 @@ jobs:
   # in a Worker, and draws a frame. Chromium also runs the script's page
   # checks, the timed ones included (their margins on this runner are in the
   # step's comment). Playwright is pinned and installed outside the checkout,
-  # its browsers cached by version. `ci-ok` needs this job as before. Not a
-  # required check itself.
+  # its browsers cached by version, and installed with time limits and one
+  # retry (#547). `ci-ok` needs this job as before. Not a required check
+  # itself.
   wasm-smoke:
     needs: changes
     if: needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Rust, with the wasm target
@@ -355,6 +362,7 @@ jobs:
       # Pinned by hand; move it in a pull request of its own
       # (docs/DEVELOPMENT.md, "Moving the Playwright pin").
       - name: Playwright
+        timeout-minutes: 5
         env:
           PLAYWRIGHT_VERSION: "1.65.2"
         run: |
@@ -370,9 +378,14 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-webkit-${{ env.PLAYWRIGHT_VERSION }}
       # The browsers are skipped when the cache has them; their system
-      # libraries are installed every time.
+      # libraries are installed every time. The script times the downloads
+      # and tries each once more (#547: once the apt mirror held this step
+      # to the job's limit); at most about 15 minutes before it fails, so
+      # it, not this step's limit, says why. ci-rerun.yml reruns a run once
+      # when this step's last attempt ran out of time. Keep the step's name.
       - name: Browsers and their system libraries
-        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium webkit
+        timeout-minutes: 20
+        run: bash scripts/ci_install_playwright.sh chromium webkit
       # One browser per run of the script, so a browser that does not start
       # (NOT RUN, exit 2) fails its step. Chromium also runs the page checks,
       # timed ones included (#462: in 30 runs on this runner the slow frame

@@ -362,7 +362,9 @@ CI's `wasm-smoke` job opens the playground in Playwright's browsers
 in the job's Playwright step in `ci.yml` (1.65.2 today). The job installs
 that `playwright` package outside the checkout, caches the browsers it
 downloads under a key holding the version, and installs their system
-libraries on every run (`cli.js install --with-deps`). Nothing else reads
+libraries on every run (`scripts/ci_install_playwright.sh`, #547: the
+packages Playwright names for the runner's Ubuntu, through apt with time
+limits and one retry, then the browsers). Nothing else reads
 the number: `scripts/browser_smoke.mjs` takes whatever package
 `PLAYWRIGHT_DIR` names, locally too.
 
@@ -377,7 +379,10 @@ job breaks on a new runner image, or when a newer browser is wanted:
    that knows that Ubuntu release names them right: when `ubuntu-latest`
    moves to a new Ubuntu, a pinned Playwright that predates it is what
    breaks, and a bump is the fix. When the step fails, its log has
-   the apt error and the packages it asked for.
+   the apt error and the packages it asked for. The script reads that
+   list from `install-deps --dry-run`, which asks apt-get to simulate the
+   install; a Playwright that asks some other way leaves the list empty,
+   and the step fails saying so.
 3. Run the same version locally (`npm install playwright@<version>` in
    a folder outside the checkout, `npx playwright install chromium firefox webkit`, then
    `PLAYWRIGHT_DIR=<folder>/node_modules/playwright node
@@ -387,7 +392,8 @@ job breaks on a new runner image, or when a newer browser is wanted:
 4. An install step that fails once, on a run that changed nothing near it,
    is the network or the runner: rerun it once (`gh run rerun <id>
    --failed`) and say so in the pull request. A second failure is the
-   version or the image.
+   version or the image. When the step's last attempt ran out of time,
+   `ci-rerun.yml` has already rerun the run once by itself (#547).
 
 ### Other sessions
 

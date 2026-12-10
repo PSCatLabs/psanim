@@ -41,7 +41,12 @@ CI runs the first two on Linux, macOS and Windows (jobs `test`,
 and Windows it fails the job if ffmpeg (with the encoders the renders
 use) or node is missing, since the tests that need them pass by skipping
 without them (`scripts/ci_tools_check.sh`). On Linux ffmpeg comes from
-apt with a time limit and one retry (`scripts/ci_install_ffmpeg.sh`).
+apt with a time limit and one retry (`scripts/ci_install_ffmpeg.sh`), as
+`wasm-smoke`'s browsers and their system libraries do
+(`scripts/ci_install_playwright.sh`). `.github/workflows/ci-rerun.yml`
+reruns a CI run once when a job never got a runner or one of those
+installs ran out of time; `scripts/ci_rerun_test.sh` (CI job `test`)
+runs its rules on recorded runs.
 [The roadmap](roadmap.md), "Platform",
 says what runs where.
 

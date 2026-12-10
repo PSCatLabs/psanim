@@ -11,7 +11,9 @@
 # itself, dpkg working from the downloaded files, is never killed: a dpkg
 # stopped half way would leave the system for the next step to trip on.
 # An attempt that runs out of time or fails is retried once; a second
-# failure fails the step. Runs as root (a container) or through sudo.
+# failure fails the step; when the last attempt ran out of time the error
+# starts "install timed out:", which ci-rerun.yml reads as a reason to
+# rerun the run once (#547). Runs as root (a container) or through sudo.
 #
 #   bash scripts/ci_install_ffmpeg.sh
 #
@@ -30,7 +32,7 @@ updated=
 fetch() {
   if [ -z "$updated" ]; then
     "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
-      timeout -k 10 "$update_s" "${apt[@]}" update || return 1
+      timeout -k 10 "$update_s" "${apt[@]}" update || return
     updated=1
   fi
   "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
@@ -38,16 +40,24 @@ fetch() {
     "${packages[@]}"
 }
 
+rc=1
 for attempt in 1 2; do
   start=$SECONDS
-  if fetch; then
+  fetch
+  rc=$?
+  if [ "$rc" = 0 ]; then
     echo "ffmpeg: fetched in $((SECONDS - start)) s (attempt $attempt)"
     "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
       "${apt[@]}" install -y --no-install-recommends "${packages[@]}" || exit 1
     ffmpeg -version | head -1
     exit 0
   fi
-  echo "::warning::apt could not fetch ffmpeg in time (attempt $attempt, $((SECONDS - start)) s; limits ${update_s} s update, ${download_s} s download)"
+  echo "::warning::apt could not fetch ffmpeg (attempt $attempt, $((SECONDS - start)) s, exit $rc; limits ${update_s} s update, ${download_s} s download)"
 done
-echo "::error::apt could not fetch ffmpeg after two attempts"
+# Ran out of time: timeout's 124, or 137 when it had to kill (-k).
+if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+  echo "::error::install timed out: apt could not fetch ffmpeg in two attempts, the last out of time"
+else
+  echo "::error::apt could not fetch ffmpeg after two attempts"
+fi
 exit 1

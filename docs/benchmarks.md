@@ -319,6 +319,32 @@ download 240 s and tries once more when either runs out, so a slow mirror
 costs at most about 12 minutes before the step fails; not yet measured on
 a slow run.
 
+The same mirror held `wasm-smoke`'s browser install (`playwright install
+--with-deps chromium webkit`, which runs apt for the browsers' system
+libraries) to the job's 30-minute limit once (#547). Of the 116 runs of
+that step from 2026-12-09 06:34, when the browser checks landed, to
+2026-12-10 16:00 (its first name, "Chromium and its system libraries",
+included; not the six installs of a one-off trial run), 113 passed: 24 s
+at the median, 44 s at p90, 62 s at p95, 261 s at the most, 2 over two
+minutes. Three failed. Run 48579311632 (main at e4cbfe2) fetched packages
+at tens of kB/s for 29 minutes until the job's limit cancelled it.
+48464197344 and 48518305039 failed in 2 s: their `apt-get update` read
+no Ubuntu source at all (no mirror list, only packages.microsoft.com), so
+apt found none of the packages; both ran on runner image ubuntu-26.04
+20261207.23.1, which other runs that day used without trouble. All three
+passed on a second attempt, on another runner. Installing the
+`playwright` package itself took 1 to 3 s in all 116 runs. Since #547 the
+step runs `scripts/ci_install_playwright.sh`: Playwright's package list
+for the runner's Ubuntu, `apt-get update` in 60 s and the download in
+240 s, then the browsers (a no-op when the cache has them; 16 to 20 s
+each cold in PR #503's runs) in 150 s, each tried once more; at most
+about 15 minutes before it fails. And `ci-rerun.yml` reruns a run once
+when the only thing wrong besides a job that never started is an install
+step whose last attempt ran out of time (this one, or `test`'s
+`ffmpeg`): 48579311632 would have been rerun. The fast failure is not
+covered: a retry on the same runner reads the same sources, and
+`ci-rerun.yml` leaves a fast install failure alone.
+
 **Caches.** Swatinem/rust-cache restored an exact key nearly every time
 (the sampled logs say "full match: true"): its post-job step, which
 saves only under a new key, took 3 s or more in 39 of 1273 CI jobs (3%). The
