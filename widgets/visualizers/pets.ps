@@ -12,9 +12,10 @@
 %                  followed
 %   16 beats       the formation changes (16 audiopattern): all together,
 %                  a wave rippling down the line, partners (pairs lean in,
-%                  hold hands, hearts float up), a parade (hands linked, a
-%                  step a beat, walking off one edge and back on the other;
-%                  they walk home over the next eight beats)
+%                  hold hands, hearts float up), a parade (the line closes
+%                  up, hands linked, and walks a step a beat, turning
+%                  before the end pets reach the edges; it opens out
+%                  again over the next two beats)
 %   the spectrum   lights the dance floor's tiles, a band a column
 %   beats          send notes floating up (hearts, when in pairs)
 %   the treble     sparkles in the air
@@ -97,16 +98,45 @@ ifelse
 } def
 
 % ---- where they stand ----------------------------------------------------
-% The parade: a step of 15 px a beat, 16 in the parade and 8 more in the
-% pattern after it, which brings everyone home (24 x 15 = 360, the lap).
-% e is how far through its step the newest beat's walk is.
+% The parade: over its first beat the line closes up (60 px apart to 48),
+% then walks a step of 15 px a beat: two to the right, four left, four
+% right, four left and one back, turning 30 px either side of the middle
+% so the end pets stay on the stage. Over the first two beats of the
+% pattern after it, the line opens out and walks the last 15 px home.
+% e is how far through its step the newest beat's walk is; pq the beats
+% into the parade (0 to 16, 16 to 18 opening out), -1 outside it.
 /pstep 15 def
-/pshift {
-  /e quiet { 1 } { since bl 0.55 mul div 0 max 1 min /cubic-inout ease } ifelse def
-  form 3 eq { kin e add pstep mul } {
-    form 0 eq pat 0 gt and kin 8 lt and { kin e add 16 add pstep mul dup 360 ge { pop 0 } if } { 0 } ifelse
+/pgap 48 def
+% k pdir d: the way the parade's step k walks (1 right, -1 left, 0 still)
+/pdir {
+  /pk exch def
+  pk 1 lt pk 16 ge or { 0 } {
+    pk 0.5 sub 8 div dup floor sub dup 0.25 ge exch 0.75 lt and { -1 } { 1 } ifelse
   } ifelse
 } def
+/pwalk {
+  /e quiet { 1 } { since bl 0.55 mul div 0 max 1 min /cubic-inout ease } ifelse def
+  /pq form 3 eq { kin e add } {
+    form 0 eq pat 0 gt and kin 2 lt and { kin e add 16 add } { -1 } ifelse
+  } ifelse def
+  % the gap between pets
+  /gap pq 0 lt { 60 } {
+    pq 1 lt { 60 pgap sub pq mul neg 60 add } {
+      pq 16 lt { pgap } { pq 16 sub 2 div 60 pgap sub mul pgap add } ifelse
+    } ifelse
+  } ifelse def
+  % how far right the line is, and how it leans into the walk
+  /sh pq 1 lt { 0 } {
+    pq 16 lt {
+      pq 1 sub 8 div dup floor sub
+      dup 0.25 lt { 4 mul } { dup 0.75 lt { 4 mul 2 exch sub } { 4 mul 4 sub } ifelse } ifelse
+      pstep 2 mul mul
+    } { pq 16 sub 2 div 1 min 1 sub pstep mul } ifelse
+  } ifelse def
+  /walklean pq 0 lt { 0 } { kin 1 sub pdir 1 e sub mul kin pdir e mul add 0.06 mul } ifelse def
+} def
+% i petx x: where pet i stands, before partners close in
+/petx { 2.5 sub gap mul 180 add sh add } def
 % partners close in over the first beat of the pairs pattern
 /pclose {
   form 2 eq {
@@ -159,8 +189,10 @@ ifelse
     } if
     form 3 eq {
       % the parade: arms out, hands linked, leaning into the walk
-      /ArmL 88 pset /ArmR 88 pset
-      dup /Lean get 0.3 mul 0.06 add /Lean exch pset
+      % (the end pets' outer hands, holding no one, stay down)
+      pi 0 eq { 18 } { 88 } ifelse /ArmL exch pset
+      pi 5 eq { 18 } { 88 } ifelse /ArmR exch pset
+      dup /Lean get 0.3 mul walklean add /Lean exch pset
     } if
     % the head's sway in time with the beat
     dup /Lean get sway 0.05 mul add /Lean exch pset
@@ -378,7 +410,7 @@ ifelse
       /nx pi 2 idiv 120 mul 60 add def
       /kind 2 def
     } {
-      /nx pi 60 mul 30 add pshift add dup 360 ge { 360 sub } if bi 7 add hash01 16 mul 8 sub add def
+      /nx pi petx bi 7 add hash01 16 mul 8 sub add def
       /kind bi 2 mod def
     } ifelse
     nx age 300 mul sin 4 mul add  112 age 28 mul add  kind  1 age 1.8 div dup mul sub  rising
@@ -409,38 +441,33 @@ ifelse
 /links {
   form 3 eq quiet not and {
     /hy floory pp0 /Hop get cy add 0.1 sub S mul add def
-    % let go as they settle, before their arms come down
     % reaching from each hand: let go as they settle, joined as they wake
     /lu 1 settle 4 mul sub 0 max wake dup mul mul 0.3 sub 0.7 div def
+    /reach gap 44 sub 2 div lu mul def
     0.3 S mul setlinewidth 1 setlinecap
-    0 1 5 { /i exch def
-      /xa i 60 mul 30 add sh add def
-      [0 -360] { /dx exch def
+    lu 0 gt {
+      0 1 4 { /i exch def
+        /xa i petx def
         species i get /Body get 0.9 scale3 setrgbcolor
-        lu 0 gt {
-          xa dx add 22 add hy moveto 8 lu mul 0 rlineto stroke
-          species i 1 add 6 mod get /Body get 0.9 scale3 setrgbcolor
-          xa dx add 38 add hy moveto -8 lu mul 0 rlineto stroke
-        } if
-      } forall
-    } for
+        xa 22 add hy moveto reach 0 rlineto stroke
+        species i 1 add get /Body get 0.9 scale3 setrgbcolor
+        xa gap add 22 sub hy moveto reach neg 0 rlineto stroke
+      } for
+    } if
   } if
 } def
 
 /panel {
   dancefloor
+  pwalk
   quiet not { sparkles notes } if
-  /sh pshift def
   /cl pclose def
   /pp0 0 petpose def
   links
   0 1 5 { /i exch def
     /pose i 0 eq { pp0 } { i petpose } ifelse def
-    /x i 60 mul 30 add sh add cl 7 mul i 2 mod 0 eq { 1 } { -1 } ifelse mul add def
-    x 360 ge { /x x 360 sub def } if
+    /x i petx cl 7 mul i 2 mod 0 eq { 1 } { -1 } ifelse mul add def
     x pose i drawpet
-    x 332 gt { x 360 sub pose i drawpet } if
-    x 28 lt { x 360 add pose i drawpet } if
     % a z once the eyes have shut, coming in as they drop off
     /za quiet { 1 } { settle 0.6 sub 2.5 mul 0 max } ifelse def
     za 0 gt {
