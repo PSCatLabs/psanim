@@ -449,6 +449,127 @@ fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
     assert!(strings(&json, "warnings").is_empty(), "{json}");
 }
 
+/// Ten seconds at 10 frames a second. A reel of two clips, the first CLIP
+/// seconds long and drawing until CUT, the second drawing from GAP; and a
+/// storyboard of BEATS, whose starts `check` also looks around.
+const EDGES: &str = "
+[ BEATS ] storyboard
+<< /Size [320 240] /Duration 10 /FPS 10 /Background [1 1 1] STEP >> animation
+/step { } def
+/first-clip { 0 CUT { 0.9 0.3 0.2 setrgbcolor 50 50 200 100 rectfill } during } def
+/second-clip { GAP 99 { 0.2 0.6 0.9 setrgbcolor 60 60 200 100 rectfill } during } def
+/film [ [CLIP /first-clip] [99 /second-clip] ] def
+/scene { film reel } def";
+
+/// Two beats, /a lasting LEN seconds and drawing until CUT, /b drawing from
+/// GAP.
+const BEAT_EDGES: &str = "
+[ /a LEN /b 99 ] storyboard
+<< /Size [320 240] /Duration 10 /FPS 10 /Background [1 1 1] STEP >> animation
+/step { } def
+/scene {
+  /a { 0 CUT { 1 0 0 setrgbcolor 50 50 200 100 rectfill } during } inbeat
+  /b { GAP 99 { 0 1 0 setrgbcolor 60 60 200 100 rectfill } during } inbeat
+} def";
+
+/// The `blank frame` warnings `check --sweep 0` gives for `src`, as a pure
+/// and as a stateful movie, after making sure no sample is `frame` (so only
+/// the look around a start can find it).
+fn blank_warnings(name: &str, src: &str, frame: u64) -> Vec<Vec<String>> {
+    ["", "/Step /step"]
+        .iter()
+        .map(|step| {
+            let json = run(name, &src.replace("STEP", step), &["--sweep", "0"]);
+            assert!(
+                json["samples"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|s| s["frame"] != frame),
+                "{name}: {json}"
+            );
+            strings(&json, "warnings")
+                .into_iter()
+                .filter(|w| w.starts_with("blank frame"))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_blank_frame_at_a_clip_start_near_a_beat_start_is_found() {
+    // (beats, clip length, blank frame, the clip start the warning names):
+    // a clip starting two frames after a beat start, whose look the beat's
+    // does not cover, and two frames before one.
+    for (beats, clip, frame, at) in [
+        ("/a 1 /b 9", "1.2", 12, "1.20s"),
+        ("/a 1.2 /b 8.8", "1", 10, "1.00s"),
+    ] {
+        let src = EDGES
+            .replace("BEATS", beats)
+            .replace("CLIP", clip)
+            .replace("CUT", "99")
+            .replace("GAP", "0.05");
+        for warnings in blank_warnings("near_beat", &src, frame) {
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].starts_with(&format!("blank frame [{frame}]"))
+                    && warnings[0].contains(&format!("where a reel's clip starts at {at}")),
+                "{beats} {clip}: {warnings:?}"
+            );
+        }
+    }
+    // A clip starting one frame after a beat start, both looks finding the
+    // same blank frame: it is reported once.
+    let src = EDGES
+        .replace("BEATS", "/a 1 /b 9")
+        .replace("CLIP", "1.1")
+        .replace("CUT", "99")
+        .replace("GAP", "0.05");
+    for warnings in blank_warnings("one_frame_from_beat", &src, 11) {
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("blank frame [11]"), "{warnings:?}");
+    }
+}
+
+#[test]
+fn a_blank_frame_at_a_start_near_the_movie_s_ends_is_found() {
+    // (start, cut, gap, blank frame): a start on the second frame; on the
+    // third from last; and on the last, after a span cut short.
+    let cases = [
+        ("0.1", "99", "0.05", 1, "0.10s"),
+        ("9.8", "99", "0.05", 98, "9.80s"),
+        ("9.9", "9.75", "0", 98, "9.90s"),
+    ];
+    for (start, cut, gap, frame, at) in cases {
+        let src = EDGES
+            .replace("BEATS", "/a 99")
+            .replace("CLIP", start)
+            .replace("CUT", cut)
+            .replace("GAP", gap);
+        for warnings in blank_warnings("clip_edge", &src, frame) {
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].starts_with(&format!("blank frame [{frame}]"))
+                    && warnings[0].contains(&format!("where a reel's clip starts at {at}")),
+                "clip at {start}: {warnings:?}"
+            );
+        }
+        let src = BEAT_EDGES
+            .replace("LEN", start)
+            .replace("CUT", cut)
+            .replace("GAP", gap);
+        for warnings in blank_warnings("beat_edge", &src, frame) {
+            assert!(
+                warnings.len() == 1
+                    && warnings[0].starts_with(&format!("blank frame [{frame}]"))
+                    && warnings[0].contains(&format!("where storyboard beat /b starts at {at}")),
+                "beat at {start}: {warnings:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_held_component_s_reel_is_found_once() {
     // Held after its run, the component's clock stops while the movie's

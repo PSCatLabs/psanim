@@ -1020,11 +1020,18 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // for every frame since the last sample: render_ms divides that out, so
     // the figure is the cost of one frame.)
     let last = end - 1;
+    // The frames looked at around a beat or clip start `f`: two either side,
+    // cut to the range. A start on the range's first frame has no boundary
+    // in it; one after that is looked at, since a blank frame with a
+    // drawing frame on both sides can still be in the range.
+    let looked_around = |f: u64| f > first && f < end;
+    let window_from = |f: u64| f.saturating_sub(2).max(first);
     let mut scan = scan::Scanner::new(&movie, matte, last);
     // The frames around each storyboard beat start, where one beat ends and
     // the next begins: a frame that neither draws is found there without
     // `--all` (which looks at every frame anyway). The first beat starts
-    // the film, so it has no boundary.
+    // the film, so it has no boundary. A start near either end of the range
+    // is looked at in the frames of the range around it.
     let beat_starts: Vec<(u64, &psanim::Beat)> = if c.has("all") {
         Vec::new()
     } else {
@@ -1032,7 +1039,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             .iter()
             .filter_map(|b| {
                 let f = (b.start * meta.fps - 1e-6).ceil().max(0.0) as u64;
-                (f > first + 1 && f + 2 < end).then_some((f, b))
+                looked_around(f).then_some((f, b))
             })
             .take(MAX_BEATS)
             .collect()
@@ -1056,7 +1063,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         beat_starts
             .iter()
             .enumerate()
-            .map(|(i, (f, _))| Reverse((f - 2, Job::Beat(i), f - 2))),
+            .map(|(i, (f, _))| Reverse((window_from(*f), Job::Beat(i), window_from(*f)))),
     );
     // `--sweep N`: exactly N stretches, with no time limit, so a scan the
     // report names can be repeated on any machine. The looks around the beat
@@ -1067,7 +1074,9 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let mut beats_skipped = 0;
     // Where a reel starts a clip, found as the frames that draw it are
     // rendered (`Movie::reel_joins`): the frame, the time it starts, and the
-    // frames around it. A clip start near a beat start is looked at there.
+    // frames around it. A clip start on a beat start's frame is looked at
+    // there; a clip start near one has frames of its own the beat's look
+    // does not reach, and a blank frame both looks find is reported once.
     if !c.has("all") {
         movie.set_join_check(true);
     }
@@ -1089,8 +1098,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 at = at.max(key);
                 let started = Instant::now();
                 let f = beat_starts[i].0;
-                scan.window(&mut movie, f - 2, f + 2, None)?;
-                for k in f - 2..=f + 2 {
+                scan.window(&mut movie, key, f + 2, None)?;
+                for k in key..=f + 2 {
                     if let Some(cached) = scan.get(k) {
                         let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
                         beat_frames[i].push((k, cached.time, blank));
@@ -1106,8 +1115,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 at = at.max(key);
                 let started = Instant::now();
                 let f = joins[i].frame;
-                scan.window(&mut movie, f - 2, f + 2, None)?;
-                for k in f - 2..=f + 2 {
+                scan.window(&mut movie, key, f + 2, None)?;
+                for k in key..=f + 2 {
                     if let Some(cached) = scan.get(k) {
                         let blank = raster::stats(&cached.flat, w, h).coverage < BLANK_COVERAGE;
                         joins[i].frames.push((k, cached.time, blank));
@@ -1171,9 +1180,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         let found = movie.reel_joins();
         for &t in found.iter().skip(joins_seen) {
             let f = (t * meta.fps - 1e-6).ceil().max(0.0) as u64;
-            let new = f > first + 1
-                && f + 2 < end
-                && !beat_starts.iter().any(|(b, _)| b.abs_diff(f) <= 2)
+            let new = looked_around(f)
+                && !beat_starts.iter().any(|(b, _)| *b == f)
                 && !joins.iter().any(|j| j.frame == f);
             if !new {
                 continue;
@@ -1184,7 +1192,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             }
             // A movie with history cannot go back to a clip start it has
             // passed before a frame drew the reel.
-            if meta.mode != psanim::Mode::Pure && f - 2 < at {
+            if meta.mode != psanim::Mode::Pure && window_from(f) < at {
                 joins_passed += 1;
                 continue;
             }
@@ -1193,7 +1201,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
                 time: t,
                 frames: Vec::new(),
             });
-            jobs.push(Reverse((f - 2, Job::Join(joins.len() - 1), f - 2)));
+            let from = window_from(f);
+            jobs.push(Reverse((from, Job::Join(joins.len() - 1), from)));
         }
         joins_seen = found.len();
     }
@@ -1341,8 +1350,12 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             list.last().map_or(k0, |b| b.0) + 1
         )
     };
+    // Blank frames a beat start's look found, which a clip start's look
+    // near it does not report again.
+    let mut beat_blanks: Vec<u64> = Vec::new();
     for (i, frames) in beat_frames.iter().enumerate() {
         let blank = gap(frames);
+        beat_blanks.extend(blank.iter().map(|b| b.0));
         let Some(&(_, t0)) = blank.first() else {
             continue;
         };
@@ -1362,7 +1375,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
         ));
     }
     for j in &joins {
-        let blank = gap(&j.frames);
+        let mut blank = gap(&j.frames);
+        blank.retain(|(k, _)| !beat_blanks.contains(k));
         let Some(&(_, t0)) = blank.first() else {
             continue;
         };
