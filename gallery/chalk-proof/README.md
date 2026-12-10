@@ -32,7 +32,9 @@ time:
 - **Hatching with the side of the stick.** The shading uses `/Tilt` and
   `/Side`, so a stripe is a broad grainy mark rather than a line. Its
   ends are pulled in from the sides of the triangle by more than the
-  mark's half width, so it stays inside the lines, and `/Twice` (the
+  mark's half width, so it stays inside the lines; the stripes start about
+  a fifth of the way out from the corner, so the shortest is still a
+  stripe after that and not a stub. `/Twice` (the
   film's own key, which `dcchalk` ignores) draws it a second time under
   another seed, which fills the gaps one pass leaves. The tilted square's
   sides use a steady hand (`/Hand 0.15`), so they stay straight.
