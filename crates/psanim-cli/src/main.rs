@@ -8,6 +8,7 @@ mod args;
 mod atomic;
 mod encode;
 mod group;
+mod interrupt;
 mod mcp;
 mod scan;
 mod text;
@@ -166,6 +167,11 @@ fn main() -> ExitCode {
     if command == "mcp" {
         return mcp::run(rest);
     }
+    // The commands that write outputs stop cleanly on Ctrl-C: no temporary
+    // file is left and no target is touched (#449).
+    if matches!(command.as_str(), "frame" | "sheet" | "render" | "catalog") {
+        interrupt::install();
+    }
     let result = match command.as_str() {
         "help" | "--help" | "-h" => {
             out!("{HELP}");
@@ -188,11 +194,17 @@ fn main() -> ExitCode {
         ))),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            interrupt::exit_if_caught();
+            ExitCode::SUCCESS
+        }
         Err(fail) => {
             let (code, body) = failure(&fail);
             if json_errors {
                 outln!("{body}");
+            } else if interrupt::caught() {
+                // Where the movie was when Ctrl-C came is no error of its own.
+                eprintln!("psanim: interrupted; an output not finished was left as it was");
             } else {
                 match &fail {
                     Fail::Usage(m) => eprintln!("psanim: {m}"),
@@ -204,6 +216,7 @@ fn main() -> ExitCode {
                     Fail::Output(m) => eprintln!("psanim: {m}"),
                 }
             }
+            interrupt::exit_if_caught();
             ExitCode::from(code)
         }
     }
@@ -1700,6 +1713,7 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
             .unwrap_or_else(|| PathBuf::from("catalog_sheet.png"));
         let opts = Options {
             scale: Scale::Width(thumb),
+            interrupt: Some(interrupt::flag()),
             ..Options::default()
         };
         let mut stills = Vec::new();

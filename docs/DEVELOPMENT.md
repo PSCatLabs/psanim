@@ -538,6 +538,11 @@ built; `docs/roadmap.md` ranks it.
 - `MAX_OUTPUT` truncates printed text at 64 KB per collection. The text
   then ends with `[output truncated at 64 KB]` and `--json` says
   `"output_truncated": true`.
+- A `scripts/build_gallery.sh` run killed outright (SIGKILL, a crash,
+  not Ctrl-C) can leave a hidden `.psanim-PID-N.tmp...` file or directory
+  in `site/gallery/<name>/` or beside any other output; it is safe to
+  delete once that process is gone (`docs/cli.md` says how outputs are
+  written).
 - Dropping a `Movie` from thread-local teardown panics (a PSCat interner
   ordering issue; documented in the PSCat note). `psanim-wasm`'s test
   unloads explicitly.

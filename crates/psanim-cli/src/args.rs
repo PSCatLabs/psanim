@@ -244,7 +244,8 @@ impl Common {
                 .and_then(|f| f.parent())
                 .filter(|d| !d.as_os_str().is_empty())
                 .map(Path::to_path_buf),
-            interrupt: None,
+            // Raised by Ctrl-C while a command that writes runs.
+            interrupt: Some(crate::interrupt::flag()),
             clock: Some(clock),
         })
     }
