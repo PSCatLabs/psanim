@@ -318,9 +318,11 @@
   0.02 0.05 0.08 setrgbcolor 92 340 116 20 5 rr fill
   0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 92 340 116 20 5 rr stroke
   /bt beatenT 0 ge { now beatenT sub } { -1 } ifelse def % his name, bright as he rises
-  /Helvetica-Bold 6.5 selectfont
-  bt arrive ge { 1 0.85 0.55 } { 0.45 0.7 0.7 } ifelse setrgbcolor
-  kingname dup stringwidth pop 2 div 150 exch sub 365 moveto show
+  /Helvetica-Bold 8.5 selectfont                          % large and light on a dark edge, to read over the water
+  kingname dup stringwidth pop 2 div 150 exch sub 366.5 moveto
+  gsave dup false charpath 0.01 0.03 0.05 setrgbcolor 2.2 setlinewidth 1 setlinejoin stroke grestore
+  bt arrive ge { 1 0.85 0.55 } { 0.88 0.98 0.95 } ifelse setrgbcolor
+  show
   /Helvetica-Bold 7 selectfont 0.6 0.9 0.88 setrgbcolor 97 349 moveto (LV) show
   /Helvetica-Bold 9 selectfont 108 348.5 moveto level 3 string cvs show
   /full health level 1 sub 12 mul add def
