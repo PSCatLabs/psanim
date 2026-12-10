@@ -13,7 +13,8 @@ The player's checks in real browsers are not in CI: `scripts/build_wasm.sh && no
 scripts/browser_smoke.mjs chromium webkit safari` (or `firefox`; the script's
 header says what it needs, and [Browser](wasm.md) what was last run). What CI
 runs of it, in headless Chromium, is the playground's library examples
-(`--playground`, [Browser](wasm.md)).
+(`--playground`, [Browser](wasm.md)), with a Playwright version pinned in
+`ci.yml` ([DEVELOPMENT.md](DEVELOPMENT.md), "Moving the Playwright pin").
 
 `--release` matters: the tests render thousands of frames.
 

@@ -290,6 +290,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the browser engine
         run: scripts/build_wasm.sh
+      # Pinned (#498), as release.yml's `wasm` job pins it: the size budget
+      # gzips the module with Node's zlib, so every run measures with the same one.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Node version
         run: node --version
       - name: Smoke test in Node
@@ -304,6 +309,8 @@ jobs:
       # with the engine just built and every library example in it.
       - name: Playground page
         run: python3 scripts/playground_check.py --site out/playground
+      # Pinned by hand; move it in a pull request of its own
+      # (docs/DEVELOPMENT.md, "Moving the Playwright pin").
       - name: Playwright
         env:
           PLAYWRIGHT_VERSION: "1.65.2"

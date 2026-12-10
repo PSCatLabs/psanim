@@ -362,6 +362,11 @@ jobs:
           rustup default "$RELEASE_TOOLCHAIN"
       - name: Build the browser engine
         run: scripts/build_wasm.sh
+      # The Node ci.yml's `wasm-smoke` pins (#498): the size budget gzips
+      # with Node's zlib, so CI and the release measure with the same one.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Smoke test in Node
         run: node scripts/wasm_smoke.mjs
       # The npm package (#205), packed once here: the `publish` job publishes
