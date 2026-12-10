@@ -149,7 +149,8 @@ ifelse
 } def
 % i petx x: where pet i stands, before partners close in
 /petx { 2.5 sub gap mul 180 add sh add } def
-% partners close in over the first beat of the pairs pattern
+% partners close in over the first beat of the pairs pattern, and part as
+% the parade's line forms
 /pclose {
   form 2 eq {
     kin 0 gt quiet or { 1 } { since 0.4 div 0 max 1 min /cubic-out ease } ifelse
@@ -467,7 +468,7 @@ ifelse
     % reaching once the arms are nearly out as the line forms, and letting
     % go before they come down as it ends (there a stub under 1 px is not drawn)
     /lu 1 settle 4 mul sub 0 max wake dup mul mul 0.3 sub 0.7 div
-      pin { tu 0.5 sub 0.5 div 0 max mul } if pout { 1 tu 0.5 div sub 0 max mul } if def
+      pin { tu 0.5 sub 0.5 div 0 max mul } if pout { 1 ta 0.35 div sub 0 max mul } if def
     0.3 S mul setlinewidth 1 setlinecap
     lu 0 gt {
       0 1 4 { /i exch def
