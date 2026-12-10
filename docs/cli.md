@@ -200,7 +200,9 @@ psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice 
   the tick, and never before the frame that first shows what the tick
   did, the rule a live host follows (`docs/audio.md`, "Live"). So a sound
   is never ahead of its picture and at most a frame behind it, and
-  sounds a tick apart stay a tick apart. With the step rate equal to
+  sounds a tick apart stay a tick apart, unless one waits for its frame
+  (frames faster than ticks, at a rate that does not divide into theirs,
+  as 10 ticks a second filmed at 24). With the step rate equal to
   the frame rate (the default), it is on that frame exactly. A
   persistent movie's tick paints the frame at its own time, so its sound
   plays on that frame.

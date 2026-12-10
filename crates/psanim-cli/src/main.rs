@@ -777,9 +777,10 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let mut unsounded: Option<Error> = None;
     let rendered = render_frames_from(movie, &source, &opts, &frames, threads, |f: Rendered| {
         let mut said = f.sounds;
-        if f.index == first {
-            // What the first frame's catch-up ticks said past the outbox's
-            // limit is catch-up too, left out anyway.
+        if f.index == first && said.list.first().is_some_and(|s| s.catchup) {
+            // The outbox drops the oldest first, and the first frame's
+            // catch-up ticks run before its own: with a catch-up sound
+            // still kept, every sound dropped was catch-up, left out anyway.
             said.dropped = 0;
         }
         if let Err(e) = sounds.take(said, |t| place(t, f.time)) {
@@ -850,7 +851,9 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             Some(s) => Some(s.decode(mix::RATE).map_err(Fail::Output)?),
             None => None,
         };
-        let track = sounds.render(total as f64 / meta.fps, bed);
+        let track = sounds
+            .render(total as f64 / meta.fps, bed)
+            .map_err(Fail::Output)?;
         mixed = encoder
             .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE)
             .map_err(Fail::Output)?;
@@ -969,6 +972,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
 /// mono 32-bit float WAV, so a voice can be heard with no movie and no
 /// host. With no name, the voices and their options.
 fn cmd_voice(rest: &[String]) -> Result<(), Fail> {
+    // Ctrl-C leaves no temporary file behind (#449).
+    interrupt::install();
     let (mut name, mut output, mut rate, mut opts) = (None, None, None, None);
     let (mut json_out, mut quiet) = (false, false);
     let mut args = rest.iter();

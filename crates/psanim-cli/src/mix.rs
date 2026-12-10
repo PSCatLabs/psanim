@@ -48,10 +48,10 @@ pub fn place(t: f64, shown: f64, start: f64, fps: f64, tick_rate: f64, persisten
     ((t + lag).max(shown) - start).max(0.0)
 }
 
-/// A sound's samples: a built-in voice's (`psanim::voice`). A host's
-/// sound map of samples (#194) is looked up before the voices when it
-/// comes.
-fn resolve(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, String> {
+/// Whether a sound's name can be made: a built-in voice
+/// (`psanim::voice`). A host's sound map of samples (#194) is looked up
+/// before the voices when it comes.
+fn resolve(name: &str) -> Result<(), String> {
     if voice::info(name).is_none() {
         return Err(format!(
             "no voice is called /{name}: the built-in voices are {}",
@@ -61,8 +61,14 @@ fn resolve(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, String> 
                 .join(" ")
         ));
     }
+    Ok(())
+}
+
+/// A sound's samples at `/Gain 1` (the mix applies its gain, a plain
+/// scale, so one waveform serves every gain).
+fn synthesize(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, String> {
     let o = VoiceOptions {
-        gain: opts.gain,
+        gain: None,
         pitch: opts.pitch,
         length: opts.length,
         from: opts.from,
@@ -71,21 +77,20 @@ fn resolve(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, String> 
     voice::render(name, &o, rate).map_err(|e| format!("/{name}: {e}"))
 }
 
-/// A sound's name and the options its samples depend on (not `/Pan`,
-/// which the mix applies), as a key for the samples made once.
-type Key = (String, [u64; 5]);
+/// The most samples the waveform cache keeps (64 MB): past it the cache
+/// starts again, so a step whose pitch never repeats costs time, not
+/// memory.
+const CACHE_SAMPLES: usize = 16 << 20;
+
+/// A sound's name and the options its samples depend on (not `/Gain` or
+/// `/Pan`, which the mix applies), as a key for samples made once.
+type Key = (String, [u64; 4]);
 
 fn key(name: &str, o: &SoundOpts) -> Key {
     let bits = |v: Option<f64>| v.map_or(u64::MAX, f64::to_bits);
     (
         name.to_string(),
-        [
-            bits(o.gain),
-            bits(o.pitch),
-            bits(o.length),
-            bits(o.from),
-            bits(o.hold),
-        ],
+        [bits(o.pitch), bits(o.length), bits(o.from), bits(o.hold)],
     )
 }
 
@@ -94,19 +99,14 @@ fn key(name: &str, o: &SoundOpts) -> Key {
 struct Placed {
     /// Seconds from the render's first frame.
     at: f64,
-    /// Its samples, in [`Mix::samples`].
-    samples: usize,
-    /// −1 (left) to 1 (right).
-    pan: f64,
+    name: String,
+    opts: SoundOpts,
 }
 
 /// The sounds a render collects, frame by frame, and their mix.
 #[derive(Default)]
 pub struct Mix {
     placed: Vec<Placed>,
-    /// Each sound's samples, made once for each name and options.
-    samples: Vec<Vec<f32>>,
-    made: HashMap<Key, usize>,
     by_name: BTreeMap<String, u64>,
     /// Sounds of ticks run only to catch up: left out.
     catchup: u64,
@@ -131,23 +131,13 @@ impl Mix {
                 self.catchup += 1;
                 continue;
             }
-            let k = key(&name, &opts);
-            let samples = match self.made.get(&k) {
-                Some(&i) => i,
-                None => {
-                    let made =
-                        resolve(&name, &opts, RATE).map_err(|e| format!("sound at {t} s: {e}"))?;
-                    self.samples.push(made);
-                    self.made.insert(k, self.samples.len() - 1);
-                    self.samples.len() - 1
-                }
-            };
+            resolve(&name).map_err(|e| format!("sound at {t} s: {e}"))?;
+            *self.by_name.entry(name.clone()).or_insert(0) += 1;
             self.placed.push(Placed {
                 at: at(t),
-                samples,
-                pan: opts.pan.unwrap_or(0.0),
+                name,
+                opts,
             });
-            *self.by_name.entry(name).or_insert(0) += 1;
         }
         Ok(())
     }
@@ -181,19 +171,35 @@ impl Mix {
     /// sounds over `bed` (the soundtrack, interleaved stereo at the same
     /// rate, padded or cut to the length), then limited to [`CEILING`]. A
     /// sound still playing at the end fades out over its last 50 ms.
-    pub fn render(&self, seconds: f64, bed: Option<Vec<f32>>) -> Vec<f32> {
+    pub fn render(&self, seconds: f64, bed: Option<Vec<f32>>) -> Result<Vec<f32>, String> {
         let n = (seconds * f64::from(RATE)).round().max(0.0) as usize;
         let mut out = bed.unwrap_or_default();
         out.resize(2 * n, 0.0);
         let fade = ((FADE * f64::from(RATE)).round() as usize).clamp(1, n.max(1));
+        // Waveforms made once for each name and options, made as they are
+        // needed, the cache bounded (`CACHE_SAMPLES`).
+        let mut made: HashMap<Key, Vec<f32>> = HashMap::new();
+        let mut held = 0usize;
         for p in &self.placed {
-            let s = &self.samples[p.samples];
             let first = (p.at * f64::from(RATE)).round() as usize;
             if first >= n {
                 continue;
             }
+            let k = key(&p.name, &p.opts);
+            if !made.contains_key(&k) {
+                let samples = synthesize(&p.name, &p.opts, RATE)?;
+                if held + samples.len() > CACHE_SAMPLES {
+                    made.clear();
+                    held = 0;
+                }
+                held += samples.len();
+                made.insert(k.clone(), samples);
+            }
+            let s = &made[&k];
             let cut = first + s.len() > n;
-            let (left, right) = pan_gains(p.pan);
+            let gain = p.opts.gain.unwrap_or(1.0);
+            let (left, right) = pan_gains(p.opts.pan.unwrap_or(0.0));
+            let (left, right) = (left * gain, right * gain);
             for (i, &v) in s.iter().take(n - first).enumerate() {
                 let at = first + i;
                 let mut v = f64::from(v);
@@ -205,7 +211,7 @@ impl Mix {
             }
         }
         limit(&mut out, CEILING, RATE);
-        out
+        Ok(out)
     }
 }
 
@@ -349,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn catchup_sounds_are_left_out_and_voices_made_once() {
+    fn catchup_sounds_are_left_out_and_unknown_names_refused() {
         let mut m = Mix::default();
         let opts = SoundOpts {
             pitch: Some(440.0),
@@ -369,7 +375,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.len(), 3);
-        assert_eq!(m.samples.len(), 2);
         assert_eq!(m.names(), "/thud 1, /tick 2");
         assert_eq!(m.json(true)["catchup"], 1);
         let e = m
@@ -407,18 +412,29 @@ mod tests {
             |t| t + 0.25,
         )
         .unwrap();
-        let out = m.render(0.5, None);
+        let out = m.render(0.5, None).unwrap();
         assert_eq!(out.len(), 2 * 24_000);
         // Silence before 0.25 s, sound after.
         assert!(out[..2 * 12_000].iter().all(|&v| v == 0.0));
-        let click = &m.samples[0];
-        let tone = &m.samples[1];
+        let made = |name: &str, gain: f64| -> Vec<f32> {
+            psanim::voice::render(
+                name,
+                &VoiceOptions {
+                    gain: Some(gain),
+                    ..VoiceOptions::default()
+                },
+                RATE,
+            )
+            .unwrap()
+        };
+        let (click, tone) = (made("click", 0.4), made("tone", 0.4));
         let c = std::f64::consts::FRAC_1_SQRT_2;
         // The click is hard left; the tone is in the middle, 1/√2 each side.
         let i = 12_000 + 5;
+        // (/Gain applied by the mix, not the voice: equal to a float's rounding.)
         let want_r = (f64::from(tone[5]) * c) as f32;
-        assert!((out[2 * i + 1] - want_r).abs() < 1e-6);
-        assert!((out[2 * i] - (click[5] + (f64::from(tone[5]) * c) as f32)).abs() < 1e-6);
+        assert!((out[2 * i + 1] - want_r).abs() < 1e-5);
+        assert!((out[2 * i] - (click[5] + want_r)).abs() < 1e-5);
         // The 0.4 s tone runs past the end: faded to nothing by the last sample.
         assert!(out[2 * 23_999].abs() < 1e-3 && out[2 * 23_999 + 1].abs() < 1e-3);
         // Under the ceiling the mix is the plain sum, untouched.
@@ -429,10 +445,14 @@ mod tests {
     fn a_bed_is_kept_as_it_is_under_the_ceiling() {
         let m = Mix::default();
         let bed: Vec<f32> = (0..2000).map(|i| ((i % 7) as f32 - 3.0) / 10.0).collect();
-        let out = m.render(1000.0 / f64::from(RATE), Some(bed.clone()));
+        let out = m
+            .render(1000.0 / f64::from(RATE), Some(bed.clone()))
+            .unwrap();
         assert_eq!(out, bed);
         // Padded to the length.
-        let out = m.render(2000.0 / f64::from(RATE), Some(bed.clone()));
+        let out = m
+            .render(2000.0 / f64::from(RATE), Some(bed.clone()))
+            .unwrap();
         assert_eq!(&out[..2000], &bed[..]);
         assert!(out[2000..].iter().all(|&v| v == 0.0));
     }
