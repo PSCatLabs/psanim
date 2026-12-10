@@ -442,14 +442,13 @@ fn pluck(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
             soft
         })
         .collect();
-    // With no mean: the loop keeps a constant almost unchanged, which
-    // would sound as an offset and a step at the end.
-    let mean = line.iter().sum::<f64>() / m as f64;
-    for v in &mut line {
-        *v -= mean;
-    }
     let mut at = 0;
     let (mut prev, mut ap_x, mut ap_y) = (0.0, 0.0, 0.0);
+    // The loop keeps a constant almost unchanged, which would sound as an
+    // offset and a step at the end: a DC blocker (a zero at 0 Hz, a pole
+    // just inside it, about 20 Hz) takes it out of what is heard.
+    let r = 1.0 - std::f64::consts::TAU * 20.0 / sr;
+    let (mut dc_x, mut dc_y) = (0.0, 0.0);
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let y = line[at];
@@ -463,7 +462,9 @@ fn pluck(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
         if at == m {
             at = 0;
         }
-        out.push(y);
+        dc_y = y - dc_x + r * dc_y;
+        dc_x = y;
+        out.push(dc_y);
     }
     out
 }
@@ -842,6 +843,28 @@ mod tests {
                 );
                 assert_eq!(*x.last().unwrap(), 0.0, "{} at {rate}", v.name);
                 assert!(x.iter().all(|s| s.is_finite()));
+            }
+        }
+    }
+
+    #[test]
+    fn every_voice_sounds_at_its_highest_pitch() {
+        for rate in [8000u32, 44100, 48000] {
+            let top = (f64::from(rate) * 0.45 * 0.999).min(20000.0);
+            for v in VOICES {
+                let pitch = if v.name == "thud" { top / 1.8 } else { top };
+                let o = VoiceOptions {
+                    pitch: Some(pitch),
+                    from: Some(pitch * 0.5),
+                    ..Default::default()
+                };
+                let x = render(v.name, &o, rate).unwrap();
+                let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                assert!(
+                    (f64::from(peak) - level(v.name)).abs() < 1e-6,
+                    "{} at {pitch} Hz, {rate}: peak {peak}",
+                    v.name
+                );
             }
         }
     }
