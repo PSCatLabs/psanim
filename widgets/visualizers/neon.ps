@@ -21,7 +21,9 @@
 %                    three times a second) stutters between lit and nearly
 %                    out. The treble (bands 10 to 13) must jump above its
 %                    own mean over the last two seconds, so it is the same
-%                    at any level of song, or be very loud (on Maple Leaf Rag
+%                    at any level of song (only once the sound has played
+%                    two seconds: the first two, after a silence or at the
+%                    start, do not buzz, #530), or be very loud (on Maple Leaf Rag
 %                    some buzz shows in a quarter of the frames). A pure
 %                    function of the clock and the recorded past: no state.
 %   silence          (and no feed) the tubes are dim, all but one, which
@@ -214,9 +216,14 @@ compact 0 eq {
   on compact 0 eq and {
     /treb 0 10 1 13 { rawheld add } for 4 div def
     treb 0.12 gt {
+      % Only once the sound has played two seconds (#530): in the first two
+      % after a silence, or after the start, the mean is of little or
+      % nothing and any treble at all would buzz, so then only a very loud
+      % treble does.
       /tsum 0 def
       1 1 8 { 0.25 mul /ts exch def 10 1 13 { tnames exch get ts signalago tsum add /tsum exch def } for } for
-      /buzz treb tsum 32 div 1.0e-3 max div 1.15 sub 0.3 div  treb 0.45 sub 0.3 div  max  0 max 1 min fq mul def
+      /buzz 2 audiorise 1 ge { treb tsum 32 div 1.0e-3 max div 1.15 sub 0.3 div } { 0 } ifelse
+            treb 0.45 sub 0.3 div  max  0 max 1 min fq mul def
     } if
   } if
   /btube -1 def  /bflick 1 def
