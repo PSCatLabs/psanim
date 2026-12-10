@@ -6,7 +6,8 @@
 % and one ball flies up the rail at that power (a quick click is a soft
 % shot, to the left of the board; a fuller gauge carries it further
 % round the arc). Hold until the gauge is full and it fires a steady
-% stream at full power until you let go. Balls whip up the rail, over
+% stream at full power until you let go. Balls whip up the rail (a fast one
+% trails a comet of stardust), over
 % the arc and down through the brass nails: a fan of arcs over the display,
 % canopies over the windmills, gates at the pockets. The two side pockets pay
 % 10 balls, the start pocket under the display pays 3 and spins the three
@@ -186,6 +187,40 @@ compact 1 eq {
   pop
 } def
 
+/drawballs {                                              % m -> balls; a fast one whips a comet of stardust
+  dup /World get /Balls get {
+    aload pop pop /id_ exch def /vy_ exch def /vx_ exch def /by_ exch def /bx_ exch def
+    vx_ dup mul vy_ dup mul add 90000 gt {                % faster than 300 a second: up the rail, off a bumper
+      1 1 8 { /j exch def
+        /u j 0.0065 mul def
+        j 8 div dup 0.55 mul 1 exch sub exch 0.75 mul 1 exch sub 0.35 add 1 setrgbcolor  % white-gold to blue
+        0.6 j 0.065 mul sub setalpha
+        newpath bx_ vx_ u mul sub by_ vy_ u mul sub 3.3 j 0.3 mul sub 0 360 arc fill } for
+      1 0.95 0.7 setrgbcolor 0.8 setalpha 0.6 setlinewidth   % two twinkles in its wake
+      1 1 2 { /j exch def
+        /u j 0.014 mul def
+        /tx bx_ vx_ u mul sub [id_ j frame 4 idiv] hash01 3 mul add 1.5 sub def
+        /ty by_ vy_ u mul sub [id_ j frame 4 idiv 1] hash01 3 mul add 1.5 sub def
+        /tr [id_ j frame 4 idiv 2] hash01 1.2 mul 1 add def
+        newpath tx tr sub ty moveto tx tr add ty lineto tx ty tr sub moveto tx ty tr add lineto stroke } for
+      1 setalpha } if
+    bx_ by_ 2 index /Skin get /ball get exec
+  } forall
+  dup /Flights get {                                      % won balls, from their pocket to the spout (as the default skin)
+    1 index begin
+      aload pop /.oy exch def /.ox exch def now exch sub FlightTime div 0 max 1 min /.u exch def
+      /.u .u .u mul 0.6 mul .u 0.4 mul add def
+      /.v 1 .u sub def
+      /.x .v .v mul .ox mul 2 .u .v mul mul .ox mul add .u .u mul 180 mul add def
+      /.y .v .v mul .oy mul 2 .u .v mul mul 112 mul add .u .u mul 88 mul add def
+      1 0.8 0.3 setrgbcolor 0.3 setalpha .x .y 5.5 0 360 arc fill 1 setalpha
+      .x .y
+    end
+    2 index /Skin get /ball get exec
+  } forall
+  pop
+} def
+
 /rr {                                                     % x y w h r  rr  -   a rounded rectangle path
   /r_ exch def /h_ exch def /w_ exch def /y_ exch def /x_ exch def
   newpath x_ r_ add y_ moveto
@@ -216,7 +251,7 @@ compact 1 eq {
   /OnPocket { /Role get /start eq { holds 4 lt { /holds holds 1 add def } if } if pop }
   /OnTick { reels }
   /Busy { pop spinning holds 0 gt or }
-  /Skin << /decor { drawstars } /feature { drawreels } /overlay { drawparticles } >>
+  /Skin << /decor { drawstars } /feature { drawreels } /balls { drawballs } /overlay { drawparticles } >>
 >> pachinkonew def
 
 /step { m pachinkostep } def
