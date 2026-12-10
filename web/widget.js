@@ -159,7 +159,8 @@ export class PsAnimWidget extends HTMLElement {
     this.shape = null;              // fill: { own, takes } of the program as it is (openMovie)
     this.boxAspect = null;          // fill: the Aspect the movie was opened with for its box, or null
     this.signals = new Map();       // the page's own signals, kept across reopens
-    this.texts = new Map();         // and its text signals (null: forgotten)
+    this.texts = new Map();         // and its text signals, kept across reopens
+    this.textClears = new Set();    // texts forgotten, to clear in the next frame only
     this.eventNames = new Set();    // event tracks used so far
     this.pointer = { x: 0, y: 0, down: 0, hover: 0, key: 0 };
     this.page = null;               // the pointer on the page (client coordinates), once it moved
@@ -444,9 +445,15 @@ export class PsAnimWidget extends HTMLElement {
   /** Set a text signal the program reads with `/name (default) textsignal`;
    * it holds until set again. null forgets it: the word gives its default. */
   setText(name, text) {
-    const value = text == null ? null : String(text);
-    if (this.texts.has(name) && this.texts.get(name) === value) return;
-    this.texts.set(name, value);
+    if (text == null) {
+      if (!this.texts.delete(name)) return;
+      this.textClears.add(name);
+    } else {
+      const value = String(text);
+      if (this.texts.get(name) === value) return;
+      this.texts.set(name, value);
+      this.textClears.delete(name);
+    }
     this.dirty = true;
   }
 
@@ -799,7 +806,10 @@ export class PsAnimWidget extends HTMLElement {
     const generation = this.generation;
     this.inflight = true;
     const driver = this.driver;
-    this.#guard(driver.frame(at, signals, readings, audio, [...this.texts]), "a frame")
+    // The texts held, and each one forgotten since the last frame, once.
+    const texts = [...this.texts, ...[...this.textClears].map((name) => [name, null])];
+    this.textClears.clear();
+    this.#guard(driver.frame(at, signals, readings, audio, texts), "a frame")
       .then((r) => {
         if (generation !== this.generation) return;
         if (r.slept) {

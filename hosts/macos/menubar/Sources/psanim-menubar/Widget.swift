@@ -38,7 +38,7 @@ final class Widget: NSObject, NSPopoverDelegate {
     }
     private let t0 = CACurrentMediaTime()
     private var signals: [String: Double] = [:]
-    /// Text signals (`textsignal`): a file feed's agent labels.
+    /// Text signals (`textsignal`), given to every surface each frame.
     private var texts: [String: String] = [:]
     private var feedErrors: [String: String] = [:]
     /// Signals with nothing to read (a Mac with no battery): left unset,
@@ -291,10 +291,6 @@ final class Widget: NSObject, NSPopoverDelegate {
         fileFeeds[name] = f
         for (k, v) in f.tracker.signals(prefix: name, now: now) where signals[k] != v {
             signals[k] = v
-            changed = true
-        }
-        for (k, v) in f.tracker.texts(prefix: name) where texts[k] != v {
-            texts[k] = v
             changed = true
         }
         if changed { markAllDirty() }

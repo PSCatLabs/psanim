@@ -14,9 +14,6 @@
 %   agents.ran.K       the seconds it ran, start to last stop (set already
 %                      while its stop is held; this widget reads it once
 %                      the slot is finished)
-% the text signal (`textsignal`)
-%   agents.label.K     slot K's agent: its launch's short description, else
-%                      its type (empty for an empty slot)
 % and the event tracks agents.start and agents.finish.
 %
 % /Compact 1 (the menu bar): an orb. Idle, a quiet grey ring. Working, an
@@ -30,9 +27,8 @@
 % /Compact 0 (the panel): a card with the count, and a lane for each slot.
 %   A lane is a timeline: its right end is now, its left end the scale's
 %   start (1, 2, 5, 10, 15, 30, 60 or 120 minutes ago, long enough for the
-%   oldest agent shown), labelled above its line with what the agent is
-%   doing (agents.label.K, cut with an ellipsis to fit), and an agent's bar
-%   runs from when it started to now while it works, with a breathing token at its head, and to when it
+%   oldest agent shown), and an agent's bar runs from when it started to
+%   now while it works, with a breathing token at its head, and to when it
 %   stopped once it finished, with a check mark there. The lane says how
 %   long it has run ("running m:ss") or ran ("ran m:ss"); a finished
 %   agent's lane is bright while it is among the finished of the last
@@ -68,24 +64,6 @@ ifelse
   cx0 cw 0.55 mul add cy0 cw 0.62 mul add lineto stroke grestore } def
 /ring { 0 360 arc stroke } def
 /clip01 { 0 max 1 min } def
-% (text) w fitw -> (text)     the text, or as much of it as fits in w with
-% an ellipsis after it, cut between UTF-8 characters, in the current font
-/ellipsis (\342\200\246) def
-/fitw { /fw exch def /fs exch def
-  fs stringwidth pop /sw exch def
-  sw fw le { fs } {
-    % start near the fit and step back one character at a time
-    /fn fs length fw mul sw div cvi 1 add fs length min def
-    { fn 0 le { exit } if
-      /fn fn 1 sub def
-      { fn 0 le { exit } if
-        fs fn get dup 128 ge exch 192 lt and { /fn fn 1 sub def } { exit } ifelse } loop
-      % and no space before the ellipsis
-      { fn 0 le { exit } if fs fn 1 sub get 32 eq { /fn fn 1 sub def } { exit } ifelse } loop
-      fs 0 fn getinterval ellipsis strcat stringwidth pop fw le { exit } if
-    } loop
-    fn 0 le { () } { fs 0 fn getinterval ellipsis strcat } ifelse
-  } ifelse } def
 % t -> eased 0..1 (a quick start that settles)
 /easeout { clip01 1 exch sub dup mul 1 exch sub } def
 % a b t mix -> a + (b - a) t, for [r g b] arrays
@@ -205,7 +183,6 @@ ifelse
   } if
   /lh lt0 by sub ns div def
   /tr lh 0.3 mul 5 min def
-  /fsz lh 0.5 mul 7.5 min def    % the labels' size
   /x0 bx tr add 2 add def
   /x1 bx bw add 92 sub tr sub def
   /xr bx bw add def
@@ -218,12 +195,11 @@ ifelse
   /tx { now exch sub span div x1 x0 sub mul x1 exch sub x0 max } def
   any {
     /muted ink /body 8 face
-    x0 lt0 5 add moveto span 60 idiv 0 fmtnum ( min ago) strcat show
-    x1 lt0 5 add moveto (now) showright
+    x0 lt0 1 add moveto span 60 idiv 0 fmtnum ( min ago) strcat show
+    x1 lt0 1 add moveto (now) showright
   } if
   0 1 ns 1 sub { /k exch def
-    % the line low in its lane, its label above it
-    /y lt0 k 0.6 add lh mul sub def
+    /y lt0 k 0.5 add lh mul sub def
     % the lane, drawn only while a slot holds an agent
     k shown {
       gsave /line ink 0.5 setalpha 0.8 setlinewidth [1 3] 0 setdash
@@ -253,26 +229,6 @@ ifelse
         si k get tx y moveto xe y lineto stroke grestore
         tr 0.55 mul setlinewidth xe tr 0.3 mul add y tr 0.6 mul sub tr 2.4 mul p mul 0.01 max check
         /body 10 face xr y 3.5 sub moveto (ran ) rn k get hms strcat showright
-        grestore
-      } if
-    } if
-  } for
-  % what each lane's agent is doing, just above its line, ending clear of
-  % the token at now; drawn last, edged in the panel's colour, so a check
-  % mark under it does not cut into the letters
-  0 1 ns 1 sub { /k exch def
-    k shown {
-      /y lt0 k 0.6 add lh mul sub def
-      /lbl (label.) k 0 fmtnum strcat sname () textsignal def
-      lbl length 0 gt fsz 4 ge and {
-        gsave
-        /body fsz face
-        lbl x1 tr 1.7 mul sub 8 sub x0 sub fitw /lbl exch def
-        x0 y tr 0.35 mul add 1.4 add moveto
-        gsave /surface ink lbl false charpath 2.2 setlinewidth 1 setlinejoin stroke grestore
-        st k get 1 eq { /fg ink 0.9 setalpha }
-          { /muted ink now un k get sub win lt { 1 } { 0.75 } ifelse setalpha } ifelse
-        lbl show
         grestore
       } if
     } if

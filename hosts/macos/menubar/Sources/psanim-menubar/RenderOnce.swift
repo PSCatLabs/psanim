@@ -245,8 +245,8 @@ enum RenderOnce {
     /// after it opened: a replay's lines up to then, or a live file's
     /// whole tail with the widget opened `until` seconds ago (lines from
     /// before that set who is running but are not events). Sets the
-    /// signals in `held` and the text signals (the agents' labels) in
-    /// `texts`; answers the events.
+    /// signals in `held` and any text signals in `texts`; answers the
+    /// events.
     static func readFiles(_ w: WidgetConfig, in config: HostConfig, until: Double, held: inout [String: Double],
                           texts: inout [String: String])
         -> [(name: String, t: Double)]
@@ -276,7 +276,6 @@ enum RenderOnce {
                 print("  \(w.name): file \(name): \(e.message)")
             }
             for (k, v) in tracker.signals(prefix: name, now: until) { held[k] = v }
-            for (k, v) in tracker.texts(prefix: name) { texts[k] = v }
         }
         return events
     }

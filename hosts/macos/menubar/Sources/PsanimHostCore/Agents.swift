@@ -183,16 +183,6 @@ public enum LineTail {
 /// still runs until `settle` seconds pass with no other stop or start
 /// for it, and then it finishes, at that moment, having run until its
 /// last stop. A start while a stop is held means it went on working.
-///
-/// Each agent has a label, for the widget to show by its lane (#427): the
-/// short description of the launch that started it, else its type. A
-/// launch (PreToolUse) comes before its agent exists, and a start
-/// (SubagentStart) has no description, so a start takes the oldest
-/// launch of its session and type not yet taken, from the last `pairing`
-/// seconds (first in, first out). That is right for agents launched one
-/// after another; two launched at once with the same type may swap
-/// labels. A launch that names no type pairs with a start of any type
-/// that finds none of its own.
 public struct AgentTracker: Sendable {
     public enum SlotState: Double, Sendable {
         case empty = 0, running = 1, finished = 2
@@ -209,8 +199,6 @@ public struct AgentTracker: Sendable {
         /// and already set while its stop is held (still running), so the
         /// widget can stop its clock at the stop.
         public var ran: Double = 0
-        /// Its agent's label: its launch's description, else its type.
-        public var label = ""
         var key = ""
     }
 
@@ -222,12 +210,6 @@ public struct AgentTracker: Sendable {
         /// its finish is an event (the stop came while the widget was open).
         var stopAt: Double?
         var stopLive = false
-        var label = ""
-    }
-
-    struct Launch: Sendable {
-        var t: Double
-        var desc: String
     }
 
     public let window: Double
@@ -238,40 +220,19 @@ public struct AgentTracker: Sendable {
     public let linger: Double
     /// Seconds a stop is held before its agent counts as finished (0: at once).
     public let settle: Double
-    /// Seconds a launch waits for its start: past them it labels no agent.
-    public let pairing: Double
     public private(set) var slots: [Slot]
     private var running: [String: Running] = [:]
     /// Running agents with no slot (more than the slots), oldest first.
     private var waiting: [String] = []
     private var starts: [Double] = []
     private var finishes: [Double] = []
-    /// Launches not yet paired with a start, oldest first, by session and type.
-    private var launches: [LaunchKey: [Launch]] = [:]
-    /// The labels of agents that finished, so a resumed agent (a start for
-    /// one that finished, with no launch of its own) keeps its label.
-    private var labels: [String: String] = [:]
-    private var labelOrder: [String] = []
 
-    struct LaunchKey: Hashable, Sendable {
-        var session: String
-        var type: String
-    }
-
-    /// The most launches kept waiting per session and type.
-    public static let maxLaunches = 16
-    /// The most finished agents' labels kept.
-    public static let maxLabels = 256
-
-    public init(slots: Int = 8, window: Double = 10, stale: Double = 7200, linger: Double = 2, settle: Double = 0,
-                pairing: Double = 60)
-    {
+    public init(slots: Int = 8, window: Double = 10, stale: Double = 7200, linger: Double = 2, settle: Double = 0) {
         self.slots = Array(repeating: Slot(), count: max(1, slots))
         self.window = window
         self.stale = stale
         self.linger = linger
         self.settle = max(0, settle)
-        self.pairing = max(0, pairing)
     }
 
     public var runningCount: Int { running.count }
@@ -289,11 +250,6 @@ public struct AgentTracker: Sendable {
         let key = line.session + "/" + line.agent
         switch line.kind {
         case .launch:
-            let k = LaunchKey(session: line.session, type: line.type)
-            var q = launches[k, default: []].filter { line.t - $0.t <= pairing }
-            q.append(Launch(t: line.t, desc: Self.clean(line.desc)))
-            if q.count > Self.maxLaunches { q.removeFirst(q.count - Self.maxLaunches) }
-            launches[k] = q
             return []
         case .start:
             if let r = running[key] {
@@ -304,8 +260,7 @@ public struct AgentTracker: Sendable {
                 }
                 return []
             }
-            let label = labels[key] ?? pair(line)
-            running[key] = Running(since: t, slot: nil, session: line.session, label: label)
+            running[key] = Running(since: t, slot: nil, session: line.session)
             starts.append(t)
             if let s = freeSlot(now: t, force: true) {
                 place(key, in: s)
@@ -327,7 +282,6 @@ public struct AgentTracker: Sendable {
             // Nothing goes on after its session: held stops finish now too.
             let keys = running.filter { $0.value.session == line.session }.map(\.key).sorted()
             for k in keys { finish(k, at: t, lastStop: running[k]?.stopAt ?? t) }
-            launches = launches.filter { $0.key.session != line.session }
             return events ? keys.map { _ in ("finish", t) } : []
         }
     }
@@ -388,42 +342,10 @@ public struct AgentTracker: Sendable {
         return out
     }
 
-    /// The text signals under `prefix`: per slot K `label.K`, its agent's
-    /// label (empty for an empty slot).
-    public func texts(prefix p: String) -> [(String, String)] {
-        slots.enumerated().map { i, s in ("\(p).label.\(i)", s.state == .empty ? "" : s.label) }
-    }
-
-    /// The label for a new start: the oldest launch of its session and
-    /// type from the last `pairing` seconds (else one that named no type),
-    /// taken; with none, the type.
-    private mutating func pair(_ line: AgentLine) -> String {
-        for type in line.type.isEmpty ? [""] : [line.type, ""] {
-            let k = LaunchKey(session: line.session, type: type)
-            guard var q = launches[k] else { continue }
-            q.removeAll { line.t - $0.t > pairing }
-            let taken = q.isEmpty ? nil : q.removeFirst()
-            launches[k] = q.isEmpty ? nil : q
-            if let taken { return taken.desc.isEmpty ? Self.clean(line.type) : taken.desc }
-        }
-        return Self.clean(line.type)
-    }
-
-    /// Text for a label: control characters (a newline, a tab) as spaces,
-    /// trimmed.
-    static func clean(_ s: String) -> String {
-        String(String.UnicodeScalarView(s.unicodeScalars.map {
-            $0.properties.generalCategory == .control ? " " : $0
-        })).trimmingCharacters(in: .whitespaces)
-    }
-
     /// Answers whether `key` was running.
     @discardableResult
     private mutating func finish(_ key: String, at t: Double, lastStop: Double) -> Bool {
         guard let r = running.removeValue(forKey: key) else { return false }
-        if labels[key] == nil { labelOrder.append(key) }
-        labels[key] = r.label
-        if labelOrder.count > Self.maxLabels { labels[labelOrder.removeFirst()] = nil }
         finishes.append(t)
         waiting.removeAll { $0 == key }
         if let s = r.slot {
@@ -437,7 +359,7 @@ public struct AgentTracker: Sendable {
     private mutating func place(_ key: String, in s: Int) {
         guard let since = running[key]?.since else { return }
         let held = running[key]?.stopAt.map { max(0, $0 - since) } ?? 0
-        slots[s] = Slot(state: .running, since: since, until: 0, ran: held, label: running[key]?.label ?? "", key: key)
+        slots[s] = Slot(state: .running, since: since, until: 0, ran: held, key: key)
         running[key]?.slot = s
     }
 
