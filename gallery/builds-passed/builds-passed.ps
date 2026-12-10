@@ -121,6 +121,10 @@
 /dbox [880 150 350 190] 320 172 glowroom def  /dend [300 22 200 112] 320 172 glowroom def   % the test dots, likewise
 
 % /name box opts at: place a component in its box, kicked a little bigger on every burst
+/slide { % from to ux uy -> box : x and size go by ux, height above the floor by uy
+  /sl-uy exch def /sl-ux exch def /sl-b exch def /sl-a exch def
+  [ 0 1 3 { /sl-i exch def sl-i 1 eq { sl-uy } { sl-ux } ifelse sl-a sl-i get sl-b sl-i get between } for ]
+} def
 /at { /o exch def /b exch def
   gsave b /c boxpoint translate
     1 hostbursts sincelast -9 mul 2.718281828 exch exp 0.06 mul add dup scale
@@ -128,7 +132,11 @@
   grestore } def
 
 /scene {
-  ok { fstart 0.3 sub } { tt 1.8 add } ifelse dup 0.8 add /quad-inout tween /u exch def   % 0 on the dashboard, 1 on the stage
+  % from the dashboard to the stage, on paths that miss the screen and each other: the dots drop down the
+  % right side, then slide left along the bottom; the pipeline goes once the screen is gone
+  /g ok { tc 0.35 add } { tt 2.2 add } ifelse def
+  dbox dend g 0.4 add dup 0.6 add /quad-inout tween g dup 0.5 add /quad-inout tween slide /dnow exch def
+  pbox pend g 0.55 add dup 0.5 add /quad-inout tween dup slide /pnow exch def
   fstart fstart 1 add /quad-inout tween /sky exch def
   sky 0 gt { sky { /cheer << /At fstart /After /hold >> place } faded } if       % the night sky comes up behind it
 
@@ -146,7 +154,7 @@
       (1 of 24 tests failed: net::retry_limit) [0 270 width 40] /c showin
     } faded } if
 
-  /ci   u pbox pend between << /After /hold >> at
-  now tr lt { /dots0 } { /dots } ifelse u dbox dend between << /After /hold >> at   % dark until the tests start
+  /ci   pnow << /After /hold >> at
+  now tr lt { /dots0 } { /dots } ifelse dnow << /After /hold >> at   % dark until the tests start
   ok { /paper << /At fstart >> place } if
 } def

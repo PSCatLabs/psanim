@@ -34,7 +34,11 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
 - **Place**: `/name << /At t /Box [x y w h] /Before /hold /After /hold >> place`
   puts it in time and space. The terminal is placed at its 800 x 600 box,
   the dots and the pipeline in boxes that the host animates from the
-  dashboard to the stage (`u pbox pend between`: boxes are plain arrays).
+  dashboard to the stage (boxes are plain arrays, so `u pbox pend between`
+  is a box). They go on paths that miss the screen and each other (#222):
+  the dots drop down the right side while the tube shuts, then slide left
+  along the bottom; the pipeline leaves once the screen is gone. Their
+  film's `slide` moves x and size by one tween and the height by another.
 - **Time comes from one place.** The terminal's session is a plan the host
   makes (`sessionplan`) and gives to the terminal as `/Plan`, so the host can
   ask it for marks (`session /built planmark`). The pipeline's stages
