@@ -75,6 +75,7 @@ mod reads;
 pub mod render;
 pub mod sheet;
 pub mod signals;
+pub mod sound;
 pub mod terminal;
 mod vocab;
 
@@ -88,6 +89,7 @@ pub use ops::TRANSITIONS;
 pub use param::{Param, ParamError};
 pub use reads::FrameReads;
 pub use signals::Signals;
+pub use sound::{Sound, SoundOpts, Sounds};
 pub use vocab::{LIBRARIES, pixel_faces};
 
 /// Make the native operator `name` panic when called on this thread

@@ -1,0 +1,292 @@
+//! Sound out: the `sound` word and the outbox a host drains (#473).
+//!
+//! PostScript says when and what kind; the host makes the sound
+//! (`docs/audio.md`, "Sound out"). `/name sound` or `/name opts sound`
+//! is said only where code runs exactly once for each moment, in order:
+//! a simulation's `step` and a persistent movie's scene, both run by
+//! [`crate::Movie`]'s tick. The engine stamps each sound with its tick's
+//! time and keeps it until the host takes it ([`crate::Movie::take_sounds`]).
+//! Anywhere else (a pure scene, setup, an overlay) the word is an error:
+//! those run any number of times a moment.
+
+use pscat::host::Value;
+use pscat::{Interp, PsError};
+use serde_json::json;
+
+use crate::ops::{Shared, fail, reg};
+
+/// The most sounds one tick may make: more is a runaway loop, not a
+/// sound anyone could hear.
+pub const MAX_SOUNDS_PER_TICK: usize = 64;
+
+/// The most sounds a movie keeps between calls of
+/// [`crate::Movie::take_sounds`]. Past it the oldest are dropped: a host
+/// that drains after each frame never comes near it, and a sound older
+/// than the newest 4096 is too old for a live host to play.
+pub const MAX_SOUNDS: usize = 4096;
+
+/// The longest sound name, in bytes.
+const MAX_NAME: usize = 64;
+
+/// What a sound may be told, beside its name. Every field is optional:
+/// one left out is the voice's own default.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SoundOpts {
+    /// `/Gain`, 0 to 1.
+    pub gain: Option<f64>,
+    /// `/Pitch`, in hertz.
+    pub pitch: Option<f64>,
+    /// `/Length`, in seconds.
+    pub length: Option<f64>,
+    /// `/Pan`, -1 (left) to 1 (right).
+    pub pan: Option<f64>,
+}
+
+impl SoundOpts {
+    /// The options as a JSON object with the PostScript keys, leaving out
+    /// the ones not given.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        for (k, v) in [
+            ("Gain", self.gain),
+            ("Pitch", self.pitch),
+            ("Length", self.length),
+            ("Pan", self.pan),
+        ] {
+            if let Some(v) = v {
+                m.insert(k.into(), json!(v));
+            }
+        }
+        serde_json::Value::Object(m)
+    }
+}
+
+/// One sound a tick made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sound {
+    /// The movie time of the tick that made it, in seconds.
+    pub t: f64,
+    /// The sound's name, without the slash (`thud`).
+    pub name: String,
+    pub opts: SoundOpts,
+    /// The tick ran only to catch up: run again after a seek back or a
+    /// failed tick (its sound was given out the first time), or run to
+    /// reach the first frame drawn, before that frame's time (`render
+    /// --from`, a host that starts late). A consumer that plays or mixes
+    /// sounds drops these.
+    pub catchup: bool,
+}
+
+impl Sound {
+    /// `{"t":0.5,"name":"thud","opts":{"Gain":0.5},"catchup":false}`
+    pub fn to_json(&self) -> serde_json::Value {
+        json!({
+            "t": self.t,
+            "name": self.name,
+            "opts": self.opts.to_json(),
+            "catchup": self.catchup,
+        })
+    }
+}
+
+/// What a movie's ticks made since the last collection.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sounds {
+    /// Oldest first.
+    pub list: Vec<Sound>,
+    /// Sounds dropped, the oldest first, to keep at most [`MAX_SOUNDS`].
+    pub dropped: usize,
+}
+
+impl Sounds {
+    /// The list as a JSON array of [`Sound::to_json`]: what the C library's
+    /// `psanim_sounds` and the browser build's `pa_sounds_ptr` give.
+    pub fn list_json(&self) -> String {
+        serde_json::Value::Array(self.list.iter().map(Sound::to_json).collect()).to_string()
+    }
+
+    /// Add a sound, dropping the oldest past [`MAX_SOUNDS`].
+    pub(crate) fn push(&mut self, s: Sound) {
+        if self.list.len() >= MAX_SOUNDS {
+            let over = self.list.len() + 1 - MAX_SOUNDS;
+            self.list.drain(..over);
+            self.dropped += over;
+        }
+        self.list.push(s);
+    }
+}
+
+/// A sound said in a tick, before the engine stamps it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Said {
+    pub name: String,
+    pub opts: SoundOpts,
+}
+
+const KEYS: &[&str] = &["Gain", "Pitch", "Length", "Pan"];
+
+/// Read a `sound` options dictionary.
+fn opts_of(v: &Value) -> Result<SoundOpts, String> {
+    let Value::Dict(entries) = v else {
+        return Err("sound takes a name, or a name and a dictionary: /thud sound, /tone << /Pitch 660 /Gain 0.5 >> sound".into());
+    };
+    let mut o = SoundOpts::default();
+    for (k, v) in entries {
+        let Some(x) = v.as_f64().filter(|x| x.is_finite()) else {
+            return Err(format!("sound's /{k} must be a finite number"));
+        };
+        let (slot, ok, range) = match k.as_str() {
+            "Gain" => (&mut o.gain, (0.0..=1.0).contains(&x), "0 to 1"),
+            "Pitch" => (
+                &mut o.pitch,
+                x > 0.0 && x <= 24_000.0,
+                "in hertz, above 0 and at most 24000",
+            ),
+            "Length" => (
+                &mut o.length,
+                x > 0.0 && x <= 60.0,
+                "in seconds, above 0 and at most 60",
+            ),
+            "Pan" => (&mut o.pan, (-1.0..=1.0).contains(&x), "-1 (left) to 1 (right)"),
+            _ => {
+                return Err(format!(
+                    "sound has no /{k}. It takes {}",
+                    KEYS.iter()
+                        .map(|k| format!("/{k}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+        };
+        if !ok {
+            return Err(format!("sound's /{k} is {range}, not {x}"));
+        }
+        *slot = Some(x);
+    }
+    Ok(o)
+}
+
+fn name_of(v: Value) -> Option<String> {
+    match v {
+        Value::Name(n) => Some(n),
+        Value::String(b) => String::from_utf8(b).ok(),
+        _ => None,
+    }
+}
+
+pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
+    // /name sound -   or   /name opts sound -
+    reg(interp, ctx, "sound", |i, ctx| {
+        if ctx.borrow().sounding.is_none() {
+            ctx.borrow_mut().failure = Some((
+                "soundplace",
+                "`sound` outside a simulation's `step` or a persistent movie's scene".into(),
+            ));
+            return fail(
+                ctx,
+                PsError::UndefinedResult,
+                "`sound` works only in a simulation's `step` or a persistent movie's scene (not its overlay), which run once for each moment, in order. A pure scene, an overlay and setup run any number of times a moment (`check`, `sheet`, motion blur, a parallel render, a host that sleeps), so a sound there has no single time. For a sound at a time known in advance (a storyboard beat, a mark), declare it in the movie's `/Cues` (#194, not built yet); to sound on what happens while it runs, make the movie a simulation (`/step`) and say `sound` there",
+            );
+        }
+        let top = i.pop_value()?;
+        let (name, opts) = if matches!(top, Value::Dict(_)) {
+            let opts = match opts_of(&top) {
+                Ok(o) => o,
+                Err(msg) => return fail(ctx, PsError::Rangecheck, msg),
+            };
+            (i.pop_value()?, opts)
+        } else {
+            (top, SoundOpts::default())
+        };
+        let Some(name) = name_of(name).filter(|n| !n.is_empty() && n.len() <= MAX_NAME) else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                format!("sound takes a name of 1 to {MAX_NAME} bytes: /thud sound, /tone << /Pitch 660 >> sound"),
+            );
+        };
+        let mut c = ctx.borrow_mut();
+        let Some(said) = c.sounding.as_mut() else {
+            return Ok(());
+        };
+        if said.len() >= MAX_SOUNDS_PER_TICK {
+            drop(c);
+            return fail(
+                ctx,
+                PsError::Limitcheck,
+                format!("more than {MAX_SOUNDS_PER_TICK} sounds in one tick: a loop in `step` sounds every time round, or sounds every ball instead of each hit"),
+            );
+        }
+        said.push(Said { name, opts });
+        Ok(())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dict(entries: &[(&str, Value)]) -> Value {
+        Value::Dict(
+            entries
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn options_are_read_and_checked() {
+        let o = opts_of(&dict(&[
+            ("Gain", Value::Real(0.5)),
+            ("Pitch", Value::Int(660)),
+            ("Length", Value::Real(0.25)),
+            ("Pan", Value::Real(-1.0)),
+        ]))
+        .unwrap();
+        assert_eq!(
+            o,
+            SoundOpts {
+                gain: Some(0.5),
+                pitch: Some(660.0),
+                length: Some(0.25),
+                pan: Some(-1.0)
+            }
+        );
+        assert_eq!(
+            o.to_json().to_string(),
+            r#"{"Gain":0.5,"Length":0.25,"Pan":-1.0,"Pitch":660.0}"#
+        );
+        assert_eq!(opts_of(&dict(&[])).unwrap(), SoundOpts::default());
+        for (k, v) in [
+            ("Gain", 1.5),
+            ("Gain", -0.1),
+            ("Pitch", 0.0),
+            ("Length", 0.0),
+            ("Length", 61.0),
+            ("Pan", 1.5),
+            ("Gain", f64::NAN),
+        ] {
+            assert!(opts_of(&dict(&[(k, Value::Real(v))])).is_err(), "/{k} {v}");
+        }
+        let e = opts_of(&dict(&[("Volume", Value::Real(1.0))])).unwrap_err();
+        assert!(e.contains("/Gain /Pitch /Length /Pan"), "{e}");
+        assert!(opts_of(&dict(&[("Gain", Value::Name("x".into()))])).is_err());
+    }
+
+    #[test]
+    fn the_outbox_keeps_the_newest() {
+        let mut s = Sounds::default();
+        for k in 0..MAX_SOUNDS + 3 {
+            s.push(Sound {
+                t: k as f64,
+                name: "tick".into(),
+                opts: SoundOpts::default(),
+                catchup: false,
+            });
+        }
+        assert_eq!(s.list.len(), MAX_SOUNDS);
+        assert_eq!(s.dropped, 3);
+        assert_eq!(s.list[0].t, 3.0);
+    }
+}
