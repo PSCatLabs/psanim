@@ -419,7 +419,7 @@ A pipeline of stages lighting up in turn: each runs with a sweeping ring, then p
 | /Seconds | `5` | how long the whole run takes when Times is empty |
 | /Signal | `()` | the name of a movie signal, 0 to the number of stages, instead of time |
 | /Stages | `[(build) (test) (deploy)]` | the names, left to right |
-| /Times | `[]` | N+1 times: stage i runs from Times[i] to Times[i+1]; empty for equal stages over /Seconds |
+| /Times | `[]` | N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds |
 | /Value | `-1` | 0 to the number of stages: a still, instead of time (1.5 is build done, test half way) |
 
 ## `/progress`: Progress

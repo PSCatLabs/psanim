@@ -104,8 +104,13 @@
 /ttyopts { << /Plan session /Font crtface /Rows 15 /Cols 42 /Hold ok { 1 } { 5 } ifelse /PowerOn 0.8 >> } def
 /tty  /terminal << /Seed 5 /Params ttyopts dup /Persistence 0.6 put >> instance
 /ttyq /terminal << /Seed 5 /Params ttyopts dup /Persistence 0 put >> instance
-/ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse
-         /Times ok { [ ty tb td tdd ] } { [ ty tb tt tt 1 add ] } ifelse >> >> instance   % each stage as the screen does it
+/enterafter { % t -> t' : the first Enter (an event of kind 2, a new line) after t
+  /ea-t exch def 1000
+  0 3 evs length 1 sub { /j exch def evs j get ea-t gt evs j 1 add get 2 eq and { pop evs j get exit } if } for
+} def
+/tdgo td enterafter def                                             % ./deploy is typed, and Enter pressed
+/ci   /pipeline << /Params << /Fail ok { -1 } { 1 } ifelse         % each stage as the screen does it: deploy
+         /Times ok { [ [ty tb] [tb td] [tdgo tdd] ] } { [ ty tb tt tt 1 add ] } ifelse >> >> instance   % waits for Enter
 % the dots show what the screen shows: a still before the run, then each test as its line is printed
 /dots0 /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Mode /value /Value -1 >> >> instance
 /dots  /testdots << /Params << /Fails ok { [] } { [12] } ifelse /Cols 8 /Times tr [(test )] 24 linetimes >> >> instance

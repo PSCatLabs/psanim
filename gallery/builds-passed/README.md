@@ -37,10 +37,12 @@ Everything else is a catalog entry (`/terminal`, `/testdots`, `/pipeline`,
   dashboard to the stage (`u pbox pend between`: boxes are plain arrays).
 - **Time comes from one place.** The terminal's session is a plan the host
   makes (`sessionplan`) and gives to the terminal as `/Plan`, so the host can
-  ask it for marks (`session /built planmark`). The pipeline's stage
-  boundaries are marks (`/Times [ ty tb td tdd ]`), so no stage lights before
-  the screen shows its work: the deploy stage runs from the moment
-  `./deploy` is typed (#156). The dots read the plan
+  ask it for marks (`session /built planmark`). The pipeline's stages
+  start and end at marks (`/Times [ [ty tb] [tb td] [tdgo tdd] ]`, a start
+  and an end for each), so no stage lights before the screen shows its
+  work: the deploy stage waits, idle, while `./deploy` is typed, and runs
+  from the Enter (the plan's first new-line event after the mark) until
+  its output ends (#156, #222). The dots read the plan
   itself: its `/Events` say when each line is printed, so the host lists
   when each `test ` line appears and gives the list to the dots as
   `/Times`, and each dot pops in (the failure rings red) on the frame its
