@@ -50,6 +50,8 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     #expect(value(sig, "agents.slot.0") == 2)
     #expect(value(sig, "agents.since.0") == 1)
     #expect(value(sig, "agents.until.0") == 4)
+    #expect(value(sig, "agents.ran.0") == 3)
+    #expect(value(sig, "agents.ran.1") == 0)   // still running
     #expect(value(sig, "agents.slot.1") == 1)
     #expect(value(sig, "agents.since.1") == 2)
     #expect(value(sig, "agents.slot.2") == 0)
@@ -61,6 +63,106 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     // Lines read back from before the widget opened are no events.
     #expect(tr.apply(start("c"), at: 13, events: false).isEmpty)
     #expect(tr.runningCount == 2)
+}
+
+/// With `settle`, a stop is held: a later stop for the same agent moves
+/// its finish on (the last stop is the finish), and a start while it is
+/// held means it went on working (#427).
+@Test func aSettledStopIsTheLastStop() {
+    var tr = AgentTracker(slots: 2, window: 10, settle: 5)
+    #expect(tr.apply(start("a"), at: 1, events: true).map(\.name) == ["start"])
+    #expect(tr.apply(stop("a"), at: 4, events: true).isEmpty)
+    #expect(tr.advance(now: 6).isEmpty)
+    #expect(tr.runningCount == 1 && tr.slots[0].state == .running)
+    // A Stop hook kept it going: it stops again 2.8 s later (as recorded).
+    #expect(tr.apply(stop("a"), at: 6.8, events: true).isEmpty)
+    #expect(tr.advance(now: 11.7).isEmpty)
+    let e = tr.advance(now: 12.5)
+    #expect(e.count == 1 && e[0].name == "finish" && abs(e[0].t - 11.8) < 1e-9)
+    #expect(tr.runningCount == 0)
+    #expect(tr.slots[0].state == .finished && abs(tr.slots[0].until - 11.8) < 1e-9 && abs(tr.slots[0].ran - 5.8) < 1e-9)
+    #expect(value(tr.signals(prefix: "agents", now: 12.5), "agents.finished") == 1)
+    // A stop after the finish (a Stop hook slower than `settle`) is nothing.
+    #expect(tr.apply(stop("a"), at: 20, events: true).isEmpty)
+    #expect(tr.advance(now: 30).isEmpty)
+
+    // A start while the stop is held: it went on, with no new start.
+    _ = tr.apply(start("b"), at: 40, events: true)
+    _ = tr.apply(stop("b"), at: 42, events: true)
+    #expect(tr.apply(start("b"), at: 43, events: true).isEmpty)
+    #expect(tr.advance(now: 60).isEmpty)
+    #expect(tr.runningCount == 1)
+    _ = tr.apply(stop("b"), at: 61, events: true)
+    #expect(tr.advance(now: 66).map(\.t) == [66])
+    let b = tr.slots.first { $0.key == "s1/b" }
+    #expect(b?.since == 40 && b?.ran == 21)
+
+    // A session's end finishes a held stop at once, having run to that stop.
+    _ = tr.apply(start("c"), at: 70, events: true)
+    _ = tr.apply(stop("c"), at: 72, events: true)
+    #expect(tr.apply(AgentLine(t: 0, kind: .sessionEnd, session: "s1"), at: 73, events: true).map(\.t) == [73])
+    #expect(tr.slots.first { $0.key == "s1/c" }?.ran == 2)
+    #expect(tr.advance(now: 90).isEmpty)
+
+    // A stop read back from before the widget opened finishes its agent
+    // when it settles, but is no event.
+    _ = tr.apply(start("d"), at: 100, events: false)
+    _ = tr.apply(stop("d"), at: 101, events: false)
+    #expect(tr.advance(now: 107).isEmpty)
+    #expect(tr.runningCount == 0)
+}
+
+/// Two held stops settle in time order, each at its own moment, and the
+/// time between them passes as it would line by line.
+@Test func heldStopsSettleInOrder() {
+    var tr = AgentTracker(slots: 1, window: 10, linger: 2, settle: 3)
+    _ = tr.apply(start("a"), at: 0, events: true)
+    _ = tr.apply(start("b"), at: 0, events: true)   // waits for the slot
+    _ = tr.apply(stop("b"), at: 1, events: true)
+    _ = tr.apply(stop("a"), at: 2, events: true)
+    let e = tr.advance(now: 10)
+    #expect(e.map(\.t) == [4, 5])
+    // b, which never had the slot, finished first; a holds it, finished.
+    #expect(tr.slots[0].key == "s1/a" && tr.slots[0].until == 5 && tr.slots[0].ran == 2)
+}
+
+/// A recorded headless run (Claude Code 2.1.341, two subagents, with the
+/// owner's plugins' Stop hooks): one agent's SubagentStop came twice, 2.8 s
+/// apart, the second with `stop_hook_active` true. Settled, it finishes once,
+/// having run to its last stop.
+@Test func theRecordedDoubleStopFinishesOnce() {
+    let recorded = [
+        #"{"t":1796882139.832,"event":"PreToolUse","session":"r","type":"general-purpose","desc":"Reply with ok"}"#,
+        #"{"t":1796882140.193,"event":"PreToolUse","session":"r","type":"general-purpose","desc":"Count from 1 to 5"}"#,
+        #"{"t":1796882143.567,"event":"SubagentStart","session":"r","agent":"af4a","type":"general-purpose"}"#,
+        #"{"t":1796882143.567,"event":"SubagentStart","session":"r","agent":"a5ce","type":"general-purpose"}"#,
+        #"{"t":1796882145.582,"event":"SubagentStop","session":"r","agent":"af4a","type":"general-purpose"}"#,
+        #"{"t":1796882146.416,"event":"SubagentStop","session":"r","agent":"a5ce","type":"general-purpose"}"#,
+        #"{"t":1796882148.389,"event":"SubagentStop","session":"r","agent":"af4a","type":"general-purpose"}"#,
+        #"{"t":1796882149.201,"event":"SessionEnd","session":"r","reason":"other"}"#,
+    ].compactMap(AgentLine.parse)
+    #expect(recorded.count == 8)
+    func play(settle: Double, until: Double) -> (tracker: AgentTracker, finishes: [Double]) {
+        var tr = AgentTracker(settle: settle)
+        var clock = AgentClock(replay: true)
+        var finishes: [Double] = []
+        for l in recorded {
+            let t = clock.widgetTime(l, wallNow: 0, now: until)
+            if t > until { break }
+            finishes += (tr.advance(now: t) + tr.apply(l, at: t, events: true)).filter { $0.name == "finish" }.map(\.t)
+        }
+        finishes += tr.advance(now: until).filter { $0.name == "finish" }.map(\.t)
+        return (tr, finishes)
+    }
+    // At once (settle 0), the first agent shows finished at its first stop,
+    // 2.8 s before it really stopped.
+    #expect(play(settle: 0, until: 6).tracker.runningCount == 1)
+    // Settled, both still run until the session ends, and each finishes once.
+    #expect(play(settle: 5, until: 9).tracker.runningCount == 2)
+    let end = play(settle: 5, until: 20)
+    #expect(end.tracker.runningCount == 0 && end.finishes.count == 2)
+    let af4 = end.tracker.slots.first { $0.key == "r/af4a" }
+    #expect(abs((af4?.ran ?? 0) - (1796882148.389 - 1796882143.567)) < 1e-3)
 }
 
 @Test func aSessionsEndFinishesItsAgentsOnly() {
@@ -246,7 +348,7 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     let c = try HostConfig.parse(Data(json.utf8), baseDirectory: URL(fileURLWithPath: "/cfg"))
     let f = c.widgets[0].signals["agents"]!
     #expect(f.feed == .file && f.format == .agents)
-    #expect(f.every == 0.5 && f.window == 30 && f.slots == 4 && !f.replay && !f.record)
+    #expect(f.every == 0.5 && f.window == 30 && f.slots == 4 && !f.replay && !f.record && f.settle == 5)
     #expect(c.feedFileURL(f)?.path == (("~/agents.jsonl") as NSString).expandingTildeInPath)
     #expect(c.widgets[0].time == .run)   // its events are on the widget's clock
     func fails(_ feed: String) -> Bool {
@@ -261,6 +363,10 @@ private func value(_ sig: [(String, Double)], _ name: String) -> Double? { sig.f
     #expect(fails(#"{"feed": "file", "file": "a", "slots": 0}"#))
     #expect(fails(#"{"feed": "file", "file": "a", "slots": 33}"#))
     #expect(fails(#"{"feed": "file", "file": "a", "window": 0}"#))
+    #expect(fails(#"{"feed": "file", "file": "a", "settle": -1}"#))
+    #expect(fails(#"{"feed": "file", "file": "a", "settle": 61}"#))
+    #expect(fails(#"{"feed": "command", "command": "x", "settle": 5}"#))
+    #expect(!fails(#"{"feed": "file", "file": "a", "settle": 0}"#))
     #expect(fails(#"{"feed": "file", "file": "a", "every": 0.05}"#))
     #expect(fails(#"{"feed": "file", "file": "a", "bands": 4}"#))
     #expect(fails(#"{"feed": "command", "command": "x", "file": "a"}"#))

@@ -176,6 +176,13 @@ public enum LineTail {
 /// of a fixed number of slots, for the widget to draw as a lane or a
 /// token; a finished agent's slot keeps its finish time until another
 /// agent needs the slot, so the widget can draw it leaving.
+///
+/// A SubagentStop can come more than once for one agent: when a Stop
+/// hook keeps the subagent going, it works on and stops again (#427;
+/// seen 2.8 s apart). With `settle` above 0 a stop is held: the agent
+/// still runs until `settle` seconds pass with no other stop or start
+/// for it, and then it finishes, at that moment, having run until its
+/// last stop. A start while a stop is held means it went on working.
 public struct AgentTracker: Sendable {
     public enum SlotState: Double, Sendable {
         case empty = 0, running = 1, finished = 2
@@ -183,9 +190,12 @@ public struct AgentTracker: Sendable {
 
     public struct Slot: Equatable, Sendable {
         public var state: SlotState = .empty
-        /// When its agent started, and finished (0 while running).
+        /// When its agent started, and when it was shown finished (0
+        /// while running): its last stop, plus the tracker's `settle`.
         public var since: Double = 0
         public var until: Double = 0
+        /// How long its agent ran, start to last stop (0 while running).
+        public var ran: Double = 0
         var key = ""
     }
 
@@ -193,6 +203,10 @@ public struct AgentTracker: Sendable {
         var since: Double
         var slot: Int?
         var session: String
+        /// A stop held for `settle` seconds: when it came, and whether
+        /// its finish is an event (the stop came while the widget was open).
+        var stopAt: Double?
+        var stopLive = false
     }
 
     public let window: Double
@@ -201,6 +215,8 @@ public struct AgentTracker: Sendable {
     public let stale: Double
     /// Seconds a finished agent keeps its slot before a waiting one takes it.
     public let linger: Double
+    /// Seconds a stop is held before its agent counts as finished (0: at once).
+    public let settle: Double
     public private(set) var slots: [Slot]
     private var running: [String: Running] = [:]
     /// Running agents with no slot (more than the slots), oldest first.
@@ -208,11 +224,12 @@ public struct AgentTracker: Sendable {
     private var starts: [Double] = []
     private var finishes: [Double] = []
 
-    public init(slots: Int = 8, window: Double = 10, stale: Double = 7200, linger: Double = 2) {
+    public init(slots: Int = 8, window: Double = 10, stale: Double = 7200, linger: Double = 2, settle: Double = 0) {
         self.slots = Array(repeating: Slot(), count: max(1, slots))
         self.window = window
         self.stale = stale
         self.linger = linger
+        self.settle = max(0, settle)
     }
 
     public var runningCount: Int { running.count }
@@ -224,14 +241,18 @@ public struct AgentTracker: Sendable {
     /// Code sends one when a subagent resumes, and for each message an
     /// agent-team teammate handles) and a SubagentStop for an agent not
     /// running (a second stop, or one of Claude Code's internal agents,
-    /// which have no start) change nothing.
+    /// which have no start) change nothing. With `settle`, a stop answers
+    /// no event: `advance` gives the finish once the stop has settled.
     public mutating func apply(_ line: AgentLine, at t: Double, events: Bool) -> [(name: String, t: Double)] {
         let key = line.session + "/" + line.agent
         switch line.kind {
         case .launch:
             return []
         case .start:
-            guard running[key] == nil else { return [] }
+            guard running[key] == nil else {
+                running[key]?.stopAt = nil   // it went on working
+                return []
+            }
             running[key] = Running(since: t, slot: nil, session: line.session)
             starts.append(t)
             if let s = freeSlot(now: t, force: true) {
@@ -242,19 +263,41 @@ public struct AgentTracker: Sendable {
             return events ? [("start", t)] : []
         case .stop:
             guard running[key] != nil else { return [] }
-            finish(key, at: t)
+            if settle > 0 {
+                running[key]?.stopAt = t
+                running[key]?.stopLive = events
+                return []
+            }
+            finish(key, at: t, lastStop: t)
             return events ? [("finish", t)] : []
         case .sessionEnd:
+            // Nothing goes on after its session: held stops finish now too.
             let keys = running.filter { $0.value.session == line.session }.map(\.key).sorted()
-            for k in keys { finish(k, at: t) }
+            for k in keys { finish(k, at: t, lastStop: running[k]?.stopAt ?? t) }
             return events ? keys.map { _ in ("finish", t) } : []
         }
     }
 
-    /// Time passes: forget stale agents, give a waiting agent a slot whose
-    /// agent finished more than `linger` ago, and drop counts older than
-    /// the window.
-    public mutating func advance(now: Double) {
+    /// Time passes: finish the agents whose stop has settled, forget stale
+    /// agents, give a waiting agent a slot whose agent finished more than
+    /// `linger` ago, and drop counts older than the window. Answers the
+    /// settled finishes that are events, each at the moment it settled.
+    @discardableResult
+    public mutating func advance(now: Double) -> [(name: String, t: Double)] {
+        var out: [(name: String, t: Double)] = []
+        let due = running.compactMap { k, r in r.stopAt.map { (key: k, stop: $0, at: $0 + settle, live: r.stopLive) } }
+            .filter { $0.at <= now }
+            .sorted { ($0.at, $0.key) < ($1.at, $1.key) }
+        for d in due {
+            // Time passes up to each finish, as for lines.
+            pass(now: d.at)
+            if finish(d.key, at: d.at, lastStop: d.stop) && d.live { out.append(("finish", d.at)) }
+        }
+        pass(now: now)
+        return out
+    }
+
+    private mutating func pass(now: Double) {
         for (k, r) in running where now - r.since > stale {
             running[k] = nil
             waiting.removeAll { $0 == k }
@@ -271,7 +314,7 @@ public struct AgentTracker: Sendable {
     /// The signals at widget time `now`, under `prefix`: `running`,
     /// `started` and `finished` (in the last `window` seconds), `slots`,
     /// and per slot K `slot.K` (0 empty, 1 running, 2 finished),
-    /// `since.K` and `until.K`.
+    /// `since.K`, `until.K` and `ran.K`.
     public func signals(prefix p: String, now: Double) -> [(String, Double)] {
         var out: [(String, Double)] = [
             ("\(p).running", Double(running.count)),
@@ -283,18 +326,23 @@ public struct AgentTracker: Sendable {
             out.append(("\(p).slot.\(i)", s.state.rawValue))
             out.append(("\(p).since.\(i)", s.since))
             out.append(("\(p).until.\(i)", s.until))
+            out.append(("\(p).ran.\(i)", s.ran))
         }
         return out
     }
 
-    private mutating func finish(_ key: String, at t: Double) {
-        guard let r = running.removeValue(forKey: key) else { return }
+    /// Answers whether `key` was running.
+    @discardableResult
+    private mutating func finish(_ key: String, at t: Double, lastStop: Double) -> Bool {
+        guard let r = running.removeValue(forKey: key) else { return false }
         finishes.append(t)
         waiting.removeAll { $0 == key }
         if let s = r.slot {
             slots[s].state = .finished
             slots[s].until = max(t, slots[s].since)
+            slots[s].ran = max(0, min(lastStop, t) - slots[s].since)
         }
+        return true
     }
 
     private mutating func place(_ key: String, in s: Int) {

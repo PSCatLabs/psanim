@@ -251,7 +251,7 @@ enum RenderOnce {
         for (name, feed) in w.signals.sorted(by: { $0.key < $1.key }) where feed.feed == .file {
             let path = config.feedFileURL(feed)?.path ?? ""
             let read = feed.replay ? LineTail.readAll(path) : LineTail.read(path, after: nil).map(\.lines)
-            var tracker = AgentTracker(slots: feed.slots, window: feed.window, stale: feed.stale)
+            var tracker = AgentTracker(slots: feed.slots, window: feed.window, stale: feed.stale, settle: feed.settle)
             var clock = AgentClock(replay: feed.replay)
             let wall = Date().timeIntervalSince1970
             switch read {
@@ -262,12 +262,11 @@ enum RenderOnce {
                     let t = clock.widgetTime(line, wallNow: wall, now: until)
                     if t > until { break }
                     count += 1
-                    tracker.advance(now: t)
-                    for e in tracker.apply(line, at: t, events: feed.replay || t >= 0) {
+                    for e in tracker.advance(now: t) + tracker.apply(line, at: t, events: feed.replay || t >= 0) {
                         events.append(("\(name).\(e.name)", e.t))
                     }
                 }
-                tracker.advance(now: until)
+                for e in tracker.advance(now: until) { events.append(("\(name).\(e.name)", e.t)) }
                 print("  \(w.name): file \(name): \(count) lines to t=\(formatNumber(until)) s, \(tracker.runningCount) running, \(events.count) events")
             case .failure(let e):
                 print("  \(w.name): file \(name): \(e.message)")

@@ -9,7 +9,9 @@
 %   agents.slots       how many agents are drawn at once (the feed's `slots`)
 %   agents.slot.K      slot K: 0 empty, 1 running, 2 its agent finished
 %   agents.since.K     the movie time slot K's agent started
-%   agents.until.K     the movie time it finished
+%   agents.until.K     the movie time it was shown finished (its last stop
+%                      plus the feed's `settle`, the agents.finish event's time)
+%   agents.ran.K       the seconds it ran, start to last stop
 % and the event tracks agents.start and agents.finish.
 %
 % /Compact 1 (the menu bar): an orb. Idle, a quiet grey ring. Working, an
@@ -17,14 +19,19 @@
 %   agent; a satellite grows in place when its agent starts, and when it
 %   finishes it flies off in green and a green ring bursts from the orb.
 %   For /Afterglow seconds after the last finish the ring (idle) or a ring
-%   round the orb (working) stays green, fading, so a glance a
-%   few seconds late still sees that an agent just finished.
-% /Compact 0 (the panel): a card with the count, and a lane for each slot:
-%   a token that grows when its agent starts and breathes while it works,
-%   and the time it has run; on finish the token slides along the lane in
-%   green and the lane stays with how long it ran, bright while it is
-%   among the finished of the last /Window seconds and then dim, for /Done seconds (or until another agent needs
-%   the slot).
+%   round the orb (working) stays green, fading, and a check mark shows,
+%   in the idle ring or on the orb (a shape as well as a colour), so a
+%   glance a few seconds late still sees that an agent just finished.
+% /Compact 0 (the panel): a card with the count, and a lane for each slot.
+%   A lane is a timeline: its right end is now, its left end the scale's
+%   start (1, 2, 5, 10, 15, 30, 60 or 120 minutes ago, long enough for the
+%   oldest agent shown), and an agent's bar runs from when it started to
+%   now while it works, with a breathing token at its head, and to when it
+%   stopped once it finished, with a check mark there. The lane says how
+%   long it has run ("running m:ss") or ran ("ran m:ss"); a finished
+%   agent's lane is bright while it is among the finished of the last
+%   /Window seconds and then dim, for /Done seconds (or until another
+%   agent needs the slot).
 /Compact 0 param /compact exch def      % 1: the menu-bar view
 /Feed (agents) param /feed exch def     % the file feed's name: the signals' prefix
 /Window 10 param /win exch def          % the feed's `window`, for the panel's words
@@ -47,6 +54,12 @@ ifelse
 /idle [0.55 0.55 0.57] def
 /rgb { aload pop setrgbcolor } def
 /disc { 0 360 arc fill } def
+% x y w check -     a check mark w wide, its corner near (x, y), stroked
+/check { /cw exch def /cy0 exch def /cx0 exch def
+  gsave 1 setlinecap 1 setlinejoin newpath
+  cx0 cw 0.45 mul sub cy0 cw 0.28 mul add moveto
+  cx0 cw 0.12 mul sub cy0 lineto
+  cx0 cw 0.55 mul add cy0 cw 0.62 mul add lineto stroke grestore } def
 /ring { 0 360 arc stroke } def
 /clip01 { 0 max 1 min } def
 % t -> eased 0..1 (a quick start that settles)
@@ -67,6 +80,7 @@ ifelse
   /st (slot) ns bank def
   /si (since) ns bank def
   /un (until) ns bank def
+  /rn (ran) ns bank def
   /fin feed (.finish) strcat cvn sinceevent def
   /next 3600 def
   n 0 gt { /next 0 def } if
@@ -101,11 +115,16 @@ ifelse
     % the afterglow: a green ring round the orb, inside the satellites' path
     g 0 gt {
       gsave green rgb g 0.6 mul 0.4 add setalpha 1.3 setlinewidth cx cy 4.5 ring grestore
+      % and a dark check mark on the orb: the cue without its colour
+      gsave 0.12 0.1 0.08 setrgbcolor g 0.5 mul 0.5 add setalpha 1.1 setlinewidth
+      cx 0.2 add cy 1.3 sub 4.6 check grestore
     } if
   } {
     % idle: the ring, green just after a finish, fading to grey
     idle green g mix rgb 1.2 g 0.6 mul add setlinewidth cx cy 3.4 ring
-    g 0 gt { gsave green rgb g 0.5 mul setalpha cx cy 1.6 disc grestore } if
+    g 0 gt {
+      gsave green rgb g 0.5 mul 0.5 add setalpha 1.2 setlinewidth cx 0.1 add cy 1.2 sub 4.0 check grestore
+    } if
   } ifelse
   % the satellites: one per running agent, and the ones leaving
   /spin now 50 mul def
@@ -152,7 +171,7 @@ ifelse
   bx bw add top 27 sub moveto
   (in the last ) win 0 fmtnum strcat ( s) strcat showright
   % the lanes
-  /lt0 top 40 sub def
+  /lt0 top 46 sub def
   % a lane shows while its agent runs, and for /Done seconds after it finished
   /shown { /k exch def st k get 1 eq st k get 2 eq now un k get sub donefor lt and or } def
   /any false def
@@ -163,8 +182,20 @@ ifelse
   /lh lt0 by sub ns div def
   /tr lh 0.3 mul 5 min def
   /x0 bx tr add 2 add def
-  /x1 bx bw add 92 sub def
+  /x1 bx bw add 92 sub tr sub def
   /xr bx bw add def
+  % the timeline's scale: the first span that holds the oldest agent shown
+  /oldest 0 def
+  0 1 ns 1 sub { shown { now si k get sub oldest max /oldest exch def } if } for
+  /span 7200 def
+  [7200 3600 1800 900 600 300 120 60] { dup oldest ge { /span exch def } { pop } ifelse } forall
+  % t -> x on the lanes: now at x1, `span` seconds ago at x0
+  /tx { now exch sub span div x1 x0 sub mul x1 exch sub x0 max } def
+  any {
+    /muted ink /body 8 face
+    x0 lt0 1 add moveto span 60 idiv 0 fmtnum ( min ago) strcat show
+    x1 lt0 1 add moveto (now) showright
+  } if
   0 1 ns 1 sub { /k exch def
     /y lt0 k 0.5 add lh mul sub def
     % the lane, drawn only while a slot holds an agent
@@ -174,25 +205,34 @@ ifelse
     } if
     st k get 1 eq {
       /age now si k get sub def
-      % the token grows in, then breathes while its agent works
+      % its bar from its start to now; the token at its head grows in,
+      % then breathes while its agent works
+      gsave amber rgb 0.7 setalpha tr 0.7 mul setlinewidth 1 setlinecap
+      si k get tx y moveto x1 y lineto stroke grestore
       /b now 360 mul 2.4 div k 40 mul add sin 0.5 mul 0.5 add def
-      gsave amber rgb 0.25 b 0.2 mul add setalpha x0 y tr 1.7 mul disc grestore
-      amber rgb x0 y tr age popin div easeout mul disc
+      gsave amber rgb 0.25 b 0.2 mul add setalpha x1 y tr 1.7 mul disc grestore
+      amber rgb x1 y tr age popin div easeout mul disc
       /muted ink /body 10 face xr y 3.5 sub moveto (running ) age hms strcat showright
     } if
     st k get 2 eq {
       /dt now un k get sub def
       dt donefor lt {
         /p dt leave div easeout def
-        % slides to the lane's end, bright while it counts among the
-        % finished of the last /Window seconds, then dim: how long it ran
+        /xe si k get rn k get add tx def
+        % its bar from its start to its last stop, a check mark there that
+        % grows in; bright while it counts among the finished of the last
+        % /Window seconds, then dim; and how long it ran
         gsave green rgb dt win lt { 1 } { 0.55 } ifelse setalpha
-        x0 x1 x0 sub p mul add y tr disc
-        /body 10 face xr y 3.5 sub moveto (ran ) un k get si k get sub hms strcat showright
+        gsave tr 0.7 mul setlinewidth 1 setlinecap
+        si k get tx y moveto xe y lineto stroke grestore
+        tr 0.55 mul setlinewidth xe tr 0.3 mul add y tr 0.6 mul sub tr 2.4 mul p mul 0.01 max check
+        /body 10 face xr y 3.5 sub moveto (ran ) rn k get hms strcat showright
         grestore
       } if
     } if
   } for
+  % finished lanes move left as time passes: next when one moves a point
+  any n 0 eq and { /next next span x1 x0 sub div min def } if
   next 0 gt { next steadyfor } if
 } def
 
