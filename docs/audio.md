@@ -18,7 +18,9 @@ analyses sound. The constants below are in `psanim::audio`
 instead of copying them.
 
 Putting a soundtrack in a rendered video is a separate thing:
-`render --audio` ([cli.md](cli.md), "A soundtrack").
+`render --audio` ([cli.md](cli.md), "A soundtrack"). So is sound a
+movie makes, cues and effects: [Sound out](#sound-out-design-notes) has
+the design.
 
 ## The names
 
@@ -345,6 +347,229 @@ Its level and bands are the music's left channel's, about 33 rows a
 second; its waveform banks are both channels', every 0.27 s (about 4 a
 second, to keep the file near 340 KB), so between those rows a frame
 sees two windows blended.
+
+## Sound out (design notes)
+
+How a movie should make sounds: effects on its events, and data heard
+as pitch. This is the design from the spike #201, with the issues that
+build it. None of the words or keys below exist yet; the demo
+works today with no engine change.
+
+**The rule: PostScript says when and what kind; the host makes the
+sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
+Making the samples, mixing them and playing them is the host's job: the
+command line's `render`, the macOS host, the browser. PostScript never
+holds samples or a synthesizer.
+
+### The demo
+
+`scripts/cue_demo.py` shows the rule with what exists today.
+`examples/sound/cards.ps` (four cards land on storyboard beats) and
+`examples/sound/barsound.ps` (a bar chart you can hear) work out their
+cues in setup, from their own storyboard and data, and print one line
+each: `CUE <t> <voice> key=value ...`. The script reads those lines,
+makes each voice from ffmpeg's own sources (`aevalsrc`, `anoisesrc`,
+`afade`: a thud, a tick, a whoosh, a chime, a tone, a rising glide), places
+each with `adelay`, mixes them with `amix=normalize=0` into one WAV, and
+muxes that with `render --audio`:
+
+```sh
+python3 scripts/cue_demo.py examples/sound/cards.ps -o cards.mp4
+python3 scripts/cue_demo.py --measure cards.mp4 --kind cards   # numpy
+```
+
+`--measure` decodes the film's own pictures and sound, as a viewer gets
+them. It finds the frame each card lands on the table from the pixels (its
+lower edge, and separately when the impact's squash is over), the
+thud's onset from the sound below 150 Hz, and for the chart each bar's
+first and last frame of growth and the pitch held after it. Measured on
+the rendered MP4s (30 fps; onsets on a 5 ms grid):
+
+- **Cards.** Each thud starts on the frame its card lands (1.300,
+  2.300, 3.300 and 4.300 s; 0 ms apart at both resolutions). The
+  squash after the impact is over 1 to 5 frames later. With the second beat lengthened from 1.0 to 1.6 s and
+  nothing else edited, the last two cards landed at 3.900 and 4.900 s
+  and so did their thuds. This is #194's perceptual check, done with
+  printed cues in place of `/Cues`.
+- **Bars.** Each rising tone starts at its bar's beat, one frame before
+  the bar's first visible pixel (it rises from 0). The held pitches
+  measured from the film were 393.9, 557.0, 357.4, 745.1, 465.1, 588.7
+  and 328.9 Hz, the values' 220·2^(v/50) to 0.1 Hz. The order of the
+  pitches is the order of the bars' pixel heights, and the highest note
+  (745 Hz) is the tallest bar (88, Thursday). That is the acceptance
+  check measured, not heard: nobody has listened with eyes shut yet.
+- Pitch maps height on a log scale, two octaves over the axis (220 Hz
+  at 0, 880 at 100). Equal steps of value are then equal steps of
+  pitch. The bars are unsorted, so the tallest is not simply the last,
+  and each bar's tone rises with it, quietly, and holds the bar's note
+  as it lands. The rise runs into the note with its phase continuous,
+  since a join with a jump in phase clicks.
+
+What the demo says about #201's three questions. **Cue sounds from
+lavfi alone** are enough for effects with no asset: each voice is one
+or two sources and a fade. **A pitch per bar** does read as an order,
+by measurement at least. **The cost**: printed cues need no flag and no
+word. The real design (below) costs one word, one declaration key
+(#194's `/Cues`) and a sound map, which #194 already plans.
+
+### When a movie may sound
+
+A sound is said only where code runs exactly once for each moment:
+
+- **Before the film, for times known in advance: `/Cues`** (#194). A
+  storyboard beat, a `counts` time, a plan's mark or a data-driven
+  schedule worked out in setup (the demo's cues are all of this kind). A
+  render mixes them; a live host reads them from the meta and schedules
+  them ahead on its audio clock, again at each loop. They have no
+  latency and no jitter.
+- **While running, for what a simulation decides: `sound`**
+  (#473). `/name sound` or `/name << /Gain 0.5 /Pitch 660 >> sound`
+  inside `step`: a pin hit seen by `worldevents`, a jackpot, a click
+  that bought balls, a beat that pkaudio's rules heard. `step` runs
+  once a tick, in order, deterministically, and `now` there is the
+  tick's time, so the sound is stamped with it. The spike ran a
+  `step` against the visualizers' fixture (`--signals
+  widgets/visualizers/fixture/music.csv`): it saw each `audio.onset`
+  through `eventcount` on the tick it landed, and each of pkaudio's
+  `audiobeats` 33 ms after its onset (0.533 s for the onset at 0.5,
+  at 60 ticks a second). A beat can therefore be sounded from `step`.
+- **In a persistent movie's scene** (`/Persist true`), too: it paints
+  each step once, in order, so `t stepat stepnow eq` already says "once"
+  there. Its overlay runs once per frame shown and may not sound.
+- **Never from a pure scene.** A scene runs any number of times a
+  moment: `check`, `sheet`, motion blur, frames in parallel, a host that
+  sleeps through unchanged frames or draws one twice. "Now, once" has no
+  meaning there. `sound` anywhere else is an error that points at
+  `/Cues`. A pure movie whose moments depend on live input (a level
+  crossing a line) becomes a simulation to sound. That has a price: a
+  stateful movie draws its frames in order only, so a render cannot
+  share them out over cores, and `check`, `sheet` and `frame` replay it
+  from the start. Every visualizer today is a pure movie, so one that
+  ticks on the beat pays this.
+- **Rejected as the main route: a host binding from input to voice**
+  (the host plays `tick` for each `click` it delivers). It has the least
+  latency, since no frame is involved, but it cannot see the movie's
+  state. A press with no balls left would still click, and a pin hit
+  is no input at all. It may come later as a convenience in the host's
+  config.
+
+One declaration serves both outputs: `/Cues` and the `sound` outbox are
+what `render` mixes into the film (#194, #475) and what a live host
+plays (#476, #477). A sound inside a component or a time scope in `step`
+is stamped with the movie's tick time. A movie that needs to sound at
+a moment inside a pure component needs #74 first, as #194 does.
+
+### What a sound is
+
+A name and options: `/Gain` 0 to 1, `/Pitch` in Hz, `/Length` in
+seconds, `/Pan` -1 to 1. Names resolve in order:
+
+1. the host's sound map, a name to a file and a gain (#194's `render
+   --sounds map.json`, the Mac widget's `"sounds"`, the page's `sounds`
+   property), for samples, licensed and small as D7 says;
+2. a built-in voice (#474): `click`, `tick`, `thud`, `knock`, `pluck`,
+   `chime`, `tone`, `glide`, `whoosh`. These sound with no asset.
+
+A name in neither is an error in `render` and silence plus a warning
+live.
+
+**Built-in voices are made once, in Rust, for everyone** (#474): one
+deterministic function renders a voice to samples, and every host only
+schedules and mixes buffers. The alternative was each host
+synthesizing its own (Web Audio nodes, a Swift synth, the command
+line's ffmpeg expressions, as the demo does). That gives three versions
+of `thud` that drift apart, and a film that does not sound like its
+widget. Whether this belongs in the engine crate is the owner's call:
+this page says the engine never decodes or analyses sound, and a voice
+does neither. It computes samples as the engine computes pixels, with
+no audio I/O.
+
+### Live: how the host hears and when it plays
+
+- **The channel.** After each render the host drains the movie's sound
+  outbox: Rust `Movie::take_sounds`, C `psanim_sounds` (JSON, like
+  `psanim_frame_reads`), wasm `pa_sounds_ptr`/`pa_sounds_len`, and the
+  web widget worker's frame result, which already carries `printed`.
+  The printed text (`psanim_output`, `takePrinted`) carries the
+  demo's cues today, but it is shared with a program's debugging
+  output, unstructured and unvalidated, and `render` ignores it: fine
+  for a prototype, not as the contract.
+- **When.** A render runs the ticks up to this frame's time `tF`, so a
+  sound of tick time `t` is played at `shown(F) + D - (tF - t)`, where
+  `D` is one frame interval (33 ms at 30 fps, 17 at 60), and never
+  before `shown(F)`. The time is anchored to this frame, never the one
+  before. A frame drawn on waking from `stepsettled` sleep may come
+  seconds after the last, and a press's sound must not wait that long.
+  In steady running, `tF - t` lies within one frame, so a sound is at
+  most one frame after the picture that shows it and never before it.
+  The spacing between sounds is exact to the tick within one frame's
+  batch. Across frames it moves with any jitter in when frames are
+  shown, unless the host keeps a smoothed offset from movie time to its
+  audio clock and schedules `t + offset + D` (falling back to the
+  formula when the offset jumps, as on a wake). #476 and #477 measure
+  which is needed for a stream of pin hits to keep its rhythm. Add the render's own time and the output
+  buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms
+  of sound early, 125 ms late, before viewers notice) were not checked
+  against the text here, but the direction is the point: sound late is
+  forgiven more, and this design is only ever late. These are the
+  design's bounds; no latency has been measured yet (#476 and #477
+  measure it).
+- **Stale sounds are dropped.** A frame drawn on waking from
+  `stepsettled` sleep, after a stall or a reload, runs many ticks at
+  once. A sound more than 0.25 s older than the frame is dropped, and at
+  most 32 voices sound at once.
+- **One surface sounds.** A Mac widget draws on up to four surfaces
+  (menu bar, desk, panel, full screen), each its own movie, so each
+  would emit the same sounds. The one being used sounds; the menu bar's
+  small picture never does.
+- **Off by default.** A widget that makes noise unasked is a bad
+  surprise: sound is opt-in in the widget config and on the element.
+  A page can only sound after a user gesture anyway (the browsers'
+  autoplay rule); sounds before it are dropped.
+- **Feedback.** A widget whose audio feed hears the system output
+  (`"source": "output"`) would hear its own sounds as onsets. The tap
+  should exclude the host's own process
+  (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, not tried).
+
+The macOS host (#476): its own AVAudioEngine, separate from the audio
+feed's, with one AVAudioSourceNode that mixes pre-made buffers at
+sample offsets. It runs on the CACurrentMediaTime clock the feed already
+uses. The main thread hands voices to the render callback through a
+queue that never blocks it. That is new work: `SampleQueue` takes a short
+unfair lock, and `FilePlayer` is changed only while the engine is
+stopped. The browser (#477): the AudioContext
+`web/audio-feed.js` already shares, `AudioBufferSourceNode.start(when)`
+through a gain and a `StereoPannerNode`, voice buffers made in the
+worker and cached.
+
+### A synth engine (SuperCollider)
+
+Assessed on paper: SuperCollider is not installed on the machine the
+spike ran on, and nothing was installed for it. A host talks to its
+server, `scsynth`, over OSC on UDP. `/s_new` starts a SynthDef by name
+with arguments (`freq`, `amp`), and a bundle with a timetag schedules it
+to the sample. SynthDefs must be compiled first, by `sclang` or shipped
+as `.scsyndef` files. Its non-real-time mode renders a score of OSC
+commands to a sound file, which would fit `render`. Against it:
+
+- it is a separate program to install, start and keep running;
+- it does not run in a browser (no UDP from a page);
+- it is GPL-3. Talking to a separately installed copy over OSC keeps it
+  apart; whether `scsynth` could ever be bundled with the Mac host is a
+  licensing question for the owner, and this design does not need it.
+
+So psanim should not depend on it. The event stream is the interface:
+an optional OSC out in the Mac host (#478) sends every sound, cued or
+emitted, as `/psanim/sound name t gain pitch length pan` in a
+timetagged bundle. SuperCollider, Pure Data, Max or a DAW can then
+voice a widget their own way, and the built-in voices stay the
+default.
+
+### The first consumers
+
+pkpachinko (pin ticks pitched by row, a pocket chime, the jackpot) and a
+pkchart word that turns a bar chart's values and timing into cues, as
+`barsound.ps` does by hand (#479).
 
 ## What was run
 

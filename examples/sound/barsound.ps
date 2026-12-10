@@ -1,0 +1,79 @@
+%!PS
+% A bar chart you can hear (#201): each bar grows with a tone that rises
+% with it, then holds the bar's own pitch as it lands. Pitch is height:
+% two octaves over the axis, 220 Hz at 0 up to 880 Hz at 100, even steps
+% of pitch for even steps of value. With eyes shut, the highest note is
+% the tallest bar. The values are made up and unsorted, so the tallest
+% is not the last.
+%
+% In setup the movie prints its cues (CUE <t> <voice> key=value ...);
+% scripts/cue_demo.py makes the sounds with ffmpeg and muxes them.
+%
+%   python3 scripts/cue_demo.py examples/sound/barsound.ps -o barsound.mp4
+
+/values [ 42 67 35 88 54 71 29 ] def
+/names [ (Mon) (Tue) (Wed) (Thu) (Fri) (Sat) (Sun) ] def
+/Grow 0.9 def                                 % a bar rises for this long
+/Hold 0.45 def                                % then its note holds
+[ /intro 1.2  /b0 1.8 /b1 1.8 /b2 1.8 /b3 1.8 /b4 1.8 /b5 1.8 /b6 1.8  /end 2.4 ] storyboard
+<< /Size [1280 720] /Duration storylength /FPS 30 /Background [0.07 0.08 0.11]
+   /Title (A bar chart you can hear) >> animation
+
+/beats [ /b0 /b1 /b2 /b3 /b4 /b5 /b6 ] def
+/hz { 50 div 2 exch exp 220 mul } def         % value -> frequency
+/top 0 def /topi 0 def
+0 1 6 { /i exch def values i get top gt { /top values i get def /topi i def } if } for
+
+% ---- the cues ----
+/s* { 40 string cvs } def
+/printcue {                                   % t /voice << key value ... >>
+  3 1 roll (CUE ) print exch s* print ( ) print s* print
+  { exch ( ) print s* print (=) print s* print } forall
+  (\n) print
+} def
+0 1 6 {
+  /i exch def /b beats i get beat def /f values i get hz def
+  % one voice: a rise while the bar grows, then its note as it lands
+  b /glide << /gain 0.42 /from 220 /to f /len Grow /hold Hold >> printcue
+} for
+/end beat 0.3 add /tone << /gain 0.42 /hz top hz /len 0.9 >> printcue   % the tallest, again
+
+% ---- the chart ----
+/X0 220 def /Y0 150 def /W 840 def /H 420 def  % plot box; the axis runs 0..100
+/slot W 7 div def
+/scene {
+  /Helvetica findfont 20 scalefont setfont
+  % axes and grid draw on in the intro
+  /a 0 0.8 /cubic-out tween def
+  0.30 0.33 0.40 setrgbcolor 1 setlinewidth
+  0 25 100 {
+    /v exch def /y Y0 v 100 div H mul add def
+    X0 y moveto W a mul 0 rlineto stroke
+    0.55 0.58 0.66 setrgbcolor
+    a { X0 14 sub y 7 sub moveto v s* dup stringwidth pop neg 0 rmoveto show } faded
+    0.30 0.33 0.40 setrgbcolor
+  } for
+  /dim /end beat dup 0.5 add /smooth tween def
+  0 1 6 {
+    /i exch def /b beats i get beat def
+    /u b b Grow add /linear tween def       % linear in time, so the rising tone tracks it
+    /x X0 slot i mul add slot 0.18 mul add def /w slot 0.64 mul def
+    /hgt values i get 100 div H mul u mul def
+    % all one colour while they play; at the end the tallest turns gold, the rest dim
+    i topi eq { dim [0.36 0.62 0.94] [0.98 0.72 0.25] between }
+              { dim [0.36 0.62 0.94] [0.19 0.29 0.42] between } ifelse aload pop setrgbcolor
+    now b ge { x Y0 w hgt rectfill } if
+    % its value, once it has landed
+    b Grow add dup 0.25 add /smooth tween dup 0 gt {
+      { 0.92 0.93 0.96 setrgbcolor x w 2 div add Y0 hgt add 10 add moveto values i get s* showcenter } faded
+    } { pop } ifelse
+    0.70 0.72 0.78 setrgbcolor
+    a { x w 2 div add Y0 30 sub moveto names i get showcenter } faded
+  } for
+  /Helvetica-Bold findfont 26 scalefont setfont 0.92 0.93 0.96 setrgbcolor
+  0 0.6 /smooth tween { 640 640 moveto (Rain this week, mm (made-up numbers)) showcenter } faded
+  /Helvetica findfont 22 scalefont setfont 0.98 0.72 0.25 setrgbcolor
+  /msg (the highest note was the tallest bar: ) def
+  dim { 640 msg stringwidth pop names topi get stringwidth pop add 2 div sub 92 moveto
+        msg show names topi get show } faded
+} def
