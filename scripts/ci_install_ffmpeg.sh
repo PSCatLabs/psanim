@@ -6,12 +6,15 @@
 #
 # Only the network part is timed: `apt-get update` and the download
 # (`install --download-only`), which can be killed at any point and leave
-# nothing half done (on a runner a partial .deb resumes on the retry; an
-# update that succeeded is not run again). The install
+# nothing half done (on a runner a partial .deb resumes on the retry). The
+# update runs again on the retry: an update can exit 0 with lists missing,
+# and then the download finds no package (#547). The install
 # itself, dpkg working from the downloaded files, is never killed: a dpkg
 # stopped half way would leave the system for the next step to trip on.
 # An attempt that runs out of time or fails is retried once; a second
-# failure fails the step. Runs as root (a container) or through sudo.
+# failure fails the step; when the last attempt ran out of time the error
+# starts "install timed out:", which ci-rerun.yml reads as a reason to
+# rerun the run once (#547). Runs as root (a container) or through sudo.
 #
 #   bash scripts/ci_install_ffmpeg.sh
 #
@@ -26,28 +29,32 @@ sudo=()
 [ "$(id -u)" = 0 ] || sudo=(sudo)
 apt=(apt-get -q -o Dpkg::Use-Pty=0)
 
-updated=
 fetch() {
-  if [ -z "$updated" ]; then
-    "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
-      timeout -k 10 "$update_s" "${apt[@]}" update || return 1
-    updated=1
-  fi
+  "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
+    timeout -k 10 "$update_s" "${apt[@]}" update || return
   "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
     timeout -k 10 "$download_s" "${apt[@]}" install -y --no-install-recommends --download-only \
     "${packages[@]}"
 }
 
+rc=1
 for attempt in 1 2; do
   start=$SECONDS
-  if fetch; then
+  fetch
+  rc=$?
+  if [ "$rc" = 0 ]; then
     echo "ffmpeg: fetched in $((SECONDS - start)) s (attempt $attempt)"
     "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
       "${apt[@]}" install -y --no-install-recommends "${packages[@]}" || exit 1
     ffmpeg -version | head -1
     exit 0
   fi
-  echo "::warning::apt could not fetch ffmpeg in time (attempt $attempt, $((SECONDS - start)) s; limits ${update_s} s update, ${download_s} s download)"
+  echo "::warning::apt could not fetch ffmpeg (attempt $attempt, $((SECONDS - start)) s, exit $rc; limits ${update_s} s update, ${download_s} s download)"
 done
-echo "::error::apt could not fetch ffmpeg after two attempts"
+# Ran out of time: timeout's 124, or 137 when it had to kill (-k).
+if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+  echo "::error::install timed out: apt could not fetch ffmpeg in two attempts, the last out of time"
+else
+  echo "::error::apt could not fetch ffmpeg after two attempts"
+fi
 exit 1

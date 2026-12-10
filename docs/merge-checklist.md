@@ -99,7 +99,10 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    CI rerun workflow (`.github/workflows/ci-rerun.yml`, #237) reruns such a
    run once by itself, a minute or so after it fails, so watch for its second
    attempt; rerun it by hand (`gh run rerun <run id> --failed`) only when that
-   attempt starved too.
+   attempt starved too. It does the same for a run whose only other failure
+   is an install step (`wasm-smoke`'s browsers, `test`'s `ffmpeg`) whose
+   last attempt ran out of time (#547); an install that failed fast is not
+   rerun.
 
 ## After merge
 
