@@ -125,12 +125,21 @@ ifelse
 ] def
 
 % The names of the bands, and for each column the two bands it blends and
-% how much of the second: a column's centre in band units.
+% how much of the second: a column's centre in band units. In the panel the
+% centres run evenly from band 0 at the first column to band 15 at the last
+% (#468: placed at the middle of each column's share of the bands, the two
+% outermost columns at each end fell outside 0..15, held to the end band and
+% stood the same colour every frame). The menu bar's 20 columns keep their
+% places (none of them doubles).
 /wfnames [ 0 1 wfbands 1 sub { (audio.band.) exch 2 string cvs strcat cvn } for ] def
 /wflo wfcols array def  /wfhi wfcols array def  /wfw wfcols array def
 0 1 wfcols 1 sub {
   /wfc exch def
-  wfc 0.5 add wfbands mul wfcols div 0.5 sub 0 max wfbands 1 sub min
+  compact 1 eq
+    { wfc 0.5 add wfbands mul wfcols div 0.5 sub }
+    { wfc wfbands 1 sub mul wfcols 1 sub div }
+  ifelse
+  0 max wfbands 1 sub min
   dup floor cvi dup wflo exch wfc exch put
   wfhi wfc 3 -1 roll 1 add wfbands 1 sub min put
   dup floor sub wfw wfc 3 -1 roll put
