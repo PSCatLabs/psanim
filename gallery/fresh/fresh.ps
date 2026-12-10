@@ -259,14 +259,10 @@ tall { /no-box stage 0 0.56 1 0.44 frac def  /nouns stage 0 0.08 1 0.36 frac def
   [/fade 0.4] {
     1 b [/mask-up 0.3] { /fg ink (YOU REMEMBER.) mv-top 0 0 capset show } enters
     2 b [/mask-up 0.3] { /muted ink (YOU REMEMBER.) mv-top 0 0 capset pop mv-top /sw boxpoint fontsize 1.12 mul sub moveto (SO IT) show } enters
-    % the sway; an echo is as strong as it is far from the word, so copies a few
-    % pixels apart (which read as misregistration on a still) are not drawn
-    /mv-dx { sw 0.26 mul 0.5 now 0.5 b sub 2 b div 360 mul cos 0.5 mul sub mul } def
-    3 b { /t-live now def /x-live mv-dx def 3 0.08 {
+    3 b { 4 0.045 {
         now 0 ge {
-          gsave 0 0.5 /expo-out tween 0 1 between
-            now t-live lt { mv-dx x-live sub abs 6 vmin div 1 2 copy gt { exch } if pop mul } if setalpha
-            mv-dx 0 translate
+          gsave 0 0.5 /expo-out tween 0 1 between dup setalpha pop
+            sw 0.26 mul 0.5 now 0.5 b sub 2 b div 360 mul cos 0.5 mul sub mul 0 translate
             /accent ink (MOVES.) mv-word 0 0 capset show
           grestore } if
       } echoed } after
@@ -276,12 +272,9 @@ tall { /no-box stage 0 0.56 1 0.44 frac def  /nouns stage 0 0.08 1 0.36 frac def
 % ---- the tag: the thesis again, small, tracking out ------------------------
 /shot-tag {
   0 span /linear tween /u exch def
-  % lands on the beat at full contrast: f(t) pops as the line is unmasked; a short fade at the very end
-  1 span 0.5 b sub span /cubic-in tween sub {
-    0 [/mask-up 0.25] {
-      label /fg ink (A FRAME IS A FUNCTION OF TIME) u 0.15 1.0 between vmin stage 0 0.47 1 0.06 frac 0.5 0.5 tracked
-      /accent ink stage /c boxpoint exch u 2 14 between vmin 2 div sub exch 5 vmin sub u 2 14 between vmin 0.4 vmin rectfill
-    } enters
+  0 0.6 /cubic-out tween  1 span 1 b sub span /cubic-in tween sub mul {
+    label /fg ink (A FRAME IS A FUNCTION OF TIME) u 0.15 1.0 between vmin stage 0 0.47 1 0.06 frac 0.5 0.5 tracked
+    /accent ink stage /c boxpoint exch u 2 14 between vmin 2 div sub exch 5 vmin sub u 2 14 between vmin 0.4 vmin rectfill
     0 [/pop 0.25 /back-out] { /accent ink /display 15 vmin face stage /c boxpoint 6 vmin add moveto (f\(t\)) showcenter } enters
   } faded
 } def
