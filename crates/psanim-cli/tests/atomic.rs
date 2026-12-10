@@ -106,18 +106,25 @@ fn a_target_that_cannot_be_replaced_fails_cleanly() {
 fn a_video_that_fails_part_way_leaves_the_old_file_and_no_temporary_file() {
     let d = scratch("fail-video");
     let bad = movie(&d, "bad.ps", "0 0 1", Some(6));
-    for ext in ["mp4", "gif", "webm"] {
+    // The formats #24 added (named with --format) go the same way.
+    for (ext, format) in &VIDEO_FORMATS {
         let out = d.join(format!("v.{ext}"));
         fs::write(&out, b"old video").unwrap();
         let before = listing(&d);
         // One thread: frames 0 to 5 are in ffmpeg's hands when frame 6 fails.
-        let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &out]);
+        let o = psanim(&render_args(
+            &[&"render", &bad, &"-j", &"1", &"-o", &out],
+            format,
+        ));
         assert!(!o.status.success(), "{ext}: it should fail");
         assert_eq!(fs::read(&out).unwrap(), b"old video", "{ext}");
         assert_eq!(listing(&d), before, "{ext}");
         // And with no old file: no partial video appears.
         fs::remove_file(&out).unwrap();
-        let o = psanim(&[&"render", &bad, &"-j", &"1", &"-o", &out]);
+        let o = psanim(&render_args(
+            &[&"render", &bad, &"-j", &"1", &"-o", &out],
+            format,
+        ));
         assert!(!o.status.success(), "{ext}: it should fail");
         assert!(!out.exists(), "{ext}: a partial video was left");
         assert_eq!(listing(&d), ["bad.ps"], "{ext}");
@@ -128,14 +135,55 @@ fn a_video_that_fails_part_way_leaves_the_old_file_and_no_temporary_file() {
 fn a_video_replaces_the_old_file_and_leaves_no_temporary_file() {
     let d = scratch("video");
     let red = movie(&d, "red.ps", "1 0 0", None);
-    for ext in ["mp4", "gif", "webm"] {
+    for (ext, format) in &VIDEO_FORMATS {
         let out = d.join(format!("v.{ext}"));
         fs::write(&out, b"old video").unwrap();
-        ok(&psanim(&[&"render", &red, &"-o", &out]));
+        ok(&psanim(&render_args(
+            &[&"render", &red, &"-o", &out],
+            format,
+        )));
         let bytes = fs::read(&out).unwrap();
         assert!(bytes.len() > 100 && bytes != b"old video", "{ext}");
     }
-    assert_eq!(listing(&d), ["red.ps", "v.gif", "v.mp4", "v.webm"]);
+    assert_eq!(
+        listing(&d),
+        [
+            "red.ps",
+            "v.4444.mov",
+            "v.alpha.webm",
+            "v.apng",
+            "v.gif",
+            "v.mov",
+            "v.mp4",
+            "v.webm"
+        ]
+    );
+}
+
+/// The video formats, as an extension and the `--format` that names it
+/// when the extension does not; WebP is left out, since Homebrew's ffmpeg
+/// cannot write it.
+const VIDEO_FORMATS: [(&str, Option<&str>); 7] = [
+    ("mp4", None),
+    ("gif", None),
+    ("webm", None),
+    ("alpha.webm", Some("webm-alpha")),
+    ("mov", Some("prores")),
+    ("4444.mov", Some("prores4444")),
+    ("apng", None),
+];
+
+/// `args`, with `--format F` after them when there is one.
+fn render_args<'a>(
+    args: &[&'a dyn AsRef<std::ffi::OsStr>],
+    format: &'a Option<&'a str>,
+) -> Vec<&'a dyn AsRef<std::ffi::OsStr>> {
+    let mut v = args.to_vec();
+    if let Some(f) = format {
+        v.push(&"--format");
+        v.push(f);
+    }
+    v
 }
 
 #[test]
@@ -229,6 +277,8 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
         (d.join("seq"), 2, "INT", false),
         (d.join("w.gif"), 2, "INT", true),
         (d.join("h.gif"), 1, "HUP", false),
+        // A format that keeps alpha (#24) goes the same way.
+        (d.join("v.apng"), 2, "INT", false),
     ] {
         ok(&psanim(&[&"render", &red, &"--to", &"0.3", &"-o", &out]));
         let snapshot = |p: &Path| -> Vec<(String, Vec<u8>)> {

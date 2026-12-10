@@ -32,6 +32,8 @@ psanim frame  movie.ps --at 3.2 -o f.png     # 3. one frame at full size, to jud
 psanim check  movie.ps --all           # 4. every frame, small: before any long render
 psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a directory of PNGs)
                                        #    --audio track.wav muxes a soundtrack (docs/cli.md)
+                                       #    --format webm-alpha|prores4444|apng keeps a
+                                       #    /Background /transparent movie's alpha
 ```
 
 - `check` is cheap (milliseconds per frame) and catches most mistakes

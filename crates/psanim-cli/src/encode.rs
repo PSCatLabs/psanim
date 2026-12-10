@@ -20,6 +20,16 @@ pub enum Format {
     Gif,
     /// A directory of `frame_00000.png`.
     PngSequence,
+    /// VP9 with an alpha channel (yuva420p) in a WebM (#24).
+    WebMAlpha,
+    /// ProRes 422 HQ in a QuickTime file, opaque (#24).
+    ProRes,
+    /// ProRes 4444 with an alpha channel in a QuickTime file (#24).
+    ProRes4444,
+    /// Animated PNG: lossless, with alpha (#24).
+    Apng,
+    /// Animated WebP, with alpha (#24). Needs an ffmpeg built with libwebp.
+    WebP,
 }
 
 impl Format {
@@ -34,22 +44,29 @@ impl Format {
             Some("mp4") | Some("m4v") | Some("mov") => Ok(Format::Mp4),
             Some("webm") => Ok(Format::WebM),
             Some("gif") => Ok(Format::Gif),
+            Some("apng") => Ok(Format::Apng),
+            Some("webp") => Ok(Format::WebP),
             None => Ok(Format::PngSequence),
             Some(other) => Err(format!(
-                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, a directory name for a PNG sequence, or --format"
+                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, .apng, .webp, a directory name for a PNG sequence, or --format"
             )),
         }
     }
 
-    /// The format `--format` names (#539).
+    /// The format `--format` names (#539, #24).
     pub fn from_name(name: &str) -> Result<Format, String> {
         match name.to_ascii_lowercase().as_str() {
             "mp4" => Ok(Format::Mp4),
             "webm" => Ok(Format::WebM),
             "gif" => Ok(Format::Gif),
             "png" => Ok(Format::PngSequence),
+            "webm-alpha" => Ok(Format::WebMAlpha),
+            "prores" => Ok(Format::ProRes),
+            "prores4444" => Ok(Format::ProRes4444),
+            "apng" => Ok(Format::Apng),
+            "webp" => Ok(Format::WebP),
             _ => Err(format!(
-                "--format: '{name}' is not a format: use mp4, webm, gif or png (a PNG sequence)"
+                "--format: '{name}' is not a format: use mp4, webm, gif, png (a PNG sequence), webm-alpha, prores, prores4444, apng or webp"
             )),
         }
     }
@@ -58,8 +75,11 @@ impl Format {
     fn muxer(self) -> &'static str {
         match self {
             Format::Mp4 => "mp4",
-            Format::WebM => "webm",
+            Format::WebM | Format::WebMAlpha => "webm",
             Format::Gif => "gif",
+            Format::ProRes | Format::ProRes4444 => "mov",
+            Format::Apng => "apng",
+            Format::WebP => "webp",
             Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
         }
     }
@@ -70,8 +90,88 @@ impl Format {
             Format::WebM => "webm (VP9, yuv420p)",
             Format::Gif => "gif",
             Format::PngSequence => "png sequence",
+            Format::WebMAlpha => "webm (VP9 with alpha, yuva420p)",
+            Format::ProRes => "mov (ProRes 422 HQ, yuv422p10le)",
+            Format::ProRes4444 => "mov (ProRes 4444 with alpha, yuva444p10le)",
+            Format::Apng => "apng (animated PNG, rgba)",
+            Format::WebP => "webp (animated WebP with alpha)",
         }
     }
+
+    /// Whether the frames keep their transparency: these take straight
+    /// (not premultiplied) RGBA, the others frames flattened onto the
+    /// background colour.
+    pub fn keeps_alpha(self) -> bool {
+        matches!(
+            self,
+            Format::PngSequence
+                | Format::WebMAlpha
+                | Format::ProRes4444
+                | Format::Apng
+                | Format::WebP
+        )
+    }
+
+    /// The audio codec a soundtrack is muxed with, if the format has sound.
+    pub fn audio_codec(self) -> Option<&'static str> {
+        match self {
+            Format::Mp4 => Some("aac"),
+            Format::WebM | Format::WebMAlpha => Some("opus"),
+            _ => None,
+        }
+    }
+
+    /// The ffmpeg encoder a format added by #24 needs, asked for before
+    /// the render so a build without it fails at once (Homebrew's ffmpeg
+    /// has no libwebp). The older formats are not asked about: their
+    /// ffmpeg calls stay as they were.
+    fn needs_encoder(self) -> Option<&'static str> {
+        match self {
+            Format::WebMAlpha => Some("libvpx-vp9"),
+            Format::ProRes | Format::ProRes4444 => Some("prores_ks"),
+            Format::Apng => Some("apng"),
+            Format::WebP => Some("libwebp_anim"),
+            _ => None,
+        }
+    }
+
+    /// Whether ffmpeg is always told the muxer with `-f`: the formats added
+    /// by #24 are, so the temporary file's name does not matter; the older
+    /// ones only with `--format`, as before.
+    fn always_named(self) -> bool {
+        self.needs_encoder().is_some()
+    }
+}
+
+/// Straight RGBA from premultiplied, for the formats that keep alpha
+/// (ffmpeg's `rgba` input is straight). A clear pixel is all zero.
+pub fn unpremultiply_into(premul: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(premul.len());
+    for p in premul.as_chunks::<4>().0 {
+        match p[3] {
+            255 => out.extend_from_slice(p),
+            0 => out.extend_from_slice(&[0, 0, 0, 0]),
+            a => {
+                let a = u32::from(a);
+                let un = |c: u8| ((u32::from(c) * 255 + a / 2) / a).min(255) as u8;
+                out.extend_from_slice(&[un(p[0]), un(p[1]), un(p[2]), a as u8]);
+            }
+        }
+    }
+}
+
+/// Whether this ffmpeg has the encoder `name`.
+fn has_encoder(name: &str) -> bool {
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.split_whitespace().nth(1) == Some(name))
+        })
 }
 
 /// A soundtrack to mux beside the frames: the file, where its first sample
@@ -385,85 +485,38 @@ impl Encoder {
                     .into(),
             );
         }
+        if let Some(encoder) = format.needs_encoder()
+            && !has_encoder(encoder)
+        {
+            return Err(format!(
+                "this ffmpeg has no {encoder} encoder, which {} needs{}",
+                format.name(),
+                if format == Format::WebP {
+                    " (ffmpeg built with libwebp has it; Homebrew's does not)"
+                } else {
+                    ""
+                }
+            ));
+        }
         if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        let FrameShape { width, height, fps } = shape;
-        let mut cmd = Command::new("ffmpeg");
-        cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
-            .args(["-f", "rawvideo", "-pix_fmt", "rgba"])
-            .args(["-s", &format!("{width}x{height}")])
-            .args(["-r", &format!("{fps}")])
-            .args(["-i", "-"]);
-        // GIF carries no sound; the caller has said so already.
-        let audio = audio.filter(|_| matches!(format, Format::Mp4 | Format::WebM));
-        match audio {
-            Some(a) => {
-                cmd.arg("-i")
-                    .arg(&a.path)
-                    .args(["-filter_complex", &a.filter()])
-                    .args(["-map", "0:v", "-map", "[a]"]);
-                match format {
-                    // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
-                    // new default (nmr) never finishes some sounds (the
-                    // tests' 192k mono clicks, cut 0.4 s in, spin forever),
-                    // so the render would hang (#2).
-                    Format::Mp4 => {
-                        cmd.args(["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"])
-                    }
-                    _ => cmd.args(["-c:a", "libopus", "-b:a", "128k"]),
-                };
-            }
-            None => {
-                cmd.arg("-an");
-            }
-        }
-        // yuv420p needs even dimensions; pad by a pixel when they are odd.
-        let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
-        match format {
-            Format::Mp4 => {
-                cmd.args(["-vf", even])
-                    .args(["-c:v", "libx264", "-preset", "medium"])
-                    .args(["-crf", &quality.unwrap_or(16).to_string()])
-                    .args(["-pix_fmt", "yuv420p"])
-                    // BT.709 tags so players do not guess; faststart so a
-                    // browser can begin playing before the whole file arrives.
-                    .args([
-                        "-colorspace",
-                        "bt709",
-                        "-color_primaries",
-                        "bt709",
-                        "-color_trc",
-                        "bt709",
-                    ])
-                    .args(["-movflags", "+faststart"]);
-            }
-            Format::WebM => {
-                cmd.args(["-vf", even])
-                    .args(["-c:v", "libvpx-vp9", "-b:v", "0"])
-                    .args(["-crf", &quality.unwrap_or(28).to_string()])
-                    .args(["-row-mt", "1", "-deadline", "good", "-cpu-used", "2"])
-                    .args(["-pix_fmt", "yuv420p"]);
-            }
-            Format::Gif => {
-                cmd.args([
-                    "-vf",
-                    "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a",
-                ])
-                .args(["-loop", if looping { "0" } else { "-1" }]);
-            }
-            Format::PngSequence => unreachable!("handled above"),
         }
         // ffmpeg writes beside the target under a name of its own, which is
         // renamed into place when it has finished (`-y` overwrites the empty
         // file that holds the name).
         let staged =
             Staged::create(out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
-        if named {
-            cmd.args(["-f", format.muxer()]);
-        }
-        cmd.arg(staged.path());
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(ffmpeg_args(
+            format,
+            named,
+            shape,
+            quality,
+            looping,
+            audio,
+            staged.path(),
+        ));
         Ok(Encoder::Ffmpeg(FfmpegJob::spawn(
             &mut cmd,
             Some(staged),
@@ -547,6 +600,150 @@ impl Encoder {
             }
         }
     }
+}
+
+/// ffmpeg's arguments for a video of `format` written to `dest`. The
+/// formats before #24 keep the arguments they had, word for word (a test
+/// holds them), so their files do not change.
+fn ffmpeg_args(
+    format: Format,
+    named: bool,
+    shape: FrameShape,
+    quality: Option<u32>,
+    looping: bool,
+    audio: Option<&Soundtrack>,
+    dest: &Path,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = Vec::new();
+    fn add(args: &mut Vec<std::ffi::OsString>, words: &[&str]) {
+        args.extend(words.iter().map(Into::into));
+    }
+    let FrameShape { width, height, fps } = shape;
+    add(&mut args, &["-hide_banner", "-loglevel", "error", "-y"]);
+    add(&mut args, &["-f", "rawvideo", "-pix_fmt", "rgba"]);
+    add(&mut args, &["-s", &format!("{width}x{height}")]);
+    add(&mut args, &["-r", &format!("{fps}")]);
+    add(&mut args, &["-i", "-"]);
+    // GIF, ProRes, APNG and WebP carry no sound; the caller has said so already.
+    match audio.filter(|_| format.audio_codec().is_some()) {
+        Some(a) => {
+            add(&mut args, &["-i"]);
+            args.push(a.path.clone().into());
+            add(&mut args, &["-filter_complex", &a.filter()]);
+            add(&mut args, &["-map", "0:v", "-map", "[a]"]);
+            match format {
+                // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
+                // new default (nmr) never finishes some sounds (the
+                // tests' 192k mono clicks, cut 0.4 s in, spin forever),
+                // so the render would hang (#2).
+                Format::Mp4 => add(
+                    &mut args,
+                    &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
+                ),
+                _ => add(&mut args, &["-c:a", "libopus", "-b:a", "128k"]),
+            }
+        }
+        None => add(&mut args, &["-an"]),
+    }
+    // yuv420p needs even dimensions; pad by a pixel when they are odd.
+    let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+    // The same, with a clear pad for a format that keeps alpha.
+    let even_clear = "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0";
+    // RGB to BT.709 YUV, then the pixel format named after it.
+    let to_bt709 = "scale=out_color_matrix=bt709:out_range=tv,format=";
+    // BT.709 tags so players do not guess.
+    let bt709 = [
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+    ];
+    match format {
+        Format::Mp4 => {
+            add(&mut args, &["-vf", even]);
+            add(&mut args, &["-c:v", "libx264", "-preset", "medium"]);
+            add(&mut args, &["-crf", &quality.unwrap_or(16).to_string()]);
+            add(&mut args, &["-pix_fmt", "yuv420p"]);
+            add(&mut args, &bt709);
+            // faststart so a browser can begin playing before the whole
+            // file arrives.
+            add(&mut args, &["-movflags", "+faststart"]);
+        }
+        Format::WebM | Format::WebMAlpha => {
+            let alpha = format == Format::WebMAlpha;
+            add(&mut args, &["-vf", if alpha { even_clear } else { even }]);
+            add(&mut args, &["-c:v", "libvpx-vp9", "-b:v", "0"]);
+            add(&mut args, &["-crf", &quality.unwrap_or(28).to_string()]);
+            add(
+                &mut args,
+                &["-row-mt", "1", "-deadline", "good", "-cpu-used", "2"],
+            );
+            add(
+                &mut args,
+                &["-pix_fmt", if alpha { "yuva420p" } else { "yuv420p" }],
+            );
+        }
+        Format::Gif => {
+            add(
+                &mut args,
+                &[
+                    "-vf",
+                    "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a",
+                ],
+            );
+            add(&mut args, &["-loop", if looping { "0" } else { "-1" }]);
+        }
+        Format::ProRes => {
+            // 4:2:2 halves the width's chroma: an odd width is padded. The
+            // matrix is BT.709, as tagged: an older ffmpeg converts with
+            // BT.601 unless told.
+            add(
+                &mut args,
+                &["-vf", &format!("{even},{to_bt709}yuv422p10le")],
+            );
+            add(
+                &mut args,
+                &["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"],
+            );
+            add(&mut args, &["-pix_fmt", "yuv422p10le"]);
+            add(&mut args, &bt709);
+        }
+        Format::ProRes4444 => {
+            add(&mut args, &["-vf", &format!("{to_bt709}yuva444p10le")]);
+            add(
+                &mut args,
+                &["-c:v", "prores_ks", "-profile:v", "4", "-vendor", "apl0"],
+            );
+            add(
+                &mut args,
+                &["-pix_fmt", "yuva444p10le", "-alpha_bits", "16"],
+            );
+            add(&mut args, &bt709);
+        }
+        Format::Apng => {
+            add(
+                &mut args,
+                &["-c:v", "apng", "-pred", "mixed", "-pix_fmt", "rgba"],
+            );
+            add(&mut args, &["-plays", if looping { "0" } else { "1" }]);
+        }
+        Format::WebP => {
+            add(
+                &mut args,
+                &["-c:v", "libwebp_anim", "-lossless", "0", "-quality", "90"],
+            );
+            add(&mut args, &["-pix_fmt", "yuva420p"]);
+            add(&mut args, &["-loop", if looping { "0" } else { "1" }]);
+        }
+        Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
+    }
+    if named || format.always_named() {
+        add(&mut args, &["-f", format.muxer()]);
+    }
+    args.push(dest.into());
+    args
 }
 
 /// A new file in the system's temporary directory for what ffmpeg says,
@@ -693,5 +890,228 @@ mod tests {
         assert_eq!(Format::from_name("MP4"), Ok(Format::Mp4));
         assert_eq!(Format::from_name("png"), Ok(Format::PngSequence));
         assert!(Format::from_name("mov").is_err());
+        assert_eq!(Format::from_name("webm-alpha"), Ok(Format::WebMAlpha));
+        assert_eq!(Format::from_name("ProRes"), Ok(Format::ProRes));
+        assert_eq!(Format::from_name("prores4444"), Ok(Format::ProRes4444));
+        assert_eq!(Format::from_name("apng"), Ok(Format::Apng));
+        assert_eq!(Format::from_name("webp"), Ok(Format::WebP));
+        let by_ext = |p: &str| Format::from_path(Path::new(p));
+        // .mov stays H.264 (#24 adds ProRes only by name).
+        assert_eq!(by_ext("a.mov"), Ok(Format::Mp4));
+        assert_eq!(by_ext("a.APNG"), Ok(Format::Apng));
+        assert_eq!(by_ext("a.webp"), Ok(Format::WebP));
+        assert!(by_ext("a.png").is_err());
+    }
+
+    /// The arguments the formats before #24 gave ffmpeg, copied from the
+    /// log of a shim ffmpeg run by the binary built from main before #24,
+    /// with the temporary name as `OUT`: they must not change, or every
+    /// existing film would.
+    #[test]
+    fn the_older_formats_keep_their_ffmpeg_arguments() {
+        let shape = |w, h| FrameShape {
+            width: w,
+            height: h,
+            fps: 10.0,
+        };
+        let audio = |offset| Soundtrack {
+            path: PathBuf::from("./tone.wav"),
+            offset,
+            start: 0.0,
+            seconds: 0.3,
+            source_seconds: 1.0,
+        };
+        let head = "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s 64x48 -r 10 -i -";
+        let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
+        let webm = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -c:v libvpx-vp9 -b:v 0 -crf 28 -row-mt 1 -deadline good -cpu-used 2 -pix_fmt yuv420p";
+        let gif =
+            "-vf split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";
+        let a0 = audio(0.0);
+        let a1 = audio(0.1);
+        // (format, named, shape, crf, looping, soundtrack, the arguments)
+        type Case<'a> = (
+            Format,
+            bool,
+            FrameShape,
+            Option<u32>,
+            bool,
+            Option<&'a Soundtrack>,
+            String,
+        );
+        let cases: Vec<Case> = vec![
+            (
+                Format::Mp4,
+                false,
+                shape(64, 48),
+                None,
+                false,
+                None,
+                format!("{head} -an {mp4} OUT"),
+            ),
+            (
+                Format::WebM,
+                false,
+                shape(64, 48),
+                None,
+                false,
+                None,
+                format!("{head} -an {webm} OUT"),
+            ),
+            (
+                Format::Gif,
+                false,
+                shape(64, 48),
+                None,
+                false,
+                None,
+                format!("{head} -an {gif} -loop -1 OUT"),
+            ),
+            (
+                Format::Gif,
+                false,
+                shape(63, 47),
+                None,
+                true,
+                None,
+                format!("{} -an {gif} -loop 0 OUT", head.replace("64x48", "63x47")),
+            ),
+            (
+                Format::Mp4,
+                false,
+                shape(64, 48),
+                Some(20),
+                false,
+                None,
+                format!("{head} -an {} OUT", mp4.replace("-crf 16", "-crf 20")),
+            ),
+            (
+                Format::WebM,
+                false,
+                shape(64, 48),
+                Some(33),
+                false,
+                None,
+                format!("{head} -an {} OUT", webm.replace("-crf 28", "-crf 33")),
+            ),
+            (
+                Format::Mp4,
+                false,
+                shape(64, 48),
+                None,
+                false,
+                Some(&a0),
+                format!(
+                    "{head} -i ./tone.wav -filter_complex [1:a]asetpts=PTS-STARTPTS,atrim=start=0.000000,asetpts=PTS-STARTPTS,apad,atrim=end=0.300000,afade=t=out:st=0.250000:d=0.050000[a] -map 0:v -map [a] -c:a aac -aac_coder twoloop -b:a 192k {mp4} OUT"
+                ),
+            ),
+            (
+                Format::WebM,
+                false,
+                shape(64, 48),
+                None,
+                false,
+                Some(&a1),
+                format!(
+                    "{head} -i ./tone.wav -filter_complex [1:a]asetpts=PTS-STARTPTS,atrim=start=0.000000,asetpts=PTS-STARTPTS,adelay=delays=100.000:all=1,apad,atrim=end=0.300000,afade=t=out:st=0.250000:d=0.050000[a] -map 0:v -map [a] -c:a libopus -b:a 128k {webm} OUT"
+                ),
+            ),
+            (
+                Format::Mp4,
+                true,
+                shape(64, 48),
+                None,
+                false,
+                None,
+                format!("{head} -an {mp4} -f mp4 OUT"),
+            ),
+            (
+                Format::WebM,
+                true,
+                shape(64, 48),
+                None,
+                false,
+                None,
+                format!("{head} -an {webm} -f webm OUT"),
+            ),
+            (
+                Format::Gif,
+                true,
+                shape(64, 48),
+                None,
+                false,
+                None,
+                format!("{head} -an {gif} -loop -1 -f gif OUT"),
+            ),
+            // A GIF takes no sound, so a soundtrack changes nothing.
+            (
+                Format::Gif,
+                false,
+                shape(64, 48),
+                None,
+                false,
+                Some(&a0),
+                format!("{head} -an {gif} -loop -1 OUT"),
+            ),
+        ];
+        for (format, named, shape, quality, looping, audio, want) in cases {
+            let got = ffmpeg_args(
+                format,
+                named,
+                shape,
+                quality,
+                looping,
+                audio,
+                Path::new("OUT"),
+            )
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+            assert_eq!(got, want, "{format:?} named={named}");
+        }
+    }
+
+    /// The formats added by #24 always name their muxer, and the ones that
+    /// keep alpha ask for a pixel format with alpha.
+    #[test]
+    fn the_new_formats_name_their_muxer_and_keep_alpha() {
+        let shape = FrameShape {
+            width: 63,
+            height: 47,
+            fps: 30.0,
+        };
+        for (format, muxer, pix, alpha) in [
+            (Format::WebMAlpha, "webm", "yuva420p", true),
+            (Format::ProRes, "mov", "yuv422p10le", false),
+            (Format::ProRes4444, "mov", "yuva444p10le", true),
+            (Format::Apng, "apng", "rgba", true),
+            (Format::WebP, "webp", "yuva420p", true),
+        ] {
+            let got = ffmpeg_args(format, false, shape, None, true, None, Path::new("OUT"))
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(got.ends_with(&format!(" -f {muxer} OUT")), "{got}");
+            assert!(got.contains(&format!(" -pix_fmt {pix} ")), "{got}");
+            assert_eq!(format.keeps_alpha(), alpha);
+            // A pad for odd sizes is clear where the format keeps alpha.
+            if got.contains("pad=") {
+                assert_eq!(got.contains("color=black@0"), alpha, "{got}");
+            }
+        }
+    }
+
+    #[test]
+    fn unpremultiply_gives_straight_rgba() {
+        let mut out = Vec::new();
+        unpremultiply_into(
+            &[10, 20, 30, 255, 0, 0, 0, 0, 0, 0, 128, 128, 64, 32, 0, 128],
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            [10, 20, 30, 255, 0, 0, 0, 0, 0, 0, 255, 128, 128, 64, 0, 128]
+        );
     }
 }

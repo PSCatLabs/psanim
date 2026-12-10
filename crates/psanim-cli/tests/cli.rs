@@ -956,3 +956,275 @@ fn render_writes_the_poster_and_sheet_frame_and_sheet_would() {
         assert_eq!(r["error"]["kind"], "usage", "{extra:?}: {r}");
     }
 }
+
+/// Whether this ffmpeg has the encoder `name`.
+fn has_encoder(name: &str) -> bool {
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.split_whitespace().nth(1) == Some(name))
+        })
+}
+
+/// A transparent movie: an opaque green left half, a half-clear blue
+/// square, and clear elsewhere.
+const CLEAR: &str = "<< /Size [64 48] /Duration 0.3 /FPS 10 /Background /transparent >> animation
+/scene {
+  0 0.8 0.2 setrgbcolor 0 0 32 48 rectfill
+  0.5 { 0 0 1 setrgbcolor 40 16 16 16 rectfill } faded
+} def";
+
+/// The first frame of `file` decoded to straight RGBA, 64x48; VP9's alpha
+/// needs the libvpx decoder (ffmpeg's own drops it).
+fn first_frame_rgba(file: &std::path::Path, vp9: bool) -> Vec<u8> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-v", "error"]);
+    if vp9 {
+        cmd.args(["-c:v", "libvpx-vp9"]);
+    }
+    let out = cmd
+        .arg("-i")
+        .arg(file)
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}: {}",
+        file.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout.len(), 64 * 48 * 4, "{}", file.display());
+    out.stdout
+}
+
+fn pixel(rgba: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let i = (y * 64 + x) * 4;
+    [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+}
+
+/// `codec_name`, `pix_fmt` and `profile` of the file's video stream, and
+/// its tags, as ffprobe says them.
+fn probe_video(file: &std::path::Path) -> String {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args([
+            "-show_entries",
+            "stream=codec_name,pix_fmt,profile:stream_tags",
+        ])
+        .args(["-of", "default=noprint_wrappers=1"])
+        .arg(file)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).to_lowercase()
+}
+
+/// WebM with alpha, ProRes 4444 and APNG keep a transparent movie's alpha
+/// through ffmpeg: decoded, a clear pixel is clear, a half-clear one half,
+/// an opaque one opaque and the right colour. ProRes 422 HQ is opaque
+/// (#24).
+#[test]
+fn render_alpha_formats_keep_transparency_after_decoding() {
+    let tools = ["ffmpeg", "ffprobe"].iter().all(|t| {
+        Command::new(t)
+            .arg("-version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    if !tools {
+        eprintln!("skipped: needs ffmpeg and ffprobe");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("alpha_formats");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ps = dir.join("clear.ps");
+    std::fs::write(&ps, CLEAR).unwrap();
+    let render = |format: &str, out: &std::path::Path| {
+        let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("render")
+            .arg(&ps)
+            .args(["-q", "--format", format, "-o"])
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{format}: {o:?}");
+    };
+    let near = |got: [u8; 4], want: [u8; 4], tol: u8| {
+        got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= tol)
+    };
+    // (format, file, what ffprobe says, whether it keeps alpha)
+    for (format, name, probe, alpha) in [
+        (
+            "webm-alpha",
+            "a.webm",
+            &["codec_name=vp9", "alpha_mode=1"][..],
+            true,
+        ),
+        (
+            "prores4444",
+            "a4.mov",
+            &["codec_name=prores", "profile=4444", "pix_fmt=yuva444p"],
+            true,
+        ),
+        (
+            "prores",
+            "a.mov",
+            &["codec_name=prores", "profile=hq", "pix_fmt=yuv422p10le"],
+            false,
+        ),
+        ("apng", "a.apng", &["codec_name=apng", "pix_fmt=rgba"], true),
+    ] {
+        let out = dir.join(name);
+        render(format, &out);
+        let p = probe_video(&out);
+        for want in probe {
+            assert!(p.contains(want), "{format}: no {want} in {p}");
+        }
+        let rgba = first_frame_rgba(&out, format == "webm-alpha");
+        let (green, half, clear) = (
+            pixel(&rgba, 10, 10),
+            pixel(&rgba, 48, 24),
+            pixel(&rgba, 60, 4),
+        );
+        assert!(
+            near(green, [0, 204, 51, 255], 8),
+            "{format}: green {green:?}"
+        );
+        if alpha {
+            assert_eq!(clear[3], 0, "{format}: the clear pixel is {clear:?}");
+            assert!(
+                near(half, [0, 0, 255, 128], 8),
+                "{format}: half-clear blue {half:?}"
+            );
+        } else {
+            // Flattened onto black, as the other video formats are.
+            assert!(near(clear, [0, 0, 0, 255], 8), "{format}: {clear:?}");
+            assert!(near(half, [0, 0, 128, 255], 8), "{format}: {half:?}");
+        }
+    }
+    // An APNG plays once, or for ever for a /Loop true movie.
+    let plays = |file: &std::path::Path| {
+        let b = std::fs::read(file).unwrap();
+        let i = b.windows(4).position(|w| w == b"acTL").unwrap();
+        u32::from_be_bytes(b[i + 8..i + 12].try_into().unwrap())
+    };
+    assert_eq!(plays(&dir.join("a.apng")), 1);
+    let looped = dir.join("loop.ps");
+    std::fs::write(
+        &looped,
+        CLEAR.replace("/Background", "/Loop true /Background"),
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .arg("render")
+        .arg(&looped)
+        .args(["-q", "-o"])
+        .arg(dir.join("loop.apng"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(plays(&dir.join("loop.apng")), 0);
+    // A movie with a background colour still renders, with a note.
+    let opaque = dir.join("opaque.ps");
+    std::fs::write(
+        &opaque,
+        CLEAR.replace("/Background /transparent", "/Background [1 1 1]"),
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .arg("render")
+        .arg(&opaque)
+        .args(["--format", "apng", "-o"])
+        .arg(dir.join("opaque.apng"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("every frame of this apng"),
+        "{o:?}"
+    );
+    let white = pixel(&first_frame_rgba(&dir.join("opaque.apng"), false), 60, 4);
+    assert_eq!(white, [255, 255, 255, 255]);
+}
+
+/// An animated WebP keeps alpha (#24). It needs ffmpeg built with libwebp:
+/// Homebrew's is not, so elsewhere the test says it skipped, but on Linux CI
+/// (apt's ffmpeg has it) a missing encoder fails, so the format is run
+/// somewhere. ffmpeg before 8 cannot decode an animated WebP, so the file
+/// is read as a RIFF container: the alpha and animation flags, the loop
+/// count, a frame per movie frame, and alpha data in them.
+#[test]
+fn render_webp_is_an_animated_webp_with_alpha() {
+    if !has_encoder("libwebp_anim") {
+        assert!(
+            !(cfg!(target_os = "linux") && std::env::var_os("CI").is_some()),
+            "CI's ffmpeg has no libwebp_anim encoder: the WebP output would go untested"
+        );
+        eprintln!("skipped: needs ffmpeg with libwebp_anim");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("webp_format");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The blue square moves: libwebp merges identical frames, and a WebP
+    // left with one frame is a still image, not an animation.
+    let ps = dir.join("moving.ps");
+    std::fs::write(
+        &ps,
+        CLEAR.replace("40 16 16 16", "frame 4 mul 30 add 16 16 16"),
+    )
+    .unwrap();
+    let out = dir.join("a.webp");
+    let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .arg("render")
+        .arg(&ps)
+        .args(["-q", "-o"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let b = std::fs::read(&out).unwrap();
+    assert_eq!(&b[0..4], b"RIFF");
+    assert_eq!(&b[8..16], b"WEBPVP8X");
+    let flags = b[20];
+    assert_ne!(flags & 0x10, 0, "no alpha flag: {flags:#x}");
+    assert_ne!(flags & 0x02, 0, "no animation flag: {flags:#x}");
+    // Walk the chunks.
+    let (mut at, mut frames, mut alph, mut loops) = (12usize, 0, 0, None);
+    while at + 8 <= b.len() {
+        let id = &b[at..at + 4];
+        let size = u32::from_le_bytes(b[at + 4..at + 8].try_into().unwrap()) as usize;
+        let body = &b[at + 8..(at + 8 + size).min(b.len())];
+        match id {
+            b"ANIM" => loops = Some(u16::from_le_bytes([body[4], body[5]])),
+            b"ANMF" => {
+                frames += 1;
+                // A frame's own chunks follow its 16-byte header.
+                alph += body.windows(4).skip(16).filter(|w| *w == b"ALPH").count();
+            }
+            _ => {}
+        }
+        at += 8 + size + (size & 1);
+    }
+    assert_eq!(loops, Some(1), "plays once without /Loop true");
+    assert!(frames >= 2, "{frames} frames");
+    assert!(alph >= 1, "no frame carries alpha");
+    // Where this ffmpeg can decode an animated WebP (8 and later), the
+    // pixels too.
+    let dec = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&out)
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .output()
+        .unwrap();
+    if dec.status.success() && dec.stdout.len() == 64 * 48 * 4 {
+        assert_eq!(pixel(&dec.stdout, 60, 4)[3], 0, "the clear pixel");
+        assert_eq!(pixel(&dec.stdout, 10, 10)[3], 255, "the opaque pixel");
+    } else {
+        eprintln!("note: this ffmpeg cannot decode an animated WebP; read as a container only");
+    }
+}
