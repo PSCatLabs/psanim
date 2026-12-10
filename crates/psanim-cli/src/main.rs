@@ -204,6 +204,19 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => {
             interrupt::exit_if_caught();
+            // Which compiled-in libraries, catalog entries and visualizers
+            // the run read, for the gallery's film cache (#506). Written
+            // only after a run that succeeded, so a missing file means the
+            // record cannot be trusted.
+            if let Some(path) = std::env::var_os("PSANIM_RECORD_READS")
+                && let Err(e) = std::fs::write(&path, psanim::embedded::reads_text())
+            {
+                eprintln!(
+                    "psanim: cannot write the read record {}: {e}",
+                    Path::new(&path).display()
+                );
+                return ExitCode::from(3);
+            }
             ExitCode::SUCCESS
         }
         Err(fail) => {
@@ -1888,7 +1901,9 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
         let mut stills = Vec::new();
         let mut captions = Vec::new();
         // Each entry is loaded once, at thumbnail size: its duration is in its metadata.
-        for (name, src) in psanim::CATALOG {
+        for (name, _) in psanim::CATALOG {
+            // Through `source`, which records the read (#506).
+            let src = psanim::catalog::source(name).expect("a listed entry");
             let mut m = Movie::load(src, &opts)
                 .map_err(|e| Fail::Output(format!("catalog entry /{name} does not load: {e}")))?;
             let t = m.meta().duration * 0.5;
@@ -1919,8 +1934,10 @@ fn cmd_catalog(rest: &[String]) -> Result<(), Fail> {
         return Ok(());
     }
     let mut entries = Vec::new();
-    for (name, src) in psanim::CATALOG {
-        entries.push((*name, *src, catalog_meta(name, src)?));
+    for (name, _) in psanim::CATALOG {
+        // Through `source`, which records the read (#506).
+        let src = psanim::catalog::source(name).expect("a listed entry");
+        entries.push((*name, src, catalog_meta(name, src)?));
     }
     let params = |m: &psanim::Meta| {
         m.params

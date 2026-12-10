@@ -17,6 +17,18 @@ hashed when the check fails.
     python3 scripts/engine_id.py --explain  # each input's own hash, then the id
     python3 scripts/engine_id.py --root DIR # of another checkout
     python3 scripts/engine_id.py --self-test # the cuts' cases (cargo test runs it)
+    python3 scripts/engine_id.py --data     # the sources keyed per film: name -> path, hashes
+
+The pk libraries, catalog entries and visualizers the engine compiles in are
+not in the id (#506). The engine records each one a run reads
+(crates/psanim/src/embedded.rs), and scripts/build_gallery.sh keys each film
+by the ones it read, so an edit to one widget renders only the films that
+place it. That holds only while nothing hands a source out without
+recording it, so the script stops when a table is mentioned anywhere it was
+not audited (TABLE_MENTIONS), when one of those files is included outside
+its table, or when a table entry is in a shape it cannot read. The tables'
+names stay in the id (catalog.rs, vocab.rs): what a lookup of an unknown
+name does depends on them. scripts/gallery_keys_test.py has the cases.
 
 What is not here, on purpose: tests (crates/*/tests and the `mod tests` at the
 end of a source file, which a release build does not compile), examples,
@@ -34,7 +46,6 @@ import re
 import subprocess
 import sys
 import tokenize
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,9 +59,11 @@ TREES = [
     # The engine: the interpreter glue, the operators, the renderer, and the
     # PostScript prelude it compiles in (engine.rs, PRELUDE).
     "crates/psanim/src",
-    # The pk libraries, compiled in (vocab.rs) and loaded with `use`.
+    # The pk libraries, compiled in (vocab.rs) and loaded with `use`, and
+    # the widget catalog (catalog.rs), the visualizers through the symlink:
+    # the files the tables compile in are keyed per film instead (TABLES
+    # below), and the rest (the showcase, the fixture) are hashed here.
     "crates/psanim/lib",
-    # The widget catalog (catalog.rs), the visualizers through the symlink.
     "crates/psanim/catalog",
     # The CLI: info, check (its notes are in check.json), render, the
     # encoder pipe to ffmpeg, the poster and contact sheet. mcp.rs is left
@@ -91,6 +104,43 @@ MANIFESTS = ["Cargo.toml", "crates/psanim/Cargo.toml", "crates/psanim-cli/Cargo.
 # The CLI's MCP server: left out while nothing but `mcp::run(` in main.rs
 # reaches it.
 MCP = "crates/psanim-cli/src/mcp.rs"
+
+# The compiled-in sources a film may read, each kept out of the id and keyed
+# per film instead (#506): the engine records every one a run reads
+# (crates/psanim/src/embedded.rs) and scripts/build_gallery.sh keys each film
+# by the ones it read. A source is one of these only when it is an entry of
+# one of these tables, included there and nowhere else: (file, table, the
+# name the engine records it under). The visualizers are included by the
+# `viz!` macro (VISUALIZERS below), from the catalog's symlink.
+TABLES = [
+    ("crates/psanim/src/catalog.rs", "CATALOG", "catalog"),
+    ("crates/psanim/src/catalog.rs", "VISUALIZERS", "viz"),
+    ("crates/psanim/src/vocab.rs", "LIBRARIES", "lib"),
+]
+VIZ_DIR = "crates/psanim/catalog/visualizers"
+# Every mention of a table in the sources that are hashed, by file: what was
+# audited. Each one either reads names only, or goes through the two
+# functions that record the read (catalog::source, vocab::library_source).
+# A mention that is not here, or one more, stops the script: a new reader
+# of a table could hand a source to a film without recording it.
+TABLE_MENTIONS = {
+    # Its doc comment (comments count too: the count is a plain search).
+    "crates/psanim/build.rs": {"VISUALIZERS": 1},
+    # The definitions; source(), which records; the unknown-entry error,
+    # which lists names.
+    "crates/psanim/src/catalog.rs": {"CATALOG": 3, "VISUALIZERS": 2},
+    # The definition; library_source(), which records; the unknown-library
+    # error, which lists names.
+    "crates/psanim/src/vocab.rs": {"LIBRARIES": 3},
+    # The re-exports.
+    "crates/psanim/src/lib.rs": {"CATALOG": 1, "LIBRARIES": 1},
+    # library_of: names only.
+    "crates/psanim/src/api.rs": {"LIBRARIES": 1},
+    # `catalog`: names, each source through catalog::source; `api --libs`:
+    # names and summaries.
+    "crates/psanim-cli/src/main.rs": {"CATALOG": 2, "LIBRARIES": 2},
+}
+MENTION = re.compile(r"\b(CATALOG|VISUALIZERS|LIBRARIES)\b")
 
 
 def sha(data):
@@ -251,6 +301,85 @@ def check_includes(path, text, hashed):
         sys.exit(f"engine_id: {path} has a #[path] module; say in scripts/engine_id.py what it reads")
 
 
+def table_body(path, text, table):
+    """The span (start, end) of `pub const TABLE: ... = &[` ... `];`: the
+    entries. Not found in that shape: the script stops."""
+    m = re.search(rf"^pub const {table}: [^\n=]*= &\[\n", text, re.M)
+    end = text.find("\n];", m.end()) if m else -1
+    if not m or end < 0 or len(re.findall(rf"^pub const {table}:", text, re.M)) != 1:
+        sys.exit(f"engine_id: {path} has no `pub const {table}: ... = &[` ... `];` table to read")
+    return m.end(), end
+
+
+def recordable(root, compiled):
+    """The sources the engine records when a film reads them: name (as the
+    engine records it, `lib:pkmotion`) -> (path as served, resolved path),
+    read from the tables' entries. An entry in any other shape stops the
+    script. Also returns, for each table file, its text with the tables'
+    bodies cut, which is where any other include of those files would be."""
+    out, cut = {}, {}
+    for rel, table, kind in TABLES:
+        path = root / rel
+        text = cut.get(path, compiled[path])
+        start, end = table_body(path, text, table)
+        body = text[start:end]
+        if kind == "viz":
+            entries = re.findall(r'viz!\("([a-z0-9-]+)"\)', body)
+            found = [(n, f"{VIZ_DIR}/{n}.ps") for n in entries]
+            macros = body.count("!")
+        else:
+            entries = re.findall(r'\(\s*"([a-z0-9-]+)",\s*include_str!\("([^"\\]+)"\)', body)
+            found = [(n, (path.parent / lit).resolve().relative_to(root.resolve()).as_posix())
+                     for n, lit in entries]
+            macros = body.count("!")
+        if not found or macros != len(found):
+            sys.exit(f"engine_id: {rel}'s {table} has an entry this script cannot read; say in scripts/engine_id.py what it reads")
+        for name, served in found:
+            key = f"{kind}:{name}"
+            f = root / served
+            if key in out or not f.is_file():
+                sys.exit(f"engine_id: {rel}'s {table} entry {name} is a second entry, or {served} is missing")
+            out[key] = (served, f.resolve())
+        cut[path] = text[:start] + text[end:]
+    if len({r for _, r in out.values()}) != len(out):
+        sys.exit("engine_id: two table entries read the same file")
+    return out, cut
+
+
+def check_mentions(texts):
+    """Every mention of a table in `texts` (path -> compiled text) is one
+    TABLE_MENTIONS audited, so nothing reads a source past the record."""
+    for rel, text in texts.items():
+        found = {}
+        for m in MENTION.finditer(text):
+            found[m.group(1)] = found.get(m.group(1), 0) + 1
+        if found != TABLE_MENTIONS.get(rel, {}):
+            sys.exit(f"engine_id: {rel} mentions the catalog or library tables {found or 'nowhere'}, "
+                     f"where {TABLE_MENTIONS.get(rel, {}) or 'none'} was audited. Read each new mention: if it "
+                     "hands a source out, route it through catalog::source or vocab::library_source, which "
+                     "record the read; then set TABLE_MENTIONS in scripts/engine_id.py")
+
+
+def data_files(root):
+    """`--data`: every recordable source, by name: its path, the SHA-256 the
+    film keys hash, and the FNV-1a hash the engine records."""
+    files, compiled = sources(root)
+    table, _ = recordable(root, compiled)
+    out = {}
+    for key, (served, resolved) in sorted(table.items()):
+        data = resolved.read_bytes()
+        out[key] = {"path": served, "sha256": sha(data), "fnv1a": f"{fnv1a(data):016x}"}
+    return out
+
+
+def fnv1a(data):
+    """FNV-1a, 64 bits, as crates/psanim/src/embedded.rs computes it."""
+    h = 0xcbf29ce484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
 def mcp_is_separate(texts):
     """True while mcp.rs cannot change what any other command does: the only
     reference to it is `mcp::run(` in main.rs, `mod mcp` carries no
@@ -285,6 +414,7 @@ def version_free(path, data):
     [workspace.package] version and the `=X.Y.Z` that pins psanim for the
     other members. Everything else (dependencies and their versions and
     features, profiles) stays."""
+    import tomllib  # Python 3.11; --data and --self-test run without it
     doc = tomllib.loads(data.decode())
     ws = doc.get("workspace", {})
     ws.get("package", {}).pop("version", None)
@@ -304,6 +434,7 @@ def lock_without_versions(data, members):
     other crate moving changes the id. A package with no source that is not
     a member (a path or [patch] PSCat) has no checksum standing for its
     files, so the script stops rather than miss a change to them."""
+    import tomllib
     doc = tomllib.loads(data.decode())
     # What the CLI is built from: every package it depends on, directly or
     # not (dev-dependencies too, which only over-counts). A member there
@@ -334,6 +465,7 @@ def lock_without_versions(data, members):
 def workspace_members(root):
     """The package names of the workspace's members (Cargo's member globs
     expanded, its excludes left out)."""
+    import tomllib
     ws = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
     excluded = {(root / e).resolve() for e in ws.get("exclude", [])}
     names = set()
@@ -352,9 +484,9 @@ def compiler():
                           capture_output=True, text=True).stdout.strip()
 
 
-def inputs(root):
-    """(label, hash) for every input, in a fixed order."""
-    out = []
+def sources(root):
+    """Every file under TREES and FILES, sorted, and what the compiler sees
+    of each Rust source (the test module cut)."""
     files = []
     for t in TREES:
         base = root / t
@@ -364,25 +496,37 @@ def inputs(root):
             files += [Path(d) / f for f in fs]
     files += [root / f for f in FILES]
     files = sorted(files, key=lambda p: p.relative_to(root).as_posix())
+    compiled = {f: strip_test_module(f.read_bytes().decode()) for f in files if f.suffix == ".rs"}
+    return files, compiled
+
+
+def inputs(root):
+    """(label, hash) for every input, in a fixed order."""
+    out = []
+    files, compiled = sources(root)
+    # The sources a film may read are keyed per film, not here (#506).
+    table, cut = recordable(root, compiled)
+    per_film = {r for _, r in table.values()}
+    files = [f for f in files if f.resolve() not in per_film]
     hashed = {f.resolve() for f in files}
-    # What the compiler sees of each source: the test module cut.
-    compiled = {}
-    for f in files:
-        if f.suffix == ".rs":
-            compiled[f] = strip_test_module(f.read_bytes().decode())
     cli = root / "crates/psanim-cli/src"
     skip_mcp = mcp_is_separate({f.relative_to(cli).as_posix(): t for f, t in compiled.items()
                                 if f.is_relative_to(cli)})
+    mentions = {}
     for f in files:
         rel = f.relative_to(root).as_posix()
         if rel == MCP and skip_mcp:
             continue
         if f in compiled:
-            check_includes(f, compiled[f], hashed)
+            # Outside the tables' bodies, a source may include only files
+            # hashed here: the per-film ones only through their table.
+            check_includes(f, cut.get(f, compiled[f]), hashed)
+            mentions[rel] = compiled[f]
             data = compiled[f].encode()
         else:
             data = f.read_bytes()
         out.append((rel, sha(data)))
+    check_mentions(mentions)
     if not skip_mcp:
         out.append(("note", sha(b"mcp.rs can reach other commands, so it is hashed")))
     for f in OPTIONAL:
@@ -476,6 +620,9 @@ def main():
     root = ROOT
     if "--root" in args:
         root = Path(args[args.index("--root") + 1]).resolve()
+    if "--data" in args:
+        print(json.dumps(data_files(root), indent=1, sort_keys=True))
+        return
     parts = inputs(root)
     h = hashlib.sha256()
     for label, value in parts:
