@@ -48,15 +48,17 @@ The page needs six files from psanim, served from one folder beside it:
 folder; `psanim.wasm` (the engine, about 17.4 MB, 7.4 MB compressed) is
 built from the clone. A widget that listens to sound (below, "7.
 Sound") needs three more beside them: `audio-feed.js`,
-`audio-analysis.js` and `audio-worklet.js`; a page without sound never
-loads them.
+`audio-analysis.js` and `audio-worklet.js`, and one that makes sounds
+(the `sound` attribute) needs `sound-out.js`; both need
+`audio-context.js`. A page without sound never loads them.
 
 ```sh
 cd ~/psanim
 rustup target add wasm32-unknown-unknown     # once
 scripts/build_wasm.sh                        # writes web/psanim.wasm
 cp web/widget.js web/widget-core.js web/widget-worker.js web/drivers.js web/psanim.js web/psanim.wasm ~/my-site/
-cp web/audio-feed.js web/audio-analysis.js web/audio-worklet.js ~/my-site/   # for sound
+cp web/audio-feed.js web/audio-analysis.js web/audio-worklet.js web/audio-context.js ~/my-site/   # to listen
+cp web/sound-out.js web/audio-context.js ~/my-site/                                            # to sound
 ```
 
 The page must be served over HTTP, not opened as a file: browsers do not
@@ -238,6 +240,38 @@ visualizers draw as "no audio feed". In silence the readings are all 0
 and the waveform stays flat, so a program that reads nothing else
 sleeps, as any widget does on a steady input.
 
+**Making sounds (#477).** A program that says `sound` in a simulation's
+`step` ([Sound out](../audio.md#sound-out-design-notes): a pin hit, a
+click that bought balls, a beat) is heard in the page when the widget has
+the `sound` attribute; without it the widget is silent:
+
+```html
+<psanim-widget src="metronome.ps" sound></psanim-widget>
+<script type="module">
+  document.querySelector("psanim-widget").sounds = { jackpot: "jackpot.mp3" };
+</script>
+```
+
+- The built-in voices (`click`, `tick`, `thud`, `knock`, `pluck`, `chime`,
+  `tone`, `glide`, `whoosh`) need no file: the engine makes their samples,
+  the same as in a rendered film, in the widget's Worker, once for each
+  name and set of options.
+- `widget.sounds` maps a sound's name to a file's URL, fetched and decoded
+  once, played at the sound's `/Gain` and `/Pan` instead of the voice of
+  that name (or as a new name). A name in neither is silent, with a
+  warning in the console.
+- Browsers start sound only after a click or a key, so nothing sounds
+  until the page's first one (anywhere on the page, not only on the
+  widget); the sounds before it are dropped, not saved up.
+- Each sound starts with the picture its tick drew, or up to one frame
+  after it, never before; sounds of one frame keep their spacing. One
+  that comes more than 0.25 s late (the frame drawn on waking, after the
+  tab was hidden) is dropped, and at most 32 sound at once. The mix is at
+  0.6, as the macOS host's is by default.
+- `widget.soundStats` counts what it played and dropped, and how long after
+  its picture each sound starts. `web/test/sound.html` is a metronome to
+  try it with.
+
 ### 8. Visualizers, full screen
 
 [`web/visualizers.html`](../../web/visualizers.html) (on the docs site,
@@ -371,6 +405,7 @@ visualizer does which is the table in
 | `timeout` | Milliseconds opening the program or drawing one frame may take in a Worker before the widget stops it and shows an error (default 5000). |
 | `audio` | Listen: `mic`, `file:URL` or `#id` (above, "7. Sound"). |
 | `bands` | How many bands a listening widget hears in (default 16, at most 64). |
+| `sound` | Play the sounds the program makes (above, "Making sounds"), from the page's first click or key on. Off without it. |
 
 ## Events from the widget
 
@@ -417,6 +452,15 @@ the player only). The same script checks a widget with `fill` and the
 visualizer page (section 8) in Playwright's Chromium and WebKit (#435;
 CI runs them in Chromium). **Not run: Firefox, the widgets in Safari, a
 phone, a hidden tab, and a page left open for hours.**
+
+A widget that sounds (#477) was run in headless Chromium and headless
+Google Chrome on a Mac, which play nothing aloud: the sound was recorded
+inside the page, not heard. `scripts/browser_smoke.mjs` checks a
+frame's sounds to the sample in an `OfflineAudioContext` in Playwright's
+Chromium and WebKit, and in Chromium the metronome
+(`web/test/sound.html`) on the page's thread and in a Worker
+([Audio](../audio.md#sound-out-design-notes) has the numbers). **Not run:
+Firefox, Safari, and anyone listening.**
 
 The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a
 browser without it cannot load the engine at all. Since then the player

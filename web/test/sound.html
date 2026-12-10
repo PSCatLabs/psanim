@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>psanim: a widget that sounds</title>
+<!--
+  One <psanim-widget sound> (#477), to hear a widget's sounds in a browser
+  and measure when they come. Build the engine (scripts/build_wasm.sh),
+  serve the repository's root (python3 -m http.server 8000) and open
+    http://localhost:8000/web/test/sound.html
+  then click the page: the square flashes and clicks twice a second. Query:
+  thread=main|worker, fps=N (the most frames a second), every=N (ticks
+  between clicks, at 30 a second; default 15), voice=NAME (default click).
+  The panel shows the widget's soundStats and what the browser says of its
+  latency. measure=1 also records the widget's own sound in the page (an
+  AudioWorklet tap after its gain, so it hears only this widget) and puts
+  each click's onset against the picture that flashed with it:
+  window.soundReport() gives the numbers (scripts/browser_smoke.mjs reads
+  them in headless Chromium, which plays nothing aloud).
+-->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 2em; background: #111; color: #ddd; }
+  psanim-widget { width: 480px; }
+  pre { white-space: pre-wrap; }
+</style>
+<p>Click anywhere on the page to let it sound.</p>
+<p><psanim-widget id="w" sound></psanim-widget></p>
+<pre id="out"></pre>
+<script type="module">
+import "../widget.js";
+const q = new URLSearchParams(location.search);
+const w = document.getElementById("w");
+for (const k of ["fps", "thread"]) if (q.has(k)) w.setAttribute(k, q.get(k));
+const every = Math.max(2, Number(q.get("every")) || 15);
+const voice = (q.get("voice") ?? "click").replace(/[^a-z]/g, "");
+// A metronome: every `every` ticks a click, and that tick's frame is white.
+w.source = `%!PS
+<< /Size [160 90] /Duration 600 /FPS 30 >> animation
+/n 0 def /lit -100 def
+/step { /n n 1 add def n ${every} mod 0 eq { /lit n def /${voice} sound } if } def
+/scene {
+  n lit eq { (beat ) print n = 1 1 1 } { 0.12 0.12 0.14 } ifelse setrgbcolor
+  0 0 160 90 rectfill
+} def`;
+const out = document.getElementById("out");
+w.addEventListener("psanim-error", (e) => { out.textContent += `error: ${e.detail.message}\n`; });
+
+// The pictures that flashed: when each frame with a beat came, and the
+// animation frame after it (the picture goes up then; on the main thread
+// the canvas is drawn as the frame's result comes).
+const flashes = [];
+w.addEventListener("psanim-print", (e) => {
+  if (e.detail.phase !== "frame" || !e.detail.text.startsWith("beat")) return;
+  const f = { came: performance.now(), shown: null, time: e.detail.time };
+  flashes.push(f);
+  requestAnimationFrame((ts) => { f.shown = ts; });
+});
+
+// measure=1: the widget's own sound, recorded after its gain, each onset
+// timed on the page's clock as the context says it is heard
+// (getOutputTimestamp), or as it is processed where the browser cannot say.
+const onsets = [];
+let tapping = false;
+async function tap() {
+  if (tapping || !w.soundOut?.out) return;
+  tapping = true;
+  const ctx = w.soundOut.ctx;
+  await ctx.audioWorklet.addModule(new URL("../audio-worklet.js", import.meta.url).href);
+  const node = new AudioWorkletNode(ctx, "psanim-tap", {
+    numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+    channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers",
+  });
+  w.soundOut.out.connect(node);
+  node.connect(ctx.destination); // silence; keeps the tap pulled
+  let quietFor = Infinity;
+  node.port.onmessage = ({ data: { frame, left, right } }) => {
+    for (let i = 0; i < left.length; i++) {
+      const loud = Math.abs(left[i]) + Math.abs(right[i]) > 1e-4;
+      if (loud && quietFor > 0.1 * ctx.sampleRate) {
+        const at = (frame + i) / ctx.sampleRate;
+        const ts = ctx.getOutputTimestamp?.();
+        const heard = ts && ts.contextTime > 0 && ts.performanceTime > 0
+          ? ts.performanceTime + (at - ts.contextTime) * 1000 : null;
+        const processed = performance.now() - (ctx.currentTime - at) * 1000;
+        onsets.push({ at, heard, processed });
+      }
+      quietFor = loud ? 0 : quietFor + 1;
+    }
+  };
+}
+
+const ms = (x) => (x == null ? "-" : x.toFixed(1));
+const ctxNote = () => {
+  const c = w.soundOut?.ctx;
+  if (!c) return "no context yet (click the page)";
+  return `context ${c.state}, ${c.sampleRate} Hz, baseLatency ${ms(c.baseLatency * 1000)} ms, outputLatency ${ms((c.outputLatency ?? NaN) * 1000)} ms`;
+};
+
+/** Each click's onset against the picture that flashed with it, in ms:
+ * heard (or processed) minus the animation frame after the beat's frame came. */
+window.soundReport = () => {
+  const pairs = [];
+  for (const o of onsets) {
+    const t = o.heard ?? o.processed;
+    // The flash nearest before the onset, at most 0.5 s before it.
+    let best = null;
+    for (const f of flashes) if (f.shown != null && f.shown <= t + 50 && t - f.shown < 500) best = f;
+    if (best) pairs.push({ heardMinusShown: t - best.shown, processedMinusShown: o.processed - best.shown, timed: o.heard != null ? "heard" : "processed" });
+  }
+  const stat = (xs) => xs.length ? { n: xs.length, mean: xs.reduce((a, b) => a + b, 0) / xs.length, min: Math.min(...xs), max: Math.max(...xs) } : null;
+  const c = w.soundOut?.ctx;
+  return {
+    ua: navigator.userAgent, thread: w.thread, context: ctxNote(),
+    baseLatency: c?.baseLatency ?? null, outputLatency: c?.outputLatency ?? null,
+    stats: w.soundStats, flashes: flashes.length, onsets: onsets.length,
+    heardMinusShown: stat(pairs.filter((p) => p.timed === "heard").map((p) => p.heardMinusShown)),
+    processedMinusShown: stat(pairs.map((p) => p.processedMinusShown)),
+  };
+};
+
+setInterval(() => {
+  if (q.get("measure") === "1" && w.soundOut?.running) tap();
+  const s = w.soundStats;
+  out.textContent = `${ctxNote()}\nthread ${w.thread}, frames drawn ${w.framesDrawn}\n` +
+    (s ? `played ${s.played}, dropped ${s.dropped}; after its picture mean ${ms(s.afterPictureMeanMs)} max ${ms(s.afterPictureMaxMs)} ms; ` +
+      `frame jitter mean ${ms(s.jitterMeanMs)} max ${ms(s.jitterMaxMs)} ms` : "sound off");
+  if (q.get("measure") === "1") out.textContent += "\n" + JSON.stringify(window.soundReport(), null, 1);
+}, 500);
+</script>

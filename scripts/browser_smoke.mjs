@@ -283,6 +283,44 @@ await check("a fill widget does not open a movie that takes no Aspect again for 
   } finally { box.remove(); }
 });
 
+// Sound out (#477), rendered by an OfflineAudioContext, so nothing is heard:
+// a frame's sounds start one frame after the picture less their age, to the
+// sample, at their pan; a catch-up sound and a stale one are not played.
+await check("a widget's sounds start at their times, to the sample, at their pan (#477)", async () => {
+  if (typeof OfflineAudioContext !== "function") return "NOT VERIFIED: no OfflineAudioContext";
+  const { SoundOut } = await import("/web/sound-out.js");
+  const { voiceKey } = await import("/web/widget-core.js");
+  const rate = 48000;
+  const ctx = new OfflineAudioContext(2, rate / 2, rate);
+  const out = new SoundOut({ context: ctx, warn: () => {} });
+  await out.start();
+  ok(out.running, "an offline context counts as running");
+  const impulse = new Float32Array(64); impulse[0] = 1;
+  out.addVoices({ epoch: 1, rate, list: [[voiceKey("tick", {}), impulse]] });
+  const D = 1 / 30, frameTime = 2, shown = 0.1;
+  const sounds = [
+    { t: frameTime - D, name: "tick", opts: { Pan: -1 }, catchup: false },    // with the picture, left
+    { t: frameTime - D / 2, name: "tick", opts: {}, catchup: true },          // a replay: not played
+    { t: frameTime - D / 2, name: "tick", opts: {}, catchup: false },         // half a frame later, centre
+    { t: frameTime, name: "tick", opts: { Pan: 1 }, catchup: false },         // a frame later, right
+    { t: frameTime - 0.3, name: "tick", opts: {}, catchup: false },           // stale: dropped
+  ];
+  const r = out.play(sounds, { frameTime, interval: D, shown });
+  ok(r.played === 3 && r.dropped === 1, "played " + r.played + ", dropped " + r.dropped);
+  const buf = await ctx.startRendering();
+  const L = buf.getChannelData(0), R = buf.getChannelData(1);
+  const hits = [];
+  for (let i = 0; i < L.length; i++) if (Math.abs(L[i]) + Math.abs(R[i]) > 1e-3) hits.push([i, L[i], R[i]]);
+  const want = [shown, shown + D / 2, shown + D].map((x) => Math.round(x * rate));
+  ok(hits.length === 3, "onsets at " + hits.map((h) => h[0]).join(", ") + ", not " + want.join(", "));
+  for (let k = 0; k < 3; k++) ok(Math.abs(hits[k][0] - want[k]) <= 1, "onset " + k + " at sample " + hits[k][0] + ", not " + want[k]);
+  const g = 0.6; // the widget's mix gain
+  ok(Math.abs(hits[0][1] - g) < 1e-3 && Math.abs(hits[0][2]) < 1e-3, "the first is left: " + hits[0].slice(1));
+  ok(Math.abs(hits[1][1] - hits[1][2]) < 1e-3 && Math.abs(hits[1][1] - g * Math.SQRT1_2) < 1e-3, "the second is centred: " + hits[1].slice(1));
+  ok(Math.abs(hits[2][1]) < 1e-3 && Math.abs(hits[2][2] - g) < 1e-3, "the third is right: " + hits[2].slice(1));
+  return "onsets at samples " + hits.map((h) => h[0]).join(", ") + " (" + want.join(", ") + " wanted), left, centre, right";
+});
+
 await check("no uncaught errors in the page", async () => { ok(logs.length === 0, logs.join(" | ")); });
 
 fresh();
@@ -532,6 +570,56 @@ async function vizPageChecks(browser, url) {
             note: problems.length ? problems.join(" | ") : note }];
 }
 
+/**
+ * A widget that sounds (#477), in Playwright's Chromium only: headless, it
+ * runs with --mute-audio, so nothing is heard. web/test/sound.html's
+ * metronome clicks twice a second; a click on the page is the gesture that
+ * starts the sound. On the main thread and in a Worker, the widget must play
+ * its clicks and drop none, each starting at most one frame after its
+ * picture; the main-thread run also records the widget's own sound in the
+ * page and gives each click's onset against the frame that flashed with it
+ * (the measurement docs/audio.md quotes).
+ */
+async function soundChecks(browser, url) {
+  const out = [];
+  for (const thread of ["main", "worker"]) {
+    const name = `a widget plays its movie's sounds from the page's first click, ${thread} thread (#477)`;
+    const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
+    const problems = [];
+    page.on("pageerror", (e) => problems.push("page error: " + e.message));
+    try {
+      await page.goto(`${url}/web/test/sound.html?measure=1&thread=${thread}`);
+      await page.waitForFunction(() => document.getElementById("w").framesDrawn > 5, null, { timeout: 20000 });
+      const before = await page.evaluate(() => document.getElementById("w").soundStats);
+      if (!before || before.played !== 0) throw new Error(`before the click: ${JSON.stringify(before)}`);
+      await page.mouse.click(10, 10);
+      await page.waitForTimeout(6000);
+      const r = await page.evaluate(() => window.soundReport());
+      const s = r.stats;
+      if (!s || s.played < 8) throw new Error(`played ${s?.played} clicks in 6 s, not 8 or more (${r.context})`);
+      if (s.dropped > before.dropped) throw new Error(`dropped ${s.dropped - before.dropped} after the click`);
+      if (!(s.afterPictureMaxMs <= 1000 / 30 + 0.5)) throw new Error(`a click started ${s.afterPictureMaxMs} ms after its picture`);
+      const f = (x) => (x == null ? "-" : x.toFixed(1));
+      let note = `${s.played} played, 0 dropped, after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
+        `frame jitter mean ${f(s.jitterMeanMs)} max ${f(s.jitterMaxMs)} ms; ${r.context}`;
+      if (thread === "main") {
+        if (r.onsets < 8) throw new Error(`the tap heard ${r.onsets} onsets`);
+        const h = r.heardMinusShown, p = r.processedMinusShown;
+        note += `; recorded onset minus the flash's animation frame: ` +
+          (h ? `heard mean ${f(h.mean)} (${f(h.min)} to ${f(h.max)}) ms over ${h.n}, ` : "heard: no output timestamp, ") +
+          (p ? `processed mean ${f(p.mean)} (${f(p.min)} to ${f(p.max)}) ms` : "processed: none paired");
+      }
+      if (problems.length) throw new Error(problems.join(" | "));
+      out.push({ name, ok: true, note });
+    } catch (e) {
+      out.push({ name, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    } finally {
+      await page.close();
+    }
+  }
+  return out;
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -570,6 +658,7 @@ async function run(name, url) {
       await page.goto(test);
       r = await wait;
       r.results.push(...(await vizPageChecks(browser, url)));
+      if (name === "chromium") r.results.push(...(await soundChecks(browser, url)));
     }
     if (playground) {
       r.results.push(...(await playgroundChecks(browser, url, name)));

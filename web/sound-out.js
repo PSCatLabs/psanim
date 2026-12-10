@@ -95,16 +95,17 @@ export class SoundOut {
     this.files = new Map();   // sound name -> URL (the `sounds` property)
     this.playing = [];        // [{ src, nodes, when }] oldest first
     this.warned = new Set();  // names already warned about
-    this.stats = {
-      played: 0, dropped: 0, afterSum: 0, afterMax: 0, jitterSum: 0, jitterMax: 0, jitterCount: 0,
-      baseLatency: null, outputLatency: null,
-    };
+    this.stats = { played: 0, dropped: 0, afterSum: 0, afterMax: 0, jitterSum: 0, jitterMax: 0, jitterCount: 0 };
+    this.logged = false;      // the latency was logged
     this.last = null;         // { shown, frameTime } of the last frame with sounds
   }
 
-  /** Whether sounds play now: the context exists and runs. */
+  /** Whether sounds play now: the context exists and runs (or is an
+   * OfflineAudioContext, which renders when asked and needs no gesture). */
   get running() {
-    return this.ctx?.state === "running";
+    if (!this.ctx) return false;
+    return this.ctx.state === "running" ||
+      (typeof OfflineAudioContext !== "undefined" && this.ctx instanceof OfflineAudioContext && this.ctx.state !== "closed");
   }
 
   /** The sample rate voices are made at, or null before the context exists. */
@@ -124,18 +125,10 @@ export class SoundOut {
       for (const url of this.files.values()) decodeFile(this.ctx, url, (m) => this.#warnOnce(url, m));
     }
     const ctx = this.ctx;
-    const done = ctx.state === "running" || typeof ctx.resume !== "function"
+    const done = this.running || typeof ctx.resume !== "function"
       ? Promise.resolve()
       : ctx.resume().catch(() => {});
-    return done.then(() => {
-      if (ctx.state === "running" && this.stats.baseLatency == null) {
-        // What the browser says of its output, once: the sound is heard this
-        // much after the context's time (docs/audio.md, "Live").
-        this.stats.baseLatency = ctx.baseLatency ?? null;
-        this.stats.outputLatency = ctx.outputLatency ?? null;
-        console.info?.(`psanim-widget: sound on, ${ctx.sampleRate} Hz, baseLatency ${ms(ctx.baseLatency)}, outputLatency ${ms(ctx.outputLatency)}`);
-      }
-    });
+    return done;
   }
 
   /** The `sounds` map: a sound's name to a file's URL, used instead of the
@@ -213,6 +206,13 @@ export class SoundOut {
       this.stats.afterSum += when - shown;
       this.stats.afterMax = Math.max(this.stats.afterMax, when - shown);
     }
+    if (played && !this.logged) {
+      // What the browser says of its output, once it plays: a sound is heard
+      // about this much after its context time (docs/audio.md, "Live").
+      this.logged = true;
+      const c = this.ctx;
+      console.info?.(`psanim-widget: sound on, ${c.sampleRate} Hz, baseLatency ${ms(c.baseLatency)}, outputLatency ${ms(c.outputLatency)}`);
+    }
     this.stats.played += played;
     this.stats.dropped += dropped;
     // How much the frames wander against the movie's clock as they arrive:
@@ -279,9 +279,11 @@ export class SoundOut {
 
   /** The counts since the start: played, dropped, how long after its
    * picture a sound starts (mean and most, ms), how much the frames wander
-   * (mean and most, ms), and what the browser said of its latency (s). */
+   * (mean and most, ms), and what the browser says of its latency now (s;
+   * null where it does not say). */
   report() {
     const s = this.stats;
+    const c = this.ctx;
     const msOf = (x) => Math.round(x * 1e4) / 10;
     return {
       played: s.played,
@@ -290,8 +292,8 @@ export class SoundOut {
       afterPictureMaxMs: s.played ? msOf(s.afterMax) : null,
       jitterMeanMs: s.jitterCount ? msOf(s.jitterSum / s.jitterCount) : null,
       jitterMaxMs: s.jitterCount ? msOf(s.jitterMax) : null,
-      baseLatency: s.baseLatency,
-      outputLatency: s.outputLatency,
+      baseLatency: c?.baseLatency ?? null,
+      outputLatency: c?.outputLatency ?? null,
     };
   }
 
