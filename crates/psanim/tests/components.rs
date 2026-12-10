@@ -573,3 +573,44 @@ fn a_playlist_forwards_its_seed() {
     );
     assert_eq!(printed(&mut m, 0.5), "7");
 }
+
+/// What `unitscale` gives in the scene and in a placed component, rounded
+/// to 3 decimals, at render scale `scale`.
+fn unitscales(scale: f64) -> String {
+    let body = "/r { unitscale 1000 mul round 1000 div } def
+        /u << /Size [50 40] /Scene { [ r gsave 2 2 scale r grestore ] == } >> component
+        /scene { [ r gsave 100 50 3 0 camera r grestore gsave 30 rotate 0.5 0.5 scale r grestore ] ==
+                 /u << /Box [0 0 100 80] >> place /u << /Box [0 0 25 20] >> place } def";
+    let options = Options {
+        scale: psanim::Scale::Factor(scale),
+        ..Options::default()
+    };
+    let mut m = Movie::load(&format!("{HEAD}{body}"), &options).unwrap_or_else(|e| panic!("{e}"));
+    printed(&mut m, 0.0).replace('\n', " ")
+}
+
+#[test]
+fn unitscale_is_the_current_unit_in_radius_units() {
+    // 1 at the top, the zoom under a camera, the scale after `scale` (a
+    // rotation changes nothing); 1 at a component's top whatever its box,
+    // since radii there are in its own units; the same at any render scale.
+    let want = "[1.0 3.0 0.5] [1.0 2.0] [1.0 2.0]";
+    assert_eq!(unitscales(1.0), want);
+    assert_eq!(unitscales(2.0), want);
+}
+
+#[test]
+fn a_radius_times_unitscale_blurs_with_the_picture() {
+    // A square blurred under a zoom of 2 with `unitscale` is the square
+    // twice the size blurred twice as much at the top.
+    let frame = |scene: &str| {
+        let mut m = load(&format!("/scene {{ {scene} }} def"));
+        m.render_at(0.0).unwrap().premultiplied.to_vec()
+    };
+    let zoomed = frame(
+        "gsave 100 50 2 0 camera 3 unitscale mul { 1 1 1 setrgbcolor 90 45 20 10 rectfill } blurred grestore",
+    );
+    let plain = frame("6 { 1 1 1 setrgbcolor 80 40 40 20 rectfill } blurred");
+    assert!(plain.iter().any(|&v| v > 0 && v < 255), "no soft edge");
+    assert_eq!(zoomed, plain);
+}

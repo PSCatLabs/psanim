@@ -540,7 +540,7 @@ Finish the layer and composite it with a blend mode: /normal /add /screen /multi
 
 `radius  blurlayer  -`
 
-Blur everything drawn on the current layer so far (Gaussian, radius in canvas units). Only inside the current clip: what lies outside it is left as it was.
+Blur everything drawn on the current layer so far (Gaussian, radius in canvas units, whatever the CTM: `unitscale` converts). Only inside the current clip: what lies outside it is left as it was.
 
 ### `glowlayer`
 
@@ -564,13 +564,13 @@ Draw proc as a group composited with a blend mode. Inside a PSCat begingroup, /n
 
 `radius proc  blurred  -`
 
-Draw proc out of focus. The blur stays inside the clip in force when it begins (a within box, a rectclip, any clip path). Not inside a PSCat begingroup (groupnesting): put the group inside proc.
+Draw proc out of focus, radius in canvas units whatever the CTM (multiply by `unitscale` for a blur that grows under a camera zoom). The blur stays inside the clip in force when it begins (a within box, a rectclip, any clip path). Not inside a PSCat begingroup (groupnesting): put the group inside proc.
 
 ### `glowing`
 
 `radius strength proc  glowing  -`
 
-Draw proc with a halo of light. Try 8 1 for solid shapes, 24 1.6 for thin strokes. The halo stays inside the clip in force when it begins. Not inside a PSCat begingroup (groupnesting): put the group inside proc.
+Draw proc with a halo of light. Try 8 1 for solid shapes, 24 1.6 for thin strokes. The radius is in canvas units whatever the CTM, like blurred's (`unitscale` converts). The halo stays inside the clip in force when it begins. Not inside a PSCat begingroup (groupnesting): put the group inside proc.
 
 ### `cachedlayer`
 
@@ -609,6 +609,12 @@ Fill the canvas rectangle (0 0 width height) with a colour, in the current coord
 `cx cy zoom angle  camera  -`
 
 Set the transformation so the world point (cx, cy) is at the centre of the frame, magnified by zoom and rotated by angle. Wrap in gsave/grestore.
+
+### `unitscale`
+
+`-  unitscale  s`
+
+How many of the units blur and glow radii are in (canvas units; a placed component's own units inside it) one unit of the current coordinates spans: 1 at the top of a frame, z under `cx cy z 0 camera`, 2 after `2 2 scale`. Radii do not follow the CTM, so multiply by it for a blur or glow that grows with the picture: `6 unitscale mul { ... } blurred` under a camera zoom. Measured along x, as `place` measures a component's unit; inside `onplane` and a motion it is the scale of the coordinates proc draws in, not the size on screen.
 
 ### `onplane`
 
