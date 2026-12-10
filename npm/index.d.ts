@@ -66,6 +66,22 @@ export interface OpenOptions {
   params?: Record<string, ParamValue>;
 }
 
+/** A built-in voice's options (docs/audio.md, "Built-in voices"). */
+export interface VoiceOptions {
+  /** 0 to 1 (default 1: the loudest sample at -1 dBFS). */
+  Gain?: number;
+  /** Hz. */
+  Pitch?: number;
+  /** Seconds. */
+  Length?: number;
+  /** `glide`'s starting pitch, Hz. */
+  From?: number;
+  /** `glide`'s time on its last pitch, seconds. */
+  Hold?: number;
+  /** Accepted and ignored: where the sound sits is the caller's mix. */
+  Pan?: number;
+}
+
 export interface Frame {
   width: number;
   height: number;
@@ -107,6 +123,14 @@ export class PsAnim {
   recordSignalBank(prefix: string, t: number, values: ArrayLike<number>): void;
   /** What the program printed since the last call, and forget it. */
   takePrinted(): string;
+  /**
+   * The samples of a built-in voice, mono, -1 to 1, at `rate` samples a
+   * second (48000 by default), the same to the bit as the native engine's.
+   * Throws PsAnimError for an unknown name or a bad option.
+   */
+  voice(name: string, opts?: VoiceOptions, rate?: number): Float32Array;
+  /** The names of the built-in voices. */
+  voiceNames(): string[];
   /** Interpreter steps the last frame took. */
   readonly lastSteps: number;
   close(): void;

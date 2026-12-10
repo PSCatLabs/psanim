@@ -232,4 +232,10 @@ Usable without a `Movie`: `psanim::ease` (easing curves by name),
 `psanim::pathmath` (flatten, measure, trim, resample paths),
 `psanim::raster` (composite, blur, flatten, downscale, frame statistics
 and differences), `psanim::signals`, `psanim::sheet` (contact sheets),
-`psanim::api` (the vocabulary as a table, Markdown or JSON).
+`psanim::api` (the vocabulary as a table, Markdown or JSON),
+`psanim::voice` (the built-in voices' samples, `voice::render("thud",
+&VoiceOptions::default(), 48000)`, the same to the bit on every
+platform; [audio.md](audio.md), "Built-in voices"). From C, the voices
+need no handle: `psanim_voice(name, opts_json, rate, &len)` returns
+`len` floats to free with `psanim_voice_free`, or NULL with the reason
+in `psanim_voice_error()`.

@@ -337,6 +337,59 @@ fn catalog_by_name_and_static_strings() {
 }
 
 #[test]
+fn voices_are_the_engines_samples_and_errors_are_reported() {
+    let names = s(psanim_voice_names());
+    assert_eq!(
+        names.lines().collect::<Vec<_>>(),
+        psanim::voice::names().collect::<Vec<_>>()
+    );
+    for name in psanim::voice::names() {
+        let mut len = 99;
+        // SAFETY: NUL-terminated strings and a writable length.
+        let p = unsafe { psanim_voice(c(name).as_ptr(), std::ptr::null(), 44100, &mut len) };
+        assert!(!p.is_null(), "{name}: {}", s(psanim_voice_error()));
+        assert!(s(psanim_voice_error()).is_empty());
+        // SAFETY: psanim_voice's buffer and its length.
+        let got = unsafe { std::slice::from_raw_parts(p, len) }.to_vec();
+        // SAFETY: the buffer and its length, freed once.
+        unsafe { psanim_voice_free(p, len) };
+        let want = psanim::voice::render(name, &Default::default(), 44100).unwrap();
+        assert_eq!(
+            got.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            want.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "{name}"
+        );
+    }
+    let mut len = 0;
+    // SAFETY: NUL-terminated strings; a null length is allowed.
+    unsafe {
+        let p = psanim_voice(
+            c("glide").as_ptr(),
+            c(r#"{"From":220,"Pitch":745.1,"Hold":0.45,"Pan":0.5}"#).as_ptr(),
+            48000,
+            std::ptr::null_mut(),
+        );
+        assert!(!p.is_null());
+        // The length a host would have been told: 1.35 s at 48 kHz.
+        psanim_voice_free(p, 64800);
+        assert!(psanim_voice(c("boing").as_ptr(), c("").as_ptr(), 48000, &mut len).is_null());
+        assert_eq!(len, 0);
+        assert!(s(psanim_voice_error()).contains("no built-in voice boing"));
+        let bad = psanim_voice(
+            c("tone").as_ptr(),
+            c(r#"{"Gain":3}"#).as_ptr(),
+            48000,
+            &mut len,
+        );
+        assert!(bad.is_null());
+        assert!(s(psanim_voice_error()).contains("/Gain 3"));
+        assert!(psanim_voice(std::ptr::null(), std::ptr::null(), 48000, &mut len).is_null());
+        assert!(s(psanim_voice_error()).contains("null"));
+        psanim_voice_free(std::ptr::null_mut(), 0);
+    }
+}
+
+#[test]
 fn movies_on_many_handles_and_threads() {
     let hs: Vec<H> = (0..4).map(|_| H::new()).collect();
     for (i, h) in hs.iter().enumerate() {

@@ -35,6 +35,8 @@ static void *const exported[] = {
     (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
     (void *)psanim_stuck_threads, (void *)psanim_unchanged,      (void *)psanim_frame_reads,
     (void *)psanim_set_signal_bank, (void *)psanim_record_signal_bank,
+    (void *)psanim_voice_names,  (void *)psanim_voice,         (void *)psanim_voice_free,
+    (void *)psanim_voice_error,
 };
 
 #define CHECK(cond, ...)                                                   \
@@ -135,6 +137,21 @@ int main(int argc, char **argv) {
 
     const char *names = psanim_catalog_names();
     CHECK(strstr(names, "clock-digital") != NULL, "catalog names: %s", names);
+
+    /* A built-in voice: 0.45 s of thud at 48 kHz, loudest at -1 dBFS. */
+    CHECK(strstr(psanim_voice_names(), "thud") != NULL, "voice names: %s", psanim_voice_names());
+    size_t nvoice = 0;
+    float *thud = psanim_voice("thud", "{\"Gain\":1,\"Pan\":0}", 48000, &nvoice);
+    CHECK(thud != NULL && nvoice == 21600, "thud: %zu samples, %s", nvoice, psanim_voice_error());
+    float loudest = 0;
+    for (size_t i = 0; thud && i < nvoice; i++) {
+        float a = thud[i] < 0 ? -thud[i] : thud[i];
+        if (a > loudest) loudest = a;
+    }
+    CHECK(loudest > 0.89f && loudest <= 1.0f, "thud peak %f", (double)loudest);
+    psanim_voice_free(thud, nvoice);
+    CHECK(psanim_voice("boing", NULL, 48000, &nvoice) == NULL && nvoice == 0, "unknown voice");
+    CHECK(strstr(psanim_voice_error(), "boing") != NULL, "voice error: %s", psanim_voice_error());
 
     /* The catalog's digital clock, with params, at 44 px high. */
     psanim_movie *h = open_clock();
