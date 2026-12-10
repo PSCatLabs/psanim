@@ -253,6 +253,7 @@ engine.open(engine.catalog("ledmatrix"), { params: { Grid: [65, 5], Colour: [1, 
 engine.catalogNames();                       // ["clock-analog", "clock-digital", ...]
 engine.recordSignal("cpu", 12.5, 73.0);      // a reading at movie time 12.5, keeping the earlier ones
 engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /audio.band 16 signalbank
+engine.setText("now.playing", "Maple Leaf Rag"); // text: /now.playing () textsignal; null forgets it
 engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
 ```
 
@@ -276,7 +277,10 @@ reading and keeps the earlier ones, so a live dashboard can draw the
 signal's recent past (`signalseries`) and read it a little late to glide
 between readings (`signalago`). `setSignalBank` and `recordSignalBank`
 do the same for a bank of signals in one call (the audio bands:
-[audio.md](audio.md)). `scripts/wasm_smoke.mjs` exercises them in
+[audio.md](audio.md)). `setText` sets a text signal, read with
+`/name (default) textsignal`: at most 256 bytes of UTF-8, only ever data
+to the program; `null` forgets it, so the word gives its default.
+`<psanim-widget>` has `setText(name, text)` too, beside `setSignal`. `scripts/wasm_smoke.mjs` exercises them in
 Node; it has not yet been run in a browser page.
 
 For a movie that keeps running in a page, with live inputs and no

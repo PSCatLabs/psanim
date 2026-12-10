@@ -874,6 +874,12 @@ The movie time signals are read at: the movie's own clock, also inside a compone
 
 Whether the host gave a signal of that name: to draw a "no data" state instead of a row of zeros.
 
+### `textsignal`
+
+`/name (default)  textsignal  string`
+
+The host's text signal name, a new string each time: short text a live host sets (`psanim_set_text`, `setText` in the browser), such as the names of the agents the macOS agents widget shows (`agents.label.K`), a title now playing or a build's name; the default when the host set none (offline, too). UTF-8, at most 256 bytes; it is data, never run. A frame that reads it sleeps until the text changes, as for `signal`. Text signals are their own names: `/x signal` and `/x () textsignal` read two different signals.
+
 ### `steadyfor`
 
 `d  steadyfor  -`

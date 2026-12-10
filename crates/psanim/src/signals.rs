@@ -4,6 +4,8 @@
 //! animation: a mouse coordinate, an audio level, a value read from a data
 //! file. An event track is a list of moments: beats, key presses, cues.
 //! A program reads them with `signal`, `sinceevent` and `eventcount`.
+//! A text signal is a short string a host sets (a name to show, a title
+//! now playing), read with `textsignal`: data, never run.
 //!
 //! For an offline render the host loads them from data, so the render is
 //! reproducible. For a live host (the browser player) the host overwrites
@@ -87,6 +89,9 @@ pub struct Signals {
     /// The `bandgains` band peaks so far; forgotten for a band whose
     /// readings change, and all of them when the level's do.
     pub(crate) peak_memo: crate::listen::PeakMemo,
+    /// The text signals, by name: each at most [`Signals::MAX_TEXT`] bytes
+    /// of UTF-8, read with `textsignal`.
+    pub texts: BTreeMap<String, String>,
 }
 
 /// The oldest events of a live event track, no longer kept one by one.
@@ -363,6 +368,45 @@ impl Signals {
         Ok(out)
     }
 
+    /// The most bytes a text signal keeps: a longer text is cut, at a
+    /// character's boundary, to this many bytes or fewer.
+    pub const MAX_TEXT: usize = 256;
+
+    /// `text` cut to at most [`Signals::MAX_TEXT`] bytes, at a character's
+    /// boundary.
+    pub fn cut_text(text: &str) -> &str {
+        let mut end = text.len().min(Self::MAX_TEXT);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        &text[..end]
+    }
+
+    /// Set the text signal `name` to `text` (cut to [`Signals::MAX_TEXT`]
+    /// bytes), or with `None` forget it, so `textsignal` gives its default.
+    pub fn set_text(&mut self, name: &str, text: Option<&str>) {
+        match text {
+            Some(t) => {
+                let t = Self::cut_text(t);
+                match self.texts.get_mut(name) {
+                    Some(old) if old == t => {}
+                    Some(old) => t.clone_into(old),
+                    None => {
+                        self.texts.insert(name.to_string(), t.to_string());
+                    }
+                }
+            }
+            None => {
+                self.texts.remove(name);
+            }
+        }
+    }
+
+    /// The text signal `name`, if the host set it.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.texts.get(name).map(String::as_str)
+    }
+
     /// Merge `other` into this set; its entries replace same-named ones.
     pub fn extend(&mut self, other: Signals) {
         self.scan_memo = Default::default();
@@ -374,6 +418,7 @@ impl Signals {
         }
         self.events.extend(other.events);
         self.dropped.extend(other.dropped);
+        self.texts.extend(other.texts);
     }
 }
 
@@ -477,6 +522,32 @@ mod tests {
             s.record("one", k as f64, 0.0);
         }
         assert_eq!(s.tracks["one"].samples.len(), cap + cap / 16 + 1);
+    }
+
+    #[test]
+    fn a_text_signal_is_cut_at_a_character_and_can_be_forgotten() {
+        let mut s = Signals::default();
+        assert_eq!(s.text("agents.label.0"), None);
+        s.set_text("agents.label.0", Some("Find the feed code"));
+        assert_eq!(s.text("agents.label.0"), Some("Find the feed code"));
+        // 255 bytes of ASCII and a two-byte letter: the letter would end
+        // past the cap, so it goes whole.
+        let long = format!("{}é and more", "a".repeat(255));
+        s.set_text("t", Some(&long));
+        assert_eq!(s.text("t"), Some("a".repeat(255).as_str()));
+        let exact = "é".repeat(128);
+        s.set_text("t", Some(&exact));
+        assert_eq!(s.text("t").map(str::len), Some(256));
+        s.set_text("t", Some(""));
+        assert_eq!(s.text("t"), Some(""));
+        s.set_text("t", None);
+        assert_eq!(s.text("t"), None);
+        // A merge carries texts, and a number of the same name is another signal.
+        let mut other = Signals::default();
+        other.set_text("x", Some("one"));
+        s.set("x", 2.0);
+        s.extend(other);
+        assert_eq!((s.text("x"), s.value("x", 0.0)), (Some("one"), Some(2.0)));
     }
 
     #[test]
