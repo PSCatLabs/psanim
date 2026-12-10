@@ -106,8 +106,8 @@ ifelse
 compact 1 eq
   { /wfn 20 def /wfcols 20 def /wfx0 0 def /wfytop 20 def /wfybot 0 def
     /wfrowh 1 def /wfcolw 2 def /wfquant 1 def /wfov 0 def }
-  { /wfn 48 def /wfcols 64 def /wfx0 15 def /wfytop height 12 sub def /wfybot 12 def
-    /wfrowh height 24 sub 48 div def /wfcolw width 30 sub 64 div def /wfquant 0 def /wfov 0.6 def }
+  { /wfn 48 def /wfcols 64 def /wfx0 20 def /wfytop height 12 sub def /wfybot 12 def
+    /wfrowh height 24 sub 48 div def /wfcolw width 40 sub 64 div def /wfquant 0 def /wfov 0.6 def }
 ifelse
 
 % The aurora palette (twiddle's), as a table of colours from dark to hot.
@@ -196,17 +196,19 @@ ifelse
 % the quiet flip changes nothing in them (#461). Lines across the wall
 % were tried first: over the cells they read as a scan-line glitch
 % through the music, and a blind review preferred the bare wall to them.
-% The margins are 15 each side, just wide enough for the ruler (its
-% labels "0.5", "1 s", "1.5", the unit said once), and the names are 8 and
-% a little brighter: at 20 each side, 80 pixels of a 1280-pixel screen
-% stood empty, and the names at 7 read faint and small (#468).
+% The names and the ruler's labels are a little brighter than they were
+% (#468: small and faint; at a larger size the ruler's labels reach the
+% screen's edge). Narrower
+% margins (15 each side, the ruler's unit said once to fit) failed a blind
+% review: the even 20 each side read as balanced, and the labels crowded
+% the screen's edge.
 /wflabels {
-  /Helvetica findfont 8 selectfont  0.55 0.72 0.66 setrgbcolor
+  /Helvetica findfont 7 selectfont  0.55 0.72 0.66 setrgbcolor
   wfx0 wfytop 3 add moveto (now) show
   wfx0 3 moveto (bass) show
   wfx0 wfcols wfcolw mul add (treble) stringwidth pop sub 3 moveto (treble) show
-  /Helvetica findfont 6.5 selectfont
-  [ 0.5 (0.5) 1 (1 s) 1.5 (1.5) ] aload pop 3 {   % the wall is 2 s from top to bottom
+  /Helvetica findfont 6 selectfont
+  [ 0.5 (0.5 s) 1 (1 s) 1.5 (1.5 s) ] aload pop 3 {   % the wall is 2 s from top to bottom
     /wfsec exch def
     wfytop wfybot sub 2 div mul wfytop exch sub /wfty exch def
     wfx0 3 sub wfty 0.3 sub 2.5 0.6 rectfill
