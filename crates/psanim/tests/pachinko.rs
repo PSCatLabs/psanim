@@ -420,3 +420,69 @@ fn abyss_at_rest_sleeps_and_a_press_wakes_it() {
     every.push_event("click", 33.05);
     assert!(!host.unchanged_at(33.1), "a press wakes it");
 }
+
+/// Play `m` frame by frame (30 fps) up to `to` seconds, taking every sound
+/// the ticks made.
+fn sounds(m: &mut Movie, to: f64) -> Vec<psanim::Sound> {
+    let mut out = Vec::new();
+    for f in 0..=(to * 30.0) as u64 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        out.extend(m.take_sounds().list);
+    }
+    out
+}
+
+#[test]
+fn the_session_sounds_its_pins_pockets_jackpot_and_payout() {
+    let mut m = load(&[], session(), PROBE);
+    let got = sounds(&mut m, 29.5);
+    let jack = read(&mut m, 29.5)[2];
+    assert!(got.iter().all(|s| !s.catchup), "played in order, none catch-up");
+    let named = |n: &str| got.iter().filter(|s| s.name == n).collect::<Vec<_>>();
+    // A pin's tick: its row's pitch, panned to where it is, at most 8 a tick.
+    let ticks = named("tick");
+    assert!(ticks.len() > 100, "the nails tick: {}", ticks.len());
+    for s in &ticks {
+        let p = s.opts.pitch.unwrap();
+        assert!((900.0..=2960.0).contains(&p), "a row's pitch: {p}");
+        assert!(s.opts.pan.unwrap().abs() <= 0.8, "panned on the board");
+    }
+    let mut per = std::collections::BTreeMap::<u64, usize>::new();
+    for s in got.iter().filter(|s| s.name == "tick" || s.name == "knock") {
+        *per.entry((s.t * 60.0).round() as u64).or_default() += 1;
+    }
+    assert!(per.values().all(|&n| n <= 8), "at most 8 pin sounds a tick");
+    let distinct = ticks
+        .iter()
+        .map(|s| s.opts.pitch.unwrap().round() as i64)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(distinct.len() >= 5, "rows have their own notes: {distinct:?}");
+    // The jackpot's fanfare: four chimes rising, from the tick it began.
+    let fanfare: Vec<(f64, f64)> = named("chime")
+        .iter()
+        .filter(|s| s.t >= jack - 1e-9 && s.t < jack + 0.4)
+        .map(|s| (s.t - jack, s.opts.pitch.unwrap()))
+        .collect();
+    let want = [(0.0, 784.0), (0.11, 988.0), (0.22, 1175.0), (0.33, 1568.0)];
+    assert_eq!(fanfare.len(), 4, "four notes: {fanfare:?}");
+    for ((t, p), (wt, wp)) in fanfare.iter().zip(want) {
+        assert!((t - wt).abs() <= 1.0 / 120.0, "note at {t}, not {wt}: {fanfare:?}");
+        assert_eq!(*p, wp);
+    }
+    // A paying pocket's chime, outside the fanfare.
+    assert!(named("chime").len() > 4, "the pockets chime");
+    // Each ball paid lands in the tray with a click, after the jackpot.
+    let clicks = named("click");
+    assert!(clicks.len() > 30, "the payout clicks: {}", clicks.len());
+    assert!(clicks.iter().filter(|s| s.t > jack).count() > 30);
+}
+
+#[test]
+fn sound_false_keeps_the_machine_quiet_and_the_game_the_same() {
+    let quiet = format!("\nm /Sound false put\n{PROBE}");
+    let mut q = load(&[], session(), &quiet);
+    assert!(sounds(&mut q, 29.5).is_empty(), "no sound at all");
+    let mut loud = load(&[], session(), PROBE);
+    sounds(&mut loud, 29.5);
+    assert_eq!(read(&mut q, 29.5), read(&mut loud, 29.5), "the same game");
+}
