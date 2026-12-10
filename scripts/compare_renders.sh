@@ -207,8 +207,8 @@ case $DECODE_LIMIT in *[!0-9]*|0|0*) echo "compare_renders: --decode-limit needs
 SHARD_I=1 SHARD_N=1
 if [ -n "$SHARD" ]; then
   SHARD_I=${SHARD%%/*} SHARD_N=${SHARD#*/}
-  case $SHARD_I/$SHARD_N in
-    [1-9]*/[1-9]*) case $SHARD_I$SHARD_N in *[!0-9]*) SHARD_N=0;; esac;;
+  case $SHARD in
+    [1-9]*/[1-9]*) case $SHARD_I$SHARD_N in *[!0-9]*) SHARD_N=0;; esac;;   # one slash, digits
     *) SHARD_N=0;;
   esac
   [ "$SHARD_N" -ge 1 ] && [ "$SHARD_I" -le "$SHARD_N" ] ||

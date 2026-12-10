@@ -108,16 +108,21 @@ jobs:
         with:
           ref: ${{ matrix.side == 'base' && needs.resolve.outputs.base || needs.resolve.outputs.head }}
           persist-credentials: false
-      # A commit older than scripts/toolchain.py (#453) gets the stable
-      # toolchain; say so, since it may not be what that commit shipped with.
+      # The commit's own pin: scripts/toolchain.py, or for a commit older
+      # than it (#453) the `toolchain` line in its SDLC.md frontmatter. A
+      # commit with neither (before 0.2.0) gets stable, with a warning.
       - name: Rust
         run: |
           if [ -f scripts/toolchain.py ]; then
             pin=$(python3 scripts/toolchain.py)
           else
-            pin=stable
-            echo "::warning::this commit has no scripts/toolchain.py: built with the stable toolchain"
+            pin=$(sed -n '2,/^---$/s/^toolchain: *"\{0,1\}\([0-9][0-9.]*\)"\{0,1\}.*/\1/p' SDLC.md 2>/dev/null | head -1)
           fi
+          if [ -z "$pin" ]; then
+            pin=stable
+            echo "::warning::this commit pins no toolchain: built with the stable toolchain, which may not be what it shipped with"
+          fi
+          echo "toolchain $pin"
           rustup toolchain install "$pin" --profile minimal
           rustup default "$pin"
           rustc -V
@@ -158,6 +163,16 @@ jobs:
           ref: ${{ needs.resolve.outputs.base }}
           path: base
           persist-credentials: false
+      # The comparison scripts of this workflow's own revision, not the
+      # head's: a head older than this workflow has no --shard.
+      - uses: actions/checkout@v4
+        with:
+          path: tools
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/compare_renders.sh
+            scripts/compare_frames.py
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           pattern: psanim-*
@@ -171,6 +186,7 @@ jobs:
           PATTERNS: ${{ inputs.patterns }}
         run: |
           chmod +x bin/psanim-base/psanim bin/psanim-head/psanim
+          cp tools/scripts/compare_renders.sh tools/scripts/compare_frames.py head/scripts/
           out=$PWD/out/shard-$SHARD
           mkdir -p "$out/diffs"
           args=(-j "${JOBS:-4}" --shard "$SHARD/$SHARDS" --old-root ../base --diff-dir "$out/diffs")
@@ -275,8 +291,10 @@ jobs:
               f.write("\n".join(md) + "\n")
           Path("status").write_text(str(min(status, 2)))
           EOF
+          # upload-artifact drops empty directories: a shard with nothing
+          # differing has no diffs/.
           for d in out/shard-*/diffs; do
-            [ -d "$d" ] && cp -R "$d"/. compare-renders/diffs/
+            if [ -d "$d" ]; then cp -R "$d"/. compare-renders/diffs/; fi
           done
       - uses: actions/upload-artifact@v4
         with:
