@@ -18,8 +18,10 @@ non-interlaced PNGs, which is what psanim writes; anything else exits 2.
                   count and the largest difference are of the decoded frames only, and the
                   last field says so.
 --diff-dir DIR    write a picture of each of the first three differing frames (those the last
-                  field names) to DIR/FRAME.png: the new frame at a third of its brightness,
-                  and each differing pixel from yellow (a difference of 1) to red (55 or more).
+                  field names, when decoded and the same size) to DIR/FRAME.png: the new frame
+                  at a third of its brightness, and each differing pixel from yellow (a
+                  difference of 1) to red (55 or more). Past --decode-limit the last field can
+                  name a frame that differs in bytes only.
 """
 
 import os

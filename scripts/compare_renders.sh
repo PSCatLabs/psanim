@@ -50,7 +50,8 @@
 # as for films; with --old-root, an old file without one takes this tree's). The macOS host's
 # widgets read live feeds with no recording, so they are rendered without one. A film that
 # places other films says "% ReadRoot: ..", as build_gallery.sh reads it. A catalog element
-# is each binary's own source (`psanim catalog NAME`).
+# is each binary's own source (`psanim catalog NAME`); one only a binary has differs in every
+# frame (no frames on the other side). A visualizer without a "% Signals:" line FAILS.
 #
 # Prints a table: frames compared, frames differing (or missing from one side), pixels
 # differing (any channel), the largest difference in any channel, 0 to 255. Exit status:
@@ -96,6 +97,8 @@ if [ "${1:-}" = "--job" ]; then
       case $kind in
         sheet) exec "$bin" catalog --sheet -o "$dir/$side/frame_00000.png";;
         element)
+          # An element this binary does not have renders no frames: its row differs.
+          "$bin" catalog | grep -q "^  /$src " || exit 0
           "$bin" catalog "$src" > "$dir/$side.ps" || exit 1
           args+=(--to "$SECONDS_W")
           [ -n "$FPS" ] && args+=(--fps "$FPS")
@@ -109,6 +112,9 @@ if [ "${1:-}" = "--job" ]; then
       sig=$(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$src" | head -1)
       [ -n "$sig" ] || sig=$(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$root/$src" | head -1)
       [ -n "$sig" ] && args+=(--signals "$sdir/$sig")
+      case $src in widgets/visualizers/*)   # without its feed a visualizer rests: no test
+        [ -n "$sig" ] || { echo "psanim: $src has no % Signals: line"; exit 1; };;
+      esac
       case $kind in widget|menubar*) args+=(--duration "$SECONDS_W");; esac
       [ -n "$FPS" ] && args+=(--fps "$FPS")
       case $kind in
@@ -141,7 +147,7 @@ if [ "${1:-}" = "--job" ]; then
     # frames, differing, pixels, max, first-differing
     opts=()
     [ -n "$DECODE_LIMIT" ] && opts+=(--decode-limit "$DECODE_LIMIT")
-    [ -n "$DIFF" ] && opts+=(--diff-dir "$DIFF/$name")
+    [ -n "$DIFF" ] && rm -rf "${DIFF:?}/$name" && opts+=(--diff-dir "$DIFF/$name")
     res=$(python3 -I "$root/scripts/compare_frames.py" "$dir/old" "$dir/new" ${opts[@]+"${opts[@]}"}) ||
       res=$'-\t-\t-\t-\tFAILED the comparison'
     printf '%s\t%s\n' "$name" "$res" > "$result"
@@ -151,7 +157,7 @@ if [ "${1:-}" = "--job" ]; then
     fi
     echo "  $name: $([ "$differing" = 0 ] && echo identical || echo DIFFERS)" >&2
   fi
-  if [ -n "$STOP_AFTER" ] && [ "$differing" != 0 ]; then
+  if [ -n "$STOP_AFTER" ] && { [ "$differing" != 0 ] || [ "$(cut -f2 "$result")" = 0 ]; }; then
     mktemp "$TMP/hits/hit.XXXXXX" > /dev/null
     [ "$(ls "$TMP/hits" | wc -l)" -ge "$STOP_AFTER" ] && touch "$TMP/stop"
   fi
@@ -190,8 +196,8 @@ abspath() { (cd "$caller" && cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s' 
 OLD=$(abspath "${pos[0]}") NEW=$(abspath "${pos[1]}")
 for b in "$OLD" "$NEW"; do [ -x "$b" ] || { echo "compare_renders: $b is not an executable" >&2; exit 2; }; done
 case $JOBS in ''|*[!0-9]*|0) echo "compare_renders: -j needs a positive number" >&2; exit 2;; esac
-case $STOP_AFTER in *[!0-9]*|0) echo "compare_renders: --stop-after needs a positive number" >&2; exit 2;; esac
-case $DECODE_LIMIT in *[!0-9]*|0) echo "compare_renders: --decode-limit needs a positive number" >&2; exit 2;; esac
+case $STOP_AFTER in *[!0-9]*|0|0*) echo "compare_renders: --stop-after needs a positive number" >&2; exit 2;; esac
+case $DECODE_LIMIT in *[!0-9]*|0|0*) echo "compare_renders: --decode-limit needs a positive number" >&2; exit 2;; esac
 [ -z "$KEEP" ] || KEEP=$(cd "$caller" && mkdir -p "$KEEP" && cd "$KEEP" && pwd -P)
 [ -z "$DIFF" ] || DIFF=$(cd "$caller" && mkdir -p "$DIFF" && cd "$DIFF" && pwd -P)
 if [ -n "$OLD_ROOT" ]; then
@@ -211,7 +217,7 @@ for f in widgets/*.ps widgets/visualizers/*.ps hosts/macos/widgets/*.ps; do
     pieces+=("${f%.ps}@menubar$T$f${T}menubar" "${f%.ps}@menubar-1x$T$f${T}menubar1x")
   fi
 done
-for e in $("$NEW" catalog | sed -n 's|^  /\([^ ]*\) .*|\1|p'); do
+for e in $({ "$OLD" catalog; "$NEW" catalog; } 2>/dev/null | sed -n 's|^  /\([^ ]*\) .*|\1|p' | sort -u); do
   pieces+=("catalog/$e$T$e${T}element")
 done
 pieces+=("catalog/sheet${T}-${T}sheet")

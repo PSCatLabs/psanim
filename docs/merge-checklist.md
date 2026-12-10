@@ -13,8 +13,8 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    and the new binary are evidence that nothing moved (as for a PSCat
    version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version"). Run
    `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4` for it, with the
-   frozen binary as OLD_BIN: every film, widget and visualizer (also at
-   its menu-bar size), the macOS host's widgets and every catalog element
+   frozen binary as OLD_BIN: every film, widget and visualizer (one with a
+   `/Compact` param also at its menu-bar size), the macOS host's widgets and every catalog element
    rendered by both and compared frame by frame, with a table of the
    frames, pixels and largest channel difference that moved (`--help` for
    a subset, `--fps`, `--scale`; put the table in the pull request body; it
