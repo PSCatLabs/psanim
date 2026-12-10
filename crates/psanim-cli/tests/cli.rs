@@ -455,6 +455,11 @@ fn stream_seconds(file: &std::path::Path, kind: &str) -> f64 {
 
 /// The times, in seconds, at which the file's audio goes from silence to a click.
 fn click_onsets(file: &std::path::Path) -> Vec<f64> {
+    click_onsets_apart(file, 0.5)
+}
+
+/// [`click_onsets`], counting a click only `apart` seconds after the last.
+fn click_onsets_apart(file: &std::path::Path, apart: f64) -> Vec<f64> {
     let out = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(file)
@@ -473,7 +478,7 @@ fn click_onsets(file: &std::path::Path) -> Vec<f64> {
     for (i, s) in out.stdout.as_chunks::<2>().0.iter().enumerate() {
         let v = i16::from_le_bytes(*s).unsigned_abs();
         if v > 3000 {
-            if last_loud.is_none_or(|l| i - l > 24_000) {
+            if last_loud.is_none_or(|l| i - l > (apart * 48_000.0) as usize) {
                 onsets.push(i as f64 / 48_000.0);
             }
             last_loud = Some(i);
@@ -617,6 +622,211 @@ fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
         got.len() == 2 && (got[0] - 1.0).abs() < frame && (got[1] - 2.0).abs() < frame,
         "{got:?}"
     );
+}
+
+/// A simulation at 60 ticks a second, filmed at 30, that clicks every
+/// 0.75 s (ticks 0, 45, 90, 135), each panned as `pan` says.
+fn clicking(name: &str, extra: &str) -> PathBuf {
+    movie(
+        name,
+        &format!(
+            "<< /Size [64 48] /Duration 3 /FPS 30 /StepRate 60 >> animation\n\
+             /n 0 def\n\
+             /step {{ n 45 mod 0 eq {{ {extra} }} if /n n 1 add def }} def\n\
+             /scene {{ 0 0 64 48 rectfill }} def"
+        ),
+    )
+}
+
+#[test]
+fn render_mixes_the_sounds_a_step_makes_once_each_where_they_play() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let ps = clicking("clicks", "/click sound");
+    let render = |out: &str, extra: &[&str]| {
+        let out = dir.join(out);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(extra.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        (out, r)
+    };
+    // Tick k is first shown by the frame at or after (k + 1) / 60; each
+    // click plays a frame interval after its tick (never before that
+    // frame): 1/30 s after 0, 0.75, 1.5 and 2.25. From 1.0 s the tick at
+    // 0.75 runs only to catch up and is left out; the rest play where they
+    // play in the whole film.
+    let tol = 0.008;
+    for (name, extra, want, catchup) in [
+        ("clicks.mp4", &[][..], &[0.0, 0.75, 1.5, 2.25][..], 0),
+        ("clicks.webm", &[][..], &[0.0, 0.75, 1.5, 2.25][..], 0),
+        ("clicks_from.mp4", &["--from", "1"][..], &[0.5, 1.25][..], 2),
+    ] {
+        let (out, r) = render(name, extra);
+        assert_eq!(r["audio"], serde_json::Value::Null, "{r}");
+        assert_eq!(r["sounds"]["mixed"], true, "{r}");
+        assert_eq!(r["sounds"]["count"], want.len(), "{r}");
+        assert_eq!(r["sounds"]["names"]["click"], want.len(), "{r}");
+        assert_eq!(r["sounds"]["catchup"], catchup, "{r}");
+        let (v, a) = (stream_seconds(&out, "v:0"), stream_seconds(&out, "a:0"));
+        assert!((a - v).abs() < 1.0 / 30.0, "{name}: audio {a} vs video {v}");
+        let got = click_onsets(&out);
+        assert_eq!(got.len(), want.len(), "{name}: clicks at {got:?}");
+        for (g, w) in got.iter().zip(want) {
+            let w = w + 1.0 / 30.0;
+            assert!((g - w).abs() < tol, "{name}: click at {g}, want {w}");
+        }
+    }
+    // A persistent movie's tick paints the frame at its own time: the
+    // sound plays on that frame.
+    let persist = movie(
+        "clicks_persist",
+        "<< /Size [64 48] /Duration 3 /FPS 30 /Persist true >> animation\n\
+         /scene { stepnow 45 mod 20 eq { /click sound } if 0 0 64 48 rectfill } def",
+    );
+    let out = dir.join("clicks_persist.mp4");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        persist.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let got = click_onsets(&out);
+    let want = [20.0 / 30.0, 65.0 / 30.0];
+    assert_eq!(got.len(), 2, "{got:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < tol, "persistent: click at {g}, want {w}");
+    }
+    // Over a soundtrack: the clicks of both, in one track.
+    let track = dir.join("click_mix.wav");
+    click_wav(&track, 3.0);
+    let ps = clicking("clicks_late", "n 0 gt { /click sound } if");
+    let out = dir.join("clicks_over.mp4");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "--audio".as_ref(),
+        track.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["audio"]["codec"], "aac", "{r}");
+    assert_eq!(r["sounds"]["count"], 3, "{r}");
+    let got = click_onsets_apart(&out, 0.1);
+    let want = [
+        0.0,
+        0.75 + 1.0 / 30.0,
+        1.0,
+        1.5 + 1.0 / 30.0,
+        2.0,
+        2.25 + 1.0 / 30.0,
+    ];
+    assert_eq!(got.len(), want.len(), "over the soundtrack: {got:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < tol, "over the soundtrack: {g}, want {w}");
+    }
+}
+
+#[test]
+fn a_sound_no_voice_makes_fails_the_render_and_writes_nothing() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let ps = clicking("boing", "/boing sound");
+    // `check` says so first.
+    let (code, r, _) = run_raw(&["check".as_ref(), ps.as_os_str()]);
+    assert_eq!(code, 0, "{r}");
+    let warned = r["warnings"].to_string();
+    assert!(warned.contains("/boing") && warned.contains("/thud"), "{r}");
+    if !have_audio_tools() {
+        eprintln!("skipped the render: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let out = dir.join("boing.mp4");
+    std::fs::write(&out, b"before").unwrap();
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 1, "{r}");
+    assert_eq!(
+        (&r["error"]["kind"], &r["error"]["frame"]),
+        (&"sound".into(), &1.into()),
+        "{r}"
+    );
+    assert!(r["error"]["message"].to_string().contains("/boing"), "{r}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"before");
+    // A GIF has no sound: the frames are written, with a warning.
+    let gif = dir.join("clicks.gif");
+    let ps = clicking("clicks_gif", "/click sound");
+    let (code, r, stderr) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "-o".as_ref(),
+        gif.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["sounds"]["mixed"], false, "{r}");
+    assert!(
+        stderr.contains("4 sounds") && stderr.contains("no sound"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn voice_writes_a_voice_to_a_wav() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let out = dir.join("voice_tone.wav");
+    let (code, r, _) = run_raw(&[
+        "voice".as_ref(),
+        "tone".as_ref(),
+        "--opts".as_ref(),
+        r#"{"Pitch": 330, "Length": 0.25}"#.as_ref(),
+        "--rate".as_ref(),
+        "44100".as_ref(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["rate"], 44_100);
+    let want =
+        psanim::voice::render_json("tone", r#"{"Pitch": 330, "Length": 0.25}"#, 44_100).unwrap();
+    assert_eq!(r["samples"], want.len());
+    let wav = std::fs::read(&out).unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    let data: Vec<f32> = wav[58..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    assert_eq!(data, want);
+    // No name: the voices.
+    let (code, r, _) = run_raw(&["voice".as_ref()]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(
+        r["voices"].as_array().unwrap().len(),
+        psanim::voice::VOICES.len()
+    );
+    // A name no voice has, or a bad option, is a usage error.
+    for args in [
+        &["voice", "boing"][..],
+        &["voice", "tone", "--opts", r#"{"Pitch": 5}"#],
+    ] {
+        let a: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+        let (code, r, _) = run_raw(&a);
+        assert_eq!(code, 2, "{args:?}: {r}");
+    }
 }
 
 #[test]

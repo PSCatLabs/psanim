@@ -253,11 +253,17 @@ impl Soundtrack {
     /// or delay it so it lines up with the render's first frame, pad with
     /// silence, and cut to exactly the render's length.
     fn filter(&self) -> String {
+        self.filter_on(1)
+    }
+
+    /// [`Soundtrack::filter`] for the file as input `input`.
+    fn filter_on(&self, input: usize) -> String {
         let skip = (self.start - self.offset).max(0.0);
         let delay_ms = ((self.offset - self.start).max(0.0) * 1000.0).max(0.0);
         // Time from the file's first sample, whatever timestamp its container
         // starts the audio at; then skip into it.
-        let mut f = format!("[1:a]asetpts=PTS-STARTPTS,atrim=start={skip:.6},asetpts=PTS-STARTPTS");
+        let mut f =
+            format!("[{input}:a]asetpts=PTS-STARTPTS,atrim=start={skip:.6},asetpts=PTS-STARTPTS");
         if delay_ms > 0.0 {
             f += &format!(",adelay=delays={delay_ms:.3}:all=1");
         }
@@ -267,6 +273,34 @@ impl Soundtrack {
             f += &format!(",afade=t=out:st={:.6}:d={d:.6}", self.seconds - d);
         }
         f + "[a]"
+    }
+
+    /// The soundtrack as it is muxed (lined up, padded, cut and faded as
+    /// [`Soundtrack::filter`] has it), decoded to interleaved stereo at
+    /// `rate`: what `render` mixes a movie's sounds over (#475).
+    pub fn decode(&self, rate: u32) -> Result<Vec<f32>, String> {
+        let out = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&self.path)
+            .args(["-filter_complex", &self.filter_on(0), "-map", "[a]"])
+            .args(["-f", "f32le", "-ac", "2", "-ar", &rate.to_string(), "-"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "ffmpeg could not read the soundtrack {} to mix sounds over it: {}",
+                self.path.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(out
+            .stdout
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect())
     }
 }
 
@@ -556,42 +590,15 @@ impl Encoder {
     /// Finish the file. For video this waits for ffmpeg to exit.
     pub fn finish(self) -> Result<(), String> {
         match self {
-            Encoder::Ffmpeg(mut job) => {
-                drop(job.stdin.take());
-                // Polled, so Ctrl-C ends the wait: an ffmpeg that waits
-                // for a FIFO's reader never exits by itself. The job,
-                // dropped, gives ffmpeg its time to exit, then kills it.
-                let status = loop {
-                    let exited = job
-                        .shared
-                        .child()
-                        .try_wait()
-                        .map_err(|e| format!("waiting for ffmpeg: {e}"))?;
-                    if let Some(status) = exited {
-                        break status;
-                    }
-                    if (job.shared.stopped)() {
-                        return Err("interrupted while ffmpeg finished the video".into());
-                    }
-                    std::thread::sleep(TICK);
-                };
-                job.stop_watching();
-                job.exited = true;
-                let said = std::fs::read_to_string(&job.log).unwrap_or_default();
-                let _ = std::fs::remove_file(&job.log);
-                if !status.success() {
-                    return Err(format!("ffmpeg failed ({status}): {}", said.trim()));
+            Encoder::Ffmpeg(job) => match job.wait()? {
+                Some(staged) => {
+                    let target = staged.target().to_path_buf();
+                    staged
+                        .commit()
+                        .map_err(|e| format!("cannot write {}: {e}", target.display()))
                 }
-                match job.staged.take() {
-                    Some(staged) => {
-                        let target = staged.target().to_path_buf();
-                        staged
-                            .commit()
-                            .map_err(|e| format!("cannot write {}: {e}", target.display()))
-                    }
-                    None => Ok(()),
-                }
-            }
+                None => Ok(()),
+            },
             Encoder::Pngs { dir, stage, count } => {
                 stage
                     .commit()
@@ -600,6 +607,130 @@ impl Encoder {
             }
         }
     }
+
+    /// Finish the video with `mix` as its sound in place of any soundtrack
+    /// it was started with: interleaved stereo at `rate` (#475). ffmpeg
+    /// has finished the pictures by then; a second ffmpeg copies them as
+    /// they are and encodes `mix` beside them into a file of its own,
+    /// which then takes the target's place, so the target is the video
+    /// with its sound or untouched. `Ok(false)` when the video was written
+    /// in place (a FIFO, `/dev/null`): it went out without the mix.
+    pub fn finish_with_mix(
+        self,
+        format: Format,
+        named: bool,
+        mix: &[f32],
+        rate: u32,
+    ) -> Result<bool, String> {
+        let Encoder::Ffmpeg(job) = self else {
+            self.finish()?;
+            return Ok(false);
+        };
+        let Some(video) = job.wait()? else {
+            return Ok(false);
+        };
+        if video.path() == video.target() {
+            return Ok(false);
+        }
+        let staged = Staged::create(video.target())
+            .map_err(|e| format!("cannot write {}: {e}", video.target().display()))?;
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(mux_args(format, named, video.path(), rate, staged.path()));
+        let mut second = Encoder::Ffmpeg(FfmpegJob::spawn(
+            &mut cmd,
+            Some(staged),
+            Box::new(crate::interrupt::caught),
+        )?);
+        second.write(&crate::mix::f32le(mix), Vec::new)?;
+        second.finish()?;
+        // The video without the mix, a temporary file, goes.
+        drop(video);
+        Ok(true)
+    }
+}
+
+impl FfmpegJob {
+    /// Close ffmpeg's input and wait for it to exit: the file it made,
+    /// not yet in place, or `None` for a job with no file of its own.
+    fn wait(mut self) -> Result<Option<Staged>, String> {
+        drop(self.stdin.take());
+        // Polled, so Ctrl-C ends the wait: an ffmpeg that waits for a
+        // FIFO's reader never exits by itself. The job, dropped, gives
+        // ffmpeg its time to exit, then kills it.
+        let status = loop {
+            let exited = self
+                .shared
+                .child()
+                .try_wait()
+                .map_err(|e| format!("waiting for ffmpeg: {e}"))?;
+            if let Some(status) = exited {
+                break status;
+            }
+            if (self.shared.stopped)() {
+                return Err("interrupted while ffmpeg finished the video".into());
+            }
+            std::thread::sleep(TICK);
+        };
+        self.stop_watching();
+        self.exited = true;
+        let said = std::fs::read_to_string(&self.log).unwrap_or_default();
+        let _ = std::fs::remove_file(&self.log);
+        if !status.success() {
+            return Err(format!("ffmpeg failed ({status}): {}", said.trim()));
+        }
+        Ok(self.staged.take())
+    }
+}
+
+/// ffmpeg's arguments to put the sound `-f f32le` stereo at `rate` on its
+/// stdin beside the pictures of `video`, copied as they are, into `dest`:
+/// the audio codec and container settings [`ffmpeg_args`] gives `format`.
+fn mux_args(
+    format: Format,
+    named: bool,
+    video: &Path,
+    rate: u32,
+    dest: &Path,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = Vec::new();
+    fn add(args: &mut Vec<std::ffi::OsString>, words: &[&str]) {
+        args.extend(words.iter().map(Into::into));
+    }
+    add(
+        &mut args,
+        &["-hide_banner", "-loglevel", "error", "-y", "-i"],
+    );
+    args.push(video.into());
+    add(
+        &mut args,
+        &[
+            "-f",
+            "f32le",
+            "-ar",
+            &rate.to_string(),
+            "-ac",
+            "2",
+            "-i",
+            "-",
+        ],
+    );
+    add(&mut args, &["-map", "0:v", "-map", "1:a", "-c:v", "copy"]);
+    match format {
+        // As `ffmpeg_args` encodes a soundtrack (twoloop: #2).
+        Format::Mp4 => {
+            add(
+                &mut args,
+                &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
+            );
+            add(&mut args, &["-movflags", "+faststart"]);
+        }
+        _ => add(&mut args, &["-c:a", "libopus", "-b:a", "128k"]),
+    }
+    if named || format.always_named() {
+        add(&mut args, &["-f", format.muxer()]);
+    }
+    args.push(dest.into());
+    args
 }
 
 /// ffmpeg's arguments for a video of `format` written to `dest`. The
