@@ -33,6 +33,9 @@ struct State {
     params: BTreeMap<String, Param>,
     /// The result of [`pa_catalog`] or [`pa_catalog_names`].
     out: String,
+    /// The sounds the last frame drawn made, as a JSON array; empty for
+    /// none (see [`pa_sounds_ptr`]).
+    sounds: String,
 }
 
 thread_local! {
@@ -207,6 +210,7 @@ pub unsafe extern "C" fn pa_load(src: *const u8, len: usize, scale: f64, max_ste
     };
     with(|s| {
         s.movie = None;
+        s.sounds.clear();
         match Movie::load(source, &options) {
             Ok(movie) => {
                 s.meta = movie.meta().to_json().to_string();
@@ -229,6 +233,7 @@ pub unsafe extern "C" fn pa_load(src: *const u8, len: usize, scale: f64, max_ste
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_render(time: f64) -> i32 {
     with(|s| {
+        s.sounds.clear();
         let Some(movie) = s.movie.as_mut() else {
             s.error = r#"{"phase":"load","kind":"nomovie","message":"no movie is loaded"}"#.into();
             s.text = "no movie is loaded".into();
@@ -239,6 +244,12 @@ pub extern "C" fn pa_render(time: f64) -> i32 {
                 s.size = (frame.width, frame.height);
                 s.pixels = frame.to_rgba8();
                 s.error.clear();
+                // A failed frame leaves its ticks' sounds in the movie, for
+                // the next frame that draws.
+                let sounds = movie.take_sounds();
+                if !sounds.list.is_empty() {
+                    s.sounds = sounds.list_json();
+                }
                 0
             }
             Err(e) => {
@@ -271,6 +282,7 @@ pub extern "C" fn pa_unload() {
     with(|s| {
         s.movie = None;
         s.pixels = Vec::new();
+        s.sounds.clear();
     });
 }
 
@@ -481,6 +493,23 @@ pub extern "C" fn pa_take_printed() -> i32 {
             .unwrap_or_default();
         s.out.len() as i32
     })
+}
+
+/// The sounds the last [`pa_render`] that drew made (`sound` in a
+/// simulation's `step` or a persistent movie's scene), oldest first, as a
+/// JSON array: `[{"t":0.5,"name":"thud","opts":{"Gain":0.5},"catchup":false}]`
+/// (`psanim::Movie::take_sounds`). Empty (length 0) when it made none, and
+/// after a failed render, a load or an unload: a failed frame leaves its
+/// ticks' sounds for the next frame that draws. Valid until the next
+/// render, load or unload.
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_sounds_ptr() -> *const u8 {
+    with(|s| s.sounds.as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_sounds_len() -> usize {
+    with(|s| s.sounds.len())
 }
 
 /// Interpreter steps the last frame took (when a step cap is set).

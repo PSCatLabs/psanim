@@ -172,6 +172,19 @@ assert.equal(openMovie(engine, canvas, { text: talky, want: 16 }).printed, "setu
 assert.equal(drawFrame(engine, ctx, 0.5, []).printed, "ok");
 assert.throws(() => drawFrame(engine, ctx, 1.5, []), (e) => e.info.printed === "late");
 assert.equal(drawFrame(engine, ctx, 0.25, []).printed, "ok", "the failed frame's text is not repeated");
+// Sound out (#473): a simulation's step says `sound`; the frame result and
+// takeSounds carry it once, stamped with the tick's time.
+engine.open("<< /Size [8 8] /Duration 2 /FPS 10 >> animation /step { stepnow 3 eq { /thud << /Gain 0.5 >> sound } if } def /scene { } def");
+engine.render(0);
+assert.deepEqual(engine.takeSounds(), []);
+engine.render(0.5);
+assert.deepEqual(engine.takeSounds(), [{ t: 0.3, name: "thud", opts: { Gain: 0.5 }, catchup: false }]);
+assert.deepEqual(engine.takeSounds(), [], "taken once");
+engine.open("<< /Size [8 8] /Duration 2 /FPS 10 >> animation /step { stepnow 3 eq { /tick sound } if } def /scene { } def");
+assert.deepEqual(drawFrame(engine, ctx, 0, []).sounds, []);
+assert.deepEqual(drawFrame(engine, ctx, 0.5, []).sounds.map((s) => [s.name, s.t, s.catchup]), [["tick", 0.3, false]]);
+engine.open("<< /Size [8 8] /Duration 2 /FPS 10 >> animation /scene { /tick sound } def");
+assert.throws(() => engine.render(0.5), (e) => e.info.kind === "soundplace");
 // pkphysics (#310): the same world, steps and inputs give the same bits as
 // the native engine, whose output crates/psanim/tests/physics.rs keeps.
 const physics = (name) => readFileSync(new URL(`../crates/psanim/tests/physics/${name}`, import.meta.url), "utf8");

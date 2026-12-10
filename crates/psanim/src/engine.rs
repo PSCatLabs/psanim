@@ -2217,7 +2217,8 @@ impl Movie {
         let said = self.ctx.borrow_mut().sounding.take().unwrap_or_default();
         ran?;
         self.cursor += 1;
-        self.keep_sounds(tick, time, said);
+        // `tick / rate`, not `tick * dt`: 3 / 10 is 0.3, 3 * 0.1 is not.
+        self.keep_sounds(tick, tick as f64 / self.meta.tick_rate, said);
         if self.cursor.is_multiple_of(self.checkpoint_every) {
             let save = self.take_save(phase, "cleardictstack grestoreall save")?;
             let canvas = (self.meta.mode == Mode::Persistent)

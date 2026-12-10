@@ -4,7 +4,7 @@
 // OffscreenCanvas), or the page's main thread where Workers cannot.
 // A driver has the same calls either way:
 //   open(o)                      -> { meta, scale, printed }   (widget-core.js openMovie)
-//   frame(at, signals, readings, audio) -> { ms, steps, slept, printed } (drawFrame)
+//   frame(at, signals, readings, audio) -> { ms, steps, slept, printed, sounds } (drawFrame)
 //   event(name, t), clear(name), close()
 // and `thread`, "worker" or "main".
 

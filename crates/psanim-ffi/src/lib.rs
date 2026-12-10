@@ -279,6 +279,11 @@ fn reads_json(r: &psanim::FrameReads) -> String {
     )
 }
 
+/// `[]`: no sounds.
+fn no_sounds() -> CString {
+    c"[]".to_owned()
+}
+
 fn json_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -319,6 +324,9 @@ struct Inner {
     /// What the last frame drawn read, as JSON ([`reads_json`]); empty
     /// when the last render drew nothing.
     reads: CString,
+    /// The sounds the last frame drawn made, as a JSON array
+    /// ([`psanim::Sounds::list_json`]); `[]` when it drew nothing.
+    sounds: CString,
     meta: CString,
     error: CString,
     error_text: CString,
@@ -351,6 +359,7 @@ impl Inner {
             size: (0, 0),
             last_steps: 0,
             reads: CString::default(),
+            sounds: no_sounds(),
             meta: CString::default(),
             error: CString::default(),
             error_text: CString::default(),
@@ -484,6 +493,7 @@ impl Inner {
         self.poisoned = None;
         self.last_steps = 0;
         self.reads = CString::default();
+        self.sounds = no_sounds();
         self.pixels = Vec::new();
         self.size = (0, 0);
         self.meta = CString::default();
@@ -566,6 +576,7 @@ impl Inner {
         // refused render, a poisoned movie, no movie).
         self.last_steps = 0;
         self.reads = CString::default();
+        self.sounds = no_sounds();
         if let Some((json, text)) = self.poisoned.clone() {
             self.set_error(&json, &text);
             return 1;
@@ -582,6 +593,7 @@ impl Inner {
                 return (
                     Err((err_json("nomovie", msg), msg.to_string(), false)),
                     0,
+                    String::new(),
                     String::new(),
                 );
             };
@@ -605,20 +617,30 @@ impl Inner {
             } else {
                 String::new()
             };
+            // A failed frame leaves its ticks' sounds in the movie, for the
+            // next frame that draws.
+            let sounds = if result.is_ok() {
+                movie.take_sounds().list_json()
+            } else {
+                String::new()
+            };
             if movie.poisoned().is_some()
                 && let Some(m) = slot.movie.take()
             {
                 // Never touched again, not even dropped.
                 std::mem::forget(m);
             }
-            (result, steps, reads)
+            (result, steps, reads, sounds)
         });
         // The steps of the frame just tried, whether or not it drew.
-        if let Ok((_, steps, reads)) = &result {
+        if let Ok((_, steps, reads, sounds)) = &result {
             self.last_steps = *steps;
             self.reads = cstring(reads);
+            if !sounds.is_empty() {
+                self.sounds = cstring(sounds);
+            }
         }
-        match result.map(|(r, _, _)| r) {
+        match result.map(|(r, _, _, _)| r) {
             Ok(Ok((size, pixels))) => {
                 self.size = size;
                 self.pixels = pixels;
@@ -919,6 +941,7 @@ pub unsafe extern "C" fn psanim_unload(h: *mut PsanimMovie) -> i32 {
         inner.poisoned = None;
         inner.last_steps = 0;
         inner.reads = CString::default();
+        inner.sounds = no_sounds();
         inner.meta = CString::default();
         if !inner.loaded {
             return 0;
@@ -1328,6 +1351,24 @@ pub unsafe extern "C" fn psanim_frame_reads(h: *mut PsanimMovie) -> *const c_cha
     // SAFETY: the caller's contract.
     unsafe { handle(h) }.map_or(c"".as_ptr(), |m| {
         guard(c"".as_ptr(), || m.lock().reads.as_ptr())
+    })
+}
+
+/// The sounds the last frame drawn made (`sound` in a simulation's `step`
+/// or a persistent movie's scene), oldest first, as a JSON array:
+/// `[{"t":0.5,"name":"thud","opts":{"Gain":0.5},"catchup":false}]`
+/// (`Movie::take_sounds`). `[]` when the last render drew nothing (none
+/// yet, a failed or refused one, after a load or unload): a failed frame
+/// leaves its ticks' sounds for the next frame that draws. Valid until the
+/// next render, load, unload or close.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_sounds(h: *mut PsanimMovie) -> *const c_char {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(c"[]".as_ptr(), |m| {
+        guard(c"[]".as_ptr(), || m.lock().sounds.as_ptr())
     })
 }
 

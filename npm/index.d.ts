@@ -107,9 +107,28 @@ export class PsAnim {
   recordSignalBank(prefix: string, t: number, values: ArrayLike<number>): void;
   /** What the program printed since the last call, and forget it. */
   takePrinted(): string;
+  /**
+   * The sounds the last render made (`sound` in a simulation's `step` or a
+   * persistent movie's scene), oldest first; [] on a second call for the
+   * same render. Play the ones whose `catchup` is false.
+   */
+  takeSounds(): Sound[];
   /** Interpreter steps the last frame took. */
   readonly lastSteps: number;
   close(): void;
+}
+
+/** A sound a movie's tick made (`/name opts sound`). */
+export interface Sound {
+  /** The movie time of the tick that made it, in seconds. */
+  t: number;
+  /** The sound's name, without the slash. */
+  name: string;
+  /** Only the keys the movie gave. */
+  opts: { Gain?: number; Pitch?: number; Length?: number; Pan?: number };
+  /** The tick ran only to catch up (again after a seek back, or before the
+   * first frame's time): drop it. */
+  catchup: boolean;
 }
 
 /**

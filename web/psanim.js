@@ -10,6 +10,7 @@
 //   engine.event("click", 3.2);                         // an event at movie time 3.2
 //   if (!engine.unchanged(1.3)) draw(engine.render(1.3)); // skip a frame that would repeat
 //   console.log(engine.takePrinted());                  // what the program printed since
+//   for (const s of engine.takeSounds()) play(s);       // { t, name, opts, catchup } from `sound`
 //
 // The module is the same engine as the native `psanim` binary; there is no
 // generated glue, only the C ABI in crates/psanim-wasm.
@@ -132,6 +133,7 @@ export class PsAnim {
    * the module's memory, valid until the next call: copy it or draw it now.
    */
   render(time) {
+    this.#soundsTaken = false;
     if (this.x.pa_render(time) !== 0) throw this.#error();
     const width = this.x.pa_width();
     const height = this.x.pa_height();
@@ -210,6 +212,25 @@ export class PsAnim {
   takePrinted() {
     const n = this.x.pa_take_printed();
     return n > 0 ? this.#string(this.x.pa_out_ptr(), n) : "";
+  }
+
+  #soundsTaken = true;
+
+  /**
+   * The sounds the last `render` made (`sound` in a simulation's `step` or
+   * a persistent movie's scene), oldest first, each
+   * { t, name, opts: { Gain, Pitch, Length, Pan } (only those given), catchup },
+   * `t` being the movie time of the tick that made it. A host plays the
+   * ones whose `catchup` is false (the rest ran only to catch up: again
+   * after a seek back, or before the first frame's time). [] when it made
+   * none, after a failed render (which leaves its sounds for the next one
+   * that draws), and on a second call for the same render.
+   */
+  takeSounds() {
+    if (this.#soundsTaken) return [];
+    this.#soundsTaken = true;
+    const n = this.x.pa_sounds_len();
+    return n > 0 ? JSON.parse(this.#string(this.x.pa_sounds_ptr(), n)) : [];
   }
 
   /** Interpreter steps the last frame took. */
