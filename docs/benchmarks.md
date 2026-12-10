@@ -545,7 +545,8 @@ run. The streams still put 29 balls (26 to 34) on Starfall's board and 33
 function names (`CARGO_PROFILE_WASM_STRIP=false`), driven from Node 24 as
 the Worker drives it (a render every 1/30 s from 0, run mode), under
 `node --cpu-prof`, the samples inside `pa_render` sorted by the first
-frame of each stack that is one of these:
+frame of each stack that is one of these. The samples cover the 300 frames
+from 0 to 10 s, when the board fills, as well as the 600 timed ones:
 
 | Stream | Drawing (fill, stroke, arc, layers: PSCat's coverage and tiny-skia) | Interpreter and the rest | pkphysics (`worldstep`) | Straight-RGBA conversion |
 |---|---|---|---|---|
@@ -566,12 +567,13 @@ balls not drawn (a `/tray { pop }` skin) 3.25 to 3.27; with no tray at all
 to 3.63. Of the tray's 1.3 ms, 1.0 ms is drawing its balls (three discs a
 pearl) and 0.25 ms everything else. The library already stops stepping
 the tray 3 s after it last changed, and pkphysics already sleeps a settled
-ball (#358), so sleeping more of the tray could save at most that 0.25
+ball (#354), so sleeping more of the tray could save at most that 0.25
 ms; it was not done. Drawing the tray more cheaply (fewer discs, or a kept
 picture with `cachedlayer`) changes the picture, which `cachedlayer` does
 too (it rounds differently from drawing straight onto the board): a
-change for a blind review, not this issue. In play the tray changes
-whenever a ball is launched, so a kept picture would rarely be reused.
+change for a blind review, not this issue. In play the tray takes or
+gives a ball often (a launch, a payout, the feeder), so a kept picture
+would likely be reused little; that was not counted.
 
 **SIMD: kept.** `scripts/build_wasm.sh` now builds with `-C
 target-feature=+simd128`, which turns on tiny-skia's SIMD pipelines. The
@@ -619,7 +621,8 @@ lower clock or an efficiency core: `psanim bench` and Node, which render
 back to back, did not slow down, and Chromium's `--js-flags=--no-liftoff`
 and `--disable-renderer-backgrounding` did not change it. That is what a
 visitor's otherwise idle Mac may do, so a frame can take twice the figures
-above; it is still under a third of the 33 ms a frame at 30 fps. The
+above (headless Chromium only: a page in a visible window was not run);
+it is still under a third of the 33 ms a frame at 30 fps. The
 measurements of #392 above had a load average of 6 to 17 and read like
 the busy runs. The two-module comparison is only read from the busy runs.
 

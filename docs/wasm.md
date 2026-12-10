@@ -43,8 +43,10 @@ The module uses WebAssembly's 128-bit SIMD (`-C target-feature=+simd128`
 in `scripts/build_wasm.sh`, #465), which tiny-skia's pipelines use: about
 a tenth off a pachinko frame, the pixels the same byte for byte as without
 ([benchmarks.md](benchmarks.md), "Where the frame goes, SIMD, the tray,
-and the target"). A browser without SIMD cannot compile the module; every
-browser above has it (Chrome 91, Firefox 89, Safari 16.4 and later).
+and the target"). A browser without wasm SIMD cannot compile the module
+at all. With it, `scripts/browser_smoke.mjs` passed in Playwright's
+Chromium 159 and WebKit 27.2 (#465); Safari and Firefox were not run with
+the SIMD module.
 The sizes above are of the module without it: with it, at `511e12d` on
 the same Mac, `scripts/build_wasm.sh` wrote 17,324,563 bytes (7,382,640 by
 `gzip -9`, 7.47 MB by Node's zlib), 0.12 MB less.

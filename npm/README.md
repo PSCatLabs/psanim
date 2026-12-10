@@ -109,6 +109,9 @@ page start a Worker from another origin, so a widget or player loaded from
 a CDN falls back to rendering on the page's own thread (`widget.thread`
 says `"main"`); host the files on your own origin to keep the Worker.
 
+`psanim.wasm` uses WebAssembly SIMD: a browser without it cannot compile
+the module.
+
 ## Versions
 
 The package's version is psanim's: `psanim@0.3.0` is the engine of psanim
