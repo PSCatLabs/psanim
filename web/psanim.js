@@ -222,7 +222,8 @@ export class PsAnim {
    * { t, name, opts: { Gain, Pitch, Length, Pan } (only those given), catchup },
    * `t` being the movie time of the tick that made it. A host plays the
    * ones whose `catchup` is false (the rest ran only to catch up: again
-   * after a seek back, or by the first frame to reach its own step). [] when it made
+   * after a seek back, or by the first or a backward frame to reach the
+   * frame one interval before it). [] when it made
    * none, after a failed render (which leaves its sounds for the next one
    * that draws), and on a second call for the same render.
    */

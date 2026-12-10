@@ -524,9 +524,12 @@ no audio I/O.
   which carries `sounds` beside `printed`. Each sound is `{t, name,
   opts, catchup}`. `catchup` is true for a tick run only to catch up: run
   again from a checkpoint (a seek back, a tick that failed and ran
-  again; a loop that wraps to its start sounds again), or run by the
-  first frame drawn, or one that went back, to reach its own step
-  (`render --from`, a host that starts late, a seek). A host
+  again), or run by the first frame drawn, or one earlier than the last,
+  to reach the frame one interval (at the movie's FPS) before it
+  (`render --from`, a host that starts late, a seek). That frame's own
+  ticks are fresh, as in play, so a loop that wraps sounds again. Sounds
+  no host took yet of ticks a rollback runs again are taken back and
+  said again as those ticks run. A host
   drops those. A failed frame leaves its ticks' sounds for the next
   frame that draws, and a tick that failed part way keeps none (it runs
   again). At most 64 sounds a tick, and 4096 kept between takes (the

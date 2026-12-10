@@ -91,17 +91,30 @@ fn a_frame_between_ticks_keeps_the_next_tick_fresh() {
     );
     m.render_at(0.05).unwrap();
     assert!(close(&fresh(&m.take_sounds().list), &[0.0]));
-    // 100 ticks a second shown at 30 fps, from frame 1 (t = 1/30): ticks
-    // 0 to 2 reach it and catch up; tick 3 on is fresh.
+    // 100 ticks a second shown at 30 fps, from frame 2 (t = 2/30): ticks
+    // 0 to 2 reach frame 1 and catch up; frame 2's own (3 to 5) are fresh,
+    // as they would be in play.
     let mut m = load(
         "<< /Size [8 8] /Duration 1 /FPS 30 /StepRate 100 >> animation
          /step { stepnow 5 lt { /tick sound } if } def /scene { } def",
     );
-    m.render_frame(1).unwrap();
     m.render_frame(2).unwrap();
+    m.render_frame(3).unwrap();
     let got = m.take_sounds().list;
     assert!(close(&catchup(&got), &[0.0, 0.01, 0.02]), "{got:?}");
     assert!(close(&fresh(&got), &[0.03, 0.04]), "{got:?}");
+    // A loop that wraps to a time past its first tick (t = 0.015 at 100
+    // ticks a second): the wrap's own ticks sound again.
+    let mut m = load(
+        "<< /Size [8 8] /Duration 1 /FPS 30 /StepRate 100 /Loop true >> animation
+         /step { stepnow 0 eq { /tick sound } if } def /scene { } def",
+    );
+    let mut got = Vec::new();
+    for t in [0.0, 0.015, 0.5, 0.98, 0.015] {
+        m.render_at(t).unwrap();
+        got.extend(m.take_sounds().list);
+    }
+    assert!(close(&fresh(&got), &[0.0, 0.0]), "{got:?}");
     // Back to a frame before tick 1 (a loop, a seek): tick 0 runs after
     // it, in play, so it sounds again.
     let mut m = load(sim);
@@ -235,4 +248,32 @@ fn a_failed_tick_keeps_no_sound_and_sounds_once_when_it_runs_again() {
     // Ticks 0 to 6 ran again from the checkpoint: catch-up. 7 to 9 are new.
     assert!(close(&fresh(&after), &[0.7, 0.8, 0.9]), "{after:?}");
     assert_eq!(catchup(&after).len(), 7, "{after:?}");
+}
+
+#[test]
+fn a_failed_frame_then_an_earlier_one_says_nothing_twice_or_stale() {
+    let src = "<< /Size [8 8] /Duration 2 /FPS 10 >> animation
+         /step { /tick sound stepnow 7 eq /boom signal 0 gt and { nosuchword } if } def
+         /scene { } def";
+    // The first frame fails at tick 7; the host never took ticks 0 to 6's
+    // sounds. Back to 0 and play: each tick sounds once, fresh.
+    let mut m = load(src);
+    m.set_signal("boom", 1.0);
+    assert!(m.render_at(1.0).is_err());
+    m.set_signal("boom", 0.0);
+    let got = play(&mut m, 0, 10);
+    let want: Vec<f64> = (0..10).map(|k| k as f64 / 10.0).collect();
+    assert!(close(&fresh(&got), &want), "{got:?}");
+    assert!(catchup(&got).is_empty(), "{got:?}");
+    // The same failure retried at the same time: ticks 0 to 6 run again on
+    // the inputs as they are now, and their sounds are said once, fresh.
+    let mut m = load(src);
+    m.render_at(0.0).unwrap();
+    m.set_signal("boom", 1.0);
+    assert!(m.render_at(1.0).is_err());
+    m.set_signal("boom", 0.0);
+    m.render_at(1.0).unwrap();
+    let got = m.take_sounds().list;
+    assert!(close(&fresh(&got), &want), "{got:?}");
+    assert!(catchup(&got).is_empty(), "{got:?}");
 }

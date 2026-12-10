@@ -459,6 +459,8 @@ pub struct Movie {
     /// already, or run only to reach the frame being drawn. `None` before
     /// the first frame of a movie with ticks.
     fresh_from: Option<u64>,
+    /// The time of the last frame tried, to tell a frame that goes back.
+    last_frame_time: Option<f64>,
     /// The persistent canvas, set aside while a frame's overlay is shown.
     kept: Option<Page>,
     /// The overlay procedure of a persistent movie, if it defines one.
@@ -1077,6 +1079,7 @@ impl Movie {
             output_truncated: setup_truncated,
             sounds: crate::sound::Outbox::default(),
             fresh_from: None,
+            last_frame_time: None,
             byte_font_text,
             text_check: false,
             kept: None,
@@ -2158,6 +2161,11 @@ impl Movie {
                 time: 0.0,
             };
             self.rollback(k, phase)?;
+            // What the ticks from the checkpoint on said and no host took
+            // yet is said again (or not, on new inputs) as they run again.
+            if let Some(m) = self.sounds.retract_from(self.checkpoints[k].tick) {
+                self.fresh_from = Some(self.fresh_from.map_or(m, |f| f.min(m)));
+            }
             if self.meta.mode == Mode::Persistent {
                 match self.checkpoints[k].canvas.clone() {
                     Some(pixels) => {
@@ -2241,25 +2249,45 @@ impl Movie {
             self.fresh_from = Some(tick + 1);
         }
         for s in said {
-            self.sounds.push(crate::sound::Sound {
-                t: time,
-                name: s.name,
-                opts: s.opts,
-                catchup,
-            });
+            self.sounds.push(
+                tick,
+                crate::sound::Sound {
+                    t: time,
+                    name: s.name,
+                    opts: s.opts,
+                    catchup,
+                },
+            );
         }
     }
 
     /// Before the ticks for a frame at `time` run (up to `target` applied):
-    /// on the first frame, or one that goes back (a loop, a seek back), the
-    /// ticks it runs to reach its own step (the last step at its time) are
-    /// catch-up and the rest are fresh. Otherwise a tick that runs again
-    /// stays catch-up.
+    /// on the first frame, or one earlier than the last (a loop, a seek
+    /// back), the ticks it runs to reach the step a frame one interval (at
+    /// the movie's FPS) before it would show are catch-up; the rest are
+    /// fresh, as in play. Otherwise a tick that runs again stays catch-up.
     fn mark_fresh(&mut self, time: f64, target: u64) {
-        let first = last_step_at(time, self.meta.tick_rate).max(0) as u64;
+        // The ticks a frame one frame interval before would have reached:
+        // the ones after it are this frame's own, as in play.
+        let before = time - 1.0 / self.meta.fps;
+        let first = if before < 0.0 {
+            0
+        } else {
+            let k = last_step_at(before, self.meta.tick_rate).max(0) as u64;
+            k + u64::from(self.meta.mode == Mode::Persistent)
+        };
+        let back = self.last_frame_time.is_some_and(|l| time < l - 1e-9);
+        self.last_frame_time = Some(time);
         self.fresh_from = match self.fresh_from {
             None => Some(first),
-            Some(f) if target < self.cursor => Some(f.min(first)),
+            // Gone back (a loop, a seek, a retry from earlier): fresh from
+            // the frame's own ticks. Ticks already run stay catch-up unless
+            // a rollback runs them again.
+            Some(f) if back => Some(f.min(if target < self.cursor {
+                first
+            } else {
+                first.max(self.cursor)
+            })),
             keep => keep,
         };
     }

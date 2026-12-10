@@ -71,10 +71,12 @@ pub struct Sound {
     pub opts: SoundOpts,
     /// The tick ran only to catch up: run again after a seek back or a
     /// failed tick (its sound was given out the first time), or run by the
-    /// first frame drawn, or one that went back, to reach that frame's own
-    /// step (`render --from`, a host that starts late, a seek). A consumer
-    /// that plays or mixes sounds drops these. A loop that wraps to its
-    /// start sounds again.
+    /// first frame drawn, or one earlier than the last, to reach the step
+    /// the frame one interval before it would show (`render --from`, a
+    /// host that starts late, a seek); that frame's own ticks are fresh,
+    /// as in play, so a loop that wraps sounds again. A consumer that plays
+    /// or mixes sounds drops these. Sounds not yet taken of ticks a
+    /// rollback runs again are taken back, and said again as they run.
     pub catchup: bool,
 }
 
@@ -112,24 +114,42 @@ impl Sounds {
 /// before the mix, pays nothing per sound once it is full).
 #[derive(Debug, Default)]
 pub(crate) struct Outbox {
-    list: std::collections::VecDeque<Sound>,
+    /// Each sound with the tick that made it.
+    list: std::collections::VecDeque<(u64, Sound)>,
     dropped: usize,
 }
 
 impl Outbox {
-    pub(crate) fn push(&mut self, s: Sound) {
+    pub(crate) fn push(&mut self, tick: u64, s: Sound) {
         if self.list.len() >= MAX_SOUNDS {
             self.list.pop_front();
             self.dropped += 1;
         }
-        self.list.push_back(s);
+        self.list.push_back((tick, s));
     }
 
     pub(crate) fn take(&mut self) -> Sounds {
         Sounds {
-            list: std::mem::take(&mut self.list).into(),
+            list: std::mem::take(&mut self.list)
+                .into_iter()
+                .map(|(_, s)| s)
+                .collect(),
             dropped: std::mem::take(&mut self.dropped),
         }
+    }
+
+    /// Take back the sounds not yet taken of ticks `from` on, which a
+    /// rollback is about to run again (on the inputs as they are now):
+    /// the earliest such tick, if any.
+    pub(crate) fn retract_from(&mut self, from: u64) -> Option<u64> {
+        let earliest = self
+            .list
+            .iter()
+            .map(|(k, _)| *k)
+            .filter(|k| *k >= from)
+            .min();
+        self.list.retain(|(k, _)| *k < from);
+        earliest
     }
 }
 
@@ -303,12 +323,15 @@ mod tests {
     fn the_outbox_keeps_the_newest() {
         let mut s = Outbox::default();
         for k in 0..MAX_SOUNDS + 3 {
-            s.push(Sound {
-                t: k as f64,
-                name: "tick".into(),
-                opts: SoundOpts::default(),
-                catchup: false,
-            });
+            s.push(
+                k as u64,
+                Sound {
+                    t: k as f64,
+                    name: "tick".into(),
+                    opts: SoundOpts::default(),
+                    catchup: false,
+                },
+            );
         }
         let s = s.take();
         assert_eq!(s.list.len(), MAX_SOUNDS);

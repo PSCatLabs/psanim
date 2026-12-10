@@ -131,9 +131,10 @@ fn check_counts_the_sounds_a_step_made() {
         /scene { 0.5 setgray n 0 8 8 rectfill } def";
     let all = run_json("check_sounds", src, &["check"]);
     assert_eq!(all["sounds"], serde_json::json!({"thud": 1, "tick": 7}));
-    // From 2 s on, the ticks before it only catch up: not counted.
+    // From 2 s on, the ticks before its first frame's own only catch up:
+    // not counted. That frame's own (tick 59, n = 60) is, as in play.
     let late = run_json("check_sounds_from", src, &["check", "--from", "2"]);
-    assert_eq!(late["sounds"], serde_json::json!({"tick": 3}));
+    assert_eq!(late["sounds"], serde_json::json!({"thud": 1, "tick": 4}));
     let quiet = run_json(
         "check_no_sounds",
         &format!("{HEAD}/scene {{ 0.5 setgray 0 0 64 48 rectfill }} def"),
