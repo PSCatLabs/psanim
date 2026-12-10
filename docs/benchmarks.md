@@ -251,6 +251,15 @@ build between jobs cannot help here: each platform job builds for its
 own OS, and a Pages shard's CLI build from the shared cache (about 30 s)
 is shorter than waiting for another job's.
 
+Nor does less debug information. PR #523 tried
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` (line tables in place of
+Cargo.toml's `debug = 1`) in the jobs that build the tests. On its warm
+run (48526006918, dependencies restored with a full match) the
+workspace's release compile took 87 s on Linux and 172 s on Windows,
+against 83 s and 164 s with full debug info in 48469830968, and the test
+binaries 265 s and 295 s against 238 s and 284 s: no gain beyond the
+noise between runners. It was not kept.
+
 **The macOS queue** is no longer the problem #237 was filed for: the
 median wait is 0.1 min and the p90 under 3. What remains is a job that
 never gets a runner: 13 macOS jobs (`ffi-macos` 10, `test-macos` 3) in

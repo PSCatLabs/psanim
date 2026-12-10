@@ -38,13 +38,6 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # Line tables, not full debug info, in the release build the tests use
-    # (#237): file and line in a panic's backtrace stay, the compile and the
-    # links of some forty test binaries get shorter. Cargo.toml's
-    # `debug = 1` is unchanged for everyone else. The same in every job
-    # that runs `cargo test --release`.
-    env:
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -155,8 +148,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.platforms == 'true'
     runs-on: macos-latest
-    env:
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only  # as in `test` (#237)
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -192,8 +183,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.platforms == 'true'
     runs-on: windows-latest
-    env:
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only  # as in `test` (#237)
     timeout-minutes: 45
     defaults:
       run:
@@ -250,8 +239,6 @@ jobs:
     # reports as skipped rather than missing and `test` is untouched.
     if: needs.changes.outputs.ffi == 'true'
     runs-on: macos-latest
-    env:
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only  # as in `test` (#237)
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
