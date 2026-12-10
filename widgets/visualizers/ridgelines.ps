@@ -5,7 +5,7 @@
 % up and a little narrower, so the sound flows away like a range of hills.
 % Each ridge is filled in the background's colour before its crest is
 % drawn, so a nearer ridge hides what is behind it; the crest thins to
-% nothing at its two ends (rlramp, rlflatrun). The technique is the gallery film `ridgelines`'s (a stack of closed
+% nothing at its two ends (rlwidths). The technique is the gallery film `ridgelines`'s (a stack of closed
 % shapes drawn back to front); the look is not an album cover's: bass at the
 % left, treble at the right, a navy night, crests going from amber in front
 % through teal to indigo at the back, in a serif italic.
@@ -271,51 +271,7 @@ compact 1 eq {
 % touched: bringing the ends down made a dome, and a fade drawn in steps
 % read as banded (#385). taperpath's outline is one fill, as cheap as the
 % stroke it replaces; a shading clipped to the ends cost ten times the frame.
-%
-% Where a ridge lies flat along its baseline at an end (no bass, or the empty
-% treble of a recording with nothing above 5 kHz), that run stood out past the
-% hills as a short flat stub, and the stubs of the whole range made a comb at
-% the side (#468). So a flat run is drawn as a hairline (rlhair of the
-% width), and the crest thickens where the hill leaves the baseline; the
-% very ends still thin to nothing as before. rlflatrun measures the run from
-% the ridge's values (not its risen heights, so a ridge being born does not
-% slide it), each band counting as flat as far as it is low, so the run grows
-% and shrinks smoothly with the sound; a run under a step of the list leaves
-% the ends as they were. A ridge that is low all along (the rest picture, a
-% quiet stretch) keeps its whole line: the run is weighed by how high the
-% ridge's peak stands. Removing the runs outright failed a blind review: the
-% front ridge stopped halfway across, and the quiet stack's lines started
-% and ended at ragged places.
-/rlramp [ 0 0.04 0.12 0.25 0.42 0.6 0.76 0.89 0.97 1 ] def
-/rlrampat {                            % x (steps into the thinning) -> share of the width
-  dup 0 le { pop 0 } {
-    dup 9 ge { pop 1 } {
-      dup floor cvi /rlr9 exch def rlr9 sub
-      rlramp rlr9 1 add get rlramp rlr9 get sub mul rlramp rlr9 get add
-    } ifelse
-  } ifelse
-} bind def
-/rlflatT 4 def                         % a point this high (layout units) is off the baseline
-/rlpeakT 30 def                        % a ridge whose peak stands this high thins its runs in full
-/rlhair 0.3 def                         % a flat run's share of the crest's width
-% -> sets rlaL and rlaR, the flat runs at the two ends in steps of the width
-% list (51 to the whole path). Needs rlpoints' rlv, rlamp, rlhw, rlpx, rlpy.
-/rlflatrun {
-  /rlpk 0 def
-  /rlhs [ 0 1 15 { /rlk exch def
-      rlv rlk get 1.15 exp rlamp mul rlenv rlk 1 add get mul
-      dup rlpk max /rlpk exch def } for ] def
-  /rlp 1 def /rlaL 0 def
-  0 1 15 { rlhs exch get rlflatT rlky mul div 1 min 1 exch sub rlp mul dup /rlp exch def rlaL add /rlaL exch def } for
-  /rlp 1 def /rlaR 0 def
-  15 -1 0 { rlhs exch get rlflatT rlky mul div 1 min 1 exch sub rlp mul dup /rlp exch def rlaR add /rlaR exch def } for
-  /rlL 0 def
-  1 1 17 { /rlj exch def
-    rlpx rlj get rlpx rlj 1 sub get sub dup mul
-    rlpy rlj get rlpy rlj 1 sub get sub dup mul add sqrt rlL add /rlL exch def } for
-  rlhw 2 mul 17 div  rlpk rlpeakT rlky mul div 1 min mul  rlL div 51 mul   % a band step, weighed, in list steps
-  dup rlaL mul /rlaL exch def  rlaR mul /rlaR exch def
-} def
+/rlwidths [ 0 0.04 0.12 0.25 0.42 0.6 0.76 0.89 0.97 34 { 1 } repeat 0.97 0.89 0.76 0.6 0.42 0.25 0.12 0.04 0 ] def
 
 % The panel's ridge: slot s, values v, brightened by f (0 to 1).
 /rlpanel {
@@ -332,11 +288,7 @@ compact 1 eq {
   1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlnew mul setalpha
   rlcc aload pop setrgbcolor
   /rlw 1.5 rlu 0.8 mul sub def
-  rlflatrun
-  /rlaL rlaL 1 sub 0 max def  /rlaR rlaR 1 sub 0 max def
-  [ 0 1 51 { /rli5 exch def
-      rli5 rlaL sub rlrampat  51 rli5 sub rlaR sub rlrampat  min rlhair max
-      rli5 rlrampat  51 rli5 sub rlrampat  min  min rlw mul } for ] taperpath fill
+  [ rlwidths { rlw mul } forall ] taperpath fill
   1 setalpha
 } def
 
