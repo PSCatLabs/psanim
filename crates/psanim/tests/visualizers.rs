@@ -868,3 +868,25 @@ fn every_visualizer_is_compiled_in_and_places_by_name() {
     assert!(psanim::catalog::source("viz-showcase").is_none());
     assert!(psanim::catalog::source("viz-nothing").is_none());
 }
+
+/// The tunnel's panel is a full tunnel from the first sound (#432): no
+/// empty tunnel building from the far end, which `check` found blank at
+/// 0.1 to 0.2 s. Its rings at 0.13 s light about as much of the panel as
+/// they do in full flight.
+#[test]
+fn the_tunnel_is_full_from_the_first_sound() {
+    let path = root().join("widgets/visualizers/tunnel.ps");
+    let mut m = load_visualizer(&path, false, None, fixture());
+    let mut lit = |t: f64| {
+        let f = m.render_at(t).unwrap();
+        f.premultiplied
+            .chunks(4)
+            .filter(|p| p[..3].iter().any(|&c| c > 40))
+            .count()
+    };
+    let (first, flight) = (lit(0.13), lit(5.0));
+    assert!(
+        first * 2 > flight,
+        "lit at 0.13 s: {first} pixels, at 5 s: {flight}"
+    );
+}

@@ -159,6 +159,15 @@ compact 0 eq {
   } for
   closepath
 } def
+% age  drowsyago  bool   was he drowsy that many seconds ago? (heldsignal's
+%   reading then, from the recorded past)
+/drowsyago {
+  /da exch def
+  0 0 1 7 { /dj exch def
+    /audio.level da dj 0.05 mul add signalago 1 dj 8 div sub mul max
+  } for
+  gatelevel 0 eq
+} def
 /compactscene {
   1 setgray
   /beat quiet { 0 } { 0.3 beatpulse } ifelse def
@@ -166,6 +175,18 @@ compact 0 eq {
   /grin beat 0.6 gt { audiobeats 2 mod 0 eq /audio.level sinceaudiobeat signalago 0.75 ge and } { false } ifelse def
   % the sound has gone and he is dropping off: eyes half shut
   /drowsy quiet { false } { /audio.level 8 0.05 heldsignal 0 eq } ifelse def
+  % how far his eyes have gone from open to half shut: 0 on the frame he
+  % turns drowsy, 1 a fifth of a second later, so they close instead of
+  % stepping (#432); read only while he is drowsy, so a quiet frame still
+  % sleeps
+  /dq 0 def
+  drowsy {
+    /dq 1 def
+    1 1 6 { /dk exch def
+      dk 30 div drowsyago not { /dq dk 1 sub 6 div def exit } if
+    } for
+    /dq dq dup mul 3 2 dq mul sub mul def     % eased in and out
+  } if
   % bob: up on a beat, back down over 0.3 s
   /hop beat 1.2 mul def
   % the bobble: swings with the sound while it plays, rests in silence
@@ -192,10 +213,26 @@ compact 0 eq {
           % half shut, and closing over the rest of the quiet hold (from
           % about 0.25 s after quietsince, when he turns drowsy, until 0.15 s
           % before audioquiet turns true), into the asleep lines (#384)
+          % (dq: from the open eyes into this, over the first fifth of a
+          % second he is drowsy, #432)
           /ec now quietsince sub 0.25 sub /QuietFor audiorule 0.4 sub div 0 max 1 min def
-          [-1 1] { /es exch def
-            3.2 0.1 ec mul add es mul  0.2 0.1 ec mul add  1.5 0.2 ec mul add  0.9 0.2 ec mul sub  1 ec sub eyepath
-          } forall
+          dq 0 le {
+            -3.2 0.6 1.5 2 oval  3.2 0.6 1.5 2 oval
+          } {
+            dq 1 ge {
+              [-1 1] { /es exch def
+                3.2 0.1 ec mul add es mul  0.2 0.1 ec mul add  1.5 0.2 ec mul add  0.9 0.2 ec mul sub  1 ec sub eyepath
+              } forall
+            } {
+              [-1 1] { /es exch def
+                3.2 0.1 ec mul dq mul add es mul
+                0.6  0.2 0.1 ec mul add 0.6 sub dq mul  add
+                1.5 0.2 ec mul dq mul add
+                2  0.9 0.2 ec mul sub 2 sub dq mul  add
+                1 ec dq mul sub eyepath
+              } forall
+            } ifelse
+          } ifelse
         }
         { -3.2 0.6 1.5 2 oval  3.2 0.6 1.5 2 oval } ifelse
       } ifelse
@@ -207,7 +244,8 @@ compact 0 eq {
   grestore
   % asleep: a z, which fades in while he drops off, over the quiet hold
   % (from quietsince), so it is all there when audioquiet turns true (#351)
-  /zop quiet { 1 } { drowsy { now quietsince sub /QuietFor audiorule div 0 max 1 min } { 0 } ifelse } ifelse def
+  % (and in over dq's fifth of a second as he turns drowsy, #432)
+  /zop quiet { 1 } { drowsy { now quietsince sub /QuietFor audiorule div 0 max 1 min dq mul } { 0 } ifelse } ifelse def
   zop 0 gt {
     zop setalpha
     /Helvetica-Bold findfont 8 scalefont setfont 31 12 moveto (Z) show
