@@ -1122,7 +1122,9 @@ fn textsignal_wants_a_name_and_a_default_string() {
         let mut m = load(&format!(
             "<< /Size [8 8] >> animation /scene {{ {scene} }} def"
         ));
-        let e = m.render_at(0.0).err().expect(scene);
+        let Err(e) = m.render_at(0.0) else {
+            panic!("{scene} drew")
+        };
         assert_eq!(e.kind, "typecheck", "{scene}: {e}");
         assert!(e.to_string().contains("textsignal wants"), "{scene}: {e}");
     }
