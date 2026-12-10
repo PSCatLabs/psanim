@@ -39,7 +39,7 @@ and Windows (`docs/roadmap.md`, "Platform", says exactly what runs where):
   marketplaces in `.claude-plugin/` and `.agents/plugins/`.
   `plugin/README.md`; the release side is `docs/RELEASING.md`, "The plugin".
 - `crates/psanim-wasm` + `web/`: browser engine, `<psanim-player>`,
-  playground. Exercised in Node and Chromium.
+  playground. Exercised in Node, Chromium and WebKit (CI), and Safari.
 - `npm/` + `scripts/build_npm.sh`: the browser engine and elements as the npm
   package `psanim` (#205); `scripts/npm_smoke.mjs` installs the tarball and
   uses it; `docs/RELEASING.md`, "The npm package", for the owner's setup.

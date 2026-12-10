@@ -1,9 +1,10 @@
 // Smoke test of <psanim-player> in real browsers: the Worker, printed output,
 // the time budget, an error's text, the main-thread fallback, `src` with
 // autoplay, and removing and re-adding the element. And, with --playground,
-// the playground page loading each library example (#457). CI runs only the
-// playground part, in Playwright's headless Chromium (the `wasm-smoke` job:
-// the page checks above time frames, which a shared runner would make flaky);
+// the playground page loading each library example (#457). CI's `wasm-smoke`
+// job runs the page checks and the playground in Playwright's headless
+// Chromium, and the playground alone in its WebKit (#462; not Firefox,
+// whose Worker canvas sometimes read back blank there);
 // docs/wasm.md says what was last run of the rest, and where.
 //
 //   scripts/build_wasm.sh

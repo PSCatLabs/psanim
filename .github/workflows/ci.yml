@@ -7,7 +7,8 @@
 # on the other two platforms (`test-windows` also the C smoke test, #393);
 # `ffi-macos` (the macOS runner, slow to queue) the FFI and the menu-bar
 # host; `wasm-smoke` the browser engine in Node
-# and the playground in headless Chromium (#457).
+# and the player and the playground in headless Chromium and WebKit
+# (#457, #462).
 # They run on every push to main or a release-* branch and every manual
 # run, but on a pull request only when the pull request can change what
 # they test (#226, #252): the `changes` job decides, and a pull request
@@ -325,46 +326,25 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-firefox-webkit-${{ env.PLAYWRIGHT_VERSION }}
+          key: playwright-chromium-webkit-${{ env.PLAYWRIGHT_VERSION }}
       # The browsers are skipped when the cache has them; their system
       # libraries are installed every time.
-      - name: Chromium and its system libraries
-        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium
-      - name: Firefox and its system libraries
-        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps firefox
-      - name: WebKit and its system libraries
-        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps webkit
-      # TRIAL (#462): ten runs each, to measure the timed checks' margins.
-      - name: Page checks and playground in headless Chromium (trial x10)
-        timeout-minutes: 15
-        run: |
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            echo "::group::chromium run $i"
-            node scripts/browser_smoke.mjs --playground out/playground chromium || echo "TRIAL_FAIL chromium $i"
-            echo "::endgroup::"
-          done
-      - name: Playground in headless Firefox (trial x10)
-        timeout-minutes: 15
-        run: |
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            echo "::group::firefox run $i"
-            node scripts/browser_smoke.mjs --playground out/playground --playground-only firefox || echo "TRIAL_FAIL firefox $i"
-            echo "::endgroup::"
-          done
-      - name: Playground in headless WebKit (trial x10)
-        timeout-minutes: 15
-        run: |
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            echo "::group::webkit run $i"
-            node scripts/browser_smoke.mjs --playground out/playground --playground-only webkit || echo "TRIAL_FAIL webkit $i"
-            echo "::endgroup::"
-          done
-      - name: Firefox page checks (trial x3, information only)
-        timeout-minutes: 10
-        run: |
-          for i in 1 2 3; do
-            node scripts/browser_smoke.mjs firefox || echo "TRIAL_FAIL firefox-page $i"
-          done
+      - name: Browsers and their system libraries
+        run: node "$PLAYWRIGHT_DIR/cli.js" install --with-deps chromium webkit
+      # One browser per run of the script, so a browser that does not start
+      # (NOT RUN, exit 2) fails its step. Chromium also runs the page checks,
+      # timed ones included (#462: in 30 runs on this runner the slow frame
+      # stopped after 301 to 304 ms against a 250 to 3000 ms window, and the
+      # longest animation-frame gap was 17 ms against 400). Not Firefox: in
+      # 30 runs of the playground there, 3 read a frame back blank (#462).
+      - name: Page checks and playground in headless Chromium
+        timeout-minutes: 5
+        run: node scripts/browser_smoke.mjs --playground out/playground chromium
+      # Playwright's WebKit may give the page no pixels of a Worker's canvas:
+      # the script then says NOT VERIFIED for a frame it cannot read.
+      - name: Playground in headless WebKit
+        timeout-minutes: 5
+        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only webkit
 
   # The oldest Rust the README promises (#244): `cargo check` of the whole
   # workspace on the toolchain `rust-version` names in the workspace
