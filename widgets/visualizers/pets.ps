@@ -134,14 +134,18 @@ ifelse
     } { pq 16 sub 2 div 1 min 1 sub pstep mul } ifelse
   } ifelse def
   /walklean pq 0 lt { 0 } {
-    pq 16 lt { kin 1 sub pdir 1 e sub mul kin pdir e mul add } { 15 pdir 1 e sub mul } ifelse 0.06 mul
+    form 3 eq { kin 1 sub pdir 1 e sub mul kin pdir e mul add } { 15 pdir 1 e sub mul } ifelse 0.06 mul
   } ifelse def
-  % into and out of the parade: 0 to 1 over 0.35 s from the beat that
-  % starts it (pairs to the line) and from the beat that ends it (the line
-  % to the dance); 1 at any other time
-  /pin form 3 eq kin 0 eq and quiet not and def
-  /pout form 0 eq pat 0 gt and kin 0 eq and quiet not and def
-  /ta pin pout or { since 0.35 div 0 max 1 min /cubic-out ease } { 1 } ifelse def
+  % into and out of the parade: tu 0 to 1 over 0.35 s (or most of a
+  % shorter beat) from the beat that starts it (pairs to the line) and
+  % from the beat that ends it (the line to the dance), 1 at any other
+  % time; ta the same, eased. Once the move is done (or in quiet) pin and
+  % pout are false, and a frame is drawn exactly as without them.
+  /tu quiet { 1 } { since 0.35 bl 0.8 mul min div 0 max 1 min } ifelse def
+  /pin form 3 eq kin 0 eq and tu 1 lt and def
+  /pout form 0 eq pat 0 gt and kin 0 eq and tu 1 lt and def
+  pin pout or not { /tu 1 def } if
+  /ta tu /cubic-out ease def
 } def
 % i petx x: where pet i stands, before partners close in
 /petx { 2.5 sub gap mul 180 add sh add } def
@@ -461,16 +465,16 @@ ifelse
     /hy floory pp0 /Hop get cy add 0.1 sub S mul add def
     % reaching from each hand: let go as they settle, joined as they wake,
     % reaching once the arms are nearly out as the line forms, and letting
-    % go before they come down as it ends (a stub under 1 px is not drawn)
+    % go before they come down as it ends (there a stub under 1 px is not drawn)
     /lu 1 settle 4 mul sub 0 max wake dup mul mul 0.3 sub 0.7 div
-      pin { ta 0.6 sub 0.4 div 0 max mul } if pout { 1 ta 0.35 div sub 0 max mul } if def
+      pin { tu 0.5 sub 0.5 div 0 max mul } if pout { 1 tu 0.5 div sub 0 max mul } if def
     0.3 S mul setlinewidth 1 setlinecap
     lu 0 gt {
       0 1 4 { /i exch def
         /xa i petxc def
         /xb i 1 add petxc def
         /reach xb xa sub 44 sub 2 div 0 max lu mul def
-        reach 1 ge {
+        reach 1 ge pin pout or not or {
           species i get /Body get 0.9 scale3 setrgbcolor
           xa 22 add hy moveto reach 0 rlineto stroke
           species i 1 add get /Body get 0.9 scale3 setrgbcolor
