@@ -202,6 +202,110 @@ CPU, from three passes at once. `check.json` is
 the same but for `pop_scan.sized_by` ("flag" for "time"), and the same
 as a standalone `check --sweep 8`.
 
+## CI wall time (#237)
+
+Every completed run of `ci.yml`, `pages.yml`, `release.yml` and
+`compare.yml` from 2026-12-03 to 2026-12-10 (466, 220, 32 and 5 runs),
+per job and per step from `gh api .../actions/runs/ID/jobs?filter=all`,
+on GitHub's hosted runners. Wall time is from the run's creation to the
+end of `ci-ok`, for runs that finished (not those a newer push replaced),
+so it starts with #397's `ci-ok`, 2026-12-08. "Since #448" is the last
+day and a half, after the sharded Pages build, the finer engine id, the
+per-SHA push groups and the browser checks had all landed.
+
+A pull request's kind is the jobs its `changes` job started: **engine**
+when `msrv` ran (a Rust source, manifest or widget changed), **host**
+when `ffi-macos` or `wasm-smoke` ran but not `msrv` (web/, hosts/,
+npm/, their scripts), **docs** when only the platform jobs ran.
+
+| Kind | Runs | Median | p90 | Runs since #448 | Median | p90 |
+|---|--:|--:|--:|--:|--:|--:|
+| PR, docs | 17 | 8.6 min | 16.9 min | 6 | 9.2 min | 10.3 min |
+| PR, host | 15 | 10.5 min | 23.1 min | 5 | 10.1 min | 10.6 min |
+| PR, engine | 47 | 9.4 min | 11.0 min | 26 | 8.6 min | 14.5 min |
+| push to main | 59 | 9.8 min | 12.6 min | 27 | 9.8 min | 12.5 min |
+
+The kinds take the same time because they wait on the same jobs: the
+platform jobs run for every change a test reads, and `test-windows` is
+the longest. Per job, pull requests, final attempts (minutes):
+
+| Job | Queue, median / p90 | Run, median / p90 |
+|---|--:|--:|
+| `test` (Linux) | 0.0 / 0.1 | 4.8 / 6.3 |
+| `test-macos` | 0.1 / 1.6 | 6.3 / 7.4 |
+| `test-windows` | 0.0 / 0.1 | 7.7 / 9.8 |
+| `ffi-macos` | 0.1 / 2.7 | 3.7 / 4.9 |
+| `wasm-smoke` | 0.0 / 0.0 | 0.8 / 1.5 |
+| `msrv` | 0.0 / 0.0 | 0.5 / 0.5 |
+
+Of the 84 successful pull-request runs that started `test-windows`, it
+finished last in 62. In each platform job the `Test` step is nearly all
+of it (medians: Linux 300 s, macOS 309 s, Windows 416 s), in two halves:
+compiling the workspace in release (rust-cache restores the
+dependencies, not the workspace's own crates: 83 s, 118 s and 164 s in
+run 48469830968) and then some forty test binaries, one after another
+(238 s, 210 s and 284 s). The longest binaries are `templates` (40 to
+52 s), the CLI's `visualizers` (39 to 44 s), `docs` (25 to 29 s),
+`pachinko` (17 to 23 s) and `check` (14 to 23 s). Sharing one release
+build between jobs cannot help here: each platform job builds for its
+own OS, and a Pages shard's CLI build from the shared cache (about 30 s)
+is shorter than waiting for another job's.
+
+**The macOS queue** is no longer the problem #237 was filed for: the
+median wait is 0.1 min and the p90 under 3. What remains is a job that
+never gets a runner: 13 macOS jobs (`ffi-macos` 10, `test-macos` 3) in
+the week waited 15 to 25 minutes and were cancelled with no runner
+assigned and no step run, the last on 2026-12-08; 242 other cancelled
+jobs were in runs a newer push replaced. A rerun got a runner every time
+but once. Since #237 `ci-rerun.yml` reruns such a run once by itself.
+
+**apt.** The `ffmpeg` step on Ubuntu (`apt-get update && apt-get
+install ffmpeg`) takes 15 s at the median, but 15 of 705 took over two
+minutes and the worst 34: the Azure Ubuntu mirror served the packages
+at tens of kB/s (run 47269587855's `test`; nightly 48379931223's shard
+2, which made that run 36 minutes instead of about 13). In `test` it
+lands on the critical path.
+
+**Caches.** Swatinem/rust-cache restored an exact key nearly every time
+(the sampled logs say "full match: true"); a save after the job, which
+only a new key needs, ran in 0 to 4% of jobs per job and ref. The
+Playwright browsers and the build cache the Pages jobs share hit too.
+On 2026-12-10 the repository's caches took 10.47 GB of the 10 GB GitHub
+keeps before it evicts the least recently used: 5.3 GB of rust-cache on
+main, a third of it keys from 2026-12-02 that no job restores any more,
+2.1 GB on pull requests' refs, four gallery entries of 339 MB and three
+Playwright entries. `scripts/cache_hygiene.py --dry-run` lists 24 of the
+49 entries, 4.61 GB, as ones no run would restore again; since #237
+`cache-hygiene.yml` deletes such entries daily.
+
+**Pages on a pull request.** Sharded (#151, #399), a pull request's
+Pages run took a median of 14.0 min (34 runs) against 41.3 min (19 runs)
+on one runner before: plan 0.1 to 0.6 min, the slowest of four shards 8
+to 12 min, assemble about 2. But 33 of those 34 runs started all four
+shards, and the plans read (runs 48460137186, 48497965671, 48509443361,
+the last a browser-only change) all said "46 of 46 films to render".
+The films are keyed by the engine id, main merges an engine change many
+times a day, and main's film cache is saved only by the nightly run, so
+a pull request's engine id rarely matches a cached one (48509443361:
+engine `3742e677...`, cache `7c91b65a...`). Rendering only what a pull
+request changed (#509) pays once main's cache keeps up with main. The one
+run with nothing to render (48173690976) took 3.4 min.
+
+**A release.** The tag's Pages run is the same build. Before sharding,
+v0.2.0's took 59.3 min (run 47410045446) and the two candidates' 48.1
+and 59.6; no tag has run since. A forced render of every film on four
+runners stands in for it: 14.2 min (48170933418) and 12.7 min
+(48193635126). `release.yml` took 20 to 39 min on the three tags:
+`verify` about 5 min, then the macOS binary waited 8 to 17 min in the
+queue on 2026-12-03 and 12-04 for a 2-minute build.
+
+Not adopted, for the owner: **larger runners**. A Pages shard keeps its
+4 vCPUs about 95% busy, so 8- or 16-core Linux runners would shorten
+the render about in proportion; a bigger Windows runner would shorten
+the compile, not the forty test binaries that run one after another.
+GitHub bills larger runners by the minute even for a public repository,
+which the standard runners are not. Nothing here moved to one.
+
 ## The cost of the model
 
 Measured while choosing the design (a small scene, 1280x720, one thread):
