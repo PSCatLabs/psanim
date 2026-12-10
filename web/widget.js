@@ -117,6 +117,7 @@
 import { PsAnimError } from "./psanim.js";
 import { pointerReadings, fillsBox } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
+import { audioContext } from "./audio-context.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
  * page's gesture finds it loaded (Safari starts sound only within it). */
@@ -534,14 +535,17 @@ export class PsAnimWidget extends HTMLElement {
   #soundOn() {
     if (this.soundOut || !this.isConnected) return;
     const want = ++this.soundWant;
+    // Watched from now, while the module loads too, and for as long as sound
+    // is on: a context the browser suspends later is resumed by the next
+    // gesture anywhere on the page.
+    awaitGesture(this.soundGesture, true);
     soundOuts().then(({ SoundOut }) => {
       if (want !== this.soundWant || this.soundOut || !this.isConnected || !this.hasAttribute("sound")) return;
       this.soundOut = new SoundOut();
       this.soundOut.setFiles(this.soundFiles);
       this.soundEpoch++;
       this.soundDriver = null;
-      awaitGesture(this.soundGesture, true);
-      if (globalThis.navigator?.userActivation?.hasBeenActive) this.#startSound();
+      if (globalThis.navigator?.userActivation?.hasBeenActive || this.gestureEarly) this.#startSound();
     }).catch((e) => console.warn(`psanim-widget: no sound: ${e?.message ?? e}`));
   }
 
@@ -552,13 +556,20 @@ export class PsAnimWidget extends HTMLElement {
     this.soundOut = null;
   }
 
-  /** From a gesture (or once the page has had one): let the context run. */
+  /** From a gesture (or once the page has had one): let the context run.
+   * A gesture while sound-out.js still loads resumes the page's context
+   * there and then (Safari allows it only within the gesture), and the
+   * sound out starts on it once loaded. */
   #startSound() {
     const out = this.soundOut;
-    if (!out) return;
-    out.start().then(() => {
-      if (out === this.soundOut && out.running) awaitGesture(this.soundGesture, false);
-    });
+    if (!out) {
+      if (this.soundWant && this.hasAttribute("sound")) {
+        this.gestureEarly = true;
+        try { audioContext().resume().catch(() => {}); } catch { /* no Web Audio */ }
+      }
+      return;
+    }
+    if (!out.running) out.start();
   }
 
   /** Add an event now to the track the program reads with `/name sinceevent`. */

@@ -196,8 +196,13 @@ test("the widget sounds only with the `sound` attribute, from the page's first g
   pageEvent("pointerdown");
   await settle(5);
   assert.ok(w.soundOut.running);
-  assert.equal(env.pageListeners.get("pointerdown")?.size ?? 0, 0, "the page's gesture is no longer watched");
   const ctx = w.soundOut.ctx;
+  // The browser suspends it (a phone call, a device change): the next
+  // gesture anywhere on the page resumes it.
+  ctx.state = "suspended";
+  pageEvent("keydown");
+  await settle(5);
+  assert.equal(ctx.state, "running", "a later page gesture resumes it");
   await frames(4);
   assert.equal(worker.frames.at(-1).sound.rate, 48000);
   assert.ok(ctx.started.length >= 3, `played ${ctx.started.length}`);
@@ -210,6 +215,7 @@ test("the widget sounds only with the `sound` attribute, from the page's first g
   w.removeAttribute = (k) => { const old = w.getAttribute(k); w._attrs.delete(k); return w.attributeChangedCallback(k, old, null); };
   w.removeAttribute("sound");
   assert.equal(w.soundOut, null);
+  assert.equal(env.pageListeners.get("pointerdown")?.size ?? 0, 0, "the page's gestures are no longer watched");
   await frames(2);
   assert.ok(worker.frames.slice(-2).every((f) => f.sound === null), "off again");
   w.disconnectedCallback();
@@ -227,4 +233,22 @@ test("a context that cannot start a sound or keep a voice is a warning, never th
   ctx.createBuffer = () => { throw new Error("no buffer here"); };
   out.addVoices({ epoch: 1, rate: 48000, list: [[voiceKey("tone", {}), new Float32Array(8)]] });
   assert.equal(warned.length, 2, warned.join(" | "));
+});
+
+test("a gesture while sound-out.js still loads resumes the page's context within it", async () => {
+  env.meta = { duration: 10, fps: 10, loop: false, mode: "stateful", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  const { audioContext } = await import("../audio-context.js");
+  const ctx = audioContext();
+  ctx.state = "suspended";
+  const resumesBefore = ctx.resumes;
+  const w = new PsAnimWidget();
+  w.connectedCallback();
+  w.setAttribute("sound", "");
+  // At once, before the module's promise settles: the click lands now.
+  assert.equal(w.soundOut, null, "still loading");
+  pageEvent("pointerdown");
+  assert.equal(ctx.resumes, resumesBefore + 1, "resumed within the gesture");
+  await settle(10);
+  assert.ok(w.soundOut?.running, "and the sound out runs on it");
+  w.disconnectedCallback();
 });
