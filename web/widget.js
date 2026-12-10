@@ -117,12 +117,16 @@
 import { PsAnimError } from "./psanim.js";
 import { pointerReadings, fillsBox } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
-import { audioContext } from "./audio-context.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
  * page's gesture finds it loaded (Safari starts sound only within it). */
 let soundModule = null;
+let contextLoaded = null; // audio-context.js, once loaded: a gesture can resume the context at once
 function soundOuts() {
+  // The context's module first, alone: it is tiny, so a gesture that comes
+  // while sound-out.js loads most likely finds it (and a page without
+  // sound never needs it).
+  import("./audio-context.js").then((m) => (contextLoaded = m), () => {});
   soundModule ??= import("./sound-out.js");
   return soundModule;
 }
@@ -565,7 +569,7 @@ export class PsAnimWidget extends HTMLElement {
     if (!out) {
       if (this.soundWant && this.hasAttribute("sound")) {
         this.gestureEarly = true;
-        try { audioContext().resume().catch(() => {}); } catch { /* no Web Audio */ }
+        try { contextLoaded?.audioContext().resume().catch(() => {}); } catch { /* no Web Audio */ }
       }
       return;
     }
