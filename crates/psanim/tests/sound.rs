@@ -42,7 +42,10 @@ fn a_step_sounds_at_its_ticks_time() {
     let got = play(&mut m, 0, 20);
     assert!(close(&fresh(&got), &[0.0, 0.5, 1.0, 1.5]), "{got:?}");
     assert!(catchup(&got).is_empty(), "{got:?}");
-    assert!(got.iter().all(|s| s.name == "tick" && s.opts == Default::default()));
+    assert!(
+        got.iter()
+            .all(|s| s.name == "tick" && s.opts == Default::default())
+    );
     assert!(m.take_sounds().list.is_empty(), "taken once");
 }
 
@@ -149,11 +152,17 @@ fn bad_names_options_and_too_many_sounds_are_errors() {
     };
     let e = step("/thud << /Volume 1 >> sound");
     assert!(
-        e.hint.as_deref().unwrap_or_default().contains("/Gain /Pitch /Length /Pan"),
+        e.hint
+            .as_deref()
+            .unwrap_or_default()
+            .contains("/Gain /Pitch /Length /Pan"),
         "{e}"
     );
     let e = step("/thud << /Gain 2 >> sound");
-    assert!(e.hint.as_deref().unwrap_or_default().contains("0 to 1"), "{e}");
+    assert!(
+        e.hint.as_deref().unwrap_or_default().contains("0 to 1"),
+        "{e}"
+    );
     let e = step("42 sound");
     assert_eq!(e.kind, "typecheck", "{e}");
     let e = step("() sound");

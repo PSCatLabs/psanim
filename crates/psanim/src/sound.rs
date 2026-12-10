@@ -147,7 +147,11 @@ fn opts_of(v: &Value) -> Result<SoundOpts, String> {
                 x > 0.0 && x <= 60.0,
                 "in seconds, above 0 and at most 60",
             ),
-            "Pan" => (&mut o.pan, (-1.0..=1.0).contains(&x), "-1 (left) to 1 (right)"),
+            "Pan" => (
+                &mut o.pan,
+                (-1.0..=1.0).contains(&x),
+                "-1 (left) to 1 (right)",
+            ),
             _ => {
                 return Err(format!(
                     "sound has no /{k}. It takes {}",
@@ -202,7 +206,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             return fail(
                 ctx,
                 PsError::Typecheck,
-                format!("sound takes a name of 1 to {MAX_NAME} bytes: /thud sound, /tone << /Pitch 660 >> sound"),
+                format!(
+                    "sound takes a name of 1 to {MAX_NAME} bytes: /thud sound, /tone << /Pitch 660 >> sound"
+                ),
             );
         };
         let mut c = ctx.borrow_mut();
@@ -214,7 +220,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             return fail(
                 ctx,
                 PsError::Limitcheck,
-                format!("more than {MAX_SOUNDS_PER_TICK} sounds in one tick: a loop in `step` sounds every time round, or sounds every ball instead of each hit"),
+                format!(
+                    "more than {MAX_SOUNDS_PER_TICK} sounds in one tick: a loop in `step` sounds every time round, or sounds every ball instead of each hit"
+                ),
             );
         }
         said.push(Said { name, opts });
