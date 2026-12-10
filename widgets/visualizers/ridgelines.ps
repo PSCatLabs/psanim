@@ -199,12 +199,19 @@ compact 1 eq {
   /rlv exch def /rls exch def
   /rlu rls rln div def
   /rlborn rls 0.6 div 1 min def                  % a new ridge is born over its first slots
-  % In the panel a new ridge grows up from its baseline as it is born, its
-  % hill opaque from the first frame (#461): faded in, it stood as a dim
-  % ghost of a line beside the ridge behind, which showed through its
-  % half-drawn hill. In quiet no ridge is new (the slots are fixed), so
-  % all stand at full height. The menu bar still fades its ridges in.
-  /rlrise compact 0 eq rlgrowing and { 1 1 rlborn sub dup mul sub } { 1 } ifelse def
+  % In the panel a new ridge is born over the whole of its first slot
+  % (#461): it rises from its baseline and its crest lights as it does,
+  % together, and its hill is opaque from the first frame. Faded in at full
+  % height over 0.6 of a slot, it stood for a frame as a dim ghost of a
+  % line across the ridge behind, which showed through its half-drawn
+  % hill; risen over 0.6 at full brightness, it flashed as a bright flat
+  % line at the foot ten times a second and then popped up (a blind
+  % review). In quiet no ridge is new (the slots are fixed), so all stand
+  % at full height and light. The menu bar still fades its ridges in.
+  compact 0 eq rlgrowing and {
+    /rlnew rls 1 min def
+    /rlrise rlnew dup mul 3 rlnew 2 mul sub mul def     % smoothstep
+  } { /rlnew 1 def /rlrise 1 def } ifelse
   /rlyb rlbase0 rlbase1 rlbase0 sub rlu mul add def
   /rlhw rlhw0 rlhw1 rlhw0 sub rlu mul add def
   /rlamp rlamp0 rlamp1 rlamp0 sub rlu mul add def
@@ -270,7 +277,7 @@ compact 1 eq {
     rlbg aload pop setrgbcolor fill
   grestore
   % The farthest slot lets go of the picture.
-  1 rlu 0.88 sub 0 max 0.12 div 1 min sub setalpha
+  1 rlu 0.88 sub 0 max 0.12 div 1 min sub rlnew mul setalpha
   rlcc aload pop setrgbcolor
   /rlw 1.5 rlu 0.8 mul sub def
   [ rlwidths { rlw mul } forall ] taperpath fill
