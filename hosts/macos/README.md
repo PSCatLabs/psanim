@@ -507,6 +507,8 @@ hierarchy). Three parts:
   running, 2 its agent finished), `agents.since.K` and `agents.until.K`
   (when its agent started and when it was shown finished, in movie time)
   and `agents.ran.K` (how long it ran, from its start to its last stop);
+  the text signal `agents.label.K` (read with `textsignal`: its agent's
+  launch description, else its type, empty for an empty slot; below);
   and it gives the movie an event on `agents.start` and `agents.finish`
   for each start and finish, a start at the time the hook wrote it and a
   finish when its stop has settled (below). Each running agent holds a slot;
@@ -536,7 +538,11 @@ hierarchy). Three parts:
   among the finished of the last `window` seconds (`/Window`, which should
   match the feed's) and dim after, for 60 s (`/Done`) or until another
   agent needs the slot. So a bar's left end says when an agent started and
-  its length how long it ran, on one scale for every lane. While an
+  its length how long it ran, on one scale for every lane. Above each
+  lane's line is what its agent is doing (`agents.label.K`, cut with an
+  ellipsis before the token at now), bright while it works and muted
+  once it finished. Text in a script the panel's font lacks (CJK, for
+  one) shows as boxes. While an
   agent's stop is held (below) it is drawn as running; when the finish
   comes its bar ends at its last stop. Idle,
   it promises its picture with `steadyfor` until the next thing that would
@@ -558,6 +564,23 @@ The hook events, from Claude Code's hooks reference
 The feed takes a start for an agent already running, or a stop for one
 not running, as nothing. A start for an agent that finished (a resume)
 is a new start.
+
+**Which launch is which agent** (#427). A launch (`PreToolUse`) has the
+description but comes before its agent exists; the start
+(`SubagentStart`) has the agent's id and type but no description. So
+the feed pairs them by order: a new agent's start takes the oldest
+launch of the same session and type not yet taken, from the last 60
+seconds of the recording's clock (first in, first out; at most 16
+waiting per session and type, later ones not kept; a session's end
+drops its own). That
+is right for agents launched one after another; two launched together
+with the same type may swap descriptions. A launch that names no type
+pairs with a start of any type that finds none of its own. A start with
+no launch to take (one launched more than a minute before it started,
+or before the file's tail was read) is labelled with its type; a
+resumed agent keeps the label it had. Control characters in a
+description become spaces. The label is a text signal, so a replay and
+`--render-once` give the same picture as the app did.
 
 **A stop settles before it is a finish** (#427). When another Stop hook
 blocks a subagent's stop, the subagent works on and `SubagentStop` comes
