@@ -416,6 +416,10 @@ misbehave:
 - **The live microphone.** The audio visualizer has been run from sound
   files, but nobody has yet allowed the microphone and watched the bars
   move with music.
+- **What the Mac plays** (`"source": "output"`). Built and its settings
+  tested, but never started: nobody has seen its permission prompt or
+  watched the bars follow music in headphones.
+  `hosts/macos/examples/visualizer-output.json` is the config to try.
 - **The launch agent** above: the file is a valid property list
   (`plutil -lint`), but it has not been loaded at a login.
 - The exact wording of macOS's menu-bar settings, which changes between

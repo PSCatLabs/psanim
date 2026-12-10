@@ -6,7 +6,8 @@ contract between the producers of those numbers and every movie that
 reads them (#190, part of the audio epic #189). The producers are:
 
 - the command line's analyzer, from a file into a `--signals` CSV (#192);
-- the macOS host's `audio` feed, from the microphone or a file (#176);
+- the macOS host's `audio` feed, from the microphone or a file (#176),
+  or what the Mac plays (`"source": "output"`, #199, not yet run);
 - the browser's `audio` feed, from the microphone or a file (#198;
   [Widgets in a web page](widgets-guide/web.md), "Sound").
 

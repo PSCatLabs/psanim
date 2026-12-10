@@ -226,7 +226,9 @@ desktop at once.
 
 With `file`, the app plays the file aloud and the bars follow what you
 hear. Leave `file` out to listen to the microphone: macOS
-asks once for permission. See [the audio feed](#audio-sound) below.
+asks once for permission. Or add `"source": "output"` to hear what the
+Mac itself plays (music in any app, through speakers or headphones)
+instead of the room. See [the audio feed](#audio-sound) below.
 
 ## Every key
 
@@ -288,6 +290,7 @@ Used when `place` has `desktop` or `floating`.
 | `metric` | For `system`: what to read (below). |
 | `interface` | For `system` with `net_in` or `net_out`: one network interface, such as `en0`, instead of all of them. |
 | `file` | For `audio`: a sound file to play and follow, instead of the microphone. For `file`: the file to follow. |
+| `source` | For `audio` without a `file`: `input` (the microphone, the default) or `output` (what the Mac plays; macOS 14.2 or later). |
 | `bands` | For `audio`: how many bars of frequencies (default 16, 1 to 64). |
 | `play` | For `audio` with a `file`: `false` keeps it silent (default `true`). |
 | `loop` | For `audio` with a `file`: `false` stops at its end (default `true`: it starts again). |
@@ -346,6 +349,16 @@ widget written for sound expect. A widget has at most one.
   (Terminal, for instance). If you say no, the panel says so and the bars
   stay still. **This has not been tried yet with a live microphone:** see
   [Widgets on your Mac](mac.md#what-has-and-has-not-been-checked).
+- **With `"source": "output"`** (no `file`): what the Mac plays, from
+  every app, as your speakers or headphones get it, so the bars follow
+  the music and not the room (macOS 14.2 or later). The first time,
+  macOS is expected to ask whether to allow system audio recording,
+  naming the app you started `psanim-menubar` from. If you say no, the
+  bars are expected to stay still with nothing saying why, since macOS
+  has no public way to tell the app. On an older Mac, a loopback device
+  (an audio driver such as BlackHole, chosen as the input) should do the
+  same through the microphone setting (not tried). **This has not been tried yet:** the steps to try it are in
+  `hosts/macos/README.md`, "System output: what the spike found".
 
 ## Mapping words to numbers
 
