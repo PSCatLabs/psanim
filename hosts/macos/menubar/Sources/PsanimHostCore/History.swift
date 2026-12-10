@@ -29,7 +29,9 @@ public struct SignalLog {
     private var resumed: [String: Double] = [:]
     /// Each signal's newest reading before the gap at `gapAt`.
     private var stopped: [String: Double] = [:]
-    /// The gaps before the one at `gapAt`, oldest first.
+    /// The gaps before the one at `gapAt`, oldest first. Each `after` is
+    /// fixed at the next stop; a `before` still moves back when a signal
+    /// that has not read since first reads after a later gap.
     private var earlier: [Gap] = []
 
     /// A gap in the readings: `before` is the last reading before it and
@@ -62,6 +64,13 @@ public struct SignalLog {
             } else if resumed[name] == nil {
                 resumed[name] = t
                 continuousSince = resumed.values.max()
+                // It has not read since its last reading before this gap,
+                // so it is joined across each earlier gap after that
+                // reading too (#511): move their `before` back to it. A gap
+                // it read after starts later, and `min` leaves it alone.
+                if let s = stopped[name] {
+                    for i in earlier.indices { earlier[i].before = min(earlier[i].before, s) }
+                }
             }
         }
         // Dropped in batches, so an append is cheap on average.
