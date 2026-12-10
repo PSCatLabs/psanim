@@ -227,6 +227,8 @@ fn the_beats_of_the_music_are_its_kicks() {
     );
     let mut m = probe_movie(s, COUNT_SINCE);
     let beats = beat_times(&mut m, frames());
+    // The kick at the first reading is a beat: before it is silence (#519).
+    assert_eq!(beats.first(), Some(&0.0), "{beats:?}");
     for &b in &beats {
         let near = if b < 8.0 { 0.08 } else { 0.035 };
         assert!(off_kick(b) < near, "a beat off the kick at {b}");
