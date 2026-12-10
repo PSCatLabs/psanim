@@ -215,7 +215,8 @@ psanim_close(h);
   `/name opts sound`; the host makes the sound (`docs/audio.md`, "Sound
   out"). `Movie::take_sounds()` returns what the ticks said since the
   last call, oldest first: each `Sound` has the tick's time `t`, the
-  `name`, the `opts` given (`/Gain`, `/Pitch`, `/Length`, `/Pan`) and
+  `name`, the `opts` given (`/Gain`, `/Pitch`, `/Length`, `/Pan`, `/From`,
+  `/Hold`) and
   `catchup`, true for a tick run only to catch up (again after a seek
   back, or by the first or a backward frame to reach the frame one
   interval before it: `render --from`, a host that starts late), which a
@@ -256,4 +257,10 @@ Usable without a `Movie`: `psanim::ease` (easing curves by name),
 `psanim::pathmath` (flatten, measure, trim, resample paths),
 `psanim::raster` (composite, blur, flatten, downscale, frame statistics
 and differences), `psanim::signals`, `psanim::sheet` (contact sheets),
-`psanim::api` (the vocabulary as a table, Markdown or JSON).
+`psanim::api` (the vocabulary as a table, Markdown or JSON),
+`psanim::voice` (the built-in voices' samples, `voice::render("thud",
+&VoiceOptions::default(), 48000)`, the same to the bit on every
+platform; [audio.md](audio.md), "Built-in voices"). From C, the voices
+need no handle: `psanim_voice(name, opts_json, rate, &len)` returns
+`len` floats to free with `psanim_voice_free`, or NULL with the reason
+in `psanim_voice_error()`.

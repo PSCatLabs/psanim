@@ -13,7 +13,9 @@ reads them (#190, part of the audio epic #189). The producers are:
 
 Because all three give the same names on the same scales, one movie runs
 unchanged on any of them, offline or live. The engine never decodes or
-analyses sound. The constants below are in `psanim::audio`
+analyses sound. The one sound it makes is the samples of its built-in
+voices ([Built-in voices](#built-in-voices)), computed as it computes
+pixels, with no audio I/O. The constants below are in `psanim::audio`
 (`crates/psanim/src/audio.rs`), so a producer written in Rust uses them
 instead of copying them.
 
@@ -363,16 +365,17 @@ sees two windows blended.
 
 How a movie should make sounds: effects on its events, and data heard
 as pitch. This is the design from the spike #201, with the issues that
-build it. The `sound` word and its outbox are built (#473: below, "When
-a movie may sound" and "Live"); `/Cues` (#194), the built-in voices
-(#474), the render mix (#475) and the hosts' playback (#476, #477) are
-not yet. The demo works with no engine change.
+build it. The built-in voices (#474) and the `sound` word with its
+outbox (#473: below, "When a movie may sound" and "Live") are built;
+`/Cues` (#194), the render mix (#475) and the hosts' playback (#476,
+#477) are not yet. The demo works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
-Making the samples, mixing them and playing them is the host's job: the
-command line's `render`, the macOS host, the browser. PostScript never
-holds samples or a synthesizer.
+Scheduling the samples, mixing them and playing them is the host's job:
+the command line's `render`, the macOS host, the browser. A built-in
+voice's samples come from the engine (`psanim::voice`), the same for
+every host. PostScript never holds samples or a synthesizer.
 
 ### The demo
 
@@ -492,8 +495,11 @@ a moment inside a pure component needs #74 first, as #194 does.
 
 ### What a sound is
 
-A name and options: `/Gain` 0 to 1, `/Pitch` in Hz, `/Length` in
-seconds, `/Pan` -1 to 1. Names resolve in order:
+A name and options: `/Gain` 0 to 1, `/Pitch` 20 to 20000 Hz, `/Length`
+0.02 to 10 s, `/Pan` -1 to 1, and for `glide` `/From` (20 to 20000 Hz)
+and `/Hold` (0 to 10 s, with `/Length` at most 10 in all): the built-in
+voices' own keys and ranges (`crate::voice`), so a step can say anything
+a voice can make. Names resolve in order:
 
 1. the host's sound map, a name to a file and a gain (#194's `render
    --sounds map.json`, the Mac widget's `"sounds"`, the page's `sounds`
@@ -510,10 +516,78 @@ schedules and mixes buffers. The alternative was each host
 synthesizing its own (Web Audio nodes, a Swift synth, the command
 line's ffmpeg expressions, as the demo does). That gives three versions
 of `thud` that drift apart, and a film that does not sound like its
-widget. Whether this belongs in the engine crate is the owner's call:
-this page says the engine never decodes or analyses sound, and a voice
-does neither. It computes samples as the engine computes pixels, with
-no audio I/O.
+widget. The owner decided (12-10, on #201) that synthesis belongs in
+the engine crate, as a module of its own that decodes and analyses
+nothing: `psanim::voice` computes samples as the engine computes
+pixels, with no audio I/O.
+
+### Built-in voices
+
+Nine voices, made by one Rust function (#474). A host asks for a voice
+by name, options and sample rate, gets its samples back, and only
+schedules and mixes them:
+
+- Rust: `psanim::voice::render(name, &VoiceOptions, rate)`, or
+  `render_json(name, "{\"Gain\":0.5}", rate)`; `voice::VOICES` lists
+  them.
+- C: `psanim_voice(name, opts_json, rate, &len)` returns a buffer of
+  `len` floats to free with `psanim_voice_free(buf, len)`, or NULL with
+  the reason in `psanim_voice_error()`; `psanim_voice_names()` lists
+  them. No handle is needed.
+- wasm: `pa_voice(name, nlen, opts, olen, rate)` returns the count and
+  leaves the samples at `pa_voice_ptr()`.
+- JavaScript: `engine.voice(name, opts, rate)` returns a `Float32Array`
+  of its own, `engine.voiceNames()` the names; no movie need be open.
+
+The samples are mono, the sound starts at the first sample (a host puts
+sample 0 at the sound's time), and the last sample is 0. At `/Gain 1`
+(the default) the loudest sample is −1 dBFS (0.891), except `whoosh`
+(0.2) and `chime` (0.82), and `/Gain` scales that. Those two keep the
+demo's levels, which were lower: a `/Gain` is as loud as the same
+`gain=` in `cue_demo.py`, so the balance the demo's films had holds
+(`whoosh` normalised to −1 dBFS would be 14 dB louder than the demo's). `whoosh` and `glide` swell in by design; their
+first sample sounds, quietly. Any rate from 8 000 to 192 000 samples a
+second.
+
+| Voice | Keys | What it is (defaults in brackets) |
+|---|---|---|
+| `click` | `/Gain` | a dry 12 ms click: a burst of high-passed noise, for a button or a switch |
+| `tick` | `/Gain` `/Pitch` | a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock |
+| `thud` | `/Gain` `/Pitch` | a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact |
+| `knock` | `/Gain` `/Pitch` | a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s |
+| `pluck` | `/Gain` `/Pitch` `/Length` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner |
+| `chime` | `/Gain` `/Pitch` `/Length` | a bell of three partials of /Pitch (880 Hz) ringing for /Length (1.8 s), for an arrival |
+| `tone` | `/Gain` `/Pitch` `/Length` | a sine at /Pitch (440 Hz) held for /Length (0.4 s), for a value heard as pitch |
+| `glide` | `/Gain` `/Pitch` `/Length` `/From` `/Hold` | a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), then holding /Pitch for /Hold (0 s); with a hold, the rise is quieter |
+| `whoosh` | `/Gain` `/Pitch` `/Length` | pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving |
+
+The options are a JSON object with these keys, each a number: `Gain` 0
+to 1, `Pitch` and `From` 20 Hz up to just under half the rate (0.45 of
+it), `Length` 0.02 to 10 s, `Hold` 0 to 10 s (`Length` plus `Hold` at
+most 10). `Pan` is accepted and ignored: where a sound sits is the
+host's mix. A key a voice does not read is ignored, whatever its
+value, so a host can pass a movie's options on as they are; a key not
+in that list, a value out of range for a key the voice reads, an
+unknown voice or a rate out of range is an error.
+`/From` and `/Hold` are `glide`'s alone, for a bar chart's tone that
+rises from the axis's pitch and holds its bar's note (`barsound.ps`).
+
+The thud, tick, whoosh, chime, tone and glide are the demo's
+`cue_demo.py` recipes; `click`, `knock` (the modes of a struck wooden
+bar) and `pluck` (Karplus-Strong, its all-pass tuned at the note itself,
+measured within 3 cents up to 2 kHz; above a few kHz the string's own
+damping leaves a short burst more than a note) are new. Noise comes from a fixed seed, so every
+`thud` is the same `thud`.
+
+**The same to the bit everywhere.** The voices use only `+ - * /`,
+`floor` and bit operations on `f64`, which IEEE 754 rounds alike on
+every platform: sine, exponential and logarithm are computed in the
+module, never by the platform's maths library, whose last bits differ.
+`crates/psanim/tests/voices/golden.txt` holds a hash of each case's
+samples (every voice at 44.1 and 48 kHz, and options and rates besides);
+`crates/psanim/tests/voices.rs` checks it on Linux, macOS and Windows in
+CI, and `scripts/wasm_smoke.mjs` checks the browser build against the
+same file.
 
 ### Live: how the host hears and when it plays
 

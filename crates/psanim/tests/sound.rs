@@ -206,7 +206,7 @@ fn bad_names_options_and_too_many_sounds_are_errors() {
         e.hint
             .as_deref()
             .unwrap_or_default()
-            .contains("/Gain /Pitch /Length /Pan"),
+            .contains("/Gain /Pitch /Length /Pan /From /Hold"),
         "{e}"
     );
     let e = step("/thud << /Gain 2 >> sound");
@@ -296,4 +296,28 @@ fn a_failure_retried_twice_does_not_sound_what_was_taken_again() {
     got.extend(m.take_sounds().list);
     let want: Vec<f64> = (0..10).map(|k| k as f64 / 10.0).collect();
     assert!(close(&fresh(&got), &want), "{got:?}");
+}
+
+#[test]
+fn a_step_can_say_a_whole_glide() {
+    // /From and /Hold, as the glide voice takes them (#474).
+    let mut m = load(
+        "<< /Size [8 8] /Duration 1 /FPS 10 >> animation
+         /step { stepnow 2 eq { /glide << /From 220 /Pitch 440 /Length 0.5 /Hold 0.25 >> sound } if } def
+         /scene { } def",
+    );
+    let got = play(&mut m, 0, 5);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let o = got[0].opts;
+    assert_eq!(
+        (o.from, o.pitch, o.length, o.hold),
+        (Some(220.0), Some(440.0), Some(0.5), Some(0.25))
+    );
+    // And the voice makes it from those options as they are.
+    let v = psanim::voice::VoiceOptions::from_json(&o.to_json().to_string()).unwrap();
+    assert!(
+        !psanim::voice::render("glide", &v, 48_000)
+            .unwrap()
+            .is_empty()
+    );
 }

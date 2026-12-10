@@ -14,6 +14,7 @@ use pscat::{Interp, PsError};
 use serde_json::json;
 
 use crate::ops::{Shared, fail, reg};
+use crate::voice::{MAX_SECONDS, MIN_LENGTH};
 
 /// The most sounds one tick may make: more is a runaway loop, not a
 /// sound anyone could hear.
@@ -40,6 +41,10 @@ pub struct SoundOpts {
     pub length: Option<f64>,
     /// `/Pan`, -1 (left) to 1 (right).
     pub pan: Option<f64>,
+    /// `/From`, in hertz: where a glide starts.
+    pub from: Option<f64>,
+    /// `/Hold`, in seconds: how long a glide holds `/Pitch` after it.
+    pub hold: Option<f64>,
 }
 
 impl SoundOpts {
@@ -52,6 +57,8 @@ impl SoundOpts {
             ("Pitch", self.pitch),
             ("Length", self.length),
             ("Pan", self.pan),
+            ("From", self.from),
+            ("Hold", self.hold),
         ] {
             if let Some(v) = v {
                 m.insert(k.into(), json!(v));
@@ -161,7 +168,10 @@ pub(crate) struct Said {
     pub opts: SoundOpts,
 }
 
-const KEYS: &[&str] = &["Gain", "Pitch", "Length", "Pan"];
+/// The keys and ranges of the built-in voices (`crate::voice`), so what a
+/// step says is what a voice can make. A pitch too high for a host's
+/// sample rate (0.45 of it) is the host's to refuse.
+const KEYS: &[&str] = &["Gain", "Pitch", "Length", "Pan", "From", "Hold"];
 
 /// Read a `sound` options dictionary.
 fn opts_of(v: &Value) -> Result<SoundOpts, String> {
@@ -177,13 +187,23 @@ fn opts_of(v: &Value) -> Result<SoundOpts, String> {
             "Gain" => (&mut o.gain, (0.0..=1.0).contains(&x), "0 to 1"),
             "Pitch" => (
                 &mut o.pitch,
-                x > 0.0 && x <= 24_000.0,
-                "in hertz, above 0 and at most 24000",
+                (20.0..=20_000.0).contains(&x),
+                "in hertz, 20 to 20000",
+            ),
+            "From" => (
+                &mut o.from,
+                (20.0..=20_000.0).contains(&x),
+                "in hertz, 20 to 20000",
             ),
             "Length" => (
                 &mut o.length,
-                x > 0.0 && x <= 60.0,
-                "in seconds, above 0 and at most 60",
+                (MIN_LENGTH..=MAX_SECONDS).contains(&x),
+                "in seconds, 0.02 to 10",
+            ),
+            "Hold" => (
+                &mut o.hold,
+                (0.0..=MAX_SECONDS).contains(&x),
+                "in seconds, 0 to 10",
             ),
             "Pan" => (
                 &mut o.pan,
@@ -204,6 +224,14 @@ fn opts_of(v: &Value) -> Result<SoundOpts, String> {
             return Err(format!("sound's /{k} is {range}, not {x}"));
         }
         *slot = Some(x);
+    }
+    if let (Some(l), Some(h)) = (o.length, o.hold)
+        && l + h > MAX_SECONDS
+    {
+        return Err(format!(
+            "sound's /Length plus /Hold is {} s, over {MAX_SECONDS}",
+            l + h
+        ));
     }
     Ok(o)
 }
@@ -288,6 +316,8 @@ mod tests {
             ("Pitch", Value::Int(660)),
             ("Length", Value::Real(0.25)),
             ("Pan", Value::Real(-1.0)),
+            ("From", Value::Int(220)),
+            ("Hold", Value::Real(0.5)),
         ]))
         .unwrap();
         assert_eq!(
@@ -296,27 +326,45 @@ mod tests {
                 gain: Some(0.5),
                 pitch: Some(660.0),
                 length: Some(0.25),
-                pan: Some(-1.0)
+                pan: Some(-1.0),
+                from: Some(220.0),
+                hold: Some(0.5),
             }
         );
         assert_eq!(
             o.to_json().to_string(),
-            r#"{"Gain":0.5,"Length":0.25,"Pan":-1.0,"Pitch":660.0}"#
+            r#"{"From":220.0,"Gain":0.5,"Hold":0.5,"Length":0.25,"Pan":-1.0,"Pitch":660.0}"#
         );
+        // The voices' own options (crate::voice::KEYS) are all taken.
+        for k in crate::voice::KEYS {
+            assert!(KEYS.contains(k), "/{k}");
+        }
         assert_eq!(opts_of(&dict(&[])).unwrap(), SoundOpts::default());
         for (k, v) in [
             ("Gain", 1.5),
             ("Gain", -0.1),
             ("Pitch", 0.0),
+            ("Pitch", 19.0),
+            ("Pitch", 20_001.0),
+            ("From", 10.0),
             ("Length", 0.0),
-            ("Length", 61.0),
+            ("Length", 0.01),
+            ("Length", 11.0),
+            ("Hold", -0.1),
+            ("Hold", 10.5),
             ("Pan", 1.5),
             ("Gain", f64::NAN),
         ] {
             assert!(opts_of(&dict(&[(k, Value::Real(v))])).is_err(), "/{k} {v}");
         }
         let e = opts_of(&dict(&[("Volume", Value::Real(1.0))])).unwrap_err();
-        assert!(e.contains("/Gain /Pitch /Length /Pan"), "{e}");
+        assert!(e.contains("/Gain /Pitch /Length /Pan /From /Hold"), "{e}");
+        let e = opts_of(&dict(&[
+            ("Length", Value::Real(6.0)),
+            ("Hold", Value::Real(6.0)),
+        ]))
+        .unwrap_err();
+        assert!(e.contains("over 10"), "{e}");
         assert!(opts_of(&dict(&[("Gain", Value::Name("x".into()))])).is_err());
     }
 

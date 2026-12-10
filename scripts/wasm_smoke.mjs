@@ -202,6 +202,29 @@ engine.open(physics("determinism.ps"));
 engine.takePrinted();
 engine.render(4);
 assert.equal(engine.takePrinted(), physics("determinism.txt"), "pkphysics steps to the native engine's bits");
+// The built-in voices (#474): every case in the golden file hashes to what
+// the native engine's samples hash to (crates/psanim/tests/voices.rs), so a
+// page sounds as the rendered film does. FNV-1a 32 over the f32 bytes.
+const fnv1a = (samples) => {
+  const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+  let h = 0x811c9dc5;
+  for (const b of bytes) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+};
+const voiceCases = readFileSync(new URL("../crates/psanim/tests/voices/golden.txt", import.meta.url), "utf8")
+  .split("\n").filter((l) => l && !l.startsWith("#"));
+assert.ok(voiceCases.length >= 18, "the voices' golden file has its cases");
+for (const line of voiceCases) {
+  const [name, rate, opts, len, hash] = line.split("\t");
+  const x = engine.voice(name, JSON.parse(opts), Number(rate));
+  assert.equal(`${x.length}\t${fnv1a(x)}`, `${len}\t${hash}`, `voice ${line}: not the native engine's samples`);
+}
+assert.deepEqual(engine.voiceNames().slice(0, 3), ["click", "tick", "thud"]);
+assert.throws(() => engine.voice("boing"), (e) => e.info.kind === "voice" && /no built-in voice boing/.test(e.message));
+assert.throws(() => engine.voice("tone", { Gain: 2 }), /\/Gain 2/);
+for (const rate of [48000.5, 4295015296, -4294919296, NaN]) {
+  assert.throws(() => engine.voice("tone", {}, rate), (e) => e.info.kind === "voice", `rate ${rate} is refused, not wrapped`);
+}
 // The pk libraries (#41): compiled into the module with include_str!, so a
 // movie that says `/pkmotion use` needs no file. Each one runs here, and
 // what is checked is a picture or a value, not that the call returned.

@@ -1474,6 +1474,106 @@ pub unsafe extern "C" fn psanim_catalog_source(name: *const c_char) -> *const c_
     })
 }
 
+/// The built-in voices' names, one per line. A static string.
+#[unsafe(no_mangle)]
+pub extern "C" fn psanim_voice_names() -> *const c_char {
+    static NAMES: OnceLock<CString> = OnceLock::new();
+    guard(c"".as_ptr(), || {
+        NAMES
+            .get_or_init(|| cstring(&psanim::voice::names().collect::<Vec<_>>().join("\n")))
+            .as_ptr()
+    })
+}
+
+thread_local! {
+    /// Why the last [`psanim_voice`] on this thread failed; empty after a
+    /// success.
+    static VOICE_ERROR: std::cell::RefCell<CString> = std::cell::RefCell::new(CString::default());
+}
+
+fn set_voice_error(message: &str) {
+    VOICE_ERROR.with(|e| *e.borrow_mut() = cstring(message));
+}
+
+/// The samples of the built-in voice `name` (`psanim::voice::render`):
+/// mono `float`s from -1 to 1 at `rate` samples a second, the sound
+/// starting at the first sample, the same to the bit on every platform
+/// and in the browser build. `opts_json` is null, empty, or a JSON object
+/// (`{"Gain":0.5,"Pitch":660}`; keys `Gain`, `Pitch`, `Length`, `Pan`,
+/// `From`, `Hold`). Writes the sample count to `len` and returns a buffer
+/// to free with [`psanim_voice_free`]; null on an error (an unknown name, a
+/// bad option or rate), with `len` 0 and the reason in
+/// [`psanim_voice_error`]. Needs no handle and runs no PostScript.
+///
+/// # Safety
+/// `name` and `opts_json` must be null or NUL-terminated strings; `len`
+/// null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_voice(
+    name: *const c_char,
+    opts_json: *const c_char,
+    rate: u32,
+    len: *mut usize,
+) -> *mut f32 {
+    // SAFETY: the caller's contract.
+    if let Some(len) = unsafe { len.as_mut() } {
+        *len = 0;
+    }
+    let made = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller's contract.
+        let Some(name) = (unsafe { arg(name) }) else {
+            return Err("the voice name is null or not UTF-8".to_string());
+        };
+        let opts = if opts_json.is_null() {
+            ""
+        } else {
+            // SAFETY: the caller's contract.
+            unsafe { arg(opts_json) }.ok_or("the voice options are not UTF-8")?
+        };
+        psanim::voice::render_json(name, opts, rate).map_err(|e| e.message)
+    }));
+    match made {
+        Ok(Ok(samples)) => {
+            set_voice_error("");
+            let samples = samples.into_boxed_slice();
+            // SAFETY: the caller's contract.
+            if let Some(len) = unsafe { len.as_mut() } {
+                *len = samples.len();
+            }
+            Box::into_raw(samples).cast()
+        }
+        Ok(Err(message)) => {
+            set_voice_error(&message);
+            std::ptr::null_mut()
+        }
+        Err(_) => {
+            set_voice_error("panic while making the voice");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Free a buffer from [`psanim_voice`]; `len` is the count it wrote. Null
+/// is ignored.
+///
+/// # Safety
+/// `samples` must be null or a buffer from [`psanim_voice`] with its
+/// `len`, not freed before.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_voice_free(samples: *mut f32, len: usize) {
+    if !samples.is_null() {
+        // SAFETY: the caller's contract: the boxed slice psanim_voice made.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(samples, len)) });
+    }
+}
+
+/// Why the last [`psanim_voice`] on this thread returned null; empty after
+/// one that succeeded. Valid until the next `psanim_voice` on this thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn psanim_voice_error() -> *const c_char {
+    guard(c"".as_ptr(), || VOICE_ERROR.with(|e| e.borrow().as_ptr()))
+}
+
 /// For this crate's tests in a process of their own (`tests/busy.rs`).
 /// Compiled only with the `testing` feature, which the crate's own tests
 /// turn on (a dev-dependency on itself): a normal build has none of it.
