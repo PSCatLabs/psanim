@@ -318,8 +318,8 @@ first sound comes.
   private aggregate device clocked by the default output device, read by
   an IO block that hands each buffer over as the microphone's sink node
   does (`Sources/psanim-menubar/SystemOutput.swift`). The tap and the
-  aggregate are private (no other app sees them; Audio MIDI Setup does
-  not list them) and are destroyed when the feed stops: nothing is
+  aggregate are made private (meant to be seen by this process only; not
+  checked in Audio MIDI Setup) and are destroyed when the feed stops: nothing is
   installed and no setting is changed. Choosing another output, or
   plugging in headphones, restarts the feed. Its first start is expected to ask
   for system audio recording permission; the binary's `Info.plist` carries
@@ -373,13 +373,14 @@ without playing it, and never opens the microphone or the system output
 which prompt, and whether a bare SwiftPM binary is enough. What was done:
 the SDK headers were read (Command Line Tools SDK, macOS 27.2.1 on an M4
 Mac), the tap code was compiled and its config tested, and nothing was
-started: creating a tap and starting it raise a permission prompt only a
-person can answer, so no agent run opened the system output.
+started: starting a tap is expected to raise a permission prompt only a
+person can answer (creating one may too), so no agent run made or opened
+a tap.
 
 | Way | macOS | Prompt | Notes |
 |---|---|---|---|
-| Core Audio process tap (chosen) | 14.2 and later (`AudioHardwareCreateProcessTap` in `CoreAudio/AudioHardwareTapping.h`; the open-source AudioCap sample, github.com/insidegui/AudioCap, says 14.4) | System audio recording, under Privacy & Security (the prompt and the setting's exact names not seen here). Needs `NSAudioCaptureUsageDescription` in `Info.plist` | Audio only, no screen. No public call to request or check the permission: it is asked at the first `AudioDeviceStart`. |
-| ScreenCaptureKit audio (`SCStreamConfiguration.capturesAudio`) | 13 and later | Screen Recording, the whole screen's permission, for sound alone | Needs a display or window filter and a running stream; heavier and asks for more than the feed needs. Not used. |
+| Core Audio process tap (chosen) | 14.2 and later (`AudioHardwareCreateProcessTap` in `CoreAudio/AudioHardwareTapping.h`; the open-source AudioCap sample, github.com/insidegui/AudioCap, says 14.4) | System audio recording, under Privacy & Security (the prompt and the setting's exact names not seen here). Needs `NSAudioCaptureUsageDescription` in `Info.plist` | Audio only, no screen. No public call to request or check the permission; AudioCap's README says it is asked the first time recording starts (`AudioDeviceStart`). |
+| ScreenCaptureKit audio (`SCStreamConfiguration.capturesAudio`) | 13 and later (the SDK header) | Screen Recording, as far as is known (not tried) | Captures through a screen-capture stream with a content filter, so it asks for more than the feed needs. Not used, not tried. |
 | A loopback device (BlackHole, Loopback) as the default input | any | The microphone's (the feed's `input`) | Installs an audio driver and changes the Mac's output routing (a multi-output device to keep hearing it). The way below macOS 14.2. Not tried: nothing was installed. |
 
 **A bare binary or an `.app`?** The microphone's answer applies: the
@@ -389,6 +390,14 @@ app that started it, Terminal for instance, which then holds the
 permission for everything it starts. Whether macOS accepts the embedded
 plist for this prompt, or needs an `.app` bundle, is what the owner's
 run below decides.
+
+Two more unknowns come from clocking the aggregate by the default
+output device (as AudioCap does). The feed analyzes at the aggregate's
+nominal rate and says on stderr when the tap's format has another one;
+whether that ever happens was not seen. And if the output device also
+has inputs (a headset with a microphone), their channels might arrive in
+the same buffers, be averaged into the analysis, and open that
+microphone.
 
 **What a person must check** (the issue's perceptual check):
 
@@ -406,6 +415,10 @@ run below decides.
    app that started it, run again.
    Expected: the bars stay still with no error. If instead an error
    shows, or the run at step 2 never asked, write it here.
+6. Once with a headset that has a microphone as the output: watch for a
+   microphone prompt or the orange microphone indicator, a drop in the
+   headset's sound quality, and bars that move when you speak with the
+   music paused (they should not).
 
 If the embedded plist is not enough (no prompt and silence, or a
 crash), the next step is an `.app` bundle for the host, a separate
@@ -1293,8 +1306,9 @@ Xcode; Swift Testing ships with them), one external display at scale
   visualizer`, allow the microphone, play music, then stay quiet.
 - **System output (`"source": "output"`, #199) has not been run.** It
   compiles and its config is tested; the tap, the aggregate device, the
-  prompt, its wording, a refusal, the device-change restart and the
-  latency were none of them seen. The owner's steps are in "System
+  prompt, its wording, a refusal, the device-change restart, the rate
+  check, a headset's microphone in the buffers and the latency were none
+  of them seen. The owner's steps are in "System
   output: what the spike found".
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at

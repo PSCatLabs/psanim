@@ -4,16 +4,18 @@
 // a private aggregate device clocked by the default output device; an IO
 // block on the aggregate hands each buffer to the feed's SampleQueue, as
 // the microphone's sink node does. Both the tap and the aggregate are
-// private (no other app sees them, Audio MIDI Setup lists neither) and
-// are destroyed when the feed stops; nothing is installed.
+// made private (the headers' keys; meant to be seen by this process only)
+// and are destroyed when the feed stops; nothing is installed.
 //
-// The first start (AudioDeviceStart) is where macOS asks for "system audio
-// recording" permission, with Info.plist's NSAudioCaptureUsageDescription.
+// The first start (AudioDeviceStart) is expected to be where macOS asks
+// for system audio recording permission, with Info.plist's
+// NSAudioCaptureUsageDescription (the AudioCap sample's README says so).
 // There is no public call to ask or to check first, and a refusal is
-// expected to give silence, not an error (hosts/macos/README.md, "The
-// audio feed"; not run).
+// expected to give silence, not an error (hosts/macos/README.md, "System
+// output: what the spike found"; none of it run).
 import CoreAudio
 import Foundation
+import PsanimHostCore
 
 @available(macOS 14.2, *)
 final class SystemOutputTap {
@@ -21,6 +23,9 @@ final class SystemOutputTap {
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var proc: AudioDeviceIOProcID?
     private var listener: AudioObjectPropertyListenerBlock?
+    /// Cleared by `stop`: a listener whose removal did not match (a Swift
+    /// closure bridged to a new block) does nothing once its tap stopped.
+    private var live = false
 
     private static var defaultOutputAddress = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -37,7 +42,11 @@ final class SystemOutputTap {
             stop()
             return why
         }
-        let block: AudioObjectPropertyListenerBlock = { _, _ in onDeviceChange() }
+        live = true
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self, self.live else { return }
+            onDeviceChange()
+        }
         if AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject), &Self.defaultOutputAddress, .main, block) == noErr
         {
@@ -85,7 +94,20 @@ final class SystemOutputTap {
             return "cannot make the system output's aggregate device (error \(st))"
         }
 
-        prepare(format.mSampleRate)
+        // The IO block runs at the aggregate's rate, so that is the rate
+        // analyzed; a tap at another rate is said on stderr (not seen).
+        var rate = format.mSampleRate
+        var nominal = Float64(0)
+        size = UInt32(MemoryLayout<Float64>.size)
+        addr.mSelector = kAudioDevicePropertyNominalSampleRate
+        if AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &nominal) == noErr, nominal > 0 {
+            if nominal != rate {
+                FileHandle.standardError.write(Data(
+                    "psanim-menubar: system output: the tap is at \(formatNumber(rate)) Hz, its device at \(formatNumber(nominal)) Hz; analyzing at \(formatNumber(nominal))\n".utf8))
+            }
+            rate = nominal
+        }
+        prepare(rate)
         st = AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { _, input, inputTime, _, _ in
             let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
             guard let first = list.first, first.mNumberChannels > 0 else { return }
@@ -101,6 +123,7 @@ final class SystemOutputTap {
 
     /// Stop and destroy whatever was made. Safe to call more than once.
     func stop() {
+        live = false
         if let block = listener {
             AudioObjectRemovePropertyListenerBlock(
                 AudioObjectID(kAudioObjectSystemObject), &Self.defaultOutputAddress, .main, block)

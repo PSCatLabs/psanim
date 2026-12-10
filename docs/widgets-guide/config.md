@@ -354,10 +354,10 @@ widget written for sound expect. A widget has at most one.
   the music and not the room (macOS 14.2 or later). The first time,
   macOS is expected to ask whether to allow system audio recording,
   naming the app you started `psanim-menubar` from. If you say no, the
-  bars stay still and nothing says why, since macOS does not tell the
-  app. On an older Mac, a loopback device (an audio driver such as
-  BlackHole, chosen as the input) does the same with the microphone
-  setting. **This has not been tried yet:** the steps to try it are in
+  bars are expected to stay still with nothing saying why, since macOS
+  has no public way to tell the app. On an older Mac, a loopback device
+  (an audio driver such as BlackHole, chosen as the input) should do the
+  same through the microphone setting (not tried). **This has not been tried yet:** the steps to try it are in
   `hosts/macos/README.md`, "System output: what the spike found".
 
 ## Mapping words to numbers
