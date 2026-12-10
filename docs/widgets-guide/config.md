@@ -248,6 +248,7 @@ instead of the room. See [the audio feed](#audio-sound) below.
 | `panel` | The larger view a click opens: `height` in points (default 120) and `params` added to the widget's. |
 | `desktop` | The window on the desktop or floating (next table). |
 | `signals` | Where the widget's numbers come from: a name for each, and its feed (below). |
+| `sound` | Whether the widget plays the sounds its program makes (next section). Off unless you turn it on. |
 
 **Template images.** With `"template": true` in `menubar`, the picture
 becomes a shape that macOS colours to suit the menu bar, dark on a light
@@ -272,6 +273,31 @@ Used when `place` has `desktop` or `floating`.
 | `click_through` | `true`: clicks go through the widget to whatever is below it. It can no longer be moved, resized or right-clicked, so place it first. Only allowed for a widget that is also in the menu bar, whose panel can still quit the app. |
 | `resize` | `"aspect"` (the default): resizing keeps its shape. `"free"`: any shape; a visualizer is laid out to the window's shape and fills it (it takes the shape as its `Aspect` param, [The shape](writing.md#writing-a-visualizer)), any other widget is fitted inside. `"fixed"`: cannot be resized. |
 | `position` | `[x, y]`: where its top-left corner starts, in points from the top-left of the main display. Once you move it, the place you chose wins. |
+
+### Sound
+
+A program can make sounds: a tick when a ball hits a pin, a chime on a
+jackpot (the `sound` word, in a program that runs step by step). The
+widget plays them only if you turn sound on:
+
+```json
+"sound": { "on": true, "volume": 0.6, "sounds": { "thud": "thud.wav" } }
+```
+
+| Key | What it does |
+|---|---|
+| `on` | `true` plays the program's sounds. Default `false`. |
+| `volume` | 0 to 1 (default 0.6), for all of this widget's sounds. |
+| `sounds` | Your own sound files, by the name the program gives: `{ "thud": "thud.wav" }` plays `thud.wav` (relative to the folder `widgets.json` is in) where the program says `/thud`, at the program's loudness and place left or right (its other options, such as pitch, are for the built-in sounds). Any other name plays psanim's built-in sound of that name (`click`, `tick`, `thud`, `knock`, `pluck`, `chime`, `tone`, `glide`, `whoosh`); a name that is neither is silent, with a message. |
+
+Only the view you are using sounds: the full-screen view, else the open
+panel, else the desktop window. The menu bar's small picture never does.
+**Mute Sound**, in the widget's menu (right-click it in the menu bar or
+on the desktop), silences it until you quit the app. With an `audio`
+feed of `"source": "output"`, the widget does not hear its own sounds.
+A widget only in the menu bar sounds only while its panel is open, and
+a desktop window that is covered makes no sound.
+**Not heard yet:** see [Widgets on your Mac](mac.md#what-has-and-has-not-been-checked).
 
 ### A feed
 

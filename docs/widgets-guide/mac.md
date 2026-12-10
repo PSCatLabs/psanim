@@ -423,6 +423,12 @@ misbehave:
   tested, but never started: nobody has seen its permission prompt or
   watched the bars follow music in headphones.
   `hosts/macos/examples/visualizer-output.json` is the config to try.
+- **Sound** (`"sound"` in the config). The timing and the mix are
+  tested offline, sample by sample, and the app ran with sound on at
+  volume 0, but nobody has listened to it: how loud the sounds are,
+  whether they keep time with the picture to the ear, Mute Sound, and a
+  widget not hearing its own sounds through `"source": "output"`.
+  `hosts/macos/examples/sound.json` (a metronome) is the config to try.
 - **The launch agent** above: the file is a valid property list
   (`plutil -lint`), but it has not been loaded at a login.
 - The exact wording of macOS's menu-bar settings, which changes between

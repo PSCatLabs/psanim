@@ -1,0 +1,35 @@
+%!PS
+% The sound-out demo for the macOS host (#476): a metronome at 60 beats a
+% minute, four to a bar. Each beat the step says `sound`: a knock on the
+% bar's first beat, a tick on the others, panned left and right in turn,
+% and the beat's dot and the wide bar under the dots flash white for a
+% tenth of a second from the same tick. Run it with examples/sound.json;
+% the flash and the sound start on the same tick, which is what a camera
+% or a microphone beside the screen compares (hosts/macos/README.md,
+% "Sound out").
+<< /Size [240 120] /Duration 3600 /FPS 60 /Background [0.08 0.09 0.12] >> animation
+/n 0 def        % ticks so far
+/beat 0 def     % beats so far
+/since 99 def   % ticks since the last beat
+/step {
+  /n n 1 add def
+  /since since 1 add def
+  n 60 mod 1 eq {
+    /beat beat 1 add def
+    /since 0 def
+    beat 4 mod 1 eq
+      { /knock << /Gain 0.7 /Pan beat 2 mod 2 mul 1 sub neg 0.5 mul >> sound }
+      { /tick << /Gain 0.5 /Pitch 2200 /Pan beat 2 mod 2 mul 1 sub neg 0.5 mul >> sound }
+    ifelse
+  } if
+} def
+/scene {
+  /lit since 6 lt def
+  0 1 3 {
+    /k exch def
+    k 1 add beat 1 sub 4 mod 1 add eq lit and { 1 setgray } { 0.3 setgray } ifelse
+    newpath 45 k 50 mul add 75 16 0 360 arc fill
+  } for
+  lit { 1 setgray } { 0.18 setgray } ifelse
+  20 22 200 18 rectfill
+} def
