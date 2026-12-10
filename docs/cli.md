@@ -171,15 +171,21 @@ Its frames are not flushed to the disk one by one (a full flush costs 4 to
 50 ms a file on macOS). While it renders, the new sequence sits beside the
 old one, so it needs room for both. Its frames are moved into the
 directory itself: an old frame that is a symlink is followed, but one that
-leads to another filesystem or to something not a regular file fails. A target that exists and is not a regular file
-(`/dev/null`) is written in place; a symlink is followed and stays a link.
+leads to a regular file on another filesystem fails. A target, or an old
+frame, that exists and is not a regular file (`/dev/null`, a FIFO) is
+written in place; a symlink is followed and stays a link.
 The directory must be writable (it was enough before that the file was).
 
 Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
 --sheet` runs stops the render (at once while frames are drawn; a video
 ffmpeg is still encoding is waited for and thrown away), removes its
 temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
-(a shell sees an interrupted command); a second Ctrl-C ends it at once. A
+(a shell sees an interrupted command); a second Ctrl-C ends it at once.
+Ctrl-C while a PNG sequence is being moved into place moves no further
+frame (those moved stay), and on Windows a rename waiting for a file
+another process holds stops waiting. Until the program has been read
+(`-` reads it from stdin), Ctrl-C ends the process at once: nothing has
+been written yet. A
 signal the run was started with ignored (`nohup`, a background job of a
 script) stays ignored. Tested on Unix with SIGINT and SIGTERM; the
 Windows handler (Ctrl-C and Ctrl-Break) is built but has not been run. A run killed outright (SIGKILL, a crash, power) can

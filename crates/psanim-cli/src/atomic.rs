@@ -17,7 +17,8 @@
 //! moved into place frame by frame when every frame is made
 //! ([`StagedDir`]); its frames are not synced one by one (a full sync costs
 //! 4 to 50 ms a file on macOS). After Ctrl-C nothing is committed
-//! ([`crate::interrupt`]).
+//! ([`crate::interrupt`]): no rename is tried again, and no further frame
+//! of a sequence is moved.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -114,7 +115,11 @@ fn temp_name(ext: &str) -> String {
 }
 
 fn refuse_if_interrupted() -> io::Result<()> {
-    if crate::interrupt::caught() {
+    refuse_if(crate::interrupt::caught())
+}
+
+fn refuse_if(stopped: bool) -> io::Result<()> {
+    if stopped {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "interrupted"));
     }
     Ok(())
@@ -176,9 +181,19 @@ impl StagedDir {
     }
 
     /// Move every file written into the target directory, in name order.
-    /// A frame that is a symlink there is followed, as [`Staged`] does.
+    /// A frame that is a symlink there is followed, as [`Staged`] does; one
+    /// that exists and is not a regular file (`/dev/null`, a FIFO) is
+    /// written in place, as [`Staged`] does, since a rename would replace
+    /// it (#510). After Ctrl-C no further frame is moved: those moved
+    /// already stay.
     pub fn commit(self) -> io::Result<()> {
-        refuse_if_interrupted()?;
+        self.commit_with(crate::interrupt::caught)
+    }
+
+    /// [`StagedDir::commit`], asking `stopped` before each frame (a test's
+    /// hook for Ctrl-C).
+    fn commit_with(self, stopped: impl Fn() -> bool) -> io::Result<()> {
+        refuse_if(stopped())?;
         let mut names = fs::read_dir(&self.tmp)?
             .map(|e| e.map(|e| e.file_name()))
             .collect::<io::Result<Vec<_>>>()?;
@@ -187,16 +202,32 @@ impl StagedDir {
             .iter()
             .map(|n| resolve(&self.target.join(n)))
             .collect::<io::Result<Vec<_>>>()?;
-        // A frame the user may not write is refused, as [`Staged`] does,
-        // before any frame is moved.
-        #[cfg(unix)]
+        // Whether each frame is written in place. A directory fails, and a
+        // frame the user may not write is refused, as [`Staged`] does,
+        // before any frame is moved. A target written in place is not
+        // opened here: a FIFO would wait for its reader twice.
+        let mut in_place = Vec::with_capacity(targets.len());
         for to in &targets {
-            if fs::metadata(to).is_ok() {
+            let existing = fs::metadata(to);
+            if existing.as_ref().is_ok_and(|m| m.is_dir()) {
+                return Err(io::Error::other(format!("{} is a directory", to.display())));
+            }
+            let special = existing.as_ref().is_ok_and(|m| !m.is_file());
+            #[cfg(unix)]
+            if existing.is_ok() && !special {
                 OpenOptions::new().write(true).open(to)?;
             }
+            in_place.push(special);
         }
-        for (name, to) in names.iter().zip(&targets) {
-            replace(&self.tmp.join(name), to)?;
+        for ((name, to), special) in names.iter().zip(&targets).zip(in_place) {
+            refuse_if(stopped())?;
+            let from = self.tmp.join(name);
+            if special {
+                let mut out = OpenOptions::new().write(true).truncate(true).open(to)?;
+                io::copy(&mut fs::File::open(&from)?, &mut out)?;
+            } else {
+                replace_with(&from, to, &stopped, || {})?;
+            }
         }
         Ok(())
     }
@@ -260,13 +291,20 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
 /// Rename `from` over `to`. On Windows the rename can fail for a moment
 /// when another process holds `to` open (without sharing delete) or is
 /// replacing it too, so it is tried again for a few seconds before it is
-/// called an error.
+/// called an error. Ctrl-C during those seconds stops the tries: nothing
+/// is moved after it (#510).
 pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    replace_with(from, to, || {})
+    replace_with(from, to, crate::interrupt::caught, || {})
 }
 
-/// [`replace`], calling `on_retry` before each wait (a test's hook).
-fn replace_with(from: &Path, to: &Path, mut on_retry: impl FnMut()) -> io::Result<()> {
+/// [`replace`], asking `stopped` before each try after the first, and
+/// calling `on_retry` before each wait (a test's hooks).
+fn replace_with(
+    from: &Path,
+    to: &Path,
+    stopped: impl Fn() -> bool,
+    mut on_retry: impl FnMut(),
+) -> io::Result<()> {
     let mut tries = 0u64;
     loop {
         match fs::rename(from, to) {
@@ -274,6 +312,7 @@ fn replace_with(from: &Path, to: &Path, mut on_retry: impl FnMut()) -> io::Resul
                 tries += 1;
                 on_retry();
                 std::thread::sleep(std::time::Duration::from_millis((5 * tries).min(50)));
+                refuse_if(stopped())?;
             }
             other => return other,
         }
@@ -417,14 +456,143 @@ mod tests {
         );
         assert!(fs::rename(&from, &to).is_err(), "the hold does not block");
         let mut retries = 0;
-        replace_with(&from, &to, || {
-            retries += 1;
-            drop(held.take());
-        })
+        replace_with(
+            &from,
+            &to,
+            || false,
+            || {
+                retries += 1;
+                drop(held.take());
+            },
+        )
         .unwrap();
         assert!(retries >= 1);
         assert_eq!(fs::read(&to).unwrap(), b"new");
         assert_eq!(names(&d), ["a.png"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Ctrl-C while a rename waits for a holder: the holder lets go and
+    /// the stop comes in the same wait, and the rename is not tried again,
+    /// so the target stays as it was (#510). Nothing but the retry hook
+    /// sets either, so the test waits on nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_being_retried_stops_on_ctrl_c() {
+        use std::cell::Cell;
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = dir("held-stop");
+        let (from, to) = (d.join("new.png"), d.join("a.png"));
+        fs::write(&from, b"new").unwrap();
+        fs::write(&to, b"old").unwrap();
+        // FILE_SHARE_READ only.
+        let mut held = Some(
+            OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&to)
+                .unwrap(),
+        );
+        assert!(fs::rename(&from, &to).is_err(), "the hold does not block");
+        let stop = Cell::new(false);
+        let err = replace_with(
+            &from,
+            &to,
+            || stop.get(),
+            || {
+                drop(held.take());
+                stop.set(true);
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::read(&to).unwrap(), b"old");
+        assert_eq!(fs::read(&from).unwrap(), b"new");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Ctrl-C part way through a sequence's commit: the frames moved stay,
+    /// the rest of the old sequence is left alone (#510).
+    #[test]
+    fn a_staged_directory_stops_moving_frames_on_ctrl_c() {
+        use std::cell::Cell;
+        let d = dir("stagedir-stop");
+        fs::write(d.join("frame_00000.png"), b"old0").unwrap();
+        fs::write(d.join("frame_00001.png"), b"old1").unwrap();
+        let s = StagedDir::create(&d).unwrap();
+        fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
+        fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
+        // Asked once before the commit and once before each frame: the
+        // stop comes after the first frame has moved.
+        let asked = Cell::new(0);
+        let err = s
+            .commit_with(|| {
+                asked.set(asked.get() + 1);
+                asked.get() > 2
+            })
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(names(&d), ["frame_00000.png", "frame_00001.png"]);
+        assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"new0");
+        assert_eq!(fs::read(d.join("frame_00001.png")).unwrap(), b"old1");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A frame name that is a FIFO is written in place, as a single output
+    /// is: it stays a FIFO and its reader gets the frame; the frame after it
+    /// is moved in as usual (#510). The reader is opened without blocking
+    /// before the commit, so the commit's open for writing never waits.
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_directory_writes_a_fifo_in_place() {
+        use std::io::Read;
+        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+        let d = dir("stagedir-fifo");
+        let fifo = d.join("frame_00000.png");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: mkfifo on a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+        let mut reader = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
+        let s = StagedDir::create(&d).unwrap();
+        fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
+        fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
+        let committed = s.commit();
+        let mut got = Vec::new();
+        let _ = reader.read_to_end(&mut got);
+        committed.unwrap();
+        assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        assert_eq!(got, b"new0");
+        assert_eq!(fs::read(d.join("frame_00001.png")).unwrap(), b"new1");
+        assert_eq!(names(&d), ["frame_00000.png", "frame_00001.png"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A frame name that is a symlink to `/dev/null` (another filesystem, a
+    /// device) is written through in place: the link stays, and the
+    /// commit does not fail part way after earlier frames moved (#510).
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_directory_writes_through_a_link_to_a_device() {
+        let d = dir("stagedir-devnull");
+        fs::write(d.join("frame_00000.png"), b"old0").unwrap();
+        std::os::unix::fs::symlink("/dev/null", d.join("frame_00001.png")).unwrap();
+        let s = StagedDir::create(&d).unwrap();
+        fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
+        fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
+        fs::write(s.path().join("frame_00002.png"), b"new2").unwrap();
+        s.commit().unwrap();
+        let link = fs::symlink_metadata(d.join("frame_00001.png")).unwrap();
+        assert!(link.file_type().is_symlink());
+        assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"new0");
+        assert_eq!(fs::read(d.join("frame_00002.png")).unwrap(), b"new2");
+        assert_eq!(
+            names(&d),
+            ["frame_00000.png", "frame_00001.png", "frame_00002.png"]
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 

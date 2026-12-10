@@ -171,13 +171,9 @@ fn main() -> ExitCode {
         return mcp::run(rest);
     }
     // The commands that write outputs stop cleanly on Ctrl-C: no temporary
-    // file is left and no target is touched (#449).
-    let writes = match command.as_str() {
-        "frame" | "sheet" | "render" => true,
-        "catalog" => rest.iter().any(|a| a == "--sheet"),
-        _ => false,
-    };
-    if writes {
+    // file is left and no target is touched (#449). `frame`, `sheet` and
+    // `render` catch it once their program is read ([`program`]).
+    if command == "catalog" && rest.iter().any(|a| a == "--sheet") {
         interrupt::install();
     }
     let result = match command.as_str() {
@@ -334,6 +330,17 @@ fn range(c: &Common, meta: &Meta) -> Result<(u64, u64), Fail> {
     Ok((first, end))
 }
 
+/// The program of a command that writes outputs, and from here on Ctrl-C
+/// stops the run cleanly (#449). Not before: a program read from stdin
+/// (`-`) is waited for in a read that a caught signal does not end, and
+/// until it is read there is nothing to clean up, so Ctrl-C ends the
+/// process at once there, as it always did (#510).
+fn program(c: &Common) -> Result<(PathBuf, String), Fail> {
+    let read = c.source().map_err(usage)?;
+    interrupt::install();
+    Ok(read)
+}
+
 fn cmd_info(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &[])?;
     let (path, source) = c.source().map_err(usage)?;
@@ -395,7 +402,7 @@ fn cmd_info(rest: &[String]) -> Result<(), Fail> {
 
 fn cmd_frame(rest: &[String]) -> Result<(), Fail> {
     let c = parse(rest, &["at", "frame"])?;
-    let (path, source) = c.source().map_err(usage)?;
+    let (path, source) = program(&c)?;
     let mut movie = Movie::load(&source, &c.options(Scale::Factor(1.0)).map_err(usage)?)?;
     let meta = movie.meta().clone();
     let frames = select_frames(&c, &meta, 1)?;
@@ -465,7 +472,7 @@ fn cmd_sheet(rest: &[String]) -> Result<(), Fail> {
             "at", "frame", "count", "from", "to", "cols", "thumb", "seam",
         ],
     )?;
-    let (path, source) = c.source().map_err(usage)?;
+    let (path, source) = program(&c)?;
     let thumb: u32 = c.extra_num("thumb").map_err(usage)?.unwrap_or(320);
     // Render at thumbnail size directly unless a size was asked for: a
     // sheet is a preview, and small frames are fast.
@@ -581,7 +588,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "thumb",
         ],
     )?;
-    let (path, source) = c.source().map_err(usage)?;
+    let (path, source) = program(&c)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
     if c.has("poster-at") && !c.has("poster") {
         return Err(usage("--poster-at needs --poster FILE.png"));
