@@ -99,6 +99,13 @@ final class Surface {
     /// frame of its own: the engine draws it only if the movie reads it.
     var pointerOnScreen: (() -> (point: CGPoint, picture: CGRect)?)?
     private var pointerRec = PointerRecorder()
+    /// This is the surface of its widget that sounds (#476): each frame's
+    /// sounds are read and passed to `onSounds`.
+    var soundOn = false
+    /// Each frame drawn while `soundOn`: its sounds (often none), its movie
+    /// time and the surface's frame interval (seconds), on the main thread
+    /// as its picture is put up.
+    var onSounds: (([SoundEvent], Double, Double) -> Void)?
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
@@ -307,6 +314,8 @@ final class Surface {
         // worker, an image that could not be made), so render.
         let showingFrame = lastPixels != nil
         let wantReads = watchReads
+        let wantSounds = soundOn
+        let interval = 1 / p.fps
         queue.async { [weak self] in
             for (k, t, v) in readings { movie.recordSignal(k, at: t, v) }
             if let prefix {
@@ -337,6 +346,7 @@ final class Surface {
             var result: Result<(Frame, CGImage), MovieError>
             var poisoned = false
             var reads: FrameReadSummary?
+            var sounds: [SoundEvent] = []
             var renderMs = 0.0, imageMs = 0.0
             do {
                 let t0 = CACurrentMediaTime()
@@ -344,6 +354,7 @@ final class Surface {
                 let t1 = CACurrentMediaTime()
                 renderMs = (t1 - t0) * 1000
                 if wantReads { reads = FrameReadSummary(json: movie.frameReads()) }
+                if wantSounds { sounds = SoundEvent.parse(movie.sounds()) }
                 if template { f.pixels = Images.templatePixels(f) }
                 let img = Images.image(f)
                 imageMs = (CACurrentMediaTime() - t1) * 1000
@@ -379,10 +390,13 @@ final class Surface {
                     // nothing is redrawn and nothing can flicker.
                     if frame.pixels == self.lastPixels {
                         self.framesUnchanged += 1
-                        return
+                    } else {
+                        self.lastPixels = frame.pixels
+                        self.onImage?(img, frame, nil)
                     }
-                    self.lastPixels = frame.pixels
-                    self.onImage?(img, frame, nil)
+                    // Its sounds, timed from now: the picture is up (every
+                    // frame, for the timing stats, with sounds or none).
+                    if self.soundOn { self.onSounds?(sounds, at, interval) }
                 case .failure(let e):
                     if e.kind == "timeout" || poisoned {
                         // Dropped, and closed on the queue, not here.

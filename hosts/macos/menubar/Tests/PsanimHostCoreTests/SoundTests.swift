@@ -1,0 +1,380 @@
+// Sound out (#476): the config, the sounds a frame made, when each plays,
+// and the mix, rendered offline and measured to the sample. Nothing here
+// opens an audio device: the mixer is called directly, and the engine
+// test runs AVAudioEngine in its offline manual rendering mode.
+import AVFoundation
+import Foundation
+import os
+import Testing
+@testable import PsanimHostCore
+
+private func widget(_ sound: String) throws -> WidgetConfig {
+    let json = "{\"widgets\": [{\"name\": \"w\", \"entry\": \"clock-digital\"\(sound)}]}"
+    return try HostConfig.parse(Data(json.utf8), baseDirectory: URL(fileURLWithPath: "/tmp/cfg")).widgets[0]
+}
+
+@Test func soundIsOffByDefault() throws {
+    let w = try widget("")
+    #expect(w.sound == SoundConfig())
+    #expect(!w.sound.on)
+    #expect(w.sound.volume == 0.6)
+}
+
+@Test func soundConfigReadsItsKeys() throws {
+    let w = try widget(", \"sound\": {\"on\": true, \"volume\": 0.25, \"sounds\": {\"thud\": \"thud.wav\", \"pin\": \"/a/pin.aif\"}}")
+    #expect(w.sound.on)
+    #expect(w.sound.volume == 0.25)
+    let host = HostConfig(widgets: [w], baseDirectory: URL(fileURLWithPath: "/tmp/cfg"))
+    let urls = host.soundFileURLs(w)
+    #expect(urls["thud"]?.path == "/tmp/cfg/thud.wav")
+    #expect(urls["pin"]?.path == "/a/pin.aif")
+    #expect(host.anySound)
+    #expect(!HostConfig(widgets: [try widget("")], baseDirectory: URL(fileURLWithPath: "/")).anySound)
+}
+
+@Test func theMetronomeExampleSounds() throws {
+    let examples = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("examples")
+    let c = try HostConfig.load(examples.appendingPathComponent("sound.json"))
+    #expect(c.widgets.map(\.name) == ["metronome"])
+    #expect(c.widgets[0].sound == SoundConfig(on: true, volume: 0.6))
+    #expect(FileManager.default.fileExists(atPath: c.sourceURL(c.widgets[0])!.path))
+}
+
+@Test func soundConfigRefusesBadValues() {
+    #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"volume\": 1.5}") }
+    #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"volume\": -0.1}") }
+    #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"sounds\": {\"thud\": \"\"}}") }
+    #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"on\": \"yes\"}") }
+}
+
+@Test func soundsParseFromTheLibrarysJSON() {
+    let s = SoundEvent.parse(#"[{"catchup":false,"name":"thud","opts":{"Gain":0.5,"Pan":-0.5,"Pitch":660},"t":0.4},{"catchup":true,"name":"tick","opts":{},"t":0.45}]"#)
+    #expect(s.count == 2)
+    #expect(s[0] == SoundEvent(t: 0.4, name: "thud", opts: ["Gain": 0.5, "Pan": -0.5, "Pitch": 660], catchup: false))
+    #expect(s[1].catchup)
+    // Keys in order, no Pan: one buffer for every pan.
+    #expect(s[0].voiceOptionsJSON == #"{"Gain":0.5,"Pitch":660}"#)
+    #expect(s[0].pan == -0.5)
+    #expect(s[1].voiceOptionsJSON == "{}")
+    #expect(SoundEvent.parse("[]").isEmpty)
+    #expect(SoundEvent.parse("").isEmpty)
+    #expect(SoundEvent.parse("not json").isEmpty)
+    #expect(SoundEvent.parse(#"[{"name":"x"},{"t":1,"name":"ok"}]"#) == [SoundEvent(t: 1, name: "ok")])
+}
+
+// MARK: timing
+
+@Test func aSoundPlaysOneIntervalAfterItsTickFromThePicture() {
+    // 30 fps: D = 1/30. A tick at the frame's own time plays one frame
+    // after the picture; one a frame earlier plays with it.
+    let d = 1.0 / 30
+    #expect(SoundTiming.playTime(t: 2, frameTime: 2, shown: 100, interval: d) == 100 + d)
+    #expect(abs(SoundTiming.playTime(t: 2 - d, frameTime: 2, shown: 100, interval: d)! - 100) < 1e-12)
+    // Never before the picture, nor more than a frame after it.
+    #expect(SoundTiming.playTime(t: 1.9, frameTime: 2, shown: 100, interval: d) == 100)
+    #expect(SoundTiming.playTime(t: 2.5, frameTime: 2, shown: 100, interval: d) == 100 + d)
+}
+
+@Test func aFramesTicksKeepTheirSpacing() {
+    // A surface drawing 15 frames a second over a movie of 60 ticks: four
+    // ticks a frame, each sound 1/60 s after the last (D is the surface's
+    // interval, not the tick's).
+    let d = 1.0 / 15
+    let tF = 1.0
+    let ticks = (0..<4).map { tF - Double($0) / 60 }.reversed()
+    let times = ticks.map { SoundTiming.playTime(t: $0, frameTime: tF, shown: 50, interval: d)! }
+    for i in 1..<times.count { #expect(abs(times[i] - times[i - 1] - 1.0 / 60) < 1e-9) }
+    #expect(times.allSatisfy { $0 >= 50 && $0 <= 50 + d })
+}
+
+@Test func staleAndCatchUpSoundsAreDropped() {
+    let d = 1.0 / 30
+    // Woken after 3 s asleep: the ticks of those 3 s run in one frame. Only
+    // the last 0.25 s sound, and at once, not after the gap.
+    let sounds = stride(from: 0.0, through: 3.0, by: 0.1).map { SoundEvent(t: 10 + $0, name: "tick") }
+    let (play, dropped) = SoundTiming.schedule(sounds, frameTime: 13, shown: 500, interval: d)
+    #expect(play.map(\.0.t).allSatisfy { 13 - $0 <= 0.25 })
+    #expect(play.count == 3)
+    #expect(dropped == sounds.count - 3)
+    #expect(play.allSatisfy { $0.1 >= 500 && $0.1 <= 500 + d })
+    // Catch-up sounds are replays: never played, not counted as dropped.
+    let c = SoundTiming.schedule([SoundEvent(t: 13, name: "tick", catchup: true)], frameTime: 13, shown: 500, interval: d)
+    #expect(c.play.isEmpty && c.dropped == 0)
+    // A widget drawing twice a second still sounds its frame's ticks.
+    #expect(SoundTiming.playTime(t: 12.6, frameTime: 13, shown: 500, interval: 0.5) != nil)
+    #expect(SoundTiming.playTime(t: 12.4, frameTime: 13, shown: 500, interval: 0.5) == nil)
+}
+
+@Test func statsCountAndMeasure() {
+    var s = SoundStats()
+    s.frame(shown: 10, frameTime: 1, plays: [10.01, 10.03], dropped: 1)
+    s.frame(shown: 10.035, frameTime: 1 + 1.0 / 30, plays: [], dropped: 0)
+    s.frame(shown: 10.065, frameTime: 1 + 2.0 / 30, plays: [10.05 + 0.03], dropped: 0)
+    let line = s.take()
+    #expect(line == "sound played 3 dropped 1 after picture mean 18.3 max 30.0 ms frame jitter mean 2.5 max 3.3 ms", "\(line)")
+    #expect(s.take() == "sound played 0 dropped 0")
+}
+
+// MARK: the mixer, offline
+
+private let rate = 48_000.0
+
+/// Render `seconds` of the mix from host time `t0` in blocks of `block`.
+/// `keep`: the buffers scheduled, alive until the mix is made.
+private func mix(_ m: SoundMixer, from t0: Double, seconds: Double, block: Int = 512, keep: [VoiceBuffer] = [])
+    -> (l: [Float], r: [Float])
+{
+    defer { withExtendedLifetime(keep) {} }
+    let n = Int(seconds * rate)
+    var l = [Float](repeating: 0, count: n), r = l
+    var i = 0
+    let bl = UnsafeMutablePointer<Float>.allocate(capacity: block), br = UnsafeMutablePointer<Float>.allocate(capacity: block)
+    defer { bl.deallocate(); br.deallocate() }
+    while i < n {
+        let k = min(block, n - i)
+        m.render(left: bl, right: br, frames: k, time: t0 + Double(i) / rate)
+        for j in 0..<k { l[i + j] = bl[j]; r[i + j] = br[j] }
+        i += k
+    }
+    return (l, r)
+}
+
+private func firstSound(_ x: [Float], from: Int = 0) -> Int? {
+    (from..<x.count).first { x[$0] != 0 }
+}
+
+@Test func aVoiceStartsOnItsSample() {
+    let m = SoundMixer(rate: rate)
+    let click = VoiceBuffer([1, 0.5, 0.25])
+    m.schedule(click, at: 1000.010)       // 480 samples in, across blocks of 512
+    m.schedule(click, at: 1000.0125)      // 600: in the second block
+    let (l, r) = mix(m, from: 1000, seconds: 0.05, keep: [click])
+    let g = Float(cos(Double.pi / 4))     // centre: −3 dB a side
+    #expect(firstSound(l) == 480)
+    #expect(abs(l[480] - g) < 1e-6 && abs(l[481] - 0.5 * g) < 1e-6 && abs(l[482] - 0.25 * g) < 1e-6)
+    #expect(firstSound(l, from: 483) == 600)
+    #expect(l == r)
+    #expect(m.voicesPlaying == 0)
+}
+
+@Test func aVoiceRunsAcrossBlocksUnbroken() {
+    let m = SoundMixer(rate: rate)
+    let ramp = VoiceBuffer((0..<2000).map { Float($0) / 4000 })
+    m.schedule(ramp, at: 7.001, pan: -1)   // 48 samples in; left only
+    let (l, r) = mix(m, from: 7, seconds: 0.06, block: 256, keep: [ramp])
+    for i in 0..<2000 { #expect(abs(l[48 + i] - Float(i) / 4000) < 1e-6) }
+    #expect(r.allSatisfy { $0 == 0 })
+    #expect(l[48 + 2000] == 0)
+}
+
+@Test func panGainAndVolume() {
+    let one = VoiceBuffer([Float](repeating: 0.5, count: 100))
+    let m = SoundMixer(rate: rate, volume: 0.5)
+    m.schedule(one, at: 0, gain: 0.5, pan: 1)
+    var (l, r) = mix(m, from: 0, seconds: 0.01, keep: [one])
+    #expect(abs(r[0] - 0.125) < 1e-6)
+    #expect(abs(l[0]) < 1e-6)
+    // Volume 0: exact silence.
+    m.setVolume(0)
+    m.schedule(one, at: 0.01)
+    (l, r) = mix(m, from: 0.01, seconds: 0.01, keep: [one])
+    #expect(l.allSatisfy { $0 == 0 } && r.allSatisfy { $0 == 0 })
+}
+
+@Test func aLateVoicePlaysWholeAtOnce() {
+    let m = SoundMixer(rate: rate)
+    let b = VoiceBuffer([1, 1, 1])        // kept alive by the caller, as `schedule` asks
+    m.schedule(b, at: 4.9, pan: -1)       // 0.1 s before the buffer
+    m.schedule(b, at: 5.0005, pan: -1)    // on time
+    let (l, _) = mix(m, from: 5, seconds: 0.002, block: 48, keep: [b])
+    #expect(Array(l[0..<4]) == [1, 1, 1, 0], "\(Array(l[0..<4]))")
+    // Counted, and handed over at the next render's lock.
+    let t = m.takeTiming()
+    #expect(t.late == 1 && t.onTime == 1 && abs(t.lateMax - 0.1) < 1e-9)
+    #expect(t.hostTimed > 0 && t.guessed == 0)
+    #expect(VoiceBuffer([]).count == 0)
+}
+
+@Test func theMixerKeepsABufferUntilItsVoiceIsOver() {
+    // The caller lets go at once; the mixer holds it until the audio
+    // thread hands the voice back, and `collect` releases it.
+    let m = SoundMixer(rate: rate)
+    weak var gone: VoiceBuffer?
+    do {
+        let b = VoiceBuffer([Float](repeating: 0.25, count: 1000))
+        gone = b
+        m.schedule(b, at: -5, pan: -1)    // long overdue: plays whole, at once
+    }
+    #expect(gone != nil)
+    let (l, _) = mix(m, from: 0, seconds: 0.03, block: 256)   // ends in the 4th block
+    #expect(l[0..<1000].allSatisfy { $0 == 0.25 } && l[1000] == 0)
+    #expect(gone != nil)               // over, handed back, not yet released
+    m.collect()
+    #expect(gone == nil)
+    // A voice that gives way, and one still pending at the end, are let go too.
+    weak var pending: VoiceBuffer?
+    do {
+        let b = VoiceBuffer([1])
+        pending = b
+        m.schedule(b, at: 100)
+    }
+    m.reset()
+    #expect(pending == nil)
+    #expect(m.leakedBuffers == 0)
+}
+
+@Test func theLeadIsTheRendersHeadStartAndABuffer() {
+    let m = SoundMixer(rate: rate)
+    #expect(m.lead == 0.025)               // before any render
+    let l = UnsafeMutablePointer<Float>.allocate(capacity: 512), r = UnsafeMutablePointer<Float>.allocate(capacity: 512)
+    defer { l.deallocate(); r.deallocate() }
+    m.render(left: l, right: r, frames: 512, time: 1, ahead: 0.0116)
+    #expect(abs(m.lead - (0.0116 + 512 / rate + 0.002)) < 1e-9)
+    m.render(left: l, right: r, frames: 512, time: 1, ahead: 0.5)
+    #expect(m.lead == 0.06)
+}
+
+@Test func atMostThirtyTwoVoicesAndTheMixIsClipped() {
+    let m = SoundMixer(rate: rate)
+    let dc = VoiceBuffer([Float](repeating: 0.01, count: 4800))
+    for i in 0..<40 { m.schedule(dc, at: 2 + Double(i) / rate, pan: -1) }
+    let (l, _) = mix(m, from: 2, seconds: 0.05, keep: [dc])
+    // 40 starts a sample apart: never more than 32 sounding.
+    #expect(l.max()! <= 0.32 + 1e-5)
+    #expect(abs(l[100] - 0.32) < 1e-5)
+    let loud = SoundMixer(rate: rate)
+    let b = VoiceBuffer([0.9])
+    for _ in 0..<4 { loud.schedule(b, at: 0, pan: -1) }
+    #expect(mix(loud, from: 0, seconds: 0.001, keep: [b]).l[0] == 1)
+}
+
+/// Frames shown at `fps` (each `jitter(k)` late), ticks at 60 a second,
+/// a sound every `every` ticks: the onsets in the mix.
+private func stream(fps: Double, every: Int, jitter: (Int) -> Double) -> [Double] {
+    let m = SoundMixer(rate: rate)
+    let click = VoiceBuffer([1])
+    let d = 1 / fps
+    var tick = 0
+    let start = 100.0
+    for k in 1...Int(2 * fps) {
+        let tF = Double(k) * d
+        var sounds: [SoundEvent] = []
+        while Double(tick + 1) / 60 <= tF + 1e-9 {
+            tick += 1
+            if tick % every == 0 { sounds.append(SoundEvent(t: Double(tick) / 60, name: "click")) }
+        }
+        let shown = start + tF + jitter(k)
+        for (_, at) in SoundTiming.schedule(sounds, frameTime: tF, shown: shown, interval: d).play {
+            m.schedule(click, at: at, pan: -1)
+        }
+    }
+    let (l, _) = mix(m, from: start, seconds: 2.5, keep: [click])
+    return l.indices.filter { l[$0] != 0 }.map { Double($0) / rate }
+}
+
+@Test func aStreamOfHitsKeepsItsRhythm() {
+    // Twelve hits a second over 15 fps: some frames carry one, some two.
+    let even = stream(fps: 15, every: 5, jitter: { _ in 0 })
+    #expect(even.count >= 23)
+    let gaps = zip(even.dropFirst(), even).map { $0 - $1 }
+    // Even presentation: every gap is 1/12 s to the sample.
+    #expect(gaps.allSatisfy { abs($0 - 1.0 / 12) <= 1 / rate })
+    // Frames shown up to 4 ms late at random: the gaps move by the
+    // jitter at most (the formula is anchored to each frame).
+    var g = SystemRandomNumberGenerator()
+    let late = (0...40).map { _ in Double.random(in: 0...0.004, using: &g) }
+    let jittered = stream(fps: 15, every: 5, jitter: { late[$0] })
+    let jg = zip(jittered.dropFirst(), jittered).map { $0 - $1 }
+    #expect(jg.allSatisfy { abs($0 - 1.0 / 12) <= 0.004 + 1 / rate })
+}
+
+@Test func resampleKeepsTheLengthInTime() {
+    let x = (0..<441).map { Float($0) }
+    let y = resample(x, from: 44_100, to: 48_000)
+    #expect(y.count == 480)
+    #expect(y[0] == 0)
+    #expect(abs(y[240] - 220.5) < 1e-3)
+    #expect(resample(x, from: 48_000, to: 48_000) == x)
+}
+
+// MARK: the engine, offline
+
+@Test func soundOutMixesThroughTheEngineOffline() throws {
+    let engine = AVAudioEngine()
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    // Before touching the engine's nodes: no device is opened.
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+    let base = 2000.0
+    let made = OSAllocatedUnfairLock(initialState: [String]())
+    let out = SoundOut(
+        config: SoundConfig(on: true, volume: 1), files: [:], label: "test",
+        voice: { name, opts, r in
+            made.withLock { $0.append("\(name) \(opts) \(formatNumber(r))") }
+            return name == "tick" ? .success([0.5, 0.25]) : .failure(.init("no voice \(name)"))
+        },
+        clock: { ts in (base + ts.pointee.mSampleTime / rate, true) }, lead: 0)
+    let warned = OSAllocatedUnfairLock(initialState: [String]())
+    out.warn = { m in warned.withLock { $0.append(m) } }
+    #expect(out.attach(to: engine, rate: rate) == nil)
+    try engine.start()
+    defer { engine.stop() }
+    let tick = SoundEvent(t: 0, name: "tick", opts: ["Gain": 0.5, "Pan": -1])
+    out.play([(tick, base + 0.1), (SoundEvent(t: 0, name: "boing"), base + 0.1),
+              (SoundEvent(t: 0, name: "tick", opts: ["Gain": 0.5, "Pan": 1]), base + 0.2)])
+    out.flush()
+    let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512)!
+    var l: [Float] = [], r: [Float] = []
+    while l.count < Int(0.25 * rate) {
+        #expect(try engine.renderOffline(512, to: buf) == .success)
+        let n = Int(buf.frameLength)
+        l += UnsafeBufferPointer(start: buf.floatChannelData![0], count: n)
+        r += UnsafeBufferPointer(start: buf.floatChannelData![1], count: n)
+    }
+    #expect(firstSound(l) == 4800)
+    #expect(abs(l[4800] - 0.5) < 1e-6 && abs(l[4801] - 0.25) < 1e-6)
+    #expect(firstSound(r) == 9600)
+    // One voice made for both pans, the unknown one said once.
+    #expect(made.withLock { $0 } == ["tick {\"Gain\":0.5} 48000", "boing {} 48000"])
+    #expect(out.cachedVoices == 1)
+    #expect(warned.withLock { $0 } == ["sound boing: no voice boing; not played"])
+}
+
+@Test func soundOutPlaysAMappedFileResampled() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("psanim-sound-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("pin.wav")
+    // 0.1 s of 0.5 at 44.1 kHz.
+    let fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+    let pcm = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 4410)!
+    pcm.frameLength = 4410
+    for i in 0..<4410 { pcm.floatChannelData![0][i] = 0.5 }
+    do {
+        let f = try AVAudioFile(forWriting: url, settings: fmt.settings)
+        try f.write(from: pcm)
+    }
+    let engine = AVAudioEngine()
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+    let out = SoundOut(config: SoundConfig(on: true, volume: 1, sounds: ["pin": "pin.wav"]), files: ["pin": url],
+                       label: "file", voice: { _, _, _ in .failure(.init("not a voice")) },
+                       clock: { ts in (ts.pointee.mSampleTime / rate, true) }, lead: 0)
+    #expect(out.attach(to: engine, rate: rate) == nil)
+    try engine.start()
+    defer { engine.stop() }
+    out.play([(SoundEvent(t: 0, name: "pin", opts: ["Gain": 0.5, "Pan": -1]), 0.01)])
+    out.flush()
+    let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512)!
+    var l: [Float] = []
+    while l.count < Int(0.2 * rate) {
+        _ = try engine.renderOffline(512, to: buf)
+        l += UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength))
+    }
+    let on = l.indices.filter { l[$0] != 0 }
+    #expect(on.first == 480)
+    // 0.1 s at 48 kHz (resampled), at the sound's gain.
+    #expect(abs(on.count - 4800) <= 1)
+    #expect(abs(l[1000] - 0.25) < 1e-6)
+}

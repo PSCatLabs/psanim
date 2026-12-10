@@ -19,6 +19,14 @@ import PsanimHostCore
 
 @available(macOS 14.2, *)
 final class SystemOutputTap {
+    /// Leave this process's own output out of the tap, so a widget that
+    /// plays sounds does not hear them as onsets (#476).
+    private let excludeSelf: Bool
+
+    init(excludeSelf: Bool = false) {
+        self.excludeSelf = excludeSelf
+    }
+
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var proc: AudioDeviceIOProcID?
@@ -74,7 +82,16 @@ final class SystemOutputTap {
     }
 
     private func open(sink: SampleQueue, prepare: (Double) -> Void) -> String? {
-        let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        var excluded: [AudioObjectID] = []
+        if excludeSelf {
+            if let me = Self.ownProcessObject() {
+                excluded = [me]
+            } else {
+                FileHandle.standardError.write(Data(
+                    "psanim-menubar: system output: this process has no Core Audio process object; its own sounds are tapped too\n".utf8))
+            }
+        }
+        let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
         desc.name = "psanim system output"
         desc.isPrivate = true
         desc.muteBehavior = .unmuted
@@ -187,6 +204,20 @@ final class SystemOutputTap {
             return true
         }
         return false
+    }
+
+    /// This process's Core Audio process object, for the tap to leave out;
+    /// nil when Core Audio does not know it.
+    static func ownProcessObject() -> AudioObjectID? {
+        var pid = getpid()
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var id = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let st = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &addr, UInt32(MemoryLayout<pid_t>.size), &pid, &size, &id)
+        return st == noErr && id != kAudioObjectUnknown ? id : nil
     }
 
     /// The default output device's UID, and whether it has input streams.

@@ -59,6 +59,11 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var fileFeeds: [String: FileFeedState] = [:]
     private var filePollers: [FilePoller] = []
     private var events = EventLog()
+    /// The widget's sound out (#476), when its config turns sound on; one
+    /// surface at a time sounds (`tick`). Muted from a menu, for the session.
+    private var soundOut: SoundOut?
+    private(set) var muted = false
+    private var soundStats = SoundStats()
 
     /// `deskIndex`: this widget's place among the desktop widgets.
     init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn) {
@@ -86,7 +91,9 @@ final class Widget: NSObject, NSPopoverDelegate {
                 // The bank's size is a constant signal; the rest are recorded per row.
                 recorded.remove(name)
                 signals["\(name).bands"] = Double(feed.bands)
-                let a = AudioFeed(name: name, config: feed, fileURL: host.feedFileURL(feed), widget: config.name)
+                // A widget that plays sounds is not heard by the system output's tap.
+                let a = AudioFeed(name: name, config: feed, fileURL: host.feedFileURL(feed), widget: config.name,
+                                  excludeSelf: host.anySound)
                 a.onReadings = { [weak self] rows, onsets in self?.audioReadings(rows, onsets) }
                 a.onStatus = { [weak self] why in self?.audioStatus(name, why) }
                 audioFeed = a
@@ -133,6 +140,13 @@ final class Widget: NSObject, NSPopoverDelegate {
             let box = w.convertToScreen(button.convert(button.bounds, to: nil))
             return (NSEvent.mouseLocation, DesktopGeometry.centred(size, in: box))
         }
+        if config.sound.on {
+            let name = config.name
+            let out = SoundOut(config: config.sound, files: host.soundFileURLs(config), label: name,
+                               voice: { Movie.voice($0, $1, rate: $2) }, clock: SoundOut.hostClock)
+            out.warn = { m in FileHandle.standardError.write(Data("psanim-menubar: \(name): \(m)\n".utf8)) }
+            soundOut = out
+        }
         buildPanel()
         if let bar {
             let px = barHeightPx()
@@ -146,6 +160,8 @@ final class Widget: NSObject, NSPopoverDelegate {
             d.fullScreenItems = { [weak self, weak d] in
                 self?.fullScreenMenuItems(defaultScreen: d?.window.screen) ?? []
             }
+            d.soundItems = { [weak self] in self?.soundMenuItems() ?? [] }
+            d.surface.onSounds = { [weak self] s, t, i in self?.sounds(s, frameTime: t, interval: i) }
             desk = d
         }
     }
@@ -186,6 +202,12 @@ final class Widget: NSObject, NSPopoverDelegate {
             if !waveMade { waveBanks = audioFeed?.wave(); waveMade = true }
             return waveBanks
         }
+        // The one surface that sounds: the one being used (full screen, the
+        // open panel, else the desktop window); the menu bar's never does.
+        let sounding: Surface? = soundOut?.running == true
+            ? fullScreen?.surface ?? (popover.isShown ? panel : nil) ?? desk.flatMap { $0.hidden ? nil : $0.surface }
+            : nil
+        for s in [bar, panel, desk?.surface, fullScreen?.surface].compactMap({ $0 }) { s.soundOn = s === sounding }
         if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
             bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events,
                      texts: txt)
@@ -231,7 +253,41 @@ final class Widget: NSObject, NSPopoverDelegate {
         pollers.forEach { $0.start() }
         systemPollers.forEach { $0.start() }
         filePollers.forEach { $0.start() }
+        // The sound out first: this process is then known to Core Audio
+        // when the output tap looks for it to leave out.
+        if !muted { startSound() }
         audioFeed?.start()
+    }
+
+    // MARK: sound
+
+    private func startSound() {
+        guard let out = soundOut, let why = out.start() else { return }
+        FileHandle.standardError.write(Data("psanim-menubar: \(config.name): sound: \(why)\n".utf8))
+    }
+
+    /// A frame of the sounding surface, as its picture goes up, and its
+    /// sounds: each at its time on the sound out's clock (docs/audio.md, "Live").
+    private func sounds(_ s: [SoundEvent], frameTime: Double, interval: Double) {
+        guard let out = soundOut, out.running, !muted else { return }
+        let shown = CACurrentMediaTime()
+        let (play, dropped) = SoundTiming.schedule(s, frameTime: frameTime, shown: shown, interval: interval)
+        soundStats.frame(shown: shown, frameTime: frameTime, plays: play.map(\.1), dropped: dropped)
+        out.play(play)
+    }
+
+    /// "Mute Sound", for a widget whose config turns sound on.
+    func soundMenuItems() -> [NSMenuItem] {
+        guard soundOut != nil else { return [] }
+        let i = NSMenuItem(title: "Mute Sound", action: #selector(toggleMute), keyEquivalent: "")
+        i.target = self
+        i.state = muted ? .on : .off
+        return [i]
+    }
+
+    @objc private func toggleMute() {
+        muted.toggle()
+        if muted { soundOut?.stop() } else { startSound() }
     }
 
     /// Stopped (sleep, a screen lock): the widget's clock runs on, so the
@@ -243,6 +299,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         systemPollers.forEach { $0.stop() }
         filePollers.forEach { $0.stop() }
         audioFeed?.stop()
+        soundOut?.stop()
     }
 
     /// A file feed's poll: its new lines, read at `wall` (seconds since
@@ -444,6 +501,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         show.isEnabled = anyHidden?() ?? false
         menu.addItem(show)
         for i in fullScreenMenuItems(defaultScreen: nil) { menu.addItem(i) }
+        for i in soundMenuItems() { menu.addItem(i) }
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit psanim", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         quit.target = NSApp
@@ -511,6 +569,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             updateStatus()
         }
         f.onImage = { [weak self] _ in self?.updateStatus() }
+        f.surface.onSounds = { [weak self] s, t, i in self?.sounds(s, frameTime: t, interval: i) }
         f.drawWhenOccluded = fullScreenWhenOccluded
         fullScreen = f
         onFullScreenChange?()
@@ -529,6 +588,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             let p = Surface(kind: .panel, widget: config, host: host,
                             heightPx: Int((panelHeightPoints * scale).rounded()))
             p.onImage = { [weak self] img, _, err in self?.showPanel(img, err) }
+            p.onSounds = { [weak self] s, t, i in self?.sounds(s, frameTime: t, interval: i) }
             p.pointerOnScreen = { [weak self] in
                 guard let v = self?.panelImage, let w = v.window, let size = v.image?.size else { return nil }
                 let box = w.convertToScreen(v.convert(v.bounds, to: nil))
@@ -605,10 +665,22 @@ final class Widget: NSObject, NSPopoverDelegate {
             audioPart = "; audio rows \(rows) newest \(age) ago"
         }
         let fullPart = fullScreen.map { "; \($0.stats()) \(s($0.surface))" } ?? ""
+        let soundPart = soundOut.map { out -> String in
+            var part = "; \(out.running ? "" : "(stopped) ")\(soundStats.take())"
+            // Where the mixer put them: on their sample, or late at a
+            // buffer's start; and how far ahead of now a buffer is heard.
+            if let (m, lead) = out.takeTiming(), m.onTime + m.late > 0 || m.hostTimed + m.guessed > 0 {
+                if let lead { part += String(format: " lead %.1f ms", lead * 1000) }
+                part += String(format: " mix on time %d late %d (max %.1f ms)", m.onTime, m.late, m.lateMax * 1000)
+                if m.aheadCount > 0 { part += String(format: " ahead %.1f ms", m.aheadSum / Double(m.aheadCount) * 1000) }
+                if m.guessed > 0 { part += " (no host time in \(m.guessed) of \(m.hostTimed + m.guessed) renders)" }
+            }
+            return part
+        } ?? ""
         // Each file feed: agents running, and events given so far.
         let filePart = fileFeeds.sorted { $0.key < $1.key }
             .map { "; \($0.key) running \($0.value.tracker.runningCount) events \(events.lastSeq)" }.joined()
-        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(fullPart)\(audioPart)\(filePart)"
+        return "\(config.name): \(barPart)\(deskPart)panel[\(panelState)] \(s(panel))\(fullPart)\(audioPart)\(filePart)\(soundPart)"
     }
 
     func close() {

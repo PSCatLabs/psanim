@@ -267,7 +267,7 @@ the `sound` attribute; without it the widget is silent:
   after it, never before; sounds of one frame keep their spacing. One
   that comes more than 0.25 s late (the frame drawn on waking, after the
   tab was hidden) is dropped, and at most 32 sound at once. The mix is at
-  0.6, the default volume #476 plans for the macOS host.
+  0.6, the macOS host's default volume.
 - `widget.soundStats` counts what it played and dropped, and how long after
   its picture each sound starts. `web/test/sound.html` is a metronome to
   try it with.

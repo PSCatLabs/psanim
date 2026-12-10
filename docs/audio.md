@@ -368,9 +368,9 @@ as pitch. This is the design from the spike #201, with the issues that
 build it. The built-in voices (#474), the `sound` word with its
 outbox (#473: below, "When a movie may sound" and "Live"), the render
 mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
-makes") and the browser's playback (#477: below, "The browser") are
-built; `/Cues` and the sound map (#194) and the macOS host's playback
-(#476) are not yet. The demo works with no engine change.
+makes"), the macOS host's playback (#476) and the browser's playback
+(#477: below, "The browser") are built; `/Cues` and the sound map
+(#194) are not yet. The demo works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -628,22 +628,34 @@ same file.
   seconds after the last, and a press's sound must not wait that long.
   In steady running, `tF - t` lies within one frame, so a sound is at
   most one frame after the picture that shows it and never before it.
+  A persistent movie's tick paints the frame at its own time, so its
+  sound comes one tick sooner, `shown(F) + max(0, t + D - tick - tF)`
+  with `tick` one tick (`1 / tick_rate`): on the frame it paints, as
+  `render` places it (#475). The browser follows this (#477); the
+  macOS host plays it a tick later for now.
   The spacing between sounds is exact to the tick within one frame's
   batch. Across frames it moves with any jitter in when frames are
   shown, unless the host keeps a smoothed offset from movie time to its
   audio clock and schedules `t + offset + D` (falling back to the
-  formula when the offset jumps, as on a wake). #476 and #477 measure
-  which is needed for a stream of pin hits to keep its rhythm. Add the render's own time and the output
+  formula when the offset jumps, as on a wake). On the Mac (#476) the
+  frames' jitter measured 0.5 to 4.3 ms a second on average, 8.4 ms at
+  most (up to 22 ms on a busy machine), under a frame, so the plain
+  formula is kept there, with one constant lead (about
+  24 ms) so that a sound handed to the output starts on its own sample;
+  the browser's are below ("The browser"). Add the render's own time and the output
   buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms
   of sound early, 125 ms late, before viewers notice) were not checked
   against the text here, but the direction is the point: sound late is
   forgiven more, and this design is only ever late. These are the
-  design's bounds; the browser's is measured below ("The browser"),
-  the macOS host's is #476's to measure.
+  design's bounds. On the Mac the lead and the output device's own 16.7
+  ms come on top (`hosts/macos/README.md`, "Sound out"); the delay from
+  a sound to the speaker has not been recorded yet. The browser's is
+  measured below ("The browser").
 - **Stale sounds are dropped.** A frame drawn on waking from
   `stepsettled` sleep, after a stall or a reload, runs many ticks at
-  once. A sound more than 0.25 s older than the frame is dropped, and at
-  most 32 voices sound at once.
+  once. A sound more than 0.25 s older than the frame (or than one
+  frame interval, if that is longer) is dropped, and at most 32 voices
+  sound at once.
 - **One surface sounds.** A Mac widget draws on up to four surfaces
   (menu bar, desk, panel, full screen), each its own movie, so each
   would emit the same sounds. The one being used sounds; the menu bar's
@@ -654,16 +666,14 @@ same file.
   autoplay rule); sounds before it are dropped.
 - **Feedback.** A widget whose audio feed hears the system output
   (`"source": "output"`) would hear its own sounds as onsets. The tap
-  should exclude the host's own process
-  (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, not tried).
+  excludes the host's own process when a widget has sound on
+  (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`; not heard yet).
 
-The macOS host (#476): its own AVAudioEngine, separate from the audio
-feed's, with one AVAudioSourceNode that mixes pre-made buffers at
-sample offsets. It runs on the CACurrentMediaTime clock the feed already
-uses. The main thread hands voices to the render callback through a
-queue that never blocks it. That is new work: `SampleQueue` takes a short
-unfair lock, and `FilePlayer` is changed only while the engine is
-stopped. The browser (#477): the AudioContext
+The macOS host (#476, built: `hosts/macos/README.md`, "Sound out"): its
+own AVAudioEngine, separate from the audio feed's, with one
+AVAudioSourceNode that mixes pre-made buffers at sample offsets. It runs
+on the CACurrentMediaTime clock the feed already uses. Voices are handed
+to the render callback under a lock it only tries, so it never waits. The browser (#477): the AudioContext
 `web/audio-feed.js` already shares, `AudioBufferSourceNode.start(when)`
 through a gain and a `StereoPannerNode`, voice buffers made in the
 worker and cached.
@@ -688,8 +698,9 @@ neither is a warning, once, and silence. Each sound is an
 started with `start(when)`:
 
 - `when` is the rule above, `shown + D - (tF - t)` clamped to `shown` ...
-  `shown + D`, as #476 plans it for the macOS host
-  (`SoundTiming.playTime` on its branch): `shown` is the context's
+  `shown + D`, as the macOS host's `SoundTiming.playTime` has it, and
+  for a persistent movie one tick sooner, as `render` places it (#475):
+  `shown + max(0, t + D - tick - tF)`. `shown` is the context's
   `currentTime` as the frame's result comes (the page puts the picture up
   then, or the Worker already has), plus a lead of the context's
   `baseLatency` (at least one render quantum, 128 samples): a time
@@ -702,7 +713,10 @@ started with `start(when)`:
 - A frame's own step is stamped with the start of its tick: the frame at
   0.5 s of a 30 fps movie carries the sound of the tick at 0.4667 s. So
   in steady running at the movie's rate `tF - t` is one interval and the
-  sound starts as the picture goes up, which is what was measured.
+  sound starts as the picture goes up, which is what was measured. A
+  persistent movie's scene sounds at the frame's own time (the frame at
+  0.5 s carries a sound at 0.5 s), and with the tick taken off it too
+  starts with the picture (measured the same: `persist=1`).
 - The output's own delay comes on top: nothing subtracts `outputLatency`,
   since a sound cannot start before `currentTime` and moving one sound of
   a frame would break its spacing.

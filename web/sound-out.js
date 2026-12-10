@@ -1,7 +1,8 @@
 // sound-out.js: a widget plays the sounds its movie makes (`sound` in a
 // simulation's step, #473) with Web Audio, for <psanim-widget sound> (#477).
 // The design is docs/audio.md, "Sound out (design notes)"; the macOS host
-// is to do the same with its own mixer (#476), by the same timing rule.
+// does the same with its own mixer (#476), by the same timing rule (less
+// the persistent movie's tick, below, which it does not take off yet).
 //
 // Each frame's result carries the sounds its ticks made ({t, name, opts,
 // catchup}) and the samples of any built-in voice (#474) it had not sent yet,
@@ -37,7 +38,7 @@ import { voiceKey } from "./widget-core.js";
 export const STALE_AFTER = 0.25;
 /** At most this many sounds play at once. */
 export const MAX_VOICES = 32;
-/** The widget's mix gain (the default `volume` #476 plans for the macOS host). */
+/** The widget's mix gain (the macOS host's default `volume`). */
 export const VOLUME = 0.6;
 
 /**

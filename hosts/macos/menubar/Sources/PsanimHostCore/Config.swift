@@ -294,9 +294,11 @@ public struct WidgetConfig: Decodable, Equatable {
     public var desktop: DesktopConfig
     /// For `--render-once` only: this widget is meant to fail (a test fixture).
     public var expectError: Bool
+    /// The movie's sounds (#476): off unless `"sound": { "on": true }`.
+    public var sound: SoundConfig
 
     enum CodingKeys: String, CodingKey {
-        case name, entry, source, params, time, fps, menubar, panel, signals, place, desktop
+        case name, entry, source, params, time, fps, menubar, panel, signals, place, desktop, sound
         case timeoutMs = "timeout_ms"
         case expectError = "expect_error"
     }
@@ -316,6 +318,7 @@ public struct WidgetConfig: Decodable, Equatable {
         expectError = try c.decodeIfPresent(Bool.self, forKey: .expectError) ?? false
         place = try c.decodeIfPresent(PlaceList.self, forKey: .place)?.places ?? [.menubar]
         desktop = try c.decodeIfPresent(DesktopConfig.self, forKey: .desktop) ?? DesktopConfig()
+        sound = try c.decodeIfPresent(SoundConfig.self, forKey: .sound) ?? SoundConfig()
         if place.isEmpty || Set(place).count != place.count {
             throw DecodingError.dataCorruptedError(
                 forKey: .place, in: c, debugDescription: "widget \(name): `place` names each place once, and at least one")
@@ -432,6 +435,20 @@ public struct HostConfig: Decodable, Equatable {
         if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
         return baseDirectory.appendingPathComponent(expanded).standardizedFileURL
     }
+
+    /// A widget's sound files (`"sound": {"sounds": ...}`) by sound name,
+    /// resolved against the config's directory.
+    public func soundFileURLs(_ widget: WidgetConfig) -> [String: URL] {
+        widget.sound.sounds.mapValues { s in
+            let expanded = (s as NSString).expandingTildeInPath
+            if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
+            return baseDirectory.appendingPathComponent(expanded).standardizedFileURL
+        }
+    }
+
+    /// Whether any widget plays sounds (the system output's tap then
+    /// leaves this process out, so a widget does not hear its own).
+    public var anySound: Bool { widgets.contains { $0.sound.on } }
 
     /// A widget's program file, resolved against the config's directory.
     public func sourceURL(_ widget: WidgetConfig) -> URL? {

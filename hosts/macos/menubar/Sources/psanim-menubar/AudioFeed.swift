@@ -204,7 +204,11 @@ final class AudioFeed {
     private var clock: AudioClock?
     private var lastRowTime: Double?
 
-    init(name: String, config: FeedConfig, fileURL: URL?, widget: String) {
+    /// The system output's tap leaves this process out (a widget here plays sounds).
+    private let excludeSelf: Bool
+
+    init(name: String, config: FeedConfig, fileURL: URL?, widget: String, excludeSelf: Bool = false) {
+        self.excludeSelf = excludeSelf
         self.name = name
         self.config = config
         self.fileURL = fileURL
@@ -364,7 +368,7 @@ final class AudioFeed {
         guard #available(macOS 14.2, *) else {
             return "system output needs macOS 14.2 or later; a loopback device as the input is the alternative (hosts/macos/README.md)"
         }
-        let tap = SystemOutputTap()
+        let tap = SystemOutputTap(excludeSelf: excludeSelf)
         let why = tap.start(sink: samples, prepare: { [weak self] rate in self?.prepareStream(rate: rate) },
                             onDeviceChange: { [weak self] in
                                 // Another output chosen, headphones in: the
