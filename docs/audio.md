@@ -379,14 +379,15 @@ python3 scripts/cue_demo.py --measure cards.mp4 --kind cards   # numpy
 ```
 
 `--measure` decodes the film's own pictures and sound, as a viewer gets
-them. It finds the frame each card comes to rest in from the pixels, the
+them. It finds the frame each card lands on the table from the pixels (its
+lower edge, and separately when the impact's squash is over), the
 thud's onset from the sound below 150 Hz, and for the chart each bar's
 first and last frame of growth and the pitch held after it. Measured on
 the rendered MP4s (30 fps; onsets on a 5 ms grid):
 
-- **Cards.** Each thud starts on the frame its card comes to rest
-  (1.300, 2.300, 3.300 and 4.300 s; 0 ms apart at both
-  resolutions). With the second beat lengthened from 1.0 to 1.6 s and
+- **Cards.** Each thud starts on the frame its card lands (1.300,
+  2.300, 3.300 and 4.300 s; 0 ms apart at both resolutions). The
+  squash after the impact is over 1 to 5 frames later. With the second beat lengthened from 1.0 to 1.6 s and
   nothing else edited, the last two cards landed at 3.900 and 4.900 s
   and so did their thuds. This is #194's perceptual check, done with
   printed cues in place of `/Cues`.
@@ -500,9 +501,13 @@ no audio I/O.
   before. A frame drawn on waking from `stepsettled` sleep may come
   seconds after the last, and a press's sound must not wait that long.
   In steady running, `tF - t` lies within one frame, so a sound is at
-  most one frame after the picture that shows it and never before it,
-  and the spacing between sounds stays exact to the tick: a stream of pin
-  hits keeps its rhythm. Add the render's own time and the output
+  most one frame after the picture that shows it and never before it.
+  The spacing between sounds is exact to the tick within one frame's
+  batch. Across frames it moves with any jitter in when frames are
+  shown, unless the host keeps a smoothed offset from movie time to its
+  audio clock and schedules `t + offset + D` (falling back to the
+  formula when the offset jumps, as on a wake). #476 and #477 measure
+  which is needed for a stream of pin hits to keep its rhythm. Add the render's own time and the output
   buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms
   of sound early, 125 ms late, before viewers notice) were not checked
   against the text here, but the direction is the point: sound late is
@@ -529,8 +534,10 @@ no audio I/O.
 The macOS host (#476): its own AVAudioEngine, separate from the audio
 feed's, with one AVAudioSourceNode that mixes pre-made buffers at
 sample offsets. It runs on the CACurrentMediaTime clock the feed already
-uses, and the main thread hands voices over without locks, as
-`FilePlayer` and `SampleQueue` do. The browser (#477): the AudioContext
+uses. The main thread hands voices to the render callback through a
+queue that never blocks it. That is new work: `SampleQueue` takes a short
+unfair lock, and `FilePlayer` is changed only while the engine is
+stopped. The browser (#477): the AudioContext
 `web/audio-feed.js` already shares, `AudioBufferSourceNode.start(when)`
 through a gain and a `StereoPannerNode`, voice buffers made in the
 worker and cached.

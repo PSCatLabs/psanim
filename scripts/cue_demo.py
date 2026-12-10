@@ -26,7 +26,8 @@ Voices, all mono at 48 kHz; every one takes gain=:
 
 --measure decodes a rendered film's sound and pictures (ffmpeg, numpy) and
 prints, per event, when the picture shows it and when the sound starts:
-for cards, the frame each card comes to rest and the thud's onset; for bars,
+for cards, the frame each card lands on the table, the thud's onset, and
+the frame its impact squash is over; for bars,
 the frame each bar starts and stops growing, the onset of its rising tone and
 the pitch it holds.
 """
@@ -203,21 +204,29 @@ def measure(a):
         whites = (frames.min(axis=3) > 200)
         # The thud is the only sound below 150 Hz (the whoosh before it is around 900).
         thuds = onsets(pcm(a.measure, "lowpass=f=150,lowpass=f=150"))
-        print("card  rests at (frame, s)   thud onset (s)   sound - picture (ms)")
+        print("card  lands (frame, s)   thud onset (s)   sound - picture (ms)   settles (frame, s)")
         for i in range(4):
             c0, c1 = int((280 + 240 * i - 50) / 4), int((280 + 240 * i + 50) / 4)
-            ys = []
+            edges = []
             for f in whites:
                 rows = np.nonzero(f[:, c0:c1].any(axis=1))[0]
-                ys.append(rows.mean() if len(rows) > 10 else np.nan)
-            ys = np.array(ys)
-            final = ys[-1]
-            # The first frame the card's rows are where they end (within a pixel) for good.
-            ok = np.abs(ys - final) <= 1.0
-            k = next(k for k in range(len(ok)) if ok[k:].all())
+                edges.append((rows.min(), rows.max()) if len(rows) > 10 else (np.nan, np.nan))
+            edges = np.array(edges, dtype=float)
+            final = edges[-1]
+            # Lands: the first frame its lower edge is on the table (within 2 px of where
+            # it ends) for good. Settles: the first frame both edges are exactly where they
+            # end up, so the impact's squash (which keeps the centre still) is over too.
+            low = np.abs(edges[:, 1] - final[1]) <= 2
+            k = next(k for k in range(len(low)) if low[k:].all())
+            # (Against the edges 0.4 s after landing: the last beat's gold outline
+            # later moves the edges a pixel.)
+            ref = edges[min(k + int(0.4 * fps), len(edges) - 1)]
+            still = (edges[k:] == ref).all(axis=1)
+            ks = k + next(j for j in range(len(still)) if still[j:int(0.4 * fps) + 1].all())
             tv = k / fps
             ta = min(thuds, key=lambda t: abs(t - tv))
-            print(f"  {i}   {k:4d}  {tv:6.3f}         {ta:7.3f}          {1000 * (ta - tv):+6.1f}")
+            print(f"  {i}   {k:4d}  {tv:6.3f}        {ta:7.3f}          {1000 * (ta - tv):+6.1f}"
+                  f"                {ks:4d}  {ks / fps:6.3f}")
     else:
         # Each bar's column: canvas x 220 + 120 i + 21.6 .. + 76.8; height = bar-coloured rows.
         bar = (frames[..., 2] > 120) & (frames[..., 2] - frames[..., 0] > 60)
