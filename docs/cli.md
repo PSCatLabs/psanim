@@ -168,13 +168,17 @@ stopped leaves the old sequence, every frame of it, as it was. The move is
 not one step: a reader in the moment it takes, or a second run finishing
 into the same directory at the same moment, can see frames of both runs.
 Its frames are not flushed to the disk one by one (a full flush costs 4 to
-50 ms a file on macOS). A target that exists and is not a regular file
+50 ms a file on macOS). While it renders, the new sequence sits beside the
+old one, so it needs room for both. Its frames are moved into the
+directory itself: an old frame that is a symlink is followed, but one that
+leads to another filesystem or to something not a regular file fails. A target that exists and is not a regular file
 (`/dev/null`) is written in place; a symlink is followed and stays a link.
 The directory must be writable (it was enough before that the file was).
 
 Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
---sheet` runs stops the render at once, removes its temporary files, stops
-ffmpeg and commits nothing more, then ends the process as the signal would
+--sheet` runs stops the render (at once while frames are drawn; a video
+ffmpeg is still encoding is waited for and thrown away), removes its
+temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
 (a shell sees an interrupted command); a second Ctrl-C ends it at once. A
 signal the run was started with ignored (`nohup`, a background job of a
 script) stays ignored. Tested on Unix with SIGINT and SIGTERM; the
