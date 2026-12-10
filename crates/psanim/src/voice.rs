@@ -22,8 +22,10 @@
 //! The recipes are the ones the sound-out spike (#201) made with
 //! ffmpeg's sources in `scripts/cue_demo.py` (thud, tick, whoosh, chime,
 //! tone, glide), plus `click`, `knock` and `pluck`. Every voice is
-//! scaled so its loudest sample is −1 dBFS at `/Gain 1`, and ends on an
-//! exact 0.
+//! scaled so its loudest sample at `/Gain 1` is its [`level`]: −1 dBFS,
+//! except where the demo's own voice was quieter (`whoosh`, `chime`), so
+//! the balance between voices the owner heard holds. It ends on an exact
+//! 0.
 
 use std::fmt;
 
@@ -76,7 +78,7 @@ pub const VOICES: &[VoiceInfo] = &[
     VoiceInfo {
         name: "glide",
         keys: &["Gain", "Pitch", "Length", "From", "Hold"],
-        doc: "a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), quietly, then holding /Pitch for /Hold (0 s)",
+        doc: "a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), then holding /Pitch for /Hold (0 s); with a hold, the rise is quieter",
     },
     VoiceInfo {
         name: "whoosh",
@@ -112,8 +114,20 @@ pub const MAX_SECONDS: f64 = 10.0;
 /// The shortest `/Length`, in seconds.
 pub const MIN_LENGTH: f64 = 0.02;
 
-/// The loudest sample at `/Gain 1`: −1 dBFS.
+/// The loudest sample of the loudest voices at `/Gain 1`: −1 dBFS.
 pub const PEAK: f64 = 0.891_250_938_133_745_6;
+
+/// The loudest sample of the voice `name` at `/Gain 1`: the peak of the
+/// demo's voice (`scripts/cue_demo.py` at gain 1, measured from ffmpeg's
+/// render) where it was below [`PEAK`], so `/Gain 0.35` is as loud as the
+/// demo's `gain=0.35`; else [`PEAK`].
+pub fn level(name: &str) -> f64 {
+    match name {
+        "whoosh" => 0.2,
+        "chime" => 0.82,
+        _ => PEAK,
+    }
+}
 
 /// A voice's options. `None` is the voice's default (`docs/audio.md`,
 /// "Built-in voices", and [`VoiceInfo::doc`]).
@@ -194,7 +208,7 @@ impl fmt::Display for VoiceError {
 impl std::error::Error for VoiceError {}
 
 /// The samples of the voice `name` with options `opts` at `rate` samples a
-/// second: mono, from −1 to 1 (at most [`PEAK`] × `/Gain`), the sound
+/// second: mono, from −1 to 1 (at most [`level`] × `/Gain`), the sound
 /// starting at the first sample and the last sample 0. The same name,
 /// options and rate give the same samples to the bit everywhere.
 pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, VoiceError> {
@@ -210,6 +224,16 @@ pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, Vo
         )));
     }
     let sr = f64::from(rate);
+    // Only the keys the voice reads are checked: a host may pass on the
+    // options a movie gave (a /Pitch for a click) as they are.
+    let reads = |k: &str| voice.keys.contains(&k);
+    let checked = |key: &str, v: Option<f64>, default: f64, lo: f64, hi: f64| {
+        if reads(key) {
+            checked(key, v, default, lo, hi)
+        } else {
+            Ok(default)
+        }
+    };
     let gain = checked("Gain", opts.gain, 1.0, 0.0, 1.0)?;
     let nyquist = sr * 0.45;
     let pitch_default = match voice.name {
@@ -238,7 +262,6 @@ pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, Vo
     )?;
     let from = checked("From", opts.from, pitch * 0.5, 20.0, 20000.0)?;
     let hold = checked("Hold", opts.hold, 0.0, 0.0, MAX_SECONDS)?;
-    let reads = |k: &str| voice.keys.contains(&k);
     if reads("Pitch") && pitch >= nyquist {
         return Err(VoiceError::new(format!(
             "/Pitch {pitch} Hz is too high for {rate} samples a second (below {nyquist})"
@@ -268,7 +291,7 @@ pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, Vo
         _ => unreachable!("every name in VOICES has a recipe"),
     };
     end_on_zero(&mut x, sr);
-    Ok(scaled(&x, gain))
+    Ok(scaled(&x, level(voice.name) * gain))
 }
 
 /// [`render`] with the options as JSON ([`VoiceOptions::from_json`]).
@@ -543,13 +566,13 @@ fn end_on_zero(x: &mut [f64], sr: f64) {
     }
 }
 
-/// The samples as `f32`, the loudest at [`PEAK`] × `gain`.
-fn scaled(x: &[f64], gain: f64) -> Vec<f32> {
+/// The samples as `f32`, the loudest at `top`.
+fn scaled(x: &[f64], top: f64) -> Vec<f32> {
     let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    if peak == 0.0 || gain == 0.0 {
+    if peak == 0.0 || top == 0.0 {
         return vec![0.0; x.len()];
     }
-    let k = PEAK * gain / peak;
+    let k = top / peak;
     x.iter().map(|v| (v * k) as f32).collect()
 }
 
@@ -794,7 +817,7 @@ mod tests {
                 let x = render(v.name, &VoiceOptions::default(), rate).unwrap();
                 let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
                 assert!(
-                    peak <= 1.0 && peak > 0.8,
+                    peak <= 1.0 && (f64::from(peak) - level(v.name)).abs() < 1e-6,
                     "{} at {rate}: peak {peak}",
                     v.name
                 );
@@ -852,8 +875,17 @@ mod tests {
             ..Default::default()
         };
         assert!(render("tone", &nan, 48000).is_err());
-        // A key the voice does not read is ignored, as /Pan always is.
-        assert!(render_json("click", r#"{"Pitch": 30, "Pan": 1}"#, 48000).is_ok());
+        // A key the voice does not read is ignored, even out of range, as
+        // /Pan always is.
+        assert!(
+            render_json(
+                "click",
+                r#"{"Pitch": 30000, "Length": 0.001, "Pan": 9}"#,
+                48000
+            )
+            .is_ok()
+        );
+        assert!(render_json("tone", r#"{"From": 1e9, "Hold": -1}"#, 48000).is_ok());
         assert!(render_json("tone", "null", 48000).is_ok());
     }
 

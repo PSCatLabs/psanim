@@ -518,8 +518,11 @@ schedules and mixes them:
 
 The samples are mono, the sound starts at the first sample (a host puts
 sample 0 at the sound's time), and the last sample is 0. At `/Gain 1`
-(the default) the loudest sample of every voice is −1 dBFS (0.891), and
-`/Gain` scales that. `whoosh` and `glide` swell in by design; their
+(the default) the loudest sample is −1 dBFS (0.891), except `whoosh`
+(0.2) and `chime` (0.82), and `/Gain` scales that. Those two keep the
+demo's levels, which were lower: a `/Gain` is as loud as the same
+`gain=` in `cue_demo.py`, so the balance the demo's films had holds
+(`whoosh` normalised to −1 dBFS would be 14 dB louder than the demo's). `whoosh` and `glide` swell in by design; their
 first sample sounds, quietly. Any rate from 8 000 to 192 000 samples a
 second.
 
@@ -532,15 +535,17 @@ second.
 | `pluck` | `/Gain` `/Pitch` `/Length` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s) |
 | `chime` | `/Gain` `/Pitch` `/Length` | a bell of three partials of /Pitch (880 Hz) ringing for /Length (1.8 s), for an arrival |
 | `tone` | `/Gain` `/Pitch` `/Length` | a sine at /Pitch (440 Hz) held for /Length (0.4 s), for a value heard as pitch |
-| `glide` | `/Gain` `/Pitch` `/Length` `/From` `/Hold` | a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), quietly, then holding /Pitch for /Hold (0 s) |
+| `glide` | `/Gain` `/Pitch` `/Length` `/From` `/Hold` | a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), then holding /Pitch for /Hold (0 s); with a hold, the rise is quieter |
 | `whoosh` | `/Gain` `/Pitch` `/Length` | pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving |
 
 The options are a JSON object with these keys, each a number: `Gain` 0
 to 1, `Pitch` and `From` 20 Hz up to just under half the rate (0.45 of
 it), `Length` 0.02 to 10 s, `Hold` 0 to 10 s (`Length` plus `Hold` at
 most 10). `Pan` is accepted and ignored: where a sound sits is the
-host's mix. A key a voice does not read is ignored; a key not in that
-list, a value out of range, an unknown voice or rate is an error.
+host's mix. A key a voice does not read is ignored, whatever its
+value, so a host can pass a movie's options on as they are; a key not
+in that list, a value out of range for a key the voice reads, an
+unknown voice or a rate out of range is an error.
 `/From` and `/Hold` are `glide`'s alone, for a bar chart's tone that
 rises from the axis's pitch and holds its bar's note (`barsound.ps`).
 
