@@ -372,8 +372,13 @@ deprecating](#yanking-and-deprecating)).
 declarations and a README. `scripts/build_npm.sh` stages it flat in
 `out/npm/package` (the files of `npm/` and `web/`, with the licences and
 PSCat's notices) and `--pack DIR` writes `DIR/<name>-X.Y.Z.tgz`. About
-7.4 MB packed and 17 MB unpacked; the script fails past a budget (9 MiB and
-20 MiB) so growth is a decision. `docs/wasm.md` says how to use it.
+7.6 MB packed and 17.7 MB unpacked (7.2 MiB and 16.9 MiB): `scripts/build_npm.sh
+--no-build --pack` at `511e12d` (10 December 2026; Rust 1.100.1, Node 24,
+npm 11.9 on macOS) wrote 7,561,596 bytes packed and 17,674,355 unpacked, 25
+files, and the `wasm-smoke` job on Linux 7,561,636 and 17,673,522 at
+`c9c8b1e`. No release's tarball has been measured: 0.2.0 shipped no npm
+package. The script fails past a budget (9 MiB and 20 MiB) so growth is a
+decision. `docs/wasm.md` says how to use it.
 
 **The name is one setting**: `name` in `npm/package.json`. The scripts and
 `release.yml` read it from there (the tarball is `<name>-X.Y.Z.tgz`, with a

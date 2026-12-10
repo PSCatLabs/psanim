@@ -18,17 +18,21 @@ scripts/build_wasm.sh                        # writes web/psanim.wasm
 
 No wasm-bindgen, wasm-pack or bundler: `crates/psanim-wasm` exports a
 small C ABI and the module has **no imports**, so it instantiates with
-`WebAssembly.instantiate(bytes, {})`. Size: about 17.5 MB, 7.4 MB gzipped
-(17.5 MB and 7.4 MB as `scripts/build_wasm.sh` reported with Rust 1.96.1
-at `0243493` in December 2026, all eleven pk libraries and the catalog
-compiled in; the `wasm-smoke` job, on Linux with Rust 1.100.1, built 17.4 MB
-and 7.4 MB gzipped). Most of it is PSCat's embedded fonts and libraries. The pk
-libraries are a small part: their sources are 229 KB (64 KB gzipped), and the
-same module built with every `crates/psanim/lib/*.ps` emptied is 17.23 MB
-(7.35 MB gzipped), so they cost 0.23 MB (65 KB gzipped). The size recorded
-before, 16.4 MB and 7.1 MB, was recorded in `de3821e` (4 December 2026), with nine
-libraries; what else grew between the two (pkaudio, pkphysics, the
-visualizers, a PSCat version) was not separated. That growth went unnoticed,
+`WebAssembly.instantiate(bytes, {})`. Size: about 17.4 MB, 7.4 MB gzipped.
+Measured at `511e12d` (10 December 2026) with Rust 1.100.1 on macOS
+(aarch64), all twelve pk libraries and the catalog compiled in:
+`scripts/build_wasm.sh` wrote 17,440,407 bytes, 7,417,587 by `gzip -9`,
+and `scripts/wasm_smoke.mjs` read 7.50 MB gzipped by Node 24's zlib. The
+`wasm-smoke` job, on Linux with the same Rust and Node 24, built 17,439,574
+bytes at `c9c8b1e` (7.50 MB by Node's zlib). Most of it is PSCat's embedded
+fonts and libraries. The pk libraries are a small part: their sources are
+229 KB (64 KB by `gzip -9`), and the same module built with every
+`crates/psanim/lib/*.ps` emptied is 17,211,735 bytes (7,354,435 by
+`gzip -9`), so they cost 0.23 MB (63 KB by `gzip -9`). Before them, the
+0.2.0 release's module (in `psanim-web-0.2.0.zip`, nine libraries) is
+16,250,403 bytes, 7,042,942 by `gzip -9`, measured from the release asset;
+what else grew since (pkaudio, pkphysics, pkpachinko, the visualizers, a
+PSCat version) was not separated. That growth went unnoticed,
 so `scripts/wasm_smoke.mjs` now prints the size on every run and fails past
 a budget of 18.0 MB (7.8 MB gzipped), and when this page,
 `docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB
