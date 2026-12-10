@@ -940,6 +940,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     let matte = matte(&meta);
     let (w, h) = (meta.pixel_width as usize, meta.pixel_height as usize);
     let mut samples: Vec<Sample> = Vec::new();
+    let mut last_sample: Option<Vec<u8>> = None;
+    let mut steps = false;
     let mut drawn_text: Vec<text::Drawn> = Vec::new();
     let mut flat = Vec::new();
     let mut next = Vec::new();
@@ -1045,6 +1047,12 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             stats: raster::stats(&f.flat, w, h),
             motion: scan.motion(index).unwrap_or(0.0),
         });
+        // A picture that changes in steps (typing, a readout) can equal the
+        // next frame at every sample and still change between samples.
+        steps |= last_sample
+            .as_deref()
+            .is_some_and(|p| raster::difference(p, &f.flat) > 1e-5);
+        last_sample = Some(f.flat.clone());
     }
     // Pops anywhere else: a pure movie renders in any order, so a fixed
     // set of stretches of consecutive frames spread over it is scanned
@@ -1131,9 +1139,10 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             meta.shadowed[0]
         ));
     }
-    let moving = samples.iter().filter(|s| s.motion > 1e-5).count();
-    if samples.len() > 1 && moving == 0 {
-        warnings.push("nothing moves: every sampled frame equals the one after it (does the scene read `now`?)".into());
+    let moving = samples.iter().filter(|s| s.motion > 1e-5).count()
+        + scan.pair_motions().iter().filter(|m| **m > 1e-5).count();
+    if samples.len() > 1 && moving == 0 && !steps {
+        warnings.push("nothing moves: every sampled frame equals the one after it, they are all the same picture, and the scan for pops saw no change (does the scene read `now`?)".into());
     }
     let mut motions: Vec<f64> = samples
         .iter()

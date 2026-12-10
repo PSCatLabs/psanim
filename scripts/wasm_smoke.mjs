@@ -1,11 +1,40 @@
 // Smoke test of the browser build in Node: load, render, signals, errors, limits.
 //   scripts/build_wasm.sh && node scripts/wasm_smoke.mjs
 import { readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { PsAnim } from "../web/psanim.js";
 import { pointerReadings, openMovie, drawFrame } from "../web/widget-core.js";
 
 const bytes = readFileSync(new URL("../web/psanim.wasm", import.meta.url));
+
+// Size budget (#458), in MB of 10^6 bytes as build_wasm.sh prints them.
+// Measured 2026-12 on macOS (Rust 1.100.1): 17.43 MB, 7.50 MB gzipped by Node's zlib
+// (build_wasm.sh's gzip -9 says 7.4), almost all of it PSCat's fonts and
+// libraries. 16.4 to 17.5 MB once went
+// unnoticed. A breach means something new got embedded or the code grew a
+// lot: decide on purpose, then raise it (and the sizes the docs give, below).
+const BUDGET_MB = 18.0;
+const BUDGET_GZ_MB = 7.8;
+const mb = bytes.length / 1e6;
+const gzMb = gzipSync(bytes, { level: 9 }).length / 1e6;
+console.log(`psanim.wasm: ${bytes.length} bytes, ${mb.toFixed(2)} MB of ${BUDGET_MB} (${(BUDGET_MB - mb).toFixed(2)} to spare); ` +
+  `${gzMb.toFixed(2)} MB gzipped of ${BUDGET_GZ_MB} (${(BUDGET_GZ_MB - gzMb).toFixed(2)} to spare)`);
+assert.ok(mb <= BUDGET_MB, `psanim.wasm is ${mb.toFixed(2)} MB, over the ${BUDGET_MB} MB budget`);
+assert.ok(gzMb <= BUDGET_GZ_MB, `psanim.wasm is ${gzMb.toFixed(2)} MB gzipped, over the ${BUDGET_GZ_MB} MB budget`);
+// The docs give the size as "about X MB, Y MB gzipped" (or "compressed"):
+// each must say it at least once, within 0.5 MB of what was built (0.3 MB
+// gzipped; Node's zlib reads about 0.08 MB above gzip -9).
+for (const doc of ["docs/wasm.md", "docs/widgets-guide/web.md", "npm/README.md"]) {
+  const text = readFileSync(new URL(`../${doc}`, import.meta.url), "utf8");
+  const said = [...text.matchAll(/about\s+(\d+(?:\.\d+)?)\s+MB,\s+(\d+(?:\.\d+)?)\s+MB\s+(?:gzipped|compressed)/g)];
+  assert.ok(said.length > 0, `${doc} no longer gives the wasm size as "about X MB, Y MB gzipped" (or "compressed")`);
+  for (const [phrase, raw, gz] of said) {
+    assert.ok(Math.abs(raw - mb) <= 0.5 && Math.abs(gz - gzMb) <= 0.3,
+      `${doc} says "${phrase.replace(/\s+/g, " ")}", the build is ${mb.toFixed(1)} MB, ${gzMb.toFixed(1)} MB gzipped: update it`);
+  }
+}
+
 const module = await WebAssembly.compile(bytes);
 assert.deepEqual(WebAssembly.Module.imports(module), [], "the module must have no imports");
 const engine = await PsAnim.fromBytes(bytes);

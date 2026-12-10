@@ -65,7 +65,7 @@ def check_native(found):
             done = subprocess.run([str(site.PSANIM), "check", str(src)], capture_output=True, text=True, timeout=120)
             text = done.stdout + done.stderr
             # `check` exits 1 for an error. A blank movie is only a warning there, and fatal here;
-            # the others ("nothing moves": typing is a readout) are fine for a chapter's movie.
+            # the other warnings are fine for a chapter's movie.
             problem = (done.stderr.strip().splitlines() or ["check failed"])[0] if done.returncode != 0 else \
                 "every sampled frame is blank" if "every sampled frame is blank" in text else None
             print(f"  {'FAIL' if problem else 'ok  '} {title}" + (f": {problem}" if problem else ""))

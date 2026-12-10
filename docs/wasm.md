@@ -28,7 +28,12 @@ same module built with every `crates/psanim/lib/*.ps` emptied is 17.23 MB
 (7.35 MB gzipped), so they cost 0.23 MB (65 KB gzipped). The size recorded
 before, 16.4 MB and 7.1 MB, was recorded in `de3821e` (4 December 2026), with nine
 libraries; what else grew between the two (pkaudio, pkphysics, the
-visualizers, a PSCat version) was not separated.
+visualizers, a PSCat version) was not separated. That growth went unnoticed,
+so `scripts/wasm_smoke.mjs` now prints the size on every run and fails past
+a budget of 18.0 MB (7.8 MB gzipped), and when this page,
+`docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB
+(0.3 MB gzipped) from what was built: raise the budget on purpose, and
+update the three together.
 
 ## The pk libraries in the browser
 

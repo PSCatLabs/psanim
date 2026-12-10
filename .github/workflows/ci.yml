@@ -82,7 +82,8 @@ jobs:
   # whose modules the smoke imports), the movies it opens (hello.ps, the
   # pkphysics determinism fixture), its scripts, the npm package (npm/),
   # the playground it opens (scripts/build_site.py, scripts/site/ and docs/img/, and the
-  # chapters whose movies it offers, skills/psanim/references/) and this file. And what `msrv` tests: the Rust sources of every crate
+  # chapters whose movies it offers, skills/psanim/references/), the two docs
+  # besides npm/README.md that give the module's size and this file. And what `msrv` tests: the Rust sources of every crate
   # (crates/), the visualizers the catalog compiles in (widgets/), the
   # workspace manifests and this file. `test-macos` and `test-windows` run
   # the whole suite, which reads nearly the whole tree (the docs, skills, films and
@@ -123,7 +124,7 @@ jobs:
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
           echo "ffi=$ffi" >> "$GITHUB_OUTPUT"
-          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
+          re='^(crates/psanim-wasm/|crates/psanim/(src|lib|catalog|tests/physics)/|widgets/visualizers/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|web/|npm/|examples/hello\.ps$|docs/img/|docs/wasm\.md$|docs/widgets-guide/web\.md$|scripts/(build_wasm\.sh|build_npm\.sh|wasm_smoke\.mjs|npm_smoke\.mjs|browser_smoke\.mjs|playground_check\.py|build_site\.py)$|scripts/site/|skills/psanim/references/|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then wasm=true; else wasm=false; fi
           echo "wasm-smoke needed: $wasm"
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
@@ -258,7 +259,10 @@ jobs:
   # The browser engine (crates/psanim-wasm) built for wasm32 and driven from
   # Node by scripts/wasm_smoke.mjs (#252): load, render, signals and signal
   # banks, errors, limits, parameters at open (pa_param_json), the catalog,
-  # events, the pointer, printed output and widget-core.js. The same steps
+  # events, the pointer, printed output and widget-core.js; and the module's
+  # size, against a budget and against the size docs/wasm.md,
+  # docs/widgets-guide/web.md and npm/README.md give (#458), which is why
+  # those docs are in its paths. The same steps
   # as release.yml's `wasm` job, which runs on tags, manual runs and pull
   # requests that change release.yml, release.sh, build_wasm.sh or
   # cliff.toml. Named
