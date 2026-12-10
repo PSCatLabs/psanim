@@ -46,7 +46,6 @@ import re
 import subprocess
 import sys
 import tokenize
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -415,6 +414,7 @@ def version_free(path, data):
     [workspace.package] version and the `=X.Y.Z` that pins psanim for the
     other members. Everything else (dependencies and their versions and
     features, profiles) stays."""
+    import tomllib  # Python 3.11; --data and --self-test run without it
     doc = tomllib.loads(data.decode())
     ws = doc.get("workspace", {})
     ws.get("package", {}).pop("version", None)
@@ -434,6 +434,7 @@ def lock_without_versions(data, members):
     other crate moving changes the id. A package with no source that is not
     a member (a path or [patch] PSCat) has no checksum standing for its
     files, so the script stops rather than miss a change to them."""
+    import tomllib
     doc = tomllib.loads(data.decode())
     # What the CLI is built from: every package it depends on, directly or
     # not (dev-dependencies too, which only over-counts). A member there
@@ -464,6 +465,7 @@ def lock_without_versions(data, members):
 def workspace_members(root):
     """The package names of the workspace's members (Cargo's member globs
     expanded, its excludes left out)."""
+    import tomllib
     ws = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
     excluded = {(root / e).resolve() for e in ws.get("exclude", [])}
     names = set()

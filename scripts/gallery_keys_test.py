@@ -63,8 +63,10 @@ def run(root):
     site.mkdir(parents=True)
     (site / ".encoder").write_text("ffmpeg version test\n")
 
-    def engine():
+    def engine(quiet=False):
         r = subprocess.run([sys.executable, root / "scripts/engine_id.py"], capture_output=True, text=True)
+        if r.returncode != 0 and not quiet:
+            sys.exit(f"gallery keys: scripts/engine_id.py stopped: {r.stderr.strip()}")
         return r.stdout.strip() if r.returncode == 0 else None
 
     def keys(mode):
@@ -138,9 +140,39 @@ def run(root):
         f = root / "crates/psanim/src/ease.rs"
         before = f.read_bytes()
         f.write_bytes(before + text.encode())
-        if engine() is not None:
+        if engine(quiet=True) is not None:
             bad.append(f"{what}: scripts/engine_id.py did not stop")
         f.write_bytes(before)
+
+    # After a render: a read record that is missing, cut short, without its
+    # header, naming a source the tables lack, or hashing a file that is not
+    # what the tables compile in stops build_gallery.sh's write_deps, which
+    # then writes no read list.
+    script = (root / "scripts/build_gallery.sh").read_text()
+    func = script[script.index("write_deps() {"):]
+    func = func[:func.index("\n}\n") + 3]
+    data = subprocess.run([sys.executable, root / "scripts/engine_id.py", "--data"], check=True,
+                          capture_output=True, text=True).stdout
+    fnv = __import__("json").loads(data)["catalog:fire"]["fnv1a"]
+    rec = root / "rec"
+    rec.mkdir()
+    cases = [("a whole record", f"psanim-reads 1\ncatalog:fire {fnv}\n", True),
+             ("no record", None, False),
+             ("no header", f"catalog:fire {fnv}\n", False),
+             ("cut short", f"psanim-reads 1\ncatalog:fire {fnv}", False),
+             ("an unknown source", f"psanim-reads 1\ncatalog:gone {fnv}\n", False),
+             ("a wrong hash", "psanim-reads 1\ncatalog:fire 0000000000000000\n", False)]
+    for what, text, ok in cases:
+        deps = rec / "deps"
+        deps.unlink(missing_ok=True)
+        r = rec / "r"
+        r.unlink(missing_ok=True)
+        if text is not None:
+            r.write_text(text)
+        run = subprocess.run(["bash", "-c", func + f'\nwrite_deps "{deps}" "{r}"'], cwd=root,
+                             env=dict(os.environ, GALLERY_DATA=data), capture_output=True, text=True)
+        if (run.returncode == 0) != ok or deps.exists() != ok:
+            bad.append(f"write_deps with {what}: exit {run.returncode}, read list written: {deps.exists()}")
 
     for b in bad:
         print(f"gallery keys: {b}")
