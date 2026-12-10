@@ -141,6 +141,16 @@ run_case "starved, and an install that failed fast (48518305039)" none "$fast" "
 run_case "install out of time, by the script's error" rerun "$work/install-only.json" "$work/marker/ann-149054141048.json"
 run_case "install failed fast, nothing else" none "$work/install-only.json" "$fast_ann"
 run_case "ffmpeg out of time in test" rerun "$work/ffmpeg.json" "$work/ffmpeg-ann/ann-$test_id.json"
+jq '(.jobs[] | select(.name == "test-macos")) |= (.conclusion = "failure"
+    | .steps = [.steps[] | if .name == "ffmpeg" then .conclusion = "failure" else . end])
+    | (.jobs[] | select(.name == "ffi-macos")) |= (.conclusion = "success" | .runner_name = "GitHub Actions 1")
+    | (.jobs[] | select(.name == "wasm-smoke")) |= (.conclusion = "success")' \
+  "$hang" > "$work/brew.json"
+macos_id=$(jq -r '.jobs[] | select(.name == "test-macos") | .check_run_url | split("/") | last' "$hang")
+mkdir -p "$work/brew-ann"
+printf '[{"annotation_level":"failure","message":"The job has exceeded the maximum execution time of 45m0s"}]\n' \
+  > "$work/brew-ann/ann-$macos_id.json"
+run_case "an ffmpeg step not named (test-macos's Homebrew)" none "$work/brew.json" "$work/brew-ann/ann-$macos_id.json"
 run_case "install out of time, and a real failure in another job" none "$work/hang-and-test.json" "$hang_ann"
 run_case "install out of time, and another step of its job failed" none "$work/hang-and-page.json" "$hang_ann"
 run_case "install annotations unreadable" none "$hang"

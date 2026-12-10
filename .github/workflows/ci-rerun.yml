@@ -9,7 +9,7 @@
 # A download that ran out of time is the same kind of failure (#547): the
 # apt mirror once held wasm-smoke's browser install to the job's 30-minute
 # limit, and run 48579311632 needed a rerun by hand. The install steps
-# named in INSTALL_STEPS below have their own time limits and one retry
+# named in INSTALL_STEPS below (by job and step) have their own time limits and one retry
 # (scripts/ci_install_playwright.sh, scripts/ci_install_ffmpeg.sh), and
 # when the last attempt runs out of time they fail with an error that
 # starts "install timed out:".
@@ -58,8 +58,10 @@ jobs:
           EVENT: ${{ github.event.workflow_run.event }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          # ci.yml's install steps with a time limit and one retry, by name.
-          INSTALL_STEPS: '["ffmpeg", "Browsers and their system libraries"]'
+          # ci.yml's install steps with a time limit and one retry: job name,
+          # then its steps' names. (test-macos and test-windows have an
+          # `ffmpeg` step too, from Homebrew and Chocolatey, untimed: not these.)
+          INSTALL_STEPS: '{"test": ["ffmpeg"], "wasm-smoke": ["Browsers and their system libraries"]}'
         run: |
           set -euo pipefail
           gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" > jobs.json
@@ -67,13 +69,14 @@ jobs:
           starved=$(jq -r '[.jobs[] | select(.conclusion == "cancelled"
               and (.runner_name // "") == "" and ((.steps // []) | length) == 0) | .name] | join(", ")' jobs.json)
           # Install candidates: failed or cancelled, ran on a runner, and every
-          # step that failed or was cancelled is a named install step. One
-          # per line: check run id, then the job's name.
+          # step that failed or was cancelled is one of the job's named install
+          # steps. One per line: check run id, then the job's name.
           jq -r --argjson names "$INSTALL_STEPS" '.jobs[]
               | select((.conclusion == "failure" or .conclusion == "cancelled")
                   and (.runner_name // "") != "")
+              | .name as $job
               | [(.steps // [])[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .name] as $bad
-              | select(($bad | length) > 0 and all($bad[]; IN($names[])))
+              | select(($bad | length) > 0 and all($bad[]; IN($names[$job][]?)))
               | "\(.check_run_url | split("/") | last)\t\(.name)"' jobs.json > candidates.tsv
           # A candidate counts only when its annotations say it ran out of
           # time; one whose annotations cannot be read does not.

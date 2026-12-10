@@ -6,9 +6,8 @@
 #
 # Only the network part is timed: `apt-get update` and the download
 # (`install --download-only`), which can be killed at any point and leave
-# nothing half done (on a runner a partial .deb resumes on the retry). The
-# update runs again on the retry: an update can exit 0 with lists missing,
-# and then the download finds no package (#547). The install
+# nothing half done (on a runner a partial .deb resumes on the retry; an
+# update that succeeded is not run again). The install
 # itself, dpkg working from the downloaded files, is never killed: a dpkg
 # stopped half way would leave the system for the next step to trip on.
 # An attempt that runs out of time or fails is retried once; a second
@@ -29,9 +28,13 @@ sudo=()
 [ "$(id -u)" = 0 ] || sudo=(sudo)
 apt=(apt-get -q -o Dpkg::Use-Pty=0)
 
+updated=
 fetch() {
-  "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
-    timeout -k 10 "$update_s" "${apt[@]}" update || return
+  if [ -z "$updated" ]; then
+    "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
+      timeout -k 10 "$update_s" "${apt[@]}" update || return
+    updated=1
+  fi
   "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
     timeout -k 10 "$download_s" "${apt[@]}" install -y --no-install-recommends --download-only \
     "${packages[@]}"

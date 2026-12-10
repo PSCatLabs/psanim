@@ -15,9 +15,7 @@
 # 2. Those packages through apt, as the ffmpeg script does: `apt-get
 #    update` and the download (`install --download-only`) are timed and can
 #    be killed at any point; dpkg's install from the downloaded files is
-#    never killed. The update runs again on the retry: an update can exit 0
-#    with lists missing (runs 48464197344 and 48518305039 found no package
-#    at all), and the second one is quick when the first was fine.
+#    never killed, and an update that succeeded is not run again.
 # 3. The browsers (`playwright install`, a no-op when the cache restored
 #    them), timed.
 # An attempt that runs out of time or fails is tried once more; a second
@@ -81,11 +79,18 @@ apt_timed() {
 }
 
 # 2. The system packages.
+updated=
+fetch() {
+  if [ -z "$updated" ]; then
+    apt_timed "$update_s" update || return
+    updated=1
+  fi
+  apt_timed "$download_s" install -y --no-install-recommends --download-only "${packages[@]}"
+}
 rc=1
 for attempt in 1 2; do
   start=$SECONDS
-  apt_timed "$update_s" update &&
-    apt_timed "$download_s" install -y --no-install-recommends --download-only "${packages[@]}"
+  fetch
   rc=$?
   if [ "$rc" = 0 ]; then
     echo "system packages: fetched in $((SECONDS - start)) s (attempt $attempt)"
