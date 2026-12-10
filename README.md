@@ -112,7 +112,7 @@ when it arrives and by what motion.
 - **Pachinko games** (`widgets/pachinko.ps`, `widgets/abyss.ps`): games on
   `/pkpachinko use`, a toolkit where a board is data, the game is hooks and
   the look is a skin ([the chapter](skills/psanim/references/pachinko.md)).
-  Starfall is [to play in a browser](https://pscatlabs.github.io/psanim/pachinko.html)
+  Starfall and Abyss are [to play in a browser](https://pscatlabs.github.io/psanim/pachinko.html)
   or float on the Mac's desktop ([the guide](docs/widgets-guide/mac.md)).
 - **Libraries for saying what you mean** (`/pkmotion use` ...): boxes and
   themes, named motions that work on any drawing (`2 /pop { ... }

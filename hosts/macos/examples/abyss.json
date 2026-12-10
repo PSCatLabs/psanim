@@ -1,0 +1,12 @@
+{
+  "widgets": [
+    {
+      "name": "abyss",
+      "source": "../../../widgets/abyss.ps",
+      "time": "run",
+      "fps": 30,
+      "place": "floating",
+      "desktop": { "height": 420 }
+    }
+  ]
+}
