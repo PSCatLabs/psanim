@@ -868,40 +868,50 @@ fn the_showcase_takes_the_shape_and_its_solos_fill_it() {
     assert_eq!((m.meta().width, m.meta().height), (40, 20));
 }
 
-/// A solo that keeps its 2:1 in a tall panel (the pets) sits centred between
-/// bars, and its name, a lower third, goes in the bar just under the picture
-/// rather than to the bottom of the screen (#443). At 16:9 the name is where
-/// it was.
+/// One caption rule for every solo (#450): the name sits in the screen's
+/// safe area, the same place for a solo that keeps its 2:1 centred between
+/// bars (the pets) as for one that fills the screen (the tunnel), and clear
+/// of harmonograph's ratio in its own bottom-left corner.
 #[test]
-fn the_showcase_name_of_a_centred_solo_follows_its_picture() {
+fn the_showcase_names_every_solo_in_one_place() {
     let path = root().join("widgets/visualizers/showcase.ps");
-    // The name's amber bar, in the first column: `1 0.79 0.3`.
+    // The caption's amber bar, `1 0.79 0.3`, 18 pixels in from the left.
     let amber = |px: &[u8], w: usize, x: usize, y: usize| {
         let p = &px[(y * w + x) * 4..(y * w + x) * 4 + 3];
         p[0] > 200 && p[1] > 150 && p[2] < 120
     };
+    // (shape, panel size, the bar's rows): 18 pixels up from the bottom,
+    // 42 units tall at the caption's scale (0.82 at 9:16, 1 at 16:9).
+    for (aspect, (w, h), rows) in [
+        (9.0 / 16.0, (180usize, 320usize), 285..302),
+        (16.0 / 9.0, (320, 180), 141..162),
+    ] {
+        // 47 s: the pets, centred; 55 s: the tunnel, which fills.
+        let mut m = load_visualizer(&path, false, Some(aspect), fixture());
+        for at in [47.0, 55.0] {
+            let f = m.render_at(at).unwrap();
+            assert!(
+                rows.clone().all(|y| amber(f.premultiplied, w, 19, y)),
+                "{aspect}, {at} s: the caption's bar in rows {rows:?}"
+            );
+            assert!(
+                (rows.end + 1..h).all(|y| !amber(f.premultiplied, w, 19, y)),
+                "{aspect}, {at} s: nothing of the caption below the safe area"
+            );
+        }
+    }
+    // Harmonograph's ratio, in its bottom-left corner, is under the caption,
+    // not behind it: its rows (about 305 to 313) are below the caption's.
     let mut m = load_visualizer(&path, false, Some(9.0 / 16.0), fixture());
-    let f = m.render_at(47.0).unwrap();
-    let (w, h) = (180usize, 320usize);
-    // The pets' picture is 90 rows tall, rows 115 to 205; the name's bar is
-    // in rows 209 to 230, just under it, and nowhere else.
+    let f = m.render_at(98.2).unwrap();
+    let w = 180usize;
+    let ratio = |x: usize, y: usize| {
+        let p = &f.premultiplied[(y * w + x) * 4..(y * w + x) * 4 + 3];
+        p[0] > 90 && p[0] > p[2] + 40
+    };
     assert!(
-        amber(f.premultiplied, w, 1, 220),
-        "the name's bar sits under the picture"
-    );
-    assert!(
-        (0..h)
-            .filter(|y| !(209..231).contains(y))
-            .all(|y| !amber(f.premultiplied, w, 1, y)),
-        "nothing of the name on the picture or at the bottom of the screen"
-    );
-    // At 16:9 the bar below the picture is too shallow: the name stays at the bottom.
-    let mut m = load_visualizer(&path, false, Some(16.0 / 9.0), fixture());
-    let f = m.render_at(47.0).unwrap();
-    let (w, h) = (320usize, 180usize);
-    assert!(
-        (h - 30..h - 8).any(|y| amber(f.premultiplied, w, 1, y)),
-        "16:9 keeps the name at the bottom"
+        (303..318).any(|y| (4..40).any(|x| ratio(x, y))),
+        "the ratio shows below the caption"
     );
 }
 

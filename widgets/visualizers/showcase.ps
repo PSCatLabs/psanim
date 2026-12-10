@@ -3,8 +3,8 @@
 % the whole cast in a grid, five across and four down, every tile a live
 % visualizer of the same sound, the tiles arriving one by one (on the first
 % round only); then each visualizer has the screen to itself for a while,
-% named in a lower third (bars' at the top, clear of its words),
-% with a different transition into each; then a
+% named by one caption rule (below, sc.caption; bars' at the top, clear of
+% its words), with a different transition into each; then a
 % dissolve back to the whole grid, for ever. Neon spells its own name.
 %
 % It places the others as components by name (`/neon /viz-neon component`:
@@ -24,9 +24,8 @@
 %   largest (five by four at 2:1, three by seven at 9:16), and each solo is
 %   a second instance of the visualizer made at the shape, so the ones that
 %   fill it (docs/widgets-guide/writing.md, "The shape") fill the screen and
-%   the rest are shown in their own shape, centred (#387), and in a tall
-%   panel (9:16) their name goes in the bar just under the picture (#443).
-%   The menu bar keeps 40 by 20.
+%   the rest are shown in their own shape, centred (#387), named in the same
+%   place as the others (#450). The menu bar keeps 40 by 20.
 % Signals: fixture/music.csv
 /Compact 0 param /compact exch def
 /Aspect 2 param /shape exch def       % the panel's width over its height
@@ -132,48 +131,57 @@ sc.wide {
 % ---------------------------------------------------------------- one at a time
 /sc.soloname { 20 string cvs /s_ exch def s_ length 2 add string /r_ exch def
                r_ 0 (s-) putinterval r_ 2 s_ putinterval r_ cvn } def   % /neon -> /s-neon, made at the shape
-/sc.nameup << /bars true >> def                         % the solos named at the top, not in the lower third
+% The caption, one rule for every solo (#450). It sits in the screen's safe
+% area, a tenth of the short side (36 units) in from the left and the
+% bottom, whatever the solo: one that fills the screen and one that keeps its
+% 2:1 centred between bars are named in the same place (the bar under a
+% centred one holds it on a tall or square panel), and the inset clears the
+% words some draw in their own bottom-left corner (harmonograph's ratio). It
+% is scaled to the picture's width, the same for every solo on a screen:
+% full size from 440 units across, smaller on a narrow panel (0.82 at 9:16
+% and 1:1), so a long name never runs most of the way across. The plate is
+% the scene's ground darkened, opaque enough that lines behind it do not
+% show through; on a light ground (ink's paper) it is the paper, with dark
+% words, not a dark block. It comes up after the transition in and leaves
+% with its picture in the transition out, never fading on its own over a
+% still-bright scene.
+/sc.nameup << /bars true >> def                         % named at the top, in the middle
+/sc.light << /ink true >> def                           % on a light ground
+/sc.m 36 def                                            % the safe-area inset
+/sc.cs sc.W 440 div 1 min def                           % the caption's scale
+/sc.caption {                                           % k a -> cast member k's name, at strength a
+  /a_ exch def /k_ exch def /m_ cast k_ get def
+  /lt_ sc.light m_ known def
+  /Helvetica-Bold 26 selectfont m_ 20 string cvs dup stringwidth pop /nw_ exch def
+  /Helvetica-Bold 14 selectfont k_ 1 add 3 string cvs ( / 19) strcat stringwidth pop /iw_ exch def
+  /bw_ 18 nw_ add 10 add iw_ add 16 add def               % the plate: bar and margin, name, gap, index, margin
+  gsave
+  % One that keeps its own words along the bottom (bars: "level" and the
+  % level meter under the bars) and at the top left ("no audio feed") has
+  % its name at the top, in the middle, over none of them (#438). Its beat
+  % light is at the right, and a bar reaches the top only at full scale.
+  sc.nameup m_ known
+    { sc.W bw_ sc.cs mul sub 2 div sc.H sc.m sub 42 sc.cs mul sub }
+    { sc.m sc.m } ifelse translate
+  sc.cs dup scale
+  lt_ { 0.96 0.94 0.89 } { 0.02 0.02 0.04 } ifelse setrgbcolor
+  0.9 a_ mul setalpha 0 0 bw_ 42 rectfill
+  1 0.79 0.3 setrgbcolor a_ setalpha 0 0 5 42 rectfill
+  lt_ { 0.12 0.12 0.16 } { 1 0.79 0.3 } ifelse setrgbcolor
+  /Helvetica-Bold 26 selectfont 18 13 moveto show
+  lt_ { 0.38 0.38 0.44 } { 0.8 0.82 0.88 } ifelse setrgbcolor
+  /Helvetica-Bold 14 selectfont 18 nw_ add 10 add 13 moveto
+  k_ 1 add 3 string cvs show ( / 19) show
+  grestore
+  1 setalpha
+} def
 /sc.solo {                                              % k -> cast member k, full screen, named
   /k exch def /m cast k get def
   0 0 0 setrgbcolor 0 0 sc.W sc.H rectfill
   sc.wide { m sc.soloname } { m } ifelse
     << /Box [0 0 sc.W sc.H] /At now sc.now sub /After /run >> place
-  % the name, a lower third: up after the transition in, until the one out
-  /a now tr sub 0.35 div 0 max 1 min hold tr sub now sub 0.35 div 0 max 1 min min def
-  a 0 gt {
-    % The picture of one that keeps its 2:1 in a tall panel sits centred with
-    % deep bars above and below it, and the name goes with it: in the bar
-    % just under the picture, not at the bottom of the screen and not over the
-    % picture (#443). The box fits the declared size (componentsize) as large
-    % as it goes, centred. Only when the bar below holds the name's band (42
-    % units, from 16 to 58 up) and a gap of 8 (66 units): at 16:9 and 21:9 the
-    % bar is too shallow and the name stays where it always was.
-    /cx_ 0 def /cy_ 0 def
-    sc.wide {
-      m sc.soloname componentsize /ph_ exch def /pw_ exch def
-      sc.W pw_ div sc.H ph_ div min /fit_ exch def
-      sc.H ph_ fit_ mul sub 2 div dup 66 ge { 66 sub /cy_ exch def sc.W pw_ fit_ mul sub 2 div /cx_ exch def } { pop } ifelse
-    } if
-    % One that keeps its own words along the bottom (bars: "level" and the
-    % level meter under the bars) and at the top left ("no audio feed") has
-    % its name at the top, in the middle, over none of them (#438). Its beat
-    % light is at the right, and a bar reaches the top only at full scale.
-    % In a portrait panel (9:16) with no feed the card is over part of the
-    % "no audio feed" words, which are as far left as it starts: known.
-    sc.nameup m known {
-      /Helvetica-Bold 26 selectfont m 20 string cvs stringwidth pop 112 add /bw_ exch def
-      /cx_ sc.W bw_ sub 2 div def /cy_ sc.H 74 sub def
-    } if
-    gsave cx_ cy_ translate
-    /Helvetica-Bold 26 selectfont m 20 string cvs stringwidth pop /nw exch def
-    0.02 0.02 0.04 setrgbcolor 0.82 a mul setalpha 0 16 nw 112 add 42 rectfill
-    1 0.79 0.3 setrgbcolor a setalpha 0 16 5 42 rectfill
-    18 29 moveto m 20 string cvs show
-    0.8 0.82 0.88 setrgbcolor /Helvetica-Bold 14 selectfont
-    (  ) show k 1 add 3 string cvs show ( / 19) show
-    grestore
-    1 setalpha
-  } if
+  /a now tr sub 0.35 div 0 max 1 min def                % up after the transition in
+  a 0 gt { k a sc.caption } if
 } def
 
 /sc.reel [
