@@ -220,11 +220,12 @@
 
 % n audiopattern i
 %   Which pattern of n beats this is: 0 for the first n beats, then 1 ...
+%   (the beat count less one: the n+1th beat starts pattern 1, #519)
 /audiopattern {
   dup type /integertype ne 1 index 1 lt or {
     pop (audiopattern takes a whole number of beats, 1 or more: 8 audiopattern) raise
   } if
-  audiobeats exch idiv
+  audiobeats 1 sub 0 max exch idiv
 } bind def
 
 % audioquiet bool

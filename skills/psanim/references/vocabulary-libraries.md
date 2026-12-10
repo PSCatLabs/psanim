@@ -1036,7 +1036,7 @@ Seconds since the last beat (`audiobeats` says what a beat is); a million before
 
 `n  audiopattern  i`
 
-Which pattern of n beats this is: 0 during the first n beats (`audiobeats`), then 1, and so on. For a visualizer that changes formation every 8 or 16 beats: `8 audiopattern 3 mod`.
+Which pattern of n beats this is: 0 until the first n beats (`audiobeats`) have passed, so the n+1th beat starts pattern 1, and so on (the count less one, divided by n). For a visualizer that changes formation every 8 or 16 beats: `8 audiopattern 3 mod`.
 
 ### `audioquiet`
 

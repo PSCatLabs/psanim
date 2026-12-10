@@ -334,7 +334,15 @@ fn analyzed_beats_are_the_beats() {
     let mut s = fixture();
     s.events.insert("audio.beat".into(), vec![1.0, 3.0]);
     let mut m = probe_movie(s, "audiobeats = sinceaudiobeat = 2 audiopattern =");
-    assert_eq!(read(&mut m, 3.5), vec![2.0, 0.5, 1.0]);
+    // Two beats are the first pattern of two; the third starts the next
+    // (#519: the pattern is the count less one).
+    assert_eq!(read(&mut m, 3.5), vec![2.0, 0.5, 0.0]);
+    let mut s = fixture();
+    s.events.insert("audio.beat".into(), vec![1.0, 2.0, 3.0]);
+    let mut m = probe_movie(s, "2 audiopattern =");
+    assert_eq!(read(&mut m, 0.5), vec![0.0]);
+    assert_eq!(read(&mut m, 2.5), vec![0.0]);
+    assert_eq!(read(&mut m, 3.5), vec![1.0]);
     // Their tempo, from the third beat (#330).
     let mut s = fixture();
     s.events

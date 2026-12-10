@@ -68,9 +68,10 @@ ifelse
     /tb0 0 audiobeattime def
     /tb1 1 audiobeattime def
   } { /nb 0 def /tb0 -1.0e6 def /tb1 -1.0e6 def } ifelse
-  /pat nb 16 idiv def
+  % the first beat is the pattern's first (16 audiopattern)
+  /pat nb 1 sub 0 max 16 idiv def
   /form pat 4 mod def
-  /kin nb 16 mod def
+  /kin nb 1 sub 0 max 16 mod def
   quiet not {
     /tp audiotempo def
     /bl tp 0 gt { 60 tp div } { 0.5 } ifelse def
