@@ -221,11 +221,13 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
     )
     .unwrap();
     let red = movie(&d, "red.ps", "1 0 0", None);
-    // SIGINT is 2 and SIGTERM 15 on every Unix the CI runs.
-    for (out, signal, name) in [
-        (d.join("v.gif"), 2, "INT"),
-        (d.join("v.mp4"), 15, "TERM"),
-        (d.join("seq"), 2, "INT"),
+    // SIGINT is 2 and SIGTERM 15 on every Unix the CI runs. A program
+    // read from stdin is caught too, once it has been read (#510).
+    for (out, signal, name, stdin) in [
+        (d.join("v.gif"), 2, "INT", false),
+        (d.join("v.mp4"), 15, "TERM", false),
+        (d.join("seq"), 2, "INT", false),
+        (d.join("w.gif"), 2, "INT", true),
     ] {
         ok(&psanim(&[&"render", &red, &"--to", &"0.3", &"-o", &out]));
         let snapshot = |p: &Path| -> Vec<(String, Vec<u8>)> {
@@ -250,13 +252,21 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
         let mut reaped = Reaped(
             Command::new(env!("CARGO_BIN_EXE_psanim"))
                 .arg("render")
-                .arg(&slow)
+                .arg(if stdin { Path::new("-") } else { &slow })
                 .args(["-q", "-j", "1", "-o"])
                 .arg(&out)
+                .stdin(if stdin {
+                    std::process::Stdio::piped()
+                } else {
+                    std::process::Stdio::inherit()
+                })
                 .spawn()
                 .unwrap(),
         );
         let child = &mut reaped.0;
+        if let Some(mut pipe) = child.stdin.take() {
+            std::io::Write::write_all(&mut pipe, &fs::read(&slow).unwrap()).unwrap();
+        }
         // Wait until it has begun writing: its temporary file is there.
         let in_dir = if out.is_dir() { out.clone() } else { d.clone() };
         let started = Instant::now();
@@ -292,6 +302,51 @@ fn an_interrupted_render_leaves_the_old_output_and_no_temporary_file() {
         assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
         assert_eq!((listing(&d), snapshot(&out)), before, "{name}: {out:?}");
     }
+}
+
+/// Ctrl-C while `frame -` waits for its program on stdin ends the process
+/// at once, as it did before Ctrl-C was caught (#510): nothing is being
+/// written yet, so there is nothing to clean up.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_while_the_program_is_read_from_stdin_ends_the_run() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let d = scratch("stdin-interrupt");
+    let out = d.join("f.png");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .args(["frame", "-", "-q", "-o"])
+        .arg(&out)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The pipe stays open: the run waits for the program. Give it time to
+    // get there (a signal before then ends it by default anyway).
+    let stdin = child.stdin.take();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "it ended early");
+    let killed = Command::new("kill")
+        .arg("-INT")
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let started = Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if started.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("one Ctrl-C did not end a run reading stdin");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    drop(stdin);
+    assert_eq!(status.signal(), Some(2), "{status:?}");
+    assert!(listing(&d).is_empty(), "{:?}", listing(&d));
 }
 
 /// The old file is held open for reading while a new one replaces it, as a

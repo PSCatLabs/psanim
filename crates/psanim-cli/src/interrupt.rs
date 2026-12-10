@@ -6,7 +6,10 @@
 //! video ffmpeg finished on its own Ctrl-C is not moved into place. Then
 //! [`exit_if_caught`] ends the process the way the signal would have, so a
 //! shell or a script sees an interrupted run. A second Ctrl-C ends the
-//! process at once, as it always did.
+//! process at once, as it always did. `frame`, `sheet` and `render`
+//! install the handler once their program is read: the handler does not
+//! end a blocking read, so a program on stdin would otherwise wait for a
+//! second Ctrl-C (#510).
 //!
 //! No crate is added for this: `libc` and `windows-sys` are in `Cargo.lock`
 //! already; the handler stores to an atomic and does nothing else.
