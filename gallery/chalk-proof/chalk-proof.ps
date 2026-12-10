@@ -36,7 +36,8 @@
 /ghost {
   (\\int_0^1 x^2 \\, dx = \\frac{1}{3}) 830 180 << /Size 40 /Seed 4 >> mkpath
   (so the limit exists) 560 105 << /Size 30 >> sgpath
-  1090 250 moveto 970 250 120 0 300 arc
+  % a loop round the answer, small enough to stay clear of the result box
+  1068 192 moveto 1028 192 40 0 320 arc
 } def
 /board { 28 40 1224 652 << /Surface /greenboard /Tray 14 /Ghost /ghost load >> dcboard } def
 board            % in setup: makes the board the chalk's surface (the paint is not kept)
@@ -110,7 +111,9 @@ newpath x0 y1 moveto x0 y0 lineto /white pen dr item
 /shade { % [pA] [pB] [pC] n ->  hatch strokes across a triangle (from A's side toward the hypotenuse)
   /sh-n exch def /sh-c exch def /sh-b exch def /sh-a exch def
   newpath
-  1 1 sh-n { 0.5 sub sh-n div 0.92 mul 0.06 add /sh-u exch def
+  % stripes from u = 0.22 to 0.89 of the way to the hypotenuse: the first is long
+  % enough after the pull-in below to read as a stripe, not a stub at the corner
+  0 1 sh-n 1 sub { sh-n 1 sub div 0.67 mul 0.22 add /sh-u exch def
     sh-u sh-a sh-b between /sh-p exch def
     sh-u sh-a sh-c between /sh-q exch def
     % both ends lie on the sides of the triangle: pull each in by more than the
