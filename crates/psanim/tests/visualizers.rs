@@ -124,7 +124,7 @@ fn the_fixture_has_waveform_banks() {
 /// The quiet passage is the music quieter, not the music without its bass
 /// (#467): the kick is a bass drum, so in the music the lowest bands are
 /// at least as often above a reading of 0.08 as the highest, and 24 dB
-/// down (0.4 off every band) they still are, kick by kick.
+/// down (0.4 off every band) they still are.
 #[test]
 fn the_quiet_passage_keeps_the_bass() {
     let s = fixture();
