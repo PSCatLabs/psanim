@@ -1170,8 +1170,14 @@ fn render_webp_is_an_animated_webp_with_alpha() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("webp_format");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let ps = dir.join("clear.ps");
-    std::fs::write(&ps, CLEAR).unwrap();
+    // The blue square moves: libwebp merges identical frames, and a WebP
+    // left with one frame is a still image, not an animation.
+    let ps = dir.join("moving.ps");
+    std::fs::write(
+        &ps,
+        CLEAR.replace("40 16 16 16", "frame 4 mul 30 add 16 16 16"),
+    )
+    .unwrap();
     let out = dir.join("a.webp");
     let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
         .arg("render")
@@ -1205,7 +1211,7 @@ fn render_webp_is_an_animated_webp_with_alpha() {
         at += 8 + size + (size & 1);
     }
     assert_eq!(loops, Some(1), "plays once without /Loop true");
-    assert!(frames >= 1, "no frames");
+    assert!(frames >= 2, "{frames} frames");
     assert!(alph >= 1, "no frame carries alpha");
     // Where this ffmpeg can decode an animated WebP (8 and later), the
     // pixels too.

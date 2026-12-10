@@ -188,7 +188,8 @@ drops: decode a `webm-alpha` file with `-c:v libvpx-vp9` before `-i`
 (browsers and libvpx-based players keep it). WebP needs an ffmpeg built
 with libwebp (encoder `libwebp_anim`); Homebrew's is not, and the run
 stops before rendering when the encoder is missing (exit 3), as it does
-for every format added here.
+for every format added here. libwebp merges frames that are the same,
+so a movie that never moves comes out as a still WebP.
 
 Run on macOS with Homebrew's ffmpeg 9.0.2: `webm-alpha`, `prores4444`,
 `prores` and `apng`, decoded by ffmpeg back to the same pixels (a clear
