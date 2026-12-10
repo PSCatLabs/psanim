@@ -626,7 +626,8 @@ same file.
   audio clock and schedules `t + offset + D` (falling back to the
   formula when the offset jumps, as on a wake). On the Mac (#476) the
   frames' jitter measured 0.5 to 4.3 ms a second on average, 8.4 ms at
-  most, so the plain formula is kept there, with one constant lead (about
+  most (up to 22 ms on a busy machine), under a frame, so the plain
+  formula is kept there, with one constant lead (about
   24 ms) so that a sound handed to the output starts on its own sample;
   #477 measures the browser. Add the render's own time and the output
   buffer. The thresholds usually quoted from ITU-R BT.1359 (about 45 ms

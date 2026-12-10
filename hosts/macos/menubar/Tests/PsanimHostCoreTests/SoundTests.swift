@@ -197,6 +197,34 @@ private func firstSound(_ x: [Float], from: Int = 0) -> Int? {
     #expect(VoiceBuffer([]).count == 0)
 }
 
+@Test func theMixerKeepsABufferUntilItsVoiceIsOver() {
+    // The caller lets go at once; the mixer holds it until the audio
+    // thread hands the voice back, and `collect` releases it.
+    let m = SoundMixer(rate: rate)
+    weak var gone: VoiceBuffer?
+    do {
+        let b = VoiceBuffer([Float](repeating: 0.25, count: 1000))
+        gone = b
+        m.schedule(b, at: -5, pan: -1)    // long overdue: plays whole, at once
+    }
+    #expect(gone != nil)
+    let (l, _) = mix(m, from: 0, seconds: 0.03, block: 256)   // ends in the 4th block
+    #expect(l[0..<1000].allSatisfy { $0 == 0.25 } && l[1000] == 0)
+    #expect(gone != nil)               // over, handed back, not yet released
+    m.collect()
+    #expect(gone == nil)
+    // A voice that gives way, and one still pending at the end, are let go too.
+    weak var pending: VoiceBuffer?
+    do {
+        let b = VoiceBuffer([1])
+        pending = b
+        m.schedule(b, at: 100)
+    }
+    m.reset()
+    #expect(pending == nil)
+    #expect(m.leakedBuffers == 0)
+}
+
 @Test func theLeadIsTheRendersHeadStartAndABuffer() {
     let m = SoundMixer(rate: rate)
     #expect(m.lead == 0.025)               // before any render

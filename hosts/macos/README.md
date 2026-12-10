@@ -909,8 +909,9 @@ and right in turn, each with a flash of its dot and of a wide bar.
   the least recently used dropped) and hands it to the mixer under a
   short `OSAllocatedUnfairLock`. The audio thread only *tries* that lock
   (a voice handed over while it is held is taken at the next buffer),
-  and never allocates or frees: it holds the buffers' addresses, and the
-  queue keeps each buffer alive until a second after it has played. A
+  and never allocates or frees: the mixer retains each buffer when it is
+  scheduled, the audio thread hands a voice that is over (or gave way)
+  back under the same lock, and the queue releases it at the next sound. A
   voice starts on its sample (the render's host time stamp, on
   `CACurrentMediaTime`'s clock as the audio feed's); one handed over
   late starts at once, whole. At most 32 voices sound at once (a new
@@ -954,12 +955,15 @@ and right in turn, each with a flash of its dot and of a wide bar.
   - twelve a second at 15 fps (a copy of the metronome beating every 5
     ticks): 12 played a second, none dropped, all on their own sample,
     scheduled 0 to 50 ms after the picture (mean 25), frame jitter mean
-    2.1 to 4.3 ms, largest 8.4 ms.
+    2.1 to 4.3 ms, largest 8.4 ms. A second run of it, 15 s while the
+    machine was busy with other builds: mean 6.6 to 8.3 ms, largest
+    22.3 ms, every sound still on its own sample.
 
   The jitter is with a timer, not the display link, so the screen's own
-  refresh is not in it. It is well under a frame, so the bare formula
-  is kept with no smoothed offset from movie time to the audio clock
-  (the design's alternative).
+  refresh is not in it. It stays under a frame, so the bare formula is
+  kept with no smoothed offset from movie time to the audio clock (the
+  design's alternative); whether 20 ms swings under load are heard in a
+  fast stream of hits is for the ear (the owner's check).
 - The default output's own latency, as the device reports it (read with
   `AudioObjectGetPropertyData`, no sound played; Mac mini speakers at
   48 kHz): latency 60 frames (1.25 ms), safety offset 48 (1.00 ms), IO

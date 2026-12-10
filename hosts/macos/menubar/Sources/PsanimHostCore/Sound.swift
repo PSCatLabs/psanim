@@ -194,9 +194,9 @@ public struct SoundStats: Sendable {
 
 // MARK: the mixer
 
-/// Samples the audio thread reads, owned by whoever made them: the mixer
-/// holds only their address, so the owner keeps one alive until every
-/// voice that reads it is over (`SoundOut` does).
+/// Samples the audio thread reads. The mixer holds a reference to each
+/// buffer it was handed from `schedule` until the audio thread says the
+/// voice is over (`SoundMixer.collect` lets it go, off the audio thread).
 public final class VoiceBuffer: @unchecked Sendable {
     public let count: Int
     let base: UnsafeMutablePointer<Float>
@@ -218,15 +218,21 @@ public final class VoiceBuffer: @unchecked Sendable {
 /// thread. Other threads hand it voices through `schedule`, under a short
 /// lock the audio thread only tries (it never waits: a voice handed over
 /// while it holds the lock is taken at the next buffer). Nothing on the
-/// audio thread allocates or frees.
+/// audio thread allocates or frees: each voice's buffer is retained when
+/// it is scheduled, and the audio thread hands a voice that is over (or
+/// gave way) back under the same lock, to be released by `collect`.
 public final class SoundMixer: @unchecked Sendable {
     /// At most this many voices sound at once; a new one takes the place
     /// of the voice that started first.
     public static let maxVoices = 32
     /// Voices handed over and not yet taken; more are dropped.
     public static let maxPending = 256
+    /// Voices over and not yet handed back; more are kept (leaked) rather
+    /// than released on the audio thread.
+    static let maxDone = 1024
 
     struct Voice {
+        var owner: Unmanaged<VoiceBuffer>
         var base: UnsafePointer<Float>
         var count: Int
         /// The host time (seconds) its first sample plays at.
@@ -236,6 +242,7 @@ public final class SoundMixer: @unchecked Sendable {
     }
 
     struct Playing {
+        var owner: Unmanaged<VoiceBuffer>
         var base: UnsafePointer<Float>
         var count: Int
         /// The sample to play next; negative: samples until it starts.
@@ -252,6 +259,9 @@ public final class SoundMixer: @unchecked Sendable {
         /// The newest render's frames and how far ahead of now it was heard.
         var lastFrames = 0
         var lastAhead: Double?
+        /// Buffers of voices that are over, to release (`collect`).
+        var finished: [Unmanaged<VoiceBuffer>] = []
+        var leaked = 0
     }
 
     /// How the audio thread met its voices, since the last `takeTiming`.
@@ -285,34 +295,74 @@ public final class SoundMixer: @unchecked Sendable {
     private var volume: Float = 1
     /// The audio thread's own, handed over when it next gets the lock.
     private var timing = MixTiming()
+    private let done: UnsafeMutablePointer<Unmanaged<VoiceBuffer>>
+    private var doneCount = 0
+    private var leaked = 0
 
     public init(rate: Double, volume: Double = 1) {
         self.rate = rate
         var s = Shared()
         s.pending.reserveCapacity(Self.maxPending)
+        s.finished.reserveCapacity(Self.maxDone)
         s.volume = Float(volume)
         shared = OSAllocatedUnfairLock(uncheckedState: s)
         self.volume = Float(volume)
         taken = .allocate(capacity: Self.maxPending)
         playing = .allocate(capacity: Self.maxVoices)
+        done = .allocate(capacity: Self.maxDone)
     }
 
+    /// Only once the audio thread can no longer call `render` (its engine
+    /// and node are gone): every buffer still held is let go.
     deinit {
+        reset()
+        collect()
         taken.deallocate()
         playing.deallocate()
+        done.deallocate()
     }
 
     /// Play `buffer` from host time `at`, `gain` times, at `pan` (-1 left
-    /// to 1 right, an equal-power law: centre is −3 dB a side). Any thread.
-    /// The caller keeps `buffer` alive until it has played.
+    /// to 1 right, an equal-power law: centre is −3 dB a side). Any thread
+    /// but the audio thread. The mixer keeps `buffer` alive until it has
+    /// played (or was dropped).
     public func schedule(_ buffer: VoiceBuffer, at: Double, gain: Double = 1, pan: Double = 0) {
         guard buffer.count > 0 else { return }
         let a = (min(1, max(-1, pan)) + 1) * Double.pi / 4
         let g = max(0, gain)
-        let v = Voice(base: UnsafePointer(buffer.base), count: buffer.count, at: at,
+        let owner = Unmanaged.passRetained(buffer)
+        let v = Voice(owner: owner, base: UnsafePointer(buffer.base), count: buffer.count, at: at,
                       left: Float(cos(a) * g), right: Float(sin(a) * g))
-        shared.withLockUnchecked { s in
-            if s.pending.count < Self.maxPending { s.pending.append(v) } else { s.dropped += 1 }
+        let taken = shared.withLockUnchecked { s -> Bool in
+            if s.pending.count < Self.maxPending { s.pending.append(v); return true }
+            s.dropped += 1
+            return false
+        }
+        if !taken { owner.release() }
+    }
+
+    /// Release the buffers of voices that are over. Any thread but the
+    /// audio thread (`SoundOut` calls it on its queue with each `play`).
+    public func collect() {
+        let list = shared.withLockUnchecked { s -> [Unmanaged<VoiceBuffer>] in
+            defer { s.finished.removeAll(keepingCapacity: true) }
+            return s.finished
+        }
+        for o in list { o.release() }
+    }
+
+    /// Buffers kept for ever because the audio thread had nowhere to hand
+    /// them back (it never got the lock for 1024 voices): normally 0.
+    public var leakedBuffers: Int { shared.withLockUnchecked { $0.leaked } }
+
+    /// On the audio thread: a voice is over; its buffer goes back at the
+    /// next lock.
+    private func finish(_ o: Unmanaged<VoiceBuffer>) {
+        if doneCount < Self.maxDone {
+            done[doneCount] = o
+            doneCount += 1
+        } else {
+            leaked += 1
         }
     }
 
@@ -366,6 +416,13 @@ public final class SoundMixer: @unchecked Sendable {
             for i in 0..<k { taken[i] = s.pending[i] }
             s.pending.removeAll(keepingCapacity: true)
             s.timing.add(said)
+            // The voices that are over, as many as fit without allocating.
+            let room = min(doneCount, Self.maxDone - s.finished.count)
+            for i in 0..<room { s.finished.append(done[i]) }
+            for i in room..<doneCount { done[i - room] = done[i] }
+            doneCount -= room
+            s.leaked += leaked
+            leaked = 0
             return (k, s.volume)
         }) {
             n = k
@@ -384,7 +441,7 @@ public final class SoundMixer: @unchecked Sendable {
                 timing.onTime += 1
             }
             let offset = max(0, raw)
-            let p = Playing(base: v.base, count: v.count, pos: -offset, left: v.left, right: v.right)
+            let p = Playing(owner: v.owner, base: v.base, count: v.count, pos: -offset, left: v.left, right: v.right)
             if playingCount < Self.maxVoices {
                 playing[playingCount] = p
                 playingCount += 1
@@ -392,6 +449,7 @@ public final class SoundMixer: @unchecked Sendable {
                 // The voice furthest through (the first to start) gives way.
                 var oldest = 0
                 for j in 1..<playingCount where playing[j].pos > playing[oldest].pos { oldest = j }
+                finish(playing[oldest].owner)
                 playing[oldest] = p
             }
         }
@@ -412,6 +470,7 @@ public final class SoundMixer: @unchecked Sendable {
             }
             p.pos += frames
             if p.pos >= p.count {
+                finish(p.owner)
                 playingCount -= 1
                 playing[j] = playing[playingCount]
             } else {
@@ -425,10 +484,18 @@ public final class SoundMixer: @unchecked Sendable {
         }
     }
 
-    /// Forget every voice (only while the audio thread is not running).
+    /// Forget every voice (only while the audio thread is not running);
+    /// their buffers are let go.
     public func reset() {
+        for i in 0..<playingCount { playing[i].owner.release() }
         playingCount = 0
-        shared.withLockUnchecked { $0.pending.removeAll(keepingCapacity: true) }
+        for i in 0..<doneCount { done[i].release() }
+        doneCount = 0
+        let pending = shared.withLockUnchecked { s -> [Voice] in
+            defer { s.pending.removeAll(keepingCapacity: true) }
+            return s.pending
+        }
+        for v in pending { v.owner.release() }
     }
 }
 
@@ -507,8 +574,6 @@ public final class SoundOut: @unchecked Sendable {
     private var cache: [String: (buffer: VoiceBuffer, used: Int)] = [:]
     private var cachedSamples = 0
     private var useCount = 0
-    /// Buffers scheduled, kept alive until they have played.
-    private var inUse: [(buffer: VoiceBuffer, until: Double)] = []
     private var warned = Set<String>()
     private var fileSamples: [String: (samples: [Float], rate: Double)] = [:]
     /// Added to every sound's time: the mixer's measured `lead`, or this.
@@ -613,13 +678,11 @@ public final class SoundOut: @unchecked Sendable {
         guard !sounds.isEmpty else { return }
         queue.async { [self] in
             guard let mixer else { return }
-            let now = sounds.map(\.1).min() ?? 0
-            inUse.removeAll { $0.until < now }
+            mixer.collect()
             let lead = fixedLead ?? mixer.lead
             leadUsed = lead
             for (s, at) in sounds {
                 guard let (buffer, gain) = buffer(for: s, rate: mixer.rate) else { continue }
-                inUse.append((buffer, at + lead + Double(buffer.count) / mixer.rate + 1))
                 mixer.schedule(buffer, at: at + lead, gain: gain, pan: s.pan)
             }
         }
@@ -659,7 +722,7 @@ public final class SoundOut: @unchecked Sendable {
         let b = VoiceBuffer(samples)
         cache[key] = (b, useCount)
         cachedSamples += b.count
-        // The least recently used go first; one still playing stays alive in `inUse`.
+        // The least recently used go first; one still playing is kept alive by the mixer.
         while cache.count > Self.cacheEntries || cachedSamples > Self.cacheSamples,
               let (k, v) = cache.min(by: { $0.value.used < $1.value.used }), k != key
         {
