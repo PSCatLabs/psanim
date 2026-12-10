@@ -538,14 +538,13 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
-    /// A frame name that is a FIFO, or a symlink to `/dev/null`, is written
-    /// in place, as a single output is: the FIFO stays a FIFO and its
-    /// reader gets the frame; the link stays and nothing fails part way
-    /// (#510). The FIFO's reader is opened without blocking before the
-    /// commit, so a commit that opens it for writing never waits.
+    /// A frame name that is a FIFO is written in place, as a single output
+    /// is: it stays a FIFO and its reader gets the frame; the frame after it
+    /// is moved in as usual (#510). The reader is opened without blocking
+    /// before the commit, so the commit's open for writing never waits.
     #[cfg(unix)]
     #[test]
-    fn a_staged_directory_writes_a_fifo_or_a_device_in_place() {
+    fn a_staged_directory_writes_a_fifo_in_place() {
         use std::io::Read;
         use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
         let d = dir("stagedir-fifo");
@@ -553,7 +552,6 @@ mod tests {
         let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: mkfifo on a NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
-        std::os::unix::fs::symlink("/dev/null", d.join("frame_00001.png")).unwrap();
         let mut reader = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
@@ -562,15 +560,34 @@ mod tests {
         let s = StagedDir::create(&d).unwrap();
         fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
         fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
-        fs::write(s.path().join("frame_00002.png"), b"new2").unwrap();
         let committed = s.commit();
         let mut got = Vec::new();
         let _ = reader.read_to_end(&mut got);
         committed.unwrap();
         assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
         assert_eq!(got, b"new0");
+        assert_eq!(fs::read(d.join("frame_00001.png")).unwrap(), b"new1");
+        assert_eq!(names(&d), ["frame_00000.png", "frame_00001.png"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A frame name that is a symlink to `/dev/null` (another filesystem, a
+    /// device) is written through in place: the link stays, and the
+    /// commit does not fail part way after earlier frames moved (#510).
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_directory_writes_through_a_link_to_a_device() {
+        let d = dir("stagedir-devnull");
+        fs::write(d.join("frame_00000.png"), b"old0").unwrap();
+        std::os::unix::fs::symlink("/dev/null", d.join("frame_00001.png")).unwrap();
+        let s = StagedDir::create(&d).unwrap();
+        fs::write(s.path().join("frame_00000.png"), b"new0").unwrap();
+        fs::write(s.path().join("frame_00001.png"), b"new1").unwrap();
+        fs::write(s.path().join("frame_00002.png"), b"new2").unwrap();
+        s.commit().unwrap();
         let link = fs::symlink_metadata(d.join("frame_00001.png")).unwrap();
         assert!(link.file_type().is_symlink());
+        assert_eq!(fs::read(d.join("frame_00000.png")).unwrap(), b"new0");
         assert_eq!(fs::read(d.join("frame_00002.png")).unwrap(), b"new2");
         assert_eq!(
             names(&d),
