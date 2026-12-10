@@ -394,6 +394,18 @@ fn abyss_level_two_is_a_different_boss() {
 }
 
 #[test]
+fn abyss_a_beaten_kraken_hands_over_to_level_three() {
+    // The session never beats the Kraken; start it at level 2 nearly beaten so
+    // its flush, its sinking and level 3's rise all run.
+    let probe = format!("\n/level 2 def /hp 2 def\n{ABYSS_PROBE}");
+    let mut m = abyss(&[], &probe);
+    assert_eq!(read(&mut m, 0.5)[1], 2.0, "the Kraken's level");
+    let end = read(&mut m, 9.5);
+    assert_eq!(end[1], 3.0, "he was beaten and the next king rose: {end:?}");
+    assert_eq!(end[5], -99.0, "and can be struck: {end:?}");
+}
+
+#[test]
 fn abyss_at_rest_sleeps_and_a_press_wakes_it() {
     let mut host = abyss(&[], "");
     let mut every = abyss(&[], "");
