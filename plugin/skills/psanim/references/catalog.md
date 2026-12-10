@@ -374,6 +374,8 @@ A grid of round LEDs with a pixel font: a scrolling marquee, a ticker, a news si
 | /Items | `null` | instead of Text: [ [ text effect hold colour ] ... ], shown in turn (text may be /time or /temp) |
 | /Length | `0` | seconds the entry lasts; 0 follows the messages (4 for a pattern with no text) |
 | /Look | `/panel` | /panel (a lit panel), /sign (smoked glass in a housing) or /bare (the lit LEDs only, to lay over a picture) |
+| /Lower | `false` | true: the 5-row font sets lower case as lower case (x-height 3 rows; e s and g j p q y take a row more above it, as the 7-row font's do), not as capitals |
+| /Overflow | `/clip` | a held message (not /scroll or /marquee) wider than the grid: /clip shows its start, /scroll pans across it at /Speed while it holds (its hold lengthened to fit, with a pause at each end; a /time or /temp item pans by the width of a sample of its text) |
 | /Pitch | `12` | canvas units from one LED to the next |
 | /Raw | `false` | true: the movie is the grid itself, one canvas unit an LED, no glow |
 | /Repeat | `true` | start the list again at the end |

@@ -603,6 +603,147 @@ fn the_pixel_font_sets_text_exactly() {
 }
 
 #[test]
+fn the_five_row_font_has_lower_case_when_asked() {
+    // The table in the entry: 26 letters, each 5 rows, none ragged.
+    let src = psanim::catalog::source("ledmatrix").unwrap();
+    let table = src
+        .split("/.lower5 [")
+        .nth(1)
+        .and_then(|t| t.split("] def").next())
+        .expect("the lower case table");
+    let mut letters = Vec::new();
+    for line in table.lines().filter(|l| l.trim_start().starts_with("[ (")) {
+        let strings: Vec<&str> = line
+            .split('(')
+            .skip(1)
+            .map(|p| p.split(')').next().unwrap())
+            .collect();
+        let rows = &strings[1..];
+        assert_eq!(rows.len(), 5, "{line}");
+        assert!(
+            rows.iter().all(|r| r.len() == rows[0].len()),
+            "ragged: {line}"
+        );
+        assert!(
+            rows.iter().all(|r| r.chars().all(|c| c == '.' || c == '#')),
+            "{line}"
+        );
+        letters.push(strings[0].to_string());
+    }
+    let want: Vec<String> = ('a'..='z').map(String::from).collect();
+    assert_eq!(letters, want);
+    // Set on the grid: each lower case letter is its own picture, not its capital's.
+    let still = |t: &str, lower: bool| {
+        let mut extra = vec![("Text", text(t)), ("Effect", text("static"))];
+        if lower {
+            extra.push(("Lower", psanim::Param::Number(1.0)));
+        }
+        led_rows(7, 5, &extra, 0.1)
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for c in 'a'..='z' {
+        let lo = still(&c.to_string(), true);
+        assert!(
+            lo != still(&c.to_ascii_uppercase().to_string(), true),
+            "{c} is its capital"
+        );
+        assert!(lo.iter().any(|r| r.contains('#')), "{c} is blank");
+        assert!(seen.insert(lo), "{c} looks like another letter");
+    }
+    assert_eq!(
+        still("a", true),
+        ["...", "...", ".##", "#.#", ".##"].map(|r| format!("..{r}.."))
+    );
+    // Capitals and the 7-row font are as they were.
+    assert_eq!(still("A", true), still("A", false));
+    let tall = |lower: bool| {
+        let mut extra = vec![("Text", text("ag")), ("Effect", text("static"))];
+        if lower {
+            extra.push(("Lower", psanim::Param::Number(1.0)));
+        }
+        led_rows(14, 7, &extra, 0.1)
+    };
+    assert_eq!(tall(true), tall(false));
+}
+
+#[test]
+fn a_held_message_wider_than_the_grid_pans_across_it_when_asked() {
+    let wide = "WIDER THAN IT";
+    let movie = |overflow: &str| {
+        raw_led(
+            12,
+            5,
+            &[
+                ("Text", text(wide)),
+                ("Effect", text("static")),
+                ("Overflow", text(overflow)),
+                ("Speed", psanim::Param::Number(20.0)),
+            ],
+        )
+    };
+    let picture = |m: &mut Movie, t: f64| m.render_at(t).unwrap().premultiplied.to_vec();
+    let (mut clip, mut pan) = (movie("clip"), movie("scroll"));
+    // It starts where /clip does, and holds there a moment.
+    assert!(picture(&mut pan, 0.1) == picture(&mut clip, 0.1));
+    assert!(picture(&mut pan, 0.5) == picture(&mut clip, 0.1));
+    // Its hold is long enough to pan the whole width at /Speed, with a pause at each end.
+    let font = |t: &str| led_rows(80, 5, &[("Text", text(t)), ("Effect", text("static"))], 0.1);
+    let width = font(wide)
+        .iter()
+        .map(|r| r.trim_end_matches('.').len())
+        .max()
+        .unwrap()
+        - font(wide)
+            .iter()
+            .map(|r| r.len() - r.trim_start_matches('.').len())
+            .min()
+            .unwrap();
+    let hold = (width as f64 - 12.0) / 20.0 + 1.2;
+    let dur = pan.meta().duration;
+    assert!(
+        (dur - (hold + 0.4)).abs() < 1e-9,
+        "duration {dur}, hold {hold}"
+    );
+    // At the end of the hold it shows the message's last columns, its end at the grid's right edge.
+    let end = led_rows(
+        12,
+        5,
+        &[
+            ("Text", text(wide)),
+            ("Effect", text("static")),
+            ("Overflow", text("scroll")),
+            ("Speed", psanim::Param::Number(20.0)),
+        ],
+        hold - 0.1,
+    );
+    assert!(end.iter().any(|r| r.ends_with('#')), "{end:?}");
+    assert!(
+        end != led_rows(
+            12,
+            5,
+            &[("Text", text(wide)), ("Effect", text("static"))],
+            0.1
+        )
+    );
+    // And the loop closes exactly.
+    assert!(picture(&mut pan, 0.0) == picture(&mut pan, dur));
+    // A message that fits does not move.
+    let fits = |o: &str, t: f64| {
+        led_rows(
+            12,
+            5,
+            &[
+                ("Text", text("HI")),
+                ("Effect", text("static")),
+                ("Overflow", text(o)),
+            ],
+            t,
+        )
+    };
+    assert_eq!(fits("scroll", 1.5), fits("clip", 1.5));
+}
+
+#[test]
 fn a_marquee_is_a_seamless_loop_of_the_texts_own_length() {
     let mut m = raw_led(20, 7, &[("Text", text("HI THERE"))]);
     assert!(m.meta().looping);
