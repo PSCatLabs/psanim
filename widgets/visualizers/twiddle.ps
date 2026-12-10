@@ -244,7 +244,8 @@ compact 0 eq {
   grestore
   % asleep: a z, which fades in while he drops off, over the quiet hold
   % (from quietsince), so it is all there when audioquiet turns true (#351)
-  % (and in over dq's three tenths of a second as he turns drowsy, #432)
+  % (and in over dq's three tenths of a second as he turns drowsy, #432,
+  % #471)
   /zop quiet { 1 } { drowsy { now quietsince sub /QuietFor audiorule div 0 max 1 min dq mul } { 0 } ifelse } ifelse def
   zop 0 gt {
     zop setalpha

@@ -130,12 +130,13 @@ ifelse
 % steady reads only, so the picture holds still and the host sleeps (#384).
 /tnmoving {
   % the panel's rise (#471): 0 on the first frame of sound, after the rest
-  % or a quiet, and 1 three tenths of a second later, eased in and out. The
-  % rings' brightness, sway and light, the beats' rings and the far light
-  % among them, come up from the rest's over it, instead of jumping on
-  % that frame. 0 in a quiet, where those are the
-  % rest's anyway, so a quiet frame still sleeps.
-  /tnup compact 0 eq { 0.3 audiorise dup dup mul exch 2 mul 3 exch sub mul } { 1 } ifelse def
+  % or a quiet, and 1 three tenths of a second later, eased in and out.
+  % Over it the rings' brightness, sway and light come up from the rest's,
+  % and so do the beats' rings and the light at the far end, instead of
+  % jumping on that frame. 1 in a quiet (and in the menu bar), so a quiet
+  % frame is drawn as before the rise was added.
+  /tnup compact 0 eq tnq not and
+    { 0.3 audiorise dup dup mul exch 2 mul 3 exch sub mul } { 1 } ifelse def
   /tnfade tnheld 4 mul 1 min def        % rings go dark as the sound dies
   compact 0 eq { /tnfade tnfade 0.5 max def } if   % the panel's: as far as the rest
   /tnamp 0.04 0.1  0 4 0.04 bandheld 1 4 0.04 bandheld max 2 4 0.04 bandheld max  mul add def
