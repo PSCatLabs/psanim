@@ -276,7 +276,11 @@ install ffmpeg`) takes 15 s at the median, but 15 of 705 took over two
 minutes and the worst 34: the Azure Ubuntu mirror served the packages
 at tens of kB/s (run 47269587855's `test`; nightly 48379931223's shard
 2, which made that run 36 minutes instead of about 13). In `test` it
-lands on the critical path.
+lands on the critical path. Since #527 every such step runs
+`scripts/ci_install_ffmpeg.sh`, which gives `apt-get update` 90 s and the
+download 240 s and tries once more when either runs out, so a slow mirror
+costs at most about 12 minutes before the step fails; not yet measured on
+a slow run.
 
 **Caches.** Swatinem/rust-cache restored an exact key nearly every time
 (the sampled logs say "full match: true"): its post-job step, which

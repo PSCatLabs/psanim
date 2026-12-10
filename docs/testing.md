@@ -23,7 +23,9 @@ CI runs the first two on Linux, macOS and Windows (jobs `test`,
 `test-macos`, `test-windows`) and the format check on Linux. On macOS
 and Windows it fails the job if ffmpeg (with the encoders the renders
 use) or node is missing, since the tests that need them pass by skipping
-without them (`scripts/ci_tools_check.sh`). [The roadmap](roadmap.md), "Platform",
+without them (`scripts/ci_tools_check.sh`). On Linux ffmpeg comes from
+apt with a time limit and one retry (`scripts/ci_install_ffmpeg.sh`).
+[The roadmap](roadmap.md), "Platform",
 says what runs where.
 
 ## What is tested, and where

@@ -41,8 +41,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # A time limit and one retry on the download (#527).
       - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        timeout-minutes: 15
+        run: bash scripts/ci_install_ffmpeg.sh
       # SDLC.md's `toolchain` is the pin (#453): Pages reads it from there
       # and the workflows here and in release.yml spell it out, so fail when
       # any of them differs (scripts/toolchain.py).
