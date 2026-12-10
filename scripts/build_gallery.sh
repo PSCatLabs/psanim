@@ -106,12 +106,12 @@ for name in "${names[@]}"; do
   # A piece that reads host data names its recording: "% Signals: FILE.csv" (beside it).
   for f in $(sed -n 's/^% *Signals: *\([^ ]*\).*/\1/p' "$src"); do sig+=(--signals "gallery/$name/$f"); done
   $P info "$src" ${sig[@]+"${sig[@]}"} --json > "$out/info.json"
-  # A film that renders on one thread (stateful or persistent: each frame needs the
-  # one before) leaves the other cores idle, so its check runs beside the MP4's render
-  # (#417), in a process of its own: it is a pass through the whole film at its own
-  # small size. `--sweep 8` takes the clock out of what it looks at (the look around
-  # storyboard beat starts is otherwise cut at about 2 s), so its findings do not depend
-  # on the render beside it. If the render fails or is interrupted, the check is
+  # A film that renders on one thread (stateful or persistent: each frame needs the one
+  # before) leaves cores idle, at least when it is built alone, so its check runs beside
+  # the MP4's render (#417), in a process of its own: it is a pass through the whole film
+  # at its own small size. `--sweep 8` takes the clock out of what it looks at (the look
+  # around storyboard beat starts is otherwise cut at about 2 s), so its findings do not
+  # depend on the render beside it. If the render fails or is interrupted, the check is
   # stopped; if the check fails, so does the build. A pure film's render keeps every
   # core busy, so its check runs first, on its own, as before.
   check_pid=
