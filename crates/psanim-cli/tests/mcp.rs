@@ -502,7 +502,9 @@ fn have_ffmpeg() -> bool {
 
 /// The processes a render job started under the server `server` (psanim and
 /// ffmpeg, which write into the server's scratch directory, named for its
-/// pid), as `pid name` lines. None when the platform's tool is missing.
+/// pid), as `pid name` lines. None when the platform's tool is missing. A
+/// listing that fails is a failure, never an empty list: an empty list is
+/// what proves nothing is left.
 fn job_processes(server: u32) -> Option<Vec<String>> {
     let pattern = format!("psanim-mcp-{server}-");
     #[cfg(unix)]
@@ -514,7 +516,7 @@ fn job_processes(server: u32) -> Option<Vec<String>> {
     let out = Command::new("powershell.exe")
         .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
         .arg(format!(
-            r#"Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe' or Name='psanim.exe'" | Where-Object {{ $_.CommandLine -like '*{pattern}*' }} | ForEach-Object {{ "$($_.ProcessId) $($_.Name)" }}"#
+            r#"$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe' or Name='psanim.exe'" | Where-Object {{ $_.CommandLine -like '*{pattern}*' }} | ForEach-Object {{ "$($_.ProcessId) $($_.Name)" }}"#
         ))
         .output()
         .ok()?;
@@ -523,6 +525,17 @@ fn job_processes(server: u32) -> Option<Vec<String>> {
     #[cfg(any(unix, windows))]
     {
         // pgrep exits 1 for no match; PowerShell exits 0 with no output.
+        let listed = if cfg!(unix) {
+            matches!(out.status.code(), Some(0 | 1))
+        } else {
+            out.status.success()
+        };
+        assert!(
+            listed,
+            "listing processes failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
         Some(
             String::from_utf8_lossy(&out.stdout)
                 .lines()
@@ -533,21 +546,37 @@ fn job_processes(server: u32) -> Option<Vec<String>> {
     }
 }
 
-/// Wait until a render job's ffmpeg is running under `server`: a cancel
-/// that lands before ffmpeg has started proves nothing.
-fn wait_for_ffmpeg(server: u32) {
+/// Wait until the render job `job`'s ffmpeg is running under `server` (a
+/// cancel or a time limit that lands before ffmpeg has started proves
+/// nothing): `Ok` once it is seen, or when this platform cannot list
+/// processes. `Err` with the job's error when the job ended first, which a
+/// time limit shorter than a slow machine takes to start ffmpeg does (#572).
+fn wait_for_ffmpeg(c: &mut Client, job: &str, server: u32) -> Result<(), String> {
     let started = Instant::now();
     loop {
-        match job_processes(server) {
-            None => return,
-            Some(p) if p.iter().any(|l| l.to_lowercase().contains("ffmpeg")) => return,
-            Some(p) => {
-                assert!(
-                    started.elapsed() < Duration::from_secs(60),
-                    "the render started no ffmpeg: {p:?}"
-                );
-            }
+        let seen = match job_processes(server) {
+            None => return Ok(()),
+            Some(p) if p.iter().any(|l| l.to_lowercase().contains("ffmpeg")) => return Ok(()),
+            Some(p) => p,
+        };
+        // Asked after the listing: a job still running now was running
+        // while the listing looked, so ffmpeg can still appear.
+        let (t, _) = c.call_ok("render_status", json!({"job_id": job}));
+        let f = facts(&t);
+        if f["state"] != "running" {
+            let r = c.call("render_result", json!({"job_id": job}));
+            return Err(format!(
+                "job {job} ended {f} after {:?} with no ffmpeg seen: {}",
+                started.elapsed(),
+                all_text(&r)
+            ));
         }
+        // The job's own limit ends the wait; this bounds a job that hangs.
+        assert!(
+            started.elapsed() < Duration::from_secs(300),
+            "job {job} still running after {:?} and the render started no ffmpeg: {seen:?}",
+            started.elapsed()
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -625,7 +654,8 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
         json!({"source": MOVIE, "out_path": "b.gif"}),
     );
     assert!(msg.contains("busy"), "{msg}");
-    wait_for_ffmpeg(c.child.id());
+    let server = c.child.id();
+    wait_for_ffmpeg(&mut c, &job, server).unwrap_or_else(|e| panic!("{e}"));
     let (t, _) = c.call_ok("cancel_render", json!({"job_id": job}));
     assert_eq!(facts(&t)["state"], "cancelled");
     let msg = c.call_err("render_result", json!({"job_id": job}));
@@ -634,7 +664,6 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
     assert!(!ws.join("long.mp4").exists());
     // Nothing the job started (ffmpeg writes into the server's scratch
     // directory, named for its pid) outlives the cancel.
-    let server = c.child.id();
     wait_until_none(server);
     let leftovers: Vec<_> = std::fs::read_dir(&ws)
         .unwrap()
@@ -720,34 +749,54 @@ fn closing_stdin_stops_a_render_and_the_server() {
 }
 
 /// The render job's time limit stops ffmpeg too, not psanim alone.
+///
+/// The limit counts from the job's start, and a loaded runner can take
+/// longer than it to start ffmpeg and list it (#572). A limit that fires
+/// before ffmpeg was seen proves nothing, so the test tries again on a fresh
+/// server with a longer one; it passes only once ffmpeg was seen running
+/// and then nothing the job started outlived the limit.
 #[test]
 fn a_render_job_over_its_time_limit_leaves_no_ffmpeg() {
     if !have_ffmpeg() {
         eprintln!("skipped: needs ffmpeg");
         return;
     }
-    let ws = fresh_dir("jobtimeout");
-    let mut c = Client::start(&ws, &["--job-timeout", "15"]);
     let long = "<< /Size [320 240] /Duration 6000 /FPS 30 >> animation
 /scene { 0 1 200 { pop 1 0 0 setrgbcolor 0 0 320 240 rectfill } for } def";
-    let (t, _) = c.call_ok(
-        "start_render",
-        json!({"source": long, "out_path": "long.mp4"}),
-    );
-    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
-    let server = c.child.id();
-    wait_for_ffmpeg(server);
-    let started = Instant::now();
-    loop {
-        let (t, _) = c.call_ok("render_status", json!({"job_id": job}));
-        let f = facts(&t);
-        if f["state"] != "running" {
-            assert_eq!(f["state"], "failed", "{f}");
-            break;
+    let mut missed = Vec::new();
+    for limit in [1u64, 15, 60, 240] {
+        let ws = fresh_dir(&format!("jobtimeout-{limit}"));
+        let mut c = Client::start(&ws, &["--job-timeout", &limit.to_string()]);
+        let (t, _) = c.call_ok(
+            "start_render",
+            json!({"source": if limit == 1 { format!("0 1 300000000 {{ pop }} for {long}") } else { long.to_string() }, "out_path": "long.mp4"}),
+        );
+        let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+        let server = c.child.id();
+        if let Err(e) = wait_for_ffmpeg(&mut c, &job, server) {
+            // Only the time limit may end the job early; anything else is
+            // a failure on any rung.
+            assert!(e.contains("--job-timeout"), "{e}");
+            eprintln!("the {limit}s limit came before ffmpeg was seen; trying a longer one: {e}");
+            missed.push(e);
+            continue;
         }
-        assert!(started.elapsed() < Duration::from_secs(90), "{f}");
-        std::thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        loop {
+            let (t, _) = c.call_ok("render_status", json!({"job_id": job}));
+            let f = facts(&t);
+            if f["state"] != "running" {
+                assert_eq!(f["state"], "failed", "{f}");
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(limit + 60), "{f}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let msg = c.call_err("render_result", json!({"job_id": job}));
+        assert!(msg.contains("--job-timeout"), "{msg}");
+        wait_until_none(server);
+        assert!(!ws.join("long.mp4").exists());
+        return;
     }
-    wait_until_none(server);
-    assert!(!ws.join("long.mp4").exists());
+    panic!("every time limit came before ffmpeg was seen: {missed:#?}");
 }
