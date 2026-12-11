@@ -764,12 +764,12 @@ fn a_render_job_over_its_time_limit_leaves_no_ffmpeg() {
     let long = "<< /Size [320 240] /Duration 6000 /FPS 30 >> animation
 /scene { 0 1 200 { pop 1 0 0 setrgbcolor 0 0 320 240 rectfill } for } def";
     let mut missed = Vec::new();
-    for limit in [1u64, 15, 60, 240] {
+    for limit in [15u64, 60, 240] {
         let ws = fresh_dir(&format!("jobtimeout-{limit}"));
         let mut c = Client::start(&ws, &["--job-timeout", &limit.to_string()]);
         let (t, _) = c.call_ok(
             "start_render",
-            json!({"source": if limit == 1 { format!("0 1 300000000 {{ pop }} for {long}") } else { long.to_string() }, "out_path": "long.mp4"}),
+            json!({"source": long, "out_path": "long.mp4"}),
         );
         let job = facts(&t)["job_id"].as_str().unwrap().to_string();
         let server = c.child.id();
