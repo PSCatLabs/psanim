@@ -27,8 +27,8 @@ public struct OscEndpoint: Equatable, Sendable, CustomStringConvertible {
     public init?(_ s: String) {
         guard let colon = s.lastIndex(of: ":") else { return nil }
         var host = String(s[..<colon])
-        if host.hasPrefix("["), host.hasSuffix("]"), host.count > 2 { host = String(host.dropFirst().dropLast()) }
-        guard !host.isEmpty, !host.contains(where: \.isWhitespace),
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        guard !host.isEmpty, !host.contains(where: { $0.isWhitespace || $0 == "[" || $0 == "]" }),
               let port = UInt16(s[s.index(after: colon)...]), port > 0
         else { return nil }
         self.host = host

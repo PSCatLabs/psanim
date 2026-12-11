@@ -813,10 +813,14 @@ it.
   once a frame, so the sounds of one frame keep their spacing exactly.
   It does not include the lead the host's own output adds (about 24
   ms), nor any delay the receiver needs. The time is at most one frame
-  after the picture and usually the moment it goes up, so a bundle
-  arrives at about its own time: a receiver that waits for a bundle's
-  time adds a fixed latency of its own (say 50 ms) to every sound, so
-  none is late and all keep their spacing.
+  after the picture, so a bundle arrives at most a frame before its own
+  time, and often at it: a receiver that waits for a bundle's time adds
+  a fixed latency of its own (say 50 ms) to every sound, so none is
+  late and all keep their spacing. Measured on an M4 Mac mini (the
+  metronome, `hosts/macos/examples/sound-osc.json`, at 30 fps for 20 s,
+  received by a Python socket on localhost): 19 sounds, the first
+  frame's catch-up sound not sent, each bundle's time 16.4 to 16.6 ms
+  after it arrived.
 - The message's address is `/psanim/sound`; its type tags are
   `,sfffffff`; its arguments, in order:
 
