@@ -936,9 +936,13 @@ and right in turn, each with a flash of its dot and of a wide bar.
   `/psanim/sound name t gain pitch length pan from hold`: the layout and
   receiving examples are docs/audio.md, "OSC out". It works without
   `on` (then nothing plays here), starts and stops with the sound out
-  (feeds, Mute Sound, quit), and a surface sounds while either runs. A
-  connection that fails is made again a second later; a datagram no one
-  receives is lost without a word. It is not left out of an output tap:
+  (feeds, Mute Sound, quit), and a surface sounds while either runs. With
+  no one listening on a local port, every other send is refused (one
+  line on stderr, then counted as `failed` in `--stats`) and the
+  connection is made afresh, so a refused packet is never sent late with
+  the next; a receiver started later gets the sounds from then on
+  (measured). A connection that fails outright (a host that does not
+  resolve) is made again a second later. It is not left out of an output tap:
   the receiver is another process. `examples/sound-osc.json` is the
   metronome with OSC only.
 - **Cues** (`/Cues`, #194) are not played: the declaration does not

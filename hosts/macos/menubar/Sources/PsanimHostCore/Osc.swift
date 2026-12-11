@@ -113,7 +113,7 @@ public enum OSC {
     /// OSC keeps for "at once".
     public static func timetag(at: Double, hostNow: Double, unixNow: Double) -> UInt64 {
         let ntp = unixNow + secondsFrom1900To1970 + (at - hostNow)
-        guard ntp.isFinite, ntp > 0 else { return 2 }
+        guard ntp.isFinite, ntp > 0, ntp < 1e15 else { return 2 }
         var secs = ntp.rounded(.down)
         var frac = ((ntp - secs) * 4_294_967_296).rounded()
         if frac >= 4_294_967_296 { secs += 1; frac = 0 }
@@ -155,9 +155,10 @@ public enum OSC {
 
 /// One widget's OSC out: a UDP connection (Network.framework) to its
 /// endpoint, on a serial queue of its own. `start`, `stop` and `send` are
-/// called on the main thread. UDP says nothing when no one listens; a
-/// connection that fails (a host that does not resolve, a refusal) is
-/// made again a second later, for as long as it is wanted.
+/// called on the main thread. A send refused (no one listens on a local
+/// port) is counted as failed and the connection made afresh, so nothing
+/// it held is sent late; a connection that fails (a host that does not
+/// resolve) is made again a second later, for as long as it is wanted.
 public final class OscOut: @unchecked Sendable {
     public let endpoint: OscEndpoint
     /// Said once each on stderr.
@@ -207,12 +208,20 @@ public final class OscOut: @unchecked Sendable {
                 failed += packets.count
                 return
             }
+            let g = generation
             for p in packets {
                 c.send(content: p, completion: .contentProcessed { [weak self] error in
                     guard let self else { return }
                     if let error {
                         self.failed += 1
                         self.once("osc \(self.endpoint): not sent: \(error.localizedDescription)")
+                        // A refusal (no one listening on localhost) leaves the
+                        // packet with the connection, which sends it with the
+                        // next one, late: start afresh, without it.
+                        if g == self.generation, self.wanted {
+                            self.close()
+                            self.open()
+                        }
                     } else {
                         self.sent += 1
                     }

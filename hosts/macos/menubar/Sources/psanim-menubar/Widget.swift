@@ -292,7 +292,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         }
     }
 
-    /// "Mute Sound", for a widget whose config turns sound on.
+    /// "Mute Sound", for a widget whose config turns sound or OSC on.
     func soundMenuItems() -> [NSMenuItem] {
         guard soundOut != nil || oscOut != nil else { return [] }
         let i = NSMenuItem(title: "Mute Sound", action: #selector(toggleMute), keyEquivalent: "")

@@ -231,84 +231,93 @@ private func collect(_ l: Listener, _ n: Int) -> [Data] {
     return got
 }
 
-@Test func soundsGoOutOverUDP() throws {
-    let l = try Listener()
-    let out = OscOut(endpoint: OscEndpoint(host: "127.0.0.1", port: l.port), label: "test")
-    out.start()
-    defer { out.stop() }
-    // A frame at 2 s of movie time, 30 fps: a catch-up sound (never
-    // sent), a stale one (dropped) and two to play.
-    let sounds = [SoundEvent(t: 1.95, name: "knock", catchup: true),
-                  SoundEvent(t: 1.0, name: "thud"),
-                  SoundEvent(t: 2.0 - 1.0 / 30, name: "knock", opts: ["Pan": -1]),
-                  SoundEvent(t: 2.0 - 1.0 / 60, name: "tick", opts: ["Pitch": 2700, "Gain": 0.4])]
-    let shown = 500.0
-    let (play, dropped) = SoundTiming.schedule(sounds, frameTime: 2, shown: shown, interval: 1.0 / 30)
-    #expect(dropped == 1)
-    let unixNow = 1_800_000_000.0
-    out.send(OSC.soundPackets(play, hostNow: shown, unixNow: unixNow))
-    let got = collect(l, 2)
-    #expect(got.count == 2)
-    let bundles = got.compactMap(decodeBundle)
-    #expect(bundles.count == 2)
-    #expect(bundles.map { $0.messages.count } == [1, 1])
-    let byName = Dictionary(uniqueKeysWithValues: bundles.map { b -> (String, (UInt64, Message)) in
-        guard case .string(let n) = b.messages[0].args[0] else { return ("", (0, b.messages[0])) }
-        return (n, (b.timetag, b.messages[0]))
-    })
-    #expect(Set(byName.keys) == ["knock", "tick"])
-    let ntp = { (at: Double) in (unixNow + OSC.secondsFrom1900To1970 + (at - shown)) }
-    // The knock is a frame old: it plays as the picture goes up; the tick half a frame later.
-    let knock = try #require(byName["knock"]), tick = try #require(byName["tick"])
-    #expect(abs(Double(knock.0) / 4_294_967_296 - ntp(shown)) < 1e-6)
-    #expect(abs(Double(tick.0) / 4_294_967_296 - ntp(shown + 1.0 / 60)) < 1e-6)
-    #expect(knock.1.args == [.string("knock"), .float(Float(2.0 - 1.0 / 30)), .float(1), .float(0), .float(0), .float(-1),
-                             .float(0), .float(0)])
-    #expect(tick.1.args == [.string("tick"), .float(Float(2.0 - 1.0 / 60)), .float(0.4), .float(2700), .float(0), .float(0),
-                            .float(0), .float(0)])
-    out.flush()
-    // The counts settle when the network has taken the packets.
-    var counts = (sent: 0, failed: 0)
-    for _ in 0..<50 where counts.sent < 2 {
-        let c = out.takeCounts()
-        counts.sent += c.sent; counts.failed += c.failed
-        if counts.sent < 2 { usleep(20_000) }
+/// One at a time: one of them binds a port another freed.
+@Suite(.serialized) struct OscOverUDP {
+    @Test func soundsGoOutOverUDP() throws {
+        let l = try Listener()
+        let out = OscOut(endpoint: OscEndpoint(host: "127.0.0.1", port: l.port), label: "test")
+        out.start()
+        defer { out.stop() }
+        // A frame at 2 s of movie time, 30 fps: a catch-up sound (never
+        // sent), a stale one (dropped) and two to play.
+        let sounds = [SoundEvent(t: 1.95, name: "knock", catchup: true),
+                      SoundEvent(t: 1.0, name: "thud"),
+                      SoundEvent(t: 2.0 - 1.0 / 30, name: "knock", opts: ["Pan": -1]),
+                      SoundEvent(t: 2.0 - 1.0 / 60, name: "tick", opts: ["Pitch": 2700, "Gain": 0.4])]
+        let shown = 500.0
+        let (play, dropped) = SoundTiming.schedule(sounds, frameTime: 2, shown: shown, interval: 1.0 / 30)
+        #expect(dropped == 1)
+        let unixNow = 1_800_000_000.0
+        out.send(OSC.soundPackets(play, hostNow: shown, unixNow: unixNow))
+        let got = collect(l, 2)
+        #expect(got.count == 2)
+        let bundles = got.compactMap(decodeBundle)
+        #expect(bundles.count == 2)
+        #expect(bundles.map { $0.messages.count } == [1, 1])
+        let byName = Dictionary(uniqueKeysWithValues: bundles.map { b -> (String, (UInt64, Message)) in
+            guard case .string(let n) = b.messages[0].args[0] else { return ("", (0, b.messages[0])) }
+            return (n, (b.timetag, b.messages[0]))
+        })
+        #expect(Set(byName.keys) == ["knock", "tick"])
+        let ntp = { (at: Double) in (unixNow + OSC.secondsFrom1900To1970 + (at - shown)) }
+        // The knock is a frame old: it plays as the picture goes up; the tick half a frame later.
+        let knock = try #require(byName["knock"]), tick = try #require(byName["tick"])
+        #expect(abs(Double(knock.0) / 4_294_967_296 - ntp(shown)) < 1e-6)
+        #expect(abs(Double(tick.0) / 4_294_967_296 - ntp(shown + 1.0 / 60)) < 1e-6)
+        #expect(knock.1.args == [.string("knock"), .float(Float(2.0 - 1.0 / 30)), .float(1), .float(0), .float(0), .float(-1),
+                                 .float(0), .float(0)])
+        #expect(tick.1.args == [.string("tick"), .float(Float(2.0 - 1.0 / 60)), .float(0.4), .float(2700), .float(0), .float(0),
+                                .float(0), .float(0)])
+        out.flush()
+        // The counts settle when the network has taken the packets.
+        var counts = (sent: 0, failed: 0)
+        for _ in 0..<50 where counts.sent < 2 {
+            let c = out.takeCounts()
+            counts.sent += c.sent; counts.failed += c.failed
+            if counts.sent < 2 { usleep(20_000) }
+        }
+        #expect(counts.sent == 2 && counts.failed == 0)
     }
-    #expect(counts.sent == 2 && counts.failed == 0)
-}
 
-@Test func nothingIsSentWhileStopped() throws {
-    let l = try Listener(timeout: 0.3)
-    let out = OscOut(endpoint: OscEndpoint(host: "127.0.0.1", port: l.port), label: "test")
-    let packets = OSC.soundPackets([(SoundEvent(t: 0, name: "tick"), 1)], hostNow: 0, unixNow: 1_800_000_000)
-    out.send(packets)
-    out.start()
-    out.stop()
-    out.send(packets)
-    out.flush()
-    #expect(l.receive() == nil)
-}
+    @Test func nothingIsSentWhileStopped() throws {
+        let l = try Listener(timeout: 0.3)
+        let out = OscOut(endpoint: OscEndpoint(host: "127.0.0.1", port: l.port), label: "test")
+        let packets = OSC.soundPackets([(SoundEvent(t: 0, name: "tick"), 1)], hostNow: 0, unixNow: 1_800_000_000)
+        out.send(packets)
+        out.start()
+        out.stop()
+        out.send(packets)
+        out.flush()
+        #expect(l.receive() == nil)
+    }
 
-@Test func aListenerThatComesLaterHearsTheRest() throws {
-    // The host usually starts first and SuperCollider later (or again):
-    // packets to a port no one listens on are lost, and later ones arrive.
-    let port: UInt16
-    do { port = try Listener().port }   // a free port, closed again
-    let out = OscOut(endpoint: OscEndpoint(host: "127.0.0.1", port: port), label: "test")
-    out.retryAfter = 0.1
-    out.start()
-    defer { out.stop() }
-    let packets = OSC.soundPackets([(SoundEvent(t: 0, name: "tick"), 1)], hostNow: 0, unixNow: 1_800_000_000)
-    for _ in 0..<5 {
-        out.send(packets)
-        usleep(50_000)
+    @Test func aListenerThatComesLaterHearsTheRest() throws {
+        // The host usually starts first and SuperCollider later (or again):
+        // packets to a port no one listens on are lost, and later ones arrive.
+        let port: UInt16
+        do { port = try Listener().port }   // a free port, closed again
+        let out = OscOut(endpoint: OscEndpoint(host: "127.0.0.1", port: port), label: "test")
+        out.retryAfter = 0.1
+        out.start()
+        defer { out.stop() }
+        let early = OSC.soundPackets([(SoundEvent(t: 0, name: "early"), 1)], hostNow: 0, unixNow: 1_800_000_000)
+        // The first is refused (ICMP), the second fails on that refusal.
+        for _ in 0..<2 {
+            out.send(early)
+            out.flush()
+            usleep(300_000)
+        }
+        let l = try Listener(port: port, timeout: 0.2)
+        let late = OSC.soundPackets([(SoundEvent(t: 0, name: "late"), 1)], hostNow: 0, unixNow: 1_800_000_000)
+        var heard: [String] = []
+        for _ in 0..<25 where heard.count < 3 {
+            out.send(late)
+            for d in collect(l, 1) {
+                if let m = decodeBundle(d)?.messages.first, case .string(let n) = m.args.first { heard.append(n) }
+            }
+        }
+        // A packet sent while no one listened is never sent late, with a later one.
+        #expect(heard.count == 3)
+        #expect(!heard.contains("early"))
     }
-    out.flush()
-    let l = try Listener(port: port, timeout: 0.2)
-    var heard = 0
-    for _ in 0..<25 where heard == 0 {
-        out.send(packets)
-        heard += collect(l, 1).count
-    }
-    #expect(heard == 1)
 }

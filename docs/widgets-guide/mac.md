@@ -430,7 +430,8 @@ misbehave:
   widget not hearing its own sounds through `"source": "output"`.
   `hosts/macos/examples/sound.json` (a metronome) is the config to try.
   The OSC out (`"osc"`) was received on a localhost socket, not by
-  SuperCollider, Pure Data or Max;
+  SuperCollider, Pure Data or Max, and Mute Sound, sleep and a lock
+  stopping it were not tried;
   `hosts/macos/examples/sound-osc.json` is the config to try.
 - **The launch agent** above: the file is a valid property list
   (`plutil -lint`), but it has not been loaded at a login.

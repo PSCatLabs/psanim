@@ -840,8 +840,12 @@ given". `t` is for information: as a float32 it is about 8 ms coarse
 after a day of a `"time": "run"` widget, and the timetag, not `t`, is
 when the sound plays. A receiver that only knows the first six
 arguments can ignore the last two. The host does not wait for an
-answer and nothing tells it whether anyone listens: a receiver started
-after the host (or again) gets the sounds from then on. The encoding is
+answer. With no one listening on a port of this Mac, sends are refused
+(a line on stderr, `failed` in `--stats`) and dropped, never sent late;
+a receiver started after the host (or again) gets the sounds from then
+on: measured with the listener started 8 s into a run, its first bundle
+was the next sound, on time. An IPv6 or named host is parsed but was
+not sent to here. The encoding is
 written in `hosts/macos/menubar/Sources/PsanimHostCore/Osc.swift`, with
 no library; `OscTests.swift` checks it to the byte and receives real
 packets on a localhost socket.
@@ -900,7 +904,7 @@ timetag, so each sound plays as it arrives, up to a frame early or late:
 ```
 
 Max's `[udpreceive 57120]` should take the same message (not tried).
-Pd and Max are not installed here either.
+Neither Pd nor Max was run for this.
 
 ### The first consumers
 
