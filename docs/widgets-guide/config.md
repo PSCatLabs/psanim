@@ -288,12 +288,14 @@ widget plays them only if you turn sound on:
 |---|---|
 | `on` | `true` plays the program's sounds. Default `false`. |
 | `volume` | 0 to 1 (default 0.6), for all of this widget's sounds. |
+| `osc` | Also send every sound to another program, such as SuperCollider, Pure Data or Max, as OSC over the network: `"osc": "127.0.0.1:57120"` (`host:port`). Works with or without `on`. The message is in [Audio signals](../audio.md#osc-out). Default: none. |
 | `sounds` | Your own sound files, by the name the program gives: `{ "thud": "thud.wav" }` plays `thud.wav` (relative to the folder `widgets.json` is in) where the program says `/thud`, at the program's loudness and place left or right (its other options, such as pitch, are for the built-in sounds). Any other name plays psanim's built-in sound of that name (`click`, `tick`, `thud`, `knock`, `pluck`, `chime`, `tone`, `glide`, `whoosh`); a name that is neither is silent, with a message. |
 
 Only the view you are using sounds: the full-screen view, else the open
 panel, else the desktop window. The menu bar's small picture never does.
 **Mute Sound**, in the widget's menu (right-click it in the menu bar or
-on the desktop), silences it until you quit the app. With an `audio`
+on the desktop), silences it until you quit the app, and stops its OSC
+too. With an `audio`
 feed of `"source": "output"`, the widget does not hear its own sounds.
 A widget only in the menu bar sounds only while its panel is open, and
 a desktop window that is covered makes no sound.

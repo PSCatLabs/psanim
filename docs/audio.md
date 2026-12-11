@@ -368,9 +368,9 @@ as pitch. This is the design from the spike #201, with the issues that
 build it. The built-in voices (#474), the `sound` word with its
 outbox (#473: below, "When a movie may sound" and "Live"), the render
 mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
-makes"), the macOS host's playback (#476) and the browser's playback
-(#477: below, "The browser") are built; `/Cues` and the sound map
-(#194) are not yet. The demo works with no engine change.
+makes"), the macOS host's playback (#476), the browser's playback
+(#477: below, "The browser") and the macOS host's OSC out (#478: below,
+"OSC out") are built; `/Cues` and the sound map (#194) are not yet. The demo works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -778,12 +778,125 @@ commands to a sound file, which would fit `render`. Against it:
   apart; whether `scsynth` could ever be bundled with the Mac host is a
   licensing question for the owner, and this design does not need it.
 
-So psanim should not depend on it. The event stream is the interface:
-an optional OSC out in the Mac host (#478) sends every sound, cued or
-emitted, as `/psanim/sound name t gain pitch length pan` in a
-timetagged bundle. SuperCollider, Pure Data, Max or a DAW can then
+So psanim does not depend on it. The event stream is the interface:
+an optional OSC out in the Mac host (#478, built: next section) sends
+every sound as `/psanim/sound name t gain pitch length pan from hold` in
+a timetagged bundle. SuperCollider, Pure Data, Max or a DAW can then
 voice a widget their own way, and the built-in voices stay the
-default.
+default. Nothing of SuperCollider is installed or bundled.
+
+### OSC out
+
+The macOS host sends a widget's sounds as OSC over UDP when its config
+says where (#478; `hosts/macos/README.md`, "Sound out"):
+
+```json
+"sound": { "osc": "127.0.0.1:57120" }
+```
+
+`osc` is `host:port` (`[::1]:57120` for an IPv6 address); 57120 is
+SuperCollider's language, `sclang`. It is off unless given, and works
+with or without `"on": true`: `on` plays the sounds here, `osc` sends
+them too, so with `osc` alone the receiver is the only voice. **Mute
+Sound** stops both. The same sounds are sent as would be played: those of
+the surface that sounds, after its frame is put up. Catch-up sounds are
+never sent, and neither are stale ones (over 0.25 s old, "Live" above).
+A name with no voice and no file is still sent: the receiver may know
+it.
+
+**One datagram a sound**: an OSC 1.0 bundle holding one message.
+
+- The bundle's **timetag** is the time the sound is scheduled for
+  (`SoundTiming.playTime`: "Live" above), on the host's clock
+  (`CACurrentMediaTime`) mapped to the wall clock as NTP time: seconds
+  since 1900 and a 32-bit fraction. The two clocks are read together
+  once a frame, so the sounds of one frame keep their spacing exactly.
+  It does not include the lead the host's own output adds (about 24
+  ms), nor any delay the receiver needs. The time is at most one frame
+  after the picture and usually the moment it goes up, so a bundle
+  arrives at about its own time: a receiver that waits for a bundle's
+  time adds a fixed latency of its own (say 50 ms) to every sound, so
+  none is late and all keep their spacing.
+- The message's address is `/psanim/sound`; its type tags are
+  `,sfffffff`; its arguments, in order:
+
+| # | Argument | Type | Value |
+|---|---|---|---|
+| 1 | `name` | string | the sound's name, as the movie gave it (`tick`) |
+| 2 | `t` | float32 | the movie time of the tick that made it, in seconds |
+| 3 | `gain` | float32 | `/Gain`, 0 to 1; 1 when not given |
+| 4 | `pitch` | float32 | `/Pitch` in Hz; 0 when not given (the voice's own) |
+| 5 | `length` | float32 | `/Length` in seconds; 0 when not given (the voice's own) |
+| 6 | `pan` | float32 | `/Pan`, -1 left to 1 right; 0 when not given |
+| 7 | `from` | float32 | `/From` in Hz (`glide`); 0 when not given |
+| 8 | `hold` | float32 | `/Hold` in seconds (`glide`); 0 when not given |
+
+A given `/Pitch`, `/Length` or `/From` is never 0, so 0 means "not
+given". `t` is for information: as a float32 it is about 8 ms coarse
+after a day of a `"time": "run"` widget, and the timetag, not `t`, is
+when the sound plays. A receiver that only knows the first six
+arguments can ignore the last two. The host does not wait for an
+answer and nothing tells it whether anyone listens: a receiver started
+after the host (or again) gets the sounds from then on. The encoding is
+written in `hosts/macos/menubar/Sources/PsanimHostCore/Osc.swift`, with
+no library; `OscTests.swift` checks it to the byte and receives real
+packets on a localhost socket.
+
+**SuperCollider** (not run: SuperCollider was not installed where this
+was written). Run it in `sclang`, whose port is 57120. It plays a
+SynthDef named after the sound, if one is defined, 50 ms after the
+bundle's time. It assumes that the function's `time` is the bundle's
+timetag on sclang's clock (`Main.elapsedTime`); print the two side by
+side before relying on the timing.
+
+```supercollider
+(
+s.waitForBoot {
+    SynthDef(\psanim_tick, { |freq = 2600, amp = 1, pan = 0|
+        var env = EnvGen.kr(Env.perc(0.001, 0.05), doneAction: 2);
+        Out.ar(0, Pan2.ar(SinOsc.ar(freq) * env * amp * 0.5, pan));
+    }).add;
+    SynthDef(\psanim_knock, { |freq = 220, amp = 1, pan = 0|
+        var env = EnvGen.kr(Env.perc(0.001, 0.18), doneAction: 2);
+        Out.ar(0, Pan2.ar(SinOsc.ar(freq * [1, 2.76, 5.4]).sum * env * amp * 0.2, pan));
+    }).add;
+    ~latency = 0.05;
+    OSCdef(\psanim, { |msg, time|
+        var name = msg[1], gain = msg[3], pitch = msg[4], pan = msg[6];
+        var def = ("psanim_" ++ name).asSymbol;
+        var args = [\amp, gain, \pan, pan] ++ (if (pitch > 0) { [\freq, pitch] } { [] });
+        var wait = (time - Main.elapsedTime).max(0) + ~latency;
+        if (SynthDescLib.global.at(def).notNil) {
+            s.sendBundle(wait, [\s_new, def, -1, 0, 1] ++ args);
+        };
+    }, '/psanim/sound');
+};
+)
+```
+
+**Pure Data** (not run). Vanilla's `[netreceive -u -b 57120]` gives the
+packets' bytes and `[oscparse]` turns them into lists. This patch takes
+`[oscparse]` to unpack a bundle into its message and to ignore the
+timetag, so each sound plays as it arrives, up to a frame early or late:
+
+```text
+[netreceive -u -b 57120]
+|
+[oscparse]
+|
+[list trim]
+|
+[route psanim]
+|
+[route sound]
+|
+[route tick knock thud]     <- one outlet a name; each gets t gain pitch length pan from hold
+|
+[unpack f f f f f f f]
+```
+
+Max's `[udpreceive 57120]` should take the same message (not tried).
+Pd and Max are not installed here either.
 
 ### The first consumers
 

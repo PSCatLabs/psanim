@@ -143,7 +143,7 @@ A widget:
 | `place` | Where the widget is shown: `"menubar"` (the default), `"desktop"` (a window on the desktop, below other windows) or `"floating"` (above other windows), or a list: `["menubar", "desktop"]`. Desktop and floating exclude each other. |
 | `desktop` | The desktop or floating window, below. |
 | `signals` | Signal name to feed, below. |
-| `sound` | `on` (default `false`), `volume` (0 to 1, default 0.6) and `sounds` (a name to a file): the movie's sounds, "Sound out" below. |
+| `sound` | `on` (default `false`), `volume` (0 to 1, default 0.6), `sounds` (a name to a file) and `osc` (`host:port`, default none): the movie's sounds, "Sound out" below. |
 
 The `desktop` block (used when `place` has `desktop` or `floating`):
 
@@ -929,6 +929,18 @@ and right in turn, each with a flash of its dot and of a wide bar.
   when any widget in the config has sound on, so a widget does not hear
   its own sounds as onsets. A file feed played aloud in the same app is
   then left out of the tap too.
+- **OSC out** (#478, `OscOut` in `Sources/PsanimHostCore/Osc.swift`).
+  With `"osc": "127.0.0.1:57120"` every sound the sounding surface
+  plays is also sent over UDP (Network.framework) as one OSC bundle,
+  timetagged with the time it is scheduled for (before the lead), holding
+  `/psanim/sound name t gain pitch length pan from hold`: the layout and
+  receiving examples are docs/audio.md, "OSC out". It works without
+  `on` (then nothing plays here), starts and stops with the sound out
+  (feeds, Mute Sound, quit), and a surface sounds while either runs. A
+  connection that fails is made again a second later; a datagram no one
+  receives is lost without a word. It is not left out of an output tap:
+  the receiver is another process. `examples/sound-osc.json` is the
+  metronome with OSC only.
 - **Cues** (`/Cues`, #194) are not played: the declaration does not
   exist yet.
 - `--stats` adds, per widget with sound on, the sounds played and
@@ -939,6 +951,7 @@ and right in turn, each with a flash of its dot and of a wide bar.
   different frames), the lead, how many sounds the mixer started on
   their own sample and how many late (and by how much), how far ahead
   of now a buffer is rendered, and any render without a host time.
+  With `osc`, the OSC packets sent and not sent.
 
 **Measured** (Apple M4 Mac mini, macOS 27.2.1, the screen locked):
 

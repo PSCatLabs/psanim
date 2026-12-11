@@ -24,20 +24,33 @@ public struct SoundConfig: Decodable, Equatable, Sendable {
     /// A sound's name to a sound file (relative to the config file), used
     /// instead of the built-in voice of that name, or as a new name.
     public var sounds: [String: String]
+    /// Also send every sound as OSC to this `host:port` (#478, `Osc.swift`),
+    /// whether or not `on` plays it here. Nil (the default): no OSC.
+    public var osc: OscEndpoint?
 
-    public init(on: Bool = false, volume: Double = 0.6, sounds: [String: String] = [:]) {
+    public init(on: Bool = false, volume: Double = 0.6, sounds: [String: String] = [:], osc: OscEndpoint? = nil) {
         self.on = on
         self.volume = volume
         self.sounds = sounds
+        self.osc = osc
     }
 
-    enum CodingKeys: String, CodingKey { case on, volume, sounds }
+    enum CodingKeys: String, CodingKey { case on, volume, sounds, osc }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? false
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 0.6
         sounds = try c.decodeIfPresent([String: String].self, forKey: .sounds) ?? [:]
+        if let o = try c.decodeIfPresent(String.self, forKey: .osc) {
+            guard let e = OscEndpoint(o) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .osc, in: c, debugDescription: "`osc` is `host:port`, such as \"127.0.0.1:57120\"")
+            }
+            osc = e
+        } else {
+            osc = nil
+        }
         if !(volume >= 0 && volume <= 1) {
             throw DecodingError.dataCorruptedError(forKey: .volume, in: c, debugDescription: "`volume` is 0 to 1")
         }
