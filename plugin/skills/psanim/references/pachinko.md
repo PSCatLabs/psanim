@@ -173,7 +173,10 @@ and `/Busy` says false. So:
 | a `/jackpot` mode starts | four rising chimes (784, 988, 1175, 1568 Hz), 0.11 s apart |
 | a ball paid drops into the tray | `click` |
 
-At most 8 pin sounds a tick: a crowd of balls on the nails is one rattle.
+At most 8 pin sounds a tick (a crowd of balls on the nails is one rattle)
+and 16 in all, pocket chimes only while fewer than 12 have sounded, so the
+fanfare and a click find room and a game's own hooks keep the rest of the
+engine's 64.
 `/Sound false` in the spec turns them all off (the game plays the same).
 A hook may add its own: `/OnPocket { pop /thud sound pop }`. A live host
 plays a widget's sounds only with its sound on (`"sound": {"on": true}`

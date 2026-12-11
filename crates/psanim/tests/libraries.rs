@@ -3724,3 +3724,17 @@ fn barcues_lands_another_voice_and_needs_its_time() {
     let err = m.render_at(0.0).unwrap_err().to_string();
     assert!(err.contains("barcues"), "{err}");
 }
+
+#[test]
+fn barcues_lands_a_long_rise_on_time_and_takes_at_most_64_bars() {
+    let out = eval_at(
+        "",
+        "[50] << /Time [0 20] /Stagger 0 /Range [0 100] /Voice /pluck >> barcues 0 get 0 get ==
+         [50] << /Time [0 20] /Stagger 0 /Range [0 100] >> barcues 0 get dup 0 get =only ( ) print 2 get /Length get ==",
+        0.0,
+    );
+    assert_eq!(nums(&out), vec![20.0, 10.0, 10.0], "{out}");
+    let mut m = load("/scene { [ 65 { 1 } repeat ] << /Time [0 1] >> barcues pop } def");
+    let err = m.render_at(0.0).unwrap_err().to_string();
+    assert!(err.contains("limitcheck"), "{err}");
+}

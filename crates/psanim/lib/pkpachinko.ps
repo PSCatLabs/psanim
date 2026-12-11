@@ -346,7 +346,7 @@
   } { null } ifelse def
   % the state step keeps
   /Clicks 0 def /LastShot -99 def /PressT -99 def /Shots 0 def /ShotAt -99 def /Shot false def
-  /Holding false def /Level 0 def /Streamed false def /.md false def /.pins 0 def /.fan [ -1e9 0 ] def
+  /Holding false def /Level 0 def /Streamed false def /.md false def /.pins 0 def /.snd 0 def /.fan [ -1e9 0 ] def
   /Owed 0 def /Pend [] def /Flights [] def /LastBusy 0 def /TrayT 0 def
   /Modes 8 dict def
   /SpinAngle [ Spinners { pop 0 } forall ] def /.spinw [ Spinners { pop 0 } forall ] def
@@ -416,8 +416,14 @@
 
 % ------------------------------------------------------------------ sounds
 /.pksd 8 dict def
-% m /name opts .pksound -     sound it, unless the machine was made with /Sound false
-/.pksound { 2 index /Sound get { sound pop } { pop pop pop } ifelse } bind def
+% At most 8 pin sounds and 16 in all a tick, pocket chimes only while fewer
+% than 12 have sounded, so a jackpot's first note and a payout's click find room.
+% m /name opts .pksound -     sound it, unless the machine was made with /Sound false or has
+%                             made 16 this tick (the engine allows 64; the rest are the game's)
+/.pksound {
+  2 index dup /Sound get exch /.snd get 16 lt and
+    { 2 index dup /.snd get 1 add /.snd exch put sound pop } { pop pop pop } ifelse
+} bind def
 % m x .pkpan p     where x is across the board's bounds, -0.8 at the left to 0.8 at the right
 /.pkpan {
   exch /Bounds get dup 2 get 2 div exch 0 get 1 index add   % x hw cx
@@ -484,7 +490,7 @@
   1 index /Pockets get exch get                              % m pocket
   dup /Back false .pkget { 1 index dup /Hand get 1 add /Hand exch put } if
   dup /Pay 0 .pkget 0 gt { 1 index 1 index /Pay get 2 index /From get aload pop pachinkopay } if
-  dup /Pay 0 .pkget 0 gt { 2 copy .pkpocketsound } if
+  dup /Pay 0 .pkget 0 gt 2 index /.snd get 12 lt and { 2 copy .pkpocketsound } if   % room left for the fanfare and the click
   1 index /OnPocket known { 1 index /OnPocket get exec } { pop pop } ifelse
 } bind def
 
@@ -500,7 +506,7 @@
 
 % m .pkevents -
 /.pkevents {
-  dup /.pins 0 put
+  dup /.pins 0 put dup /.snd 0 put
   dup /World get {                                           % m kind index ball
     pop exch dup /pocket eq {
       pop 1 index exch .pkpocket
@@ -542,7 +548,7 @@
     Flights length 0 gt {
       /Flights [ Flights { dup 0 get now exch sub FlightTime ge { pop /.landed .landed 1 add def } if } forall ] def } if
     .landed 0 gt Sound and {                                 % a ball won drops into the tray
-      /click << /Gain 0.3 /Pan currentdict 180 .pkpan >> sound } if
+      currentdict /click << /Gain 0.3 /Pan currentdict 180 .pkpan >> .pksound } if
     Tray null eq {
       /Hand Hand .landed add def
       Owed 0 gt frame 2 mod 0 eq and { /Owed Owed 1 sub def /Hand Hand 1 add def } if

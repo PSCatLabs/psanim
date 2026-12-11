@@ -568,3 +568,24 @@ fn sound_false_keeps_the_machine_quiet_and_the_game_the_same() {
     sounds(&mut loud, 29.5);
     assert_eq!(read(&mut q, 29.5), read(&mut loud, 29.5), "the same game");
 }
+
+/// A flood into one paying pocket (more balls than `sound` allows a tick)
+/// does not stop the machine: it sounds at most 16 a tick.
+#[test]
+fn a_flood_into_a_paying_pocket_stays_within_the_sound_limit() {
+    let src = "%!PS
+<< /Size [300 420] /Duration 1 /FPS 30 /StepRate 60 >> animation
+/pkpachinko use
+/m << /Start 0 /Tray false /Pockets [ << /Box [100 200 100 60] /Pay 1 >> ] >> pachinkonew def
+0 1 79 { /i exch def m /World get 105 i 10 mod 9 mul add 205 i 10 idiv 6 mul add 0 -50 worldadd pop } for
+/step { m pachinkostep } def /scene { m pachinkoscene } def
+";
+    let mut m = movie(src);
+    let got = sounds(&mut m, 0.9);
+    let mut per = std::collections::BTreeMap::<u64, usize>::new();
+    for s in &got {
+        *per.entry((s.t * 60.0).round() as u64).or_default() += 1;
+    }
+    assert!(got.iter().any(|s| s.name == "chime"), "it chimed: {got:?}");
+    assert!(per.values().all(|&n| n <= 16), "{per:?}");
+}

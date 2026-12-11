@@ -181,6 +181,7 @@
   24 dict begin
     /bc-o exch def /bc-v exch def /bc-n bc-v length def
     bc-o /Time known not { /barcues cvx /undefined signalerror } if
+    bc-n 64 gt { /barcues cvx /limitcheck signalerror } if      % `sound` takes at most 64 a tick
     bc-o /Time get aload pop /bc-t1 exch def /bc-t0 exch def
     /bc-s bc-o /Stagger 0.6 .opt 0 max def
     bc-o /Range [ /.plot .mine /y0 get /.plot .mine /y1 get ] .opt aload pop /bc-hi exch def /bc-lo exch def
@@ -189,14 +190,15 @@
     /bc-oct bc-o /Octaves 2 .opt def
     /bc-gain bc-o /Gain 0.42 .opt 0 max 1 min def
     /bc-voice bc-o /Voice /glide .opt def
-    /bc-len bc-t1 bc-t0 sub 1 bc-s add div 0.02 max 10 min def    % each bar's rise
+    /bc-rise bc-t1 bc-t0 sub 1 bc-s add div 0 max def             % each bar's rise
+    /bc-len bc-rise 0.02 max 10 min def                           % its glide: at most 10 s, ending as it lands
     /bc-hold bc-o /Hold 0.45 .opt 0 max 10 bc-len sub min def
     [ 0 1 bc-n 1 sub { /bc-i exch def
         /bc-at bc-t1 bc-t0 sub bc-s mul bc-i mul bc-n 1 sub 1 max div 1 bc-s add div bc-t0 add def
         /bc-f bc-v bc-i get bc-lo sub bc-span div 0 max 1 min bc-oct mul 2 exch exp bc-low mul 20 max 20000 min def
         bc-voice /glide eq
-          { [ bc-at /glide << /From bc-low /Pitch bc-f /Length bc-len /Hold bc-hold /Gain bc-gain >> ] }
-          { [ bc-at bc-len add bc-voice << /Pitch bc-f /Gain bc-gain >> ] } ifelse
+          { [ bc-at bc-rise add bc-len sub /glide << /From bc-low /Pitch bc-f /Length bc-len /Hold bc-hold /Gain bc-gain >> ] }
+          { [ bc-at bc-rise add bc-voice << /Pitch bc-f /Gain bc-gain >> ] } ifelse
     } for ]
   end
 } bind def
