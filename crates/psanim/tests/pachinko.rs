@@ -420,3 +420,172 @@ fn abyss_at_rest_sleeps_and_a_press_wakes_it() {
     every.push_event("click", 33.05);
     assert!(!host.unchanged_at(33.1), "a press wakes it");
 }
+
+/// Play `m` frame by frame (30 fps) up to `to` seconds, taking every sound
+/// the ticks made.
+fn sounds(m: &mut Movie, to: f64) -> Vec<psanim::Sound> {
+    let mut out = Vec::new();
+    for f in 0..=(to * 30.0) as u64 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        out.extend(m.take_sounds().list);
+    }
+    out
+}
+
+#[test]
+fn the_session_sounds_its_pins_pockets_jackpot_and_payout() {
+    let mut m = load(&[], session(), PROBE);
+    let got = sounds(&mut m, 29.5);
+    let jack = read(&mut m, 29.5)[2];
+    assert!(
+        got.iter().all(|s| !s.catchup),
+        "played in order, none catch-up"
+    );
+    let named = |n: &str| got.iter().filter(|s| s.name == n).collect::<Vec<_>>();
+    // A pin's tick: its row's pitch, panned to where it is, at most 8 a tick.
+    let ticks = named("tick");
+    assert!(ticks.len() > 100, "the nails tick: {}", ticks.len());
+    for s in &ticks {
+        let p = s.opts.pitch.unwrap();
+        assert!((900.0..=2960.0).contains(&p), "a row's pitch: {p}");
+        assert!(s.opts.pan.unwrap().abs() <= 0.8, "panned on the board");
+    }
+    let mut per = std::collections::BTreeMap::<u64, usize>::new();
+    for s in got.iter().filter(|s| s.name == "tick" || s.name == "knock") {
+        *per.entry((s.t * 60.0).round() as u64).or_default() += 1;
+    }
+    assert!(per.values().all(|&n| n <= 8), "at most 8 pin sounds a tick");
+    let distinct = ticks
+        .iter()
+        .map(|s| s.opts.pitch.unwrap().round() as i64)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        distinct.len() >= 5,
+        "rows have their own notes: {distinct:?}"
+    );
+    // The jackpot's fanfare: four chimes rising, from the tick it began.
+    let fanfare: Vec<(f64, f64)> = named("chime")
+        .iter()
+        .filter(|s| s.t >= jack - 1e-9 && s.t < jack + 0.4)
+        .map(|s| (s.t - jack, s.opts.pitch.unwrap()))
+        .collect();
+    let want = [(0.0, 784.0), (0.11, 988.0), (0.22, 1175.0), (0.33, 1568.0)];
+    assert_eq!(fanfare.len(), 4, "four notes: {fanfare:?}");
+    for ((t, p), (wt, wp)) in fanfare.iter().zip(want) {
+        assert!(
+            (t - wt).abs() <= 1.0 / 120.0,
+            "note at {t}, not {wt}: {fanfare:?}"
+        );
+        assert_eq!(*p, wp);
+    }
+    // A paying pocket's chime, outside the fanfare.
+    assert!(named("chime").len() > 4, "the pockets chime");
+    // Each ball paid lands in the tray with a click, after the jackpot.
+    let clicks = named("click");
+    assert!(clicks.len() > 30, "the payout clicks: {}", clicks.len());
+    assert!(clicks.iter().filter(|s| s.t > jack).count() > 30);
+}
+
+/// The fanfare's four notes, as (seconds after `from`, Hz), among `got`.
+fn fanfare(got: &[psanim::Sound], from: f64) -> Vec<(f64, f64)> {
+    got.iter()
+        // (a pocket's chime rings 1.2 s; the fanfare's notes do not)
+        .filter(|s| s.name == "chime" && s.opts.length != Some(1.2))
+        .filter(|s| s.t >= from - 1e-9 && s.t < from + 0.45)
+        .map(|s| (s.t - from, s.opts.pitch.unwrap()))
+        .collect()
+}
+
+/// The notes land on ticks 0, 7, 13 and 20 of a jackpot at 60 ticks a
+/// second (0, 0.11, 0.22 and 0.33 s), each once; one started by the
+/// movie's own step after `pachinkostep` has run still gets its first
+/// note, a tick late. `/Sound false` in the spec silences the machine.
+#[test]
+fn every_jackpot_gets_its_whole_fanfare_once() {
+    let src = |spec: &str| {
+        format!(
+            "%!PS\n<< /Size [300 420] /Duration 3 /FPS 30 /StepRate 60 >> animation\n/pkpachinko use\n\
+             /m {spec} pachinkonew def\n\
+             /step {{ frame 60 eq {{ m /jackpot 1 pachinkomode }} if m pachinkostep \
+             frame 30 eq {{ m /jackpot 1 pachinkomode }} if }} def /scene {{ m pachinkoscene }} def\n"
+        )
+    };
+    let mut m = movie(&src("<< /Start 10 >>"));
+    let got = sounds(&mut m, 2.9);
+    let notes = [784.0, 988.0, 1175.0, 1568.0];
+    let after = fanfare(&got, 0.5);
+    let ticks: Vec<i64> = after
+        .iter()
+        .map(|(t, _)| (t * 60.0).round() as i64)
+        .collect();
+    assert_eq!(
+        ticks,
+        vec![1, 7, 13, 20],
+        "started after the step: {after:?}"
+    );
+    assert_eq!(after.iter().map(|n| n.1).collect::<Vec<_>>(), notes);
+    let before = fanfare(&got, 1.0);
+    let ticks: Vec<i64> = before
+        .iter()
+        .map(|(t, _)| (t * 60.0).round() as i64)
+        .collect();
+    assert_eq!(ticks, vec![0, 7, 13, 20], "started before it: {before:?}");
+    assert_eq!(
+        got.iter().filter(|s| s.name == "chime").count(),
+        8,
+        "each once"
+    );
+    let mut q = movie(&src("<< /Start 10 /Sound false >>"));
+    assert!(sounds(&mut q, 2.9).is_empty(), "/Sound false in the spec");
+}
+
+#[test]
+fn abyss_sounds_its_fanfare_when_the_king_is_beaten() {
+    let mut m = abyss(&[], ABYSS_PROBE);
+    // The session beats the first king (beatenT is reset once the next rises).
+    let mut beaten = None;
+    let mut got = Vec::new();
+    for f in 0..=750u64 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        got.extend(m.take_sounds().list);
+        let v = read(&mut m, f as f64 / 30.0);
+        if beaten.is_none() && v[5] >= 0.0 {
+            beaten = Some(v[5]);
+        }
+    }
+    let beaten = beaten.expect("the king is beaten in the session");
+    let notes: Vec<f64> = fanfare(&got, beaten).iter().map(|n| n.1).collect();
+    assert_eq!(notes, vec![784.0, 988.0, 1175.0, 1568.0]);
+    assert!(got.iter().any(|s| s.name == "tick") && got.iter().any(|s| s.name == "click"));
+}
+
+#[test]
+fn sound_false_keeps_the_machine_quiet_and_the_game_the_same() {
+    let quiet = format!("\nm /Sound false put\n{PROBE}");
+    let mut q = load(&[], session(), &quiet);
+    assert!(sounds(&mut q, 29.5).is_empty(), "no sound at all");
+    let mut loud = load(&[], session(), PROBE);
+    sounds(&mut loud, 29.5);
+    assert_eq!(read(&mut q, 29.5), read(&mut loud, 29.5), "the same game");
+}
+
+/// A flood into one paying pocket (more balls than `sound` allows a tick)
+/// does not stop the machine: it sounds at most 16 a tick.
+#[test]
+fn a_flood_into_a_paying_pocket_stays_within_the_sound_limit() {
+    let src = "%!PS
+<< /Size [300 420] /Duration 1 /FPS 30 /StepRate 60 >> animation
+/pkpachinko use
+/m << /Start 0 /Tray false /Pockets [ << /Box [100 200 100 60] /Pay 1 >> ] >> pachinkonew def
+0 1 79 { /i exch def m /World get 105 i 10 mod 9 mul add 205 i 10 idiv 6 mul add 0 -50 worldadd pop } for
+/step { m pachinkostep } def /scene { m pachinkoscene } def
+";
+    let mut m = movie(src);
+    let got = sounds(&mut m, 0.9);
+    let mut per = std::collections::BTreeMap::<u64, usize>::new();
+    for s in &got {
+        *per.entry((s.t * 60.0).round() as u64).or_default() += 1;
+    }
+    assert!(got.iter().any(|s| s.name == "chime"), "it chimed: {got:?}");
+    assert!(per.values().all(|&n| n <= 16), "{per:?}");
+}

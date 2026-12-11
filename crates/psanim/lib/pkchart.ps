@@ -161,6 +161,47 @@
     grestore
   end
 } bind def
+% [v ...] opts barcues [ [t /name opts] ... ]     the sounds of `bars` rising (#479):
+%   one cue a bar, its pitch its height. opts:
+%   << /Time [t0 t1]   required: the seconds over which the bars' /Grow goes
+%                      0 to 1, evenly (`/Grow t0 t1 ramp`)
+%      /Stagger 0.6    as given to `bars`, so each cue starts as its bar does
+%      /Range [lo hi]  the values heard from /Low up (the plot frame's y range)
+%      /Low 220 /Octaves 2   the pitch at lo, and how far hi is above it:
+%                      even steps of value are even steps of pitch
+%      /Voice /glide   a glide from /Low up to the bar's pitch while it rises,
+%                      landing as it lands; any other voice sounds as it lands
+%      /Hold 0.45      seconds a glide holds the bar's note after it lands
+%      /Gain 0.42 >>
+%   A cue is [t /name << /Pitch ... >>]; sound each in a simulation's step
+%   on the tick it falls in (docs/audio.md, "Sound out"):
+%   /step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi
+%                  frame eq { sound } { pop pop } ifelse } forall } def
+/barcues {
+  24 dict begin
+    /bc-o exch def /bc-v exch def /bc-n bc-v length def
+    bc-o /Time known not { /barcues cvx /undefined signalerror } if
+    bc-n 64 gt { /barcues cvx /limitcheck signalerror } if      % `sound` takes at most 64 a tick
+    bc-o /Time get aload pop /bc-t1 exch def /bc-t0 exch def
+    /bc-s bc-o /Stagger 0.6 .opt 0 max def
+    bc-o /Range [ /.plot .mine /y0 get /.plot .mine /y1 get ] .opt aload pop /bc-hi exch def /bc-lo exch def
+    /bc-span bc-hi bc-lo sub dup 0 eq { pop 1 } if def
+    /bc-low bc-o /Low 220 .opt 20 max 20000 min def
+    /bc-oct bc-o /Octaves 2 .opt def
+    /bc-gain bc-o /Gain 0.42 .opt 0 max 1 min def
+    /bc-voice bc-o /Voice /glide .opt def
+    /bc-rise bc-t1 bc-t0 sub 1 bc-s add div 0 max def             % each bar's rise
+    /bc-len bc-rise 0.02 max 10 min def                           % its glide: at most 10 s, ending as it lands
+    /bc-hold bc-o /Hold 0.45 .opt 0 max 10 bc-len sub min def
+    [ 0 1 bc-n 1 sub { /bc-i exch def
+        /bc-at bc-t1 bc-t0 sub bc-s mul bc-i mul bc-n 1 sub 1 max div 1 bc-s add div bc-t0 add def
+        /bc-f bc-v bc-i get bc-lo sub bc-span div 0 max 1 min bc-oct mul 2 exch exp bc-low mul 20 max 20000 min def
+        bc-voice /glide eq
+          { [ bc-at bc-rise add bc-len sub /glide << /From bc-low /Pitch bc-f /Length bc-len /Hold bc-hold /Gain bc-gain >> ] }
+          { [ bc-at bc-rise add bc-voice << /Pitch bc-f /Gain bc-gain >> ] } ifelse
+    } for ]
+  end
+} bind def
 % [v ...] opts hbars -    rows down the plot frame, longest value to the
 %   right; the x range of the frame is the value axis.
 %   << /Grow u /Stagger 0.6 /Role /Roles /Gap 0.3 /Values true /Decimals 0

@@ -192,6 +192,29 @@ u A B between
    /Ranks u A ranks B ranks between /Roles chartroles /Size 15 >> hbars
 ```
 
+A bar chart you can hear: `barcues` turns the bars' values and their
+`/Grow` timing into a cue list, one rising tone a bar, its pitch its
+height (220 Hz at the bottom of the axis, two octaves up at the top). A
+pure scene cannot sound, so the chart is a simulation whose `step`
+sounds each cue on its tick. A large `/Stagger` makes the bars rise one
+at a time, so the notes do not overlap (`gallery/bars-you-can-hear`):
+
+```postscript
+%!PS
+<< /Size [640 360] /Duration 6 /FPS 30 >> animation
+/pkchart use
+/A [ 30 72 45 ] def
+/box canvasbox 12 vmin inset def
+box [0 3] [0 100] plotframe
+/cues A << /Time [0.5 4.4] /Stagger 4 /Range [0 100] >> barcues def
+/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def
+/scene {
+  ground box [0 3] [0 100] plotframe
+  << /XNames [ (a) (b) (c) ] /Size 12 >> plotaxes
+  A << /Grow 0.5 4.4 ramp /Stagger 4 /Size 13 >> bars
+} def
+```
+
 The plot frame's box is the **data rectangle**: tick labels and axis
 titles are drawn outside it, about three times `/Size` to the left and
 below. Inset the box from the page or they fall off the canvas.

@@ -1,0 +1,58 @@
+%!PS
+% Poster: 15
+% A bar chart you can hear (#201, #479): each bar rises with a tone that
+% rises with it, then holds the bar's own note as it lands. Pitch is
+% height: two octaves over the axis, 220 Hz at 0 up to 880 Hz at 100, even
+% steps of pitch for even steps of value. With eyes shut, the highest note
+% is the tallest bar. The values are made up and unsorted, so the tallest
+% is not the last. At the end the tallest bar turns gold and its note
+% sounds once more.
+%
+% pkchart's `barcues` turns the chart's values and its /Grow timing into
+% a cue list; the movie's `step` sounds each cue on the tick it falls in.
+% A pure scene cannot sound (it runs any number of times a moment), so the
+% chart is a simulation whose step does nothing else.
+
+/values [ 42 67 35 88 54 71 29 ] def
+/names [ (Mon) (Tue) (Wed) (Thu) (Fri) (Sat) (Sun) ] def
+% Seven bars, one every 1.8 s, each rising for 0.9 s. `bars` gives bar i of
+% n the window [s i/(n-1), 1 + s i/(n-1)] / (1 + s) of /Grow, so a stagger of
+% 12 puts the starts two rises apart: the grow runs 0.9 x 13 seconds.
+/t0 1.2 def /stagger 12 def /t1 t0 0.9 stagger 1 add mul add def
+/landed t1 0.45 add def                         % the last note has held
+/endt landed 0.5 add def                        % the tallest turns gold
+<< /Size [1280 720] /Duration endt 2.6 add /FPS 30
+   /Background [0.07 0.08 0.11]
+   /Title (A bar chart you can hear)
+   /Description (Seven bars rise one by one, each with a tone that climbs as it grows and holds the bar's note as it lands: the higher the bar, the higher the note. At the end the tallest turns gold and its note sounds again.)
+>> animation
+/pkchart use
+<< /bg [0.07 0.08 0.11] /accent [0.36 0.62 0.94] /line [0.19 0.29 0.42] /accent2 [0.98 0.72 0.25] >> usetheme
+
+/top 0 def /topi 0 def
+0 1 values length 1 sub { /i exch def values i get top gt { /top values i get def /topi i def } if } for
+
+/box [ 220 150 840 420 ] def
+box [0 7] [0 100] plotframe
+/cues [
+  values << /Time [t0 t1] /Stagger stagger /Range [0 100] >> barcues aload pop
+  [ endt 0.3 add /tone << /Pitch 2 top 50 div exp 220 mul /Length 0.9 /Gain 0.42 >> ]   % the tallest, again
+] def
+
+% each cue on the tick it falls in
+/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def
+
+/scene {
+  ground
+  box [0 7] [0 100] plotframe
+  << /Draw 0 0.8 ramp /XNames names /YValues [0 25 50 75 100] /Size 20 >> plotaxes
+  values << /Grow t0 t1 ramp /Stagger stagger /Size 22 >> bars
+  % at the end the tallest turns gold and the rest dim, over half a second
+  endt dup 0.5 add ramp { values << /Size 22 /Accent [ topi ] /Roles [ /accent2 ] >> bars } faded
+  /fg ink /title 26 face
+  0 0.6 ramp { 640 640 moveto (Rain this week, mm (made-up numbers)) showcenter } faded
+  /accent2 ink /body 22 face
+  endt dup 0.5 add ramp {
+    640 58 moveto (the highest note was the tallest bar: ) names topi get strcat showcenter
+  } faded
+} def
