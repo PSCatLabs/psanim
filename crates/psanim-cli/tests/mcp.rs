@@ -502,10 +502,11 @@ fn have_ffmpeg() -> bool {
 
 /// The processes a render job started under the server `server` (psanim and
 /// ffmpeg, which write into the server's scratch directory, named for its
-/// pid), as `pid name` lines. None when the platform's tool is missing. A
-/// listing that fails is a failure, never an empty list: an empty list is
-/// what proves nothing is left.
-fn job_processes(server: u32) -> Option<Vec<String>> {
+/// pid), as `pid name` lines. None when the platform's tool is missing.
+/// `Err` with what the tool said when the listing itself failed (a loaded
+/// machine can fail one): never an empty list, which is what proves
+/// nothing is left.
+fn job_processes(server: u32) -> Option<Result<Vec<String>, String>> {
     let pattern = format!("psanim-mcp-{server}-");
     #[cfg(unix)]
     let out = Command::new("pgrep")
@@ -530,19 +531,18 @@ fn job_processes(server: u32) -> Option<Vec<String>> {
         } else {
             out.status.success()
         };
-        assert!(
-            listed,
-            "listing processes failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
-        Some(
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect(),
-        )
+        if !listed {
+            return Some(Err(format!(
+                "listing processes failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Some(Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()))
     }
 }
 
@@ -554,9 +554,11 @@ fn job_processes(server: u32) -> Option<Vec<String>> {
 fn wait_for_ffmpeg(c: &mut Client, job: &str, server: u32) -> Result<(), String> {
     let started = Instant::now();
     loop {
+        // A listing that failed has not seen ffmpeg yet; the job's state
+        // still ends the wait.
         let seen = match job_processes(server) {
             None => return Ok(()),
-            Some(p) if p.iter().any(|l| l.to_lowercase().contains("ffmpeg")) => return Ok(()),
+            Some(Ok(p)) if p.iter().any(|l| l.to_lowercase().contains("ffmpeg")) => return Ok(()),
             Some(p) => p,
         };
         // Asked after the listing: a job still running now was running
@@ -581,19 +583,20 @@ fn wait_for_ffmpeg(c: &mut Client, job: &str, server: u32) -> Result<(), String>
     }
 }
 
-/// Wait until nothing a render job started is left under `server`.
+/// Wait until nothing a render job started is left under `server`: a
+/// listing that succeeded and found nothing. A failed listing proves
+/// nothing either way, so it is asked again.
 fn wait_until_none(server: u32) {
     let started = Instant::now();
     loop {
-        let Some(left) = job_processes(server) else {
-            return;
+        let last = match job_processes(server) {
+            None => return,
+            Some(Ok(left)) if left.is_empty() => return,
+            Some(last) => last,
         };
-        if left.is_empty() {
-            return;
-        }
         assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "still running after the job was stopped: {left:?}"
+            started.elapsed() < Duration::from_secs(60),
+            "still running after the job was stopped, or not listed: {last:?}"
         );
         std::thread::sleep(Duration::from_millis(200));
     }
