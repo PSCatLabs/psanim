@@ -941,8 +941,10 @@ and right in turn, each with a flash of its dot and of a wide bar.
   line on stderr, then counted as `failed` in `--stats`) and the
   connection is made afresh, so a refused packet is never sent late with
   the next; a receiver started later gets the sounds from then on
-  (measured). A connection that fails outright (a host that does not
-  resolve) is made again a second later. It is not left out of an output tap:
+  (measured). Until the connection is ready, and while it waits for a
+  network (a remote host with Wi-Fi off), sounds are dropped and counted
+  as `failed`, never queued to go out late. A connection that fails
+  outright (a host that does not resolve) is made again a second later. It is not left out of an output tap:
   the receiver is another process. `examples/sound-osc.json` is the
   metronome with OSC only.
 - **Cues** (`/Cues`, #194) are not played: the declaration does not

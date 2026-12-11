@@ -155,7 +155,8 @@ public enum OSC {
 
 /// One widget's OSC out: a UDP connection (Network.framework) to its
 /// endpoint, on a serial queue of its own. `start`, `stop` and `send` are
-/// called on the main thread. A send refused (no one listens on a local
+/// called on the main thread. Until the connection is ready (and while it
+/// waits for a network) a sound is dropped, never queued. A send refused (no one listens on a local
 /// port) is counted as failed and the connection made afresh, so nothing
 /// it held is sent late; a connection that fails (a host that does not
 /// resolve) is made again a second later, for as long as it is wanted.
@@ -172,6 +173,9 @@ public final class OscOut: @unchecked Sendable {
     // The queue's.
     private var wanted = false
     private var connection: NWConnection?
+    /// The connection is ready: until it is (and while it waits for a
+    /// network), packets are dropped, never queued to go out late.
+    private var ready = false
     private var generation = 0
     private var sent = 0
     private var failed = 0
@@ -204,7 +208,7 @@ public final class OscOut: @unchecked Sendable {
     public func send(_ packets: [Data]) {
         guard running, !packets.isEmpty else { return }
         queue.async { [self] in
-            guard let c = connection else {
+            guard let c = connection, ready else {
                 failed += packets.count
                 return
             }
@@ -241,6 +245,9 @@ public final class OscOut: @unchecked Sendable {
     /// Wait for the queue (tests).
     public func flush() { queue.sync {} }
 
+    /// Whether the connection is ready to send (tests).
+    public var isReady: Bool { queue.sync { ready } }
+
     // On the queue.
     private func open() {
         guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { return }
@@ -249,6 +256,10 @@ public final class OscOut: @unchecked Sendable {
         let g = generation
         c.stateUpdateHandler = { [weak self] state in
             guard let self, g == self.generation else { return }
+            self.ready = state == .ready
+            if case .waiting(let error) = state {
+                self.once("osc \(self.endpoint): waiting: \(error.localizedDescription); sounds dropped meanwhile")
+            }
             if case .failed(let error) = state {
                 self.once("osc \(self.endpoint): \(error.localizedDescription); trying again")
                 self.close()
@@ -264,6 +275,7 @@ public final class OscOut: @unchecked Sendable {
 
     private func close() {
         generation += 1
+        ready = false
         connection?.cancel()
         connection = nil
     }

@@ -238,6 +238,9 @@ private func collect(_ l: Listener, _ n: Int) -> [Data] {
         let out = OscOut(endpoint: OscEndpoint(host: "127.0.0.1", port: l.port), label: "test")
         out.start()
         defer { out.stop() }
+        // Sounds are dropped until the connection is ready.
+        for _ in 0..<100 where !out.isReady { usleep(10_000) }
+        #expect(out.isReady)
         // A frame at 2 s of movie time, 30 fps: a catch-up sound (never
         // sent), a stale one (dropped) and two to play.
         let sounds = [SoundEvent(t: 1.95, name: "knock", catchup: true),
