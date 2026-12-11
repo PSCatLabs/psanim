@@ -502,29 +502,29 @@ fn have_ffmpeg() -> bool {
 
 /// The processes a render job started under the server `server` (psanim and
 /// ffmpeg, which write into the server's scratch directory, named for its
-/// pid), as `pid name` lines. None when the platform's tool is missing.
-/// `Err` with what the tool said when the listing itself failed (a loaded
+/// pid), as `pid name` lines. None on a platform with no way to list them.
+/// `Err` when the listing itself failed, to start or to run (a loaded
 /// machine can fail one): never an empty list, which is what proves
 /// nothing is left.
 fn job_processes(server: u32) -> Option<Result<Vec<String>, String>> {
     let pattern = format!("psanim-mcp-{server}-");
     #[cfg(unix)]
-    let out = Command::new("pgrep")
-        .args(["-fl", &pattern])
-        .output()
-        .ok()?;
+    let out = Command::new("pgrep").args(["-fl", &pattern]).output();
     #[cfg(windows)]
     let out = Command::new("powershell.exe")
         .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
         .arg(format!(
             r#"$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe' or Name='psanim.exe'" | Where-Object {{ $_.CommandLine -like '*{pattern}*' }} | ForEach-Object {{ "$($_.ProcessId) $($_.Name)" }}"#
         ))
-        .output()
-        .ok()?;
+        .output();
     #[cfg(not(any(unix, windows)))]
     return None;
     #[cfg(any(unix, windows))]
     {
+        let out = match out {
+            Ok(out) => out,
+            Err(e) => return Some(Err(format!("cannot list processes: {e}"))),
+        };
         // pgrep exits 1 for no match; PowerShell exits 0 with no output.
         let listed = if cfg!(unix) {
             matches!(out.status.code(), Some(0 | 1))
