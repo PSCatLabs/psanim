@@ -368,9 +368,11 @@ as pitch. This is the design from the spike #201, with the issues that
 build it. The built-in voices (#474), the `sound` word with its
 outbox (#473: below, "When a movie may sound" and "Live"), the render
 mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
-makes"), the macOS host's playback (#476) and the browser's playback
-(#477: below, "The browser") are built; `/Cues` and the sound map
-(#194) are not yet. The demo works with no engine change.
+makes"), the macOS host's playback (#476), the browser's playback
+(#477: below, "The browser") and the first consumers (#479:
+pkpachinko's sounds and pkchart's `barcues`, below) are built; `/Cues`
+and the sound map (#194) are not yet. The demo works with no engine
+change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -787,9 +789,32 @@ default.
 
 ### The first consumers
 
-pkpachinko (pin ticks pitched by row, a pocket chime, the jackpot) and a
-pkchart word that turns a bar chart's values and timing into cues, as
-`barsound.ps` does by hand (#479).
+Built (#479). **pkpachinko** sounds from `pachinkostep`, after
+`worldevents`: a `tick` for each pin struck, pitched by its row and panned
+to where it is, a `chime` for a pocket that pays, a fanfare of four rising
+chimes as a `/jackpot` mode starts, and a `click` for each ball paid into
+the tray; `/Sound false` turns them off
+(`skills/psanim/references/pachinko.md`, "Sounds"). Every game on the
+library, the two widgets included, now makes them; a live host plays them
+only with its sound on.
+
+**pkchart's `barcues`** turns a bar chart's values and its `/Grow`
+timing into a cue list, `[t /name opts]`, one glide a bar from 220 Hz to
+its pitch on the scale above, landing as the bar lands. Until `/Cues`
+(#194), a pure scene cannot sound, so a chart that sounds is a simulation
+whose `step` sounds each cue on the tick it falls in; the scene stays a
+function of time. `gallery/bars-you-can-hear` is `barsound.ps` built this
+way. Measured on its MP4 (30 fps, 5 ms onset grid): each glide starts on
+the frame its bar's first pixel shows (one frame after the beat, as the
+render places a step's sound), the held pitches are 393.8, 556.9, 357.4,
+745.1, 465.1, 588.7 and 328.9 Hz (220·2^(v/50) to 0.1 Hz), the highest
+is the tallest bar, and nothing sounds between one bar's note and the
+next bar's rise. A person has not yet named the tallest bar with eyes
+shut.
+
+The cue's third element is the options dictionary of `sound`, where
+#194 plans a gain number and leaves pitch out: whether `/Cues` takes this
+shape is open (#194).
 
 ## What was run
 

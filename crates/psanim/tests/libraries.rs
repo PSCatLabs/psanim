@@ -3652,3 +3652,89 @@ fn tex_terms_check_themselves_before_any_dictionary_opens() {
     assert!(named("", "[ [/tex (x)] ] showruns").contains("needs mathkit"));
     assert!(named(MATHKIT, "[ [/tex (\\\\aleph)] ] showruns").contains("aleph"));
 }
+
+// --- barcues (#479) ------------------------------------------------------------
+
+/// Three bars that rise one at a time over 0.5..3.5 s, sounded from `step`.
+const HEARD: &str = "<< /Size [200 120] /Duration 5 /FPS 30 /Background [0 0 0] >> animation
+/pkchart use
+/A [ 25 100 50 ] def
+[20 10 160 100] [0 3] [0 100] plotframe
+/cues A << /Time [0.5 3.5] /Stagger 4 /Range [0 100] >> barcues def
+/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def
+/scene { [20 10 160 100] [0 3] [0 100] plotframe
+  A << /Grow 0.5 3.5 ramp /Stagger 4 /Values false >> bars } def\n";
+
+#[test]
+fn barcues_starts_each_bar_s_glide_as_it_rises_at_its_height_s_pitch() {
+    let mut m = Movie::load(HEARD, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let mut heard = Vec::new();
+    for f in 0..150 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        heard.extend(m.take_sounds().list);
+    }
+    // bars gives bar i of 3 the window [4i/2, 1 + 4i/2] / 5 of the grow: a
+    // 0.6 s rise, starting 0.5, 1.7 and 2.9 s.
+    assert_eq!(heard.len(), 3, "{heard:?}");
+    for (i, s) in heard.iter().enumerate() {
+        let start = 0.5 + 1.2 * i as f64;
+        assert!(
+            (s.t - start).abs() < 1.0 / 30.0 + 1e-9,
+            "bar {i} at {}",
+            s.t
+        );
+        assert_eq!(s.name, "glide");
+        let want = 220.0 * 2f64.powf(2.0 * [25.0, 100.0, 50.0][i] / 100.0);
+        assert!((s.opts.pitch.unwrap() - want).abs() < 1e-6);
+        assert!((s.opts.from.unwrap() - 220.0).abs() < 1e-9);
+        assert!((s.opts.length.unwrap() - 0.6).abs() < 1e-9);
+        assert!((s.opts.hold.unwrap() - 0.45).abs() < 1e-9);
+        // Its bar has not shown before the cue's tick and has by the next frame.
+        let col = |m: &mut Movie, t: f64| {
+            let f = m.render_at(t).unwrap();
+            let x = 20 + 160 * i as u32 / 3 + 26;
+            (100..109).any(|y| {
+                let o = ((y * f.width + x) * 4) as usize;
+                f.premultiplied[o..o + 3].iter().any(|c| *c > 8)
+            })
+        };
+        let mut fresh = Movie::load(HEARD, &Options::default()).unwrap();
+        assert!(
+            !col(&mut fresh, s.t - 1.0 / 30.0),
+            "bar {i} up before its cue"
+        );
+        assert!(
+            col(&mut fresh, s.t + 2.0 / 30.0),
+            "bar {i} not up after its cue"
+        );
+    }
+}
+
+#[test]
+fn barcues_lands_another_voice_and_needs_its_time() {
+    let out = eval_at(
+        "",
+        "[0 10] << /Time [1 2] /Stagger 0 /Range [0 10] /Voice /pluck /Low 110 /Octaves 1 >> barcues
+         { dup 0 get =only ( ) print dup 1 get =only ( ) print 2 get /Pitch get == } forall",
+        0.0,
+    );
+    assert_eq!(nums(&out), vec![2.0, 110.0, 2.0, 220.0], "{out}");
+    assert_eq!(out.matches("pluck").count(), 2, "{out}");
+    let mut m = load("/scene { [1 2] << >> barcues pop } def");
+    let err = m.render_at(0.0).unwrap_err().to_string();
+    assert!(err.contains("barcues"), "{err}");
+}
+
+#[test]
+fn barcues_lands_a_long_rise_on_time_and_takes_at_most_64_bars() {
+    let out = eval_at(
+        "",
+        "[50] << /Time [0 20] /Stagger 0 /Range [0 100] /Voice /pluck >> barcues 0 get 0 get ==
+         [50] << /Time [0 20] /Stagger 0 /Range [0 100] >> barcues 0 get dup 0 get =only ( ) print 2 get /Length get ==",
+        0.0,
+    );
+    assert_eq!(nums(&out), vec![20.0, 10.0, 10.0], "{out}");
+    let mut m = load("/scene { [ 65 { 1 } repeat ] << /Time [0 1] >> barcues pop } def");
+    let err = m.render_at(0.0).unwrap_err().to_string();
+    assert!(err.contains("limitcheck"), "{err}");
+}

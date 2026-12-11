@@ -453,7 +453,7 @@ def build_reference():
 GALLERY_ORDER = [
     "orrery", "afterglow", "paper-boat", "tidewater", "murmuration", "taiji", "chalk-proof", "chalk-lecture", "evening-harbour",
     "tesseract", "lissajous", "halftone", "neon", "ripple", "letter", "epicycles", "one-frame",
-    "birthday", "canon", "circle-area", "complete-the-square", "end-credits", "fresh", "heron", "how-it-works",
+    "birthday", "bars-you-can-hear", "canon", "circle-area", "complete-the-square", "end-credits", "fresh", "heron", "how-it-works",
     "buildfarm", "morph-clock", "campfire", "ship-it", "salt-roads", "twiddle", "departures",
     "news-sign", "kayaks", "huzzah", "builds-passed", "signage", "banner", "turing", "automata",
     "logo",
@@ -547,8 +547,9 @@ def build_gallery():
         # The README without its title line; its first heading is the page's.
         readme = re.sub(r"^# .*\n", "", p["readme"], count=1)
         readme_html, _ = markdown(readme) if readme else ("", [])
-        # A film with a soundtrack starts unmuted: its controls play it with sound.
-        muted = "" if audio_of(p["src"]) else " muted"
+        # A film with a soundtrack, or sounds its ticks made (render.json's "sounds"), starts
+        # unmuted: its controls play it with sound.
+        muted = "" if audio_of(p["src"]) or (p["render"] or {}).get("sounds") else " muted"
         media = (f'<video controls loop{muted} playsinline preload="none" poster="gallery/{n}/poster.png" '
                  f'src="gallery/{n}/{n}.mp4"></video>') if p["has_video"] else '<div class="missing">not rendered yet: scripts/build_gallery.sh</div>'
         facts = ""
