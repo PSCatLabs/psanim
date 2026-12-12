@@ -915,6 +915,72 @@ fn the_showcase_names_every_solo_in_one_place() {
     );
 }
 
+/// Bars' solo is named at the top, in the middle (#438, kept by #450's
+/// rule), clear of the words bars draws itself (#485): "level" and the
+/// level meter along the bottom, and "no audio feed" at the top left when
+/// there is no feed, which on a tall or square screen sits just above the
+/// caption, not under it.
+#[test]
+fn the_showcase_names_bars_clear_of_its_words() {
+    let path = root().join("widgets/visualizers/showcase.ps");
+    // 21 s: bars has the screen, its caption fully up.
+    let at = 21.0;
+    for (aspect, (w, h)) in [
+        (9.0 / 16.0, (180usize, 320usize)),
+        (1.0, (180, 180)),
+        (16.0 / 9.0, (320, 180)),
+    ] {
+        for feed in [true, false] {
+            let signals = if feed { fixture() } else { Signals::default() };
+            let mut m = load_visualizer(&path, false, Some(aspect), signals);
+            let f = m.render_at(at).unwrap();
+            let px = |x: usize, y: usize| {
+                let p = &f.premultiplied[(y * w + x) * 4..(y * w + x) * 4 + 3];
+                (p[0] as i32, p[1] as i32, p[2] as i32)
+            };
+            // The caption's amber bar, `1 0.79 0.3`, at the plate's left edge.
+            let amber = |x: usize, y: usize| {
+                let (r, g, b) = px(x, y);
+                r > 200 && g > 150 && b < 120
+            };
+            // The caption is at the top: its bar shows in the top quarter
+            // (with no feed nothing else there is amber) ...
+            let bar: Vec<(usize, usize)> = (0..h / 4)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .filter(|&(x, y)| amber(x, y))
+                .collect();
+            let name = format!("{aspect}, feed {feed}");
+            assert!(!bar.is_empty(), "{name}: bars' caption is at the top");
+            let top = bar.iter().map(|p| p.1).min().unwrap();
+            let left = bar.iter().map(|p| p.0).min().unwrap();
+            // ... and none of it is over the level meter and "level", under
+            // the bars' baseline (bars' y 34, a pixel to its unit at these
+            // sizes), where the caption's lower-left place would put it.
+            assert!(
+                (h - 33..h).all(|y| (0..w).all(|x| !amber(x, y))),
+                "{name}: nothing of the caption over the level meter"
+            );
+            if !feed {
+                // "no audio feed", grey, left of the caption: every row of
+                // it is above the caption's first row.
+                let grey = |x: usize, y: usize| {
+                    let (r, g, b) = px(x, y);
+                    r > 90 && (r - g).abs() < 8 && (r - b).abs() < 8
+                };
+                let words: Vec<usize> = (0..h / 4)
+                    .filter(|&y| (0..left.saturating_sub(2)).any(|x| grey(x, y)))
+                    .collect();
+                assert!(!words.is_empty(), "{name}: \"no audio feed\" shows");
+                let last = *words.iter().max().unwrap();
+                assert!(
+                    last < top,
+                    "{name}: \"no audio feed\" reaches row {last}, the caption starts at {top}"
+                );
+            }
+        }
+    }
+}
+
 /// Every visualizer but the showcase is compiled in (`psanim::catalog::VISUALIZERS`)
 /// as the file says, so the showcase, and any movie, can place it by name
 /// (`/viz-NAME`) in a host that reads no files.
