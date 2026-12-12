@@ -101,8 +101,10 @@ back opened again in a new Worker and drew; a click reached the program
 whose frames run for about two-thirds of a second, with `timeout="400"`,
 was stopped with its error shown, and the page's own animation frames
 never waited more than 18.5 ms meanwhile; the same widget with
-`thread="main"` held each of the page's animation frames for 668 ms. Not
-run for the Worker player: Firefox, Safari, a hidden tab, a browser
+`thread="main"` held each of the page's animation frames for 668 ms.
+The player's checks and the `fill` widget's were later run by hand in
+Safari 27.2 and Firefox 162.0 ([wasm.md](wasm.md)). Not run for the
+Worker player: the widget demo in Firefox or Safari, a hidden tab, a browser
 without `OffscreenCanvas` (the fallback is the same code as
 `thread="main"`), memory per Worker.
 

@@ -3,8 +3,8 @@
 Status: **working and exercised**. The engine compiles to
 `wasm32-unknown-unknown` and renders movies in a page, with the same code
 as the native build. The engine was run in Node 24; the player in Chrome,
-Safari 27.2 and Playwright's WebKit build, and in Playwright's Firefox on CI's
-Linux runner, in a trial only (see "What was run for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
+Safari 27.2, Firefox 162 and Playwright's WebKit build, and in Playwright's
+Firefox on CI's Linux runner, in a trial only (see "What was run for the player in a Worker", below). `scripts/browser_smoke.mjs` runs the
 player's checks in a browser. Its API, here and in the npm package, is
 **Experimental** ([STABILITY.md](STABILITY.md)): a release may change it
 until a release lists it as Stable.
@@ -45,8 +45,8 @@ a tenth off a pachinko frame, the pixels the same byte for byte as without
 ([benchmarks.md](benchmarks.md), "Where the frame goes, SIMD, the tray,
 and the target"). A browser without wasm SIMD cannot compile the module
 at all. With it, `scripts/browser_smoke.mjs` passed in Playwright's
-Chromium 159 and WebKit 27.2 (#465); Safari and Firefox were not run with
-the SIMD module.
+Chromium 159 and WebKit 27.2 (#465), and on 10 December 2026 in Safari 27.2
+and Firefox 162.0 with the module built at `10327fa`, after #465 (below).
 The sizes above are of the module without it: with it, at `511e12d` on
 the same Mac, `scripts/build_wasm.sh` wrote 17,324,563 bytes (7,382,640 by
 `gzip -9`, 7.47 MB by Node's zlib), 0.12 MB less.
@@ -204,17 +204,26 @@ about 1 s here) with the page's animation frames never more than 400 ms
 apart (the check's limit), a seek that starts a new Worker,
 `thread="main"`, `src` with `autoplay`, and removing and re-adding the
 player. It passed in Playwright's headless Chromium 159 (stopped after
-301 ms, longest animation-frame gap 17 ms) and WebKit 27.2, and in **Safari 27.2**
-itself (opened with `open -a Safari`, on a Mac, the page served from
-`127.0.0.1`; this run was of the script before it gained its check that
-the tab is visible and its exactly-once check on the setup text, and a
-rerun of the final script waited on a locked screen, where the tab stays
-hidden): the Worker-drawn canvas read back as drawn, the slow frame
-was stopped after 302 ms, and the longest animation-frame gap was 18 ms.
+301 ms, longest animation-frame gap 17 ms) and WebKit 27.2, and by hand
+in **Safari 27.2** and **Firefox 162.0** (#6). Both of those runs were on
+10 December 2026, on a Mac mini with macOS 27.2.1, with the checkout at
+`10327fa` and the ten checks the script had then (the player's above,
+the two `fill` checks below, and no uncaught errors in the page; the sound
+check came later, #477). Safari 27.2 (22625.2.8.11.9),
+with `node scripts/browser_smoke.mjs safari`, passed all ten: the
+Worker-drawn canvas read back as drawn (14400 of 14400 pixels bright), the
+slow frame was stopped after 302 ms, and the longest animation-frame gap
+was 17 ms. An earlier Safari run, of the script before it checked that the
+tab is visible and that the setup text arrives exactly once, had passed
+too (stopped after 302 ms, gap 18 ms). Firefox 162.0, the regular app,
+with `node scripts/browser_smoke.mjs url` and the page opened by hand,
+passed all ten, with the Worker's pixels NOT VERIFIED: Firefox gives the
+page no pixels of a canvas a Worker draws on, so the first check says the
+frame was drawn without reading it back.
 In Playwright's WebKit a canvas a Worker draws on is blank in the page
 and in its screenshots, even in a six-line page with no psanim in it, so
 that run could not check pixels (the script says "NOT VERIFIED"); Safari
-could. **Firefox**: Playwright's Firefox (Nightly 159) exits at
+could. **Playwright's Firefox** (Nightly 159) exits at
 start-up on this Mac: headless with "Could not find profile folder",
 headed with exit code 1 and no stated reason. On CI's Linux runner
 (Ubuntu 26.04, Playwright 1.65.2, Firefox 159.0) it starts, and the page
@@ -222,7 +231,8 @@ checks passed in nine runs (stopped after 301 to 302 ms, longest
 animation-frame gap 17 ms) with the Worker's pixels NOT VERIFIED, as in
 WebKit, and the playground's frames mostly read back inked: in 3 of 30
 runs one example's frame (a different one each time) read back blank
-after 5 s, so Firefox is not a CI step (#462). A release Firefox has not been run.
+after 5 s, so Firefox is not a CI step (#462). The release Firefox above
+was run by hand only.
 
 The same run checks `<psanim-widget fill>` (#435): a widget in a 400 by
 100 box gives a program that takes `/Aspect` the shape 4 and, when the
@@ -234,7 +244,11 @@ the tunnel is given the stage's shape and fills it, at 1000 by 900 it is
 given none, and the goniometer is not opened again when the window
 changes shape. These passed in Playwright 1.65.2's Chromium 159 and
 WebKit 27.2 on a Mac; CI runs them in Chromium (its WebKit step runs the
-playground only). They were not run in Safari or Firefox.
+playground only). The two `fill` checks also passed in Safari 27.2 and
+Firefox 162.0 (the runs above). The visualizer page's check runs in
+Playwright's browsers only, so it was not run in Safari or Firefox, and
+neither was the playground's. Nor was the sound check (#477; `docs/audio.md`,
+"Sound out"), which the script gained after those runs.
 
 Or drive the engine directly (`web/psanim.js`):
 
