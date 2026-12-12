@@ -468,8 +468,10 @@ Firefox, Safari, and anyone listening.**
 
 The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a
 browser without it cannot load the engine at all. Since then the player
-and the page checks were run in Playwright's Chromium 159 and WebKit 27.2,
-and in Safari 27.2 and Firefox 162.0 (the run above).
+and the page checks were run in Playwright's Chromium 159 and WebKit 27.2;
+in Safari 27.2 and Firefox 162.0, only the ten page checks the script had
+on 10 December (the run above: not the visualizer page's, the
+playground's or the sound check).
 
 **Sound (#198)** was run in Chrome 158 only, on a Mac (Apple silicon),
 driven by Playwright, at the context's rate of 48 kHz:
