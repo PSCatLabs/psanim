@@ -4,12 +4,14 @@
   <h2 class="pk-game">Starfall</h2>
   <div class="pk-grid">
     <div class="pk-machine">
-      <psanim-widget id="machine" src="widgets/pachinko.ps" time="run" fps="30" aria-label="A pachinko machine: press and hold to launch"></psanim-widget>
+      <psanim-widget id="machine" src="widgets/pachinko.ps" time="run" fps="30" sound aria-label="A pachinko machine: press and hold to launch"></psanim-widget>
+      <p class="pk-sound"><button type="button" data-machine="machine">Mute sound</button> <span>The sound starts with your first press.</span></p>
       <p id="machine-error" class="pk-error" role="alert" hidden></p>
     </div>
     <div class="pk-about">
       <h2>How to play</h2>
       <p><b>Press and hold</b> the machine: the knob turns and the gauge fills. <b>Let go</b> to fire one ball at that power. <b>Hold until the gauge is full</b> for a steady stream until you let go. A mouse or a finger both work.</p>
+      <p>It sounds as it plays: a tick for each nail a ball strikes, higher up the board, a chime for a pocket that pays, a fanfare for the jackpot and a click for each ball paid out. <b>Mute sound</b>, under the machine, silences it.</p>
       <p>The two side pockets pay 10 balls. The start pocket under the display pays 3 and spins the reels; three of a kind is the jackpot. You start with 100 balls; at 0, press again for 100 more.</p>
       <p class="links">{{SOURCE_SESSION}} · <a href="libraries/pachinko.html">the pachinko library</a> · <a href="widgets/mac.html">on your Mac</a> (a floating widget)</p>
       <h2>Or watch a session</h2>
@@ -21,12 +23,13 @@
   <h2 class="pk-game">Abyss</h2>
   <div class="pk-grid">
     <div class="pk-machine">
-      <psanim-widget id="abyss" src="widgets/abyss.ps" time="run" fps="30" aria-label="Abyss, a deep-sea pachinko machine: press and hold to launch"></psanim-widget>
+      <psanim-widget id="abyss" src="widgets/abyss.ps" time="run" fps="30" sound aria-label="Abyss, a deep-sea pachinko machine: press and hold to launch"></psanim-widget>
+      <p class="pk-sound"><button type="button" data-machine="abyss">Mute sound</button> <span>The sound starts with your first press.</span></p>
       <p id="abyss-error" class="pk-error" role="alert" hidden></p>
     </div>
     <div class="pk-about">
       <h2>How to play</h2>
-      <p>The same knob: <b>press and hold</b>, <b>let go</b> to fire, <b>hold until the gauge is full</b> for a stream.</p>
+      <p>The same knob: <b>press and hold</b>, <b>let go</b> to fire, <b>hold until the gauge is full</b> for a stream. It sounds as Starfall does, and <b>Mute sound</b> silences it.</p>
       <p>A king guards the middle of the sea. Every pearl that strikes him costs him a point of health, one in the BITE cup under him costs five, and while three pearls or more swarm round him (a frenzy) every strike counts double. Beat him and he pays 40 pearls; then the next king rises, stronger: the Lantern King, an anglerfish, on odd levels, the Kraken on even ones. The clam cups pay 8.</p>
       <p class="links">{{SOURCE_ABYSS}} · <a href="widgets/mac.html">on your Mac</a> (a floating widget)</p>
       <h2>Or watch a session</h2>
@@ -46,6 +49,10 @@
   .pachinko .pk-about h2 + p, .pachinko .pk-about p { max-width: 62ch; }
   .pachinko .pk-about video { width: 100%; max-width: 300px; border-radius: 8px; border: 1px solid var(--line); background: #05060a; display: block; margin: 0 0 12px; }
   .pachinko .pk-error { color: #ffb3a8; font-size: 14px; }
+  .pachinko .pk-sound { margin: 10px 0 0; font-size: 14px; color: var(--dim); }
+  .pachinko .pk-sound button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line);
+                               border-radius: 6px; padding: 4px 10px; margin-right: 8px; cursor: pointer; }
+  .pachinko .pk-sound button:hover { color: var(--ink); }
   @media (max-width: 760px) { .pachinko .pk-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
 <script type="module">
@@ -58,6 +65,14 @@
       const p = document.getElementById(id + "-error");
       p.textContent = "The machine stopped: " + (e.detail?.message ?? e.detail ?? "an error");
       p.hidden = false;
+    });
+  }
+  // Mute: the widget's `sound` attribute off, and on again (the page has had its gesture by then, so it sounds at once).
+  for (const button of document.querySelectorAll(".pk-sound button")) {
+    const machine = document.getElementById(button.dataset.machine);
+    button.addEventListener("click", () => {
+      machine.toggleAttribute("sound");
+      button.textContent = machine.hasAttribute("sound") ? "Mute sound" : "Unmute sound";
     });
   }
 </script>

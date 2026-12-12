@@ -670,27 +670,33 @@ def pachinko_film(name, program, session, poster_at):
     """Render a game's session into site/pachinko/NAME.mp4 (and .png) when
     the widget, the session or the engine changed since the last build (a
     few seconds; CI keeps no copy of site/pachinko, so a published build
-    renders it every time). True if the film is there."""
+    renders it every time). The render's report (`--json`) is kept beside
+    it, as the gallery keeps render.json. The report, or None if there is
+    no film."""
     dest = SITE / "pachinko"
     dest.mkdir(exist_ok=True)
     mp4, poster, stamp = dest / f"{name}.mp4", dest / f"{name}.png", dest / f".{name}.key"
-    h = hashlib.sha256(engine_id().encode())
+    report = dest / f".{name}.render.json"
+    # The version: a cache from before the report was kept renders again (#586).
+    h = hashlib.sha256((engine_id() + " report 1").encode())
     for part_ in [(ROOT / program).read_bytes(), (ROOT / session).read_bytes(),
                   " ".join(PACHINKO_ARGS + [poster_at]).encode()]:
         h.update(hashlib.sha256(part_).digest())
     key = h.hexdigest()
-    if mp4.exists() and poster.exists() and stamp.exists() and stamp.read_text() == key:
-        return True
+    if mp4.exists() and poster.exists() and report.exists() and stamp.exists() and stamp.read_text() == key:
+        return json.loads(report.read_text())
     stamp.unlink(missing_ok=True)
     common = [str(ROOT / program), "--signals", str(ROOT / session), *PACHINKO_ARGS, "-q"]
-    for cmd in ([str(PSANIM), "render", *common, "-o", str(mp4)],
+    for cmd in ([str(PSANIM), "render", *common, "--json", "-o", str(mp4)],
                 [str(PSANIM), "frame", *common, "--at", poster_at, "-o", str(poster)]):
         done = subprocess.run(cmd, capture_output=True, text=True)
         if done.returncode != 0:
             print(f"  (pachinko film {name} failed: {done.stderr.strip()[:200]})")
-            return False
+            return None
+        if cmd[1] == "render":
+            report.write_text(done.stdout)
     stamp.write_text(key)
-    return True
+    return json.loads(report.read_text())
 
 def build_pachinko():
     # The programs the page plays, and the sessions, where the source links find them.
@@ -699,8 +705,11 @@ def build_pachinko():
     for name, program, session, poster_at, label in PACHINKO_GAMES:
         for f in [program, session]:
             shutil.copy(ROOT / f, SITE / f)
-        film = (f'<video controls loop muted playsinline preload="none" poster="pachinko/{name}.png" src="pachinko/{name}.mp4" '
-                f'aria-label="{html.escape(label)}"></video>') if pachinko_film(name, program, session, poster_at) else \
+        rendered = pachinko_film(name, program, session, poster_at)
+        # The sounds the game made, mixed into the film (render's "sounds"), start it unmuted, as in the gallery.
+        muted = "" if ((rendered or {}).get("sounds") or {}).get("mixed") else " muted"
+        film = (f'<video controls loop{muted} playsinline preload="none" poster="pachinko/{name}.png" src="pachinko/{name}.mp4" '
+                f'aria-label="{html.escape(label)}"></video>') if rendered is not None else \
             '<p class="missing">The film was not rendered in this build.</p>'
         cmd = f"psanim render {program} --signals {session} {' '.join(PACHINKO_ARGS)} -o {name}.mp4"
         tag = name.upper()
