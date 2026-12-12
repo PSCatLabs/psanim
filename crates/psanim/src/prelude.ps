@@ -1337,6 +1337,13 @@ end
 } bind def
 /run { .libenter .sysrun .libleave } bind def
 
+% --- erasepage: the text it clears, and where motions moved it ---------------
+% PSCat's erase forgets the text drawn so far (`psanim check` reads it);
+% where motions placed that text goes with it, so text drawn after the
+% erase is not moved by a motion that came before it (#447).
+/.syserasepage systemdict /erasepage get def
+/erasepage { .textmovesforget .syserasepage } bind def
+
 % The prelude's own words, as the libraries' will be when they load: a
 % component sees these whatever names the movie defines (see .mkinst).
 /.base userdict dup length 256 add dict copy def

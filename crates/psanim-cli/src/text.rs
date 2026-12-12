@@ -160,11 +160,21 @@ fn past(t: &DrawnText, w: f64, h: f64) -> [f64; 4] {
     [-x0, x1 - w, -y0, y1 - h]
 }
 
-/// The smallest legible em on this canvas, in canvas units: the movie's
-/// own `/TypeFloor`, if it declares one.
-pub fn min_em(meta: &Meta) -> f64 {
-    meta.type_floor
-        .unwrap_or(MIN_EM_VMIN * f64::from(meta.width.min(meta.height)))
+/// The smallest legible em at `time`, in canvas units, and whether the
+/// movie declared it: a `/TypeFloor` span holding `time` (the smallest of
+/// them, if several do), else the movie's film-wide `/TypeFloor`, else
+/// [`MIN_EM_VMIN`] of the canvas.
+pub fn min_em(meta: &Meta, time: f64) -> (f64, bool) {
+    let spanned = meta
+        .type_floor_spans
+        .iter()
+        .filter(|[a, b, _]| *a <= time && time <= *b)
+        .map(|s| s[2])
+        .reduce(f64::min);
+    match spanned.or(meta.type_floor) {
+        Some(f) => (f, true),
+        None => (MIN_EM_VMIN * f64::from(meta.width.min(meta.height)), false),
+    }
 }
 
 /// Warnings about the sampled frames' text. `byte_fonts` are the fonts
@@ -172,14 +182,13 @@ pub fn min_em(meta: &Meta) -> f64 {
 /// does not report again.
 pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String> {
     let (w, h) = (f64::from(meta.width), f64::from(meta.height));
-    let floor = min_em(meta);
     let mut warnings = Vec::new();
     // Per font: the first string with a character it has no glyph for.
     let mut no_glyph: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
     // Per string: the first frame it was cut off at an edge.
     let mut cut: BTreeMap<&str, (&Drawn, &DrawnText, [bool; 4])> = BTreeMap::new();
-    // Per string: the first frame it was too small.
-    let mut small: BTreeMap<&str, (&Drawn, &DrawnText)> = BTreeMap::new();
+    // Per string: the first frame it was too small, and the floor then.
+    let mut small: BTreeMap<&str, (&Drawn, &DrawnText, (f64, bool))> = BTreeMap::new();
     for d in drawn {
         for (i, t) in d.text.iter().enumerate() {
             // UTF-8 in a byte font is reported by the warning that says so:
@@ -200,8 +209,8 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
             let [x0, y0, x1, y1] = t.bbox;
             let area = (x1 - x0) * (y1 - y0);
             let inside = (x1.min(w) - x0.max(0.0)).max(0.0) * (y1.min(h) - y0.max(0.0)).max(0.0);
-            // Mostly on the canvas: a string parked off it, or drawn in a
-            // layer that is placed elsewhere, is not a cut-off one.
+            // Mostly on the canvas: a string parked off it is not a cut-off
+            // one.
             if area <= 0.0 || inside * 2.0 < area {
                 continue;
             }
@@ -219,8 +228,9 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
             if fits && !bleeds && over > EDGE_SLACK * t.size {
                 cut.entry(&t.text).or_insert((d, t, reach));
             }
-            if t.size < floor && t.text.chars().any(char::is_alphanumeric) {
-                small.entry(&t.text).or_insert((d, t));
+            let floor = min_em(meta, d.time);
+            if t.size < floor.0 && t.text.chars().any(char::is_alphanumeric) {
+                small.entry(&t.text).or_insert((d, t, floor));
             }
         }
     }
@@ -264,21 +274,45 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
     }
     if !small.is_empty() {
         let mut list: Vec<_> = small.values().collect();
-        list.sort_by_key(|(d, _)| d.index);
-        let named: Vec<String> = list
+        list.sort_by_key(|(d, _, _)| d.index);
+        let listed = &list[..list.len().min(LIST)];
+        // One floor for every string listed is said once; floors that
+        // differ (`/TypeFloor` spans) are said after each string.
+        let one = listed.iter().all(|(_, _, f)| *f == listed[0].2);
+        let named: Vec<String> = listed
             .iter()
-            .take(LIST)
-            .map(|(d, t)| {
+            .map(|(d, t, (floor, _))| {
                 format!(
-                    "({}) at {:.1} from t={:.2}s",
+                    "({}) at {:.1} from t={:.2}s{}",
                     shown(&t.text),
                     t.size,
-                    d.time
+                    d.time,
+                    if one {
+                        String::new()
+                    } else {
+                        format!(" (under {floor:.1})")
+                    }
                 )
             })
             .collect();
+        let default = format!("{:.1}% of the canvas's shorter side", MIN_EM_VMIN * 100.0);
+        let under = if one {
+            let (floor, declared) = listed[0].2;
+            format!(
+                "An em under {floor:.1} units ({})",
+                if declared {
+                    "its /TypeFloor"
+                } else {
+                    default.as_str()
+                }
+            )
+        } else {
+            format!(
+                "An em under the floor in force (its /TypeFloor where it declares one, else {default})"
+            )
+        };
         warnings.push(format!(
-            "type too small to read on a {}x{} canvas: {}{}. An em under {floor:.1} units ({}) cannot be read in the film; set it larger (3% of the shorter side reads well) or leave it out. Type meant as texture (a miniature, a device's labels) is declared with `/TypeFloor size` in `animation`, the smallest em the movie means to draw",
+            "type too small to read on a {}x{} canvas: {}{}. {under} cannot be read in the film; set it larger (3% of the shorter side reads well) or leave it out. Type meant as texture (a miniature, a device's labels) is declared with `/TypeFloor size` in `animation`, the smallest em the movie means to draw, or `/TypeFloor [t0 t1 size]` for spans of seconds",
             meta.width,
             meta.height,
             named.join(", "),
@@ -286,11 +320,6 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
                 format!(", and {} more", list.len() - LIST)
             } else {
                 String::new()
-            },
-            if meta.type_floor.is_some() {
-                "its /TypeFloor".to_string()
-            } else {
-                format!("{:.1}% of the canvas's shorter side", MIN_EM_VMIN * 100.0)
             },
         ));
     }

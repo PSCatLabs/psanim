@@ -191,7 +191,12 @@ pub struct Meta {
     pub cuts: Vec<f64>,
     /// The smallest em (canvas units) the movie means to draw: `check`
     /// reports held type only under it, instead of under its own floor.
+    /// `None` when the movie declares none, or declares it by span.
     pub type_floor: Option<f64>,
+    /// Spans of time `[start, end, size]` (seconds, canvas units) where the
+    /// smallest em the movie means to draw is `size` (`/TypeFloor [t0 t1
+    /// size ...]`): `check` holds type drawn then to it instead.
+    pub type_floor_spans: Vec<[f64; 3]>,
     /// Spans of time `[start, end]` (seconds) where text crosses the
     /// canvas's edge on purpose: `check` does not report it there.
     pub bleed: Vec<[f64; 2]>,
@@ -295,6 +300,7 @@ impl Meta {
             "loop": self.looping,
             "cuts": self.cuts,
             "type_floor": self.type_floor,
+            "type_floor_spans": self.type_floor_spans,
             "bleed": self.bleed,
             "beats": self.beats.iter().map(|b| serde_json::json!({"name": b.name, "start": b.start, "end": b.end, "transition_in": b.transition_in})).collect::<Vec<_>>(),
             "mode": self.mode.name(),
@@ -1045,6 +1051,7 @@ impl Movie {
                 looping: decl.looping,
                 cuts: decl.cuts,
                 type_floor: decl.type_floor,
+                type_floor_spans: decl.type_floor_spans,
                 bleed: decl.bleed,
                 beats,
                 mode,
@@ -1531,6 +1538,7 @@ impl Movie {
         if self.text_check {
             self.interp.clear_shown_text();
         }
+        self.ctx.borrow_mut().text_moves.clear();
         self.last_drawn = None;
         self.frame_settled = None;
         self.ctx.borrow().reads.reset();
@@ -1919,15 +1927,34 @@ impl Movie {
     /// [`Movie::set_text_check`] is on (empty otherwise): each string with
     /// its font, size and box in canvas units. For a stateful or persistent
     /// movie it includes what the ticks run to reach the frame drew. Text
-    /// drawn in a layer is where it was drawn, before the layer was placed;
-    /// text a `cachedlayer` put down from its keep is not listed.
+    /// drawn in a motion's layer is where the motion placed it (the upright
+    /// box around its moved box, its size scaled with it; a wipe or a mask
+    /// does not narrow it); text a
+    /// `cachedlayer` put down from its keep is not listed.
     pub fn frame_text(&self) -> Vec<DrawnText> {
         // PSCat's device y runs down from the raster's own (rounded) height.
         let s = self.meta.scale;
         let ph = f64::from(self.meta.pixel_height);
-        self.interp
-            .shown_text()
-            .unwrap_or_default()
+        let mut shown = self.interp.shown_text().unwrap_or_default();
+        // Innermost motion first, as they ended.
+        for mv in &self.ctx.borrow().text_moves {
+            let m = mv.m;
+            let det = (m[0] * m[3] - m[1] * m[2]).abs();
+            let to = mv.to.min(shown.len());
+            for t in shown.get_mut(mv.from..to).unwrap_or_default() {
+                let [x0, y0, x1, y1] = t.bbox;
+                let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+                    .map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
+                let lo =
+                    |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::INFINITY, f64::min);
+                let hi = |f: fn(&(f64, f64)) -> f64| {
+                    corners.iter().map(f).fold(f64::NEG_INFINITY, f64::max)
+                };
+                t.bbox = [lo(|c| c.0), lo(|c| c.1), hi(|c| c.0), hi(|c| c.1)];
+                t.size *= det.sqrt();
+            }
+        }
+        shown
             .into_iter()
             .map(|t| DrawnText {
                 size: t.size / s,
@@ -2749,6 +2776,7 @@ struct Declaration {
     looping: bool,
     cuts: Vec<f64>,
     type_floor: Option<f64>,
+    type_floor_spans: Vec<[f64; 3]>,
     bleed: Vec<[f64; 2]>,
     scene: String,
     step: Option<String>,
@@ -2800,6 +2828,7 @@ impl Declaration {
             looping: false,
             cuts: Vec::new(),
             type_floor: None,
+            type_floor_spans: Vec::new(),
             bleed: Vec::new(),
             scene: "scene".into(),
             step: Some("step".into()),
@@ -2877,13 +2906,28 @@ impl Declaration {
                         })?;
                 }
                 "TypeFloor" => {
-                    d.type_floor = Some(
-                        v.as_f64()
-                            .filter(|f| f.is_finite() && *f >= 0.0)
-                            .ok_or_else(|| {
-                                bad("TypeFloor", "a size in canvas units, 0 or more, like 8")
-                            })?,
-                    );
+                    let ok = |f: &f64| f.is_finite() && *f >= 0.0;
+                    let bad_floor = || {
+                        bad(
+                            "TypeFloor",
+                            "a size in canvas units, 0 or more, like 8, or an array of spans in seconds each followed by its size, start then end then size, like [12 20 4]",
+                        )
+                    };
+                    if let Some(f) = v.as_f64() {
+                        d.type_floor = Some(Some(f).filter(ok).ok_or_else(bad_floor)?);
+                        d.type_floor_spans.clear();
+                    } else {
+                        d.type_floor_spans = v
+                            .as_numbers()
+                            .filter(|b| {
+                                b.len() % 3 == 0
+                                    && b.iter().all(ok)
+                                    && b.chunks(3).all(|p| p[0] <= p[1])
+                            })
+                            .map(|b| b.chunks(3).map(|p| [p[0], p[1], p[2]]).collect())
+                            .ok_or_else(bad_floor)?;
+                        d.type_floor = None;
+                    }
                 }
                 "Bleed" => {
                     d.bleed = v

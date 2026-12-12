@@ -640,12 +640,170 @@ fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
 }
 
 #[test]
+fn a_type_floor_span_holds_only_in_its_seconds() {
+    // The miniature shows from 0 to 2 s, a second label from 1 s.
+    let source = "
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] KEYS >> animation
+/scene { 0 setgray /Helvetica findfont 3 scalefont setfont 100 100 moveto (miniature) show
+  now 1 ge { /Helvetica findfont 3.5 scalefont setfont 100 150 moveto (later) show } if
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check(
+        "span_all",
+        &source.replace("KEYS", "/TypeFloor [0 2 3]"),
+        &[],
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    // A span elsewhere leaves the canvas's own floor.
+    let warnings = check(
+        "span_elsewhere",
+        &source.replace("KEYS", "/TypeFloor [5 6 3]"),
+        &[],
+    );
+    assert!(
+        warnings.len() == 1
+            && warnings[0].contains("(miniature) at 3.0")
+            && warnings[0].contains("1.2% of the canvas"),
+        "{warnings:?}"
+    );
+    // Two spans, two floors: each string is named with the floor it missed.
+    let warnings = check(
+        "span_two",
+        &source.replace("KEYS", "/TypeFloor [0 0.9 3.5 0.9 2 4]"),
+        &[],
+    );
+    assert!(
+        warnings.len() == 1
+            && warnings[0].contains("(miniature) at 3.0 from t=0.00s (under 3.5)")
+            && warnings[0].contains("(later) at 3.5 from t=1.")
+            && warnings[0].contains("(under 4.0)")
+            && warnings[0].contains("the floor in force"),
+        "{warnings:?}"
+    );
+    // Where spans overlap, the smallest floor holds.
+    let warnings = check(
+        "span_overlap",
+        &source.replace("KEYS", "/TypeFloor [0 2 3 0 2 8]"),
+        &[],
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn text_a_motion_moves_is_judged_where_it_is_placed() {
+    // One label drawn inside the canvas and pushed past its right edge,
+    // one drawn past the edge and pulled in, both held there.
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] MODE >> animation
+motions /push { pop << /dx 50 >> } put
+motions /pull { pop << /dx -300 >> } put
+/scene { SETUP 0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /push { 470 300 moveto (Pushed off) show } motion
+  0.5 /pull { 700 100 moveto (Pulled in) show } motion
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    for (name, mode, setup) in [
+        ("moved_pure", "", ""),
+        ("moved_stateful", "/Step /step", ""),
+        // A persistent movie paints over its last tick: erase it here.
+        (
+            "moved_persistent",
+            "/Persist true",
+            "1 setgray 0 0 640 360 rectfill",
+        ),
+    ] {
+        let mut text = source.replace("MODE", mode).replace("SETUP", setup);
+        if mode == "/Step /step" {
+            text.push_str("\n/step { } def");
+        }
+        let warnings = check(name, &text, &[]);
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("(Pushed off) runs past the right edge"),
+            "{name}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_motion_s_rise_nesting_and_scale_move_its_text() {
+    // Raised: pushed up past the top. Twice: two nested pushes of 30
+    // reach past the right edge, one alone does not. Shrunk: a tenth of
+    // its size, too small to read.
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /up { pop << /dy 15 >> } put
+motions /half { pop << /dx 30 >> } put
+motions /tiny { pop << /scale 0.1 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /up { 100 330 moveto (Raised) show } motion
+  0.5 /half { 0.5 /half { 540 100 moveto (Twice) show } motion } motion
+  0.5 /tiny { 300 200 moveto (Shrunk) show } motion
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("moved_more", source, &[]);
+    assert!(
+        warnings.len() == 3
+            && warnings[0].contains("(Raised) runs past the top edge")
+            && warnings[1].contains("(Twice) runs past the right edge")
+            && warnings[2].contains("(Shrunk) at 3.0"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn an_erase_forgets_where_motions_moved_text() {
+    // A motion's text is erased; the label drawn after it, past the right
+    // edge, is not moved by that motion. In a persistent movie the erase
+    // runs each tick, after the last tick's motion.
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] MODE >> animation
+motions /pull { pop << /dx -200 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  BEFORE erasepage 1 setgray 0 0 640 360 rectfill 0 setgray AFTER
+  560 300 moveto (Stays put) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let motion = "0.5 /pull { 100 100 moveto (Gone) show } motion";
+    for (name, mode, before, after) in [
+        ("erased_pure", "", motion, ""),
+        ("erased_persistent", "/Persist true", "", motion),
+    ] {
+        let text = source
+            .replace("MODE", mode)
+            .replace("BEFORE", before)
+            .replace("AFTER", after);
+        let warnings = check(name, &text, &[]);
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("(Stays put) runs past the right edge"),
+            "{name}: {warnings:?}"
+        );
+    }
+    // An erase inside an open motion: its body's text after the erase is
+    // still the motion's.
+    let inside = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /push { pop << /dx 50 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  100 100 moveto (First) show
+  0.5 /push { erasepage 470 300 moveto (Pushed off) show } motion
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("erased_inside", inside, &[]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("(Pushed off) runs past the right edge"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn bad_type_floor_or_bleed_is_an_error() {
     let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (key, value) in [
         ("TypeFloor", "-1"),
         ("TypeFloor", "(big)"),
+        ("TypeFloor", "[1 2]"),
+        ("TypeFloor", "[2 1 3]"),
+        ("TypeFloor", "[0 1 -3]"),
         ("Bleed", "[1]"),
         ("Bleed", "[3 2]"),
     ] {
