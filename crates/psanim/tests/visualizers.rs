@@ -915,6 +915,90 @@ fn the_showcase_names_every_solo_in_one_place() {
     );
 }
 
+/// Bars' solo is named at the top, in the middle (#438, kept by #450's
+/// rule), clear of the words bars draws itself (#485): "level" and the
+/// level meter along the bottom, and "no audio feed" at the top left when
+/// there is no feed, which on a tall or square screen sits just above the
+/// caption, not under it.
+#[test]
+fn the_showcase_names_bars_clear_of_its_words() {
+    let path = root().join("widgets/visualizers/showcase.ps");
+    // 21 s: bars has the screen, its caption fully up.
+    let at = 21.0;
+    for (aspect, (w, h)) in [
+        (9.0 / 16.0, (180usize, 320usize)),
+        (1.0, (180, 180)),
+        (16.0 / 9.0, (320, 180)),
+    ] {
+        // The two renders, with no feed first: then nothing in the top
+        // quarter is amber but the caption, so that render finds it.
+        let frames: Vec<Vec<u8>> = [Signals::default(), fixture()]
+            .into_iter()
+            .map(|signals| {
+                let mut m = load_visualizer(&path, false, Some(aspect), signals);
+                m.render_at(at).unwrap().premultiplied.to_vec()
+            })
+            .collect();
+        let px = |f: &[u8], x: usize, y: usize| {
+            let p = &f[(y * w + x) * 4..(y * w + x) * 4 + 3];
+            (p[0] as i32, p[1] as i32, p[2] as i32)
+        };
+        // The caption's amber, `1 0.79 0.3`: its bar at the plate's left
+        // edge, and its name.
+        let amber = |f: &[u8], x: usize, y: usize| {
+            let (r, g, b) = px(f, x, y);
+            r > 200 && g > 150 && b < 120
+        };
+        let quiet = &frames[0];
+        let lit: Vec<(usize, usize)> = (0..h / 4)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| amber(quiet, x, y))
+            .collect();
+        assert!(!lit.is_empty(), "{aspect}: bars' caption is at the top");
+        // The bar: the amber in the leftmost few columns, a strip 42 units
+        // tall at the caption's scale (17 pixels at 9:16 and 1:1, 21 at 16:9).
+        let left = lit.iter().map(|p| p.0).min().unwrap();
+        let bar: Vec<(usize, usize)> = lit.iter().copied().filter(|p| p.0 < left + 3).collect();
+        let top = bar.iter().map(|p| p.1).min().unwrap();
+        let rows = bar.iter().map(|p| p.1).max().unwrap() - top + 1;
+        assert!(
+            (15..=23).contains(&rows),
+            "{aspect}: the caption's bar is {rows} rows tall"
+        );
+        for (f, feed) in frames.iter().zip([false, true]) {
+            let name = format!("{aspect}, feed {feed}");
+            // The caption is drawn over the bars, so with the fixture its
+            // bar is in the same place.
+            assert!(
+                bar.iter().all(|&(x, y)| amber(f, x, y)),
+                "{name}: the caption's bar at rows {top}.. column {left}"
+            );
+            // Nothing amber under the bars' baseline (bars' y 34, a pixel
+            // to its unit at these sizes), over the level meter and
+            // "level", where the caption's lower-left place would put it.
+            assert!(
+                (h - 33..h).all(|y| (0..w).all(|x| !amber(f, x, y))),
+                "{name}: nothing of the caption over the level meter"
+            );
+        }
+        // "no audio feed", grey, left of the caption: every row of it is
+        // above the caption's first row.
+        let grey = |x: usize, y: usize| {
+            let (r, g, b) = px(quiet, x, y);
+            r > 90 && (r - g).abs() < 8 && (r - b).abs() < 8
+        };
+        let words: Vec<usize> = (0..h / 4)
+            .filter(|&y| (0..left.saturating_sub(2)).any(|x| grey(x, y)))
+            .collect();
+        assert!(!words.is_empty(), "{aspect}: \"no audio feed\" shows");
+        let last = *words.iter().max().unwrap();
+        assert!(
+            last < top,
+            "{aspect}: \"no audio feed\" reaches row {last}, the caption starts at {top}"
+        );
+    }
+}
+
 /// Every visualizer but the showcase is compiled in (`psanim::catalog::VISUALIZERS`)
 /// as the file says, so the showcase, and any movie, can place it by name
 /// (`/viz-NAME`) in a host that reads no files.
