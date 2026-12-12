@@ -922,14 +922,15 @@ was 29.4 and 30.5 ms, showcase 27 and twiddle 25.5; synthwave and
 ridgelines 25 to 28; fire 21; fractal, ink, lasers and starfield 14.8 to
 16.7; waterfall, spectrum and orrery 8.5 to 10.7; the other seven 1.2 to
 6.3. The same session over the fixture before #482 (whose kick had no
-bass), table's rows only, read within the same run-to-run spread (the
-widest gaps, a 41 ms neon and a 12.7 ms spectrum, were single runs, one
-on each fixture), so the fixture's change did not move them. An earlier
-table, on the files before #329 and #429 and on a loaded Mac (load
-average 8 to 28), read more: up to 18 ms for spectrum, 64 for synthwave
-and 193 for neon at 2880 by 1440, with twiddle, ink, lasers, starfield
-and orrery past 30 ms in one run or both. The host's figures below for
-ridgelines predate #429.
+bass), table's rows only, came within 0.6 ms of these at every size (the
+nearest run on one fixture to the nearest on the other), and the largest
+gaps between two runs were on one fixture each (neon 29.8 and 41 ms on
+the old, spectrum 9.3 and 12.7 on the new), so the fixture's change did
+not move them. An earlier table, on the files before #329 and #429 and
+on a loaded Mac (load average 8 to 28), read more: up to 18 ms for
+spectrum, 64 for synthwave and 193 for neon at 2880 by 1440, with
+twiddle, ink, lasers, starfield and orrery past 30 ms in one run or
+both. The host's figures below for ridgelines predate #429.
 Several cannot hold 30 frames a second at full size, so the host chooses
 the size: the fitted size in the screen's pixels, at most 2880 by 1440
 pixels' worth (a 5K display starts there too) and 4096 a side, and
