@@ -1094,7 +1094,7 @@ fn run_child(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| ToolError(format!("cannot run {}: {e}", cfg.exe.display())))?;
-    let group = group::attach(&child);
+    let group = group::attach(&mut child).map_err(ToolError)?;
     let feeder = match (stdin, child.stdin.take()) {
         (Some(bytes), Some(mut pipe)) => {
             let bytes = bytes.to_vec();

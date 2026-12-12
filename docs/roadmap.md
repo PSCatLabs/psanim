@@ -76,8 +76,9 @@ What psanim does not do today, stated plainly, and what would come next.
   entry, `psanim-mcp`), is tested on the runner. The MCP server's cancel
   and time limit put the child `psanim` in a Job Object that kills what it
   holds when closed, so the ffmpeg a render started dies with it, as the
-  process group does on macOS and Linux; tests of the Job Object and of a
-  cancelled and a timed-out render run there (#393). Not tested on
+  process group does on macOS and Linux; a call whose child the system
+  will not put in a job fails before the child runs (#585); tests of the
+  Job Object and of a cancelled and a timed-out render run there (#393). Not tested on
   Windows: the MCP server's handling of symlinks under its roots (that
   part of `tests/mcp.rs` is Unix-only).
 - `psanim render --audio` asks ffmpeg for its `twoloop` AAC coder: 9.1's
