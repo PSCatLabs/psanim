@@ -901,32 +901,36 @@ active the window drops to the normal level. `hosts/macos/README.md`
 [the guide](widgets-guide/mac.md#full-screen) the user's view.
 
 **The size it is drawn at.** The visualizers were written for a 360 by
-180 panel, and their cost grows with the pixels. `psanim bench` (one
-thread, over the fixture `widgets/visualizers/fixture/music.csv`, median
-ms a frame, this Mac loaded, load average 8 to 28) at 360 by 180 and at
-2880 by 1440, the fitted size of a 2:1 visualizer on this 3440 by 1440
-display (ranges are two runs):
+180 panel, and their cost grows with the pixels. `psanim bench --threads 1
+--width W` (over the fixture `widgets/visualizers/fixture/music.csv` as
+#482 left it, its default 48 frames, median ms a frame; Apple M4, load
+average 2 to 2.4, 2026-12-12) at 360 by 180, 1440 by 720 and 2880 by
+1440, the fitted size of a 2:1 visualizer on a 3440 by 1440 display
+(ranges are two runs; one number, the two agreed to within 0.1 ms or 5%):
 
 | Visualizer | 360x180 | 1440x720 | 2880x1440 |
 |---|---|---|---|
-| bars | 0.25 | 0.50 | 1.0 |
-| spectrum | 3.3 | 7.5 | 11.5 to 18 |
-| fire | 2.5 | 14.5 | 19 to 25 |
-| ridgelines | 4.1 | 12 to 12.4 | 31 |
-| synthwave | 1.7 | 17.3 | 48 to 64 |
-| neon | 2.4 | 19 | 41 to 193 |
+| bars | 0.37 | 0.66 | 1.2 to 1.3 |
+| spectrum | 2.7 | 4.2 | 9.3 to 12.7 |
+| fire | 2.4 | 6.1 to 6.3 | 21 |
+| ridgelines | 3.5 | 9.7 | 25 to 28 |
+| synthwave | 1.2 | 8.0 to 8.5 | 28 |
+| neon | 2.0 | 9.6 | 29 |
 
-At 2880 by 1440 twiddle was past 30 ms in both runs, and ink, lasers,
-starfield and orrery in one of the two (the first two columns are one
-run, the others two); the seven others took 3.4 to 11.7 ms in one run.
-Bars and ridgelines were measured again after #329 changed them (two
-runs that agreed, load average 4); the rest are the files before #329.
-Ridgelines' row was measured once more after #429 (three runs that agreed,
-load average 13 to 17: a busier Mac, as the bars run beside it shows, 0.28,
-0.64 and 1.4 ms against the 0.25, 0.50 and 1.0 above, which were not
-redone), so it is not a like-for-like step; the file's header has the cost
-of #429's taper measured in one run. The host's figures below for
-ridgelines predate #429.
+At 2880 by 1440, in two more runs of every visualizer the same way, neon
+was 29.4 and 30.5 ms, showcase 27 and twiddle 25.5; synthwave and
+ridgelines 25 to 28; fire 21; fractal, ink, lasers and starfield 14.8 to
+16.7; waterfall, spectrum and orrery 8.5 to 10.7; the other seven 1.2 to
+6.3. The same session over the fixture before #482 (whose kick had no
+bass), table's rows only, came within 0.6 ms of these at every size (the
+nearest run on one fixture to the nearest on the other), and the largest
+gaps between two runs were on one fixture each (neon 29.8 and 41 ms on
+the old, spectrum 9.3 and 12.7 on the new), so the fixture's change did
+not move them. An earlier table, on the files before #329 and #429 and
+on a loaded Mac (load average 8 to 28), read more: up to 18 ms for
+spectrum, 64 for synthwave and 193 for neon at 2880 by 1440, with
+twiddle, ink, lasers, starfield and orrery past 30 ms in one run or
+both. The host's figures below for ridgelines predate #429.
 Several cannot hold 30 frames a second at full size, so the host chooses
 the size: the fitted size in the screen's pixels, at most 2880 by 1440
 pixels' worth (a 5K display starts there too) and 4096 a side, and

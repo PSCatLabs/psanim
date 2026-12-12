@@ -51,18 +51,21 @@
 %   flipped it every few seconds, #518). A moment's fit to the screen can draw
 %   the trace at a lower gain than the label says.
 %
-% Cost (psanim bench over the fixture, Apple M4, median a frame, bars beside
-% it as a noise reference: 0.17 ms panel, 0.05 ms compact): the panel 0.75 ms
-% (1.2 to 1.6 ms at the 95th percentile), compact 0.23 ms. A resting frame
+% Cost (psanim bench --threads 1 over the fixture as #482 left it, Apple M4,
+% load average about 2, 2026-12-12, median a frame of three runs, bars
+% beside it as a noise reference: 0.38 ms panel, 0.06 ms compact): the
+% panel 1.5 ms (2.0 to 2.1 ms at the 95th percentile), compact 0.24 ms. A resting frame
 % draws a flat line and sleeps. Well inside the 33 ms of the declared 30 fps,
 % which the macOS host held for the menu-bar view of a real song (analysed
 % from a file, not played aloud; 30 frames drawn a second, `--timer --stats`).
 % The panel was not timed open in the host. The label reads its 97 readings of the
 % past (sclabelgain) in one signalbetween. The panel's curve (#438) costs about
 % 0.2 ms a frame more than straight pieces did (medians of three runs of bench on
-% a busy Mac, about 1.2 ms before and 1.4 after, so a rough figure), and the
-% label's hysteresis (#518) about 0.4 ms more (medians of three over the
-% fixture's music, 8 to 22 s, on a busy Mac: 1.5 ms before and 1.9 after).
+% a busy Mac over the fixture before #482, about 1.2 ms before and 1.4 after, so
+% a rough figure; not re-run), and the label's hysteresis (#518) about 0.3 ms
+% more (medians of three over the fixture's music, 8 to 22 s, the same Mac at
+% load average 2: 1.15 ms before and 1.47 after; over the fixture before
+% #482, 1.24 and 1.60 in the same session, and 1.5 and 1.9 on a busy Mac).
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize), the screen spread over all of it. The menu bar keeps 40 by 20.
@@ -160,8 +163,9 @@ ifelse
 % midpoint (x1.4, x1.6) for 3 s on end. It is made of readings at fixed
 % times back from t, as the gain's own: it holds no state, so a seek or a
 % quiet frame writes the same label as the frames before it did. Over the
-% fixture it changes three times in 38 s, as it did; over Maple Leaf Rag's
-% first minute three times, and seven over the whole 130 s (54 to the nearest).
+% fixture it changes three times in 38 s, as it did (x20 at 3.5 s, x40 at
+% 23 s, x20 at 35 s, over the fixture before #482 and after it); over Maple
+% Leaf Rag's first minute three times, and seven over the whole 130 s (54 to the nearest).
 % The memories (twelve readings 0.1 s apart each) of the grid moments' six
 % moments overlap, so they are all made of 5(n - 1) + 22 readings back from t
 % (n moments), which are read at once: one signalbetween, at fixed times, so
