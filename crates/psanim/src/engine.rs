@@ -2037,9 +2037,6 @@ impl Movie {
     fn draw_program(&self, fresh_canvas: bool) -> String {
         let mut p = String::from("clear cleardictstack grestoreall initgraphics ");
         if fresh_canvas {
-            // The erase clears PSCat's text record, and so where motions
-            // moved it.
-            self.ctx.borrow_mut().text_moves.clear();
             p.push_str(&self.ground());
         }
         p.push_str(&format!(
@@ -2061,7 +2058,6 @@ impl Movie {
     }
 
     fn reset_canvas(&mut self) -> Result<(), Error> {
-        self.ctx.borrow_mut().text_moves.clear();
         let ground = format!("grestoreall initgraphics {}", self.ground());
         self.exec(Phase::Setup, &ground)
     }

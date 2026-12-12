@@ -750,6 +750,36 @@ motions /tiny { pop << /scale 0.1 >> } put
 }
 
 #[test]
+fn an_erase_forgets_where_motions_moved_text() {
+    // A motion's text is erased; the label drawn after it, past the right
+    // edge, is not moved by that motion. In a persistent movie the erase
+    // runs each tick, after the last tick's motion.
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] MODE >> animation
+motions /pull { pop << /dx -200 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  BEFORE erasepage 1 setgray 0 0 640 360 rectfill 0 setgray AFTER
+  560 300 moveto (Stays put) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let motion = "0.5 /pull { 100 100 moveto (Gone) show } motion";
+    for (name, mode, before, after) in [
+        ("erased_pure", "", motion, ""),
+        ("erased_persistent", "/Persist true", "", motion),
+    ] {
+        let text = source
+            .replace("MODE", mode)
+            .replace("BEFORE", before)
+            .replace("AFTER", after);
+        let warnings = check(name, &text, &[]);
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("(Stays put) runs past the right edge"),
+            "{name}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
 fn bad_type_floor_or_bleed_is_an_error() {
     let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

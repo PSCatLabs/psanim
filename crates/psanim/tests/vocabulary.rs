@@ -99,6 +99,10 @@ fn every_entry_is_complete_and_categories_are_known() {
 /// of psanim's operators (#283).
 const LOADERS: &[&str] = &["run", "bind"];
 
+/// The built-in the prelude wraps so where motions moved text is forgotten
+/// with the text an erase clears (#447).
+const ERASERS: &[&str] = &["erasepage"];
+
 /// The built-ins the prelude redefines so `onplane` can project them.
 const PAINTERS: &[&str] = &[
     "fill",
@@ -134,7 +138,7 @@ fn every_public_name_the_prelude_defines_is_documented() {
             }
             // Built-in painting operators the prelude wraps for `onplane`:
             // PostScript's own, documented there.
-            if PAINTERS.contains(&name) || LOADERS.contains(&name) {
+            if PAINTERS.contains(&name) || LOADERS.contains(&name) || ERASERS.contains(&name) {
                 continue;
             }
             assert!(

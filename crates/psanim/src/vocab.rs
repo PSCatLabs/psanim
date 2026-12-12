@@ -1079,6 +1079,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         }
         Ok(())
     });
+    // .textmovesforget: PSCat's text record is about to be erased
+    // (`erasepage` in the prelude): forget where motions moved it.
+    reg(interp, ctx, ".textmovesforget", |_, ctx| {
+        ctx.borrow_mut().text_moves.clear();
+        Ok(())
+    });
     reg(interp, ctx, ".motionend", |i, ctx| {
         let Some((pose, held, shown)) = ctx.borrow_mut().poses.pop() else {
             return fail(
