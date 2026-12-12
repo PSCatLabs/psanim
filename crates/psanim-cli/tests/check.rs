@@ -777,6 +777,21 @@ motions /pull { pop << /dx -200 >> } put
             "{name}: {warnings:?}"
         );
     }
+    // An erase inside an open motion: its body's text after the erase is
+    // still the motion's.
+    let inside = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /push { pop << /dx 50 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  100 100 moveto (First) show
+  0.5 /push { erasepage 470 300 moveto (Pushed off) show } motion
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("erased_inside", inside, &[]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("(Pushed off) runs past the right edge"),
+        "{warnings:?}"
+    );
 }
 
 #[test]

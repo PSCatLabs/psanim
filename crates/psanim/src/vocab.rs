@@ -1081,8 +1081,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     // .textmovesforget: PSCat's text record is about to be erased
     // (`erasepage` in the prelude): forget where motions moved it.
+    // An open motion's body draws from the record's start again.
     reg(interp, ctx, ".textmovesforget", |_, ctx| {
-        ctx.borrow_mut().text_moves.clear();
+        let mut c = ctx.borrow_mut();
+        c.text_moves.clear();
+        c.poses.iter_mut().for_each(|p| p.2 = 0);
         Ok(())
     });
     reg(interp, ctx, ".motionend", |i, ctx| {
