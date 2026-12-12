@@ -316,9 +316,11 @@ mod tests {
             child.try_wait().unwrap().is_some(),
             "cmd.exe {pid} is still running"
         );
-        let ping = powershell(&format!(
-            "(Get-CimInstance Win32_Process -Filter \"ParentProcessId={pid} and Name='PING.EXE'\" | Select-Object -First 1).ProcessId"
+        // A count, so a query that failed (and printed nothing) is not
+        // read as "no ping".
+        let pings = powershell(&format!(
+            "@(Get-CimInstance Win32_Process -Filter \"ParentProcessId={pid} and Name='PING.EXE'\" -ErrorAction Stop).Count"
         ));
-        assert_eq!(ping, "", "cmd.exe {pid} started ping.exe {ping}");
+        assert_eq!(pings, "0", "cmd.exe {pid}: ping.exe processes");
     }
 }
