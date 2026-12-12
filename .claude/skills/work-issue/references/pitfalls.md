@@ -656,12 +656,15 @@ earlier run's files; resume decisions are made from GitHub state
   it deletes other runs' files, and an unset or wrong variable turns the glob
   into something far worse. Remove only a directory you created (`rm -rf
   "<exact dir>"`) once the run is finished.
-- **psanim: the identity check is `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4`**
-  (`docs/merge-checklist.md`, before-merge item 1): every film, widget and
-  visualizer (and its menu-bar view) with a frozen binary and the branch's,
-  frame by frame, as a table. Do not write a one-off sweep script or `cmp`
-  menu-bar renders by hand. `--quick --stop-after 1` answers "does anything
-  move?" fast; only the full run is evidence that nothing did.
+- **psanim: the identity check is `scripts/compare_renders.sh` or the Compare
+  renders workflow, scoped by `docs/merge-checklist.md`, before-merge item 1**
+  (#595): every piece, once on the final head, only for an engine, PSCat or
+  toolchain move; only the touched pieces (patterns) for a film, widget,
+  visualizer, catalog element or pk library change; none for docs, tests, CI
+  or hosts; never again because a rebase brought `main` in (this overrides
+  "Rebase and merge rules" for psanim). Do not write a one-off sweep script or
+  `cmp` menu-bar renders by hand. `--quick` is a screen; only a run without it
+  is evidence that nothing moved.
 - **Step 5.5's `rebase origin/main` is a no-op when the branch is already up
   to date.** Do not treat "Current branch is up to date" as a problem.
 - **Run the gate in the foreground when the last one took under ~60 s**

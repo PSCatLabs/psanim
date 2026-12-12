@@ -8,32 +8,40 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
 
 ## Before merge
 
-1. **Decide whether the change is visible**: a film, the gallery,
-   anything that renders differently. Byte-identical renders from the old
-   and the new binary are evidence that nothing moved (as for a PSCat
-   version move: `docs/DEVELOPMENT.md`, "Moving the PSCat version"). Run
-   `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4` for it, with the
-   frozen binary as OLD_BIN: every film, widget and visualizer (one with a
-   `/Compact` param also at its menu-bar size), the macOS host's widgets and every catalog element
-   rendered by both and compared frame by frame, with a table of the
-   frames, pixels and largest channel difference that moved (`--help` for
-   a subset, `--fps`, `--scale`; put the table in the pull request body; it
-   exits 1 when anything differs). Not in CI. To find out fast whether
-   anything moves, `--quick --stop-after 1` (a lower rate and scale, and
-   it stops at the first piece that differs; `--diff-dir DIR` shows where):
-   a DIFFERS row from it is real, but its identical table is not the
-   evidence that nothing moved, which only the full run is.
-   **The full run for an engine change, a PSCat move or a toolchain move
-   goes to the Compare renders workflow** (`.github/workflows/compare.yml`,
-   run by hand: `gh workflow run compare.yml --ref <branch>`), not a
-   laptop: it builds `main` and the branch, each on its own toolchain pin,
-   renders the base from its own checkout (`--old-root`), splits the pieces
-   over four runners and puts one table in the run's summary and in the
-   `compare-renders` artifact, with the `--diff-dir` pictures. Green is
-   every piece identical; red is something differs or failed. `-f
-   base=<ref>`, `-f head=<ref>` (a tag, a commit, `refs/pull/N/head`), `-f
-   patterns="gallery/ catalog/"` and `-f quick=true` narrow it. Link the
-   run and paste its table in the pull request body.
+1. **Compare renders only where the change can move them, and only the
+   pieces it can move** (#595). Byte-identical frames from the old and the
+   new binary are the evidence that nothing moved; a piece whose source and
+   engine did not change is identical by construction, so it is not
+   rendered again. By what the pull request changes:
+
+   | The change | Render comparison |
+   |---|---|
+   | The engine (`crates/psanim/src`, the prelude, or `pkstage`, `pkmotion` or `pktype`, which most libraries load), a PSCat move, a toolchain move | The Compare renders workflow, every piece, **once, on the final head**: not per review round |
+   | One or a few films, widgets, visualizers or catalog elements (`hosts/macos/widgets/` included) | Only those pieces: `-f patterns="widgets/NAME catalog/NAME"`. A pattern matches by substring, so `widgets/NAME` also takes `NAME@menubar` and `NAME@menubar-1x`, the `/Compact` menu-bar sizes. A changed catalog element adds `catalog/sheet`; a changed film that `trailer` places adds `gallery/trailer` |
+   | Any other pk library | The pieces that load it or a library that loads it: `grep -rl -e '/pkNAME use' -e '/pkUSER use' gallery widgets hosts/macos/widgets crates/psanim/catalog`, as patterns (pkUSER: `pkchart` for `pkdiagram`, `pkpachinko` for `pkphysics`) |
+   | Docs, tests, CI, scripts, host code, `web/` only | None |
+
+   Never run a full sweep again because a rebase or a merge of `main`
+   brought in other pull requests' changes: those were compared where they
+   merged. The work-issue skill's general rule to redo base comparisons after
+   such a rebase (pitfalls.md, "Rebase and merge rules") does not apply here.
+
+   **How.** The Compare renders workflow (`.github/workflows/compare.yml`,
+   run by hand: `gh workflow run compare.yml --ref <branch>`, with `-f
+   patterns="..."` for a subset) builds `main` and the branch, each on its
+   own toolchain pin, renders the base from its own checkout, so a changed
+   film or widget is measured too, and puts one table in the run's summary
+   and the `compare-renders` artifact, with pictures of what differs. Link
+   the run and paste its table in the pull request body. Green is every
+   piece identical; red is something differs (expected for a visible change:
+   the table says where, and item 2 judges it) or failed. A small subset may
+   run locally instead: `scripts/compare_renders.sh OLD_BIN NEW_BIN -j 4
+   PATTERN ...` with a frozen OLD_BIN (`CLAUDE.md`, "Fresh-agent runs"),
+   and, for a changed film or widget, `--old-root DIR` with DIR a worktree of
+   the base: without it both binaries render this tree's sources and the
+   table is identical whatever changed (`--help` has the rest). `--quick`
+   (`-f quick=true`) is a screen: a DIFFERS row from it is real, but only a
+   run without it is evidence that nothing moved.
 2. **A visible change gets the blind before-and-after review** in
    `docs/DEVELOPMENT.md`, "Judging a film". Render "before" with the frozen
    reference binary in `out/bin/` (built from `main`; see `CLAUDE.md`,

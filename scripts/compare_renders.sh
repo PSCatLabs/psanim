@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Render every gallery film, widget and visualizer (at its panel size and its menu-bar size),
 # every catalog element and the catalog sheet with two psanim binaries and compare the
-# frames, pixel by pixel. The identity check of docs/merge-checklist.md: "nothing moved" is
-# every row identical, and a change that moves something shows which pieces, how many frames
-# and how far.
+# frames, pixel by pixel. The identity check of docs/merge-checklist.md (item 1 says which
+# pieces a change needs: often a few PATTERNs, not all): "nothing moved" is every row
+# identical, and a change that moves something shows which pieces, how many frames and how far.
 #
 #   scripts/compare_renders.sh OLD_BIN NEW_BIN [options] [PATTERN ...]
 #
