@@ -41,9 +41,11 @@
 % /Aspect (the panel's width over its height, 2 by default; a host's full
 %   screen passes the screen's): the panel is that shape (pkaudio's
 %   vizsize); the rings are sized by its short side and sway across all of
-%   it, but no further across than at 2:1 (#435): in a wider panel the far
-%   rings stay near the middle instead of swinging out past the near ones.
-%   Its sides there hold only the near rings.
+%   it. A panel wider than 2:1 is filled as a 2:1 panel as wide would be,
+%   its top and bottom cut off (#435): the rings, round and not stretched,
+%   are sized by half the width and sway across all of it, so the tunnel
+%   reaches the sides as at 2:1, while they sway up and down by the panel's
+%   own height, so the far end stays in it. 2:1 and narrower are as before.
 %   The menu bar keeps 40 by 20.
 % Signals: fixture/music.csv
 /Compact 0 param /compact exch def
@@ -61,10 +63,11 @@ ifelse
 /tnspeed 1.8 def        % depth for each unit of travel
 /tnbase 0.3 def /tnk 1.2 def    % travel a second: 0.3 + 1.2 x the level
 /tnsides [ 4 6 3 0 ] def                % 0 is a circle
-/tnr0 width height min 0.3 mul def      % radius of a ring at depth 1
-/tnswx width height 2 mul min def       % how far across the rings sway: the width, at most 2:1's (#435)
+/tnh height width 2 div max def         % the tunnel's height: the panel's, or a 2:1 panel's as wide if taller (#435)
+/tnr0 width tnh min 0.3 mul def         % radius of a ring at depth 1
+/tnswx width tnh 2 mul min def          % how far across the rings sway: the width, at most 2:1's
 /tnrmin compact 1 eq { 1.8 } { 3 } ifelse def   % smaller than this is not worth drawing
-/tnrmax width height add 0.6 mul def    % bigger than this is past the screen
+/tnrmax width tnh add 0.6 mul def       % bigger than this is past the screen
 
 % Energy and bass, 0 to 1, from a level and from a band; nothing at or below
 % the gate. 1 where there is sound to move the tunnel (0 below the gate,
