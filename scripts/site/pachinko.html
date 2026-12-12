@@ -5,13 +5,13 @@
   <div class="pk-grid">
     <div class="pk-machine">
       <psanim-widget id="machine" src="widgets/pachinko.ps" time="run" fps="30" sound aria-label="A pachinko machine: press and hold to launch"></psanim-widget>
-      <p class="pk-sound"><button type="button" data-machine="machine">Mute sound</button> <span>The sound starts with your first press.</span></p>
+      <p class="pk-sound"><button type="button" data-machine="machine" data-name="Starfall" aria-label="Mute Starfall's sound">Mute sound</button> <span>The sound starts with your first press.</span></p>
       <p id="machine-error" class="pk-error" role="alert" hidden></p>
     </div>
     <div class="pk-about">
       <h2>How to play</h2>
       <p><b>Press and hold</b> the machine: the knob turns and the gauge fills. <b>Let go</b> to fire one ball at that power. <b>Hold until the gauge is full</b> for a steady stream until you let go. A mouse or a finger both work.</p>
-      <p>It sounds as it plays: a tick for each nail a ball strikes, higher up the board, a chime for a pocket that pays, a fanfare for the jackpot and a click for each ball paid out. <b>Mute sound</b>, under the machine, silences it.</p>
+      <p>It sounds as it plays: a tick for each nail a ball strikes (higher for a higher row), a chime for a pocket that pays, a fanfare for the jackpot and a click for each ball paid out. <b>Mute sound</b>, under the machine, silences it.</p>
       <p>The two side pockets pay 10 balls. The start pocket under the display pays 3 and spins the reels; three of a kind is the jackpot. You start with 100 balls; at 0, press again for 100 more.</p>
       <p class="links">{{SOURCE_SESSION}} · <a href="libraries/pachinko.html">the pachinko library</a> · <a href="widgets/mac.html">on your Mac</a> (a floating widget)</p>
       <h2>Or watch a session</h2>
@@ -24,12 +24,12 @@
   <div class="pk-grid">
     <div class="pk-machine">
       <psanim-widget id="abyss" src="widgets/abyss.ps" time="run" fps="30" sound aria-label="Abyss, a deep-sea pachinko machine: press and hold to launch"></psanim-widget>
-      <p class="pk-sound"><button type="button" data-machine="abyss">Mute sound</button> <span>The sound starts with your first press.</span></p>
+      <p class="pk-sound"><button type="button" data-machine="abyss" data-name="Abyss" aria-label="Mute Abyss's sound">Mute sound</button> <span>The sound starts with your first press.</span></p>
       <p id="abyss-error" class="pk-error" role="alert" hidden></p>
     </div>
     <div class="pk-about">
       <h2>How to play</h2>
-      <p>The same knob: <b>press and hold</b>, <b>let go</b> to fire, <b>hold until the gauge is full</b> for a stream. It sounds as Starfall does, and <b>Mute sound</b> silences it.</p>
+      <p>The same knob: <b>press and hold</b>, <b>let go</b> to fire, <b>hold until the gauge is full</b> for a stream. It makes the same sounds as Starfall, and <b>Mute sound</b> silences them.</p>
       <p>A king guards the middle of the sea. Every pearl that strikes him costs him a point of health, one in the BITE cup under him costs five, and while three pearls or more swarm round him (a frenzy) every strike counts double. Beat him and he pays 40 pearls; then the next king rises, stronger: the Lantern King, an anglerfish, on odd levels, the Kraken on even ones. The clam cups pay 8.</p>
       <p class="links">{{SOURCE_ABYSS}} · <a href="widgets/mac.html">on your Mac</a> (a floating widget)</p>
       <h2>Or watch a session</h2>
@@ -72,7 +72,9 @@
     const machine = document.getElementById(button.dataset.machine);
     button.addEventListener("click", () => {
       machine.toggleAttribute("sound");
-      button.textContent = machine.hasAttribute("sound") ? "Mute sound" : "Unmute sound";
+      const verb = machine.hasAttribute("sound") ? "Mute" : "Unmute";
+      button.textContent = `${verb} sound`;
+      button.setAttribute("aria-label", `${verb} ${button.dataset.name}'s sound`);
     });
   }
 </script>
