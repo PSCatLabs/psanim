@@ -52,18 +52,21 @@ jobs:
       # never reaches GitHub (#547). Seconds.
       - name: CI rerun rules
         run: bash scripts/ci_rerun_test.sh
-      # SDLC.md's `toolchain` is the pin (#453): Pages reads it from there
-      # and the workflows here and in release.yml spell it out, so fail when
-      # any of them differs (scripts/toolchain.py).
-      - name: The toolchain pins agree
+      # SDLC.md's `toolchain` is the pin (#453, #454): every workflow reads
+      # it from there (scripts/toolchain.py prints it), and this fails when
+      # one installs a toolchain any other way.
+      - name: Every workflow reads the toolchain pin
         run: python3 scripts/toolchain.py --check
       # Pinned, so a new stable's lints do not fail a pull request that
       # changed nothing. The version the gate is run with locally; move it
       # (and fix what the newer clippy finds) in a pull request of its own.
+      # The other jobs install the number `changes` reads, so no runner
+      # other than Linux needs Python for it.
       - name: Rust
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-          rustup default 1.100.1
+          TOOLCHAIN=$(python3 scripts/toolchain.py)
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
       # checksum checked; `fallback: none` fails the step rather than
@@ -124,11 +127,16 @@ jobs:
       wasm: ${{ steps.diff.outputs.wasm }}
       platforms: ${{ steps.diff.outputs.platforms }}
       msrv: ${{ steps.diff.outputs.msrv }}
+      toolchain: ${{ steps.toolchain.outputs.toolchain }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      # The pinned Rust (SDLC.md's `toolchain`, #454), for the jobs that
+      # need this one; `test` reads it itself.
+      - name: The toolchain pin
+        id: toolchain
+        run: echo "toolchain=$(python3 scripts/toolchain.py)" >> "$GITHUB_OUTPUT"
       - name: Which paths changed
         id: diff
         env:
@@ -182,9 +190,11 @@ jobs:
       - name: Tools the tests need
         run: scripts/ci_tools_check.sh
       - name: Rust
+        env:
+          TOOLCHAIN: ${{ needs.changes.outputs.toolchain }}
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --component clippy
-          rustup default 1.100.1
+          rustup toolchain install "${TOOLCHAIN:?no toolchain from the changes job}" --profile minimal --component clippy
+          rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
       # checksum checked; `fallback: none` fails the step rather than
@@ -231,9 +241,11 @@ jobs:
       - name: Tools the tests need
         run: scripts/ci_tools_check.sh
       - name: Rust
+        env:
+          TOOLCHAIN: ${{ needs.changes.outputs.toolchain }}
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --component clippy
-          rustup default 1.100.1
+          rustup toolchain install "${TOOLCHAIN:?no toolchain from the changes job}" --profile minimal --component clippy
+          rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       # cargo-nextest for scripts/test.sh (#528), a pinned prebuilt with its
       # checksum checked; `fallback: none` fails the step rather than
@@ -291,9 +303,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Rust
+        env:
+          TOOLCHAIN: ${{ needs.changes.outputs.toolchain }}
         run: |
-          rustup toolchain install 1.100.1 --profile minimal
-          rustup default 1.100.1
+          rustup toolchain install "${TOOLCHAIN:?no toolchain from the changes job}" --profile minimal
+          rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       - name: FFI unit tests
         run: cargo test --release -p psanim-ffi
@@ -334,9 +348,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Rust, with the wasm target
+        env:
+          TOOLCHAIN: ${{ needs.changes.outputs.toolchain }}
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
-          rustup default 1.100.1
+          rustup toolchain install "${TOOLCHAIN:?no toolchain from the changes job}" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       - name: Build the browser engine
         run: scripts/build_wasm.sh

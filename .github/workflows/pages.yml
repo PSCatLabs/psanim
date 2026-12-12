@@ -139,8 +139,8 @@ jobs:
           echo "newest final release: $newest; this tag: $TAG"
           echo "newest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       # The pinned compiler (SDLC.md's `toolchain`, which ci.yml and
-      # release.yml spell out too; scripts/toolchain.py prints it and checks
-      # them), not the newest stable: a Rust release must not change the
+      # release.yml read too; scripts/toolchain.py prints it and checks
+      # every workflow), not the newest stable: a Rust release must not change the
       # engine id (it includes `rustc -V`) and render every film again.
       # The shards install the number this job reports, and each checks the
       # engine id it computes against the plan's.

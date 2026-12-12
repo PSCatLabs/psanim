@@ -252,7 +252,10 @@ those files outside its table. `scripts/gallery_keys_test.py`, which
 `cargo test` runs, has the cases.
 
 - A change to gallery files only: the films that changed are rendered
-  and the rest skipped. Measured: 3 of 45 rendered, six minutes. A
+  and the rest skipped. Measured: 3 of 45 rendered, six minutes. With
+  no engine change since the last nightly run, a pull request reuses all
+  of main's films: #587's run (49023583933, 2026-12-12) restored the
+  nightly entry saved under the same engine id and planned 0 of 47. A
   change to docs only starts no pull-request run; the nightly run on
   `main` and the release tag's run build its pages.
 - A change to a library, a catalog entry or a visualizer: only the films
@@ -268,7 +271,7 @@ those files outside its table. `scripts/gallery_keys_test.py`, which
   a nightly run after the last engine change the release branch has,
   still in the cache (an entry not read for 7 days is dropped). Reuse
   itself is not yet seen on a tag; the first candidate's plan job shows
-  it (its id, the key it restored, and "N of 46").
+  it (its id, the key it restored, and "N of 47").
 - A merge does not wait for the pull request's Pages run, except for a
   film, the catalog or a widget (`docs/merge-checklist.md`), and the run is wasted
   once it merges: cancel it.
@@ -307,16 +310,20 @@ frontmatter of `SDLC.md` (1.100.1 today). `scripts/toolchain.py` prints it.
 The Pages workflow (the plan job and the `tools` job) installs exactly that,
 and each shard installs the number the plan reports and recomputes the
 engine id; a new stable Rust therefore changes no film's key (the engine
-id includes `rustc -V`) and renders nothing again. `ci.yml` and
-`release.yml` (`RELEASE_TOOLCHAIN`) spell the number out, in each job
-and on three operating systems; `python3 scripts/toolchain.py --check`, a step of CI's `test` job, fails a
-pull request in which any of them differs from `SDLC.md`.
+id includes `rustc -V`) and renders nothing again. `ci.yml` reads
+it the same way (#454): its `test` job with `scripts/toolchain.py`, and
+the jobs on the other runners from the `changes` job's `toolchain`
+output, so neither macOS nor Windows needs Python for it. `release.yml`'s
+`verify` reads it and the later jobs install its `toolchain` output
+(`RELEASE_TOOLCHAIN`). `python3 scripts/toolchain.py --check`, a step of
+CI's `test` job and of the release's `verify`, fails when a workflow
+installs a toolchain any other way: a number of its own, `stable`, or a
+variable that is not read from `SDLC.md`.
 
 To move it, in a pull request of its own:
 
-1. Change `toolchain` in `SDLC.md`, every `1.100.1` in `ci.yml` and
-   `RELEASE_TOOLCHAIN` in `release.yml` (the check says which one you
-   missed), and the number quoted elsewhere (`grep -rn 1.100.1 SDLC.md
+1. Change `toolchain` in `SDLC.md` (every workflow reads it there), and
+   the number quoted elsewhere (`grep -rn 1.100.1 SDLC.md
    README.md docs/`, `SDLC.md`'s Lifecycle step 5 among them; the dated
    measurements in `docs/benchmarks.md` stay as they were).
 2. Run the gate on the new version (`RUSTUP_TOOLCHAIN=<new> cargo clippy
