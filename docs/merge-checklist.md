@@ -17,9 +17,13 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    | The change | Render comparison |
    |---|---|
    | The engine (`crates/psanim/src`, the prelude, or `pkstage`, `pkmotion` or `pktype`, which most libraries load), a PSCat move, a toolchain move | The Compare renders workflow, every piece, **once, on the final head**: not per review round |
-   | One or a few films, widgets, visualizers or catalog elements (`hosts/macos/widgets/` included) | Only those pieces: `-f patterns="widgets/NAME catalog/NAME"`. A pattern matches by substring, so `widgets/NAME` also takes `NAME@menubar` and `NAME@menubar-1x`, the `/Compact` menu-bar sizes. A changed catalog element adds `catalog/sheet`; a changed film that `trailer` places adds `gallery/trailer` |
-   | Any other pk library | The pieces that load it or a library that loads it: `grep -rl -e '/pkNAME use' -e '/pkUSER use' gallery widgets hosts/macos/widgets crates/psanim/catalog`, as patterns (pkUSER: `pkchart` for `pkdiagram`, `pkpachinko` for `pkphysics`) |
+   | One or a few films, widgets, visualizers or catalog elements (`hosts/macos/widgets/` included) | Only those pieces: `-f patterns="widgets/NAME catalog/NAME"` (a visualizer is `visualizers/NAME`, a film `gallery/NAME`). A pattern matches by substring, so `widgets/NAME` also takes `NAME@menubar` and `NAME@menubar-1x`, the `/Compact` menu-bar sizes. Add what draws them: for a catalog element `catalog/sheet` and the pieces that place it (`grep -rlw /NAME gallery widgets hosts/macos/widgets`), for a visualizer those that place `/viz-NAME`, for a film that `trailer` places `gallery/trailer` |
+   | Any other pk library | The pieces that load it or a library that loads it: `grep -rl -e '/pkNAME use' -e '/pkUSER use' gallery widgets hosts/macos/widgets crates/psanim/catalog`, named as pieces (`gallery/X`, `widgets/X`, `catalog/X`; pkUSER: `pkchart` for `pkdiagram`, `pkpachinko` for `pkphysics`) |
    | Docs, tests, CI, scripts, host code, `web/` only | None |
+
+   A change the table does not name (the CLI, the FFI, the wasm crate)
+   takes the row of what it can change in a rendered frame: nothing, the
+   pieces it reaches, or every piece.
 
    Never run a full sweep again because a rebase or a merge of `main`
    brought in other pull requests' changes: those were compared where they

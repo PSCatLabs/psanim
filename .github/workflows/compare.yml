@@ -8,7 +8,7 @@
 # once on the final head, for an engine change, a PSCat move or a toolchain
 # move; `-f patterns=` with only the touched pieces for a film, widget,
 # visualizer, catalog element or pk library change; not at all for docs,
-# tests, CI or hosts. Run by hand only:
+# tests, CI or host code. Run by hand only:
 #
 #   gh workflow run compare.yml --ref <branch>                  # main against <branch>, every piece
 #   gh workflow run compare.yml --ref <branch> -f patterns="widgets/pachinko"  # one widget, with its menu-bar sizes

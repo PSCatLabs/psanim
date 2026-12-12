@@ -661,7 +661,7 @@ earlier run's files; resume decisions are made from GitHub state
   (#595): every piece, once on the final head, only for an engine, PSCat or
   toolchain move; only the touched pieces (patterns) for a film, widget,
   visualizer, catalog element or pk library change; none for docs, tests, CI
-  or hosts; never again because a rebase brought `main` in (this overrides
+  or host code; never again because a rebase brought `main` in (this overrides
   "Rebase and merge rules" for psanim). Do not write a one-off sweep script or
   `cmp` menu-bar renders by hand. `--quick` is a screen; only a run without it
   is evidence that nothing moved.
