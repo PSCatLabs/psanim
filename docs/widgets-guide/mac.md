@@ -103,7 +103,10 @@ not follow the game), and its panel does not take clicks. To try it
 without the app, [play it in your browser](https://pscatlabs.github.io/psanim/pachinko.html).
 `hosts/macos/examples/abyss.json` floats the second game, Abyss
 (`widgets/abyss.ps`, a deep-sea boss to beat), played the same way; it has
-no menu-bar view.
+no menu-bar view. Both turn sound on (`"sound": { "on": true }`,
+[Sound](config.md#sound)): the desktop window ticks as balls strike the
+nails and chimes when a pocket pays. **Mute Sound**, in the widget's menu
+(right-click it), silences it.
 
 ## Your own widgets.json
 
@@ -428,7 +431,8 @@ misbehave:
   volume 0, but nobody has listened to it: how loud the sounds are,
   whether they keep time with the picture to the ear, Mute Sound, and a
   widget not hearing its own sounds through `"source": "output"`.
-  `hosts/macos/examples/sound.json` (a metronome) is the config to try.
+  `hosts/macos/examples/sound.json` (a metronome) is the config to try,
+  and `pachinko.json` and `abyss.json` sound too.
   The OSC out (`"osc"`) was received on a localhost socket, not by
   SuperCollider, Pure Data or Max, and Mute Sound, sleep and a lock
   stopping it were not tried;

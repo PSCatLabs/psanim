@@ -42,6 +42,19 @@ private func widget(_ sound: String) throws -> WidgetConfig {
     #expect(FileManager.default.fileExists(atPath: c.sourceURL(c.widgets[0])!.path))
 }
 
+@Test func thePachinkoExamplesSound() throws {
+    // pkpachinko's machines sound (#479); their examples turn it on (#586).
+    let examples = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("examples")
+    for name in ["pachinko", "abyss"] {
+        let c = try HostConfig.load(examples.appendingPathComponent("\(name).json"))
+        #expect(c.widgets.map(\.name) == [name])
+        #expect(c.widgets[0].sound == SoundConfig(on: true, volume: 0.6))
+        #expect(c.anySound)
+    }
+}
+
 @Test func soundConfigRefusesBadValues() {
     #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"volume\": 1.5}") }
     #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"volume\": -0.1}") }
