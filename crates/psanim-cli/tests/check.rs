@@ -724,6 +724,32 @@ motions /pull { pop << /dx -300 >> } put
 }
 
 #[test]
+fn a_motion_s_rise_nesting_and_scale_move_its_text() {
+    // Raised: pushed up past the top. Twice: two nested pushes of 30
+    // reach past the right edge, one alone does not. Shrunk: a tenth of
+    // its size, too small to read.
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /up { pop << /dy 15 >> } put
+motions /half { pop << /dx 30 >> } put
+motions /tiny { pop << /scale 0.1 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /up { 100 330 moveto (Raised) show } motion
+  0.5 /half { 0.5 /half { 540 100 moveto (Twice) show } motion } motion
+  0.5 /tiny { 300 200 moveto (Shrunk) show } motion
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("moved_more", source, &[]);
+    assert!(
+        warnings.len() == 3
+            && warnings[0].contains("(Raised) runs past the top edge")
+            && warnings[1].contains("(Twice) runs past the right edge")
+            && warnings[2].contains("(Shrunk) at 3.0"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn bad_type_floor_or_bleed_is_an_error() {
     let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

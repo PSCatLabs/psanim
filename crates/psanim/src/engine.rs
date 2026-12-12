@@ -1928,7 +1928,8 @@ impl Movie {
     /// its font, size and box in canvas units. For a stateful or persistent
     /// movie it includes what the ticks run to reach the frame drew. Text
     /// drawn in a motion's layer is where the motion placed it (the upright
-    /// box around its moved box, its size scaled with it); text a
+    /// box around its moved box, its size scaled with it; a wipe or a mask
+    /// does not narrow it); text a
     /// `cachedlayer` put down from its keep is not listed.
     pub fn frame_text(&self) -> Vec<DrawnText> {
         // PSCat's device y runs down from the raster's own (rounded) height.
