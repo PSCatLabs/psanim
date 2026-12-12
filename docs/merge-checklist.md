@@ -58,7 +58,7 @@ merges by hand follows it too. The policy around it is `SDLC.md`.
    later), so all of them must pass;
    `test-macos` and `test-windows` show as skipped on a pull request that
    changes only files no test reads (the Pages and release workflows,
-   `SDLC.md`, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
+   `SDLC.md` unless it moves the toolchain pin, `hosts/macos/menubar/`, `.claude/`), `ffi-macos` on
    a pull request that cannot change the FFI, the macOS host or the
    engine, `wasm-smoke` on one that cannot change the wasm crate, the
    engine, `web/` or its scripts, `msrv` (`cargo check` on the `rust-version`

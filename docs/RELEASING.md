@@ -69,7 +69,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 
 | Job | What it does | Permissions |
 |---|---|---|
-| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1; `SDLC.md`'s `toolchain`, which `RELEASE_TOOLCHAIN` in `release.yml` repeats, and `docs/DEVELOPMENT.md`, "Moving the toolchain", says how to move it). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
+| `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1; `SDLC.md`'s `toolchain`, which `verify` reads with `scripts/toolchain.py`, after its `--check`, and hands the later jobs as `RELEASE_TOOLCHAIN`; and `docs/DEVELOPMENT.md`, "Moving the toolchain", says how to move it). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
 | `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node (which also fails past the module's size budget, or when `docs/wasm.md`, `docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB off, or 0.3 MB gzipped), then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
 | `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
@@ -478,8 +478,8 @@ pull request that says why, or pick a dependency version that fits. The
 README ("Build") and the tester announcements quote the number.
 
 **The toolchain.** The release builds with the toolchain `SDLC.md` pins
-(`toolchain`; `RELEASE_TOOLCHAIN` in `release.yml` repeats it, and CI's
-`scripts/toolchain.py --check` fails when they differ), and so does the
+(`toolchain`, which `release.yml` reads, #454; `scripts/toolchain.py
+--check` fails when a workflow installs any other), and so does the
 Pages build, so a new Rust release changes nothing about either. Moving
 the pin (`docs/DEVELOPMENT.md`, "Moving the toolchain") renders every film
 again, because the compiler is part of the engine id: do it in a pull

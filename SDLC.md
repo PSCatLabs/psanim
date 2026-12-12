@@ -385,10 +385,10 @@ below are psanim's own and have no frontmatter field.
 - **Commits** use the checkout's own `git config user.email`. No other
   address belongs in public history.
 - **Moving the toolchain.** `toolchain` above is the pin, and Pages reads
-  it from here (`scripts/toolchain.py`, #453). `ci.yml` and `release.yml`
-  (`RELEASE_TOOLCHAIN`) spell the number out; the three move together, in a
-  pull request of their own, and CI's `scripts/toolchain.py --check` fails
-  when they differ. A newer clippy adds lints, which is why the gate runs
+  it from here (`scripts/toolchain.py`, #453), and so do `ci.yml` and
+  `release.yml` (#454): moving it is a change to this line, in a pull
+  request of its own, and `scripts/toolchain.py --check` (CI and the
+  release's `verify`) fails when a workflow installs any other toolchain. A newer clippy adds lints, which is why the gate runs
   on the pinned version. Moving it renders every film again
   (`docs/DEVELOPMENT.md`, "Moving the toolchain").
 - **The FFI smoke test** (`scripts/ffi_smoke.sh`, the last step of the
