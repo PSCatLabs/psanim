@@ -447,11 +447,15 @@ the page's thread; a widget scrolled out of sight stopping and
 resuming; a slow frame stopped at its `timeout` while the page stayed
 smooth; clicks reaching the program; printed text arriving as
 `psanim-print`. The player also passed a smaller set in Playwright's
-build of WebKit, and in Safari 27.2 itself (`scripts/browser_smoke.mjs`;
-the player only). The same script checks a widget with `fill` and the
+build of WebKit, and in Safari 27.2 and Firefox 162.0 themselves
+(`scripts/browser_smoke.mjs`, run by hand on 10 December 2026; in
+Firefox the Worker's pixels could not be read back, [wasm.md](../wasm.md)
+has the details). The same script checks a widget with `fill` and the
 visualizer page (section 8) in Playwright's Chromium and WebKit (#435;
-CI runs them in Chromium). **Not run: Firefox, the widgets in Safari, a
-phone, a hidden tab, and a page left open for hours.**
+CI runs them in Chromium); the `fill` checks also passed in that Safari
+and Firefox run, the visualizer page's was not run there. **Not run: the
+widget demo above in Safari or Firefox, a phone, a hidden tab, and a page
+left open for hours.**
 
 A widget that sounds (#477) was run in headless Chromium and headless
 Google Chrome on a Mac, which play nothing aloud: the sound was recorded
@@ -464,8 +468,8 @@ Firefox, Safari, and anyone listening.**
 
 The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a
 browser without it cannot load the engine at all. Since then the player
-and the page checks were run in Playwright's Chromium 159 and WebKit 27.2
-only.
+and the page checks were run in Playwright's Chromium 159 and WebKit 27.2,
+and in Safari 27.2 and Firefox 162.0 (the run above).
 
 **Sound (#198)** was run in Chrome 158 only, on a Mac (Apple silicon),
 driven by Playwright, at the context's rate of 48 kHz:
