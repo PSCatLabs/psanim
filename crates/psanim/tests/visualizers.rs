@@ -930,54 +930,72 @@ fn the_showcase_names_bars_clear_of_its_words() {
         (1.0, (180, 180)),
         (16.0 / 9.0, (320, 180)),
     ] {
-        for feed in [true, false] {
-            let signals = if feed { fixture() } else { Signals::default() };
-            let mut m = load_visualizer(&path, false, Some(aspect), signals);
-            let f = m.render_at(at).unwrap();
-            let px = |x: usize, y: usize| {
-                let p = &f.premultiplied[(y * w + x) * 4..(y * w + x) * 4 + 3];
-                (p[0] as i32, p[1] as i32, p[2] as i32)
-            };
-            // The caption's amber bar, `1 0.79 0.3`, at the plate's left edge.
-            let amber = |x: usize, y: usize| {
-                let (r, g, b) = px(x, y);
-                r > 200 && g > 150 && b < 120
-            };
-            // The caption is at the top: its bar shows in the top quarter
-            // (with no feed nothing else there is amber) ...
-            let bar: Vec<(usize, usize)> = (0..h / 4)
-                .flat_map(|y| (0..w).map(move |x| (x, y)))
-                .filter(|&(x, y)| amber(x, y))
-                .collect();
+        // The two renders, with no feed first: then nothing in the top
+        // quarter is amber but the caption, so that render finds it.
+        let frames: Vec<Vec<u8>> = [Signals::default(), fixture()]
+            .into_iter()
+            .map(|signals| {
+                let mut m = load_visualizer(&path, false, Some(aspect), signals);
+                m.render_at(at).unwrap().premultiplied.to_vec()
+            })
+            .collect();
+        let px = |f: &[u8], x: usize, y: usize| {
+            let p = &f[(y * w + x) * 4..(y * w + x) * 4 + 3];
+            (p[0] as i32, p[1] as i32, p[2] as i32)
+        };
+        // The caption's amber, `1 0.79 0.3`: its bar at the plate's left
+        // edge, and its name.
+        let amber = |f: &[u8], x: usize, y: usize| {
+            let (r, g, b) = px(f, x, y);
+            r > 200 && g > 150 && b < 120
+        };
+        let quiet = &frames[0];
+        let lit: Vec<(usize, usize)> = (0..h / 4)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| amber(quiet, x, y))
+            .collect();
+        assert!(!lit.is_empty(), "{aspect}: bars' caption is at the top");
+        // The bar: the amber in the leftmost few columns, a strip 42 units
+        // tall at the caption's scale (17 pixels at 9:16 and 1:1, 21 at 16:9).
+        let left = lit.iter().map(|p| p.0).min().unwrap();
+        let bar: Vec<(usize, usize)> = lit.iter().copied().filter(|p| p.0 < left + 3).collect();
+        let top = bar.iter().map(|p| p.1).min().unwrap();
+        let rows = bar.iter().map(|p| p.1).max().unwrap() - top + 1;
+        assert!(
+            (15..=23).contains(&rows),
+            "{aspect}: the caption's bar is {rows} rows tall"
+        );
+        for (f, feed) in frames.iter().zip([false, true]) {
             let name = format!("{aspect}, feed {feed}");
-            assert!(!bar.is_empty(), "{name}: bars' caption is at the top");
-            let top = bar.iter().map(|p| p.1).min().unwrap();
-            let left = bar.iter().map(|p| p.0).min().unwrap();
-            // ... and none of it is over the level meter and "level", under
-            // the bars' baseline (bars' y 34, a pixel to its unit at these
-            // sizes), where the caption's lower-left place would put it.
+            // The caption is drawn over the bars, so with the fixture its
+            // bar is in the same place.
             assert!(
-                (h - 33..h).all(|y| (0..w).all(|x| !amber(x, y))),
+                bar.iter().all(|&(x, y)| amber(f, x, y)),
+                "{name}: the caption's bar at rows {top}.. column {left}"
+            );
+            // Nothing amber under the bars' baseline (bars' y 34, a pixel
+            // to its unit at these sizes), over the level meter and
+            // "level", where the caption's lower-left place would put it.
+            assert!(
+                (h - 33..h).all(|y| (0..w).all(|x| !amber(f, x, y))),
                 "{name}: nothing of the caption over the level meter"
             );
-            if !feed {
-                // "no audio feed", grey, left of the caption: every row of
-                // it is above the caption's first row.
-                let grey = |x: usize, y: usize| {
-                    let (r, g, b) = px(x, y);
-                    r > 90 && (r - g).abs() < 8 && (r - b).abs() < 8
-                };
-                let words: Vec<usize> = (0..h / 4)
-                    .filter(|&y| (0..left.saturating_sub(2)).any(|x| grey(x, y)))
-                    .collect();
-                assert!(!words.is_empty(), "{name}: \"no audio feed\" shows");
-                let last = *words.iter().max().unwrap();
-                assert!(
-                    last < top,
-                    "{name}: \"no audio feed\" reaches row {last}, the caption starts at {top}"
-                );
-            }
         }
+        // "no audio feed", grey, left of the caption: every row of it is
+        // above the caption's first row.
+        let grey = |x: usize, y: usize| {
+            let (r, g, b) = px(quiet, x, y);
+            r > 90 && (r - g).abs() < 8 && (r - b).abs() < 8
+        };
+        let words: Vec<usize> = (0..h / 4)
+            .filter(|&y| (0..left.saturating_sub(2)).any(|x| grey(x, y)))
+            .collect();
+        assert!(!words.is_empty(), "{aspect}: \"no audio feed\" shows");
+        let last = *words.iter().max().unwrap();
+        assert!(
+            last < top,
+            "{aspect}: \"no audio feed\" reaches row {last}, the caption starts at {top}"
+        );
     }
 }
 
