@@ -898,9 +898,17 @@ fn render_audio_warns_for_png_frames_and_rejects_bad_flags() {
 /// Every command that prints to stdout stops quietly when its reader has
 /// gone away (#243): no panic, nothing on stderr, status 141. The read end
 /// is closed before the run starts, so every write meets EPIPE.
+///
+/// The pipe is made in the child, between fork and exec, and its read end
+/// closed there (#594). Made here, in a test process whose other tests
+/// spawn children on other threads, the read end can leak into one of
+/// those children (on macOS `std::io::pipe` sets close-on-exec only after
+/// `pipe`), which then holds the pipe open: `--help` fits the pipe's
+/// buffer, so the write succeeds and the run exits 0.
 #[cfg(unix)]
 #[test]
 fn a_closed_stdout_ends_the_run_quietly() {
+    use std::os::unix::process::CommandExt;
     let ps = movie("closed_stdout", &format!("{HEAD}{SCENE}"));
     let ps = ps.to_str().unwrap();
     let runs: [&[&str]; 10] = [
@@ -916,13 +924,26 @@ fn a_closed_stdout_ends_the_run_quietly() {
         &["check", ps, "--count", "2", "--json"],
     ];
     for args in runs {
-        let (read, write) = std::io::pipe().unwrap();
-        drop(read);
-        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
-            .args(args)
-            .stdout(write)
-            .output()
-            .unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_psanim"));
+        cmd.args(args).stdout(std::process::Stdio::null());
+        // SAFETY: between fork and exec the closure calls only `pipe`,
+        // `close` and `dup2`, which are async-signal-safe, and allocates
+        // nothing. Stdout (fd 1) is already set up, so `pipe` returns two
+        // other descriptors.
+        unsafe {
+            cmd.pre_exec(|| {
+                let mut fds = [0; 2];
+                if libc::pipe(fds.as_mut_ptr()) != 0
+                    || libc::close(fds[0]) != 0
+                    || libc::dup2(fds[1], 1) != 1
+                    || libc::close(fds[1]) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let out = cmd.output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(stderr, "", "psanim {args:?}");
         assert_eq!(out.status.code(), Some(141), "psanim {args:?}");
