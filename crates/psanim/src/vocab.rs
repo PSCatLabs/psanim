@@ -9,6 +9,7 @@
 use pscat::host::{PathSegment, Value};
 use pscat::{Interp, PsError};
 
+use crate::ctx::{MAX_TEXT_MOVES, TextMove};
 use crate::listen::{BeatRule, PeakRule, PhaseRule};
 use crate::motion::{self, Kind, Pose, Spec};
 use crate::ops::{
@@ -981,7 +982,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             1
         } else {
             begin_layer(i, ctx, MOVING, MOVING_EXAMPLE)?;
-            ctx.borrow_mut().poses.push((pose, None));
+            let shown = i.shown_text_count();
+            ctx.borrow_mut().poses.push((pose, None, shown));
             2
         };
         i.push_int(code);
@@ -1078,7 +1080,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     reg(interp, ctx, ".motionend", |i, ctx| {
-        let Some((pose, held)) = ctx.borrow_mut().poses.pop() else {
+        let Some((pose, held, shown)) = ctx.borrow_mut().poses.pop() else {
             return fail(
                 ctx,
                 PsError::Rangecheck,
@@ -1141,25 +1143,32 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     clip.3.min(b[3]),
                 );
             }
+            let m = [
+                m[0],
+                m[1],
+                m[2],
+                m[3],
+                pvx + ox - (m[0] * pvx + m[2] * pvy),
+                pvy + oy - (m[1] * pvx + m[3] * pvy),
+            ];
             raster::composite_placed(
                 below.premultiplied_rgba8_mut(),
                 i.canvas_premultiplied_rgba8(),
                 w,
                 h,
                 &Placement {
-                    m: [
-                        m[0],
-                        m[1],
-                        m[2],
-                        m[3],
-                        pvx + ox - (m[0] * pvx + m[2] * pvy),
-                        pvy + oy - (m[1] * pvx + m[3] * pvy),
-                    ],
+                    m,
                     opacity: pose.alpha,
                     src,
                     clip,
                 },
             );
+            // The text the body drew is where the layer put it (#447).
+            let to = i.shown_text_count();
+            let moves = &mut ctx.borrow_mut().text_moves;
+            if to > shown && moves.len() < MAX_TEXT_MOVES {
+                moves.push(TextMove { from: shown, to, m });
+            }
         }
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
         put_spare(ctx, layer, dirty);

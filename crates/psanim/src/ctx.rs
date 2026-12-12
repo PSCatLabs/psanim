@@ -78,6 +78,20 @@ pub(crate) enum Running {
     Step,
 }
 
+/// How a motion moved the text its body drew: see [`Ctx::text_moves`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TextMove {
+    pub from: usize,
+    pub to: usize,
+    /// `x' = m[0] x + m[2] y + m[4]`, `y' = m[1] x + m[3] y + m[5]`, in
+    /// canvas pixels, y down.
+    pub m: [f64; 6],
+}
+
+/// The most motions [`Ctx::text_moves`] keeps between two erases; text
+/// that later ones moved is listed where it was drawn.
+pub(crate) const MAX_TEXT_MOVES: usize = 4096;
+
 pub(crate) struct Ctx {
     pub running: Running,
     /// True while the program is run only to find its `animation`
@@ -137,8 +151,17 @@ pub(crate) struct Ctx {
     pub fades: Vec<FadeGroup>,
     /// The pose each open motion will place its layer under, and the box
     /// (x0, y0, x1, y1, canvas pixels) of the clip it began under when that
-    /// clip is an upright box on whole pixels: the placed layer stays in it.
-    pub poses: Vec<(crate::motion::Pose, Option<[usize; 4]>)>,
+    /// clip is an upright box on whole pixels: the placed layer stays in it;
+    /// and how many strings PSCat's text record held when the motion began.
+    pub poses: Vec<(crate::motion::Pose, Option<[usize; 4]>, usize)>,
+    /// Where motions placed the text drawn in their layers, for
+    /// [`crate::Movie::frame_text`]: each the range of PSCat's text record
+    /// (`from..to`) the motion's body drew and the placement's forward map
+    /// of canvas pixels, innermost motion first. It lives as that record
+    /// does: cleared with it by the engine (a frame's start, the erase of a
+    /// fresh canvas), not by [`Ctx::begin`], since a persistent movie's
+    /// ticks add to one record. At most [`MAX_TEXT_MOVES`].
+    pub text_moves: Vec<TextMove>,
     /// The box whose rim `.motionclipbegin` is painting through the clip.
     pub rim: Option<[usize; 4]>,
     /// Viewports opened by `within` and `fitted`: the width and height the
@@ -344,6 +367,7 @@ impl Ctx {
             pending: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
+            text_moves: Vec::new(),
             rim: None,
             views: Vec::new(),
             spares: Vec::new(),

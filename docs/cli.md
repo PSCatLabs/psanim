@@ -576,16 +576,22 @@ and reports three things, each with the frame and the time:
   meant as texture, a miniature or a drawn device's labels, is declared
   with `/TypeFloor size` in `animation`: the smallest em the movie means
   to draw, in canvas units, which replaces the floor (type under it still
-  warns).
+  warns). Where only part of the film draws it, declare spans instead:
+  `/TypeFloor [t0 t1 size ...]`, seconds then the size, three numbers a
+  span (`/TypeFloor [ /printer beatspan 6 ]` for a beat). The floor in
+  a span is its size (the smallest, where spans overlap); outside every
+  span it is the canvas's own.
 
 The place and size checks judge only text that shows: the part of its box
 on the canvas must hold more than one colour in the frame, so text clipped
 away, faded out or covered is left alone.
 
 The box is the glyphs' advances by the face's ascent and descent, not their
-ink, in the coordinates the text was drawn in: the clip is not applied, and
-text drawn in a layer that is then moved or warped is judged where it was
-drawn. A stateful
+ink, in the coordinates the text was drawn in: the clip is not applied
+(PSCat 0.8.0 does not know it). Text a motion (pkmotion) draws is judged
+where the motion places it: the upright box around its moved box, its em
+scaled with it. Text projected `onplane` is drawn as outlines and not
+judged. A stateful
 or persistent movie's text is what the frame and the ticks run to reach it
 drew.
 

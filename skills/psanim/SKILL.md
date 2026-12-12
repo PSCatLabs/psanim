@@ -64,7 +64,8 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   under 1.2% of the canvas's shorter side; aim for 3% for a label). Text
   sliding in or growing is not judged until it holds still. Declare what
   is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
-  for a miniature's or a device's tiny labels.
+  for a miniature's or a device's tiny labels (`/TypeFloor [t0 t1 size]`
+  when only those seconds draw them).
 - A contact sheet shows *composition over time*. Useful forms: `--at
   2,7.5,12` (named moments), `--count 16 --cols 4 --thumb 480` (legible
   thumbnails). A 24-up sheet hides small type: look at one full-size
