@@ -58,7 +58,14 @@ def check(root=ROOT):
     def assigned(text, name):
         """Every value `name` is given: as a YAML env key or in shell."""
         return [m.strip() for m in re.findall(rf"^\s*{name}:\s*(.+)$", text, re.M)] + \
-            re.findall(rf"\b{name}=(\$\([^)]*\)|[^\s\"]+)", text)
+            [v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "'\"" else v
+             for v in re.findall(rf"\b{name}=(\"[^\"]*\"|'[^']*'|\$\([^)]*\)|[^\s\"']+)", text)]
+
+    def jobs(text):
+        """{job name: its text}, from the two-space keys under `jobs:`."""
+        body = text.split("\njobs:\n", 1)[-1]
+        parts = re.split(r"^  ([A-Za-z0-9_-]+):\s*$", body, flags=re.M)
+        return dict(zip(parts[1::2], parts[2::2]))
 
     # ci.yml: every job installs "$TOOLCHAIN" (`${TOOLCHAIN:?...}` counts),
     # which `test` reads with scripts/toolchain.py and the other jobs take
@@ -83,6 +90,13 @@ def check(root=ROOT):
     if text.count('echo "toolchain=$(python3 scripts/toolchain.py)" >> "$GITHUB_OUTPUT"') != 1 or \
             text.count("toolchain: ${{ steps.toolchain.outputs.toolchain }}") != 1:
         bad.append(f"{ci}: the changes job must output `toolchain` read by scripts/toolchain.py")
+    # Each job that installs it sets it: `test` by reading the pin, the
+    # others from the `changes` job's output.
+    for name, job in jobs(text).items():
+        if any(v in ours for v in installs(job)) and not (
+                "TOOLCHAIN=$(python3 scripts/toolchain.py)" in job
+                or "TOOLCHAIN: ${{ needs.changes.outputs.toolchain }}" in job):
+            bad.append(f"{ci}: job {name} installs \"$TOOLCHAIN\" but never sets it from the pin")
 
     # release.yml: RELEASE_TOOLCHAIN, set by verify from scripts/toolchain.py
     # and passed to the later jobs as verify's `toolchain` output; installed
@@ -95,6 +109,13 @@ def check(root=ROOT):
     if text.count("pin=$(python3 scripts/toolchain.py)") != 1 or len(re.findall(r"^\s*pin=", text, re.M)) != 1 or \
             text.count("toolchain: ${{ steps.toolchain.outputs.toolchain }}") != 1:
         bad.append(f"{rel}: verify must read the pin (`pin=$(python3 scripts/toolchain.py)`) and output it as `toolchain`")
+    if text.count('echo "toolchain=$pin" >> "$GITHUB_OUTPUT"') != 1 or \
+            text.count('echo "RELEASE_TOOLCHAIN=$pin" >> "$GITHUB_ENV"') != 1:
+        bad.append(f"{rel}: verify must write the pin to its `toolchain` output and to RELEASE_TOOLCHAIN in $GITHUB_ENV")
+    for name, job in jobs(text).items():
+        if installs(job) and name != "verify" and \
+                "RELEASE_TOOLCHAIN: ${{ needs.verify.outputs.toolchain }}" not in job:
+            bad.append(f"{rel}: job {name} installs $RELEASE_TOOLCHAIN but does not take it from verify's output")
     found = installs(text)
     if not found:
         bad.append(f"{rel}: installs no toolchain")

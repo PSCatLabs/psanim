@@ -318,7 +318,9 @@ output, so neither macOS nor Windows needs Python for it. `release.yml`'s
 (`RELEASE_TOOLCHAIN`). `python3 scripts/toolchain.py --check`, a step of
 CI's `test` job and of the release's `verify`, fails when a workflow
 installs a toolchain any other way: a number of its own, `stable`, or a
-variable that is not read from `SDLC.md`.
+variable that is not read from `SDLC.md`. A pull request that moves the
+pin runs every CI job, the macOS, Windows, FFI and wasm ones included
+(the `changes` job looks for a changed `toolchain:` line).
 
 To move it, in a pull request of its own:
 

@@ -116,7 +116,9 @@ jobs:
   # examples as movies, the plugin's manifests), so they are skipped only
   # when every file changed is one no test reads: the Pages and release
   # workflows, SDLC.md, the Swift host (hosts/macos/menubar/, ffi-macos
-  # tests it) and .claude/. Every other event says yes to all four.
+  # tests it) and .claude/. A pull request that moves the toolchain pin
+  # (SDLC.md's `toolchain`, #454) runs all four. Every other event says
+  # yes to all four.
   # The pull request's checkout is its merge commit with main, so the
   # first parent is the base and the diff is exactly what would merge.
   changes:
@@ -151,6 +153,12 @@ jobs:
             { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; echo "msrv=true"; } >> "$GITHUB_OUTPUT"; exit 0
           fi
           printf '%s\n' "$files"
+          # A move of the toolchain pin (SDLC.md's `toolchain`, which every
+          # job here installs, #454) builds everything on the new compiler.
+          if git diff HEAD^1 HEAD -- SDLC.md | grep -Eq '^[-+]toolchain:'; then
+            echo "the toolchain pin moved: running every platform job"
+            { echo "ffi=true"; echo "wasm=true"; echo "platforms=true"; echo "msrv=true"; } >> "$GITHUB_OUTPUT"; exit 0
+          fi
           re='^(crates/psanim-ffi/|hosts/macos/|hosts/agents/|widgets/|crates/psanim/(src|lib|catalog|tests/physics|tests/voices)/|crates/psanim/Cargo\.toml$|Cargo\.(toml|lock)$|scripts/ffi_smoke\.sh$|\.github/workflows/ci\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$re"; then ffi=true; else ffi=false; fi
           echo "ffi-macos needed: $ffi"
