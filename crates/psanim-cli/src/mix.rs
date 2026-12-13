@@ -524,7 +524,7 @@ mod tests {
             |t| t,
         )
         .unwrap();
-        let out = m.render(0.2, None).unwrap();
+        let out = m.render(0.2, None, &|| false).unwrap();
         let made = |k: f64| -> Vec<f32> {
             let o = VoiceOptions {
                 seed: Some(k),
