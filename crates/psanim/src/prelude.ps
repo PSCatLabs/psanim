@@ -287,8 +287,9 @@
 } bind def
 % cx cy zoom angle camera: look at (cx, cy), magnified, rotated. Draw the
 % world after it; wrap in gsave/grestore to come back to frame coordinates.
-% It notes what it was given and the matrix before and after, among the last
-% 16 cameras in `.camst`, for `parallax`; that changes nothing drawn.
+% It notes what it was given and the matrix before and after in `.camst`, a
+% list of the frame's cameras (the engine's rollback empties it every
+% frame), for `parallax`; that changes nothing drawn.
 /.camst << /n 0 /r 16 array >> def
 /.camxf {                % cx cy zoom angle .camxf -   the camera's transformation
   width 2 div height 2 div translate
@@ -299,7 +300,11 @@
   [ matrix currentmatrix null 6 index 6 index 6 index 6 index ]   % [pre null cx cy z a]
   5 1 roll .camxf
   dup 1 matrix currentmatrix put
-  .camst /r get .camst /n get 16 mod 3 -1 roll put
+  .camst /n get .camst /r get length eq {                     % full: twice the room
+    .camst /r get dup length 2 mul array dup 0 4 -1 roll putinterval
+    .camst exch /r exch put
+  } if
+  .camst /r get .camst /n get 3 -1 roll put
   .camst /n 2 copy get 1 add put
 } bind def
 % m1 m2 .mateq bool   whether two matrices hold the same six numbers
@@ -307,14 +312,21 @@
   true 0 1 5 { dup 4 index exch get exch 3 index exch get eq and } for
   3 1 roll pop pop
 } bind def
-% - .camfind rec true | false   the newest of the last 16 cameras whose
-%                               matrix after is the current one
+% - .camfind rec true | false   the newest of this frame's cameras whose
+%   matrix after is the current one. A camera that left the matrix as it
+%   found it (one at rest) cannot be told from the camera it sits under, so
+%   it is taken only when no other matches.
 /.camfind {
-  false
-  .camst /n get 1 sub  -1  .camst /n get 16 sub dup 0 lt { pop 0 } if {
-    .camst /r get exch 16 mod get
-    dup 1 get matrix currentmatrix .mateq { exch pop true exit } { pop } ifelse
+  null
+  .camst /n get 1 sub -1 0 {
+    .camst /r get exch get                                    % fallback rec
+    dup 1 get matrix currentmatrix .mateq {
+      dup dup 0 get exch 1 get .mateq
+      { exch dup null eq { pop } { exch pop } ifelse }
+      { exch pop true exit } ifelse
+    } { pop } ifelse
   } for
+  dup true eq not { dup null eq { pop false } { true } ifelse } if
 } bind def
 % p proc parallax: run proc as a layer nearer or farther than the world,
 % under the camera in force, which must be the last thing that set the

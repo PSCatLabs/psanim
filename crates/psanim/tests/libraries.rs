@@ -1053,6 +1053,20 @@ fn parallax_layers_follow_a_share_of_the_camera() {
         0.0,
     ));
     assert_eq!(v, [0.0, 0.0, 200.0, 120.0]);
+    // A camera at rest nested under it leaves the matrix as it was, so it
+    // cannot be the camera a layer means; however many scoped cameras came
+    // between, the outer one is still found.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           gsave 100 60 1 0 camera grestore
+           40 { gsave 10 10 1 0 camera grestore } repeat
+           0 { visiblebox == } parallax
+         grestore
+         gsave 100 60 1 0 camera 0 { visiblebox == } parallax grestore",
+        0.0,
+    ));
+    assert_eq!(v, [0.0, 0.0, 200.0, 120.0, 0.0, 0.0, 200.0, 120.0]);
     // Anywhere but right under a camera it says so.
     for scene in [
         "0.5 { } parallax",
