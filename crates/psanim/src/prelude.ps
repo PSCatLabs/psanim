@@ -1281,8 +1281,8 @@ end
       pr-pva length 0 gt { pr-sc pr-pva dup length 1 sub get get /sc-dout get } { 0 } ifelse
     def
     % each scene's hold and hand-over as this round plays them
-    /pr-h [ pr-act { pr-sc exch get /sc-hold get } forall ] def
-    /pr-o [ pr-act { pr-sc exch get /sc-dout get } forall ] def
+    [ pr-act { pr-sc exch get /sc-hold get } forall ] /pr-h exch def
+    [ pr-act { pr-sc exch get /sc-dout get } forall ] /pr-o exch def
     pr-wr { .plfit } if
     /pr-last pr-o dup length 1 sub get def
     .plcont
@@ -1329,16 +1329,16 @@ end
   pr-k 0 lt {
     /pr-act [ pr-act 0 get ] def /pr-h [ 0 ] def /pr-o [ pr-len ] def
   } {
-    /pr-act [ 0 1 pr-k { pr-act exch get } for ] def
-    /pr-h [ 0 1 pr-k { pr-h exch get } for ] def
-    /pr-o [ 0 1 pr-k { pr-o exch get } for ] def
+    [ 0 1 pr-k { pr-act exch get } for ] /pr-act exch def
+    [ 0 1 pr-k { pr-h exch get } for ] /pr-h exch def
+    [ 0 1 pr-k { pr-o exch get } for ] /pr-o exch def
     pr-h pr-k pr-len pr-ak sub pr-o pr-k get sub 0 max put
   } ifelse
 } def
 % -  .plcont  -    in .plreel: pr-off, each scene's clock at its hand-over in. 0, or with
 %   /Continue true, where the same scene's last entry before it in this round left off.
 /.plcont {
-  /pr-off [ pr-act { pop 0 } forall ] def
+  [ pr-act { pop 0 } forall ] /pr-off exch def
   0 1 pr-act length 1 sub {
     /pr-j exch def
     pr-sc pr-act pr-j get get dup /sc-cont get {
