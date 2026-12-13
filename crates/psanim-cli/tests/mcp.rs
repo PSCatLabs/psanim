@@ -294,6 +294,67 @@ fn sheet_and_frame_return_pngs_and_save_them_inside_the_root() {
     assert!(image_bytes(&r).starts_with(PNG));
 }
 
+/// `texts` is the command line's `--text NAME=VALUE` (#643), for every
+/// tool that loads a movie, over a signals CSV's text column.
+#[test]
+fn texts_reach_textsignal_in_every_movie_tool() {
+    let ws = fresh_dir("texts");
+    std::fs::write(
+        ws.join("titles.csv"),
+        "t,title$,caption$\n0,from the file,kept\n",
+    )
+    .unwrap();
+    let movie = "<< /Size [64 48] /Duration 1 /FPS 4 >> animation
+/scene { /title (none) textsignal print (|) print /caption (none) textsignal print (;) print /empty (unset) textsignal print (.) print } def";
+    let texts = json!({"title": "Hello, w\u{f6}rld=1", "empty": ""});
+    let mut c = Client::start(&ws, &[]);
+    for (tool, extra) in [
+        ("check", json!({"count": 2})),
+        ("frame", json!({"t": 0})),
+        ("sheet", json!({"count": 2, "thumb": 32})),
+    ] {
+        let mut args = json!({"source": movie, "texts": texts, "signals": ["titles.csv"]});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let (t, _) = c.call_ok(tool, args);
+        let printed = facts(&t)["printed"].as_str().unwrap_or("").to_string();
+        assert!(
+            printed.contains("Hello, w\u{f6}rld=1|kept;."),
+            "{tool}: the text wins over the file's column: {t}"
+        );
+    }
+    for (texts, want) in [
+        (json!(["title=x"]), "texts must be an object"),
+        (json!({"title": 3}), "texts.title must be a string"),
+        (json!({"": "x"}), "'' is not a text signal name"),
+        (json!({"a=b": "c"}), "'a=b' is not a text signal name"),
+        (json!({"title": "a\u{0}b"}), "no NUL"),
+        (json!({"title": "x".repeat(513)}), "at most 512 bytes"),
+    ] {
+        let msg = c.call_err("check", json!({"source": movie, "texts": texts}));
+        assert!(msg.contains(want), "{want}: {msg}");
+    }
+    let many: serde_json::Map<String, Value> =
+        (0..33).map(|i| (format!("t{i}"), json!("x"))).collect();
+    let msg = c.call_err("frame", json!({"source": movie, "texts": many}));
+    assert!(msg.contains("at most 32"), "{msg}");
+    // Within each limit, but too long for a Windows command line once its
+    // quotes are escaped.
+    let quotes: serde_json::Map<String, Value> = (0..32)
+        .map(|i| (format!("{i:0>128}"), json!("\"".repeat(512))))
+        .collect();
+    let msg = c.call_err("check", json!({"source": movie, "texts": quotes}));
+    assert!(msg.contains("on the command line"), "{msg}");
+    // A render job refuses bad texts before it starts.
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": movie, "out_path": "a.gif", "texts": {"": "x"}}),
+    );
+    assert!(msg.contains("not a text signal name"), "{msg}");
+    assert!(!ws.join("a.gif").exists());
+}
+
 #[test]
 fn api_lists_the_vocabulary_and_explains_a_word() {
     let ws = fresh_dir("api");
@@ -784,6 +845,29 @@ fn a_render_job_can_leave_the_sounds_out() {
     assert_eq!(f["sounds"]["mixed"], false, "{f}");
     assert_eq!(f["sounds"]["count"], 2, "{f}");
     assert!(ws.join("a.mp4").exists());
+}
+
+/// `texts` reaches a render job's movie too (#643).
+#[test]
+fn a_render_job_takes_texts() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("render_texts");
+    let mut c = Client::start(&ws, &[]);
+    let movie = "<< /Size [64 48] /Duration 0.5 /FPS 4 >> animation
+/scene { /title (none) textsignal print (;) print } def";
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": movie, "out_path": "a.gif", "texts": {"title": "Now playing"}}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    wait_for(&mut c, &job, "done");
+    let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
+    let printed = facts(&t)["printed"].as_str().unwrap_or("").to_string();
+    assert!(printed.contains("Now playing;"), "{t}");
+    assert!(ws.join("a.gif").exists());
 }
 
 #[test]
