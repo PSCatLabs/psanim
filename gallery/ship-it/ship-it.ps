@@ -277,5 +277,5 @@ ok  cli::help) def
   (RELEASE) 188 caption
   td td 0.3 add /quad-out tween /ru exch def                         % idle until the deploy, then it spins
   ru 1 lt { 1 ru sub idletrack } if
-  ru 0 gt { ru { /runner << /At td /Box rbox /After /hold >> place } faded } if
+  ru 0 gt { { /runner << /At td /Box rbox /After /hold >> place } ru 1 lt { ru exch faded } { exec } ifelse } if
 } def
