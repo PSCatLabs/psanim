@@ -696,11 +696,14 @@ async function untilBeats(page, done, from, beats, capMs) {
     if (counted > capMs || now - t0 > 120000) {
       // What the widget's loop was doing, to tell a page that stopped
       // drawing from one that drew but offered nothing.
-      const w = await page.evaluate(() => {
-        const w = document.getElementById("w");
-        return { running: w.running, inflight: w.inflight, visible: w.visible, opening: w.opening != null,
-          page: document.visibilityState, skips: w.frameSkips, error: w.err?.textContent || null, errors: window.smokeErrors };
-      });
+      const w = await Promise.race([
+        page.evaluate(() => {
+          const w = document.getElementById("w");
+          return { running: w.running, inflight: w.inflight, visible: w.visible, opening: w.opening != null,
+            page: document.visibilityState, skips: w.frameSkips, error: w.err?.textContent || null, errors: window.smokeErrors };
+        }),
+        new Promise((r) => { held = setTimeout(() => r("the page did not answer"), 5000); }),
+      ]).finally(() => clearTimeout(held));
       const why = counted > capMs ? `in ${capMs / 1000} s with animation frames` : `in 120 s, ${Math.round(counted / 1000)} s of them with animation frames`;
       return { stats: s, done: false, timedOut: true, why: `only ${offered} beats offered ${why} (${stall(from, s).text}; ${JSON.stringify(w)})` };
     }
@@ -964,7 +967,9 @@ async function soundChecks(browser, url) {
       if (r.sounds.replayed.length) throw new Error(`a sound from before the click played after it: ${JSON.stringify(r.sounds.replayed[0])}`);
       // No beat missing since the click: the metronome's ticks offered are
       // half a second apart (15 ticks at 30 a second), stalls or not.
-      const ticks = [...new Set(r.sounds.after)].sort((a, b) => a - b);
+      // From the last tick offered before the click, so a beat lost as the
+      // sound started shows too (Codex, round 2).
+      const ticks = [...new Set([r.sounds.lastBefore, ...r.sounds.after])].sort((a, b) => a - b);
       const missing = ticks.findIndex((t, i) => i > 0 && t - ticks[i - 1] > 0.5 + 0.01);
       if (ticks.length < 12 || missing > 0) throw new Error(`the beats offered since the click are not every 0.5 s: ${ticks.length} ticks, ${missing > 0 ? `${ticks[missing - 1]} then ${ticks[missing]}` : "too few"}`);
       if (!(s.afterPictureMaxMs <= 1000 / 30 + 0.5)) throw new Error(`a click started ${s.afterPictureMaxMs} ms after its picture`);

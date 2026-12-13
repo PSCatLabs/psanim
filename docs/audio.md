@@ -825,7 +825,7 @@ frames come slower, and a simulation's beats with them (89 frames and 5
 beats in 6 s, every one played, failed the old 6 s wait), so it waits
 for the first sound played (within 6 beats offered) and then judges
 windows of 12 beats, at most 2 dropped in one, and no beat missing (the
-ticks offered since the click are every half second). The frame after a
+ticks offered from the last before the click on are every half second). The frame after a
 stall of the machine runs the ticks it missed and the rule drops their
 sounds stale, rightly (an 8 s freeze of the page's main thread dropped
 15 of the 16 beats in it): a span with a wait of over 200 ms between two
