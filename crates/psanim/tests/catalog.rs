@@ -498,6 +498,33 @@ fn an_odometer_carries_only_as_the_wheels_below_roll_past_nine() {
     assert!(entry_sized("odometer", "200 88", p, 29.0) == at("1234", 0.0));
 }
 
+#[test]
+fn a_fast_odometer_wheel_is_blurred_and_a_still_one_crisp() {
+    // Four wheels at 200x88; the brightest red in wheel k's columns (k from the left).
+    let brightest = |px: &[u8], k: usize| -> u8 {
+        let x0 = 14 + k * 44;
+        (0..88)
+            .flat_map(|y| (x0..x0 + 40).map(move |x| (y * 200 + x) * 4))
+            .map(|i| px[i])
+            .max()
+            .unwrap()
+    };
+    // 300 a second at 10 frames a second: the units wheel turns 30 digits a frame.
+    let p = "/From 0 /To 300 /Start 0 /Over 1 /Ease /linear /Digits 4 /Commas false";
+    let moving = entry_sized("odometer", "200 88", p, 0.55);
+    let still = entry_sized(
+        "odometer",
+        "200 88",
+        "/From 7 /To 7 /Digits 4 /Commas false",
+        0.55,
+    );
+    // A digit in front is drawn in full ink; averaged over its turn no pixel is.
+    assert!(brightest(&still, 3) > 230, "{}", brightest(&still, 3));
+    assert!(brightest(&moving, 3) < 200, "{}", brightest(&moving, 3));
+    // The thousands wheel does not turn below 1000: crisp, as when still.
+    assert!(brightest(&moving, 0) > 230, "{}", brightest(&moving, 0));
+}
+
 // ---- /ledmatrix ----------------------------------------------------------------
 
 /// A raw LED movie of a grid, as the host's parameters would give it.
