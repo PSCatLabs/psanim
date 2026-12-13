@@ -441,6 +441,7 @@ path for the `fill` that follows. A press on the widget sends the page
 `psanim-hit` with the name of the topmost region under it:
 
 ```postscript
+%!PS
 << /Size [200 80] /Duration 1 >> animation
 /button { % x name label
   3 1 roll /n exch def /x exch def
