@@ -459,10 +459,15 @@ function serve() {
       return res.end(PRINTS);
     }
     if (url.pathname === "/progress" && req.method === "POST") {
-      let body = "";
-      for await (const chunk of req) body += chunk;
+      // A post the page dropped part way (it closed) is passed over: progress never stops the run.
       let r = null;
-      try { r = JSON.parse(body); } catch {}
+      try {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        r = JSON.parse(body);
+      } catch {
+        if (req.destroyed || req.aborted) return;
+      }
       if (r && String(r.run) === String(runId)) {
         if (typeof r.start === "string") await started(r.start);
         else if (r.result && typeof r.result.name === "string") await finished(r.result);
