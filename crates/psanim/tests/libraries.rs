@@ -3831,3 +3831,44 @@ fn barcues_never_cues_a_short_rise_before_its_bar_starts() {
     );
     assert_eq!(nums(&out), vec![1.0, 1.0], "{out}");
 }
+
+#[test]
+fn hbars_take_the_same_ease_and_any_curve_draws() {
+    // `hbars` takes `bars`' /Ease: half-way through a linear rise a row is
+    // half its length (cubic-out: seven eighths).
+    let right = |ease: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [20 10 160 100] [0 100] [0 1] plotframe
+               [100] << /Grow 0.5 /Stagger 0 /Values false {ease} >> hbars }} def"
+        ));
+        let f = m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+        let y = 60;
+        (0..f.width)
+            .rev()
+            .find(|&x| {
+                let o = ((y * f.width + x) * 4) as usize;
+                f.premultiplied[o..o + 3].iter().any(|c| *c > 8)
+            })
+            .map_or(0, |x| x + 1)
+    };
+    assert!(
+        (right("/Ease /linear") as i32 - 100).abs() <= 1,
+        "{}",
+        right("/Ease /linear")
+    );
+    assert!((right("") as i32 - 160).abs() <= 1, "{}", right(""));
+    // Overshooting and undershooting curves, labels counting, draw at every
+    // moment of the rise (a bar below its base is not drawn).
+    for ease in ["/elastic-out", "/back-in", "/bounce-out", "/hold"] {
+        for word in ["bars", "hbars"] {
+            let mut m = load(&format!(
+                "/scene {{ [20 10 160 100] [0 100] [0 100] plotframe
+                   [40 90] << /Grow 0 2 ramp /Ease {ease} /Count true >> {word} }} def"
+            ));
+            for k in 0..=20 {
+                m.render_at(k as f64 * 0.1)
+                    .unwrap_or_else(|e| panic!("{word} {ease} at {k}: {e}"));
+            }
+        }
+    }
+}
