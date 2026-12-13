@@ -968,6 +968,96 @@ fn lookat_fills_the_frame_with_a_box_and_visiblebox_reports_it() {
 }
 
 #[test]
+fn parallax_layers_follow_a_share_of_the_camera() {
+    // On a 200x120 canvas the camera at rest looks at (100, 60) at zoom 1.
+    // At (300, 60) zoom 2, a layer at 0.5 sees from (200, 60) at zoom
+    // sqrt 2; at 1 it is the world; at 0 the frame itself.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           0.5 { visiblebox == } parallax  1 { visiblebox == } parallax  0 { visiblebox == } parallax
+           visiblebox ==
+         grestore",
+        0.0,
+    ));
+    let h = 100.0 / 2f64.sqrt();
+    let want = [
+        200.0 - h,
+        60.0 - 0.6 * h,
+        2.0 * h,
+        1.2 * h,
+        250.0,
+        30.0,
+        100.0,
+        60.0,
+        0.0,
+        0.0,
+        200.0,
+        120.0,
+        250.0,
+        30.0,
+        100.0,
+        60.0,
+    ];
+    assert_eq!(v.len(), want.len(), "{v:?}");
+    for (got, want) in v.iter().zip(want) {
+        assert!((got - want).abs() < 1e-4, "{v:?}");
+    }
+    // A layer at 1 draws exactly what the world draws, through lookat too.
+    let draw = "1 1 1 setrgbcolor 230 40 30 20 rectfill 0.5 setgray 260 70 10 10 rectfill";
+    let world = pixels(
+        &mut load(&format!(
+            "/scene {{ gsave [ 200 20 100 60 ] lookat {draw} grestore }} def"
+        )),
+        0.0,
+    );
+    let layer = pixels(
+        &mut load(&format!(
+            "/scene {{ gsave [ 200 20 100 60 ] lookat 1 {{ {draw} }} parallax grestore }} def"
+        )),
+        0.0,
+    );
+    assert!(world == layer, "1 is the world");
+    // The camera's frame is wherever it was set up: in a `within` region,
+    // a layer at 0 fills that region, not the canvas.
+    let mut m = load(
+        "/scene { [ 20 10 100 60 ] { gsave 150 30 2 0 camera
+           0 { 1 1 1 setrgbcolor 0 0 width height rectfill } parallax grestore } within } def",
+    );
+    assert_eq!(
+        ink_at(&mut m, 0.0).map(|b| (b.0, b.1, b.2, b.3)),
+        Some((20, 50, 120, 110))
+    );
+    // No dictionary is open around the body, it sees its caller's operands,
+    // and the transformation comes back.
+    let out = eval_at(
+        "",
+        "gsave 300 60 2 0 camera matrix currentmatrix
+           7 countdictstack 0.5 { countdictstack /pdef 1 def } parallax
+           == == == pdef == matrix currentmatrix .mateq ==
+         grestore",
+        0.0,
+    );
+    let words: Vec<&str> = out.split_whitespace().collect();
+    assert_eq!(words[0], words[1], "{out}");
+    assert_eq!(words[2..], ["7", "1", "true"], "{out}");
+    // Anywhere but right under a camera it says so.
+    for scene in [
+        "0.5 { } parallax",
+        "gsave 300 60 2 0 camera 10 0 translate 0.5 { } parallax grestore",
+    ] {
+        let e = load(&format!("/scene {{ {scene} }} def"))
+            .render_at(0.5)
+            .map(|_| ())
+            .expect_err(scene);
+        assert!(
+            e.to_string().contains("right under a camera"),
+            "{scene}: {e}"
+        );
+    }
+}
+
+#[test]
 fn themes_set_colour_and_type_by_role() {
     let out = eval_at(
         "/paper usetheme << /accent [0.5 0.25 1] >> usetheme",

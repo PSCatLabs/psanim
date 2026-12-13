@@ -287,10 +287,50 @@
 } bind def
 % cx cy zoom angle camera: look at (cx, cy), magnified, rotated. Draw the
 % world after it; wrap in gsave/grestore to come back to frame coordinates.
-/camera {
+% It notes what it was given and the matrix before and after in `.camst`,
+% for `parallax`; that changes nothing drawn.
+/.camst << /pre null /post null /cx 0 /cy 0 /z 1 /a 0 >> def
+/.camxf {                % cx cy zoom angle .camxf -   the camera's transformation
   width 2 div height 2 div translate
   rotate dup scale
   neg exch neg exch translate
+} bind def
+/camera {
+  .camst /cx 5 index put  .camst /cy 4 index put
+  .camst /z 3 index put   .camst /a 2 index put
+  .camst /pre matrix currentmatrix put
+  .camxf
+  .camst /post matrix currentmatrix put
+} bind def
+% m1 m2 .mateq bool   whether two matrices hold the same six numbers
+/.mateq {
+  true 0 1 5 { dup 4 index exch get exch 3 index exch get eq and } for
+  3 1 roll pop pop
+} bind def
+% p proc parallax: run proc as a layer nearer or farther than the world,
+% under the camera in force, which must be the last thing that set the
+% transformation. The layer follows the share p of the camera's travel away
+% from the canvas centre, and its zoom to the power p; the roll is the
+% camera's. 1 is the world itself, below 1 farther (0: fixed to the frame),
+% above 1 nearer. Every layer lines up with the world when the camera looks
+% at the canvas centre at zoom 1. No dictionary is open around proc.
+/parallax {
+  matrix currentmatrix .camst /post get
+  dup null eq { pop pop false } { .mateq } ifelse not {
+    (parallax goes right under a camera (or lookat): nothing may change the transformation between them) .comperror
+  } if
+  1 index 1 eq { exch pop exec } {
+    gsave
+      .camst /pre get setmatrix
+      exch                                                    % proc p
+      width 2 div  .camst /cx get width 2 div sub 2 index mul add
+      height 2 div .camst /cy get height 2 div sub 3 index mul add
+      .camst /z get 3 index exp
+      .camst /a get
+      .camxf
+      pop exec
+    grestore
+  } ifelse
 } bind def
 
 % --- text ------------------------------------------------------------------------

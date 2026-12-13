@@ -136,7 +136,7 @@ Point the camera at a box: set the transformation so the whole box is in frame, 
 
 `-  visiblebox  box`
 
-The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated): test against it to skip drawing what is off screen.
+The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated; inside `parallax`, the part of that layer): test against it to skip drawing what is off screen.
 
 ### `themes`
 

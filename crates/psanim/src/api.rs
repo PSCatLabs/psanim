@@ -599,6 +599,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "canvas",
+        "parallax",
+        "p proc  parallax  -",
+        "Run proc as a layer nearer or farther than the world, which moves less or more than the world as the camera moves. The layer follows the share p of the camera's travel away from the canvas centre, and of its zoom (the zoom to the power p); the roll is the camera's. 1 is the world itself (proc runs as it would without `parallax`), below 1 farther (a far hill at 0.3; 0 is fixed to the frame, a sun or sky), above 1 nearer (foreground at 1.5). Every layer lines up with the world when the camera looks at the canvas centre at zoom 1. Put it right under `camera` or `lookat`, in the scope they set (several layers in a row are fine; anything else that changes the transformation between them is an error), and draw the farthest layer first. `visiblebox` inside proc is what that layer shows: draw only the tiles in it, and a layer of any width is as cheap as one screenful. No dictionary is open around proc, and it sees its caller's operands.",
+    ),
+    e(
+        "canvas",
         "unitscale",
         "-  unitscale  s",
         "How many of the units blur and glow radii are in (canvas units; a placed component's own units inside it) one unit of the current coordinates spans: 1 at the top of a frame, z under `cx cy z 0 camera`, 2 after `2 2 scale`. Radii do not follow the CTM, so multiply by it for a blur or glow that grows with the picture: `6 unitscale mul { ... } blurred` under a camera zoom. Measured along x, as `place` measures a component's unit; inside `onplane` and a motion it is the scale of the coordinates proc draws in, not the size on screen.",
@@ -1274,7 +1280,7 @@ pub const API: &[ApiEntry] = &[
         "pkstage",
         "visiblebox",
         "-  visiblebox  box",
-        "The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated): test against it to skip drawing what is off screen.",
+        "The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated; inside `parallax`, the part of that layer): test against it to skip drawing what is off screen.",
     ),
     e(
         "pkstage",
