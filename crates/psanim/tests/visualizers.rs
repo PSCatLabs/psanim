@@ -209,11 +209,7 @@ fn ink_does_not_colour_a_change_of_level() {
     let mut m = ink_probe();
     let now = read(&mut m, 37.9);
     // The blooms of the music after the silence (34 s on): younger than 3.9 s.
-    let after: Vec<f64> = now
-        .chunks(2)
-        .filter(|b| b[0] < 3.9)
-        .map(|b| b[1])
-        .collect();
+    let after: Vec<f64> = now.chunks(2).filter(|b| b[0] < 3.9).map(|b| b[1]).collect();
     assert!(after.len() >= 6, "{now:?}");
     let low = after.iter().copied().fold(1.0, f64::min);
     assert!(
