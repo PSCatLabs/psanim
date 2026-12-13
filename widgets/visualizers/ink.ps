@@ -131,8 +131,10 @@ ifelse
 
 % p inkhue -> h: the ink for a place 0 (low) to 1 (high), round the colour
 % wheel the warm way down: vermilion, crimson, magenta, violet, indigo,
-% teal (no muddy greens or yellows).
-/inkhue { 0 max 1 min 0.56 mul neg 0.06 add dup 0 lt { 1 add } if } def
+% teal (no muddy greens or yellows). The warm end is red-leaning vermilion
+% (11 degrees), not orange (22, before #566): dried, the orange read as
+% terracotta, brown beside the teal.
+/inkhue { 0 max 1 min 0.53 mul neg 0.03 add dup 0 lt { 1 add } if } def
 
 % The outline of bloom bn, radius 1 about the origin: a circle pushed about
 % by five waves of the bloom's own phases, the finer ones growing as the
@@ -189,9 +191,12 @@ ifelse
   /wob 0.02 0.05 grow mul add def
   /shp inkshape def
   /ih bc inkhue def
-  % drying, the ink goes lighter and paler: brightness and saturation
+  % drying, the ink goes lighter but keeps its colour: brightness up and
+  % saturation a little up too, for a thin wash of a cool ink over the warm
+  % paper reads grey (#566; at 3 s old an indigo bloom's middle measured
+  % 0.078 of chroma when it went paler as it dried, 0.137 now)
   /dry 1 wet sub def
-  /ib 0.42 0.33 dry mul add def  /is 0.72 1 0.3 dry mul sub mul def
+  /ib 0.42 0.30 dry mul add def  /is 0.72 1 0.18 dry mul add mul def
   gsave
   [ bn 4 ] hash01 W 40 sub mul 20 add  [ bn 5 ] hash01 H 30 sub mul 15 add translate
   % the feather: three faint layers, each turned a little, so the edge
