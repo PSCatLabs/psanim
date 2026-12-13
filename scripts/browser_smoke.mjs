@@ -38,6 +38,11 @@
 // With no names it runs chromium, firefox and webkit. A browser that cannot
 // start is reported as NOT RUN (SMOKE_DEBUG=1 logs each request); one that starts but sends no report in time
 // counts as a failure. Exits 1 if anything failed, 2 if nothing ran.
+//
+// Each check's start and result are printed as they happen, as lines that
+// start "[browser seconds]" (#661), so a run cut off by CI's time limit
+// shows which check was running; the summary per browser follows at the end,
+// and only it decides the exit status.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -158,9 +163,13 @@ const readable = await (async () => {
 })();
 
 const results = [];
+// Each check's start and result, to the script as they happen (#661); a post that fails changes no check.
+const progress = (body) => fetch("/progress", { method: "POST", body: JSON.stringify({ run: new URLSearchParams(location.search).get("run"), ...body }) }).catch(() => {});
 const check = async (name, fn) => {
+  await progress({ start: name });
   try { results.push({ name, ok: true, note: (await fn()) ?? "" }); }
   catch (e) { results.push({ name, ok: false, note: String(e?.message ?? e).split("\\n")[0] }); }
+  await progress({ result: results.at(-1) });
 };
 
 await check("the engine runs in a Worker and the frame is drawn", async () => {
@@ -403,6 +412,34 @@ document.body.append(Object.assign(document.createElement("pre"), { textContent:
 await report(results);
 </script></body>`;
 
+// Progress (#661): each check's start and result as it happens, on stdout,
+// each line written out before the run goes on, so a run that is killed
+// part way shows which check was running.
+const t0 = Date.now();
+let who = "";
+const shown = new WeakSet();
+const say = (line) => new Promise((r) => process.stdout.write(line + "\n", r));
+const stamp = () => `[${who} ${((Date.now() - t0) / 1000).toFixed(1)}s]`;
+const started = (name) => say(`${stamp()} start ${name}`);
+const finished = (c) => {
+  shown.add(c);
+  return say(`${stamp()} ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.note ? `: ${c.note}` : ""}`);
+};
+/** A check list whose push prints each result as it is pushed. */
+function reporting(items = []) {
+  const out = [];
+  out.push = (...cs) => { for (const c of cs) finished(c); return Array.prototype.push.apply(out, cs); };
+  out.push(...items);
+  return out;
+}
+/** Runs a group of checks, `fn`, saying `label` as it starts; the results its list did not print already are printed when it returns. */
+async function group(label, fn) {
+  await started(label);
+  const rs = await fn();
+  for (const c of rs) if (!shown.has(c)) await finished(c);
+  return rs;
+}
+
 // One run at a time: a report is taken only if it carries the current run's id,
 // so a tab that reports late cannot stand in for the next browser.
 let runId = 0;
@@ -418,6 +455,18 @@ function serve() {
     if (url.pathname === "/prints.ps") {
       res.writeHead(200, { "content-type": "text/plain" });
       return res.end(PRINTS);
+    }
+    if (url.pathname === "/progress" && req.method === "POST") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      let r = null;
+      try { r = JSON.parse(body); } catch {}
+      if (r && String(r.run) === String(runId)) {
+        if (typeof r.start === "string") await started(r.start);
+        else if (r.result && typeof r.result.name === "string") await finished(r.result);
+      }
+      res.writeHead(204);
+      return res.end();
     }
     if (url.pathname === "/report" && req.method === "POST") {
       let body = "";
@@ -475,8 +524,9 @@ function reported(ms) {
  */
 async function playgroundChecks(browser, url, name) {
   const titles = JSON.parse(await readFile(join(playground, "library-examples.json"), "utf8"));
-  const out = [{ name: "the playground lists library examples", ok: titles.length > 0, note: `${titles.length} of them` }];
+  const out = reporting([{ name: "the playground lists library examples", ok: titles.length > 0, note: `${titles.length} of them` }]);
   for (const title of titles) {
+    await started(`playground loads: ${title}`);
     const problems = [];
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
     page.on("pageerror", (e) => problems.push("page error: " + e.message));
@@ -820,10 +870,11 @@ async function untilFirstPlayed(page, from) {
  * no beats.
  */
 async function soundChecks(browser, url) {
-  const out = [];
+  const out = reporting();
   const TAG = "psanim-smoke-sound ";
   for (const [thread, persist] of [["main", false], ["worker", false], ["worker", true]]) {
     const name = `a ${persist ? "persistent " : ""}widget plays its movie's sounds from the page's first click, ${thread} thread (#477)`;
+    await started(name);
     const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
     const problems = [];
     page.on("pageerror", (e) => problems.push("page error: " + e.message));
@@ -1241,15 +1292,19 @@ async function run(name, url) {
       const page = await (await browser.newContext({ viewport: { width: 400, height: 400 } })).newPage();
       const wait = reported(120_000);
       wait.catch(() => {});   // handled below, unless goto throws first
+      await started("the page checks (each prints its own start and result)");
       await page.goto(test);
       r = await wait;
-      r.results.push(...(await vizPageChecks(browser, url)));
-      r.results.push(...(await hitChecks(browser, url)));
-      if (name === "chromium") r.results.push(...(await soundChecks(browser, url)));
-      if (name === "chromium" || name === "webkit") r.results.push(...(await soundColdCheck(browser, url, name)));
+      for (const c of r.results) shown.add(c);
+      r.results.push(...(await group("the visualizer page (#435)", () => vizPageChecks(browser, url))));
+      r.results.push(...(await group("the hit-region checks, main and worker thread (#78)", () => hitChecks(browser, url))));
+      if (name === "chromium") r.results.push(...(await group("the sound checks (#477)", () => soundChecks(browser, url))));
+      if (name === "chromium" || name === "webkit") {
+        r.results.push(...(await group("the cold sound check (#579)", () => soundColdCheck(browser, url, name))));
+      }
     }
     if (playground) {
-      r.results.push(...(await playgroundChecks(browser, url, name)));
+      r.results.push(...(await group("the playground checks (#457)", () => playgroundChecks(browser, url, name))));
     }
     r.version = `${name} ${browser.version()}`;
     return r;
@@ -1288,6 +1343,7 @@ let failed = 0;
 let ran = 0;
 for (const name of names) {
   let r;
+  who = name;
   try {
     r = await run(name, url);
   } catch (e) {
