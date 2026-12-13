@@ -203,6 +203,18 @@ final class AudioFeed {
     private var analyzer: AudioAnalyzer?
     private var clock: AudioClock?
     private var lastRowTime: Double?
+    /// The system output's no-permission hint (#677): exact zeros since
+    /// the tap started (SilenceWatch). On the queue only; nil for the
+    /// microphone and a file (a file that ended is exact zeros too).
+    private var silence: SilenceWatch?
+    /// The stream a hint belongs to: one made by an earlier stream (a
+    /// device change restarted the tap) is dropped. `streamID` on the main
+    /// thread, `queueStreamID` on the queue.
+    private var streamID = 0
+    private var queueStreamID = 0
+    /// On the main thread: the system output has been exactly silent since
+    /// it started, and the hint is shown (for `--stats`).
+    private(set) var silentHint = false
 
     /// The system output's tap leaves this process out (a widget here plays sounds).
     private let excludeSelf: Bool
@@ -242,8 +254,8 @@ final class AudioFeed {
             }
             return
         }
-        // System output: macOS asks at the first start; there is no public
-        // call to ask or check first (SystemOutput.swift).
+        // System output: there is no public call to ask or check first;
+        // without permission the tap gives exact zeros (SystemOutput.swift).
         if config.source == .output { startEngine(); return }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
@@ -261,6 +273,11 @@ final class AudioFeed {
     }
 
     static let denied = "microphone access is off: System Settings > Privacy & Security > Microphone, for the app that started psanim-menubar"
+
+    /// The system output tap without permission gives exact zeros and no
+    /// error (#466); an allowed tap with nothing playing is expected to as
+    /// well (not seen). The setting first: the panel wraps it.
+    static let silentOutput = "system output exactly silent since it started: allow System Audio Recording (System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only) for psanim-menubar.app or the app that started psanim-menubar, then reopen it; or nothing is playing"
 
     private var fileRate = 48_000.0
     /// The running stream's rate, for the waveform banks.
@@ -355,11 +372,22 @@ final class AudioFeed {
         samples.reset(waveFrames: AudioWave.historyFrames(rate: rate))
         waveRate = rate
         let bands = config.bands
+        streamID += 1
+        silentHint = false
+        let id = streamID
+        let watch = fileURL == nil && config.source == .output
         queue.async { [weak self] in
-            self?.analyzer = AudioAnalyzer(rate: rate, bands: bands)
+            guard let self else { return }
+            self.queueStreamID = id
+            // A sound heard in an earlier stream stays heard: the
+            // permission does not change with the device.
+            if watch {
+                if self.silence == nil { self.silence = SilenceWatch(rate: rate) } else { self.silence!.reset(rate: rate) }
+            }
+            self.analyzer = AudioAnalyzer(rate: rate, bands: bands)
             var c = AudioClock(rate: rate)
-            if let last = self?.lastRowTime { c.continueAfter(last) }
-            self?.clock = c
+            if let last = self.lastRowTime { c.continueAfter(last) }
+            self.clock = c
         }
     }
 
@@ -402,6 +430,14 @@ final class AudioFeed {
         guard analyzer != nil, clock != nil else { return }
         let d = samples.drain()
         guard !d.samples.isEmpty else { return }
+        if silence != nil, let change = silence!.push(d.samples) {
+            let id = queueStreamID
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.running, self.streamID == id else { return }
+                self.silentHint = change == .silent
+                self.onStatus?(change == .silent ? Self.silentOutput : nil)
+            }
+        }
         if let s = d.stamp { clock!.buffer(at: s.index, time: s.time) }
         // In place: a copy of the analyzer would copy its buffer each time.
         let out = analyzer!.push(d.samples)
@@ -422,6 +458,7 @@ final class AudioFeed {
         timer?.cancel()
         timer = nil
         running = false
+        silentHint = false
     }
 
     /// Stop (sleep, screen lock, quit). A file resumes where it stopped.
