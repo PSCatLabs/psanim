@@ -445,10 +445,10 @@ ifelse
 } def
 ```
 
-**Checking one.** The folder has a fixture, `fixture/music.csv`: 22 s of
-synthetic music (a kick on every beat at 120 bpm, a chord every two
-bars, a hat on each off-beat), 6 s of it 24 dB down, 6 s of silence and
-4 s of music again. `scripts/gen_music_fixture.sh` writes it. Check a
+**Checking one.** The folder has a fixture, `fixture/music.csv`: half a
+second of silence, then synthetic music to 22 s (a kick on every beat at
+120 bpm, a chord every two bars, a hat on each off-beat), 6 s of it
+24 dB down, 6 s of silence and 4 s of music again. `scripts/gen_music_fixture.sh` writes it. Check a
 visualizer over it in both sizes, and look at it:
 
 ```sh
