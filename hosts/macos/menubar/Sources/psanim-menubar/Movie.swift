@@ -173,6 +173,15 @@ final class Movie {
         _ = psanim_event(h, name, t)
     }
 
+    /// The names of the hit regions (`hitregion`) of the picture last drawn
+    /// that hold the point (`x`, `y`), canvas units with y up, topmost
+    /// first (`psanim_hits`); none for no handle.
+    func hits(x: Double, y: Double) -> [String] {
+        guard let h = handle, let p = psanim_hits(h, x, y) else { return [] }
+        // Copied at once: the string is the handle's until the next call.
+        return HitEvent.names(json: String(cString: p))
+    }
+
     /// Forget the track's events (a loop's clock went round).
     func clearEvents(_ name: String) {
         guard let h = handle, !name.contains("\0") else { return }

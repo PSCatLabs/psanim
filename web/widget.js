@@ -96,6 +96,9 @@
 // until then, and stays false if the microphone is refused.
 // Events (tracks for `/name sinceevent` and `/name eventcount`)
 //   click      a press on the widget
+//   hit.NAME   a press on the widget's region NAME (`hitregion`), the
+//              topmost holding it, at the click's time; none when the
+//              press is on no region
 //   keydown    a key press while it had focus
 //   and any event the page adds with widget.event(name)
 // Sound (with the `sound` attribute)
@@ -126,7 +129,7 @@
 // when no region holds it).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings, fillsBox, clockSignals } from "./widget-core.js";
+import { pointerReadings, fillsBox, clockSignals, hitTrack } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
@@ -277,8 +280,8 @@ export class PsAnimWidget extends HTMLElement {
     this.addEventListener("pointerdown", (e) => {
       this.pointer.down = 1;
       at(e);
-      this.event("click");
-      this.#hit(this.pointer.x, this.pointer.y);
+      const t = this.#push("click");
+      this.#hit(this.pointer.x, this.pointer.y, t);
       this.#gesture();
     });
     this.addEventListener("pointerup", (e) => { this.pointer.down = 0; at(e); });
@@ -290,14 +293,26 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   /** Ask which named regions (`hitregion`) of the picture shown hold a
-   * press at (`x`, `y`), canvas units, y up, and tell the page the topmost
-   * with psanim-hit. The answer is dropped if another movie opened since. */
-  #hit(x, y) {
+   * press at (`x`, `y`), canvas units, y up, made at movie time `t`; the
+   * engine adds the topmost's `hit.NAME` event at `t` as it answers, and the
+   * page is told with psanim-hit. The answer is dropped if another movie
+   * opened since. */
+  #hit(x, y, t) {
     const driver = this.driver;
     if (!this.meta || !driver) return;
     const generation = this.generation;
-    driver.hits(x, y).then((names) => {
+    const round = this.lastRound;
+    driver.hits(x, y, t).then((names) => {
       if (generation !== this.generation || driver !== this.driver || !names?.length) return;
+      if (typeof t === "number") {
+        // The track is cleared with the others when the loop goes round;
+        // if it went round while the engine answered, this press's event is
+        // in the new round's future, so clear it now.
+        const track = hitTrack(names[0]);
+        this.eventNames.add(track);
+        if (round !== this.lastRound) driver.clear(track);
+        this.dirty = true;
+      }
       this.dispatchEvent(new CustomEvent("psanim-hit", { detail: { name: names[0], x, y } }));
     }, () => {}); // a closed or stopped engine: no answer to give
   }
@@ -632,7 +647,13 @@ export class PsAnimWidget extends HTMLElement {
 
   /** Add an event now to the track the program reads with `/name sinceevent`. */
   event(name) {
-    if (!this.meta || !this.driver) return;
+    this.#push(name);
+  }
+
+  /** `event(name)`, giving the movie time it was added at (undefined when
+   * there is no movie to add it to). */
+  #push(name) {
+    if (!this.meta || !this.driver) return undefined;
     this.eventNames.add(name);
     // Wrap first, so clearing the last time round cannot take this event.
     const elapsed = this.#elapsed();
@@ -640,6 +661,7 @@ export class PsAnimWidget extends HTMLElement {
     this.#rollover(elapsed, t);
     this.driver.event(name, t);
     this.dirty = true;
+    return t;
   }
 
   /** The loop wrapped since the clock was last read, once or many times

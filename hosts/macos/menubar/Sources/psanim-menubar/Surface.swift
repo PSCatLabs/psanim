@@ -149,6 +149,36 @@ final class Surface {
         pacer?.markDirty()
     }
 
+    /// A press on the movie now, at (`x`, `y`) in canvas units with y up
+    /// (`mousex`, `mousey`): a `click` event, and, when hit regions
+    /// (`hitregion`) of the picture last drawn hold the point, an event at
+    /// the same movie time on the topmost's track `hit.NAME` (#655). Asked
+    /// on the queue, after the event, so no frame comes between them; a
+    /// frame already in flight there answers instead of the one shown (at
+    /// most a frame later), as in a Worker on the web.
+    func press(x: Double, y: Double, elapsed: Double) {
+        guard !loading, let movie, let p = pacer else { return }
+        rollover(elapsed)
+        eventNames.insert("click")
+        let t = p.movieTime(elapsed)
+        let gen = generation, round = eventRound
+        queue.async { [weak self] in
+            movie.event("click", at: t)
+            guard let name = movie.hits(x: x, y: y).first else { return }
+            let track = HitEvent.track(name)
+            movie.event(track, at: t)
+            DispatchQueue.main.async {
+                guard let self, gen == self.generation else { return }
+                // Cleared with the others when the loop goes round; if it
+                // went round while the engine answered, now.
+                self.eventNames.insert(track)
+                if self.eventRound != round { self.queue.async { movie.clearEvents(track) } }
+                self.markDirty()
+            }
+        }
+        pacer?.markDirty()
+    }
+
     /// A new loop round: the events of the last are in this one's future.
     private func rollover(_ elapsed: Double) {
         guard let movie, let p = pacer else { return }

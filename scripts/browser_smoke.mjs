@@ -897,12 +897,15 @@ async function soundColdCheck(browser, url, name) {
 const HIT_SOURCE = `<< /Size [200 100] /Duration 1 >> animation
 /box { 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath } def
 /scene { 0.2 0.4 0.8 setrgbcolor 10 10 80 80 box /left hitregion fill
-         110 10 80 80 box /right hitregion newpath } def`;
+         110 10 80 80 box /right hitregion newpath
+         % What the movie heard (#655): each region's own track, and click.
+         (counts) print [/hit.left /hit.right /click] { ( ) print eventcount 9 string cvs print } forall
+         (\n) print } def`;
 async function hitChecks(browser, url) {
   const out = [];
   const TAG = "psanim-smoke-hit ";
   for (const thread of ["main", "worker"]) {
-    const name = `a click on a region the movie named sends psanim-hit with its name, ${thread} thread (#78)`;
+    const name = `a click on a region the movie named sends psanim-hit with its name and the movie hit.NAME, ${thread} thread (#78, #655)`;
     const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
     const problems = [];
     const said = [];
@@ -920,6 +923,7 @@ const say = (text) => console.log(${JSON.stringify(TAG)} + text);
 w.addEventListener("psanim-hit", (e) => say("psanim-hit " + JSON.stringify(e.detail)));
 w.addEventListener("psanim-load", () => say("psanim-load"));
 w.addEventListener("psanim-error", (e) => say("psanim-error " + e.detail.message));
+w.addEventListener("psanim-print", (e) => { if (e.detail.text.startsWith("counts")) say(e.detail.text.trim()); });
 document.body.append(w);
 w.source = ${JSON.stringify(HIT_SOURCE)};
 </script>` }));
@@ -948,8 +952,11 @@ w.source = ${JSON.stringify(HIT_SOURCE)};
       if (got.length !== 2 || !near(got[0], "left", 50, 50) || !near(got[1], "right", 150, 70)) {
         throw new Error(`heard ${JSON.stringify(got)}, not left at (50, 50) and right at (150, 70) only`);
       }
+      // The movie heard each region's press on its own track, and four clicks.
+      const counts = () => said.filter((s) => s.startsWith("counts ")).at(-1);
+      await until(() => counts() === "counts 1 1 4", "the movie's counts 1 1 4 (hit.left, hit.right, click)", 5000);
       if (problems.length) throw new Error(problems.join(" | "));
-      out.push({ name, ok: true, note: `left at (${got[0].x}, ${got[0].y}), right at (${got[1].x}, ${got[1].y}); none for two clicks on neither` });
+      out.push({ name, ok: true, note: `left at (${got[0].x}, ${got[0].y}), right at (${got[1].x}, ${got[1].y}); none for two clicks on neither; the movie heard ${counts()}` });
     } catch (e) {
       out.push({ name, ok: false, note: String(e?.message ?? e).split("\n")[0] });
     }

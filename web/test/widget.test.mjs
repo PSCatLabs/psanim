@@ -393,7 +393,14 @@ test("a press on a named region tells the page with psanim-hit; a press on none 
     await settle();
     w.fire("pointerdown", { clientX: 0.8, clientY: 0.3 });
     await settle();
-    assert.deepEqual(worker.hitAsks, [{ x: 20, y: 35 }, { x: 80, y: 35 }]);
+    // Each asks at the press's movie time, the click's (#655).
+    const clicks = worker.posted.filter((d) => d.type === "event" && d.name === "click");
+    assert.equal(clicks.length, 2);
+    assert.deepEqual(worker.hitAsks, [{ x: 20, y: 35, t: clicks[0].t }, { x: 80, y: 35, t: clicks[1].t }]);
+    assert.equal(typeof clicks[0].t, "number");
+    // The track the engine added the press to is cleared with the others.
+    assert.ok(w.eventNames.has("hit.ok"), "hit.ok is one of the widget's tracks");
+    assert.ok(!w.eventNames.has("hit.panel"), "only the topmost's");
     const hits = w.listeners.filter((e) => e.type === "psanim-hit");
     assert.equal(hits.length, 1, "one press held a region");
     assert.deepEqual(hits[0].detail, { name: "ok", x: 20, y: 35 });
@@ -406,6 +413,53 @@ test("a press on a named region tells the page with psanim-hit; a press on none 
     worker.release();
     await settle();
     assert.equal(w.listeners.filter((e) => e.type === "psanim-hit").length, 1);
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("pressAt adds the topmost region's hit.NAME event at the press's time, in the same call (#655)", async () => {
+  const { pressAt, hitTrack } = await import("../widget-core.js");
+  const events = [];
+  const engine = {
+    hitsAt: (x, y) => (x < 50 ? ["ok", "panel"] : []),
+    event: (name, t) => events.push([name, t]),
+  };
+  assert.equal(hitTrack("ok"), "hit.ok");
+  assert.deepEqual(pressAt(engine, 20, 35, 1.25), ["ok", "panel"]);
+  assert.deepEqual(events, [["hit.ok", 1.25]]);
+  assert.deepEqual(pressAt(engine, 80, 35, 1.5), [], "a press on no region");
+  assert.deepEqual(pressAt(engine, 20, 35), ["ok", "panel"], "no time: a question only");
+  assert.deepEqual(events, [["hit.ok", 1.25]]);
+});
+
+test("a loop going round clears the hit.NAME tracks, even one whose answer came after it went round (#655)", async () => {
+  const { w, worker } = await widget(1, { time: "loop" });
+  try {
+    worker.hits = () => ["ok"];
+    await run(0, 0.2);
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    assert.ok(w.eventNames.has("hit.ok"));
+    // The next round clears every track used, hit.ok among them.
+    await run(1.1, 1.2);
+    assert.ok(worker.posted.some((d) => d.type === "clear" && d.name === "hit.ok"), "cleared as the loop went round");
+    // A press answered only after the loop went round: its event is cleared.
+    worker.posted.length = 0;
+    worker.holds = (d) => d.type === "hits";
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    await run(2.1, 2.2);
+    const before = worker.posted.filter((d) => d.type === "clear" && d.name === "hit.ok").length;
+    worker.release();
+    await settle();
+    const after = worker.posted.filter((d) => d.type === "clear" && d.name === "hit.ok").length;
+    assert.equal(after, before + 1, "the late answer's track is cleared once more");
+    // One answered in the same round is not.
+    worker.holds = () => false;
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    assert.equal(worker.posted.filter((d) => d.type === "clear" && d.name === "hit.ok").length, after);
   } finally {
     w.disconnectedCallback();
   }

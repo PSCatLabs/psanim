@@ -716,6 +716,12 @@ public struct PointerUse: Equatable {
     /// The event track a press adds to.
     public static let events: Set<String> = ["click"]
 
+    /// Whether reading the event track `name` reads the pointer: `click`,
+    /// or a press on a hit region (`hit.NAME`, #655).
+    public static func isPointerEvent(_ name: String) -> Bool {
+        events.contains(name) || name.hasPrefix(HitEvent.prefix)
+    }
+
     /// A frame has been seen.
     public private(set) var known = false
     /// Some frame read the pointer.
@@ -727,7 +733,7 @@ public struct PointerUse: Equatable {
     public mutating func note(_ r: FrameReadSummary?) {
         guard let r else { return }
         known = true
-        if !r.complete || r.signals.contains(where: Self.signals.contains) || r.events.contains(where: Self.events.contains) {
+        if !r.complete || r.signals.contains(where: Self.signals.contains) || r.events.contains(where: Self.isPointerEvent) {
             used = true
         }
     }
@@ -737,6 +743,28 @@ public struct PointerUse: Equatable {
 
     /// A plain drag moves the window: the movie is known not to use the pointer.
     public var plainDragMoves: Bool { known && !used }
+}
+
+/// A press on a hit region, told to the movie (#655): the host asks the
+/// library which regions (`hitregion`) hold the press (`psanim_hits`) and
+/// adds an event on the topmost's track at the press's movie time, as
+/// `<psanim-widget>` does.
+public enum HitEvent {
+    /// What every region's track starts with.
+    public static let prefix = "hit."
+
+    /// The event track a press on the region `name` adds to: `hit.NAME`,
+    /// which the movie reads with `/hit.NAME sinceevent`.
+    public static func track(_ name: String) -> String { prefix + name }
+
+    /// The names in `psanim_hits`'s answer, a JSON array of strings, in its
+    /// order (topmost first); none for anything else.
+    public static func names(json: String) -> [String] {
+        guard let data = json.data(using: .utf8),
+              let a = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return [] }
+        return a.compactMap { $0 as? String }
+    }
 }
 
 /// What a press on a desktop widget starts.

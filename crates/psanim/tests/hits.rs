@@ -275,3 +275,25 @@ fn a_fractional_pixel_size_maps_as_pscat_does() {
     m.render_at(0.0).unwrap();
     assert_eq!(m.hits_at(80.5, 25.0), ["ok"]);
 }
+
+#[test]
+fn a_press_on_a_region_reaches_the_movie_as_its_hit_track() {
+    // #655: a host that asks `hits_at` adds the topmost name's press to the
+    // track `hit.NAME` at the press's time, as it adds `click`; a button
+    // flashes on its own press, and a sleeping frame wakes for it.
+    let mut m = load(
+        "<< /Size [100 50] /Duration 10 /FPS 10 >> animation /rp { 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath } def
+         /scene { 1 setgray clippath fill
+           /hit.go sinceevent 0.5 lt { 1 0 0 } { 0 0 1 } ifelse setrgbcolor
+           10 10 40 20 rp /go hitregion fill } def",
+    );
+    let before = m.render_at(1.0).unwrap().premultiplied.to_vec();
+    assert!(m.unchanged_at(1.5), "asleep until a press");
+    let names = m.hits_at(20.0, 20.0);
+    assert_eq!(names, ["go"]);
+    m.push_event(&format!("hit.{}", names[0]), 1.2);
+    assert!(!m.unchanged_at(1.5), "the press wakes the frame that read hit.go");
+    let flashed = m.render_at(1.5).unwrap().premultiplied.to_vec();
+    assert_ne!(before, flashed, "the button flashes");
+    assert_eq!(m.hits_at(20.0, 20.0), ["go"]);
+}

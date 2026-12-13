@@ -210,7 +210,7 @@ A widget that reacts to the pointer:
 | Wall clock | before every frame | automatic: `clock` (local seconds since midnight, with the fraction) and `weektime` (local seconds since Monday 00:00); `<psanim-player>` and the macOS host set both too | `/clock signal`, or a catalog clock with `/Signal (clock)`; `weektime` |
 | Pointer | before every frame | automatic: `mousex`, `mousey` (canvas units, y up), `mousedown`, `hover` | `/mousex signal` |
 | Pointer anywhere | each frame it has moved | automatic: `pointerx`, `pointery` (canvas units from the widget's corner, outside it too), recorded | `/pointerx 0.1 signalago` |
-| Pointer and keys | as they happen | automatic: events `click`, `keydown`; signal `key` (last key code) | `/click sinceevent` |
+| Pointer and keys | as they happen | automatic: events `click`, `keydown`, `hit.NAME` (a press on the region NAME); signal `key` (last key code) | `/click sinceevent`, `/hit.deploy eventcount` |
 | Sounds out | each frame it draws, from the page's first click or key | `sound` attribute; `volume` attribute (0 to 1, default 0.6); `widget.sounds` (a name to a file's URL); `widget.soundStats` | `/tick sound` in `step` ([audio.md](audio.md#the-browser)) |
 
 ### The pointer anywhere (#215)
@@ -297,9 +297,11 @@ segments, it is the opacity of the colons' dim half second with
 The other way, a widget tells the page what was pressed: a program
 names shapes with `path /name hitregion`, and a press on one sends the
 page `psanim-hit` with the name (`widgets-guide/web.md`, "Telling the
-page what was pressed"; #78). Other hosts ask the engine the same with
-`psanim_hits` (`rust.md`). The macOS host does not ask yet. The program
-itself sees only the `click` event, not which region it hit.
+page what was pressed"; #78). The program hears it too: the same press
+adds an event on the track `hit.NAME` (`/hit.deploy sinceevent`), at the
+`click`'s time, for the topmost region only (#655), so a widget can
+react to its own buttons. The macOS host's desktop windows do both
+(`psanim_hits`, `rust.md`); other hosts ask the engine the same way.
 
 ## Time
 
@@ -725,8 +727,8 @@ What that system would need, beyond this first step:
   (`/deploy sinceevent`) and as a DOM event to the page
   (`psanim-hit` with the name). That is the widget talking back without
   breaking purity: hit regions are a function of the frame, like pixels.
-  Built for the page (#78), in PSCat's form, `path /deploy hitregion`;
-  the event to the program is not.
+  Built (#78, #655), in PSCat's form, `path /deploy hitregion`, the
+  event to the program being `/hit.deploy sinceevent`.
 - **Composition across widgets.** Today a widget is one movie. The
   catalog's components already compose inside a movie (`place` with a
   box). A dashboard could be one movie placing many entries, each fed by
@@ -826,8 +828,8 @@ the config format and what was run. In short:
   every Space unless `spaces` is `current`. Command-drag moves it, and a
   plain drag too when the movie reads no pointer input (the host asks
   `psanim_frame_reads` what each frame read: once one reads `mousex`,
-  `mousey`, `mousedown`, `hover` or `click`, a plain drag is the movie's
-  for good); an edge or corner drag (a band of up to 11 points, with
+  `mousey`, `mousedown`, `hover`, `click` or a `hit.NAME` track, a plain
+  drag is the movie's for good); an edge or corner drag (a band of up to 11 points, with
   resize cursors; Command shows a faint outline and a corner handle) or a
   Command-drag from the bottom-right resizes it,
   keeping the movie's shape unless `resize` is `free` (or `fixed`: no
@@ -837,7 +839,8 @@ the config format and what was run. In short:
   whether it is kept in front are remembered per widget name in
   `~/Library/Application Support/psanim/desktop-widgets.json`,
   and a window is kept on a screen when displays change. A click reaches
-  the movie as the `click` event and the pointer as `mousex`, `mousey`,
+  the movie as the `click` event, a click on a hit region also as its
+  `hit.NAME` event, and the pointer as `mousex`, `mousey`,
   `mousedown` and `hover`, as `<psanim-widget>` gives them; a loop's new
   round clears the events. Every surface (the menu bar, the panel, a
   window) also records the pointer anywhere on the screen as `pointerx`

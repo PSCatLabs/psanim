@@ -8,7 +8,8 @@
 //   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...],
 //     audio, texts: [[name, text], ...], sound }   (widget-core.js drawFrame)
 //   { type: "event", name, t }  { type: "clear", name }
-//   { type: "hits", id, x, y }  the last frame's hit regions at a point
+//   { type: "hits", id, x, y, t }  the last frame's hit regions at a point,
+//                                  and with t the topmost's hit.NAME event
 // and gets back, for each message with an id,
 //   { id, begun: true }   when it starts on it (the page times it from here)
 //   { id, ok: true, value }  or  { id, ok: false, info, text }
@@ -21,7 +22,7 @@
 // Worker (the element's `timeout`), which is why each element has its own.
 
 import { PsAnim, PsAnimError } from "./psanim.js";
-import { openMovie, drawFrame } from "./widget-core.js";
+import { openMovie, drawFrame, pressAt } from "./widget-core.js";
 
 let engine = null;
 let canvas = null;
@@ -53,7 +54,7 @@ async function handle(d) {
       engine.clearEvents(d.name);
       return undefined;
     case "hits":
-      return engine.hitsAt(d.x, d.y);
+      return pressAt(engine, d.x, d.y, d.t);
     default:
       throw new Error(`widget worker: unknown message ${d.type}`);
   }

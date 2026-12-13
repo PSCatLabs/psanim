@@ -128,6 +128,25 @@ export function pointerReadings(rec, at, x, y) {
   return out;
 }
 
+/** The event track a press on the hit region `name` adds to: `hit.NAME`,
+ * which the movie reads with `/hit.NAME sinceevent` (#655). */
+export function hitTrack(name) {
+  return `hit.${name}`;
+}
+
+/**
+ * A press at (`x`, `y`), canvas units with y up: the names of the hit
+ * regions (`hitregion`) of the last frame drawn that hold it, topmost
+ * first, and, when one does and `t` is given, an event at movie time `t`
+ * (the press's) on the topmost's track (`hitTrack`). One call, so no frame
+ * can be drawn between the question and the event.
+ */
+export function pressAt(engine, x, y, t) {
+  const names = engine.hitsAt(x, y);
+  if (names.length && typeof t === "number") engine.event(hitTrack(names[0]), t);
+  return names;
+}
+
 /**
  * Record `readings` ([[name, t, value], ...]: the pointer, above), set
  * `signals` ([[name, value], ...]) and `texts` ([[name, text], ...]; a null
