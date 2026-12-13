@@ -130,10 +130,14 @@ nw 1 sub -1 0 { /k exch def
   sb sa sub /st exch def
   st abs blurstep mul ceiling cvi 1 max blurstep min /sn exch def
   [ 0 1 sn 1 sub { sn div /su exch def
-      % within a digit the samples are spaced evenly; past one, each still takes its
-      % own phase of a digit, and its whole part is spread over the turn (su + a whole
-      % number no more than su (|st| - 1), so it stays inside the turn)
-      st abs 1 le { su st mul } { su su st abs 1 sub mul floor add st 0 lt { neg } if } ifelse
+      % within a digit the samples are spaced evenly. Past one, sample i takes the
+      % whole digit su |st| and a phase of a digit of its own, i times the golden
+      % ratio's fraction, so every phase is sampled and every digit of the turn; one
+      % that lands past the turn is moved a digit back
+      st abs 1 le { su st mul } {
+        su st abs mul floor su sn mul 0.6180339887 mul dup floor sub add
+        dup st abs ge { 1 sub } if st 0 lt { neg } if
+      } ifelse
       sb exch sub
   } for ]
 } def
@@ -161,7 +165,10 @@ nw 1 sub -1 0 { /k exch def
   /vn now numat scaled def
   /va now dt sub 0 max numat scaled def
   /cap 10 nw exp def
-  /vn vn cap fmod def /va va cap fmod def
+  % past the wheels' capacity they show the number less a whole multiple of it, the
+  % same for both ends of the frame's turn so a wrap still turns forward
+  vn cap div floor cap mul /vw exch def
+  /vn vn vw sub def /va va vw sub def
   % samples across a digit of turn: one every pixel and a half of the wheel's travel
   0 wh 0.9 mul dtransform dup mul exch dup mul add sqrt 1.5 div ceiling cvi 8 max 96 min /blurstep exch def
   housing aload pop setrgbcolor
