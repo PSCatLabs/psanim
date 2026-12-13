@@ -31,6 +31,14 @@
 // Nothing is made or played before the context runs: a page may start
 // sound only after a user gesture (the browsers' autoplay rule), and the
 // sounds of the frames before it are dropped, not queued.
+//
+// A movie's `/Cues` (#194: sounds at times declared in advance, `"cues"` in
+// its meta) are not a frame's sounds: each frame takes the cues due before
+// the next one (`CueSchedule`), and each plays at its own time on the
+// context's clock, `shown + (p - u)`, `p` the cue's place and `u` the
+// frame's on the movie's unwrapped clock (a loop's rounds laid end to end,
+// so a cue sounds again in each). The macOS host's `CueSchedule`
+// (Sound.swift) is the same rule.
 
 import { audioContext } from "./audio-context.js";
 import { voiceKey } from "./widget-core.js";
@@ -93,6 +101,99 @@ export function playTime(t, frameTime, shown, interval, tick = 0) {
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
+/** At most this many cues are taken a frame (`sound`'s limit a tick). */
+export const MAX_CUES_A_FRAME = 64;
+
+/**
+ * Which of a movie's cues (`/Cues`, #194: `[{t, name, opts}]`, its meta's
+ * `"cues"`) each frame plays, on the movie's unwrapped clock: the frame's
+ * time `u` is its movie time plus the rounds a loop has made times the
+ * duration, so a looping movie's cues come again in each round. A frame
+ * takes the cues from where the last one's reach ended up to one interval
+ * past its own time, so each cue is taken once, by the frame before it
+ * (or the frame on it), and plays at `cueTime`. A frame at the same time
+ * as the last (drawn again) takes none. Taken afresh, from the frame's own
+ * time on (a cue at that time included), at the first frame, after a step
+ * back (a new round of `time`, a seek) and after a step forward of more
+ * than 0.25 s or one interval (a widget waking, a stall): cues already past
+ * are not played late, as a catch-up sound is not. A cue at or after the
+ * duration is never heard, as in `psanim render`. At most
+ * MAX_CUES_A_FRAME a frame.
+ */
+export class CueSchedule {
+  constructor(cues = [], duration = 0) {
+    this.duration = Number(duration) || 0;
+    this.cues = (Array.isArray(cues) ? cues : [])
+      .filter((c) => c && typeof c.name === "string" && c.name && Number.isFinite(c.t) && c.t >= 0 && c.t < this.duration)
+      .map((c) => ({ t: c.t, name: c.name, opts: c.opts ?? {} }))
+      .sort((a, b) => a.t - b.t);
+    this.reset();
+  }
+
+  get size() {
+    return this.cues.length;
+  }
+
+  /** Forget where the last frame was: the next takes afresh. */
+  reset() {
+    this.upTo = null;
+    this.last = null;
+  }
+
+  /** The cues for a frame at unwrapped time `u`, frames coming every
+   * `interval` seconds, `loop` true for a movie whose time wraps: each
+   * `{t, name, opts, at}`, `at` its place on the unwrapped clock. */
+  take(u, interval, loop = false) {
+    const d = Math.max(0, Number(interval) || 0);
+    if (!Number.isFinite(u) || !this.cues.length) return [];
+    let from = this.upTo;
+    let closed = false;
+    if (this.last == null || u < this.last || u - this.last > Math.max(STALE_AFTER, d)) {
+      from = u;
+      closed = true;
+      this.upTo = u;
+    } else if (u === this.last) {
+      return [];
+    }
+    const to = u + d;
+    this.last = u;
+    this.upTo = Math.max(this.upTo, to);
+    const out = [];
+    const L = this.duration;
+    const rounds = loop && L > 0 ? [Math.floor(from / L), Math.floor(to / L)] : [0, 0];
+    for (let k = Math.max(0, rounds[0]); k <= rounds[1] && out.length < MAX_CUES_A_FRAME; k++) {
+      const base = loop ? k * L : 0;
+      for (let i = this.#first(from - base); i < this.cues.length && out.length < MAX_CUES_A_FRAME; i++) {
+        const c = this.cues[i];
+        const at = base + c.t;
+        if (at > to) break;
+        if (at < from || (at === from && !closed)) continue;
+        out.push({ ...c, at });
+      }
+    }
+    return out;
+  }
+
+  /** The first cue at or after movie time `t`. */
+  #first(t) {
+    let lo = 0;
+    let hi = this.cues.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.cues[mid].t < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+}
+
+/** The context time a cue at unwrapped time `at` starts, for a frame at
+ * unwrapped time `u` shown at context time `shown`: `shown + (at - u)`,
+ * never before `shown` (a cue the frame is already past starts with it). */
+export function cueTime(at, u, shown) {
+  return shown + Math.max(0, at - u);
+}
+
 /** Decoded sound files, per context and URL: fetched and decoded once. */
 const decoded = new WeakMap(); // context -> url -> Promise<AudioBuffer | null>
 
@@ -140,6 +241,8 @@ export class SoundOut {
     this.stats = { played: 0, dropped: 0, afterSum: 0, afterMax: 0, jitterSum: 0, jitterMax: 0, jitterCount: 0 };
     this.logged = false;      // the latency was logged
     this.last = null;         // { shown, frameTime } of the last frame with sounds
+    this.cueSchedule = null;  // the movie's cues (`takeCues`), and what they came from
+    this.cueKey = null;
   }
 
   /** Whether sounds play now: the context exists and runs (or is an
@@ -219,9 +322,52 @@ export class SoundOut {
   /** What a frame sends along with its sounds, for the engine
    * (widget-core.js drawFrame): null while nothing plays, so no voice is
    * made before the gesture. `epoch` says which cache it fills. */
-  request(epoch) {
+  request(epoch, cues = null) {
     if (!this.running) return null;
-    return { rate: this.ctx.sampleRate, epoch, files: [...this.files.keys()] };
+    const r = { rate: this.ctx.sampleRate, epoch, files: [...this.files.keys()] };
+    // The cues a frame took (`takeCues`): their voices come with it.
+    if (cues?.length) r.cues = cues.map(({ t, name, opts }) => ({ t, name, opts }));
+    return r;
+  }
+
+  /** The cues (`/Cues`: the meta's `cues`, a movie `duration` long) due
+   * from a frame at unwrapped time `u` (`CueSchedule`), frames coming
+   * every `interval`; null when none, and while nothing plays (the
+   * schedule then starts afresh at the next frame that plays). */
+  takeCues(cues, duration, u, interval, loop) {
+    if (!cues?.length) return null;
+    if (!this.cueSchedule || this.cueKey?.cues !== cues || this.cueKey.duration !== duration) {
+      this.cueSchedule = new CueSchedule(cues, duration);
+      this.cueKey = { cues, duration };
+    }
+    if (!this.running) {
+      this.cueSchedule.reset();
+      return null;
+    }
+    const list = this.cueSchedule.take(u, interval, loop);
+    return list.length ? list : null;
+  }
+
+  /** Play the cues a frame took (`takeCues`), the frame at unwrapped time
+   * `position` shown at context time `shown`: each at `cueTime`, through
+   * the voices and files as a sound. Returns how many were played and
+   * dropped (no voice or file yet, or the context cannot start it). */
+  playCues(cues, { position, shown = this.shownTime() } = {}) {
+    let played = 0;
+    let dropped = 0;
+    if (!cues?.length) return { played, dropped };
+    if (!this.running) {
+      this.stats.dropped += cues.length;
+      return { played, dropped: cues.length };
+    }
+    for (const c of cues) {
+      if (this.#playOne(c, cueTime(c.at, position, shown))) played++;
+      else dropped++;
+    }
+    if (played) this.#logOn();
+    this.stats.played += played;
+    this.stats.dropped += dropped;
+    return { played, dropped };
   }
 
   /** Forget the voices (a new engine, or another rate): the engine sends
@@ -280,29 +426,7 @@ export class SoundOut {
     }
     for (const s of fresh) {
       const when = playTime(s.t, frameTime, shown, interval, tick);
-      const opts = s.opts ?? {};
-      let buffer = null;
-      let gain = 1;
-      const url = this.files.get(s.name);
-      if (url != null) {
-        buffer = decodeFile(this.ctx, url, (m) => this.#warnOnce(url, m)).entry.buffer;
-        // A file is played at the sound's /Gain times its entry's gain; a
-        // voice has the /Gain built in.
-        gain = clamp(Number(opts.Gain ?? 1), 0, 1) * (this.fileGains.get(s.name) ?? 1);
-      } else {
-        buffer = this.voices.get(voiceKey(s.name, opts)) ?? null;
-      }
-      if (when == null || !buffer) {
-        dropped++;
-        continue;
-      }
-      let started = false;
-      try {
-        started = this.#start(buffer, when, gain || 0, clamp(Number(opts.Pan ?? 0) || 0, -1, 1));
-      } catch (e) {
-        this.#warnOnce("start", `psanim-widget: cannot start a sound: ${e?.message ?? e}`);
-      }
-      if (!started) {
+      if (!this.#playOne(s, when)) {
         dropped++;
         continue;
       }
@@ -310,13 +434,7 @@ export class SoundOut {
       this.stats.afterSum += when - shown;
       this.stats.afterMax = Math.max(this.stats.afterMax, when - shown);
     }
-    if (played && !this.logged) {
-      // What the browser says of its output, once it plays: a sound is heard
-      // about this much after its context time (docs/audio.md, "Live").
-      this.logged = true;
-      const c = this.ctx;
-      console.info?.(`psanim-widget: sound on, ${c.sampleRate} Hz, baseLatency ${ms(c.baseLatency)}, outputLatency ${ms(c.outputLatency)}`);
-    }
+    if (played) this.#logOn();
     this.stats.played += played;
     this.stats.dropped += dropped;
     // How much the frames wander against the movie's clock as they arrive:
@@ -330,6 +448,41 @@ export class SoundOut {
     }
     this.last = { shown, frameTime };
     return { played, dropped };
+  }
+
+  /** Play one sound (or cue) `s` at context time `when` (null: stale):
+   * its file, else its voice. False when it is not played: stale, no
+   * buffer yet, or the context could not start it (a warning). */
+  #playOne(s, when) {
+    const opts = s.opts ?? {};
+    let buffer = null;
+    let gain = 1;
+    const url = this.files.get(s.name);
+    if (url != null) {
+      buffer = decodeFile(this.ctx, url, (m) => this.#warnOnce(url, m)).entry.buffer;
+      // A file is played at the sound's /Gain times its entry's gain; a
+      // voice has the /Gain built in.
+      gain = clamp(Number(opts.Gain ?? 1), 0, 1) * (this.fileGains.get(s.name) ?? 1);
+    } else {
+      buffer = this.voices.get(voiceKey(s.name, opts)) ?? null;
+    }
+    if (when == null || !buffer) return false;
+    try {
+      return this.#start(buffer, when, gain || 0, clamp(Number(opts.Pan ?? 0) || 0, -1, 1));
+    } catch (e) {
+      this.#warnOnce("start", `psanim-widget: cannot start a sound: ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
+  /** What the browser says of its output, once, when sound first plays: a
+   * sound is heard about this much after its context time (docs/audio.md,
+   * "Live"). */
+  #logOn() {
+    if (this.logged) return;
+    this.logged = true;
+    const c = this.ctx;
+    console.info?.(`psanim-widget: sound on, ${c.sampleRate} Hz, baseLatency ${ms(c.baseLatency)}, outputLatency ${ms(c.outputLatency)}`);
   }
 
   /** Start `buffer` at `when`; false when 32 are sounding then that all

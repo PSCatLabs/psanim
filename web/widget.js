@@ -65,6 +65,13 @@
 //            without it. The page's first user gesture (a click or a key
 //            anywhere on it) starts the sound, as the browsers' autoplay
 //            rule wants; the sounds of frames before it are dropped.
+//            A movie's `/Cues` (sounds at times it declares, #194) play
+//            too, each at its own time, again at each loop.
+//   sounds   the URL of a sound map (JSON, the shape `psanim render
+//            --sounds` takes: a name to a file, or to { "file", "gain" }),
+//            fetched relative to the page; its files are relative to the
+//            map. Loaded, it replaces the `sounds` property; removed, it
+//            empties it.
 //   volume   the sounds' volume, 0 to 1 (default 0.6, the macOS host's);
 //            out of range is clamped, anything else is the default.
 //            Changing it changes the sounds playing too.
@@ -217,7 +224,7 @@ canvas { display: block; width: 100%; height: auto; }
 `;
 
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume", "sounds"];
 
   constructor() {
     super();
@@ -254,6 +261,7 @@ export class PsAnimWidget extends HTMLElement {
     this.frameSkips = 0;            // animation frames with nothing new to draw
     this.soundOut = null;           // the sound out, with `sound` (sound-out.js)
     this.soundFiles = {};           // the `sounds` property
+    this.soundMapRequest = 0;       // which `sounds` map (attribute or property) is current
     this.soundEpoch = 0;            // which voices the page holds (widget-core.js voicesFor)
     this.soundDriver = null;        // the engine those voices came from
     this.soundWant = 0;             // which turning on is current
@@ -478,6 +486,7 @@ export class PsAnimWidget extends HTMLElement {
       this.soundOut?.setVolume(parseVolume(value));
       return;
     }
+    if (name === "sounds") return this.#loadSoundMap(value);
     if (name === "audio") {
       // A new source: listen to it at the next gesture (or now, if this
       // widget was listening already, the page having had its gesture).
@@ -578,8 +587,39 @@ export class PsAnimWidget extends HTMLElement {
 
   set sounds(map) {
     if (map != null && typeof map !== "object") throw new TypeError("sounds is an object of names to URLs");
+    ++this.soundMapRequest;   // a map the attribute is still fetching is superseded
+    this.#setSoundFiles(map);
+  }
+
+  #setSoundFiles(map) {
     this.soundFiles = { ...(map ?? {}) };
     this.soundOut?.setFiles(this.soundFiles);
+  }
+
+  /** The `sounds` attribute: fetch the map it names (relative to the
+   * page), its files resolved relative to the map, and make it the
+   * `sounds` property. Removed: no map. Only the newest request (this
+   * attribute's or the property's) is kept; one that fails is a warning,
+   * and the map before it stays. */
+  async #loadSoundMap(value) {
+    const request = ++this.soundMapRequest;
+    if (!value) {
+      this.#setSoundFiles({});
+      return;
+    }
+    try {
+      const url = new URL(value, globalThis.document?.baseURI).href;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${r.status}`);
+      const map = await r.json();
+      if (request !== this.soundMapRequest) return;
+      if (map == null || typeof map !== "object" || Array.isArray(map)) {
+        throw new Error("it is not a JSON object of names");
+      }
+      this.#setSoundFiles(soundMapFrom(map, url));
+    } catch (e) {
+      if (request === this.soundMapRequest) console.warn(`psanim-widget: sounds="${value}": ${e?.message ?? e}`);
+    }
   }
 
   /** The sounds' volume, 0 to 1: the `volume` attribute (default 0.6). */
@@ -1009,13 +1049,26 @@ export class PsAnimWidget extends HTMLElement {
       this.soundDriver = driver;
     }
     const epoch = this.soundEpoch;
-    const sound = out?.request(epoch) ?? null;
+    // The movie's cues due before the next frame (#194), on the unwrapped
+    // clock: a loop's rounds end to end, so each round plays them again.
+    let cues = null;
+    let position = at;
+    if (out && meta.cues?.length) {
+      const loop = this.#timeMode() === "loop";
+      const d = meta.duration;
+      if (loop && d > 0) position = Math.floor(elapsed / d) * d + at;
+      cues = out.takeCues(meta.cues, d, position, 1 / fps, loop);
+    }
+    const sound = out?.request(epoch, cues) ?? null;
     this.#guard(driver.frame(at, signals, readings, audio, texts, sound), "a frame")
       .then((r) => {
         // The voices first, whatever became of the frame: the engine counts
         // them as sent.
         if (r.voices && out === this.soundOut && r.voices.epoch === this.soundEpoch) out.addVoices(r.voices);
         if (generation !== this.generation) return;
+        // The cues it took, each at its own time from now (a frame the
+        // engine slept through still shows its time).
+        if (cues && out === this.soundOut) out.playCues(cues, { position });
         if (r.slept) {
           this.framesSlept++;
           return;
@@ -1041,6 +1094,23 @@ export class PsAnimWidget extends HTMLElement {
         if (this.driver === driver) this.inflight = false;
       });
   }
+}
+
+/** A sound map read from `base` (the `sounds` attribute's URL): each
+ * entry's file resolved relative to it, as `psanim render --sounds`
+ * resolves a map's paths from its folder. An entry of another shape is
+ * kept as it is, for `setFiles` to leave out with a warning. */
+export function soundMapFrom(map, base) {
+  const at = (f) => {
+    try { return new URL(f, base).href; } catch { return f; }
+  };
+  const out = {};
+  for (const [name, v] of Object.entries(map)) {
+    if (typeof v === "string") out[name] = at(v);
+    else if (v && typeof v === "object" && typeof v.file === "string") out[name] = { ...v, file: at(v.file) };
+    else out[name] = v;
+  }
+  return out;
 }
 
 customElements.define("psanim-widget", PsAnimWidget);
