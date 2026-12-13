@@ -84,6 +84,10 @@
   12 dict begin
     /vm-r exch def /vm-a exch def /vm-f exch def /vm-w exch def /vm-k exch def
     /vm-m exch def /vm-b exch def
+    % the current point the body starts from, moved with it: set first
+    % thing in the body, after every clip and soft edge has used the path
+    /vm-p mark { currentpoint } stopped { cleartomark null } { 2 array astore exch pop } ifelse def
+    vm-p null ne { /vm-b [ vm-p aload pop /moveto cvx /vm-b load /exec cvx ] cvx def } if
     % what still needs a layer, opened at rest inside the change of coordinates
     vm-a 0.998 lt vm-r 0.001 ge or {
       /vm-b [ /vm-b load 1 << /alpha vm-a /blur vm-r >> /.vmlayer cvx ] cvx def
@@ -93,14 +97,11 @@
     /vm-clip vm-k null ne vm-w null ne vm-soft not and or def
     /vm-c matrix currentmatrix def
     /vm-i vm-m vm-c matrix concatmatrix matrix invertmatrix def
-    % the current point the body starts from, moved with it
-    /vm-p mark { currentpoint } stopped { cleartomark null } { 2 array astore exch pop } ifelse def
     [
       vm-clip { /clipsave cvx } if
       vm-k null ne { vm-k aload pop /rectclip cvx } if
       vm-m /concat cvx
       vm-w null ne vm-soft not and { vm-w aload pop /rectclip cvx } if
-      vm-p null ne { vm-p aload pop /moveto cvx } if
       /vm-b load /exec cvx
       vm-i vm-c /.vmafter cvx
       vm-clip { /cliprestore cvx } if

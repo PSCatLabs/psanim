@@ -85,7 +85,9 @@ chosen for the author: it does not match the placed layer pixel for
 pixel, and the box is the author's claim rather than a measurement. The
 spec takes a dictionary for it, as other words take one for what is
 optional, and the dictionary is a plain value like the array forms, so
-`kinetic`, `staged` and the rest pass it on unchanged.
+`staged`, `onstage` and the rest pass it on unchanged. One box is one
+drawing's: `kinetic` hands its spec to every glyph, so there the
+measured form is still the one to use.
 
 ### 3. Time is scripted or storyboarded, never tabulated
 

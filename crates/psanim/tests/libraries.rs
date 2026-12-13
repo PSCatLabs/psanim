@@ -579,10 +579,11 @@ fn a_motion_given_its_box_moves_in_the_drawings_own_axes() {
 fn a_motion_given_its_box_leaves_the_graphics_state_as_it_would_at_rest() {
     // Colour, the body's own change of coordinates and the current point
     // after it are as at rest, moving or not, with a clip (mask-up) or not.
-    for name in ["rise", "pop", "mask-up", "wipe-right", "fade"] {
+    let soft = "motions /soft { << exch /u exch >> begin << /wipe [0 0 u 1] /feather 6 /dy 1 u sub 9 mul >> end } put";
+    for name in ["rise", "pop", "mask-up", "wipe-right", "fade", "soft"] {
         let probe = |u: &str| {
             eval_at(
-                "",
+                soft,
                 &format!(
                     "/Helvetica findfont 10 scalefont setfont 20 30 moveto
                      {u} << /Motion /{name} /Box [20 28 20 12] >> {{ 1 0 0 setrgbcolor (Ab) show 5 0 translate }} motion

@@ -174,8 +174,10 @@ far; `/blur` and a wipe's `/feather` stay in canvas units. A wipe or
 `/mask` is a clip; an opacity below 1 or a blur still draws the moving
 thing on a layer, so a fading motion costs what it did. Give the box
 the drawing really has (a `showin` box, a node's box): the pivot and
-`/dxrel` are read from it, not measured. At rest the drawing is
-exactly as without a motion, as always.
+`/dxrel` are read from it, not measured. Build any path inside the
+braces (a path made before the motion stays where it was), and keep the
+measured form for `kinetic`, which gives one spec to every glyph. At
+rest the drawing is exactly as without a motion, as always.
 
 ```postscript
 ground /title 36 face /fg ink
