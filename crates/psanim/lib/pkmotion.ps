@@ -8,9 +8,10 @@
 % While a thing is fully in place it is drawn directly, at no cost.
 %
 % A motion is given as /name, [/name seconds] or [/name seconds /easing], or
-% as << /Motion /name /Seconds s /Ease /easing /Box [x y w h] >>: with /Box,
-% the drawing's resting box in the current coordinates, the pose is applied
-% to the coordinates instead (vector, in the drawing's own axes; #37).
+% as << /Motion /name /Seconds s /Ease /easing /Box [x y w h] /Vector true >>:
+% with /Box, the drawing's resting box in the current coordinates, the pose
+% is applied to the coordinates instead (vector, in the drawing's own axes;
+% #37); with /Vector true and no box, so is a pose that is only an offset.
 %
 %   spec { ... } entering         arrive at the start of the current time scope
 %   spec { ... } leaving          depart at its end
