@@ -1332,6 +1332,7 @@ fn theme_given_as_text_selects_the_theme() {
         "horizon",
         "timeseries",
         "dashboard",
+        "titlecard",
     ] {
         let mut opts = Options::default();
         opts.params
@@ -1823,4 +1824,43 @@ fn dancers_listening_sleep_in_silence_so_a_live_host_can_too() {
         m.render_at(32.0).unwrap();
         assert!(m.unchanged_at(33.0), "/Ripple {ripple}: asleep and still");
     }
+}
+
+// ---- /titlecard -----------------------------------------------------------------
+
+fn titlecard_at(params: &[(&str, psanim::Param)], t: f64) -> Vec<u8> {
+    hosted_frame("titlecard", params, t).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_titlecard_arrives_line_by_line_then_holds_still() {
+    assert!(!has_ink(&titlecard_at(&[], 0.1)), "nothing before /Start");
+    let held = titlecard_at(&[], 2.0);
+    assert!(has_ink(&held));
+    assert_ne!(titlecard_at(&[], 0.5), held, "still arriving at 0.5 s");
+    assert_eq!(titlecard_at(&[], 3.9), held, "held");
+    // /Out takes it away again
+    use psanim::Param::Number;
+    let out = [("Out", Number(3.0))];
+    assert_eq!(titlecard_at(&out, 2.0), held);
+    assert!(!has_ink(&titlecard_at(&out, 3.5)), "gone after /Out");
+}
+
+#[test]
+fn a_titlecard_takes_only_the_tones_and_entrances_it_knows() {
+    use psanim::Param::{Name, Text};
+    let want = titlecard_at(&[], 2.0);
+    for word in ["quit", "scene", "tc-line", "fg"] {
+        for v in [Name(word.into()), Text(word.into())] {
+            for key in ["Tone", "Enter", "Align"] {
+                assert_eq!(
+                    titlecard_at(&[(key, v.clone())], 2.0),
+                    want,
+                    "/{key} {v:?} is the default"
+                );
+            }
+        }
+    }
+    // a tone it knows changes the rule and the kicker
+    assert_ne!(titlecard_at(&[("Tone", Text("bad".into()))], 2.0), want);
 }
