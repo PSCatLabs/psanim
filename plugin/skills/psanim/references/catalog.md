@@ -38,7 +38,7 @@ A cellular automaton that really runs: the Game of Life or another Life-like rul
 
 ## `/chat`: Chat
 
-A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, when a pause in seconds or a dictionary (/Typing /At /Time /React ...); the length of the movie follows it.
+A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, or a name for each person in a group chat; when a pause in seconds or a dictionary (/Typing /At /Time /React /Edit /Delete /Image ...); the length of the movie follows it.
 
 400x800, 16.5 s. `/x /chat component`, then `/x << /Box [..] >> place`.
 
@@ -53,6 +53,7 @@ A phone conversation of text messages: bubbles in two colours with tails, bounci
 | /Hold | `2.5` | seconds to rest on the finished conversation |
 | /Lead | `0.8` | seconds before the first message starts |
 | /Pace | `1` | speed of the default typing and pauses: 2 is twice as quick |
+| /People | `null` | null, or a group chat's people: << /ana (Ana) /ben << /Name (Ben) /Color [r g b] >> >>, each key a sender in /Script; a sender not given here is named from its key and coloured in turn |
 | /Receipts | `true` | Delivered, then Read, under my last message |
 | /Script | `[]` | [ sender (text) when ] per message: see the top of this file; empty shows a demo |
 | /Subtitle | `(online)` | under the name; "typing..." takes its place while they type |
@@ -412,7 +413,7 @@ A number counting up on rolling digit drums: the units wheel spins, each wheel a
 
 ## `/pipeline`: Pipeline
 
-A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal.
+A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal. In a row, or a column for a narrow space.
 
 602x120, 6.2 s. `/x /pipeline component`, then `/x << /Box [..] >> place`.
 
@@ -422,10 +423,11 @@ A pipeline of stages lighting up in turn: each runs with a sweeping ring, then p
 | /Fail | `-1` | the stage that fails (from 0), or -1; the stages after it are skipped |
 | /FailColor | `[1 0.36 0.36]` | a stage that failed |
 | /Idle | `[1 1 1]` | a stage not reached yet |
+| /Layout | `/horizontal` | /horizontal (a row), or /vertical (a column, for a narrow space) |
 | /OkColor | `[0.3 0.85 0.5]` | a stage that passed |
 | /Seconds | `5` | how long the whole run takes when Times is empty |
 | /Signal | `()` | the name of a movie signal, 0 to the number of stages, instead of time |
-| /Stages | `[(build) (test) (deploy)]` | the names, left to right |
+| /Stages | `[(build) (test) (deploy)]` | the names, left to right (top to bottom when vertical) |
 | /Times | `[]` | N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds |
 | /Value | `-1` | 0 to the number of stages: a still, instead of time (1.5 is build done, test half way) |
 
