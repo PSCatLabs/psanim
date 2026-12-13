@@ -608,19 +608,28 @@ of `tick`, `thud` and `knock`; the string's first shape in `pluck`). The
 noise comes from a fixed seed, so every `thud` is the same `thud`, as a
 sample would be. `/Seed` picks another noise: a whole number from 0 to
 2147483647, where 0 (the default) is the voice's own, and the same seed
-gives the same sound to the bit. Every seed has the same peak (the
-voice's level) and the same recipe; the detail moves, so a run of
-sounds with seeds 1, 2, 3 is one thing heard again, not a loop of one
-sample. Measured at 48 kHz over seeds 0 to 9: the loudness (RMS) of
-`click` and `pluck` moves by up to 4 dB and of the others by 2 dB or
-less, and the spectrum's centre by under 10% (`pluck`, whose string
-starts from the noise, by up to 35%); `thud` and `knock` change least,
-their noise being only the strike. `chime`, `tone`
-and `glide` have no noise and ignore it. The OSC message (below) does
-not carry `/Seed`.
+gives the same sound to the bit. Every seed has the same recipe and
+is scaled to the same peak (the voice's level), except as below for
+`click` and `pluck`; the detail moves, so a run of sounds with seeds 1,
+2, 3 is one thing heard again, not a loop of one sample. At the same
+peak, the loudness (RMS) of `click` and `pluck` moved with the seed by
+up to 3.4 and 3.8 dB (48 kHz, seeds 0 to 9; at 44.1 and 48 kHz every
+`click` seed from 1 to 9 was louder than seed 0), so for these two a
+seed louder than seed 0 at the same options and rate is turned down to
+seed 0's loudness (#625), and so peaks lower; a quieter one is left at
+the level, since raising it would take its peak past it. Measured at 48 kHz over seeds 0 to 9,
+after this: `click` within 0.01 dB of seed 0 (0.4 dB at 96 kHz), `pluck`
+within 1 dB at 110, 330 and 1000 Hz but up to 4.6 dB quieter at 2 kHz,
+where it is a short burst (above); the others move by 2 dB or less. The
+spectrum's centre moves by under 10% (`pluck`, whose string starts from
+the noise, by up to 35%); `thud` and `knock` change least, their noise
+being only the strike. Seed 0 is never rescaled: every default sound is
+as it was. `chime`, `tone`
+and `glide` have no noise and ignore it. The OSC message (below)
+carries `/Seed` as its last argument.
 
 **The same to the bit everywhere.** The voices use only `+ - * /`,
-`floor` and bit operations on `f64`, which IEEE 754 rounds alike on
+`sqrt`, `floor` and bit operations on `f64`, which IEEE 754 rounds alike on
 every platform: sine, exponential and logarithm are computed in the
 module, never by the platform's maths library, whose last bits differ.
 `crates/psanim/tests/voices/golden.txt` holds a hash of each case's
@@ -825,7 +834,7 @@ commands to a sound file, which would fit `render`. Against it:
 
 So psanim does not depend on it. The event stream is the interface:
 an optional OSC out in the Mac host (#478, built: next section) sends
-every sound as `/psanim/sound name t gain pitch length pan from hold` in
+every sound as `/psanim/sound name t gain pitch length pan from hold seed` in
 a timetagged bundle. SuperCollider, Pure Data, Max or a DAW can then
 voice a widget their own way, and the built-in voices stay the
 default. Nothing of SuperCollider is installed or bundled.
@@ -867,7 +876,7 @@ it.
   frame's catch-up sound not sent, each bundle's time 16.4 to 16.6 ms
   after it arrived.
 - The message's address is `/psanim/sound`; its type tags are
-  `,sfffffff`; its arguments, in order:
+  `,sfffffffi`; its arguments, in order:
 
 | # | Argument | Type | Value |
 |---|---|---|---|
@@ -879,12 +888,16 @@ it.
 | 6 | `pan` | float32 | `/Pan`, -1 left to 1 right; 0 when not given |
 | 7 | `from` | float32 | `/From` in Hz (`glide`); 0 when not given |
 | 8 | `hold` | float32 | `/Hold` in seconds (`glide`); 0 when not given |
+| 9 | `seed` | int32 | `/Seed`, 0 to 2147483647 (the noise voices); 0 when not given (the voice's own noise) |
 
 A given `/Pitch`, `/Length` or `/From` is never 0, so 0 means "not
 given". `t` is for information: as a float32 it is about 8 ms coarse
 after a day of a `"time": "run"` widget, and the timetag, not `t`, is
 when the sound plays. A receiver that only knows the first six
-arguments can ignore the last two. The host does not wait for an
+arguments can ignore the last three. `seed` (#625) is an int32, not a
+float32, because a float32 cannot hold every seed past 16777216; a
+receiver that voices a noise sound can seed its own noise with it, so
+that one seed is one sound each time. The host does not wait for an
 answer. With no one listening on a port of this Mac, sends are refused
 (a line on stderr, `failed` in `--stats`) and dropped, never sent late;
 a receiver started after the host (or again) gets the sounds from then
@@ -943,9 +956,9 @@ timetag, so each sound plays as it arrives, up to a frame early or late:
 |
 [route sound]
 |
-[route tick knock thud]     <- one outlet a name; each gets t gain pitch length pan from hold
+[route tick knock thud]     <- one outlet a name; each gets t gain pitch length pan from hold seed
 |
-[unpack f f f f f f f]
+[unpack f f f f f f f f]
 ```
 
 Max's `[udpreceive 57120]` should take the same message (not tried).

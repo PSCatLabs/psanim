@@ -955,7 +955,7 @@ and right in turn, each with a flash of its dot and of a wide bar.
   With `"osc": "127.0.0.1:57120"` every sound the sounding surface
   plays is also sent over UDP (Network.framework) as one OSC bundle,
   timetagged with the time it is scheduled for (before the lead), holding
-  `/psanim/sound name t gain pitch length pan from hold`: the layout and
+  `/psanim/sound name t gain pitch length pan from hold seed`: the layout and
   receiving examples are docs/audio.md, "OSC out". It works without
   `on` (then nothing plays here), starts and stops with the sound out
   (feeds, Mute Sound, quit), and a surface sounds while either runs. With
