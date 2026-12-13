@@ -636,12 +636,14 @@ fn fade_out(i: usize, n: usize, len: usize) -> f64 {
 }
 
 /// Every voice ends on an exact 0 over its last 2 ms, so a host can stop
-/// it at its end without a click.
+/// it at its end without a click. The ramp turns on a smootherstep (#628):
+/// a straight one's corners are a faint broadband tick, loudest in a
+/// voice still sounding at its end.
 fn end_on_zero(x: &mut [f64], sr: f64) {
     let n = x.len();
     let len = samples(sr, 0.002).min(n / 4).max(1);
     for (i, v) in x.iter_mut().enumerate().skip(n.saturating_sub(len)) {
-        *v *= fade_out(i, n, len);
+        *v *= smoother(fade_out(i, n, len));
     }
 }
 
@@ -1186,6 +1188,29 @@ mod tests {
                 k < 4.0,
                 "tone {pitch} Hz for {length} s at {rate}: fourth difference {k:.1} times a sine's"
             );
+        }
+    }
+
+    #[test]
+    fn the_end_ramp_has_no_corner_to_tick_at() {
+        // #628: every voice's last 2 ms, the ramp to an exact 0, turns
+        // smoothly. A voice that is still loud at its end (a short pluck,
+        // a thud) has this ramp's corners at nearly full level, so it is
+        // tried on a steady sine at full level.
+        for rate in [44100u32, 48000] {
+            for phase in [0.0, 0.125, 0.25, 0.375] {
+                let sr = f64::from(rate);
+                let mut x: Vec<f64> = (0..samples(sr, 0.1))
+                    .map(|i| sin2pi(1000.0 * i as f64 / sr + phase))
+                    .collect();
+                end_on_zero(&mut x, sr);
+                assert_eq!(*x.last().unwrap(), 0.0);
+                let k = corner(&x, 1000.0, rate);
+                assert!(
+                    k < 2.0,
+                    "a sine's end at {rate}, phase {phase}: fourth difference {k:.1} times a sine's"
+                );
+            }
         }
     }
 
