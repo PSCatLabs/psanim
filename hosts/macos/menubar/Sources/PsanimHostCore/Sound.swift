@@ -531,7 +531,7 @@ public final class SoundMixer: @unchecked Sendable {
             // than its last steps, and the glide would not be monotonic.
             let u = Double(rampPos) / Double(rampLength)
             volume = rampPos == rampLength
-                ? rampTo : Float(Double(rampFrom) + Double(rampTo - rampFrom) * Self.smoother(u))
+                ? rampTo : Float(Double(rampFrom) + (Double(rampTo) - Double(rampFrom)) * Self.smoother(u))
             left[i] = min(1, max(-1, left[i] * volume))
             right[i] = min(1, max(-1, right[i] * volume))
             i += 1

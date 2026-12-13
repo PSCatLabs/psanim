@@ -270,6 +270,23 @@ private func firstSound(_ x: [Float], from: Int = 0) -> Int? {
     #expect(abs(l[0] - mid) < 0.01 && l[0] <= mid)
     for i in 1..<l.count { #expect(l[i] <= l[i - 1], "\(i): \(l[i - 1]) \(l[i])") }
     #expect(l[(ramp - 1)...].allSatisfy { $0 == 0 })
+    // Down to the exact volume at every rate, with no last-bit step back
+    // up (Codex, PR #633: the difference rounded in Float did, at 192 kHz).
+    for r in [8000.0, 44100, 48000, 96000, 192_000] {
+        let fast = SoundMixer(rate: r, volume: 1)
+        let one = VoiceBuffer([Float](repeating: 1, count: Int(r * 0.05)))
+        fast.schedule(one, at: 0, pan: -1)
+        fast.setVolume(0.2)
+        var g = [Float](repeating: 0, count: Int(r * 0.03)), gr = g
+        g.withUnsafeMutableBufferPointer { lp in
+            gr.withUnsafeMutableBufferPointer { rp in
+                fast.render(left: lp.baseAddress!, right: rp.baseAddress!, frames: lp.count, time: 0)
+            }
+        }
+        withExtendedLifetime(one) {}
+        for i in 1..<g.count { #expect(g[i] <= g[i - 1], "\(r): \(i): \(g[i - 1]) \(g[i])") }
+        #expect(g.last! == Float(0.2), "\(r)")
+    }
 }
 
 @Test func aLateVoicePlaysWholeAtOnce() {
