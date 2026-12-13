@@ -8,8 +8,9 @@
 % keyframes list [ time value time value /ease ... ], for a number that stops and
 % starts again.
 % Each wheel is a cylinder seen through a window: digits above and below the one in
-% front curve away and darken. A wheel moving faster than about a digit a frame is
-% smeared over the distance it travels in a frame.
+% front curve away and darken. A moving wheel is motion-blurred along its turn: the
+% frame is the average of the wheel at many points of the distance it turned since
+% the last frame, so a still or slow wheel is crisp and a fast one a vertical smear.
 
 /From 0 param /from exch def                                       % the number at the start
 /To 482917 param /to exch def                                      % the number it reaches
@@ -87,35 +88,75 @@ nw 1 sub -1 0 { /k exch def
         wx ww 2 div add wy wh 2 div add dy add translate 1 dc scale
         dtenth { fr lum mul fg lum mul fb lum mul } { ir lum mul ig lum mul ib lum mul } ifelse setrgbcolor
         da setalpha
-        digs dd 10 add 10 mod get dup stringwidth pop 2 div neg fsz 0.36 mul neg moveto show
+        digs dd 10 mod 10 add 10 mod get dup stringwidth pop 2 div neg fsz 0.36 mul neg moveto show
       grestore
     } if
   } for
 } def
-/shade { % darkness at the top and bottom of the window, where the drum turns away
-  0 setgray /sb wh 0.035 mul def
-  0 1 11 { /bi exch def
-    1 bi 12 div sub dup mul 0.6 mul setalpha
-    wx wy wh add bi 1 add sb mul sub ww sb 0.6 add rectfill
-    wx wy bi sb mul add ww sb 0.6 add rectfill
+/glyphs { % p: the outlines of the window's digits at turn p, added to the path
+  /gp exch def
+  gp floor cvi /g0 exch def
+  g0 1 sub 1 g0 2 add { /gd exch def
+    gd gp sub 36 mul /gth exch def
+    gth abs 78 lt {
+      matrix currentmatrix
+      wx ww 2 div add wy wh 2 div add gth sin R mul add translate 1 gth cos scale
+      digs gd 10 mod 10 add 10 mod get dup stringwidth pop 2 div neg fsz 0.36 mul neg moveto false charpath
+      setmatrix
+    } if
   } for
 } def
-/wheelat { % k: draw wheel k, smeared if it moves faster than a digit a frame
+/blurred-wheel { % k: wheel k averaged over the turn it made since the last frame
+  /bk exch def
+  va bk wpos /pa exch def vn bk wpos /pb exch def
+  pa pb eq { pb 1 digits } {                   % a wheel that did not turn is drawn once, crisp
+    pa pb samples /bps exch def
+    0 1 bps length 1 sub { /bi exch def
+      bps bi get /bp exch def
+      1 bi 1 add div /bal exch def             % a running average: sample i is 1/(i+1) of the picture
+      bi 0 gt {
+        % the face where this sample has no digit, at the same weight
+        newpath wx wy moveto ww 0 rlineto 0 wh rlineto ww neg 0 rlineto closepath
+        bp glyphs
+        dtenth { ink } { face } ifelse aload pop setrgbcolor bal setalpha eofill
+      } if
+      bp bal digits
+    } for
+    1 setalpha
+  } ifelse
+} def
+/samples { % pa pb -> the turns to average, from pb back towards pa
+  /sb exch def /sa exch def
+  sb sa sub /st exch def
+  st abs blurstep mul ceiling cvi 1 max blurstep min /sn exch def
+  [ 0 1 sn 1 sub { sn div /su exch def
+      % within a digit the samples are spaced evenly. Past one, sample i takes the
+      % whole digit su |st| and a phase of a digit of its own, i times the golden
+      % ratio's fraction, so every phase is sampled and every digit of the turn; one
+      % that lands past the turn is moved a digit back
+      st abs 1 le { su st mul } {
+        su st abs mul floor su sn mul 0.6180339887 mul dup floor sub add
+        dup st abs ge { 1 sub } if st 0 lt { neg } if
+      } ifelse
+      sb exch sub
+  } for ]
+} def
+/shade { % darkness at the top and bottom of the window, where the drum turns away
+  0 setgray /sb wh 0.014 mul def
+  0 1 29 { /bi exch def
+    1 bi 30 div sub dup mul 0.6 mul setalpha
+    wx wy wh add bi 1 add sb mul sub ww sb 0.3 add rectfill
+    wx wy bi sb mul add ww sb 0.3 add rectfill
+  } for
+} def
+/wheelat { % k: draw wheel k, blurred along the turn it made since the last frame
   /wk exch def
   /wx wxs wk get def /wy pad gap add def
   /dtenth wk ndec lt def
   gsave
     wx wy ww wh rectclip
     dtenth { ink } { face } ifelse aload pop setrgbcolor wx wy ww wh rectfill
-    va wk wpos /pa exch def  vb wk wpos /pb exch def
-    pb pa sub abs /sp exch def
-    sp 0.8 lt { vn wk wpos 1 digits } {
-      sp 6 gt { 11 } { sp 1.2 mul ceiling cvi 2 add 11 min } ifelse /ns exch def
-      sp 6 gt { pb 1.4 } { pa pb add 2 div sp } ifelse /spn exch def /pc exch def
-      0 1 ns 1 sub { /sj exch def
-        pc spn 2 div sub spn sj mul ns 1 sub div add 1.6 ns div 0.12 max 0.9 min digits
-      } for
-    } ifelse
+    wk blurred-wheel
     shade
     1 setgray 0.05 setalpha wx wy wh 0.5 mul add ww wh 0.5 mul rectfill      % the glass
   grestore
@@ -123,10 +164,13 @@ nw 1 sub -1 0 { /k exch def
 /scene {
   /vn now numat scaled def
   /va now dt sub 0 max numat scaled def
-  /vb vn def
   /cap 10 nw exp def
-  /vn vn cap fmod def
-  /va va cap fmod def /vb vb cap fmod def
+  % past the wheels' capacity they show the number less a whole multiple of it, the
+  % same for both ends of the frame's turn so a wrap still turns forward
+  vn cap div floor cap mul /vw exch def
+  /vn vn vw sub def /va va vw sub def
+  % samples across a digit of turn: one every pixel and a half of the wheel's travel
+  0 wh 0.9 mul dtransform dup mul exch dup mul add sqrt 1.5 div ceiling cvi 8 max 96 min /blurstep exch def
   housing aload pop setrgbcolor
   newpath 10 0 moveto bw 0 bw bh 10 arcto 4 { pop } repeat bw bh 0 bh 10 arcto 4 { pop } repeat 0 bh 0 0 10 arcto 4 { pop } repeat 0 0 bw 0 10 arcto 4 { pop } repeat closepath fill
   0 setgray 0.5 setalpha pad wh gap 2 mul add pad add 1 sub bw pad 2 mul sub 1 rectfill
