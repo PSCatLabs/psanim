@@ -14,8 +14,8 @@ chime	48000	{}	86400	7f0b11db
 chime	44100	{}	79380	ff295f6a
 tone	48000	{}	19200	efee4438
 tone	44100	{}	17640	7cd560f7
-glide	48000	{}	43200	3bd00f6d
-glide	44100	{}	39690	ffc101cd
+glide	48000	{}	43200	d493ab0c
+glide	44100	{}	39690	d26315cd
 whoosh	48000	{}	24000	70b9612f
 whoosh	44100	{}	22050	8b0a84ee
 click	22050	{"Gain":0.25}	265	f4d2efbf
@@ -27,8 +27,8 @@ pluck	44100	{"Pitch":1046.5,"Length":0.3}	13230	cd0dd2ab
 chime	48000	{"Gain":0.5,"Pitch":660,"Length":2.5}	120000	ab1fcdf6
 tone	48000	{"Gain":0.42,"Pitch":745.1,"Length":0.9}	43200	1cf5ceef
 tone	8000	{"Pitch":1000,"Length":0.02}	160	60944e68
-glide	48000	{"Gain":0.42,"From":220,"Pitch":745.1,"Length":0.9,"Hold":0.45}	64800	7f9356de
-glide	44100	{"From":880,"Pitch":220,"Length":0.5}	22050	1b911e38
+glide	48000	{"Gain":0.42,"From":220,"Pitch":745.1,"Length":0.9,"Hold":0.45}	64800	d3c31f1a
+glide	44100	{"From":880,"Pitch":220,"Length":0.5}	22050	0b95a8ba
 whoosh	48000	{"Gain":0.35,"Length":0.8,"Pitch":1200}	38400	88c60512
 whoosh	192000	{"Length":0.3}	57600	d3069ca6
 click	48000	{"Seed":1}	576	8043e4b0
