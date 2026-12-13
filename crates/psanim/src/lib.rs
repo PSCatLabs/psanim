@@ -55,6 +55,7 @@ pub mod audio;
 pub mod ca;
 pub mod catalog;
 pub mod code;
+pub mod contours;
 mod ctx;
 pub mod ease;
 pub mod embedded;
