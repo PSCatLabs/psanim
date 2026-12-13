@@ -26,13 +26,16 @@ is drawn as a pure scene and never kept.
 - One `plan` array of strokes: `[start dur seed /kind clipdata {body}]`,
   three ways to reveal a whole-stroke body over time:
   - `/sweep`: a wash revealed by a front moving in x; the sliver is
-    snapped to even units so the translucent slivers tile without seams.
+    snapped to even units so the translucent slivers tile without seams,
+    and drawn through `softclip` with `/Ragged`, so the front wanders
+    like paint finding the paper; with no feather the moved edges stay
+    whole pixels and the slivers still meet exactly.
   - `/pen`: an opaque mark revealed along its path with pkink's
     `revealalong` (paintkit `pkliner`, `pkdry`, pkink `brushstroke`).
   - `/soak`: a wash laid as N faint passes, one every few frames (the
     sun growing from its centre, the mist drifting right to left).
 - PSCat media: `pkpaper`, `pkwash`, `pkdry`, `pkliner`; pkink
-  `brushstroke`, `revealalong`.
+  `brushstroke`, `revealalong`; psanim's `softclip` for the ragged front.
 - Overlay: pktype `kinetic` (words, `/mask-up`), pkmotion `enters`,
   `keyframes`, `trimpath`, `pathpoint`, `eachspaced`; the overlay reads
   the same `plan` to put a hairline or ring at each working brush.
