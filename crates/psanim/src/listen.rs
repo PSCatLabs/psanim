@@ -1609,6 +1609,70 @@ mod tests {
         assert_eq!(got, offline);
     }
 
+    /// Live with onsets that arrive late (#682): a beat placed just after an
+    /// onset that is not in yet stays where the tempo placed it, so live
+    /// and offline beats differ by at most a step, the count never goes
+    /// down, and a scan asked again later agrees with a fresh one.
+    #[test]
+    fn late_onsets_move_a_live_beat_by_at_most_a_step() {
+        let (bpm, from, to, end) = (100.0, 0.3, 14.0, 16.0);
+        let onset_times: Vec<f64> = (0..)
+            .map(|k| from + k as f64 * 60.0 / bpm)
+            .take_while(|&t| t < to)
+            .collect();
+        let mut whole = Signals::default();
+        pulse_bands(&mut whole, bpm, from, to, end);
+        for &t in &onset_times {
+            whole.push_event(audio::ONSET, t);
+        }
+        beats(&whole, RULE, end);
+        let offline: Vec<f64> = {
+            let m = whole.scan_memo.0.lock().unwrap();
+            m.as_ref().unwrap().beats.iter().map(|b| b.0).collect()
+        };
+        let mut live = Signals::default();
+        let (mut f, mut counted, mut sent) = (0, 0, 0);
+        loop {
+            let g = f as f64 / 30.0;
+            if g > end {
+                break;
+            }
+            let mut part = Signals::default();
+            pulse_bands(&mut part, bpm, from, to, (g - 0.05).max(0.0));
+            for (name, track) in part.tracks {
+                for &(t, v) in &track.samples {
+                    if live
+                        .tracks
+                        .get(&name)
+                        .is_none_or(|tr| tr.samples.last().unwrap().0 < t)
+                    {
+                        live.record(&name, t, v);
+                    }
+                }
+            }
+            while sent < onset_times.len() && onset_times[sent] <= g - 0.05 {
+                live.push_event(audio::ONSET, onset_times[sent]);
+                sent += 1;
+            }
+            let n = beats(&live, RULE, g).count;
+            assert!(n >= counted, "the count went down at {g}");
+            counted = n;
+            f += 1;
+        }
+        let got: Vec<f64> = {
+            let m = live.scan_memo.0.lock().unwrap();
+            m.as_ref().unwrap().beats.iter().map(|b| b.0).collect()
+        };
+        assert_eq!(got.len(), offline.len());
+        for (a, b) in got.iter().zip(&offline) {
+            assert!(a >= b && a - b <= STEP + 1e-9, "live {a} offline {b}");
+        }
+        // Everything in, a fresh scan is the offline one.
+        let fresh = live.clone();
+        assert_eq!(beats(&fresh, RULE, end).count, offline.len());
+        assert_eq!(beats(&fresh, RULE, end).last, offline.last().copied());
+    }
+
     /// A live feed longer than a recorded bank keeps: once the oldest band
     /// readings are let go, the scan goes on from what it remembers, the
     /// count never goes down and the beats stay on the pulse.

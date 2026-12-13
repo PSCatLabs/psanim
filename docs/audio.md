@@ -460,10 +460,10 @@ A sound is said only where code runs exactly once for each moment:
   tick's time, so the sound is stamped with it. The spike ran a
   `step` against the visualizers' fixture (`--signals
   widgets/visualizers/fixture/music.csv`): it saw each `audio.onset`
-  through `eventcount` on the tick it landed, and each of pkaudio's
-  `audiobeats` on its onset's tick too (0.5 s for the onset at 0.5 and
-  1.0 s for the one at 1, at 60 ticks a second; 33 ms later before
-  #682). A beat can therefore be sounded from `step`.
+  through `eventcount` on the tick it landed, and pkaudio's first
+  `audiobeats` (accents) on their onsets' ticks too: 0.5 s for the
+  onset at 0.5 and 1.0 s for the one at 1, at 60 ticks a second (33 ms
+  later before #682). A beat can therefore be sounded from `step`.
 
   ```postscript
   %!PS
