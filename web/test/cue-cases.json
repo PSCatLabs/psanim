@@ -33,7 +33,7 @@
       ]
     },
     {
-      "what": "a step forward of more than 0.25 s (waking) takes none already past; a step back starts afresh",
+      "what": "a step forward of more than an interval and 0.25 s (waking) takes none already past; a step back starts afresh",
       "loop": true,
       "interval": 0.25,
       "frames": [
@@ -54,6 +54,15 @@
         [0.75, ["c@0.875"]],
         [0.999999, []],
         [0.999999, []]
+      ]
+    },
+    {
+      "what": "a slow movie's frame a little late (under 0.25 s past its interval) takes the cues it passed, played at once",
+      "loop": true,
+      "interval": 1,
+      "frames": [
+        [0, ["a@0", "d@0.1875", "b@0.5", "c@0.875", "a@1"]],
+        [1.25, ["d@1.1875", "b@1.5", "c@1.875", "a@2", "d@2.1875"]]
       ]
     },
     {

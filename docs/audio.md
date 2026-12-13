@@ -657,7 +657,8 @@ sounds, with no one-frame lag: one rule in both (`CueSchedule`, in
 - A frame on the same time as the last (drawn again) takes none. The
   first frame that sounds (the page's first gesture, unmuting, another
   surface taking over), a step back, and a step forward of more than
-  0.25 s or `D` (a widget waking, a stall) take afresh from the frame's
+  `D` plus 0.25 s (a frame over 0.25 s late: a widget waking, a stall)
+  take afresh from the frame's
   own time: cues already past are not played late, as catch-up sounds
   are not. At most 64 a frame.
 - The page asks the engine for a cue's voice with the frame that takes

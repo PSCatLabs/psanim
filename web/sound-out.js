@@ -115,7 +115,9 @@ export const MAX_CUES_A_FRAME = 64;
  * as the last (drawn again) takes none. Taken afresh, from the frame's own
  * time on (a cue at that time included), at the first frame, after a step
  * back (a new round of `time`, a seek) and after a step forward of more
- * than 0.25 s or one interval (a widget waking, a stall): cues already past
+ * than one interval and 0.25 s (a frame over 0.25 s late: a widget waking,
+ * a stall; a frame only a little late takes the cues it passed, so a
+ * slow movie's ordinary jitter loses none): cues already past
  * are not played late, as a catch-up sound is not. A cue at or after the
  * duration is never heard, as in `psanim render`. At most
  * MAX_CUES_A_FRAME a frame.
@@ -148,7 +150,7 @@ export class CueSchedule {
     if (!Number.isFinite(u) || !this.cues.length) return [];
     let from = this.upTo;
     let closed = false;
-    if (this.last == null || u < this.last || u - this.last > Math.max(STALE_AFTER, d)) {
+    if (this.last == null || u < this.last || u - this.last > d + STALE_AFTER) {
       from = u;
       closed = true;
       this.upTo = u;

@@ -232,8 +232,10 @@ public enum SoundTiming {
 /// on it), and plays at `playTime`. A frame at the same place as the last
 /// (drawn again) takes none. Taken afresh, from the frame's own place on
 /// (a cue there included), at the first frame, after a step back (a new
-/// time mode, a reload) and after a step forward of more than 0.25 s or
-/// one interval (a surface waking, a stall): cues already past are not
+/// time mode, a reload) and after a step forward of more than one interval
+/// and 0.25 s (a frame over 0.25 s late: a surface waking, a stall; a
+/// frame only a little late takes the cues it passed, so a slow movie's
+/// ordinary jitter loses none): cues already past are not
 /// played late, as a catch-up sound is not. A cue at or after the duration
 /// is never heard, as in `psanim render`. The page's `CueSchedule`
 /// (web/sound-out.js) is the same rule, tested on the same table
@@ -272,7 +274,7 @@ public struct CueSchedule: Sendable {
         guard u.isFinite, !cues.isEmpty else { return [] }
         var from = upTo ?? u
         var closed = false
-        if let l = last, u >= l, u - l <= max(SoundTiming.staleAfter, d) {
+        if let l = last, u >= l, u - l <= d + SoundTiming.staleAfter {
             if u == l { return [] }
         } else {
             from = u
