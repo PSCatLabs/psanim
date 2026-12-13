@@ -131,8 +131,9 @@ nw 1 sub -1 0 { /k exch def
   st abs blurstep mul ceiling cvi 1 max blurstep min /sn exch def
   [ 0 1 sn 1 sub { sn div /su exch def
       % within a digit the samples are spaced evenly; past one, each still takes its
-      % own phase of a digit, and its whole part is spread over the turn
-      st abs 1 le { su st mul } { su su st abs mul floor add st 0 lt { neg } if } ifelse
+      % own phase of a digit, and its whole part is spread over the turn (su + a whole
+      % number no more than su (|st| - 1), so it stays inside the turn)
+      st abs 1 le { su st mul } { su su st abs 1 sub mul floor add st 0 lt { neg } if } ifelse
       sb exch sub
   } for ]
 } def
