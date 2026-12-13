@@ -197,7 +197,9 @@ A bar chart you can hear: `barcues` turns the bars' values and their
 height (220 Hz at the bottom of the axis, two octaves up at the top). A
 pure scene cannot sound, so the chart is a simulation whose `step`
 sounds each cue on its tick. A large `/Stagger` makes the bars rise one
-at a time, so the notes do not overlap (`gallery/bars-you-can-hear`):
+at a time, so the notes do not overlap; `/Ease /linear` makes each bar
+rise evenly, in step with its glide, and `/Count true` counts its label
+up with it (`gallery/bars-you-can-hear`):
 
 ```postscript
 %!PS
@@ -211,7 +213,7 @@ box [0 3] [0 100] plotframe
 /scene {
   ground box [0 3] [0 100] plotframe
   << /XNames [ (a) (b) (c) ] /Size 12 >> plotaxes
-  A << /Grow 0.5 4.4 ramp /Stagger 4 /Size 13 >> bars
+  A << /Grow 0.5 4.4 ramp /Stagger 4 /Ease /linear /Count true /Size 13 >> bars
 } def
 ```
 

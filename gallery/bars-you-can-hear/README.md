@@ -1,7 +1,7 @@
 # A bar chart you can hear
 
 A 16 second chart (1280x720, 30 fps) of a made-up week of rain. Seven
-bars rise one at a time, each with a tone that climbs as it grows and
+bars rise one at a time, evenly, each with a tone that climbs as it grows and
 holds the bar's own note as it lands: the higher the bar, the higher the
 note. At the end the tallest bar turns gold and its note sounds again.
 With eyes shut, the highest note names the tallest bar (Thursday); the
@@ -28,6 +28,11 @@ into the film's sound.
   at 0 up to 880 Hz at 100, so even steps of value are even steps of
   pitch. Each bar's glide rises evenly in pitch while the bar grows and
   lands on its note as the bar does.
+- **The bar tracks its note** (#583). `bars` with `/Ease /linear` grows
+  evenly, even in value as the glide is even in pitch, so at every moment
+  of the rise the bar's top is the value of the pitch then sounding; its
+  label counts up with it (`/Count true`) instead of showing the final
+  number from the start.
 - **One note at a time.** `bars` gives bar i of n the window
   [s·i/(n−1), 1 + s·i/(n−1)] / (1 + s) of `/Grow`; a `/Stagger` of 12
   over seven bars puts each start two rises after the one before, so a

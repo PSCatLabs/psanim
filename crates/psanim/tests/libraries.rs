@@ -3738,3 +3738,93 @@ fn barcues_lands_a_long_rise_on_time_and_takes_at_most_64_bars() {
     let err = m.render_at(0.0).unwrap_err().to_string();
     assert!(err.contains("limitcheck"), "{err}");
 }
+
+/// The top of bar `i` in `HEARD`'s frame (1 pixel a unit), as a value: the
+/// highest lit row of its column, counted up from the base at row 110.
+fn bar_top(f: &Frame, i: u32) -> f64 {
+    let x = 20 + 160 * i / 3 + 26;
+    (0..f.height)
+        .find(|&y| {
+            let o = ((y * f.width + x) * 4) as usize;
+            f.premultiplied[o..o + 3].iter().any(|c| *c > 8)
+        })
+        .map_or(0.0, |y| 110.0 - y as f64)
+}
+
+#[test]
+fn bars_ease_linear_rise_in_step_with_their_glides() {
+    // #583: `/Ease /linear` grows each bar evenly, as its glide rises evenly
+    // in pitch, so mid-rise the bar's top is the value of the pitch then
+    // sounding. The default (cubic-out) runs ahead of it.
+    let linear = HEARD.replace("/Values false >> bars", "/Values false /Ease /linear >> bars");
+    let mut m = Movie::load(&linear, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let mut heard = Vec::new();
+    for f in 0..150 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        heard.extend(m.take_sounds().list);
+    }
+    assert_eq!(heard.len(), 3, "{heard:?}");
+    let mut eased = Movie::load(HEARD, &Options::default()).unwrap();
+    for (i, s) in heard.iter().enumerate() {
+        let (from, to, len) = (
+            s.opts.from.unwrap(),
+            s.opts.pitch.unwrap(),
+            s.opts.length.unwrap(),
+        );
+        for k in 1..4 {
+            let dt = len * k as f64 / 4.0;
+            // the glide's pitch at dt (voice.rs: from·(to/from)^(dt/len)),
+            // heard as a value: 220 Hz is 0, two octaves up is 100
+            let f = from * (to / from).powf(dt / len);
+            let heard_value = (f / 220.0).log2() / 2.0 * 100.0;
+            let m = &mut Movie::load(&linear, &Options::default()).unwrap();
+            let top = bar_top(&m.render_at(s.t + dt).unwrap(), i as u32);
+            assert!(
+                (top - heard_value).abs() <= 1.5,
+                "bar {i} at {dt:.3} s into its glide: top {top}, the glide sounds {heard_value:.2}"
+            );
+            if k == 2 {
+                let ahead = bar_top(&eased.render_at(s.t + dt).unwrap(), i as u32);
+                let value = (to / 220.0).log2() / 2.0 * 100.0;
+                assert!(
+                    ahead > heard_value + 0.3 * value,
+                    "cubic-out bar {i}: {ahead}, the glide {heard_value:.2}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn barcues_never_cues_a_short_rise_before_its_bar_starts() {
+    // #583: a rise under the shortest glide (0.02 s) used to start its glide
+    // that much before the bar, so a bar rising at 0 was cued before 0 and,
+    // at 60 steps a second, never sounded.
+    let mut m = Movie::load(
+        "<< /Size [80 60] /Duration 1 /FPS 60 /Background [0 0 0] >> animation
+/pkchart use
+[10 10 60 40] [0 1] [0 100] plotframe
+/cues [50] << /Time [0 0.001] /Stagger 0 /Range [0 100] >> barcues def
+/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def
+/scene { ground } def\n",
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut heard = Vec::new();
+    for f in 0..30 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        heard.extend(m.take_sounds().list);
+    }
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].name, "glide");
+    assert!(heard[0].t.abs() < 1e-9, "{}", heard[0].t);
+    assert!((heard[0].opts.length.unwrap() - 0.02).abs() < 1e-9);
+    // A rise of 0.02 s or more still lands as its bar does.
+    let out = eval_at(
+        "",
+        "[50] << /Time [1 1.001] /Stagger 0 /Range [0 100] >> barcues 0 get 0 get ==
+         [50] << /Time [1 1.5] /Stagger 0 /Range [0 100] >> barcues 0 get 0 get ==",
+        0.0,
+    );
+    assert_eq!(nums(&out), vec![1.0, 1.0], "{out}");
+}
