@@ -380,13 +380,17 @@ widget written for sound expect. A widget has at most one.
   [Widgets on your Mac](mac.md#what-has-and-has-not-been-checked).
 - **With `"source": "output"`** (no `file`): what the Mac plays, from
   every app, as your speakers or headphones get it, so the bars follow
-  the music and not the room (macOS 14.2 or later). The first time,
-  macOS is expected to ask whether to allow system audio recording,
-  naming the app you started `psanim-menubar` from. If you say no, the
-  bars are expected to stay still with nothing saying why, since macOS
-  has no public way to tell the app. On an older Mac, a loopback device
+  the music and not the room (macOS 14.2 or later). It needs System
+  Audio Recording permission for the app that started it. Started from a
+  terminal, macOS did not ask: allow the terminal by hand in System
+  Settings > Privacy & Security > Screen & System Audio Recording >
+  System Audio Recording Only, then quit and reopen it. Started as the
+  app bundle `psanim-menubar.app` with `open`, macOS is expected to ask
+  for the app itself (not seen yet). Without the permission the bars stay
+  still, and after 5 s of silence the panel says that nothing is playing
+  or the permission is missing. On an older Mac, a loopback device
   (an audio driver such as BlackHole, chosen as the input) should do the
-  same through the microphone setting (not tried). **This has not been tried yet:** the steps to try it are in
+  same through the microphone setting (not tried). The details are in
   `hosts/macos/README.md`, "System output: what the spike found".
 
 ## Mapping words to numbers

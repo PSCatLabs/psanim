@@ -698,7 +698,9 @@ final class Widget: NSObject, NSPopoverDelegate {
             let rows = audioLog.rowsTotal - statsRows
             statsRows = audioLog.rowsTotal
             let age = audioLog.rows.last.map { "\(Int(((CACurrentMediaTime() - t0 - $0.t) * 1000).rounded())) ms" } ?? "-"
-            audioPart = "; audio rows \(rows) newest \(age) ago"
+            // The system output exactly silent since it started (#677).
+            let silent = audioFeed?.silentHint == true ? " (exactly silent: no permission?)" : ""
+            audioPart = "; audio rows \(rows) newest \(age) ago\(silent)"
         }
         let fullPart = fullScreen.map { "; \($0.stats()) \(s($0.surface))" } ?? ""
         let oscPart = oscOut.map { o -> String in

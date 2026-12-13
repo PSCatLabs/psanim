@@ -3,7 +3,9 @@
 <!-- Embedded in the binary's __TEXT,__info_plist section by Package.swift
      (a bare SwiftPM executable has no bundle): the microphone usage string
      the permission prompt shows, for the `audio` feed (#176), and the system
-     audio recording usage string, for its `"source": "output"` (#199). -->
+     audio recording usage string, for its `"source": "output"` (#199).
+     build.sh also makes psanim-menubar.app's Contents/Info.plist from it,
+     adding the bundle's keys (#677). -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
