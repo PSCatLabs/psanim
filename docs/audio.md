@@ -273,12 +273,19 @@ sound that starts at the first reading (the fixture's first kick, a
 feed opened mid-song) is an accent, and in the first second of readings
 an onset rises over a second partly silent. Started at ten places in
 Maple Leaf Rag, that gave 49 beats from onsets in the first 3 s against
-37 when a read before the first reading returned the first. An onset's
-beat counts 30 ms after it, once the level there is in: a reading
-centred on the onset hears only half of the attack, so on Maple Leaf Rag
-the accents that need the 30 ms rise a median 0.038 at the onset and
-0.059 within it, and with no wait the accents found (with no bands, the
-accent rule alone) fall from 115 to 70. A host that sets `audio.level` (or a
+37 when a read before the first reading returned the first. An onset is
+judged on the level up to 30 ms after it: a reading centred on the
+onset hears only half of the attack, so on Maple Leaf Rag the accents
+that need the 30 ms rise a median 0.038 at the onset and 0.059 within
+it, and with no wait the accents found (with no bands, the accent rule
+alone) fall from 115 to 70. The 30 ms is the most it waits (#682): its
+beat counts from the first reading, at the onset or 10, 20 or 30 ms
+after it, that shows the accent, once that reading is in, so a loud
+accent (the fixture's first kick, and its first after the silence)
+counts on the onset's own frame. A beat the tempo places up to 10 ms
+(a flux step) after an onset counts at the onset, the beat heard; live,
+an onset that arrives after that moment leaves the beat where the tempo
+placed it. A host that sets `audio.level` (or a
 band) instead of recording it gives one value with no past, and setting
 it again starts the beats over from the readings there are. With a level
 set rather than recorded, every onset at least /BeatGap after the last
@@ -454,8 +461,9 @@ A sound is said only where code runs exactly once for each moment:
   `step` against the visualizers' fixture (`--signals
   widgets/visualizers/fixture/music.csv`): it saw each `audio.onset`
   through `eventcount` on the tick it landed, and each of pkaudio's
-  `audiobeats` 33 ms after its onset (0.533 s for the onset at 0.5,
-  at 60 ticks a second). A beat can therefore be sounded from `step`.
+  `audiobeats` on its onset's tick too (0.5 s for the onset at 0.5 and
+  1.0 s for the one at 1, at 60 ticks a second; 33 ms later before
+  #682). A beat can therefore be sounded from `step`.
 
   ```postscript
   %!PS
