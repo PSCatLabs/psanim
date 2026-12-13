@@ -64,7 +64,7 @@ pub const VOICES: &[VoiceInfo] = &[
     VoiceInfo {
         name: "pluck",
         keys: &["Gain", "Pitch", "Length", "Seed"],
-        doc: "a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner, and above about 4 kHz (at 44.1 or 48 kHz) it is a burst of about 20 ms, not a note",
+        doc: "a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner, and above about 4 kHz (at 44.1 or 48 kHz) it is a burst of under 20 ms, not a note",
     },
     VoiceInfo {
         name: "chime",

@@ -566,7 +566,7 @@ second.
 | `tick` | `/Gain` `/Pitch` `/Seed` | a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock |
 | `thud` | `/Gain` `/Pitch` `/Seed` | a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact |
 | `knock` | `/Gain` `/Pitch` `/Seed` | a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s |
-| `pluck` | `/Gain` `/Pitch` `/Length` `/Seed` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner, and above about 4 kHz (at 44.1 or 48 kHz) it is a burst of about 20 ms, not a note |
+| `pluck` | `/Gain` `/Pitch` `/Length` `/Seed` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner, and above about 4 kHz (at 44.1 or 48 kHz) it is a burst of under 20 ms, not a note |
 | `chime` | `/Gain` `/Pitch` `/Length` | a bell of three partials of /Pitch (880 Hz) ringing for /Length (1.8 s), for an arrival |
 | `tone` | `/Gain` `/Pitch` `/Length` | a sine at /Pitch (440 Hz) held for /Length (0.4 s), for a value heard as pitch |
 | `glide` | `/Gain` `/Pitch` `/Length` `/From` `/Hold` | a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), then holding /Pitch for /Hold (0 s); with a hold, the rise is quieter |
@@ -591,13 +591,14 @@ measured within 3 cents up to 2 kHz) are new.
 **A high `pluck` is a burst, not a note** (#569). Each time round the
 string loses a little to the average of two neighbours that makes it a
 string, more the higher the note, and a note goes round /Pitch times a
-second, so high notes die much sooner than /Length says. Measured at 44.1
-and 48 kHz with the default /Length 1, the time for the sound to fall 20
-dB: about 0.25 s at 330 Hz, 0.15 s at 1 kHz, 85 ms at 2 kHz, 35 ms at 3
-kHz, and 15 to 20 ms from 4 kHz up, a tick with a pitch rather than a
-note. The loss goes with /Pitch over the sample rate, so at a low rate
-it starts lower (at 8 kHz, a 1 kHz pluck is as short as a 6 kHz one at
-48 kHz). For a ringing note above about 2 kHz use `chime` or `tone`.
+second, so high notes die much sooner than /Length says. Measured with
+the default /Length 1, the time from the loudest moment until the sound
+(its level over 1 ms) first falls 20 dB below it: at 44.1 and 48 kHz
+about 75 ms at 2 kHz, 30 ms at 3 kHz, 12 to 15 ms at 4 kHz and 8 to 14
+ms above, a tick with a pitch rather than a note. The loss goes with
+/Pitch over the sample rate, so at a lower rate it starts lower: at
+22.05 kHz a 2 kHz pluck falls 20 dB in 23 ms, and at 8 kHz a 1 kHz one
+in 20 ms. For a ringing note above about 2 kHz use `chime` or `tone`.
 
 **Noise and `/Seed`.** `click`, `tick`, `thud`, `knock`, `pluck` and
 `whoosh` are made with noise (`click` and `whoosh` all of it; the strike
