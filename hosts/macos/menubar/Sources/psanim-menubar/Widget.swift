@@ -166,7 +166,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         }
         if soundOut != nil || oscOut != nil, mutes.isMuted(config.name) {
             muted = true
-            log("psanim-menubar: \(config.name): sound muted (remembered; Mute Sound in its menu turns it back on)")
+            psanim_menubar.log("psanim-menubar: \(config.name): sound muted (remembered; Mute Sound in its menu turns it back on)")
         }
         buildPanel()
         if let bar {
