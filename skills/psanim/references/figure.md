@@ -50,6 +50,31 @@ His film is 32 seconds long and loops cleanly at tempos that are
 multiples of 15 bpm. Give him a box about as wide as it is tall. He still
 reads as a face at about 100 pixels.
 
+## His backing dancers, ready-made
+
+The catalog's `/dancers` is the troupe from twiddle's pets visualizer: a
+kitty with a flower, a bunny with a bow, a floppy-eared puppy, a frog, a
+bear and a chick, in a row on the rig below. They keep Twiddle's rule
+(a step only on a real beat, asleep with a z and still without one) and
+take his beat params (`/Tempo /From /Until /Accents /Level /Beat
+/Period`), so one dictionary drives both in step. `/Pets` picks who
+dances and in what order; `/Ripple 0.07` sends each step down the row as
+a wave. The canvas is 140 units wide a pet and 200 high.
+
+```postscript
+%!PS
+<< /Size [960 360] /Duration 6 /FPS 30 /Background [0.11 0.07 0.06] >> animation
+/beat << /Tempo 120 /Until 4 >> def
+/tw /twiddle << /Params beat >> instance
+/left /dancers << /Params << /Tempo 120 /Until 4 /Pets [/bunny /frog] >> >> instance
+/right /dancers << /Params << /Tempo 120 /Until 4 /Pets [/chick /bear] >> >> instance
+/scene {
+  /left << /Box [50 40 280 200] /After /hold >> place
+  /tw << /Box [330 0 300 300] /After /hold >> place
+  /right << /Box [630 40 280 200] /After /hold >> place
+} def
+```
+
 ## Your own: the rig
 
 | word | gives |

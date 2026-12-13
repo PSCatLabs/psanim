@@ -217,6 +217,44 @@ End credits rolling upward at a steady speed: headings, roles beside names, cent
 | /Settle | `0.12` | fraction of the box's height over which the roll slows to its stop (0 for none) |
 | /Theme | `/inherit` | a theme name (/paper /dusk ..), or /inherit for the movie's |
 
+## `/dancers`: Backing dancers
+
+Twiddle's backing dancers: a kitty, a bunny, a puppy, a frog, a bear and a chick dancing in a row to a real beat (a tempo, an event track or the audio feed), in step or in a wave, and asleep with a z when the music stops. They take Twiddle's beat params, so one dictionary drives both.
+
+840x200, 16.0 s, loops. `/x /dancers component`, then `/x << /Box [..] >> place`.
+
+| Param | Default | Meaning |
+|---|---|---|
+| /Accents | `[1 0.5 0.8 0.5]` | loudness of beat after beat, cycled, times /Level |
+| /Beat | `/none` | an event track to dance to instead of the tempo (/beat, via --signals); /audio: the audio feed's beats (pkaudio) |
+| /From | `0` | seconds into their clock when the tempo's music starts (asleep before) |
+| /Level | `0.9` | loudness 0..1, or a signal name to read it from (/level) |
+| /Period | `0.5` | with /Beat: about how long a beat is, in seconds |
+| /Pets | `[/kitty /bunny /puppy /frog /bear /chick]` | who dances, left to right: /kitty /bunny /puppy /frog /bear /chick (a name not among them is left out) |
+| /Ripple | `0` | seconds each pet's step comes after the one on its left (0: all together; 0.07 a wave); to a tempo or the audio feed, not an event track |
+| /Tempo | `120` | beats a minute, from their clock; 0 is no music |
+| /Until | `0` | seconds into their clock when the tempo's music stops (0: it never does) |
+
+## `/dashboard`: Dashboard
+
+A grid of dashboard panels (stat tiles, gauges, counters, lamps, time series, horizon charts, or any component), each instanced at the shape of its cell, under an optional title, on the theme's ground or over your own picture.
+
+960x540, 12.0 s, loops. `/x /dashboard component`, then `/x << /Box [..] >> place`.
+
+| Param | Default | Meaning |
+|---|---|---|
+| /Cols | `3` | panels across |
+| /Duration | `12` | seconds before it loops |
+| /Gap | `12` | units between panels |
+| /Ground | `true` | true paints the theme's background behind it; false lets your picture show |
+| /Height | `540` | its height in units |
+| /Margin | `16` | units round the grid |
+| /Panels | `[...]` | the panels, row by row from the top left: [/entry << params >>] or [/entry << params >> << place opts >>] |
+| /Rows | `0` | panels down (0: as many as the panels need) |
+| /Theme | `null` | a theme name for it and every panel that names none, or null for the movie's own |
+| /Title | `()` | a heading over the grid; () for none |
+| /Width | `960` | its width in units: give it the shape of the box it is placed in |
+
 ## `/dotmatrix`: Dot-matrix printer
 
 A dot-matrix printer on tractor-feed paper: the head sweeps across laying down each character's dot columns as it passes, both ways if you like, the paper steps up a line at a time, the ribbon is faintly uneven, and the page tears off at its perforation. Draft or near-letter quality, green-bar or plain paper, and sideways banners.

@@ -1293,6 +1293,7 @@ fn theme_given_as_text_selects_the_theme() {
         "counter",
         "horizon",
         "timeseries",
+        "dashboard",
     ] {
         let mut opts = Options::default();
         opts.params
@@ -1587,4 +1588,201 @@ fn a_style_param_names_a_known_style_and_never_runs_another_word() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---- /dancers -------------------------------------------------------------------
+
+/// A movie with the backing dancers placed with these params, and its signals.
+fn dancers(params: &str, csv: Option<&str>) -> Movie {
+    let src = format!(
+        "<< /Size [420 200] /Duration 12 /FPS 10 /Background [0 0 0] >> animation
+         /d /dancers << /Params << /Pets [/kitty /frog /chick] {params} >> >> instance
+         /scene {{ /d << /After /hold >> place }} def"
+    );
+    let mut opts = Options::default();
+    if let Some(csv) = csv {
+        opts.signals = psanim::Signals::from_csv(csv).unwrap();
+    }
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn dancers_dance_only_to_music_and_sleep_still_without_it() {
+    let mut m = dancers("", None);
+    assert_ne!(frame_at(&mut m, 1.1), frame_at(&mut m, 1.3));
+    for p in ["/Tempo 0", "/Beat /beat", "/Beat (beat)", "/From 20"] {
+        let mut m = dancers(p, None);
+        let a = frame_at(&mut m, 1.0);
+        assert_eq!(a, frame_at(&mut m, 2.7), "{p}: asleep should be still");
+        assert_eq!(a, frame_at(&mut m, 9.0), "{p}: asleep should be still");
+    }
+    // When the music stops they settle, then are asleep and still.
+    let mut m = dancers("/Until 4", None);
+    assert_ne!(frame_at(&mut m, 3.1), frame_at(&mut m, 3.3));
+    assert_eq!(frame_at(&mut m, 6.0), frame_at(&mut m, 9.0));
+    // An event track is a beat too.
+    let csv = "t,level,beat!\n0,0.9,x\n0.5,0.5,x\n1,0.9,x\n1.5,0.5,x\n2,0.9,x\n2.5,0.5,x\n";
+    let mut m = dancers("/Beat /beat /Level /level", Some(csv));
+    assert_ne!(frame_at(&mut m, 1.1), frame_at(&mut m, 1.3));
+    assert_eq!(frame_at(&mut m, 6.0), frame_at(&mut m, 9.0));
+    // An event track says only when its last event was, so its pets step
+    // together whatever /Ripple says.
+    let mut r = dancers("/Beat /beat /Level /level /Ripple 0.07", Some(csv));
+    for t in [1.02, 1.3, 2.05, 4.0] {
+        assert_eq!(frame_at(&mut m, t), frame_at(&mut r, t), "at {t}");
+    }
+    // A ripple puts each pet a little after the one on its left.
+    assert_ne!(
+        frame_at(&mut dancers("", None), 1.1),
+        frame_at(&mut dancers("/Ripple 0.07", None), 1.1)
+    );
+}
+
+/// The right half of a frame, as rows of pixels.
+fn right_half(f: &[u8], width: usize) -> Vec<u8> {
+    f.chunks(width * 4)
+        .flat_map(|row| row[width * 2..].to_vec())
+        .collect()
+}
+
+#[test]
+fn a_rippling_dancer_waits_for_its_own_first_beat() {
+    // Two pets, the second 2 s behind the first: it is asleep and still
+    // until its first beat arrives at 2 s, then dances.
+    let mut m = dancers("/Pets [/frog /bear] /Ripple 2", None);
+    let w = m.meta().pixel_width as usize;
+    let half = |m: &mut Movie, t| right_half(&frame_at(m, t), w);
+    let asleep = half(&mut m, 0.6);
+    assert_eq!(asleep, half(&mut m, 1.2), "asleep before its first beat");
+    assert_eq!(asleep, half(&mut m, 1.9), "asleep before its first beat");
+    assert_ne!(half(&mut m, 3.1), half(&mut m, 3.3), "dancing after it");
+}
+
+#[test]
+fn dancers_are_the_pets_named_one_slot_each() {
+    let width = |pets: psanim::Param| {
+        let mut o = Options::default();
+        o.params.insert("Pets".into(), pets);
+        Movie::load(catalog::source("dancers").unwrap(), &o)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .meta()
+            .width
+    };
+    use psanim::Param::{Array, Name, Text};
+    assert_eq!(width(Array(vec![Name("frog".into())])), 140);
+    // Text is a name; a name not in the troupe, or anything else, is left out.
+    let mixed = Array(vec![
+        Text("kitty".into()),
+        Name("quit".into()),
+        Name("bear".into()),
+    ]);
+    assert_eq!(width(mixed), 280);
+    // Nobody named: the frog alone.
+    assert_eq!(width(Array(vec![])), 140);
+    assert_eq!(width(Name("scene".into())), 140);
+}
+
+#[test]
+fn dancers_and_twiddle_dance_to_one_beat_together() {
+    let src = "<< /Size [600 200] /Duration 6 /FPS 10 /Background [0 0 0] >> animation
+         /beat << /Tempo 120 /Until 3 >> def
+         /tw /twiddle << /Params beat >> instance
+         /d /dancers << /Params beat >> instance
+         /scene { /tw << /Box [0 0 200 200] /After /hold >> place
+                  /d << /Box [200 0 400 100] /After /hold >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(frame_at(&mut m, 1.1), frame_at(&mut m, 1.3));
+    assert_eq!(frame_at(&mut m, 5.0), frame_at(&mut m, 5.9));
+}
+
+// ---- /dashboard -----------------------------------------------------------------
+
+fn dashboard(params: &str) -> Result<Movie, String> {
+    let src = format!(
+        "<< /Size [800 400] /Duration 12 /FPS 10 /Background /transparent >> animation
+         /w /dashboard << /Params << /Width 800 /Height 400 {params} >> >> instance
+         /scene {{ /w << /After /hold >> place }} def"
+    );
+    Movie::load(&src, &Options::default()).map_err(|e| e.to_string())
+}
+
+/// Whether the part [x0, x1) x [y0, y1) of a frame (pixels, from the top
+/// left) has ink.
+fn ink_in(f: &psanim::Frame, x0: usize, x1: usize, y0: usize, y1: usize) -> bool {
+    let w = f.width as usize;
+    f.premultiplied
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .any(|(i, p)| (x0..x1).contains(&(i % w)) && (y0..y1).contains(&(i / w)) && p[3] > 0)
+}
+
+#[test]
+fn a_dashboard_puts_a_panel_in_each_cell_and_nothing_in_a_spare_one() {
+    let mut m = dashboard(
+        "/Ground false /Cols 2 /Panels [ [/stat << >>] [/gauge << >>] [(status) << >>] ]",
+    )
+    .unwrap();
+    let f = m.render_at(2.0).unwrap();
+    // cells 0, 1, 2 hold a panel, the fourth (bottom right) is empty
+    assert!(ink_in(&f, 40, 360, 40, 160), "top left");
+    assert!(ink_in(&f, 440, 760, 40, 160), "top right");
+    assert!(ink_in(&f, 40, 360, 240, 360), "bottom left");
+    assert!(!ink_in(&f, 420, 800, 210, 400), "the spare cell");
+    // a panel is made the shape of its cell: no bars, so the card reaches
+    // across the cell's whole width (16 margin, 12 gap)
+    assert!(ink_in(&f, 18, 24, 100, 110), "the card fills its cell");
+    assert!(ink_in(&f, 380, 386, 100, 110), "the card fills its cell");
+}
+
+#[test]
+fn a_dashboard_panel_names_a_component_and_runs_nothing() {
+    for name in ["(quit)", "/quit", "/scene"] {
+        let e = dashboard(&format!("/Panels [ [{name} << >>] ]"))
+            .err()
+            .unwrap_or_else(|| panic!("{name}: no error"));
+        assert!(e.contains("no component named"), "{name}: {e}");
+    }
+}
+
+#[test]
+fn a_dashboard_passes_its_theme_to_panels_that_name_none() {
+    let frame = |params: &str| {
+        let mut m = dashboard(params).unwrap();
+        frame_at(&mut m, 2.0)
+    };
+    let p = "/Ground false /Panels [ [/stat << >>] ]";
+    let paper = frame(&format!("{p} /Theme (paper)"));
+    assert_ne!(frame(p), paper);
+    assert_eq!(
+        paper,
+        frame("/Ground false /Panels [ [/stat << /Theme /paper >>] ] /Theme /paper")
+    );
+}
+
+#[test]
+fn dancers_listening_sleep_in_silence_so_a_live_host_can_too() {
+    let csv = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../widgets/visualizers/fixture/music.csv"),
+    )
+    .unwrap();
+    for ripple in [0.0, 0.07] {
+        let mut o = Options {
+            signals: psanim::Signals::from_csv(&csv).unwrap(),
+            ..Options::default()
+        };
+        o.params
+            .insert("Beat".into(), psanim::Param::Name("audio".into()));
+        o.params
+            .insert("Ripple".into(), psanim::Param::Number(ripple));
+        let mut m =
+            Movie::load(catalog::source("dancers").unwrap(), &o).unwrap_or_else(|e| panic!("{e}"));
+        // the fixture is silent from 28 s to 34 s
+        m.render_at(10.0).unwrap();
+        assert!(!m.unchanged_at(10.1), "/Ripple {ripple}: dancing");
+        m.render_at(32.0).unwrap();
+        assert!(m.unchanged_at(33.0), "/Ripple {ripple}: asleep and still");
+    }
 }
