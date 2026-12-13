@@ -9,8 +9,10 @@
 //!
 //! The pairing is by role first: a contour that winds the way the shape's
 //! largest one does is an outline, one that winds the other way is a hole,
-//! and holes only pair with holes, so a filled shape stays filled the same
-//! way (nonzero or even-odd) through the whole morph. Within a role the
+//! and holes only pair with holes, so at both ends a shape fills as itself
+//! (nonzero or even-odd), and no hole is turned into an outline on the way.
+//! Containment is not kept: a hole that shrinks about its own centre while
+//! its outline travels far can come out of it for a while. Within a role the
 //! pairs are the assignment of least total cost, the cost of a pair being
 //! how far its centres lie apart plus how much its sizes differ. A contour
 //! left without a partner shrinks to its own centre, or grows from it.

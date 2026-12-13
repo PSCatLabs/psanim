@@ -213,7 +213,10 @@ pairs them: an outline with an outline, a hole with a hole, each with the
 partner nearest in place and size, every pair turned to move least. A
 contour with no partner shrinks to its own centre, or grows from it, so
 an A (one hole) becomes a B (two) by growing the second hole. Fill with
-`fill` or `eofill`: holes stay holes all the way.
+`fill` or `eofill`: a hole never turns into an outline on the way. A
+contour left over shrinks or grows where it is, so when the shapes lie
+far apart a shrinking hole can be left behind by its moving outline for a
+while; morph shapes that overlap, as the letters below do.
 
 ```postscript
 %!PS
