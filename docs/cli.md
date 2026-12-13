@@ -25,7 +25,12 @@ working directory.
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
 Every command takes `--json` for a machine-readable result on stdout.
-Errors are JSON too in that mode, with `"ok": false`.
+Errors are JSON too in that mode, with `"ok": false`. The result is
+written as the command ends, so a caller reads stdout as it comes, or
+sends it to a file: one that waits for psanim to exit before it reads a
+pipe can wait forever, since psanim's last write waits for room in the
+pipe (on the Mac where #629 measured it, a pipe nobody reads holds 512
+bytes, and a render's result with `--audio` is longer).
 
 What the program prints (`=`, `==`, `print`, `pstack`) is shown by `frame`
 (on stderr) and `check`, and is `"printed"` in their JSON. At most 64 KB
@@ -271,7 +276,10 @@ ProRes are tagged BT.709 for the colour space, the primaries and the
 transfer, limited range (`ffprobe` says `bt709` for each; before #576 the
 primaries and transfer said `unknown`: ffmpeg 9.0.2, where this was
 measured, takes them from the frames, which carry none when made from
-RGB, over its `-color_primaries` and `-color_trc`). PNG frames
+RGB, over its `-color_primaries` and `-color_trc`). A WebM is tagged
+with the same primaries and transfer, limited range, and the colour
+space its pixels are made with, BT.601 (`ffprobe` says `smpte170m`; red
+is luma 81, not BT.709's 63; untagged before #629). PNG frames
 keep transparency, as do `webm-alpha`, `prores4444`, `ffv1`, APNG and WebP; MP4,
 WebM, GIF and `prores` are flattened onto the background colour (black
 when the background is transparent).

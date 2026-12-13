@@ -848,7 +848,8 @@ fn tool_list(cfg: &Config) -> Value {
                 "fps": {"type": "number", "minimum": 1, "maximum": 120, "description": "Override the frame rate."},
                 "crf": {"type": "integer", "minimum": 0, "maximum": 51, "description": "Video quality, lower is better."},
                 "audio": {"type": "string", "description": "A soundtrack inside the read roots, muxed into an .mp4, a .webm, ProRes or FFV1."},
-                "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."}
+                "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."},
+                "no_sounds": {"type": "boolean", "description": "Leave out the sounds the movie makes (`sound`): they are counted, never made or mixed (the command line's --no-sounds)."}
             }), &["out_path"], true),
             "annotations": {"title": "Start a render", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
         },
@@ -1706,6 +1707,7 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
                 "gif_dither",
                 "audio",
                 "audio_offset",
+                "no_sounds",
             ],
         ]
         .concat(),
@@ -1762,6 +1764,11 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
             return Err("audio_offset needs audio".into());
         }
         more.extend(["--audio-offset".to_string(), num_arg(o)]);
+    }
+    match args.get("no_sounds") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => more.push("--no-sounds".to_string()),
+        Some(_) => return Err("no_sounds must be true or false".into()),
     }
     more.extend(["-j".to_string(), cfg.threads.to_string()]);
 

@@ -10,7 +10,7 @@ movie) and the psanim MCP server, whose tools are the skill's loop:
 | `sheet` | Renders frames onto one labelled contact sheet and returns it as a PNG the agent looks at. |
 | `frame` | Renders one frame at time `t` (or index `frame`) as a PNG, with its coverage, bounding box and what the program printed. |
 | `api` | The vocabulary, or one word's stack effect and meaning. |
-| `start_render`, `render_status`, `render_result`, `cancel_render` | A render to `.mp4`, `.webm`, `.gif`, `.apng` or `.webp` (or, with `format`, alpha WebM, ProRes or lossless FFV1; `gif_colors` and `gif_dither` for a GIF) as a background job, for films longer than one tool call. Needs `ffmpeg` on `PATH`. |
+| `start_render`, `render_status`, `render_result`, `cancel_render` | A render to `.mp4`, `.webm`, `.gif`, `.apng` or `.webp` (or, with `format`, alpha WebM, ProRes or lossless FFV1; `gif_colors` and `gif_dither` for a GIF; `no_sounds` leaves out the sounds the movie makes) as a background job, for films longer than one tool call. Needs `ffmpeg` on `PATH`. |
 
 Every movie tool takes the program as `source` (its text) or `path` (a
 file), with optional `params`, `seed` and `signals`.

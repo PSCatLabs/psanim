@@ -808,9 +808,10 @@ fn colour_tags(out: &std::path::Path) -> String {
 
 /// An MP4 and a ProRes say BT.709 for the primaries and the transfer too,
 /// not only the colour space (#576), also after the sounds are added to
-/// the finished video by a copy.
+/// the finished video by a copy. A WebM says the same primaries and
+/// transfer, and the BT.601 matrix its pixels are made with (#629).
 #[test]
-fn mp4_and_prores_are_tagged_bt709() {
+fn videos_are_colour_tagged() {
     if !have_audio_tools() {
         eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
         return;
@@ -818,15 +819,38 @@ fn mp4_and_prores_are_tagged_bt709() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let silent = movie("tagged", &format!("{HEAD}{SCENE}"));
     let sounding = clicking("tagged_clicks", "/click sound");
-    for (ps, name, extra, mixed) in [
-        (&silent, "tagged.mp4", &[][..], false),
-        (&sounding, "tagged_mixed.mp4", &[][..], true),
-        (&silent, "tagged.mov", &["--format", "prores"][..], false),
+    let webm = "smpte170m|bt709|bt709";
+    for (ps, name, extra, mixed, want) in [
+        (&silent, "tagged.mp4", &[][..], false, "bt709|bt709|bt709"),
+        (
+            &sounding,
+            "tagged_mixed.mp4",
+            &[][..],
+            true,
+            "bt709|bt709|bt709",
+        ),
+        (
+            &silent,
+            "tagged.mov",
+            &["--format", "prores"][..],
+            false,
+            "bt709|bt709|bt709",
+        ),
         (
             &sounding,
             "tagged_mixed.mov",
             &["--format", "prores4444"][..],
             true,
+            "bt709|bt709|bt709",
+        ),
+        (&silent, "tagged.webm", &[][..], false, webm),
+        (&sounding, "tagged_mixed.webm", &[][..], true, webm),
+        (
+            &silent,
+            "tagged_alpha.webm",
+            &["--format", "webm-alpha"][..],
+            false,
+            webm,
         ),
     ] {
         let out = dir.join(name);
@@ -844,8 +868,47 @@ fn mp4_and_prores_are_tagged_bt709() {
             mixed,
             "{r}"
         );
-        assert_eq!(colour_tags(&out), "bt709|bt709|bt709", "{name}");
+        assert_eq!(colour_tags(&out), want, "{name}");
     }
+}
+
+/// A WebM's pixels are what its tags say (#629): pure red comes out of the
+/// encoder as BT.601's luma (81 in limited range), not BT.709's (63).
+#[test]
+fn webm_pixels_are_bt601() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let ps = movie(
+        "red_webm",
+        "<< /Size [64 48] /Duration 0.2 /FPS 10 /Background [1 0 0] >> animation\n\
+         /scene { } def",
+    );
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("red.webm");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        ps.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let o = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&out)
+        .args([
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let luma = o.stdout.first().copied().unwrap_or(0);
+    assert!((79..=83).contains(&luma), "red's luma is {luma}");
 }
 
 /// `render --no-sounds` leaves the movie's sounds out (#576): the file is

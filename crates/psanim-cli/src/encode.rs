@@ -1021,8 +1021,15 @@ fn ffmpeg_args(
             add(&mut args, &["-movflags", "+faststart"]);
         }
         Format::WebM | Format::WebMAlpha => {
+            // The tags say what the pixels are (#629): ffmpeg converts the
+            // RGB frames with the BT.601 matrix here (measured, 9.0.2: red
+            // is Y 81, not BT.709's 63), so the matrix is tagged smpte170m,
+            // with BT.709 primaries and transfer as the MP4's, on the
+            // frames as the MP4's are. The matrix tag leaves the
+            // conversion as it was: decoded frames are identical.
             let alpha = format == Format::WebMAlpha;
-            add(&mut args, &["-vf", if alpha { even_clear } else { even }]);
+            let pad = if alpha { even_clear } else { even };
+            add(&mut args, &["-vf", &format!("{pad},{tag_bt709}")]);
             add(&mut args, &["-c:v", "libvpx-vp9", "-b:v", "0"]);
             add(&mut args, &["-crf", &quality.unwrap_or(28).to_string()]);
             add(
@@ -1032,6 +1039,17 @@ fn ffmpeg_args(
             add(
                 &mut args,
                 &["-pix_fmt", if alpha { "yuva420p" } else { "yuv420p" }],
+            );
+            add(
+                &mut args,
+                &[
+                    "-colorspace",
+                    "smpte170m",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                ],
             );
         }
         Format::Gif => {
@@ -1359,7 +1377,7 @@ mod tests {
         // The one change since: the MP4's frames are tagged BT.709 (#576),
         // which tags the file and changes no pixel.
         let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,setparams=color_primaries=bt709:color_trc=bt709 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
-        let webm = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -c:v libvpx-vp9 -b:v 0 -crf 28 -row-mt 1 -deadline good -cpu-used 2 -pix_fmt yuv420p";
+        let webm = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,setparams=color_primaries=bt709:color_trc=bt709 -c:v libvpx-vp9 -b:v 0 -crf 28 -row-mt 1 -deadline good -cpu-used 2 -pix_fmt yuv420p -colorspace smpte170m -color_primaries bt709 -color_trc bt709";
         let gif =
             "-vf split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";
         let a0 = audio(0.0);
