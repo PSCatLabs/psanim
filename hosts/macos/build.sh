@@ -83,7 +83,9 @@ if [ "${1:-}" = "test" ]; then
   [ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = "$bundle_id" ]
   [ "$(plutil -extract LSUIElement raw -o - "$plist")" = true ]
   codesign --verify --strict --verbose=1 "$app"
-  codesign -dv "$app" 2>&1 | grep -q "^Identifier=$bundle_id\$" \
+  # Captured first: `grep -q` stopping early would fail the pipe (pipefail).
+  signed="$(codesign -dv "$app" 2>&1)"
+  grep -qx "Identifier=$bundle_id" <<<"$signed" \
     || { echo "build.sh: $app is not signed as $bundle_id" >&2; exit 1; }
   rm -rf "$root/target/menubar-selftest-app"
   "$app/Contents/MacOS/psanim-menubar" "$here/examples/selftest.json" \
