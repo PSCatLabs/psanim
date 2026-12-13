@@ -71,6 +71,9 @@ final class Widget: NSObject, NSPopoverDelegate {
     private(set) var muted = false
     private let mutes: Mutes
     private var soundStats = SoundStats()
+    /// How far the sounding surface's frames have taken the movie's cues:
+    /// one for all the surfaces (#684).
+    private let cueCursor = CueCursorBox()
 
     /// `deskIndex`: this widget's place among the desktop widgets.
     init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn,
@@ -184,6 +187,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             d.soundItems = { [weak self] in self?.soundMenuItems() ?? [] }
             d.surface.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
             d.surface.onCues = { [weak self] c in self?.playCues(c) }
+            d.surface.cueCursor = cueCursor
             desk = d
         }
     }
@@ -230,6 +234,9 @@ final class Widget: NSObject, NSPopoverDelegate {
             ? fullScreen?.surface ?? (popover.isShown ? panel : nil) ?? desk.flatMap { $0.hidden ? nil : $0.surface }
             : nil
         for s in [bar, panel, desk?.surface, fullScreen?.surface].compactMap({ $0 }) { s.soundOn = s === sounding }
+        // One cue cursor for every surface (#684): kept across a takeover,
+        // so no cue plays twice; afresh once sounding starts again.
+        if sounding == nil { cueCursor.cursor.reset() }
         if let bar, let w = item?.button?.window, w.occlusionState.contains(.visible) {
             bar.tick(now: now, elapsed: elapsed, signals: sig, log: log, audio: audioLog, wave: wave, events: events,
                      texts: txt)
@@ -621,6 +628,7 @@ final class Widget: NSObject, NSPopoverDelegate {
         f.onImage = { [weak self] _ in self?.updateStatus() }
         f.surface.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
         f.surface.onCues = { [weak self] c in self?.playCues(c) }
+        f.surface.cueCursor = cueCursor
         f.drawWhenOccluded = fullScreenWhenOccluded
         fullScreen = f
         onFullScreenChange?()
@@ -641,6 +649,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             p.onImage = { [weak self] img, _, err in self?.showPanel(img, err) }
             p.onSounds = { [weak self] s, t, i, k in self?.sounds(s, frameTime: t, interval: i, tickInterval: k) }
             p.onCues = { [weak self] c in self?.playCues(c) }
+            p.cueCursor = cueCursor
             p.pointerOnScreen = { [weak self] in
                 guard let v = self?.panelImage, let w = v.window, let size = v.image?.size else { return nil }
                 let box = w.convertToScreen(v.convert(v.bounds, to: nil))

@@ -74,6 +74,18 @@
         [0.25, ["d@0.1875"]],
         [0.375, ["b@0.5"]]
       ]
+    },
+    {
+      "what": "a frame a little behind the last (less than an interval: another surface's, taking over) takes none the last took and goes on (#684)",
+      "loop": true,
+      "interval": 0.25,
+      "frames": [
+        [0, ["a@0", "d@0.1875"]],
+        [0.25, ["b@0.5"]],
+        [0.125, []],
+        [0.5, []],
+        [0.75, ["c@0.875", "a@1"]]
+      ]
     }
   ]
 }
