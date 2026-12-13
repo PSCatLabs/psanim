@@ -586,10 +586,10 @@ unknown voice or a rate out of range is an error.
 rises from the axis's pitch and holds its bar's note (`barsound.ps`).
 
 The thud, tick, whoosh, chime, tone and glide are the demo's
-`cue_demo.py` recipes (the glide's attack, swell and release, #622, and
-the tone's attack and release, #628, turn smoothly where the demo's
-ramps were straight: a straight ramp's corner is a faint broadband
-tick); `click`, `knock` (the modes of a struck wooden
+`cue_demo.py` recipes (the glide's attack, swell and release, #622,
+the tone's attack and release, #628, and the chime's 2.5 ms attack,
+#637, turn smoothly where the demo's ramps were straight: a straight
+ramp's corner is a faint broadband tick); `click`, `knock` (the modes of a struck wooden
 bar) and `pluck` (Karplus-Strong, its all-pass tuned at the note itself,
 measured within 3 cents up to 2 kHz) are new.
 

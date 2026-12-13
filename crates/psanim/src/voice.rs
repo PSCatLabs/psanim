@@ -523,7 +523,9 @@ fn pluck(sr: f64, pitch: f64, length: f64, seed: u64) -> Vec<f64> {
 
 fn chime(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
     // cue_demo.py: (0.6 sin(2πft)e^(−2.5t) + 0.3 sin(2π2ft)e^(−4t)
-    // + 0.15 sin(2π3ft)e^(−6t))·min(1, 400t), the last 0.4 s fading out.
+    // + 0.15 sin(2π3ft)e^(−6t))·min(1, 400t), the last 0.4 s fading out,
+    // but the 2.5 ms attack turns on a smootherstep, as `tone`'s does
+    // (#637): the straight one's corners were the chime's loudest tick.
     let n = samples(sr, length);
     let release = samples(sr, (length * 0.22).min(0.4));
     let partials = [(0.6, 1.0, 2.5), (0.3, 2.0, 4.0), (0.15, 3.0, 6.0)];
@@ -537,7 +539,7 @@ fn chime(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
                     v += a * sin2pi(f * t) * exp(-d * t);
                 }
             }
-            v * attack(i, sr, 1.0 / 400.0) * fade_out(i, n, release)
+            v * smoother(attack(i, sr, 1.0 / 400.0)) * fade_out(i, n, release)
         })
         .collect()
 }
@@ -1187,6 +1189,40 @@ mod tests {
             assert!(
                 k < 4.0,
                 "tone {pitch} Hz for {length} s at {rate}: fourth difference {k:.1} times a sine's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chime_has_no_corner_to_tick_at() {
+        // #637: the 2.5 ms attack's two ends. The chime's own ringing has
+        // a large fourth difference (its third partial), so the attack's
+        // first 6 ms are measured against the next 44 ms of the note: a
+        // smooth attack is no sharper than the ringing (1.0 to 1.07), the
+        // straight one's corner was 1.5 to 14 times it.
+        for (rate, pitch, length) in [
+            (48000, 880.0, 1.8),
+            (44100, 880.0, 1.8),
+            (48000, 660.0, 2.5),
+            (48000, 1175.0, 1.2),
+            (48000, 1568.0, 1.2),
+            (48000, 523.25, 0.6),
+        ] {
+            let o = VoiceOptions {
+                pitch: Some(pitch),
+                length: Some(length),
+                ..Default::default()
+            };
+            let x = rendered("chime", &o, rate);
+            let d4 = |w: &[f64]| (w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4]).abs();
+            let sr = f64::from(rate);
+            let (a, b) = (samples(sr, 0.006), samples(sr, 0.05));
+            let attack = x[..a + 4].windows(5).map(d4).fold(0.0f64, f64::max);
+            let ringing = x[a..b].windows(5).map(d4).fold(0.0f64, f64::max);
+            let k = attack / ringing;
+            assert!(
+                k < 1.2,
+                "chime {pitch} Hz for {length} s at {rate}: the attack's fourth difference is {k:.2} times the ringing's"
             );
         }
     }
