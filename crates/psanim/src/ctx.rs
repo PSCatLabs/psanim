@@ -146,6 +146,8 @@ pub(crate) struct Ctx {
     /// its body is done. Kept here, not on the operand stack, so the body
     /// runs with the caller's operands on top.
     pub pending: Vec<LayerEnd>,
+    /// Each open `softclip`, innermost last (#32).
+    pub soft: Vec<SoftClip>,
     /// Each `faded` / `blended` running its body as a transparency group
     /// (because one was open around it), innermost last.
     pub fades: Vec<FadeGroup>,
@@ -337,6 +339,16 @@ pub(crate) struct LayerEnd {
     pub who: &'static str,
 }
 
+/// An open `softclip`: how to soften the mask its path paints, and the
+/// mask once painted.
+#[derive(Clone, Debug)]
+pub(crate) struct SoftClip {
+    pub edge: crate::raster::SoftEdge,
+    /// Keep what lies outside the path rather than inside.
+    pub outside: bool,
+    pub mask: Option<ClipMask>,
+}
+
 /// A `faded` or `blended` run as a transparency group: who it is, and the
 /// group it opened, to check at its end that the body left that group the
 /// innermost one (see `crate::groups`).
@@ -378,6 +390,7 @@ impl Ctx {
             canvas: Canvas::Fresh,
             layers: Vec::new(),
             pending: Vec::new(),
+            soft: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
             text_moves: Vec::new(),
@@ -740,6 +753,10 @@ impl Ctx {
         }
         let ends: Vec<LayerEnd> = std::mem::take(&mut self.pending);
         for m in ends.into_iter().filter_map(|e| e.clip) {
+            self.recycle_mask(m);
+        }
+        let soft: Vec<SoftClip> = std::mem::take(&mut self.soft);
+        for m in soft.into_iter().filter_map(|s| s.mask) {
             self.recycle_mask(m);
         }
         self.poses.clear();

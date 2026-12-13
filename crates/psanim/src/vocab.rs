@@ -1150,7 +1150,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             // Room for the blur's fringe around the box (#418).
             let reach = raster::motion_reach(pose.blur * px, w, h);
             let wiped = pose.wipe != [0.0, 0.0, 1.0, 1.0];
-            let src = if wiped {
+            // A feathered wipe (#32) spreads its edges over the box widened
+            // by the feather, so the fade is wholly outside the drawing at
+            // 0 and at 1: the drawing is gone at the start and whole at
+            // the end, as at rest.
+            let feather = if wiped { pose.feather * px } else { 0.0 };
+            let src = if wiped && feather > 0.0 {
+                let g = feather / 2.0;
+                let (fw, fh) = (bw + feather, bh + feather);
+                (
+                    x0 - g + pose.wipe[0] * fw,
+                    y1 + g - pose.wipe[3] * fh,
+                    x0 - g + pose.wipe[2] * fw,
+                    y1 + g - pose.wipe[1] * fh,
+                )
+            } else if wiped {
                 (
                     x0 + pose.wipe[0] * bw,
                     y1 - pose.wipe[3] * bh,
@@ -1193,6 +1207,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     opacity: pose.alpha,
                     src,
                     clip,
+                    feather,
                 },
             );
             // The text the body drew is where the layer put it (#447).
