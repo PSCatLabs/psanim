@@ -125,13 +125,7 @@
           /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
           dup stringwidth pop dup 14 le {                                          % in the cup, if it fits
             /label .pc 2 div .x exch sub .y 3 add moveto show
-          } {                                                                      % else on a plate under it
-            /.w exch 5 add def
-            /screen .pc .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr fill
-            .lit { /lit } { .p /Role get /start eq { /start } { /cup } ifelse } ifelse .pc
-            0.8 setlinewidth .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr stroke
-            .lit { /lit } { /label } ifelse .pc .w 5 sub 2 div .x exch sub .y 9 sub moveto show
-          } ifelse
+          } { pop pop } ifelse                                                     % else .pkplates, later
         } if
         .p /Role get /out eq {                                                     % the drain
           /drain .pc .p /Box get aload pop pop 3 1 roll 1 add exch 4 add exch 3 -1 roll 8 sub 8 3 .pkrr fill
@@ -288,6 +282,27 @@
   /overlay { pop } bind
 >> def
 /.pkslots [/cabinet /lamps /walls /pockets /pins /feature /balls /tray /counter /launcher /header /hammer /overlay] def
+
+% m .pkplates -    the default cup's label too wide for its floor, on a plate under the cup:
+% drawn after /balls, so the payouts that fly down out of the cup pass behind it
+/.pkplates {
+  begin
+    Pockets { /.p exch def
+      .p /Cup known {
+        .p /Cup get aload pop /.y exch def /.x exch def /.i .p /Index get def
+        /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
+        dup stringwidth pop dup 14 gt {
+          /.lit World .i worldpocketage 0.6 lt World .i worldpocketcount 0 gt and def
+          /.w exch 5 add def
+          /screen .pc .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr fill
+          .lit { /lit } { .p /Role get /start eq { /start } { /cup } ifelse } ifelse .pc
+          0.8 setlinewidth .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr stroke
+          .lit { /lit } { /label } ifelse .pc .w 5 sub 2 div .x exch sub .y 9 sub moveto show
+        } { pop pop } ifelse
+      } if
+    } forall
+  end
+} bind def
 
 % -------------------------------------------------------------- the machine
 % spec pachinkonew m
@@ -605,7 +620,10 @@
 /pachinkoscene {
   /mousedown hassignal { /mousedown signal pop } if
   /click eventcount pop                                      % read here too: the Mac's desktop routes presses by reads
-  .pkslots { gsave 1 setlinejoin 1 setlinecap 1 index exch .pkslot grestore } forall
+  .pkslots { gsave 1 setlinejoin 1 setlinecap 2 copy .pkslot grestore
+    /balls eq { dup /Skin get /pockets get .pkskin /pockets get eq {         % the default cups' plates
+      gsave 1 setlinejoin 1 setlinecap dup .pkplates grestore } if } if
+  } forall
   pop
 } bind def
 
