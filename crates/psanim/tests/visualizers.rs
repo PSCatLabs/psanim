@@ -222,6 +222,24 @@ fn ink_does_not_colour_a_change_of_level() {
     );
 }
 
+/// A quiet note's small bloom goes sooner than a big one (#566), so the
+/// quiet passage's dots are gone by the time ink's page stills in the
+/// silence (2.2 s in), instead of staying on it as specks: the still page
+/// is the paper.
+#[test]
+fn ink_leaves_no_specks_through_a_silence() {
+    let path = root().join("widgets/visualizers/ink.ps");
+    let mut m = load_visualizer(&path, false, None, fixture());
+    let f = m.render_at(31.0).unwrap();
+    let px = f.premultiplied;
+    let paper = [px[0], px[1], px[2]];
+    let marked = px
+        .chunks(4)
+        .filter(|p| (0..3).any(|c| p[c].abs_diff(paper[c]) > 4))
+        .count();
+    assert_eq!(marked, 0, "pixels off the paper in the silence");
+}
+
 /// Without a producer of waveforms (the browser's feed, an analyzer that
 /// gives none), the banks read 128 zeros, `hassignal` says they are absent,
 /// and the frame sleeps; set as a host sets them, they are present, and a

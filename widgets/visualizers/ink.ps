@@ -5,8 +5,10 @@
 % and violet; higher, cool: indigo and teal), its size the level then, so
 % a quiet note leaves a small dot. A bloom spreads over its first half
 % second, feathers at the edge, and dries lighter, the pigment pooling in a
-% darker rim as it goes; old ink fades away over six seconds, so the page
-% never fills. It is psanim's own look: no twiddle original.
+% darker rim as it goes; old ink fades away over six seconds (a quiet
+% note's dot in two), so the page never fills, and a silence after a quiet
+% passage leaves the paper clean. It is psanim's own look: no twiddle
+% original.
 %
 % Reads (docs/audio.md): audio.level and audio.band.0-15, at the moment of
 % each beat, and pkaudio's beats.
@@ -184,8 +186,13 @@ ifelse
   /bc exch def /blv exch def /bage exch def /bn exch def
   /grow 1 2.71828 bage 0.3 div neg exp sub def          % spreading, 0 to 1
   /wet 2.71828 bage 1.1 div neg exp def                 % wet, 1 to 0
-  % old ink goes; a new drop lands over two frames, not one
-  /fade 1 bage inklife 0.3 mul inklife smooth sub  bage 0.07 div 1 min mul def
+  % old ink goes; a new drop lands over two frames, not one. A small drop
+  % dries and goes sooner: a quiet note's dot lasts a little over 2 s, not
+  % 6 (#566), so it does not stay on the page as a speck through a silence
+  % (the clock stops 2.2 s into one, QuietFor). It is the clock that ages
+  % it, so nothing comes back when the sound does.
+  /blife inklife 0.35 0.65 blv 0.5 div 1 min mul add mul def
+  /fade 1 bage blife 0.3 mul blife smooth sub  bage 0.07 div 1 min mul def
   /bfull 2 blv 1.5 exp 30 mul add def            % its radius once spread
   /br bfull 0.3 0.7 grow mul add mul def
   /wob 0.02 0.05 grow mul add def
