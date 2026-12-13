@@ -244,10 +244,17 @@ public final class VoiceBuffer: @unchecked Sendable {
 /// audio thread allocates or frees: each voice's buffer is retained when
 /// it is scheduled, and the audio thread hands a voice that is over (or
 /// gave way) back under the same lock, to be released by `collect`.
+/// Nothing it plays stops on a step (#637): a voice that gives way fades
+/// out, and a mute glides the whole mix to silence, each over
+/// `volumeRamp` on a smootherstep.
 public final class SoundMixer: @unchecked Sendable {
     /// At most this many voices sound at once; a new one takes the place
-    /// of the voice that started first.
+    /// of the voice that started first, which fades out over `volumeRamp`
+    /// (one that has not sounded yet is dropped).
     public static let maxVoices = 32
+    /// Voices that gave way and are still fading, beyond the 32; one more
+    /// is cut at once (it takes 32 voices giving way within 10 ms).
+    public static let maxFading = 32
     /// Voices handed over and not yet taken; more are dropped.
     public static let maxPending = 256
     /// Voices over and not yet handed back; more are kept (leaked) rather
@@ -272,11 +279,17 @@ public final class SoundMixer: @unchecked Sendable {
         var pos: Int
         var left: Float
         var right: Float
+        /// Samples left of its fade out once it gave way; 0: not fading.
+        var fade = 0
     }
 
     private struct Shared {
         var pending: [Voice] = []
         var volume: Float = 1
+        var muted = false
+        /// The host time the mix has been exact silence from (the gain at
+        /// 0 and its glide over); nil while it may sound.
+        var silentFrom: Double?
         var dropped = 0
         var timing = MixTiming()
         /// The newest render's frames and how far ahead of now it was heard.
@@ -323,6 +336,7 @@ public final class SoundMixer: @unchecked Sendable {
     private var rampTo: Float = 1
     private var rampPos = 0
     private let rampLength: Int
+    private var silentAt: Double?
     /// The audio thread's own, handed over when it next gets the lock.
     private var timing = MixTiming()
     private let done: UnsafeMutablePointer<Unmanaged<VoiceBuffer>>
@@ -342,7 +356,7 @@ public final class SoundMixer: @unchecked Sendable {
         rampLength = max(1, Int((rate * Self.volumeRamp).rounded()))
         rampPos = rampLength
         taken = .allocate(capacity: Self.maxPending)
-        playing = .allocate(capacity: Self.maxVoices)
+        playing = .allocate(capacity: Self.maxVoices + Self.maxFading)
         done = .allocate(capacity: Self.maxDone)
     }
 
@@ -400,8 +414,8 @@ public final class SoundMixer: @unchecked Sendable {
         }
     }
 
-    /// How long a change of volume takes, in seconds: as the web host's
-    /// fade (#579).
+    /// How long a change of volume, a mute and a voice that gives way
+    /// take to fade, in seconds: as the web host's fade (#579).
     public static let volumeRamp = 0.01
 
     /// The mix's gain, 0 to 1. Any thread. It glides there over
@@ -410,6 +424,21 @@ public final class SoundMixer: @unchecked Sendable {
     public func setVolume(_ v: Double) {
         shared.withLockUnchecked { $0.volume = Float(min(1, max(0, v))) }
     }
+
+    /// Muted, the mix glides to exact silence over `volumeRamp` from the
+    /// next buffer (`SoundOut.stop` waits for it); unmuted, back to the
+    /// volume. Voices play on meanwhile, unheard. Any thread.
+    public func mute(_ on: Bool) {
+        // What the audio thread said of silence predates this: forgotten
+        // until its next buffer says again, so `stop` never halts on a
+        // silence from before an unmute.
+        shared.withLockUnchecked { $0.muted = on; $0.silentFrom = nil }
+    }
+
+    /// The host time from which the mix is exact silence (the gain is 0
+    /// and its glide there is over), as the audio thread said at its last
+    /// buffer; nil while it may sound.
+    public var silentFrom: Double? { shared.withLockUnchecked { $0.silentFrom } }
 
     /// Voices dropped since the last call because too many were pending.
     public func takeDropped() -> Int {
@@ -463,7 +492,8 @@ public final class SoundMixer: @unchecked Sendable {
             doneCount -= room
             s.leaked += leaked
             leaked = 0
-            return (k, s.volume)
+            s.silentFrom = silentAt
+            return (k, s.muted ? 0 : s.volume)
         }) {
             n = k
             if vol != rampTo {
@@ -486,13 +516,24 @@ public final class SoundMixer: @unchecked Sendable {
             }
             let offset = max(0, raw)
             let p = Playing(owner: v.owner, base: v.base, count: v.count, pos: -offset, left: v.left, right: v.right)
-            if playingCount < Self.maxVoices {
+            var sounding = 0
+            var oldest = -1
+            for j in 0..<playingCount where playing[j].fade == 0 {
+                sounding += 1
+                if oldest < 0 || playing[j].pos > playing[oldest].pos { oldest = j }
+            }
+            if sounding < Self.maxVoices {
+                playing[playingCount] = p
+                playingCount += 1
+            } else if playing[oldest].pos > 0 && playingCount < Self.maxVoices + Self.maxFading {
+                // The voice furthest through (the first to start) gives
+                // way: it fades out from this buffer's first sample (#637:
+                // cut, it clicked), beside the new one.
+                playing[oldest].fade = rampLength
                 playing[playingCount] = p
                 playingCount += 1
             } else {
-                // The voice furthest through (the first to start) gives way.
-                var oldest = 0
-                for j in 1..<playingCount where playing[j].pos > playing[oldest].pos { oldest = j }
+                // Not sounded yet (nothing to cut), or no room to fade.
                 finish(playing[oldest].owner)
                 playing[oldest] = p
             }
@@ -501,18 +542,35 @@ public final class SoundMixer: @unchecked Sendable {
         while j < playingCount {
             var p = playing[j]
             let start = max(0, -p.pos)
+            var faded = false
             if start < frames {
                 let from = p.pos + start
-                let m = min(frames - start, p.count - from)
+                var m = min(frames - start, p.count - from)
                 let gl = p.left, gr = p.right
-                for i in 0..<m {
-                    let s = p.base[from + i]
-                    left[start + i] += s * gl
-                    right[start + i] += s * gr
+                if p.fade > 0 {
+                    // Fading (it has sounded, so `start` is 0): the gain
+                    // falls on a smootherstep to exactly 0 at the fade's
+                    // last sample.
+                    m = min(m, p.fade)
+                    let len = Double(rampLength)
+                    for i in 0..<m {
+                        let g = Float(Self.smoother(Double(p.fade - 1 - i) / len))
+                        let s = p.base[from + i] * g
+                        left[start + i] += s * gl
+                        right[start + i] += s * gr
+                    }
+                    p.fade -= m
+                    faded = p.fade == 0
+                } else {
+                    for i in 0..<m {
+                        let s = p.base[from + i]
+                        left[start + i] += s * gl
+                        right[start + i] += s * gr
+                    }
                 }
             }
             p.pos += frames
-            if p.pos >= p.count {
+            if p.pos >= p.count || faded {
                 finish(p.owner)
                 playingCount -= 1
                 playing[j] = playing[playingCount]
@@ -535,6 +593,13 @@ public final class SoundMixer: @unchecked Sendable {
             left[i] = min(1, max(-1, left[i] * volume))
             right[i] = min(1, max(-1, right[i] * volume))
             i += 1
+        }
+        // Silent from the first sample at a gain of exactly 0, for
+        // `SoundOut.stop`: heard at `time` plus that many samples.
+        if volume == 0 {
+            if silentAt == nil { silentAt = time + Double(i) / rate }
+        } else {
+            silentAt = nil
         }
         let vol = volume
         while i < frames {
@@ -675,6 +740,10 @@ public final class SoundOut: @unchecked Sendable {
     public private(set) var idle = false
     /// Bumped to cancel the idle check that is waiting.
     private var idleCheck = 0
+    /// `stop` waits for the mix to glide to silence before it halts the
+    /// engine; bumped to cancel that wait (`start`, `halt`).
+    private var stopping = false
+    private var stopCheck = 0
     private let idleAfter: Double
     /// Main thread and queue: when the last voice is over.
     private let busy = OSAllocatedUnfairLock(initialState: SoundIdle(now: 0))
@@ -707,12 +776,20 @@ public final class SoundOut: @unchecked Sendable {
     }
 
     /// Started and not stopped, paused for idleness or not.
-    public var running: Bool { engine != nil }
+    public var running: Bool { engine != nil && !stopping }
 
     /// Start on the default output; nil once it runs, else why not.
+    /// Started again while `stop` waits, the mix glides back up.
     @discardableResult
     public func start() -> String? {
         wanted = true
+        if stopping {
+            stopping = false
+            stopCheck += 1
+            queue.sync { self.mixer }?.mute(false)
+            // An idle check that came meanwhile gave up: look again.
+            if engine != nil, !idle { scheduleIdleCheck() }
+        }
         guard engine == nil else { return nil }
         let why = startOnce()
         lastWhy = why
@@ -807,7 +884,7 @@ public final class SoundOut: @unchecked Sendable {
         let mine = idleCheck
         let wait = busy.withLock { $0.nextCheck(from: Self.hostNow(), after: idleAfter) }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            guard let self, mine == self.idleCheck, let engine = self.engine, !self.idle else { return }
+            guard let self, mine == self.idleCheck, let engine = self.engine, !self.idle, !self.stopping else { return }
             let after = self.idleAfter
             if self.busy.withLock({ $0.idle(at: Self.hostNow(), after: after) }) {
                 engine.pause()
@@ -837,6 +914,8 @@ public final class SoundOut: @unchecked Sendable {
 
     private func halt() {
         idleCheck += 1
+        stopCheck += 1
+        stopping = false
         idle = false
         if let o = observer { NotificationCenter.default.removeObserver(o) }
         observer = nil
@@ -845,16 +924,48 @@ public final class SoundOut: @unchecked Sendable {
         detach()
     }
 
-    /// Stop (mute, sleep, quit); voices waiting are dropped.
+    /// The longest `stop` waits for the mix to be heard fading out.
+    public static let stopWait = 0.3
+
+    /// Stop (mute, sleep, quit); voices waiting are dropped. The voices
+    /// sounding are not cut (#637: that clicked): the mix glides to exact
+    /// silence over `SoundMixer.volumeRamp`, and the engine stops once
+    /// that has been heard (the render runs ahead of the ear), at most
+    /// `stopWait` later. `running` is false at once; a paused engine
+    /// stops at once.
     public func stop() {
         wanted = false
-        halt()
+        guard engine != nil, !idle, !stopping, let mixer = queue.sync(execute: { self.mixer }) else {
+            if !stopping { halt() }
+            return
+        }
+        mixer.mute(true)
+        stopping = true
+        stopCheck += 1
+        // The render's time stamp is when the output takes a sample; the
+        // device's own latency comes on top, and a little more.
+        let margin = max(0, engine?.outputNode.presentationLatency ?? 0) + 0.02
+        haltWhenSilent(mixer, check: stopCheck, margin: margin, until: Self.hostNow() + Self.stopWait)
+    }
+
+    /// Halt once the mix has been heard reaching silence (`margin` after
+    /// the render's time for it), or at `until`. Holds the sound out until
+    /// then, so a widget that lets it go at once still fades.
+    private func haltWhenSilent(_ mixer: SoundMixer, check: Int, margin: Double, until: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [self] in
+            guard check == stopCheck else { return }
+            let now = Self.hostNow()
+            if let s = mixer.silentFrom, now >= s + margin { halt(); return }
+            if now >= until { halt(); return }
+            haltWhenSilent(mixer, check: check, margin: margin, until: until)
+        }
     }
 
     /// Play each sound at its host time. Its voice is made (or found) on
     /// the queue; a voice not ready by its time starts as soon as it is.
+    /// None while `stop` fades out.
     public func play(_ sounds: [(SoundEvent, Double)]) {
-        guard !sounds.isEmpty else { return }
+        guard !sounds.isEmpty, !stopping else { return }
         // Started before the voices are handed over, so none waits in a
         // paused mixer; busy until the last starts, until the queue knows
         // how long each lasts.

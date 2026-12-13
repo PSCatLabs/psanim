@@ -43,7 +43,7 @@ class StandInContext {
 }
 globalThis.AudioContext = StandInContext;
 
-const { playTime, SoundOut, MAX_VOICES, STALE_AFTER, VOLUME } = await import("../sound-out.js");
+const { playTime, SoundOut, MAX_VOICES, STALE_AFTER, VOLUME, FADE, fadeCurve } = await import("../sound-out.js");
 const { voicesFor, voiceKey } = await import("../widget-core.js");
 const { PsAnimWidget } = await import("../widget.js");
 env.fetches.set(new URL("../psanim.wasm", import.meta.url).href,
@@ -125,6 +125,118 @@ test("at most 32 sound at once: a new one stops the one that started first", asy
   // One that ends leaves its place.
   out.playing[0].src.onended();
   assert.equal(out.playing.length, MAX_VOICES - 1);
+});
+
+/** A gain whose automation is recorded, as a context that has it. */
+function automated(node) {
+  node.gain.curves = [];
+  node.gain.cancelScheduledValues = () => {};
+  node.gain.setValueCurveAtTime = (c, at, d) => { node.gain.curves.push({ c, at, d }); };
+  return node;
+}
+
+test("a voice that gives way, and stop, fade out over 10 ms rather than cut; one not started stops at once (#637)", async () => {
+  const { ctx, out } = await running();
+  const gain = ctx.createGain.bind(ctx);
+  ctx.createGain = () => automated(gain());
+  automated(out.out);
+  const stops = [];
+  const source = ctx.createBufferSource.bind(ctx);
+  ctx.createBufferSource = () => {
+    const src = source();
+    src.stop = (at) => { src.stopped = true; stops.push(at); };
+    return src;
+  };
+  ctx.currentTime = 5;
+  // 32 sounding, then one more: the first to start fades out from now.
+  const many = Array.from({ length: MAX_VOICES }, (_, i) => tick(0.5 + i / 1000));
+  out.play(many, { frameTime: 1, interval: 0.5, shown: 4 });
+  out.play([tick(1)], { frameTime: 1, interval: 0.5 });
+  const first = ctx.started[0];
+  const fade = first.src.to.gain.curves;
+  assert.equal(fade.length, 1);
+  const at = 5 + 0.005;                  // now, plus the context's lead (baseLatency)
+  assert.equal(fade[0].at, at);
+  assert.equal(fade[0].d, FADE);
+  assert.equal(fade[0].c[0], 1);
+  assert.equal(fade[0].c.at(-1), 0);
+  assert.deepEqual(stops, [at + FADE], "stopped at the fade's end");
+  assert.ok(first.src.to.to, "still connected while it fades");
+  const g = first.src.to;
+  first.src.onended();
+  assert.ok(first.src.to === null && g.to === null, "let go once it ended");
+  // Stop: the mix fades from now; each sounding voice stops at its end,
+  // and the mix lets go once they all ended.
+  stops.length = 0;
+  const mix = out.out;
+  const playing = [...out.playing];
+  const startedNow = playing.filter((v) => v.when < at).length;
+  out.stop();
+  assert.equal(mix.gain.curves.length, 1);
+  assert.equal(mix.gain.curves[0].at, at);
+  assert.equal(stops.filter((t) => t === at + FADE).length, startedNow);
+  assert.equal(stops.filter((t) => t === undefined).length, playing.length - startedNow);
+  assert.ok(mix.to, "the mix is connected while it fades");
+  for (const v of playing) if (v.when < at) v.src.onended();
+  assert.equal(mix.to, null, "and let go once every voice ended");
+  // Stop while a voice that gave way still fades (Codex, PR #640): the
+  // mix stays connected until that one ends too.
+  const burst = await running();
+  burst.ctx.createGain = () => automated(gain());
+  automated(burst.out.out);
+  burst.ctx.currentTime = 5;
+  burst.out.play(Array.from({ length: MAX_VOICES }, (_, i) => tick(0.5 + i / 1000)), { frameTime: 1, interval: 0.5, shown: 4 });
+  burst.out.play([tick(1)], { frameTime: 1, interval: 0.5, shown: 6 });   // later: replaces the first
+  const tail = burst.ctx.started[0];
+  assert.equal(burst.out.fading.size, 1);
+  const bmix = burst.out.out;
+  burst.out.stop();
+  for (const v of burst.ctx.started.slice(1)) if (v.src.onended && v.src.to) v.src.onended();
+  assert.ok(bmix.to, "connected while the voice that gave way still fades");
+  tail.src.onended();
+  assert.equal(bmix.to, null, "let go once it ended");
+  // Stop during a change of volume (Codex, PR #640): the fade starts from
+  // where the glide will be then, not from the gain before it.
+  const glide = await running();
+  automated(glide.out.out);
+  glide.out.out.gain.setTargetAtTime = () => {};
+  glide.ctx.currentTime = 5;
+  glide.out.play([tick(0.9)], { frameTime: 1, interval: 0.5, shown: 4 });
+  glide.out.setVolume(0.2);                                  // from 0.6, tau 10 ms
+  const gmix = glide.out.out;
+  glide.out.stop();
+  const want = 0.2 + 0.4 * Math.exp(-0.005 / 0.01);         // at now + 5 ms
+  assert.ok(Math.abs(gmix.gain.curves[0].c[0] - want) < 1e-6, `${gmix.gain.curves[0].c[0]} is not ${want}`);
+  // A volume set directly (a context not running) ends any glide.
+  const direct = await running();
+  automated(direct.out.out);
+  direct.out.out.gain.setTargetAtTime = () => {};
+  direct.ctx.currentTime = 5;
+  direct.out.play([tick(0.9)], { frameTime: 1, interval: 0.5, shown: 4 });
+  direct.out.setVolume(0.2);
+  direct.ctx.state = "suspended";
+  direct.out.setVolume(0.8);
+  direct.ctx.state = "running";
+  const dmix = direct.out.out;
+  direct.out.stop();
+  assert.equal(dmix.gain.curves[0].c[0], Math.fround(0.8));
+  // One that has not started yet gives way at once: nothing of it is heard.
+  const later = await running();
+  later.ctx.createGain = () => automated(gain());
+  later.out.play(Array.from({ length: MAX_VOICES + 1 }, (_, i) => tick(1 + i / 1000)), { frameTime: 1, interval: 0.5, shown: 6 });
+  const gone = later.ctx.started[0];
+  assert.ok(gone.src.stopped && gone.src.to === null);
+});
+
+test("the fade is a smootherstep from the gain to exactly 0", () => {
+  const c = fadeCurve(0.8);
+  assert.equal(c.length, 129);
+  assert.equal(c[0], Math.fround(0.8));
+  assert.equal(c[128], 0);
+  for (let i = 1; i < c.length; i++) assert.ok(c[i] <= c[i - 1]);
+  // Flat at both ends: the first and last steps are tiny against the middle's.
+  const mid = c[63] - c[64];
+  assert.ok(c[0] - c[1] < mid / 1000 && c[127] - c[128] < mid / 1000);
 });
 
 test("a name the sounds map gives plays its file at the sound's /Gain and /Pan; a name in neither warns once", async () => {
