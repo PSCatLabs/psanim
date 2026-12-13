@@ -648,8 +648,9 @@ away, faded out or covered is left alone.
 The box is the glyphs' advances by the face's ascent and descent, not their
 ink, in the coordinates the text was drawn in: the clip is not applied
 (PSCat 0.8.0 does not know it). Text a motion (pkmotion) draws is judged
-where the motion places it: the upright box around its moved box, its em
-scaled with it. Text projected `onplane` is drawn as outlines and not
+where the motion places it: the upright box around its box moved by every
+motion that placed it (nested motions composed, so a turn undone by an
+outer one leaves the box as it was), its em scaled with it. Text projected `onplane` is drawn as outlines and not
 judged. A stateful
 or persistent movie's text is what the frame and the ticks run to reach it
 drew.
