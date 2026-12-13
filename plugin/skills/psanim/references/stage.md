@@ -304,7 +304,9 @@ starts it again, and `psanim check` warns. Pair `-in` with `-out` to
 carry the speed through, use `-inout` on both sides for a deliberate
 pause, or use `smoothkeys`; a stop that is meant, or that cannot be seen
 (an amplitude), is marked `/stop` after the key (`1 100 /quad-in /stop`). `boxA boxB boxunion` frames two things together.
-`visiblebox` is what the frame shows, for skipping off-screen work.
+`visiblebox` is what the frame shows, for skipping off-screen work;
+inside `p { ... } parallax` it is what that layer shows (patterns.md,
+"Parallax").
 `box amount spotlight` washes everything drawn so far, except the box,
 toward the ground colour. It acts on what is already drawn: draw
 afterwards anything that must stay at full strength.

@@ -216,7 +216,10 @@ libraries are about 2,000 lines of PostScript.
   are instead a chapter of the skill (`storytelling.md`): each intent is
   five to fifteen lines of the existing words, shown and tested.
 - **A separate camera library.** `lookat` plus interpolated boxes covered
-  every camera move the productions needed.
+  every camera move the productions needed. Parallax (#15) is one core
+  word beside `camera`, not a camera object: `camera` notes what it set,
+  and `p { ... } parallax` right under it redraws the view for a nearer
+  or farther layer, so there is still no rig to build or hold.
 - **Auto-layout of graphs.** Explainers want deliberate layouts, and
   grids of boxes give them. A layered-graph layout is on the roadmap for
   data-driven diagrams.
