@@ -180,6 +180,10 @@ ok  cli::help) def
 /dots0 /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Mode /value /Value -1 >> >> instance  % not started
 /dots1 /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Times tt [(ok  ) (FAIL)] 24 linetimes >> >> instance
 /dots2 /testdots << /Params << /Count 24 /Cols 8 /Fails [] /Times tt2 [(ok  ) (FAIL)] 24 linetimes >> >> instance
+% at the rerun's Enter the tally goes to the new run, and the first run's dots (without their tally) drain
+% away over the new grid until its first test line prints
+/dots1q /testdots << /Params << /Count 24 /Cols 8 /Fails [13] /Label false /Times tt [(ok  ) (FAIL)] 24 linetimes >> >> instance
+/tdrain tt2 [(ok  ) (FAIL)] 1 linetimes 0 get def
 /barcolor << (build) [0.36 0.78 0.98] (deploy) [0.55 0.9 0.4] >> def
 [ (build) (deploy) ] { /bl exch def
   bl (bar) strcat cvn /progress << /Params << /Times [ 0 5 100 { bl exch barwhen } for ] /Ease /linear
@@ -209,6 +213,9 @@ ok  cli::help) def
 
 % ---- the picture ------------------------------------------------------------------------
 /colx 830 def  /colw 425 def
+/dbox [colx 215 colw 226] 320 172 glowroom def                     % the test dots, with their tally
+/dqs dbox 2 get 364 div def                                          % its scale: the entry is 364 units wide
+/dqbox [ dbox 0 get  dbox 1 get 30 dqs mul add  dbox 2 get  dbox 3 get 30 dqs mul sub ] def  % no tally: a 30-unit lower strip
 /rbox [colx 137 add 30 150 150] def                                % the release spinner's box
 /idletrack { % alpha : the spinner's faint track, still, in its box (the entry's 120-unit square)
   gsave rbox 0 get 75 add rbox 1 get 75 add translate 150 120 div dup scale
@@ -256,7 +263,10 @@ ok  cli::help) def
 
   (TESTS) 448 caption
   now tt lt { /dots0 } { now tt2 lt { /dots1 } { /dots2 } ifelse } ifelse      % dark until the tests start
-    << /Box [colx 215 colw 226] 320 172 glowroom /After /hold >> place
+    << /Box dbox /After /hold >> place
+  now tt2 ge now tdrain lt and {                                     % the first run drains as the second starts
+    1 tt2 tdrain /quad-out tween sub { /dots1q << /Box dqbox /After /hold >> place } faded
+  } if
 
   (RELEASE) 188 caption
   td td 0.3 add /quad-out tween /ru exch def                         % idle until the deploy, then it spins
