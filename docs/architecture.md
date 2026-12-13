@@ -200,7 +200,9 @@ gets a frame.
 
 A **text signal** is a short string a live host sets (`Movie::set_text`),
 read with `textsignal`, which gives a default when none is set: an
-offline render, which has none, draws the default. It is held in the same
+offline render with none draws the default. Offline, `--text NAME=VALUE`
+sets one, and a `--signals` CSV column whose header ends in `$` gives one
+that changes with time, each text held until the next. It is held in the same
 signal table, so the reads it makes count for sleeping and for a
 `cachedlayer` like any input. It is data: the program gets it as a string.
 

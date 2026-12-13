@@ -111,7 +111,9 @@ SIZE AND TIMING
 INPUTS
   --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
                       text, or a literal [1 2 3], /name, << /K v >>, (text)
-  --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable)
+  --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable);
+                      a column headed `name$` is text for `textsignal`
+  --text NAME=VALUE   a text signal for `textsignal` (repeatable; wins over a CSV's)
   --audio FILE        a soundtrack to mux into an .mp4 (AAC), .webm (Opus),
                       ProRes (PCM) or FFV1 (FLAC)                           (render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays

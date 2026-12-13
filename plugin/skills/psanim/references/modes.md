@@ -223,14 +223,20 @@ arrives as an array or dictionary. A host never gives a procedure.
 A signal is a number that varies with time and comes from outside: audio
 level, a data series, a pointer. An event track is a list of moments.
 `psanim render m.ps --signals beats.csv` loads them from CSV: first column
-time, other columns signals; a header ending in `!` is an event track.
+time, other columns signals; a header ending in `!` is an event track,
+one ending in `$` a text signal for `textsignal`, each text held until
+the next (quote a text with a comma in it).
 
 ```
-t,level,beat!
-0.00,0.10,
-0.50,0.90,x
-1.00,0.30,x
+t,level,beat!,title$
+0.00,0.10,,Intro
+0.50,0.90,x,
+1.00,0.30,x,"Act one, scene two"
 ```
+
+`--text NAME=VALUE` gives a text signal for the whole movie:
+`psanim render m.ps --text 'title=Opening night'`, read with
+`/title (Untitled) textsignal`.
 
 ```postscript partial
 /level signal 200 mul 40 add             % radius follows the level

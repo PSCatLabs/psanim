@@ -1112,6 +1112,41 @@ fn a_text_signal_is_data_with_a_default_and_wakes_its_frame() {
     assert_eq!(m.take_output(), "Aonenone");
 }
 
+/// #564: a text column of a signal file holds each text until the next;
+/// a frame that read it sleeps while it holds and wakes when it changes.
+#[test]
+fn a_text_track_from_a_file_sleeps_while_it_holds() {
+    let opts = Options {
+        signals: psanim::Signals::from_csv("t,title$\n0.5,Intro\n1.5,\"Act one, scene two\"\n")
+            .unwrap(),
+        ..Options::default()
+    };
+    let mut m = Movie::load(
+        "<< /Size [16 8] /Duration 2 /FPS 10 >> animation
+         /scene { /title (none) textsignal dup print
+                  length 32 div 0 0 setrgbcolor 0 0 16 8 rectfill } def",
+        &opts,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    pixels(&mut m, 0.0);
+    assert_eq!(
+        m.take_output(),
+        "none",
+        "before the first text, the default"
+    );
+    assert!(!reads(&m).time);
+    assert!(check(&mut m, 0.0, 0.4, |_| {}));
+    assert!(!check(&mut m, 0.4, 0.5, |_| {}), "the first text wakes it");
+    assert!(check(&mut m, 0.5, 1.4, |_| {}), "held");
+    assert!(!check(&mut m, 1.4, 1.6, |_| {}));
+    m.take_output();
+    pixels(&mut m, 1.9);
+    assert_eq!(m.take_output(), "Act one, scene two");
+    // A host's text replaces the track: it holds at every time.
+    m.set_text("title", Some("Live"));
+    assert!(check(&mut m, 0.0, 1.9, |_| {}));
+}
+
 #[test]
 fn textsignal_wants_a_name_and_a_default_string() {
     for scene in [
