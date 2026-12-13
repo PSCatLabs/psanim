@@ -187,8 +187,13 @@
     /u u u mul 0.6 mul u 0.4 mul add def /v 1 u sub def
     /bx v v mul ox mul 2 u v mul mul ox mul add u u mul 180 mul add def
     /by v v mul oy mul 2 u v mul mul 112 mul add u u mul 88 mul add def
-    0.6 1 0.95 setrgbcolor 0.3 setalpha bx by 5.5 0 360 arc fill 1 setalpha
-    bx by ball
+    /pa 1 def                                             % the king's bounty pours out from behind him:
+    ox kx eq oy ky eq and {                               % hidden over him until he has nearly faded
+      /pa bx kx sub dup mul by ky sub sink add dup mul add sqrt kr sub 6 div 0 max 1 min
+        1 exch sub fade 2.5 mul 1 min mul 1 exch sub def } if
+    pa 0.01 gt {
+      0.6 1 0.95 setrgbcolor 0.3 pa mul setalpha bx by 5.5 0 360 arc fill
+      pa setalpha bx by ball 1 setalpha } if
   } forall
 } def
 
