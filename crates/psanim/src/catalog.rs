@@ -42,6 +42,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("terminal", include_str!("../catalog/terminal.ps")),
     ("testdots", include_str!("../catalog/testdots.ps")),
     ("timeseries", include_str!("../catalog/timeseries.ps")),
+    ("titlecard", include_str!("../catalog/titlecard.ps")),
     ("turing", include_str!("../catalog/turing.ps")),
     ("twiddle", include_str!("../catalog/twiddle.ps")),
 ];
