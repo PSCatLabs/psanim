@@ -829,9 +829,11 @@ runs the ticks it missed and the rule drops their sounds stale, rightly
 (an 8 s freeze of the page's main thread dropped 15 of the 16 beats in
 it): a span with a wait of over 250 ms between two frames is such a
 stall (with none, no sound is stale), and the next is judged instead, up
-to three. A page that offers no beats at
-all fails after a wall-clock cap (20 s for the first, 30 s a window). A
-first click that lands while `sound-out.js` and `audio-context.js` are
+to three. A page that offers no beats at all fails after a wall-clock
+cap (20 s for the first, 30 s a window), counting only time in which the
+page had animation frames: on a machine whose load average was over 100,
+Playwright's Chromium gave the page none for over 20 s while its script
+ran on (up to 120 s in all). A first click that lands while `sound-out.js` and `audio-context.js` are
 still loading (the script holds both) makes the context within the click,
 and the metronome sounds from that one click, with no second (#579);
 that check too runs nothing of Playwright's in the page before its click

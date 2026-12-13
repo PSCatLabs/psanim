@@ -655,26 +655,35 @@ async function nextReport(count) {
 /**
  * Poll the widget's sound counts after a click until `done(stats)`, or until
  * `beats` sounds have been offered (played or dropped) past the counts
- * `from` (as this returns them), or for
- * `capMs` of wall time (a page that stalled outright). The bound is in
- * beats, not seconds (#649): on a loaded machine the movie's beats come as
- * slowly as its frames. Returns the last counts, whether `done` held, and,
- * if it did not, why.
+ * `from` (as this returns them), or for `capMs` of wall time in which the
+ * page had animation frames. The bound is in beats, not seconds (#649): on
+ * a loaded machine the movie's beats come as slowly as its frames. And a
+ * loaded machine may give the page no animation frames at all for a while
+ * (Playwright's Chromium, the machine's load average over 100: none for
+ * over 20 s, the page's script running all the while), so no widget can
+ * draw: that time is not counted, up to 120 s in all. Returns the last
+ * counts, whether `done` held, and, if it did not, why.
  */
 async function untilBeats(page, done, from, beats, capMs) {
   const t0 = Date.now();
   let gap = 0;
+  let counted = 0;
+  let last = null;
   for (;;) {
     const s = await page.evaluate(() => {
       const w = document.getElementById("w");
       const st = w.soundStats;
-      return { played: st?.played ?? 0, dropped: st?.dropped ?? 0, frames: w.framesDrawn, slept: w.framesSlept, at: performance.now(), gap: window.smokeFrameGap() };
+      return { played: st?.played ?? 0, dropped: st?.dropped ?? 0, frames: w.framesDrawn, slept: w.framesSlept, at: performance.now(),
+        gap: window.smokeFrameGap(), animationFrames: window.smokeAnimationFrames };
     });
     s.gap = gap = Math.max(gap, s.gap);
+    const now = Date.now();
+    if (last && s.animationFrames !== last.animationFrames) counted += now - last.now;
+    last = { now, animationFrames: s.animationFrames };
     const offered = s.played + s.dropped - from.played - from.dropped;
     if (done(s)) return { stats: s, done: true };
     if (offered >= beats) return { stats: s, done: false, why: `${offered} beats offered` };
-    if (Date.now() - t0 > capMs) {
+    if (counted > capMs || now - t0 > 120000) {
       // What the widget's loop was doing, to tell a page that stopped
       // drawing from one that drew but offered nothing.
       const w = await page.evaluate(() => {
@@ -682,7 +691,8 @@ async function untilBeats(page, done, from, beats, capMs) {
         return { running: w.running, inflight: w.inflight, visible: w.visible, opening: w.opening != null,
           page: document.visibilityState, skips: w.frameSkips, error: w.err?.textContent || null, errors: window.smokeErrors };
       });
-      return { stats: s, done: false, timedOut: true, why: `only ${offered} beats offered in ${capMs / 1000} s (${stall(from, s).text}; ${JSON.stringify(w)})` };
+      const why = counted > capMs ? `in ${capMs / 1000} s with animation frames` : `in 120 s, ${Math.round(counted / 1000)} s of them with animation frames`;
+      return { stats: s, done: false, timedOut: true, why: `only ${offered} beats offered ${why} (${stall(from, s).text}; ${JSON.stringify(w)})` };
     }
     await page.waitForTimeout(100);
   }
@@ -707,7 +717,9 @@ function watchFrameGaps() {
       at = now;
     }
   };
+  window.smokeAnimationFrames = 0;
   const watch = () => {
+    window.smokeAnimationFrames++;
     look();
     requestAnimationFrame(watch);
   };
@@ -734,7 +746,8 @@ function stall(from, to) {
   const d = { played: to.played - from.played, dropped: to.dropped - from.dropped, frames: to.frames - from.frames, slept: (to.slept ?? 0) - (from.slept ?? 0) };
   d.stalled = to.gap > 250;
   d.text = `${d.played} played and ${d.dropped} dropped of ${d.played + d.dropped} offered in ${Math.round(ms)} ms ` +
-    `(${d.frames} frames, ${((d.frames * 1000) / ms).toFixed(1)} a second, the longest wait ${Math.round(to.gap)} ms, ${d.slept} slept)`;
+    `(${d.frames} frames, ${((d.frames * 1000) / ms).toFixed(1)} a second, the longest wait ${Math.round(to.gap)} ms, ${d.slept} slept, ` +
+    `${(to.animationFrames ?? 0) - (from.animationFrames ?? 0)} animation frames)`;
   return d;
 }
 
