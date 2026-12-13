@@ -554,25 +554,67 @@ fn children_of(parent: u32, pattern: Option<&str>) -> Vec<String> {
 fn ctrl_c_ends_a_write_into_a_fifo_nobody_reads() {
     use std::os::unix::fs::FileTypeExt;
     use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::Duration;
     let d = scratch("fifo-interrupt");
     let red = movie(&d, "red.ps", "1 0 0", None);
     let fifo = d.join("f.png");
     mkfifo(&fifo);
-    let mut child = default_signals(
-        Command::new(env!("CARGO_BIN_EXE_psanim"))
-            .args(["frame", "-q", "-o"])
-            .arg(&fifo)
-            .arg(&red),
-    )
-    .spawn()
-    .unwrap();
-    // The frame is drawn in well under this; the run then waits on the FIFO.
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert!(child.try_wait().unwrap().is_none(), "it ended early");
-    let status = signal_and_wait(&mut child, "INT", "frame -o FIFO");
-    assert_eq!(status.signal(), Some(2), "{status:?}");
-    assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
-    assert_eq!(listing(&d), ["f.png", "red.ps"]);
+    // Killed if an assert fails, so no run is left waiting on the FIFO.
+    struct Reaped(std::process::Child);
+    impl Drop for Reaped {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // Nothing shows that the run has reached the wait before Ctrl-C: the
+    // open that waits for a reader fails and is tried again, and holds
+    // nothing. `--json` says afterwards where the Ctrl-C landed: in the
+    // write, an output error "interrupted"; while the frame was drawn, the
+    // engine's interrupt; before psanim caught Ctrl-C, nothing, as the
+    // default action also ends the run by signal 2 (#617). Only the first
+    // tests the wait, so a Ctrl-C that came too early is sent again to a
+    // new run, after a longer settle.
+    let wrote = format!("cannot write {}: interrupted", fifo.display());
+    for settle in [1500, 6000, 24000] {
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["frame", "-q", "--json", "-o"])
+                    .arg(&fifo)
+                    .arg(&red)
+                    .stdout(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
+        );
+        let child = &mut reaped.0;
+        // The frame is drawn in well under this; the run then waits on the
+        // FIFO.
+        std::thread::sleep(Duration::from_millis(settle));
+        assert!(child.try_wait().unwrap().is_none(), "it ended early");
+        let status = signal_and_wait(child, "INT", "frame -o FIFO");
+        let mut out = String::new();
+        std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
+        assert_eq!(status.signal(), Some(2), "{status:?}: {out}");
+        assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        assert_eq!(listing(&d), ["f.png", "red.ps"]);
+        if out.trim().is_empty() {
+            continue; // before psanim caught Ctrl-C
+        }
+        let v: serde_json::Value = serde_json::from_str(out.trim()).expect(&out);
+        if v["error"]["kind"] == "interrupt" {
+            continue; // while the frame was drawn
+        }
+        assert_eq!(
+            (&v["error"]["phase"], &v["error"]["message"]),
+            (&"output".into(), &wrote.as_str().into()),
+            "{out}"
+        );
+        return;
+    }
+    panic!("frame -o FIFO: every Ctrl-C came before the run reached the wait");
 }
 
 /// `render -o` a FIFO nobody reads: ffmpeg, which writes the video into

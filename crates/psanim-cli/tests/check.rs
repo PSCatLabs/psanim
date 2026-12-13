@@ -38,9 +38,26 @@ fn strings(json: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Run `psanim check --json` on `source`; return the warnings.
+/// The start of the warning for code before `animation` that is slow
+/// (`PREAMBLE_WARN_SECONDS`, 50 ms of wall clock). A loaded runner crosses
+/// it on a preamble that takes well under a millisecond here (157 ms on
+/// macOS CI for a `storyboard` line, #617).
+const SLOW_PREAMBLE: &str = "the code before `animation` takes ";
+
+/// `check`'s warnings, but the slow-preamble one: a wall-clock limit, so no
+/// test here stands on it. `cli.rs` (`check_warns_about_a_slow_preamble`)
+/// and `engine.rs` test that warning; one that says the preamble prints
+/// ("prints", "prints and takes") is kept.
+fn warned(json: &serde_json::Value) -> Vec<String> {
+    strings(json, "warnings")
+        .into_iter()
+        .filter(|w| !w.starts_with(SLOW_PREAMBLE))
+        .collect()
+}
+
+/// Run `psanim check --json` on `source`; return its warnings (`warned`).
 fn check(name: &str, source: &str, extra: &[&str]) -> Vec<String> {
-    strings(&run(name, source, extra), "warnings")
+    warned(&run(name, source, extra))
 }
 
 /// Forty bars drifting steadily, so every tile of the frame changes a
@@ -174,7 +191,7 @@ fn a_blank_frame_at_a_beat_start_is_found_without_all() {
         "{json}"
     );
     // ... but the frames around the beat start are looked at.
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         warnings
             .iter()
@@ -192,7 +209,7 @@ fn a_blank_frame_at_a_beat_start_is_found_without_all() {
     );
     // A dip declared in /Cuts is not reported.
     let json = run("hole_cut", &HOLE.replace("CUTS", "/Cuts [1.1]"), &[]);
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         !warnings.iter().any(|w| w.contains("blank frame")),
         "{warnings:?}"
@@ -224,7 +241,7 @@ fn a_beat_window_does_not_cost_a_stateful_sample_its_pop() {
 fn a_declared_dip_is_clean_however_many_frames_are_sampled() {
     for extra in [&[][..], &["--all"][..], &["--count", "90"][..]] {
         let json = run("dip", &HOLE.replace("CUTS", "/Cuts [1.1]"), extra);
-        let warnings = strings(&json, "warnings");
+        let warnings = warned(&json);
         assert!(
             !warnings.iter().any(|w| w.contains("blank")),
             "{extra:?}: {warnings:?}"
@@ -239,7 +256,7 @@ fn a_beat_whose_drawing_meets_the_next_is_clean() {
         &HOLE.replace("now 0.02 lt not", "true").replace("CUTS", ""),
         &[],
     );
-    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    assert!(warned(&json).is_empty(), "{json}");
 }
 
 #[test]
@@ -424,7 +441,7 @@ fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
             let json = run(name, &src, flags);
             // The reel starts at 1 s, its second clip 3.1 s later.
             assert_eq!(json["reel_scan"]["clip_starts"], 1, "{json}");
-            let warnings = strings(&json, "warnings");
+            let warnings = warned(&json);
             assert!(
                 warnings
                     .iter()
@@ -439,14 +456,14 @@ fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
         &src.replace("GAP", "0").replace("STEP", ""),
         &["--sweep", "0"],
     );
-    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    assert!(warned(&json).is_empty(), "{json}");
     // A dip declared in /Cuts is not reported.
     let json = run(
         "reel_dip",
         &src.replace("GAP", "0.05").replace("STEP", "/Cuts [4.1]"),
         &["--sweep", "0"],
     );
-    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    assert!(warned(&json).is_empty(), "{json}");
 }
 
 /// Ten seconds at 10 frames a second. A reel of two clips, the first CLIP
@@ -488,7 +505,7 @@ fn blank_warnings(name: &str, src: &str, frame: u64) -> Vec<Vec<String>> {
                     .all(|s| s["frame"] != frame),
                 "{name}: {json}"
             );
-            strings(&json, "warnings")
+            warned(&json)
                 .into_iter()
                 .filter(|w| w.starts_with("blank frame"))
                 .collect()
@@ -948,7 +965,7 @@ fn a_readout_that_changes_in_steps_is_a_note() {
         "{BUSY}/scene {{ bars 1 1 1 setrgbcolor frame 10 idiv 20 mul 300 add 172 12 12 rectfill }} def"
     );
     let json = run("readout", &source, &["--all"]);
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         !warnings.iter().any(|w| w.contains("abrupt")),
         "{warnings:?}"
@@ -980,7 +997,7 @@ fn typing_moves_and_a_still_picture_does_not() {
             .all(|s| s["motion"].as_f64() == Some(0.0)),
         "the test needs samples that equal their next frame: {json}"
     );
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         !warnings.iter().any(|w| w.contains("nothing moves")),
         "{warnings:?}"
@@ -1119,7 +1136,7 @@ const BEAT_LOOP: &str = "
 #[test]
 fn a_join_like_the_beats_elsewhere_is_not_a_seam() {
     let json = run("beat_loop", BEAT_LOOP, &[]);
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(!warnings.iter().any(|w| w.contains("loop")), "{warnings:?}");
     // Eight seconds of 0.25 s steps: the join is one of them, and a note
     // says it was weighed against them.
@@ -1160,7 +1177,7 @@ fn a_fixed_sweep_covers_the_same_pairs_every_run() {
     assert_eq!(a["pop_scan"]["stretches"], 2, "{a}");
     assert_eq!(a["pop_scan"]["sized_by"], "flag");
     assert_eq!(a["pop_scan"]["pairs_judged"], b["pop_scan"]["pairs_judged"]);
-    assert_eq!(a["warnings"], b["warnings"]);
+    assert_eq!(warned(&a), warned(&b));
     // None at all is no "too slow" note: it was asked for.
     let z = run("sweep_none", src, &["--sweep", "0"]);
     assert!(
@@ -1229,12 +1246,10 @@ fn the_explainer_templates_check_clean() {
         assert_eq!(json["ok"], true, "{}: {json}", path.display());
         // The slow-preamble warning is a wall-clock limit (50 ms), which a
         // shared CI runner crosses on a preamble that takes 17 ms on a
-        // laptop (poem-basho, 99 ms on macos-latest, #2). Held here to ten
-        // times the limit instead; a preamble that prints still fails.
-        let warnings: Vec<String> = strings(&json, "warnings")
-            .into_iter()
-            .filter(|w| !w.starts_with("the code before `animation` takes "))
-            .collect();
+        // laptop (poem-basho, 99 ms on macos-latest, #2). `warned` leaves
+        // it out; held here to ten times the limit instead, and a preamble
+        // that prints still fails.
+        let warnings = warned(&json);
         assert!(warnings.is_empty(), "{}: {warnings:?}", path.display());
         let preamble = json["movie"]["preamble_ms"]
             .as_f64()
