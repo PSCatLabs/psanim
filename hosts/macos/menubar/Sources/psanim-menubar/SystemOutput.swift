@@ -7,12 +7,15 @@
 // made private (the headers' keys; meant to be seen by this process only)
 // and are destroyed when the feed stops; nothing is installed.
 //
-// The first start (AudioDeviceStart) is expected to be where macOS asks
-// for system audio recording permission, with Info.plist's
-// NSAudioCaptureUsageDescription (the AudioCap sample's README says so).
-// There is no public call to ask or to check first, and a refusal is
-// expected to give silence, not an error (hosts/macos/README.md, "System
-// output: what the spike found"; none of it run).
+// The permission is System Audio Recording (System Settings > Privacy &
+// Security > Screen & System Audio Recording > System Audio Recording
+// Only), held by the responsible app: the terminal that started the bare
+// binary, or psanim-menubar.app opened with `open` (#677). Without it the
+// tap runs and gives exact zeros, with no error and no prompt from the
+// bare binary (#466, the owner's run); there is no public call to ask or
+// to check first. AudioFeed reports a tap that is exactly silent since it
+// started (SilenceWatch). hosts/macos/README.md, "System output: what the
+// spike found".
 import CoreAudio
 import Foundation
 import PsanimHostCore
