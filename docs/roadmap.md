@@ -35,8 +35,11 @@ What psanim does not do today, stated plainly, and what would come next.
 - `trimpath` and friends flatten curves to polylines (about 1.5 pixels
   per chord), invisible at normal sizes, visible if the result is scaled
   up a great deal afterwards.
-- `morphpath` handles one closed outline per shape; it does not match
-  the separate contours of two glyphs.
+- `morphpath` pairs the contours of two shapes (`resampleeach`,
+  `alignpath`) by role, position and size, and grows or shrinks the ones
+  left over about their own centres; it does not split or merge a
+  contour, so a hole that closes up as a letter changes is a hole
+  shrinking away, not an outline pinching shut.
 - An error inside a scene names each of the movie's procedures that was
   running, the element, and its line in the movie's source. A procedure
   made at run time (`array`, `copy`, an executable string) or belonging
@@ -182,9 +185,9 @@ agent with the report it came from (summarised in
    (`tracer`, `lineat`), #105; cross-fading ticks (`plotaxes /Fade`).
 6. **Diagrams**: a layered layout for graphs given as data; a section
    header / lower-third word; labels along curved edges.
-7. **Motion**: per-contour `morphpath`; a vector path chosen without a
-   box. Done (#37): vector motions, and motion along the drawing's own
-   axes, for a motion given the drawing's box.
+7. **Motion**: a vector path chosen without a box. Done: per-contour
+   `morphpath` (#17); vector motions, and motion along the drawing's own
+   axes, for a motion given the drawing's box (#37).
 8. **Diagnostics**. Done: a `stackleft` names the procedure that left
    the operands (#18); `check` warns on text held past the canvas's edge, on type
    below a legible size and on a character with no glyph, looks around each
