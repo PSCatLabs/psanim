@@ -426,13 +426,13 @@ impl Soundtrack {
     }
 }
 
+/// How a process ended, and all it wrote to stdout and to stderr.
+type Ran = (std::process::ExitStatus, Vec<u8>, Vec<u8>);
+
 /// Run `cmd` with no stdin, taking all it writes to stdout and stderr,
 /// and poll `stopped` while it runs: once that is up, kill it (on Windows
 /// with what it started, through its Job Object) and return `Ok(None)`.
-fn run_stoppable(
-    cmd: &mut Command,
-    stopped: &dyn Fn() -> bool,
-) -> std::io::Result<Option<(std::process::ExitStatus, Vec<u8>, Vec<u8>)>> {
+fn run_stoppable(cmd: &mut Command, stopped: &dyn Fn() -> bool) -> std::io::Result<Option<Ran>> {
     #[cfg(windows)]
     crate::group::prepare_job(cmd);
     let mut child = cmd
