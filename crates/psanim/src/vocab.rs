@@ -1154,7 +1154,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             // by the feather, so the fade is wholly outside the drawing at
             // 0 and at 1: the drawing is gone at the start and whole at
             // the end, as at rest.
-            let feather = if wiped { pose.feather * px } else { 0.0 };
+            // Canvas units, scaled with a placed component as `softclip`'s.
+            let feather = if wiped {
+                pose.feather * px * ctx.borrow().unit_scale()
+            } else {
+                0.0
+            };
             let src = if wiped && feather > 0.0 {
                 let g = feather / 2.0;
                 let (fw, fh) = (bw + feather, bh + feather);

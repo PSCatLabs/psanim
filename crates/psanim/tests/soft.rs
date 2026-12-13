@@ -254,3 +254,26 @@ fn in_a_component_the_feather_grows_with_its_scale() {
     assert_eq!(red(&f, 10, 20), 255);
     assert_eq!(red(&f, 95, 20), 0);
 }
+
+#[test]
+fn a_motions_feather_grows_with_a_components_scale() {
+    // The same component at its own size and at twice it: the wipe's
+    // ramp is twice as wide in pixels, the same in the component's units.
+    let ramp = |bx: &str| {
+        let f = frame(
+            &format!(
+                "/c << /Size [50 20] /Setup {{ /pkmotion use
+                   motions /fw {{ /u exch def << /wipe [0 0 u 1] /feather 10 >> }} put }}
+                   /Scene {{ 0.5 /fw {{ 1 0 0 setrgbcolor 0 0 50 20 rectfill }} motion }} >> component
+                 /scene {{ /c << /Box {bx} >> place }} def"
+            ),
+            0,
+        );
+        (0..100)
+            .filter(|x| (5..250).contains(&red(&f, *x, 5)))
+            .count()
+    };
+    let (one, two) = (ramp("[0 20 50 20]"), ramp("[0 0 100 40]"));
+    assert!(one >= 4, "{one}");
+    assert!((two as f64 / one as f64 - 2.0).abs() < 0.5, "{one} {two}");
+}
