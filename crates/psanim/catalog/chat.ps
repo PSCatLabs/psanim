@@ -736,6 +736,12 @@ cbfont
           cmsgs i get fr cmessage
         } if
       } for
+      % once it scrolls, the top of the list fades into the background, so a bubble
+      % going up under the header goes softly rather than cut off at its edge: boxes
+      % h high hung from the edge, each at alpha 1/h, add up to an even fade
+      coff 0 gt {
+        1 1 18 { /c-fh exch def /bg 1 c-fh div cca [ cbez clistt c-fh sub csw c-fh ] boxpath fill } for
+      } if
     grestore
 
     cheader { cheaderbar } if
