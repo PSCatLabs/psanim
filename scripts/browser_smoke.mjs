@@ -1,6 +1,7 @@
 // Smoke test of <psanim-player> in real browsers: the Worker, printed output,
 // the time budget, an error's text, the main-thread fallback, `src` with
-// autoplay, and removing and re-adding the element; <psanim-widget fill>
+// autoplay, the wall clock's signals (clock, weektime), and removing and
+// re-adding the element; <psanim-widget fill>
 // giving its box's shape as Aspect and opening again when it is resized, and
 // the visualizer page (web/visualizers.html) doing the same with its stage
 // as the window changes (#435; Playwright's browsers only). And, with --playground,
@@ -71,6 +72,11 @@ const PRINTS = `%!PS
 (setup line) =
 /scene { (t=) print now 100 mul round 100 div =
   0.2 0.5 0.9 setrgbcolor 0 0 160 90 rectfill 1 1 1 setrgbcolor 20 20 60 40 rectfill } def`;
+// A movie that prints the wall clock's signals the player sets (#78): `weektime`
+// outside a playlist reads the host's signal.
+const CLOCKS = `%!PS
+<< /Size [16 9] /Duration 4 /FPS 30 >> animation
+/scene { (c=) print /clock signal = (w=) print weektime = } def`;
 
 // The page: it runs every check, then posts { ua, results: [{ name, ok, note }] } to /report.
 const page = `<!doctype html><meta charset="utf-8"><title>psanim browser smoke</title>
@@ -78,7 +84,7 @@ const page = `<!doctype html><meta charset="utf-8"><title>psanim browser smoke</
 <script type="module">
 import "/web/player.js";
 import "/web/widget.js";
-const PROGRAMS = ${JSON.stringify({ SLOW, BROKEN, PRINTS, SHAPED })};
+const PROGRAMS = ${JSON.stringify({ SLOW, BROKEN, PRINTS, SHAPED, CLOCKS })};
 const events = [];
 const gaps = { max: 0, last: 0, n: 0, on: false };
 const raf = (t) => { if (gaps.on) { if (gaps.last) gaps.max = Math.max(gaps.max, t - gaps.last); gaps.last = t; gaps.n++; } requestAnimationFrame(raf); };
@@ -225,6 +231,23 @@ await check("src and autoplay: the clock runs and frames print", async () => {
   ok(await until(() => pl.time > 0.3 && events.filter((e) => e.n === "psanim-print").length > 3), "the clock did not run");
   ok(pl.playing, "not playing");
   pl.pause();
+});
+
+await check("the player sets clock and weektime from the page's wall clock (#78)", async () => {
+  fresh();
+  const pl = make({ thread: "worker" }, PROGRAMS.CLOCKS);
+  ok(await until(() => pl.meta), "did not open");
+  const d = new Date();
+  ok((await pl.seek(1)) === true, "seek did not draw");
+  const ev = events.filter((e) => e.n === "psanim-print" && e.phase === "frame").at(-1);
+  const m = /c=([0-9.]+)\\s+w=([0-9.]+)/.exec(ev?.text ?? "");
+  ok(m, "the frame printed " + JSON.stringify(ev?.text));
+  const [c, w] = [Number(m[1]), Number(m[2])];
+  const midnight = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
+  const monday = ((d.getDay() + 6) % 7) * 86400 + midnight;
+  ok(Math.abs(c - midnight) < 5, "clock " + c + ", the page's " + midnight);
+  ok(Math.abs(w - monday) < 5, "weektime " + w + ", the page's " + monday);
+  return "clock " + c + ", weektime " + w;
 });
 
 await check("removing a player stops its Worker; putting it back reopens", async () => {

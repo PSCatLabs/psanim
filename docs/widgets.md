@@ -207,7 +207,7 @@ A widget that reacts to the pointer:
 | Parameters | at open | `params` attribute (JSON); changing it reopens | `/Name default param` |
 | Signals | any time, hold until set again | `widget.setSignal(name, v)` | `/name signal` |
 | Events | the moment they happen | `widget.event(name)` | `/name sinceevent`, `/name eventcount` |
-| Wall clock | before every frame | automatic: `clock` (local seconds since midnight, with the fraction) | `/clock signal`, or a catalog clock with `/Signal (clock)` |
+| Wall clock | before every frame | automatic: `clock` (local seconds since midnight, with the fraction) and `weektime` (local seconds since Monday 00:00); `<psanim-player>` sets both too | `/clock signal`, or a catalog clock with `/Signal (clock)`; `weektime` |
 | Pointer | before every frame | automatic: `mousex`, `mousey` (canvas units, y up), `mousedown`, `hover` | `/mousex signal` |
 | Pointer anywhere | each frame it has moved | automatic: `pointerx`, `pointery` (canvas units from the widget's corner, outside it too), recorded | `/pointerx 0.1 signalago` |
 | Pointer and keys | as they happen | automatic: events `click`, `keydown`; signal `key` (last key code) | `/click sinceevent` |

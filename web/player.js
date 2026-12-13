@@ -35,11 +35,20 @@
 //                 `phase` "setup" while it opened (the code before
 //                 `animation` included), else "frame", at movie time `time`
 //
-// While the pointer is over the canvas the program can read it as the
-// signals mousex, mousey (canvas units, y up) and mousedown (0 or 1).
+// Signals, set before every frame it draws
+//   clock      local seconds since midnight, fractions included (what the
+//              catalog clocks read with /Signal /clock)
+//   weektime   local seconds since Monday 00:00, fractions included (what
+//              `weektime` reads outside a playlist, and in a playlist's
+//              scenes with /Clock /signal)
+//   mousex, mousey, mousedown   the pointer while it is over the canvas
+//              (canvas units, y up; mousedown 0 or 1)
+// The wall clock moves on only in the frames it draws: playing, every
+// animation frame; paused, a clock shows the time of the last seek or draw.
 
 import { PsAnimError } from "./psanim.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
+import { clockSignals } from "./widget-core.js";
 
 const css = `
 :host { display: block; position: relative; background: #0b0d12; color: #e8e6df;
@@ -320,7 +329,10 @@ export class PsAnimPlayer extends HTMLElement {
     // A movie with state exists only at its own ticks; a pure one at any time.
     const t = meta.mode === "pure" ? this.time : Math.floor(this.time * meta.fps + 1e-9) / meta.fps;
     const at = Math.min(t, meta.duration - 1e-6);
-    const signals = [["mousex", this.pointer.x], ["mousey", this.pointer.y], ["mousedown", this.pointer.down]];
+    const signals = [
+      ...clockSignals(),
+      ["mousex", this.pointer.x], ["mousey", this.pointer.y], ["mousedown", this.pointer.down],
+    ];
     const frame = driver.frame(at, signals, []);
     this.inflight = frame;
     guard(frame, driver, this.#timeout(), `the frame at ${at.toFixed(2)} s`, "the player")

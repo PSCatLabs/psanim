@@ -43,8 +43,27 @@ test("a held movie past its end is still asked for frames, for the clock (#230)"
   for (const f of late) {
     assert.ok(Math.abs(f.at - (1 - 1e-6)) < 1e-9, `held time, got ${f.at}`);
     assert.equal(typeof f.signals.clock, "number");
+    assert.equal(typeof f.signals.weektime, "number");
   }
   w.disconnectedCallback();
+});
+
+test("the wall clock's signals: clock from midnight, weektime from Monday 00:00 (#78)", async () => {
+  const { secondsSinceMidnight, secondsSinceMonday, clockSignals } = await import("../widget-core.js");
+  // Local times: Monday is day 0 of psanim's week, Sunday day 6.
+  const mon = new Date(2026, 11, 7, 0, 0, 1, 500);   // Monday 7 December 2026
+  const wed = new Date(2026, 11, 9, 9, 41, 50);
+  const sun = new Date(2026, 11, 13, 23, 59, 59);
+  assert.equal(mon.getDay(), 1);
+  assert.equal(secondsSinceMidnight(wed), 9 * 3600 + 41 * 60 + 50);
+  assert.equal(secondsSinceMonday(mon), 1.5);
+  assert.equal(secondsSinceMonday(wed), 2 * 86400 + 9 * 3600 + 41 * 60 + 50);
+  assert.equal(secondsSinceMonday(sun), 7 * 86400 - 1);
+  assert.deepEqual(clockSignals(wed), [["clock", 34910], ["weektime", 2 * 86400 + 34910]]);
+  // Still exported where the package has always had it.
+  const widget = await import("../widget.js");
+  assert.equal(widget.secondsSinceMidnight, secondsSinceMidnight);
+  assert.equal(widget.secondsSinceMonday, secondsSinceMonday);
 });
 
 test("frames the engine says would repeat are slept through, past the end too", async () => {

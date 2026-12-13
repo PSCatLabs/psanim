@@ -69,6 +69,9 @@
 // Inputs, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
 //              catalog clocks read with /Signal /clock)
+//   weektime   local seconds since Monday 00:00, fractions included (what
+//              `weektime` reads outside a playlist, and in a playlist's
+//              scenes with /Clock /signal)
 //   mousex, mousey   pointer position in canvas units, y up
 //   mousedown  1 while a button is down over the widget
 //   hover      1 while the pointer is over the widget
@@ -115,7 +118,7 @@
 // waiting (for a gesture), starting, listening, denied, error, stopped).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings, fillsBox } from "./widget-core.js";
+import { pointerReadings, fillsBox, clockSignals } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
@@ -160,10 +163,8 @@ function audioFeeds() {
   return feedModule;
 }
 
-/** Local seconds since midnight, with the fraction. */
-export function secondsSinceMidnight(d = new Date()) {
-  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
-}
+// Kept here too: the package has exported it from psanim/widget since 0.2.
+export { secondsSinceMidnight, secondsSinceMonday } from "./widget-core.js";
 
 const css = `
 :host { display: inline-block; position: relative; line-height: 0; width: 300px; }
@@ -904,7 +905,7 @@ export class PsAnimWidget extends HTMLElement {
     // A movie with state exists only at its own ticks; a pure one at any time.
     const at = meta.mode === "pure" ? t : Math.floor(t * meta.fps + 1e-9) / meta.fps;
     const signals = [
-      ["clock", secondsSinceMidnight()],
+      ...clockSignals(),
       ["mousex", this.pointer.x],
       ["mousey", this.pointer.y],
       ["mousedown", this.pointer.down],
