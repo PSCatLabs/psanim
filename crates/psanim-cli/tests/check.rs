@@ -1334,6 +1334,10 @@ fn keys_that_carry_the_motion_or_pause_on_purpose_are_not_warned_about() {
         ("hold", "[0 0  1 100  2 200 /hold] keyframes"),
         ("slow", "[0 0  1 10  2 200 /sine-inout] keyframes"),
         (
+            "bounce",
+            "[0 0  1 100 /bounce-out  2 200 /cubic-inout] keyframes",
+        ),
+        (
             "points",
             "[0 [0 0]  1 [100 0] /cubic-in  2 [100 100] /cubic-inout] keyframes 0 get",
         ),

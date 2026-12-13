@@ -112,7 +112,8 @@ pub(crate) fn find(word: &'static str, items: &[Value], keys: &[Key], now: f64) 
     let mut out = Vec::new();
     for k in 1..keys.len().saturating_sub(1) {
         let (a, b, c) = (&keys[k - 1], &keys[k], &keys[k + 1]);
-        if b.stop {
+        // A bounce lands: its end is a contact, not a motion cut short.
+        if b.stop || b.ease.is_some_and(|e| e.starts_with("bounce")) {
             continue;
         }
         let (dt_in, dt_out) = (b.t - a.t, c.t - b.t);
@@ -122,7 +123,15 @@ pub(crate) fn find(word: &'static str, items: &[Value], keys: &[Key], now: f64) 
         let (Some(va), Some(vb), Some(vc)) = (numbers(a.v), numbers(b.v), numbers(c.v)) else {
             continue;
         };
-        if va.len() != vb.len() || vb.len() != vc.len() {
+        let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
+        if va.len() != vb.len()
+            || vb.len() != vc.len()
+            || !(finite(&va)
+                && finite(&vb)
+                && finite(&vc)
+                && dt_in.is_finite()
+                && dt_out.is_finite())
+        {
             continue;
         }
         let d_in: Vec<f64> = vb.iter().zip(&va).map(|(q, p)| q - p).collect();
