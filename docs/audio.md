@@ -935,16 +935,21 @@ only with its sound on.
 **pkchart's `barcues`** turns a bar chart's values and its `/Grow`
 timing into a cue list, `[t /name opts]`, one glide a bar from 220 Hz to
 its pitch on the scale above, landing as the bar lands. Until `/Cues`
-(#194), a pure scene cannot sound, so a chart that sounds is a simulation
-whose `step` sounds each cue on the tick it falls in; the scene stays a
-function of time. `gallery/bars-you-can-hear` is `barsound.ps` built this
-way. Measured on its MP4 (30 fps, 5 ms onset grid): each glide starts on
-the frame its bar's first pixel shows (one frame after the beat, as the
-render places a step's sound), the held pitches are 393.8, 556.9, 357.4,
-745.1, 465.1, 588.7 and 328.9 Hz (220·2^(v/50) to 0.1 Hz), the highest
-is the tallest bar, and nothing sounds between one bar's note and the
-next bar's rise. A person has not yet named the tallest bar with eyes
-shut.
+(#194), a pure scene cannot sound, so a chart that sounds is a
+simulation whose `step` sounds each cue on the tick it falls in; the
+scene stays a function of time. `gallery/bars-you-can-hear` is
+`barsound.ps` built this way. Measured on its MP4 (30 fps, 5 ms onset
+grid): each glide starts on the frame its bar's first pixel shows (one
+frame after the beat, as the render places a step's sound), the held
+pitches are 393.8, 556.9, 357.4, 745.1, 465.1, 588.7 and 328.9 Hz
+(220·2^(v/50) to 0.1 Hz), the highest is the tallest bar, and nothing
+sounds between one bar's note and the next bar's rise. Since #583 its
+bars grow evenly (`bars` `/Ease /linear`), as the glide rises evenly in
+pitch: mid-rise, each bar's top is within 3.4 units (mean 1.1 to 3.2) of
+the value its pitch then sounds (about a frame ahead, the render's
+one-frame placement), where the default cubic-out grow ran a mean 9 to
+29 units ahead (37 at most). A person has not yet named the tallest bar
+with eyes shut.
 
 The cue's third element is the options dictionary of `sound`, where
 #194 plans a gain number and leaves pitch out: whether `/Cues` takes this

@@ -109,11 +109,12 @@
     } if
   end
 } bind def
-% i n u stagger .growth -> ui    bar i of n's own progress when the whole is at u
+% i n u stagger /ease .growth -> ui    bar i of n's own progress when the whole
+%   is at u, through the curve /ease (an `ease` name: /cubic-out for `bars`)
 /.growth {
-  4 dict begin
-    /gw-s exch def /gw-u exch def /gw-n exch def /gw-i exch def
-    gw-u 1 gw-s add mul  gw-s gw-i gw-n 1 sub 1 max div mul sub 0 1 clamp /cubic-out ease
+  5 dict begin
+    /gw-e exch def /gw-s exch def /gw-u exch def /gw-n exch def /gw-i exch def
+    gw-u 1 gw-s add mul  gw-s gw-i gw-n 1 sub 1 max div mul sub 0 1 clamp gw-e ease
   end
 } bind def
 % role-or-array i .pickrole -> role     one role for all, or one per mark
@@ -124,6 +125,8 @@
 } bind def
 % [v ...] opts bars -     columns across the plot frame
 %   << /Grow u /Stagger 0.6 /Role /accent  (or /Roles [ ... ], one per bar)
+%      /Ease /cubic-out   how each bar rises over its window: any `ease` name;
+%                    /linear rises evenly, as a `barcues` glide does in pitch
 %      /Gap 0.3 /Values true /Decimals 0 /Prefix () /Suffix ()
 %      /Dim [i ...]  bars to draw muted (to make the others stand out)
 %      /Accent [i ...]  the opposite: every bar muted but these
@@ -141,7 +144,7 @@
     /bs-size bs-o /Size 2.2 vmin .opt def
     gsave
       0 1 bs-n 1 sub { /bs-i exch def
-        /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt .growth def
+        /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt bs-o /Ease /cubic-out .opt .growth def
         bs-ui 0 gt {
           /bs-val bs-v bs-i get def
           0 bs-val bs-ui mul plotpoint /bs-top exch def pop
@@ -151,7 +154,7 @@
           bs-o /Accent known { true bs-o /Accent get { bs-i eq { pop false } if } forall { pop /line } if } if
           ink bs-bx bs-base bs-bw bs-top bs-base sub rectfill
           bs-o /Values true .opt {
-            /fg ink bs-ui setalpha /title bs-size face
+            /fg ink bs-ui 0 1 clamp setalpha /title bs-size face
             bs-bx bs-bw 2 div add  bs-top bs-base ge { bs-top bs-size 0.5 mul add } { bs-top bs-size 1.2 mul sub } ifelse moveto
             bs-o /Prefix () .opt bs-val bs-o /Count false .opt { bs-ui mul } if bs-o /Decimals 0 .opt fmtnum strcat bs-o /Suffix () .opt strcat showcenter
             1 setalpha
@@ -170,9 +173,14 @@
 %      /Low 220 /Octaves 2   the pitch at lo, and how far hi is above it:
 %                      even steps of value are even steps of pitch
 %      /Voice /glide   a glide from /Low up to the bar's pitch while it rises,
-%                      landing as it lands; any other voice sounds as it lands
+%                      landing as it lands (a rise under 0.02 s, the shortest
+%                      glide, starts as its bar does and lands up to 0.02 s
+%                      late); any other voice sounds as it lands
 %      /Hold 0.45      seconds a glide holds the bar's note after it lands
 %      /Gain 0.42 >>
+%   Give `bars` /Ease /linear and a bar rises in step with its glide: even
+%   in value as the glide is even in pitch (when /Range starts at the bars'
+%   base, as by default for a frame whose y range starts at 0).
 %   A cue is [t /name << /Pitch ... >>]; sound each in a simulation's step
 %   on the tick it falls in (docs/audio.md, "Sound out"):
 %   /step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi
@@ -191,20 +199,21 @@
     /bc-gain bc-o /Gain 0.42 .opt 0 max 1 min def
     /bc-voice bc-o /Voice /glide .opt def
     /bc-rise bc-t1 bc-t0 sub 1 bc-s add div 0 max def             % each bar's rise
-    /bc-len bc-rise 0.02 max 10 min def                           % its glide: at most 10 s, ending as it lands
+    /bc-len bc-rise 0.02 max 10 min def                           % its glide: 0.02 to 10 s, ending as it lands
+    /bc-lead bc-rise bc-len sub 0 max def                         % never before its bar starts (#583)
     /bc-hold bc-o /Hold 0.45 .opt 0 max 10 bc-len sub min def
     [ 0 1 bc-n 1 sub { /bc-i exch def
         /bc-at bc-t1 bc-t0 sub bc-s mul bc-i mul bc-n 1 sub 1 max div 1 bc-s add div bc-t0 add def
         /bc-f bc-v bc-i get bc-lo sub bc-span div 0 max 1 min bc-oct mul 2 exch exp bc-low mul 20 max 20000 min def
         bc-voice /glide eq
-          { [ bc-at bc-rise add bc-len sub /glide << /From bc-low /Pitch bc-f /Length bc-len /Hold bc-hold /Gain bc-gain >> ] }
+          { [ bc-at bc-lead add /glide << /From bc-low /Pitch bc-f /Length bc-len /Hold bc-hold /Gain bc-gain >> ] }
           { [ bc-at bc-rise add bc-voice << /Pitch bc-f /Gain bc-gain >> ] } ifelse
     } for ]
   end
 } bind def
 % [v ...] opts hbars -    rows down the plot frame, longest value to the
 %   right; the x range of the frame is the value axis.
-%   << /Grow u /Stagger 0.6 /Role /Roles /Gap 0.3 /Values true /Decimals 0
+%   << /Grow u /Stagger 0.6 /Ease /cubic-out /Role /Roles /Gap 0.3 /Values true /Decimals 0
 %      /Prefix () /Suffix () /Names [ (a) ... ]   written left of the bars
 %      /Ranks [r ...]   the row each bar sits in (fractions slide between
 %                       rows): `values ranks` orders them largest first >>
@@ -221,14 +230,14 @@
     gsave
       newpath bs-x bs-size 40 mul sub bs-y bs-w bs-size 80 mul add bs-h rectclip
       0 1 bs-n 1 sub { /bs-i exch def
-        /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt .growth def
+        /bs-ui bs-i bs-n bs-u bs-o /Stagger 0.6 .opt bs-o /Ease /cubic-out .opt .growth def
         bs-ui 0 gt {
           /bs-val bs-v bs-i get def
           bs-val bs-ui mul 0 plotpoint pop /bs-end exch def
           /bs-by bs-y bs-h add bs-ranks bs-i get 1 add bs-slot mul sub bs-slot bs-bh sub 2 div add def
           bs-o /Roles known { bs-o /Roles get } { bs-o /Role /accent .opt } ifelse bs-i .pickrole
           ink bs-x bs-by bs-end bs-x sub 0 max bs-bh rectfill
-          bs-ui setalpha
+          bs-ui 0 1 clamp setalpha
           bs-o /Names known {
             /fg ink /body bs-size face
             bs-x bs-size 0.5 mul sub bs-by bs-bh bs-size 0.72 mul sub 2 div add moveto
@@ -331,7 +340,7 @@
   8 dict begin
     /dt-r exch def /dt-u exch def /dt-p exch def
     0 1 dt-p length 1 sub { /dt-i exch def
-      /dt-ui dt-i dt-p length dt-u 1.0 .growth def
+      /dt-ui dt-i dt-p length dt-u 1.0 /cubic-out .growth def
       dt-ui 0 gt {
         dt-p dt-i get aload pop plotpoint dt-r dt-ui /back-out ease mul disc
       } if
