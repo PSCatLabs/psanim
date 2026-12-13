@@ -557,9 +557,7 @@ fn glide(sr: f64, from: f64, to: f64, length: f64, hold: f64) -> Vec<f64> {
             } else {
                 1.0
             };
-            amp * sin2pi(phase)
-                * smoother(attack(i, sr, rise))
-                * smoother(fade_out(i, n, release))
+            amp * sin2pi(phase) * smoother(attack(i, sr, rise)) * smoother(fade_out(i, n, release))
         })
         .collect()
 }
