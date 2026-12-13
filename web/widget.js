@@ -387,7 +387,10 @@ export class PsAnimWidget extends HTMLElement {
         w.heard.add(w.now);
       }
       if (first || again) return;
-      this.saidNote.textContent = changedWords(before, w.now);
+      // The same words as the announcement still there would not be
+      // said again (the live region does not change): say them all.
+      const part = changedWords(before, w.now);
+      this.saidNote.textContent = part === this.saidNote.textContent ? w.now : part;
       clearTimeout(w.timer);
       w.timer = setTimeout(() => this.#unsay(), TEXT_ANNOUNCED_MS);
     }

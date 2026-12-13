@@ -591,6 +591,24 @@ test("words the page sets back are announced again: an input forgets what was he
   }
 });
 
+test("an announcement the same as the one still there says all the words, so it is heard (#688)", async () => {
+  const { w, worker } = await widget(100, { time: "run" });
+  try {
+    let words = "a 1";
+    worker.answer = () => ({ text: words });
+    const said = await announcements(w, 0, 3, []);
+    words = "a 3";
+    w.setText("t", words);
+    await announcements(w, 3, 6, said);
+    words = "a 3 3";
+    w.setText("t", words);
+    await announcements(w, 6, 9, said);
+    assert.deepEqual(said.map((s) => s[1]), ["3", "a 3 3"]);
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
 test("changedWords: the part that changed where that is clear, else all of it (#688)", async () => {
   const { changedWords } = await import("../widget-core.js");
   assert.equal(changedWords("CPU 67 %", "CPU 70 %"), "70", "between what stayed");
