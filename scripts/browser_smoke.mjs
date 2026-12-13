@@ -363,6 +363,36 @@ await check("a widget's sounds start at their times, to the sample, at their pan
   return "onsets at samples " + hits.map((h) => h[0]).join(", ") + " (" + want.join(", ") + " wanted), left, centre, right";
 });
 
+// /Cues (#194), rendered by an OfflineAudioContext (nothing is heard): a
+// 0.25 s loop with a cue at 0.1 s, drawn at 30 frames a second from context
+// time 0.05: each round's cue starts at its own time, to the sample.
+await check("a movie's cues start at their own times, again each loop, to the sample (#194)", async () => {
+  if (typeof OfflineAudioContext !== "function") return "NOT VERIFIED: no OfflineAudioContext";
+  const { SoundOut } = await import("/web/sound-out.js");
+  const { voiceKey } = await import("/web/widget-core.js");
+  const rate = 48000;
+  const ctx = new OfflineAudioContext(2, rate, rate);
+  const out = new SoundOut({ context: ctx, warn: () => {} });
+  await out.start();
+  const impulse = new Float32Array(64); impulse[0] = 1;
+  out.addVoices({ epoch: 1, rate, list: [[voiceKey("tick", {}), impulse]] });
+  const cues = [{ t: 0.1, name: "tick", opts: {} }];
+  const D = 1 / 30, start = 0.05;
+  for (let i = 0; i < 27; i++) {
+    const u = i * D;   // the loop's unwrapped time, shown at start + u
+    const taken = out.takeCues(cues, 0.25, u, D, true);
+    if (taken) out.playCues(taken, { position: u, shown: start + u });
+  }
+  const buf = await ctx.startRendering();
+  const L = buf.getChannelData(0);
+  const hits = [];
+  for (let i = 0; i < L.length; i++) if (Math.abs(L[i]) > 1e-3) hits.push(i);
+  const want = [0.1, 0.35, 0.6, 0.85].map((t) => Math.round((start + t) * rate));
+  ok(hits.length === want.length, "onsets at " + hits.join(", ") + ", not " + want.join(", "));
+  for (let k = 0; k < want.length; k++) ok(Math.abs(hits[k] - want[k]) <= 1, "onset " + k + " at sample " + hits[k] + ", not " + want[k]);
+  return "onsets at samples " + hits.join(", ") + " (" + want.join(", ") + " wanted)";
+});
+
 // #637: a voice that gives way at 32, and stop, fade out over 10 ms rather
 // than cut, rendered by an OfflineAudioContext (nothing is heard): a 440 Hz
 // sine never steps by more than its own slope, and is exact 0 after.
