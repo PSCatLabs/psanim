@@ -419,6 +419,8 @@ const t0 = Date.now();
 let who = "";
 const shown = new WeakSet();
 const say = (line) => new Promise((r) => process.stdout.write(line + "\n", r));
+// A reader that has closed (`| head -1`) stops none of the run, as it does not stop console.log.
+process.stdout.on("error", () => {});
 const stamp = () => `[${who} ${((Date.now() - t0) / 1000).toFixed(1)}s]`;
 const started = (name) => say(`${stamp()} start ${name}`);
 const finished = (c) => {
@@ -1295,7 +1297,6 @@ async function run(name, url) {
       await started("the page checks (each prints its own start and result)");
       await page.goto(test);
       r = await wait;
-      for (const c of r.results) shown.add(c);
       r.results.push(...(await group("the visualizer page (#435)", () => vizPageChecks(browser, url))));
       r.results.push(...(await group("the hit-region checks, main and worker thread (#78)", () => hitChecks(browser, url))));
       if (name === "chromium") r.results.push(...(await group("the sound checks (#477)", () => soundChecks(browser, url))));
