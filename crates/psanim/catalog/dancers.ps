@@ -125,7 +125,7 @@ dn-row length 0 eq { /dn-row [3] def } if      % nobody named: the frog alone
   /k exch def
   % its step, /Ripple later than the one on its left: before it, still the beat before
   /dd k dn-ripple mul def
-  dd 0 gt { dd dn-delayed } { /pb nb def /ps since def /pl loud def /psg sing def } ifelse
+  dd 0 gt nb 0 ge and { dd dn-delayed } { /pb nb def /ps since def /pl loud def /psg sing def } ifelse   % (quiet: asleep, and reading no clock)
   /awake pb 0 ge ps bl 2 mul lt and def
   awake {
     /zt -1 def

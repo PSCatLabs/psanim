@@ -1760,3 +1760,27 @@ fn a_dashboard_passes_its_theme_to_panels_that_name_none() {
         frame("/Ground false /Panels [ [/stat << /Theme /paper >>] ] /Theme /paper")
     );
 }
+
+#[test]
+fn dancers_listening_sleep_in_silence_so_a_live_host_can_too() {
+    let csv = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../widgets/visualizers/fixture/music.csv"),
+    )
+    .unwrap();
+    for ripple in [0.0, 0.07] {
+        let mut o = Options::default();
+        o.signals = psanim::Signals::from_csv(&csv).unwrap();
+        o.params
+            .insert("Beat".into(), psanim::Param::Name("audio".into()));
+        o.params
+            .insert("Ripple".into(), psanim::Param::Number(ripple));
+        let mut m =
+            Movie::load(catalog::source("dancers").unwrap(), &o).unwrap_or_else(|e| panic!("{e}"));
+        // the fixture is silent from 28 s to 34 s
+        m.render_at(10.0).unwrap();
+        assert!(!m.unchanged_at(10.1), "/Ripple {ripple}: dancing");
+        m.render_at(32.0).unwrap();
+        assert!(m.unchanged_at(33.0), "/Ripple {ripple}: asleep and still");
+    }
+}
