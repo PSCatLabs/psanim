@@ -119,6 +119,41 @@ fn a_pipeline_lights_its_stages_and_a_failure_stops_it() {
 }
 
 #[test]
+fn a_vertical_pipeline_stacks_its_stages_top_to_bottom() {
+    let declared = |p: &str| {
+        let src = format!(
+            "<< /Size [40 40] /Duration 1 >> animation
+             /x /pipeline << /Params << {p} >> >> instance
+             /scene {{ /x componentsize exch =only ( ) print = }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        m.take_output();
+        m.render_at(0.0).unwrap();
+        m.take_output().trim().to_string()
+    };
+    assert_eq!(declared(""), "602 120");
+    assert_eq!(declared("/Layout /vertical"), "190 312");
+    assert_eq!(declared("/Layout /vertical /Stages [(a) (b)]"), "190 208");
+    // /horizontal is the default, as text too (from --param)
+    let times = "/Times [0.2 1 2 3]";
+    let row = place("pipeline", times, 1.6);
+    for named in ["/Layout /horizontal", "/Layout (horizontal)"] {
+        let f = place("pipeline", &format!("{times} {named}"), 1.6);
+        assert!(f.premultiplied == row.premultiplied, "{named}");
+    }
+    // Midway, the top stage has passed: the green is in the top half of the column.
+    let col = place("pipeline", &format!("{times} /Layout /vertical"), 1.6);
+    let green_rows = |f: &Frame, rows: std::ops::Range<usize>| {
+        f.premultiplied.as_chunks::<4>().0[rows.start * 400..rows.end * 400]
+            .iter()
+            .filter(|p| p[1] > 150 && p[0] < 120 && p[2] < 180)
+            .count()
+    };
+    let (top, bottom) = (green_rows(&col, 0..150), green_rows(&col, 150..300));
+    assert!(top > 100 && bottom < top / 4, "{top} {bottom}");
+}
+
+#[test]
 fn a_spinner_can_come_to_a_result() {
     let green = |f: &Frame| lit(f, |r, g, b| g > 180 && r < 120 && b < 160);
     let red = |f: &Frame| lit(f, |r, g, _| r > 200 && g < 120);

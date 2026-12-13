@@ -413,7 +413,7 @@ A number counting up on rolling digit drums: the units wheel spins, each wheel a
 
 ## `/pipeline`: Pipeline
 
-A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal.
+A pipeline of stages lighting up in turn: each runs with a sweeping ring, then passes green with a check, or fails red with a cross and shakes while the stages after it are skipped. Timed by a list of stage times, or driven by a value or signal. In a row, or a column for a narrow space.
 
 602x120, 6.2 s. `/x /pipeline component`, then `/x << /Box [..] >> place`.
 
@@ -423,10 +423,11 @@ A pipeline of stages lighting up in turn: each runs with a sweeping ring, then p
 | /Fail | `-1` | the stage that fails (from 0), or -1; the stages after it are skipped |
 | /FailColor | `[1 0.36 0.36]` | a stage that failed |
 | /Idle | `[1 1 1]` | a stage not reached yet |
+| /Layout | `/horizontal` | /horizontal (a row), or /vertical (a column, for a narrow space) |
 | /OkColor | `[0.3 0.85 0.5]` | a stage that passed |
 | /Seconds | `5` | how long the whole run takes when Times is empty |
 | /Signal | `()` | the name of a movie signal, 0 to the number of stages, instead of time |
-| /Stages | `[(build) (test) (deploy)]` | the names, left to right |
+| /Stages | `[(build) (test) (deploy)]` | the names, left to right (top to bottom when vertical) |
 | /Times | `[]` | N+1 times: stage i runs from Times[i] to Times[i+1]; or N [start end] pairs; empty for equal stages over /Seconds |
 | /Value | `-1` | 0 to the number of stages: a still, instead of time (1.5 is build done, test half way) |
 
