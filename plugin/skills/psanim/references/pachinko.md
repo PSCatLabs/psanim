@@ -197,7 +197,7 @@ is not a `/jackpot` mode sounds its own.
 | `/walls` | the walls by style | `m` |
 | `/pockets` | cups (lit for 0.6 s after a ball), labels, the drain | `m` |
 | `/pins` | each nail, spinner and bumper, through the next three | `m` |
-| `/nail` | a brass nail that glows a soft amber when struck | `x y age` |
+| `/nail` | a brass nail whose head flashes white in a soft amber glow when struck | `x y age` |
 | `/spinner` | a windmill | `x y angle age` |
 | `/bumper` | a ring that flashes | `x y r age` |
 | `/feature` | nothing: your display, reels, boss | `m` |

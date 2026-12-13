@@ -162,14 +162,18 @@
     .pkd begin /.ag exch def /.ny exch def /.nx exch def
     .ag 0.3 lt {                                             % struck: a soft amber glow, feathered so
       /.g 1 .ag 0.3 div sub def                              % it reads as light, not a ring or a coin,
-      1 0.62 0.18 setrgbcolor 0.13 .g mul setalpha           % shrinking as it fades
-      1 1 5 { .g 1.5 mul mul 1.8 add .nx .ny 3 -1 roll 0 360 arc fill } for
+      1 0.68 0.25 setrgbcolor 0.2 .g mul setalpha            % brightest at the nail and falling off fast,
+      1 1 4 { .g 1.4 mul mul 2 add .nx .ny 3 -1 roll 0 360 arc fill } for   % shrinking as it fades
       1 setalpha
     } if
     0.36 0.25 0.1 setrgbcolor .nx .ny 2.3 0 360 arc fill
     0.86 0.66 0.3 setrgbcolor .nx 0.25 sub .ny 0.25 add 1.75 0 360 arc fill
     1 0.95 0.75 setrgbcolor .nx 0.7 sub .ny 0.7 add 0.6 0 360 arc fill
-    .ag 0.3 lt { 1 0.8 0.35 setrgbcolor 1 .ag 0.3 div sub setalpha .nx .ny 1.6 0 360 arc fill 1 setalpha } if
+    .ag 0.3 lt {                                             % and the head itself white-hot
+      1 .ag 0.3 div sub setalpha
+      1 0.93 0.7 setrgbcolor .nx .ny 2 0 360 arc fill
+      1 1 0.95 setrgbcolor .nx .ny 1.1 0 360 arc fill 1 setalpha
+    } if
     end
   } bind
   /spinner {                                                 % x y angle age -> a windmill
