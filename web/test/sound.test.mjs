@@ -155,11 +155,12 @@ test("a voice that gives way, and stop, fade out over 10 ms rather than cut; one
   const first = ctx.started[0];
   const fade = first.src.to.gain.curves;
   assert.equal(fade.length, 1);
-  assert.equal(fade[0].at, 5);
+  const at = 5 + 0.005;                  // now, plus the context's lead (baseLatency)
+  assert.equal(fade[0].at, at);
   assert.equal(fade[0].d, FADE);
   assert.equal(fade[0].c[0], 1);
   assert.equal(fade[0].c.at(-1), 0);
-  assert.deepEqual(stops, [5 + FADE], "stopped at the fade's end");
+  assert.deepEqual(stops, [at + FADE], "stopped at the fade's end");
   assert.ok(first.src.to.to, "still connected while it fades");
   const g = first.src.to;
   first.src.onended();
@@ -169,14 +170,14 @@ test("a voice that gives way, and stop, fade out over 10 ms rather than cut; one
   stops.length = 0;
   const mix = out.out;
   const playing = [...out.playing];
-  const startedNow = playing.filter((v) => v.when < 5).length;
+  const startedNow = playing.filter((v) => v.when < at).length;
   out.stop();
   assert.equal(mix.gain.curves.length, 1);
-  assert.equal(mix.gain.curves[0].at, 5);
-  assert.equal(stops.filter((t) => t === 5 + FADE).length, startedNow);
+  assert.equal(mix.gain.curves[0].at, at);
+  assert.equal(stops.filter((t) => t === at + FADE).length, startedNow);
   assert.equal(stops.filter((t) => t === undefined).length, playing.length - startedNow);
   assert.ok(mix.to, "the mix is connected while it fades");
-  for (const v of playing) if (v.when < 5) v.src.onended();
+  for (const v of playing) if (v.when < at) v.src.onended();
   assert.equal(mix.to, null, "and let go once every voice ended");
   // One that has not started yet gives way at once: nothing of it is heard.
   const later = await running();

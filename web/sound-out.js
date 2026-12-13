@@ -350,8 +350,9 @@ export class SoundOut {
   /** A voice that gave way: one sounding fades out over FADE, then stops;
    * one not started yet stops at once (nothing to cut). */
   #release(voice) {
-    const ctx = this.ctx;
-    const now = ctx?.currentTime ?? 0;
+    // From the first time the audio thread has not rendered yet, as a
+    // sound's start: a fade at `currentTime` may already be past.
+    const now = this.shownTime();
     if (!(voice.when < now) || !fadeOut(voice.gain, now)) {
       this.#end(voice, true);
       return;
@@ -406,7 +407,7 @@ export class SoundOut {
   stop() {
     const out = this.out;
     const voices = this.playing.splice(0);
-    const now = this.ctx?.currentTime ?? 0;
+    const now = this.shownTime();   // as #release: a time not rendered yet
     // Those not started yet stop at once: nothing of them is heard.
     const sounding = voices.filter((v) => v.when < now);
     for (const v of voices) if (!(v.when < now)) this.#end(v, true);

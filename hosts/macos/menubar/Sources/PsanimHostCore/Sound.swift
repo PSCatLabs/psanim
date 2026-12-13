@@ -429,7 +429,10 @@ public final class SoundMixer: @unchecked Sendable {
     /// next buffer (`SoundOut.stop` waits for it); unmuted, back to the
     /// volume. Voices play on meanwhile, unheard. Any thread.
     public func mute(_ on: Bool) {
-        shared.withLockUnchecked { $0.muted = on }
+        // What the audio thread said of silence predates this: forgotten
+        // until its next buffer says again, so `stop` never halts on a
+        // silence from before an unmute.
+        shared.withLockUnchecked { $0.muted = on; $0.silentFrom = nil }
     }
 
     /// The host time from which the mix is exact silence (the gain is 0
@@ -784,6 +787,8 @@ public final class SoundOut: @unchecked Sendable {
             stopping = false
             stopCheck += 1
             queue.sync { self.mixer }?.mute(false)
+            // An idle check that came meanwhile gave up: look again.
+            if engine != nil, !idle { scheduleIdleCheck() }
         }
         guard engine == nil else { return nil }
         let why = startOnce()
@@ -920,7 +925,7 @@ public final class SoundOut: @unchecked Sendable {
     }
 
     /// The longest `stop` waits for the mix to be heard fading out.
-    public static let stopWait = 0.25
+    public static let stopWait = 0.3
 
     /// Stop (mute, sleep, quit); voices waiting are dropped. The voices
     /// sounding are not cut (#637: that clicked): the mix glides to exact
@@ -937,19 +942,22 @@ public final class SoundOut: @unchecked Sendable {
         mixer.mute(true)
         stopping = true
         stopCheck += 1
-        haltWhenSilent(mixer, check: stopCheck, until: Self.hostNow() + Self.stopWait)
+        // The render's time stamp is when the output takes a sample; the
+        // device's own latency comes on top, and a little more.
+        let margin = max(0, engine?.outputNode.presentationLatency ?? 0) + 0.02
+        haltWhenSilent(mixer, check: stopCheck, margin: margin, until: Self.hostNow() + Self.stopWait)
     }
 
-    /// Halt once the mix has been heard reaching silence, or at `until`.
-    /// Holds the sound out until then, so a widget that lets it go at once
-    /// still fades.
-    private func haltWhenSilent(_ mixer: SoundMixer, check: Int, until: Double) {
+    /// Halt once the mix has been heard reaching silence (`margin` after
+    /// the render's time for it), or at `until`. Holds the sound out until
+    /// then, so a widget that lets it go at once still fades.
+    private func haltWhenSilent(_ mixer: SoundMixer, check: Int, margin: Double, until: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [self] in
             guard check == stopCheck else { return }
             let now = Self.hostNow()
-            if let s = mixer.silentFrom, now >= s { halt(); return }
+            if let s = mixer.silentFrom, now >= s + margin { halt(); return }
             if now >= until { halt(); return }
-            haltWhenSilent(mixer, check: check, until: until)
+            haltWhenSilent(mixer, check: check, margin: margin, until: until)
         }
     }
 

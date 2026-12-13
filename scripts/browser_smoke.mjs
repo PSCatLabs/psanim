@@ -373,7 +373,8 @@ await check("a voice that gives way and stop fade out, never cut (#637)", async 
     // The sine first, so it is the first to give way; 31 silent voices besides.
     out.play([sound("sine", -1), ...Array.from({ length: MAX_VOICES - 1 }, () => sound("zero", -1))], { frameTime: 1, interval: D, shown: 0 });
     let when = null;
-    ctx.suspend(at).then(() => { when = ctx.currentTime; act(out, ctx); ctx.resume(); });
+    // The fades start at the first time not rendered yet: shownTime().
+    ctx.suspend(at).then(() => { when = out.shownTime(); act(out, ctx); ctx.resume(); });
     const L = (await ctx.startRendering()).getChannelData(0);
     const cut = Math.round(when * rate);
     let step = 0;

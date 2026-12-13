@@ -883,7 +883,7 @@ and right in turn, each with a flash of its dot and of a wide bar.
   window's) and at quit. Stopping does not cut what sounds (#637): the
   mixer glides the mix to exact silence over 10 ms, and the engine stops
   once that has been heard (the render runs ahead of the ear; at most
-  0.25 s later); a quit and a change of output device still cut. A
+  0.3 s later); a quit and a change of output device still cut. A
   change of output device starts it again on the new one; with no
   output to start on, it tries
   again every 3 s. Every widget's sound out starts before any widget's

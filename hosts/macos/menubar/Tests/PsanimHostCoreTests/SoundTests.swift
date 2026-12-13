@@ -384,9 +384,19 @@ private func firstSound(_ x: [Float], from: Int = 0) -> Int? {
     for _ in 0...SoundMixer.maxVoices { q.schedule(dc, at: 1, pan: -1) }
     _ = mix(q, from: 0, seconds: 0.001, keep: [dc])
     #expect(q.voicesPlaying == SoundMixer.maxVoices)
-    m.reset(); q.reset()
-    m.collect(); q.collect()
-    #expect(m.leakedBuffers == 0 && q.leakedBuffers == 0)
+    // More giving way in one buffer than can fade: the rest are cut, and
+    // every buffer still goes back.
+    let busy = SoundMixer(rate: rate)
+    let block = 64.0 / rate                 // far shorter than a fade
+    for k in 0..<3 {
+        for _ in 0..<SoundMixer.maxVoices { busy.schedule(dc, at: 0, pan: -1) }
+        _ = mix(busy, from: Double(k) * block, seconds: block, block: 64, keep: [dc])
+        #expect(busy.voicesPlaying <= SoundMixer.maxVoices + SoundMixer.maxFading)
+    }
+    #expect(busy.voicesPlaying == SoundMixer.maxVoices + SoundMixer.maxFading)
+    m.reset(); q.reset(); busy.reset()
+    m.collect(); q.collect(); busy.collect()
+    #expect(m.leakedBuffers == 0 && q.leakedBuffers == 0 && busy.leakedBuffers == 0)
 }
 
 @Test func aMuteGlidesToExactSilenceAndSaysWhen() {
@@ -666,10 +676,10 @@ private func muteURL() -> URL {
     l = try render(1024)
     #expect(l.last! == 0.5 && l[0] < 0.01)
     #expect(made.count == 1)
-    // Stopped for good: halted once the silence is rendered.
+    // Stopped for good: halted once the silence is rendered (and heard).
     out.stop()
     _ = try render(1024)
-    try await Task.sleep(nanoseconds: 100_000_000)
+    for _ in 0..<100 where engine.isRunning { try await Task.sleep(nanoseconds: 10_000_000) }
     #expect(!engine.isRunning && !out.running)
 }
 
