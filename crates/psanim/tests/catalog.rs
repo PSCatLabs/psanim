@@ -1057,6 +1057,20 @@ fn chat_themes_restyle_and_a_dictionary_overrides_one_colour() {
 }
 
 #[test]
+fn chat_sets_its_messages_in_the_font_it_is_given() {
+    let s = "/Script [ [ /them (hello there) << /At 1 /Typing 0.5 >> ] [ /me (a longer reply to wrap) << /At 2.5 /Typing 1 >> ] ] /Hold 1";
+    let helv = chat_frame(&format!("{s} /Font /Helvetica"), 3.0);
+    assert!(helv == chat_frame(s, 3.0), "Helvetica is the default");
+    assert!(helv != chat_frame(&format!("{s} /Font /Times-Roman"), 3.0));
+    // a name given as text is the same font; the field being typed in takes it too
+    assert!(
+        chat_frame(&format!("{s} /Font (Times-Roman)"), 2.2)
+            == chat_frame(&format!("{s} /Font /Times-Roman"), 2.2)
+    );
+    assert!(chat_frame(s, 2.2) != chat_frame(&format!("{s} /Font /Times-Roman"), 2.2));
+}
+
+#[test]
 fn signal_entries_take_the_signal_name_as_text_and_value_entries_need_no_labels() {
     // As --param or the browser gives it: text, not a name.
     for entry in ["counter", "gauge", "stat"] {
