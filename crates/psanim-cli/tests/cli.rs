@@ -2209,6 +2209,42 @@ fn render_mixes_cues_at_their_own_times_from_a_sound_map() {
     );
 }
 
+/// A map's file that only a step's `sound` may name is checked before the
+/// first frame too (#194): one ffmpeg cannot read stops a simulation's
+/// render with a usage error and leaves the target alone. A pure movie has
+/// no step to name it, so it is not looked at there.
+#[test]
+fn a_sound_maps_file_only_a_step_names_is_checked_before_the_first_frame() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(dir.join("step_not_sound.wav"), b"this is not a sound").unwrap();
+    let map = dir.join("step_only_map.json");
+    std::fs::write(&map, r#"{"pin": "step_not_sound.wav"}"#).unwrap();
+    let sim = movie(
+        "step_only_file",
+        "<< /Size [64 48] /Duration 2 /FPS 10 >> animation\n\
+         /n 0 def\n\
+         /step { /n n 1 add def n 15 eq { /pin sound } if } def\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let out = dir.join("step_only_file.mp4");
+    std::fs::write(&out, b"before").unwrap();
+    let (code, r, _) = render_with(&[&sim, &"--sounds", &map, &"-o", &out]);
+    assert_eq!(code, 2, "{r}");
+    let said = r["error"]["message"].to_string();
+    assert!(
+        said.contains("/pin") && said.contains("step_not_sound.wav"),
+        "{r}"
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"before");
+    // A pure movie never sounds a step: the same map renders.
+    let pure = movie(
+        "step_only_file_pure",
+        "<< /Size [64 48] /Duration 1 /FPS 10 >> animation\n/scene { 0 0 64 48 rectfill } def",
+    );
+    let (code, r, _) = render_with(&[&pure, &"--sounds", &map, &"-o", &out]);
+    assert_eq!(code, 0, "{r}");
+}
+
 /// pkchart's `barcues` builds a list `/Cues` takes as it is (#194, #479).
 #[test]
 fn barcues_go_into_cues_as_they_are() {

@@ -178,6 +178,14 @@ private func widget(_ sound: String) throws -> WidgetConfig {
     let line = s.take()
     #expect(line == "sound played 3 dropped 1 after picture mean 18.3 max 30.0 ms frame jitter mean 2.5 max 3.3 ms", "\(line)")
     #expect(s.take() == "sound played 0 dropped 0")
+    // Cues count as played, but plays at their own times: not in the
+    // after-picture mean (#194, the #680 review).
+    s.frame(shown: 20, frameTime: 2, plays: [20.02], dropped: 0)
+    s.cues(played: 9)
+    let mixed = s.take()
+    #expect(mixed.hasPrefix("sound played 10 dropped 0 after picture mean 20.0 max 20.0 ms"), "\(mixed)")
+    s.cues(played: 2)
+    #expect(s.take() == "sound played 2 dropped 0")
 }
 
 // MARK: the mixer, offline
@@ -725,4 +733,103 @@ private func muteURL() -> URL {
     #expect(try engine.renderOffline(512, to: buf) == .success)
     let l = Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength)))
     #expect(l.contains { $0 != 0 })
+}
+
+// MARK: cues (#194)
+
+/// The table the page's tests run too (web/test/cue-cases.json).
+private struct CueCases: Decodable {
+    struct Cue: Decodable { var t: Double; var name: String; var opts: [String: Double] }
+    struct Case: Decodable { var what: String; var loop: Bool; var interval: Double; var frames: [Frame] }
+    struct Frame: Decodable {
+        var u: Double
+        var want: [String]
+        init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            u = try c.decode(Double.self)
+            want = try c.decode([String].self)
+        }
+    }
+    var cues: [Cue]
+    var duration: Double
+    var cases: [Case]
+}
+
+/// A number as JavaScript prints it (`${x}`), for the table's `name@at`.
+private func jsNumber(_ x: Double) -> String {
+    x == x.rounded() && abs(x) < 1e15 ? String(Int(x)) : "\(x)"
+}
+
+@Test func cuesAreTakenByTheSameTableAsThePage() throws {
+    let root = URL(fileURLWithPath: #filePath)
+    let repo = (0..<6).reduce(root) { u, _ in u.deletingLastPathComponent() }
+    let data = try Data(contentsOf: repo.appendingPathComponent("web/test/cue-cases.json"))
+    let table = try JSONDecoder().decode(CueCases.self, from: data)
+    let cues = table.cues.map { SoundEvent(t: $0.t, name: $0.name, opts: $0.opts) }
+    #expect(table.cases.count >= 5)
+    for c in table.cases {
+        var s = CueSchedule(cues: cues, duration: table.duration)
+        for f in c.frames {
+            let got = s.take(position: f.u, interval: c.interval, loop: c.loop).map { "\($0.0.name)@\(jsNumber($0.1))" }
+            #expect(got == f.want, "\(c.what): the frame at \(f.u)")
+        }
+    }
+}
+
+@Test func aCueAtOrAfterTheEndIsNeverTakenAndAtMost64AFrame() {
+    let none = CueSchedule(cues: [SoundEvent(t: 2, name: "late"), SoundEvent(t: -1, name: "early"),
+                                  SoundEvent(t: .nan, name: "nan"), SoundEvent(t: 0.5, name: "")], duration: 2)
+    #expect(none.isEmpty)
+    var many = CueSchedule(cues: Array(repeating: SoundEvent(t: 0.5, name: "tick"), count: 100), duration: 1)
+    #expect(many.take(position: 0.5, interval: 0.1, loop: false).count == CueSchedule.maxPerFrame)
+    #expect(CueSchedule.playTime(at: 1.25, position: 1, shown: 10) == 10.25)
+    #expect(CueSchedule.playTime(at: 0.9, position: 1, shown: 10) == 10, "a cue the frame is past plays with it")
+}
+
+@Test func cuesParseFromTheMeta() throws {
+    let json = #"{"cues": [{"t": 0.5, "name": "thud", "opts": {"Gain": 0.8}}, {"t": 1, "name": "", "opts": {}}, {"name": "x"}]}"#
+    let m = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+    let cues = SoundEvent.parse(list: m["cues"] as! [[String: Any]])
+    #expect(cues == [SoundEvent(t: 0.5, name: "thud", opts: ["Gain": 0.8])])
+}
+
+@Test func cuesPlayThroughTheMixAtTheirOwnTimesEachRound() throws {
+    // A 1 s loop with one cue at 0.25 s, drawn at 10 frames a second from
+    // host time 100: the cue plays at 100.25, 101.25 and 102.25, to the
+    // sample, rendered offline (nothing is heard).
+    let rate = 48000.0
+    let out = SoundOut(config: SoundConfig(on: true, volume: 1), files: [:], label: "cues",
+                       voice: { _, _, _ in .success([Float](repeating: 0.5, count: 48)) },
+                       clock: { ts in (100 + ts.pointee.mSampleTime / rate, true) }, lead: 0)
+    let engine = AVAudioEngine()
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    // Before touching the engine's nodes: no device is opened.
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+    #expect(out.attach(to: engine, rate: rate) == nil)
+    try engine.start()
+    var s = CueSchedule(cues: [SoundEvent(t: 0.25, name: "tick")], duration: 1)
+    var plays: [Double] = []
+    for i in 0..<25 {
+        let u = Double(i) / 10   // the loop's unwrapped place; shown at 100 + u
+        for (cue, at) in s.take(position: u, interval: 0.1, loop: true) {
+            plays.append(CueSchedule.playTime(at: at, position: u, shown: 100 + u))
+            #expect(cue.name == "tick")
+        }
+    }
+    #expect(plays.map { ($0 * 1000).rounded() } == [100_250, 101_250, 102_250])
+    out.play(plays.map { (SoundEvent(t: 0, name: "tick"), $0) })
+    out.flush()
+    let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096)!
+    var onsets: [Int] = []
+    var rendered = 0
+    while rendered < Int(2.5 * rate) {
+        #expect(try engine.renderOffline(4096, to: buffer) == .success)
+        let l = buffer.floatChannelData![0]
+        for j in 0..<Int(buffer.frameLength) where l[j] != 0 && (j == 0 ? true : l[j - 1] == 0) {
+            onsets.append(rendered + j)
+        }
+        rendered += Int(buffer.frameLength)
+    }
+    engine.stop()
+    #expect(onsets == [12000, 60000, 108000], "at 0.25, 1.25 and 2.25 s from the first sample")
 }

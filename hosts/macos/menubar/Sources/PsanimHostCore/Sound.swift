@@ -132,7 +132,13 @@ public struct SoundEvent: Equatable, Sendable {
         guard json.count > 2, let data = json.data(using: .utf8),
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
         else { return [] }
-        return list.compactMap { d in
+        return parse(list: list)
+    }
+
+    /// A list of `{t, name, opts, catchup}` already read from JSON: the
+    /// outbox's, or the meta's `"cues"` (#194, which have no `catchup`).
+    public static func parse(list: [[String: Any]]) -> [SoundEvent] {
+        list.compactMap { d in
             guard let t = (d["t"] as? NSNumber)?.doubleValue, let name = d["name"] as? String, !name.isEmpty
             else { return nil }
             var opts: [String: Double] = [:]
@@ -215,6 +221,107 @@ public enum SoundTiming {
     }
 }
 
+// MARK: cues
+
+/// Which of a movie's cues (`/Cues`, #194: the meta's `"cues"`) each frame
+/// plays, and when, on the movie's unwrapped clock: a frame's place `u` is
+/// its movie time plus the rounds a loop has made times the duration, so
+/// a looping movie's cues come again each round. A frame takes the cues
+/// from where the last one's reach ended up to one interval past its own
+/// place, so each cue is taken once, by the frame before it (or the frame
+/// on it), and plays at `playTime`. A frame at the same place as the last
+/// (drawn again) takes none. Taken afresh, from the frame's own place on
+/// (a cue there included), at the first frame, after a step back (a new
+/// time mode, a reload) and after a step forward of more than one interval
+/// and 0.25 s (a frame over 0.25 s late: a surface waking, a stall; a
+/// frame only a little late takes the cues it passed, so a slow movie's
+/// ordinary jitter loses none): cues already past are not
+/// played late, as a catch-up sound is not. A cue at or after the duration
+/// is never heard, as in `psanim render`. The page's `CueSchedule`
+/// (web/sound-out.js) is the same rule, tested on the same table
+/// (web/test/cue-cases.json).
+public struct CueSchedule: Sendable {
+    /// At most this many cues are taken a frame (`sound`'s limit a tick).
+    public static let maxPerFrame = 64
+
+    /// The cues that can be heard, in order of time.
+    public let cues: [SoundEvent]
+    public let duration: Double
+    private var upTo: Double?
+    private var last: Double?
+
+    public init(cues: [SoundEvent] = [], duration: Double = 0) {
+        self.duration = duration
+        self.cues = cues.enumerated()
+            .filter { $0.element.t.isFinite && $0.element.t >= 0 && $0.element.t < duration && !$0.element.name.isEmpty }
+            .sorted { ($0.element.t, $0.offset) < ($1.element.t, $1.offset) }
+            .map { SoundEvent(t: $0.element.t, name: $0.element.name, opts: $0.element.opts) }
+    }
+
+    public var isEmpty: Bool { cues.isEmpty }
+
+    /// Forget where the last frame was: the next takes afresh.
+    public mutating func reset() {
+        upTo = nil
+        last = nil
+    }
+
+    /// The cues for a frame at unwrapped place `u`, frames coming every
+    /// `interval` seconds, `loop` for a movie whose time wraps: each with
+    /// its own place on the unwrapped clock.
+    public mutating func take(position u: Double, interval: Double, loop: Bool) -> [(SoundEvent, Double)] {
+        let d = max(0, interval.isFinite ? interval : 0)
+        guard u.isFinite, !cues.isEmpty else { return [] }
+        var from = upTo ?? u
+        var closed = false
+        if let l = last, u >= l, u - l <= d + SoundTiming.staleAfter {
+            if u == l { return [] }
+        } else {
+            from = u
+            closed = true
+            upTo = u
+        }
+        let to = u + d
+        last = u
+        upTo = max(upTo ?? to, to)
+        var out: [(SoundEvent, Double)] = []
+        let L = duration
+        let looping = loop && L > 0
+        let k0 = looping ? max(0, Int((from / L).rounded(.down))) : 0
+        let k1 = looping ? Int((to / L).rounded(.down)) : 0
+        var k = k0
+        while k <= k1, out.count < Self.maxPerFrame {
+            let base = looping ? Double(k) * L : 0
+            var i = first(from - base)
+            while i < cues.count, out.count < Self.maxPerFrame {
+                let at = base + cues[i].t
+                if at > to { break }
+                if at > from || (at == from && closed) { out.append((cues[i], at)) }
+                i += 1
+            }
+            k += 1
+        }
+        return out
+    }
+
+    /// The host time a cue at unwrapped place `at` plays, for a frame at
+    /// place `u` put up at `shown`: `shown + (at - u)`, never before
+    /// `shown` (a cue the frame is already past plays with it).
+    public static func playTime(at: Double, position u: Double, shown: Double) -> Double {
+        shown + max(0, at - u)
+    }
+
+    /// The first cue at or after movie time `t`.
+    private func first(_ t: Double) -> Int {
+        var lo = 0, hi = cues.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if cues[mid].t < t { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+}
+
 /// What `--stats` says of a widget's sounds each second: how many played
 /// and were dropped, how long after its picture each plays, and how much
 /// the sounding surface's frames wander against the movie's clock when
@@ -223,6 +330,9 @@ public enum SoundTiming {
 public struct SoundStats: Sendable {
     public var played = 0
     public var dropped = 0
+    /// The frame sounds among `played`, which `lateSum` is over (a cue
+    /// plays at its own time, not after a picture).
+    public var timed = 0
     public var lateSum = 0.0
     public var lateMax = 0.0
     /// |(shown − shown′) − (tF − tF′)| between frames in a row.
@@ -237,6 +347,7 @@ public struct SoundStats: Sendable {
         self.dropped += dropped
         for at in plays {
             played += 1
+            timed += 1
             lateSum += at - shown
             lateMax = max(lateMax, at - shown)
         }
@@ -249,15 +360,20 @@ public struct SoundStats: Sendable {
         last = (shown, frameTime)
     }
 
+    /// Cues played (`CueSchedule`): counted, not timed against a frame.
+    public mutating func cues(played n: Int) {
+        played += n
+    }
+
     /// One line, and counters back to zero (the last frame is kept).
     public mutating func take() -> String {
         defer {
-            played = 0; dropped = 0; lateSum = 0; lateMax = 0
+            played = 0; dropped = 0; timed = 0; lateSum = 0; lateMax = 0
             jitterSum = 0; jitterMax = 0; jitterCount = 0
         }
         let ms = { (s: Double) in String(format: "%.1f", s * 1000) }
         var out = "sound played \(played) dropped \(dropped)"
-        if played > 0 { out += " after picture mean \(ms(lateSum / Double(played))) max \(ms(lateMax)) ms" }
+        if timed > 0 { out += " after picture mean \(ms(lateSum / Double(timed))) max \(ms(lateMax)) ms" }
         if jitterCount > 0 { out += " frame jitter mean \(ms(jitterSum / Double(jitterCount))) max \(ms(jitterMax)) ms" }
         return out
     }
