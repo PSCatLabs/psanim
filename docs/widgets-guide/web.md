@@ -261,8 +261,12 @@ the `sound` attribute; without it the widget is silent:
   name and set of options.
 - `widget.sounds` maps a sound's name to a file's URL, fetched and decoded
   once, played at the sound's `/Gain` and `/Pan` instead of the voice of
-  that name (or as a new name). A name in neither is silent, with a
-  warning in the console.
+  that name (or as a new name). An entry may also be `{ file: URL, gain:
+  0.8 }`, the gain (0 to 1) times the sound's `/Gain`: the shape
+  `psanim render --sounds` and the macOS host's `"sounds"` take (#194). A
+  name in neither is silent, with a warning in the console.
+- A movie's `/Cues` (sounds at times declared in advance, #194) are not
+  played in the page yet; `psanim render` mixes them.
 - Browsers start sound only after a click or a key, so nothing sounds
   until the page's first one (anywhere on the page, not only on the
   widget); the sounds before it are dropped, not saved up. A click that

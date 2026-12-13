@@ -839,7 +839,7 @@ fn tool_list(cfg: &Config) -> Value {
         {
             "name": "start_render",
             "title": "Start a render",
-            "description": format!("Start rendering a movie to a video file (.mp4, .webm, .gif, .apng or .webp, by out_path's extension, or the `format` named) in the background, and return a job_id at once. The sounds a simulation's step makes (`sound`) are mixed into the sound of an .mp4, a .webm, ProRes or FFV1. Poll render_status, then render_result; cancel_render stops it. Needs ffmpeg on the server's PATH. A job may run {}s. {roots}", cfg.job_timeout.as_secs()),
+            "description": format!("Start rendering a movie to a video file (.mp4, .webm, .gif, .apng or .webp, by out_path's extension, or the `format` named) in the background, and return a job_id at once. The sounds a simulation's step makes (`sound`) and the declaration's `/Cues` are mixed into the sound of an .mp4, a .webm, ProRes or FFV1, from the `sounds` map or the built-in voices. Poll render_status, then render_result; cancel_render stops it. Needs ffmpeg on the server's PATH. A job may run {}s. {roots}", cfg.job_timeout.as_secs()),
             "inputSchema": schema(json!({
                 "out_path": {"type": "string", "description": "Where to write: inside the output root, ending in .mp4, .webm, .gif, .apng, .webp, .mov (H.264, or ProRes with `format`) or .mkv (with `format` ffv1)."},
                 "format": {"type": "string", "enum": RENDER_FORMATS.map(|(f, _)| f), "description": "A format out_path's extension does not name: webm-alpha (.webm, VP9 with alpha), prores (.mov, ProRes 422 HQ), prores4444 (.mov, with alpha), ffv1 (.mkv, lossless with alpha)."},
@@ -853,7 +853,8 @@ fn tool_list(cfg: &Config) -> Value {
                 "crf": {"type": "integer", "minimum": 0, "maximum": 51, "description": "Video quality, lower is better."},
                 "audio": {"type": "string", "description": "A soundtrack inside the read roots, muxed into an .mp4, a .webm, ProRes or FFV1."},
                 "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."},
-                "no_sounds": {"type": "boolean", "description": "Leave out the sounds the movie makes (`sound`): they are counted, never made or mixed (the command line's --no-sounds)."}
+                "no_sounds": {"type": "boolean", "description": "Leave out the sounds the movie makes (`sound` and `/Cues`): they are counted, never made or mixed (the command line's --no-sounds)."},
+                "sounds": {"type": "string", "description": "A sound map inside the read roots (the command line's --sounds): a JSON object of sound names, each a file's path or {\"file\": path, \"gain\": 0 to 1}, paths relative to the map's folder, each file inside the read roots too. Its names are looked up before the built-in voices, for `sound` and `/Cues`."}
             }), &["out_path"], true),
             "annotations": {"title": "Start a render", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
         },
@@ -1759,6 +1760,7 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
                 "audio",
                 "audio_offset",
                 "no_sounds",
+                "sounds",
             ],
         ]
         .concat(),
@@ -1821,6 +1823,10 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
         Some(Value::Bool(true)) => more.push("--no-sounds".to_string()),
         Some(_) => return Err("no_sounds must be true or false".into()),
     }
+    let sounds = match opt_str(args, "sounds")? {
+        Some(raw) => Some(sound_map(cfg, raw)?),
+        None => None,
+    };
     more.extend(["-j".to_string(), cfg.threads.to_string()]);
 
     let id = format!("r{}", server.next_job.fetch_add(1, Ordering::SeqCst));
@@ -1866,7 +1872,16 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
     let server2 = server.clone();
     let id2 = id.clone();
     server.spawn(move || {
-        let state = match render_job(&server2, &id2, &prog, &size, more, &dest, &cancel) {
+        let state = match render_job(
+            &server2,
+            &id2,
+            &prog,
+            &size,
+            more,
+            sounds.as_ref(),
+            &dest,
+            &cancel,
+        ) {
             Ok(v) => JobState::Done(v),
             Err(_) if cancel.load(Ordering::SeqCst) => JobState::Cancelled,
             Err(e) => JobState::Failed(e.0),
@@ -1882,17 +1897,27 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
     Ok(tool_ok(vec![text(&jobs[&id].facts(&id).to_string())]))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_job(
     server: &Arc<Server>,
     id: &str,
     prog: &Prog,
     size: &[String],
     mut more: Vec<String>,
+    sounds: Option<&Value>,
     dest: &Dest,
     cancel: &AtomicBool,
 ) -> Result<Value, ToolError> {
     let cfg = &server.cfg;
     let scratch = Scratch::new()?;
+    // The sound map as it was checked: every file's real path, so the
+    // render opens what was confined, not what a relative path finds.
+    if let Some(map) = sounds {
+        let file = scratch.0.join("sounds.json");
+        std::fs::write(&file, map.to_string())
+            .map_err(|e| ToolError(format!("cannot write the sound map: {e}")))?;
+        more.extend(["--sounds".to_string(), file.to_string_lossy().into_owned()]);
+    }
     let started = Instant::now();
     let (w, h, meta) = pixel_size(cfg, prog, size, &scratch.0, cancel, cfg.job_timeout)?;
     if let Some(e) = too_many_pixels(cfg, "each frame", w, h, 1) {
@@ -1923,6 +1948,36 @@ fn render_job(
         job.finished = Some(Instant::now());
     }
     Ok(facts)
+}
+
+/// The biggest sound map read, in bytes: a map names files, it does not
+/// hold them.
+const MAX_SOUND_MAP: u64 = 1 << 20;
+
+/// `sounds`: a sound map inside the read roots, read with the command
+/// line's parser, each file it names confined to the read roots and a
+/// self-contained sound file. Returns the map with each path real.
+fn sound_map(cfg: &Config, raw: &str) -> Result<Value, ToolError> {
+    let file = confine_read(cfg, raw, "sounds")?;
+    let size = std::fs::metadata(&file)
+        .map_err(|e| ToolError(format!("sounds {raw}: {e}")))?
+        .len();
+    if size > MAX_SOUND_MAP {
+        return Err(format!("sounds {raw} is over {MAX_SOUND_MAP} bytes").into());
+    }
+    let text =
+        std::fs::read_to_string(&file).map_err(|e| ToolError(format!("sounds {raw}: {e}")))?;
+    let base = file.parent().unwrap_or(Path::new(""));
+    let mut map = crate::mix::SoundMap::parse(&text, base)
+        .map_err(|e| ToolError(format!("sounds {raw}: {e}")))?;
+    for (name, e) in map.entries.iter_mut() {
+        let path = e.file.to_string_lossy().into_owned();
+        let what = format!("sounds {raw}: /{name}:");
+        let real = confine_read(cfg, &path, &what)?;
+        self_contained_audio(&real, &path)?;
+        e.file = real;
+    }
+    Ok(map.to_json())
 }
 
 /// ffmpeg chooses a demuxer by a file's content, and some (HLS and DASH

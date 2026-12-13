@@ -847,6 +847,69 @@ fn a_render_job_can_leave_the_sounds_out() {
     assert!(ws.join("a.mp4").exists());
 }
 
+/// `sounds` is the command line's `--sounds` (#194): a map inside the
+/// read roots whose files are inside them too, each a sound file; its
+/// names are mixed for the movie's `/Cues`.
+#[test]
+fn a_render_job_takes_a_sound_map_inside_the_roots() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("sound_map");
+    let other = fresh_dir("sound_map_other");
+    let mut c = Client::start(&ws, &[]);
+    let sample = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/sound/marimba.wav"
+    );
+    std::fs::create_dir_all(ws.join("samples")).unwrap();
+    std::fs::copy(sample, ws.join("samples/marimba.wav")).unwrap();
+    std::fs::copy(sample, other.join("marimba.wav")).unwrap();
+    std::fs::write(
+        ws.join("samples/map.json"),
+        r#"{"marimba": {"file": "marimba.wav", "gain": 0.5}}"#,
+    )
+    .unwrap();
+    let movie =
+        "<< /Size [64 48] /Duration 1 /FPS 10 /Cues [ [0.2 /marimba] [0.5 /tick] ] >> animation
+/scene { 0 0 64 48 rectfill } def";
+    // A map's file outside the roots, a map that is not one, a file that
+    // would make ffmpeg read others: refused before the job starts.
+    let outside = json!({"marimba": other.join("marimba.wav")});
+    std::fs::write(ws.join("out.json"), outside.to_string()).unwrap();
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": movie, "out_path": "a.mp4", "sounds": "out.json"}),
+    );
+    assert!(msg.contains("outside the read roots"), "{msg}");
+    std::fs::write(ws.join("list.json"), r#"["marimba"]"#).unwrap();
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": movie, "out_path": "a.mp4", "sounds": "list.json"}),
+    );
+    assert!(msg.contains("a JSON object of names"), "{msg}");
+    std::fs::write(ws.join("list.m3u8"), "#EXTM3U\n").unwrap();
+    std::fs::write(ws.join("m3u.json"), r#"{"marimba": "list.m3u8"}"#).unwrap();
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": movie, "out_path": "a.mp4", "sounds": "m3u.json"}),
+    );
+    assert!(msg.contains("playlists"), "{msg}");
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": movie, "out_path": "a.mp4", "sounds": "samples/map.json"}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    wait_for(&mut c, &job, "done");
+    let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
+    let f = facts(&t);
+    assert_eq!(f["sounds"]["mixed"], true, "{f}");
+    assert_eq!(f["sounds"]["cues"], 2, "{f}");
+    assert_eq!(f["sounds"]["names"]["marimba"], 1, "{f}");
+    assert!(ws.join("a.mp4").exists());
+}
+
 /// `texts` reaches a render job's movie too (#643).
 #[test]
 fn a_render_job_takes_texts() {

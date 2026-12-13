@@ -8,10 +8,15 @@
 //! before it again only to catch up (`render --from`); those sounds are
 //! marked [`catchup`](psanim::Sound::catchup) and left out, so every tick's
 //! sound is mixed exactly once (`docs/cli.md`, "Sounds a movie makes").
+//!
+//! The declaration's `/Cues` (#194) are mixed too, at their own times, and
+//! a sound map (`render --sounds map.json`) gives names files of samples,
+//! looked up before the voices.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 
-use psanim::sound::{Sound, SoundOpts, Sounds};
+use psanim::sound::{Cue, Sound, SoundOpts, Sounds};
 use psanim::voice::{self, VoiceOptions};
 use serde_json::json;
 
@@ -55,20 +60,158 @@ pub fn place(t: f64, shown: f64, start: f64, fps: f64, tick_rate: f64, persisten
     ((t + lag).max(shown) - start).max(0.0)
 }
 
-/// Whether a sound's name can be made: a built-in voice
-/// (`psanim::voice`). A host's sound map of samples (#194) is looked up
-/// before the voices when it comes.
-fn resolve(name: &str) -> Result<(), String> {
-    if voice::info(name).is_none() {
-        return Err(format!(
-            "no voice is called /{name}: the built-in voices are {}",
-            voice::names()
+/// The longest part of a sound file the mix plays, in seconds: a sound
+/// effect's or a note's, as the macOS host reads one.
+pub const FILE_SECONDS: f64 = 10.0;
+
+/// One name of a sound map: a file and the gain to play it at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapEntry {
+    pub file: PathBuf,
+    /// 0 to 1, times the sound's own `/Gain`.
+    pub gain: f64,
+}
+
+/// A host's sound map (#194, `render --sounds map.json`): a sound's name
+/// to a file of samples, looked up before the built-in voices. The JSON is
+/// an object of names, each a file's path or `{"file": path, "gain": g}`,
+/// the shape the macOS host's `"sounds"` and the page's `sounds` take. A
+/// relative path is from the map's folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SoundMap {
+    pub entries: BTreeMap<String, MapEntry>,
+}
+
+impl SoundMap {
+    /// Read a map from its JSON text; `base` is the folder relative paths
+    /// start from. The files are not looked at.
+    pub fn parse(text: &str, base: &Path) -> Result<SoundMap, String> {
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+        let serde_json::Value::Object(names) = v else {
+            return Err(
+                r#"a sound map is a JSON object of names: {"thud": "thud.wav", "c4": {"file": "piano/c4.wav", "gain": 0.8}}"#
+                    .into(),
+            );
+        };
+        let mut entries = BTreeMap::new();
+        for (name, v) in names {
+            if name.is_empty() || name.len() > psanim::sound::MAX_NAME {
+                return Err(format!(
+                    "the name {name:?} is not 1 to {} bytes",
+                    psanim::sound::MAX_NAME
+                ));
+            }
+            let (file, gain) = match &v {
+                serde_json::Value::String(f) => (f.as_str(), 1.0),
+                serde_json::Value::Object(o) => {
+                    if let Some(k) = o.keys().find(|k| *k != "file" && *k != "gain") {
+                        return Err(format!(
+                            "{name}: no key {k:?}; an entry has \"file\" and, if you like, \"gain\""
+                        ));
+                    }
+                    let Some(f) = o.get("file").and_then(|f| f.as_str()) else {
+                        return Err(format!("{name}: \"file\" must be a file's path"));
+                    };
+                    let g = match o.get("gain") {
+                        None => 1.0,
+                        Some(g) => g
+                            .as_f64()
+                            .filter(|g| (0.0..=1.0).contains(g))
+                            .ok_or_else(|| format!("{name}: \"gain\" is 0 to 1"))?,
+                    };
+                    (f, g)
+                }
+                _ => {
+                    return Err(format!(
+                        r#"{name}: an entry is a file's path or {{"file": path, "gain": 0.8}}"#
+                    ));
+                }
+            };
+            if file.is_empty() || file.contains('\0') {
+                return Err(format!("{name}: the file's path is empty"));
+            }
+            entries.insert(
+                name,
+                MapEntry {
+                    file: resolve_path(file, base),
+                    gain,
+                },
+            );
+        }
+        Ok(SoundMap { entries })
+    }
+
+    /// Read a map's file, and check that each file it names is one.
+    pub fn read(path: &Path) -> Result<SoundMap, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let base = path.parent().unwrap_or(Path::new(""));
+        let map = SoundMap::parse(&text, base).map_err(|e| format!("{}: {e}", path.display()))?;
+        for (name, e) in &map.entries {
+            if !e.file.is_file() {
+                return Err(format!(
+                    "{}: {name}: no such file {}",
+                    path.display(),
+                    e.file.display()
+                ));
+            }
+        }
+        Ok(map)
+    }
+
+    /// The map as JSON, every path as it was resolved.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::Value::Object(
+            self.entries
+                .iter()
+                .map(|(n, e)| (n.clone(), json!({"file": e.file, "gain": e.gain})))
+                .collect(),
+        )
+    }
+}
+
+/// A map's path, with `~/` for the home folder as the macOS host takes
+/// it, and a relative one from `base`.
+fn resolve_path(file: &str, base: &Path) -> PathBuf {
+    if let Some(rest) = file.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    let p = Path::new(file);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base.join(p)
+    }
+}
+
+/// Whether a sound's name can be made: a name in the sound map (#194),
+/// else a built-in voice (`psanim::voice`).
+fn resolve(name: &str, map: &SoundMap) -> Result<(), String> {
+    if map.entries.contains_key(name) || voice::info(name).is_some() {
+        return Ok(());
+    }
+    let mapped = if map.entries.is_empty() {
+        "no --sounds map was given".to_string()
+    } else {
+        format!(
+            "the --sounds map names {}",
+            map.entries
+                .keys()
                 .map(|n| format!("/{n}"))
                 .collect::<Vec<_>>()
                 .join(" ")
-        ));
-    }
-    Ok(())
+        )
+    };
+    Err(format!(
+        "nothing is called /{name}: {mapped}, and the built-in voices are {}",
+        voice::names()
+            .map(|n| format!("/{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ))
 }
 
 /// A sound's samples at `/Gain 1` (the mix applies its gain, a plain
@@ -124,6 +267,13 @@ pub struct Mix {
     by_name: BTreeMap<String, u64>,
     /// Sounds of ticks run only to catch up: left out.
     catchup: u64,
+    /// Of `placed`, the cues (`/Cues`).
+    cues: u64,
+    /// The sound map (`--sounds`): names looked up before the voices.
+    pub map: SoundMap,
+    /// The map's files that were placed, decoded (mono, [`RATE`]), each at
+    /// its entry's gain ([`Mix::load_files`]).
+    files: HashMap<String, Vec<f32>>,
     /// Sounds the movie dropped before they were taken.
     pub dropped: usize,
     /// `render --no-sounds` (#576): the sounds are counted, never made or
@@ -149,7 +299,7 @@ impl Mix {
                 continue;
             }
             if !self.muted {
-                resolve(&name).map_err(|e| format!("sound at {t} s: {e}"))?;
+                resolve(&name, &self.map).map_err(|e| format!("sound at {t} s: {e}"))?;
             }
             *self.by_name.entry(name.clone()).or_insert(0) += 1;
             self.placed.push(Placed {
@@ -159,6 +309,70 @@ impl Mix {
             });
         }
         Ok(())
+    }
+
+    /// Place the cues (`/Cues`) that fall in the render's span, `start`
+    /// up to `end` seconds of movie time, each at its own time less the
+    /// start: a cue is known in advance, so it plays as the frame showing
+    /// its time goes up, with no frame's lag. A cue before the span is
+    /// left out, as a step's sound before `--from` is. A name in neither
+    /// the map nor the voices is an error naming the cue.
+    pub fn add_cues(&mut self, cues: &[Cue], start: f64, end: f64) -> Result<(), String> {
+        for (i, c) in cues.iter().enumerate() {
+            if !self.muted {
+                resolve(&c.name, &self.map).map_err(|e| format!("cue {i} at {} s: {e}", c.t))?;
+            }
+            if !(start..end).contains(&c.t) {
+                continue;
+            }
+            *self.by_name.entry(c.name.clone()).or_insert(0) += 1;
+            self.cues += 1;
+            self.placed.push(Placed {
+                at: c.t - start,
+                name: c.name.clone(),
+                opts: c.opts,
+            });
+        }
+        Ok(())
+    }
+
+    /// Decode the map's files that a placed sound names, once each: mono
+    /// (the channels' mean, as the macOS host plays a file), at [`RATE`],
+    /// their first [`FILE_SECONDS`] (a file cut there fades out over its
+    /// last 50 ms), at the entry's gain. Polls `stopped` (Ctrl-C).
+    pub fn load_files(&mut self, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+        let wanted: Vec<(String, MapEntry)> = self
+            .map
+            .entries
+            .iter()
+            .filter(|(n, _)| !self.files.contains_key(*n) && self.by_name.contains_key(*n))
+            .map(|(n, e)| (n.clone(), e.clone()))
+            .collect();
+        for (name, e) in wanted {
+            // A little over the cut, so that `set_file` sees a file cut.
+            let mut x = crate::encode::decode_mono(&e.file, RATE, FILE_SECONDS + 0.1, stopped)
+                .map_err(|m| format!("--sounds /{name}: {m}"))?;
+            self.set_file(&name, &mut x, e.gain);
+        }
+        Ok(())
+    }
+
+    /// Keep a map name's decoded samples, scaled by its gain and faded out
+    /// if [`FILE_SECONDS`] cut them.
+    fn set_file(&mut self, name: &str, x: &mut Vec<f32>, gain: f64) {
+        let full = (FILE_SECONDS * f64::from(RATE)) as usize;
+        let cut = x.len() > full;
+        x.truncate(full);
+        let fade = (FADE * f64::from(RATE)).round() as usize;
+        let n = x.len();
+        for (i, v) in x.iter_mut().enumerate() {
+            let mut g = gain;
+            if cut && i + fade >= n {
+                g *= (n - i) as f64 / fade as f64;
+            }
+            *v = (f64::from(*v) * g) as f32;
+        }
+        self.files.insert(name.to_string(), std::mem::take(x));
     }
 
     /// How many sounds were placed.
@@ -174,7 +388,7 @@ impl Mix {
     /// left out.
     pub fn json(&self, mixed: bool) -> serde_json::Value {
         json!({"count": self.placed.len(), "names": self.by_name, "catchup": self.catchup,
-               "dropped": self.dropped, "mixed": mixed, "rate": RATE})
+               "cues": self.cues, "dropped": self.dropped, "mixed": mixed, "rate": RATE})
     }
 
     /// The names and counts, for the summary line: `/thud 3, /tick 12`.
@@ -213,8 +427,12 @@ impl Mix {
             if first >= n {
                 continue;
             }
+            let file = self.files.get(&p.name);
+            if file.is_none() && self.map.entries.contains_key(&p.name) {
+                return Err(format!("/{}: its file was not read", p.name));
+            }
             let k = key(&p.name, &p.opts);
-            if !made.contains_key(&k) {
+            if file.is_none() && !made.contains_key(&k) {
                 let samples = synthesize(&p.name, &p.opts, RATE)?;
                 if held + samples.len() > CACHE_SAMPLES {
                     made.clear();
@@ -223,7 +441,7 @@ impl Mix {
                 held += samples.len();
                 made.insert(k.clone(), samples);
             }
-            let s = &made[&k];
+            let s = file.unwrap_or_else(|| &made[&k]);
             let cut = first + s.len() > n;
             let gain = p.opts.gain.unwrap_or(1.0);
             let (left, right) = pan_gains(p.opts.pan.unwrap_or(0.0));
@@ -431,6 +649,119 @@ mod tests {
             )
             .unwrap_err();
         assert!(e.contains("/boing") && e.contains("/thud"), "{e}");
+    }
+
+    #[test]
+    fn a_sound_map_is_read_and_checked() {
+        let base = Path::new("/maps");
+        let m = SoundMap::parse(
+            r#"{"thud": "thud.wav", "c4": {"file": "piano/c4.wav", "gain": 0.8},
+                "abs": {"file": "/s/a.wav"}}"#,
+            base,
+        )
+        .unwrap();
+        assert_eq!(
+            m.entries["thud"],
+            MapEntry {
+                file: "/maps/thud.wav".into(),
+                gain: 1.0
+            }
+        );
+        assert_eq!(m.entries["c4"].file, PathBuf::from("/maps/piano/c4.wav"));
+        assert_eq!(m.entries["c4"].gain, 0.8);
+        assert_eq!(m.entries["abs"].file, PathBuf::from("/s/a.wav"));
+        assert_eq!(m.to_json()["c4"]["gain"], 0.8);
+        for (bad, says) in [
+            ("[]", "a JSON object of names"),
+            ("{", "not JSON"),
+            (r#"{"": "a.wav"}"#, "1 to 64 bytes"),
+            (r#"{"a": ""}"#, "empty"),
+            (r#"{"a": 3}"#, "a file's path or"),
+            (r#"{"a": {"gain": 0.5}}"#, "\"file\" must be"),
+            (r#"{"a": {"file": "a.wav", "gain": 2}}"#, "0 to 1"),
+            (r#"{"a": {"file": "a.wav", "Gain": 1}}"#, "no key \"Gain\""),
+        ] {
+            let e = SoundMap::parse(bad, base).unwrap_err();
+            assert!(e.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_map_comes_before_the_voices_and_cues_play_at_their_times() {
+        let mut m = Mix {
+            map: SoundMap::parse(
+                r#"{"thud": "x.wav", "bell": {"file": "b.wav", "gain": 0.5}}"#,
+                Path::new("/"),
+            )
+            .unwrap(),
+            ..Mix::default()
+        };
+        assert!(resolve("thud", &m.map).is_ok());
+        assert!(resolve("tick", &m.map).is_ok());
+        let e = resolve("boing", &m.map).unwrap_err();
+        assert!(e.contains("/bell /thud") && e.contains("/chime"), "{e}");
+        let e = resolve("boing", &SoundMap::default()).unwrap_err();
+        assert!(e.contains("no --sounds map"), "{e}");
+        let cue = |t: f64, name: &str| Cue {
+            t,
+            name: name.into(),
+            opts: SoundOpts::default(),
+        };
+        // From 1 s to 2 s: the cue at 0.5 and the one at 2 are left out.
+        m.add_cues(
+            &[
+                cue(0.5, "bell"),
+                cue(1.0, "bell"),
+                cue(1.25, "tick"),
+                cue(2.0, "bell"),
+            ],
+            1.0,
+            2.0,
+        )
+        .unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m.json(true)["cues"], 2);
+        let e = m.add_cues(&[cue(5.0, "boing")], 1.0, 2.0).unwrap_err();
+        assert!(e.starts_with("cue 0 at 5 s") && e.contains("/boing"), "{e}");
+        // A muted mix counts any name.
+        let mut muted = Mix {
+            muted: true,
+            ..Mix::default()
+        };
+        muted.add_cues(&[cue(0.0, "boing")], 0.0, 1.0).unwrap();
+        assert_eq!(muted.names(), "/boing 1");
+        // Its file not read: an error, not a voice in its place.
+        assert!(m.render(1.0, None, &|| false).is_err());
+        // The file's samples, at the map's gain, from the cue's time less
+        // the start, centred.
+        let mut x = vec![0.5f32; 100];
+        m.set_file("bell", &mut x, 0.5);
+        let out = m.render(1.0, None, &|| false).unwrap();
+        let c = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(out[1], out[0]);
+        assert!((f64::from(out[0]) - 0.25 * c).abs() < 1e-6, "{}", out[0]);
+        assert!((f64::from(out[2 * 99]) - 0.25 * c).abs() < 1e-6);
+        assert_eq!(out[2 * 100], 0.0);
+        // The tick at 1.25 is the voice's.
+        let tick = psanim::voice::render("tick", &VoiceOptions::default(), RATE).unwrap();
+        let i = 12_000 + 3;
+        assert!((f64::from(out[2 * i]) - f64::from(tick[3]) * c).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_file_cut_at_ten_seconds_fades_out() {
+        let mut m = Mix::default();
+        let n = (FILE_SECONDS * f64::from(RATE)) as usize;
+        let mut long = vec![1.0f32; n + 500];
+        m.set_file("long", &mut long, 1.0);
+        let x = &m.files["long"];
+        assert_eq!(x.len(), n);
+        assert_eq!(x[0], 1.0);
+        assert!(x[n - 1] < 0.001 && x[n - 1200] < 0.51 && x[n - 1200] > 0.49);
+        // A shorter one is kept as it is, at its gain.
+        let mut short = vec![1.0f32; 10];
+        m.set_file("short", &mut short, 0.25);
+        assert_eq!(m.files["short"], vec![0.25f32; 10]);
     }
 
     #[test]

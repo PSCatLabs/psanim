@@ -27,7 +27,7 @@ pub const MAX_SOUNDS_PER_TICK: usize = 64;
 pub const MAX_SOUNDS: usize = 4096;
 
 /// The longest sound name, in bytes.
-const MAX_NAME: usize = 64;
+pub const MAX_NAME: usize = 64;
 
 /// What a sound may be told, beside its name. Every field is optional:
 /// one left out is the voice's own default.
@@ -101,6 +101,85 @@ impl Sound {
             "catchup": self.catchup,
         })
     }
+}
+
+/// The most cues a movie may declare (`/Cues`): more is a runaway loop
+/// in the code that builds the list.
+pub const MAX_CUES: usize = 10_000;
+
+/// A sound at a time known before the film starts: an entry of the
+/// declaration's `/Cues` (#194). A host plays it at `t`, movie time, as
+/// the frame showing `t` goes up: no tick, so no frame's lag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    /// Seconds of movie time.
+    pub t: f64,
+    /// The sound's name, without the slash (`thud`).
+    pub name: String,
+    pub opts: SoundOpts,
+}
+
+impl Cue {
+    /// `{"t":1.3,"name":"thud","opts":{"Gain":0.5}}`
+    pub fn to_json(&self) -> serde_json::Value {
+        json!({"t": self.t, "name": self.name, "opts": self.opts.to_json()})
+    }
+}
+
+/// Read the declaration's `/Cues`: an array of `[t /name]`, `[t /name
+/// gain]` or `[t /name << options >>]`, the options `sound` takes (so
+/// `barcues`'s list goes in as it is).
+pub(crate) fn cues_of(v: &Value) -> Result<Vec<Cue>, String> {
+    const SHAPE: &str = "an array of cues, each [t /name], [t /name gain] or [t /name << /Gain 0.5 /Pitch 660 >>], like [ [1.3 /thud] [2.3 /thud 0.6] ]";
+    let Value::Array(items) = v else {
+        return Err(SHAPE.into());
+    };
+    if items.len() > MAX_CUES {
+        return Err(format!(
+            "at most {MAX_CUES} cues, not {}: {SHAPE}",
+            items.len()
+        ));
+    }
+    let mut cues = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        let Value::Array(parts) = item else {
+            return Err(format!("cue {i} is not an array: {SHAPE}"));
+        };
+        if !(2..=3).contains(&parts.len()) {
+            return Err(format!(
+                "cue {i} has {} elements, not 2 or 3: {SHAPE}",
+                parts.len()
+            ));
+        }
+        let Some(t) = parts[0].as_f64().filter(|t| t.is_finite() && *t >= 0.0) else {
+            return Err(format!(
+                "cue {i}'s time must be a number of seconds, 0 or more: {SHAPE}"
+            ));
+        };
+        let Some(name) = name_of(parts[1].clone()).filter(|n| !n.is_empty() && n.len() <= MAX_NAME)
+        else {
+            return Err(format!(
+                "cue {i}'s sound must be a name of 1 to {MAX_NAME} bytes, like /thud: {SHAPE}"
+            ));
+        };
+        let opts = match parts.get(2) {
+            None => SoundOpts::default(),
+            Some(d @ Value::Dict(_)) => opts_of(d).map_err(|e| format!("cue {i}: {e}"))?,
+            Some(g) => match g.as_f64().filter(|g| (0.0..=1.0).contains(g)) {
+                Some(g) => SoundOpts {
+                    gain: Some(g),
+                    ..SoundOpts::default()
+                },
+                None => {
+                    return Err(format!(
+                        "cue {i}'s third element must be a gain from 0 to 1 or a dictionary of the options `sound` takes: {SHAPE}"
+                    ));
+                }
+            },
+        };
+        cues.push(Cue { t, name, opts });
+    }
+    Ok(cues)
 }
 
 /// What a movie's ticks made since the last collection.
@@ -265,7 +344,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             return fail(
                 ctx,
                 PsError::UndefinedResult,
-                "`sound` works only in a simulation's `step` or a persistent movie's scene (not its overlay), which run once for each moment, in order. A pure scene, an overlay and setup run any number of times a moment (`check`, `sheet`, motion blur, a parallel render, a host that sleeps), so a sound there has no single time. For a sound at a time known in advance (a storyboard beat, a mark), declare it in the movie's `/Cues` (#194, not built yet); to sound on what happens while it runs, make the movie a simulation (`/step`) and say `sound` there",
+                "`sound` works only in a simulation's `step` or a persistent movie's scene (not its overlay), which run once for each moment, in order. A pure scene, an overlay and setup run any number of times a moment (`check`, `sheet`, motion blur, a parallel render, a host that sleeps), so a sound there has no single time. For a sound at a time known in advance (a storyboard beat, a mark), declare it in the animation dictionary's `/Cues`: `/Cues [ [1.3 /thud] ]`; to sound on what happens while it runs, make the movie a simulation (`/step`) and say `sound` there",
             );
         }
         let top = i.pop_value()?;
@@ -386,6 +465,100 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("over 10"), "{e}");
         assert!(opts_of(&dict(&[("Gain", Value::Name("x".into()))])).is_err());
+    }
+
+    #[test]
+    fn cues_are_read_and_checked() {
+        let cue = |parts: Vec<Value>| Value::Array(parts);
+        let cues = cues_of(&Value::Array(vec![
+            cue(vec![Value::Real(1.3), Value::Name("thud".into())]),
+            cue(vec![
+                Value::Int(2),
+                Value::String(b"piano-c4".to_vec()),
+                Value::Real(0.6),
+            ]),
+            // barcues's shape: the options `sound` takes.
+            cue(vec![
+                Value::Real(3.0),
+                Value::Name("glide".into()),
+                dict(&[
+                    ("Pitch", Value::Real(557.0)),
+                    ("From", Value::Int(220)),
+                    ("Hold", Value::Real(0.45)),
+                    ("Gain", Value::Real(0.42)),
+                ]),
+            ]),
+        ]))
+        .unwrap();
+        assert_eq!(cues.len(), 3);
+        assert_eq!((cues[0].t, cues[0].name.as_str()), (1.3, "thud"));
+        assert_eq!(cues[0].opts, SoundOpts::default());
+        assert_eq!(cues[1].name, "piano-c4");
+        assert_eq!(cues[1].opts.gain, Some(0.6));
+        assert_eq!(cues[2].opts.pitch, Some(557.0));
+        assert_eq!(cues[2].opts.hold, Some(0.45));
+        assert_eq!(
+            cues[1].to_json().to_string(),
+            r#"{"name":"piano-c4","opts":{"Gain":0.6},"t":2.0}"#
+        );
+        assert!(cues_of(&Value::Array(vec![])).unwrap().is_empty());
+        let thud = || Value::Name("thud".into());
+        for (bad, says) in [
+            (Value::Real(1.0), "an array of cues"),
+            (
+                Value::Array(vec![Value::Real(1.0)]),
+                "cue 0 is not an array",
+            ),
+            (
+                Value::Array(vec![cue(vec![Value::Real(1.0)])]),
+                "1 elements",
+            ),
+            (
+                Value::Array(vec![cue(vec![Value::Real(-1.0), thud()])]),
+                "time",
+            ),
+            (
+                Value::Array(vec![cue(vec![Value::Real(f64::NAN), thud()])]),
+                "time",
+            ),
+            (
+                Value::Array(vec![cue(vec![Value::Real(1.0), Value::Int(3)])]),
+                "a name of 1 to 64",
+            ),
+            (
+                Value::Array(vec![cue(vec![
+                    Value::Real(1.0),
+                    Value::Name("x".repeat(65)),
+                ])]),
+                "a name of 1 to 64",
+            ),
+            (
+                Value::Array(vec![cue(vec![Value::Real(1.0), thud(), Value::Real(1.5)])]),
+                "a gain from 0 to 1",
+            ),
+            (
+                Value::Array(vec![cue(vec![
+                    Value::Real(1.0),
+                    thud(),
+                    dict(&[("Pitch", Value::Real(5.0))]),
+                ])]),
+                "cue 0: sound's /Pitch",
+            ),
+            (
+                Value::Array(vec![cue(vec![
+                    Value::Real(1.0),
+                    thud(),
+                    Value::Real(0.5),
+                    Value::Real(0.5),
+                ])]),
+                "4 elements",
+            ),
+        ] {
+            let e = cues_of(&bad).unwrap_err();
+            assert!(e.contains(says), "{bad:?}: {e}");
+        }
+        let many = Value::Array(vec![cue(vec![Value::Real(0.0), thud()]); MAX_CUES + 1]);
+        assert!(cues_of(&many).unwrap_err().contains("at most"));
     }
 
     #[test]
