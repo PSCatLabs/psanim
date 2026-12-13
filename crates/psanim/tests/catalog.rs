@@ -1148,6 +1148,23 @@ fn chat_shows_a_photo_card() {
 }
 
 #[test]
+fn chat_grows_my_message_in_whole_with_no_flash_of_its_tail() {
+    // Sent at 2 with no dots before it (no typing, no composer): a tenth of a second later it has barely
+    // begun, so nothing of it is drawn in its full blue yet (it once was a thin
+    // line with a full-size tail); settled, it is a whole bubble.
+    let p = "/Script [ [ /me (on my way) << /At 2 /Typing 0 >> ] ] /Hold 3 /Composer false /Header false";
+    let blue = |f: &[u8]| {
+        f.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[2] > 200 && p[0] < 90)
+            .count()
+    };
+    assert_eq!(blue(&chat_frame(p, 2.1)), 0);
+    assert!(blue(&chat_frame(p, 3.0)) > 500, "{}", blue(&chat_frame(p, 3.0)));
+}
+
+#[test]
 fn signal_entries_take_the_signal_name_as_text_and_value_entries_need_no_labels() {
     // As --param or the browser gives it: text, not a name.
     for entry in ["counter", "gauge", "stat"] {
