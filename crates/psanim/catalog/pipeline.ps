@@ -54,7 +54,6 @@
   driven { 10 } { now ends si get sub } ifelse
 } def
 /pl-check { newpath -9 -1 moveto -3 -8 lineto 9 8 lineto } def
-/pl-cross { newpath -7 -7 moveto 7 7 lineto -7 7 moveto 7 -7 lineto } def
 
 % a box with rounded corners
 /rrect { 6 dict begin /r exch def /h exch def /w exch def /y exch def /x exch def
@@ -98,7 +97,9 @@
       c aload pop setrgbcolor
       ok isfail or { 0.16 setalpha 0 nh -2 div nw nh 12 rrect fill } if
       run { 0.07 setalpha 0 nh -2 div nw nh 12 rrect fill } if
-      run ok or isfail or { 1 } { 0.28 } ifelse setalpha 2.4 setlinewidth 0 nh -2 div nw nh 12 rrect stroke
+      % a skipped stage is outlined in dashes, a stage not reached yet in a faint line
+      gsave skipped { [7 6] 0 setdash 0.4 setalpha } { run ok or isfail or { 1 } { 0.28 } ifelse setalpha } ifelse
+        2.4 setlinewidth 0 nh -2 div nw nh 12 rrect stroke grestore
       % a running stage's progress runs along its bottom edge
       run {
         gsave 0 nh -2 div nw nh 12 rrect clip newpath
@@ -118,10 +119,18 @@
             newpath 0 0 14 0 360 arc stroke
           } {
             isfail {
+              % the ring, tinted, and both arms of the cross growing out from the centre
+              % together, so it never reads as an empty ring or a slashed circle
+              newpath 0 0 14 0 360 arc 0.14 setalpha fill
               1 setalpha newpath 0 0 14 0 360 arc stroke
-              pl-cross age 0.1 sub 0.25 div 0 1 clamp 0 exch trimpath stroke
+              age 0.04 add 0.24 div 0 1 clamp /cubic-out ease 7 mul /arm exch def
+              arm 0 gt { newpath arm neg dup moveto arm dup lineto arm neg arm moveto arm arm neg lineto stroke } if
             } {
-              skipped { 0.3 setalpha newpath -8 0 moveto 8 0 lineto stroke } {
+              skipped {
+                % passed over: two chevrons, skip-forward
+                0.5 setalpha 3 setlinewidth
+                newpath -9 -8 moveto -1 0 lineto -9 8 lineto  1 -8 moveto 9 0 lineto 1 8 lineto stroke
+              } {
                 0.28 setalpha newpath 0 0 14 0 360 arc stroke
               } ifelse
             } ifelse
@@ -133,7 +142,7 @@
       stages i get stringwidth pop /sw0 exch def
       /Helvetica-Bold findfont unicodefont 24 nw 76 sub 100 mul sw0 0.001 max div 2 copy gt { exch } if pop scalefont setfont
       ok { 1 setgray 0.92 setalpha } {
-        run isfail or { c aload pop setrgbcolor 1 setalpha } { idle aload pop setrgbcolor 0.4 setalpha } ifelse
+        run isfail or { c aload pop setrgbcolor 1 setalpha } { idle aload pop setrgbcolor skipped { 0.3 } { 0.4 } ifelse setalpha } ifelse
       } ifelse
       62 -7 moveto stages i get show
     grestore
