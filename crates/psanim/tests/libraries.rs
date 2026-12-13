@@ -635,6 +635,23 @@ fn a_motion_dictionary_without_a_box_is_the_array_form_and_bad_ones_are_explaine
         "no soft edge: {row:?}"
     );
     assert!(row[0] >= 252, "the still edge is not whole: {row:?}");
+    // Shrunk to a fifth, the still edges stay whole: the padding is in the
+    // posed coordinates, the feather in canvas units.
+    let mut m = load(&format!(
+        "{BLOCK} motions /soft2 {{ pop << /scale 0.2 /wipe [0 0 0.999 1] /feather 20 >> }} put
+         /scene {{ 0.5 << /Motion /soft2 /Box [60 40 80 40] >> {{ blk }} motion }} def"
+    ));
+    let f = m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let px = |x: u32, y: u32| f.premultiplied[((y * f.width + x) * 4) as usize];
+    // The shrunk block spans 92..108 by 56..64 (y down): its middle row's
+    // left end and its middle column's ends are whole.
+    assert!(
+        px(93, 60) >= 250 && px(100, 57) >= 250 && px(100, 63) >= 250,
+        "{} {} {}",
+        px(93, 60),
+        px(100, 57),
+        px(100, 63)
+    );
     assert_eq!(row[79], 0, "{row:?}");
     for (bad, says) in [
         ("<< /Motion /pop /Bx [0 0 1 1] >>", "/Bx"),

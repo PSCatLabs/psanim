@@ -1036,11 +1036,17 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         // widening is in the box's own units.
         let wiped = pose.wipe != [0.0, 0.0, 1.0, 1.0];
         let feather = if wiped { pose.feather } else { 0.0 };
-        let fu = if us.is_finite() && us > 1e-9 {
-            feather / us
-        } else {
-            0.0
+        // The rectangle is drawn under the pose, which scales it; the
+        // feather stays in canvas units, so the padding grows as it shrinks.
+        let pad = |s: f64| {
+            let k = us * s.abs().max(1e-3);
+            if k.is_finite() && k > 1e-9 {
+                feather / k
+            } else {
+                0.0
+            }
         };
+        let fu = [pad(pose.sx), pad(pose.sy)];
         i.push_value(&nums(&pose.user_matrix(bx)))?;
         i.push_value(&if pose.mask { nums(&bx) } else { Value::Null })?;
         i.push_value(&pose.wipe_rect(bx, fu).map_or(Value::Null, |r| nums(&r)))?;

@@ -155,20 +155,26 @@ impl Pose {
     }
 
     /// The part of the box `b` a wipe shows, as `[x y w h]` in the box's
-    /// units, or `None` with no wipe. `feather` (in the box's units) widens
-    /// the box first, by all of it on each side: `softclip`'s edge, which
+    /// units, or `None` with no wipe. `feather` (`[along x, along y]`, in
+    /// the box's units) widens the box first, by all of it on each side:
+    /// `softclip`'s edge, which
     /// draws it, reaches nearly a feather inside the path, so the edges that
     /// stay still are whole and the moving one is wholly outside the drawing
     /// at 0 and at 1.
-    pub fn wipe_rect(&self, b: [f64; 4], feather: f64) -> Option<[f64; 4]> {
+    pub fn wipe_rect(&self, b: [f64; 4], feather: [f64; 2]) -> Option<[f64; 4]> {
         if self.wipe == [0.0, 0.0, 1.0, 1.0] {
             return None;
         }
         let [x, y, w, h] = b;
-        let g = feather.max(0.0);
-        let (fw, fh) = (w + 2.0 * g, h + 2.0 * g);
+        let (gx, gy) = (feather[0].max(0.0), feather[1].max(0.0));
+        let (fw, fh) = (w + 2.0 * gx, h + 2.0 * gy);
         let [l, bo, r, t] = self.wipe;
-        Some([x - g + l * fw, y - g + bo * fh, (r - l) * fw, (t - bo) * fh])
+        Some([
+            x - gx + l * fw,
+            y - gy + bo * fh,
+            (r - l) * fw,
+            (t - bo) * fh,
+        ])
     }
 }
 
@@ -682,8 +688,11 @@ mod tests {
             wipe: [0.0, 0.0, 0.5, 1.0],
             ..REST
         };
-        assert_eq!(wipe.wipe_rect(bx, 0.0), Some([10.0, 20.0, 20.0, 10.0]));
-        assert_eq!(REST.wipe_rect(bx, 4.0), None);
+        assert_eq!(
+            wipe.wipe_rect(bx, [0.0, 0.0]),
+            Some([10.0, 20.0, 20.0, 10.0])
+        );
+        assert_eq!(REST.wipe_rect(bx, [4.0, 4.0]), None);
     }
 
     #[test]
