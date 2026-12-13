@@ -361,6 +361,30 @@ time.
   costs the same per frame). Rejected: a fixed-length round with a substitute
   scene for each one that is off the list (a scene could then never be left
   out, only replaced).
+- **The week loops without a cut (#83).** Rounds laid end to end from time
+  0 do not divide a week, so the round under way at the wrap used to be cut
+  off. A scheduled list whose loop is whole weeks now starts its rounds again
+  every week and fits the week's last round to the wrap: the scene whose
+  hand-over is the last to fit is held until that hand-over ends at the
+  wrap, and hands over to the week's first scene, whose clock is set to
+  where the first round has it. The first round is left exactly as it was
+  (it still has itself before it), so every round before the last of the
+  week, and every film shorter than a week, is unchanged. Rejected:
+  stretching every round of the week by a little (every frame of every
+  scheduled film would move), and making the first round follow the week's
+  last (its first scene's clock would change for every film).
+- **A repeated scene may go on (`/Continue true`).** A scene listed twice in
+  a round restarts by default, as clips in a reel do; the option on the
+  later entry shifts its clock to where the same scene's last entry before
+  it in the round left off. It is per round and per entry, so a schedule that
+  drops the earlier entry leaves the later one starting at 0, and a frame is
+  still a function of its time. "Continue" resumes; it does not run the scene
+  while it is off screen (a clock tile reads `weektime` for that).
+- **Legible type is the existing type floor.** `check` already measures the
+  em of every string it sees held on screen; a room's rule (signage.md, "Text
+  for a room") is a floor in canvas units, so a signage movie declares it as
+  `/TypeFloor` and gets the warning, rather than a new key for viewing
+  distance and screen size.
 - **The list is PostScript data in a file**, read like a component file: no
   parser to write or to disagree with the language, typed `/Params`, comments,
   the same read roots. A line-oriented format would have needed its own quoting.

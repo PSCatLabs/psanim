@@ -311,8 +311,14 @@ pub fn judge(meta: &Meta, drawn: &[Drawn], byte_fonts: &[String]) -> Vec<String>
                 "An em under the floor in force (its /TypeFloor where it declares one, else {default})"
             )
         };
+        // A declared floor may be above 3% (a screen read across a room).
+        let larger = if listed.iter().any(|(_, _, (_, declared))| *declared) {
+            "set it larger (to the floor or over)"
+        } else {
+            "set it larger (3% of the shorter side reads well)"
+        };
         warnings.push(format!(
-            "type too small to read on a {}x{} canvas: {}{}. {under} cannot be read in the film; set it larger (3% of the shorter side reads well) or leave it out. Type meant as texture (a miniature, a device's labels) is declared with `/TypeFloor size` in `animation`, the smallest em the movie means to draw, or `/TypeFloor [t0 t1 size]` for spans of seconds",
+            "type too small to read on a {}x{} canvas: {}{}. {under} cannot be read in the film; {larger} or leave it out. Type meant as texture (a miniature, a device's labels) is declared with `/TypeFloor size` in `animation`, the smallest em the movie means to draw, or `/TypeFloor [t0 t1 size]` for spans of seconds",
             meta.width,
             meta.height,
             named.join(", "),

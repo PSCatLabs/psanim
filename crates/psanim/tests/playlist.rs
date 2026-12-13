@@ -324,3 +324,59 @@ fn a_programs_own_transition_and_a_lunchtime_offset() {
     let sat_noon = 5.0 * 86_400.0 + 12.0 * 3600.0;
     assert_eq!(printed(&mut m, sat_noon + 2.0), "[/a 3.0]");
 }
+
+#[test]
+fn a_later_entry_can_continue_a_scene() {
+    let body = |cont: &str| {
+        format!(
+            "{}{}/show [ [2 /a] [1 /dissolve] [2 /b] [1 /dissolve] [2 /a << {cont} >>] [1 /dissolve] ] << >> playlist
+             /scene {{ /show << >> place }} def",
+            probe("a"),
+            probe("b")
+        )
+    };
+    // A round of 9 s: a 0..3, b 3..6, a again 6..9 (each with its hand-over).
+    let mut m = load(&body("/Continue true"));
+    // The first a's clip ran 4 s (a second in, two held, a second out), so
+    // the second picks up at 4 as its hand-over begins.
+    assert_eq!(printed(&mut m, 0.5), "[/a 1.5]");
+    assert_eq!(printed(&mut m, 5.5), "[/b 3.5]\n[/a 4.5]");
+    assert_eq!(printed(&mut m, 7.0), "[/a 6.0]");
+    // The next round's first a starts again, as every round does.
+    assert_eq!(printed(&mut m, 8.5), "[/a 7.5]\n[/a 0.5]");
+    // By default it starts again.
+    let mut m = load(&body(""));
+    assert_eq!(printed(&mut m, 7.0), "[/a 2.0]");
+    assert!(load_err(&body("/Continue 1")).contains("/Continue is true or false"));
+}
+
+#[test]
+fn a_scheduled_week_hands_over_at_the_wrap() {
+    let src = format!(
+        "{}{}/show [ [3 /a] [1 /dissolve] [2 /b << /From 9 /To 17 >>] [1 /dissolve] ] << >> playlist
+         << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+         /scene {{ /show << >> place }} def",
+        probe("a"),
+        probe("b")
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    // Monday 00:00: a alone, its clock a hand-over (1 s) ahead.
+    assert_eq!(printed(&mut m, 0.25), "[/a 1.25]");
+    // The week's last hand-over ends at the wrap and goes to that a, with the
+    // clock it has at time 0.
+    let end = printed(&mut m, 604_800.0 - 0.25);
+    assert!(end.ends_with("[/a 0.75]"), "{end}");
+    // Week two is week one again.
+    assert_eq!(printed(&mut m, 604_800.25), "[/a 1.25]");
+}
+
+#[test]
+fn weektime_wraps_at_the_week() {
+    let src = "/clock << /Size [10 10] /Duration 100 /Scene { weektime == } >> component
+        /show [ [10 /clock] ] << /Day /sun /Time (23:59:59) >> playlist
+        << /Size [20 10] /Duration 10 >> animation
+        /scene { /show << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap();
+    assert_eq!(printed(&mut m, 0.5), "604799.5");
+    assert_eq!(printed(&mut m, 2.0), "1.0");
+}

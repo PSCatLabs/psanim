@@ -9,6 +9,11 @@
 //! without playing them all (a stretch of rounds with the same set is
 //! skipped arithmetically), so a frame stays a pure function of `t`.
 //!
+//! A scheduled list whose loop is a whole number of weeks also has a
+//! period: the rounds start again from time 0 every week, and the round
+//! that reaches the end of the week is fitted to it (it is the "wrap"
+//! round) and hands over to the week's first round, so the loop has no cut.
+//!
 //! The PostScript half (`prelude.ps`, "playlists") lays out the round and
 //! draws it through `reel`; this half only answers "which round, which set".
 
@@ -66,6 +71,12 @@ pub struct Round {
     /// before it, so a playlist without a schedule loops seamlessly.
     pub prev: u64,
     pub next: u64,
+    /// How long the round plays: the sum of its scenes' slots, or less for
+    /// the wrap round, which ends at the period.
+    pub len: f64,
+    /// It ends at the period: its last scene hands over to the week's
+    /// first round (`next` is that round's set), which comes after it.
+    pub wrap: bool,
 }
 
 fn mask_at(slots: &[Slot], week: f64) -> u64 {
@@ -99,9 +110,13 @@ fn until_change(slots: &[Slot], tod: f64) -> f64 {
 }
 
 /// Find the round that contains playlist time `t`, where time 0 is `start`
-/// seconds after Monday 00:00.
-pub fn solve(slots: &[Slot], start: f64, t: f64) -> Result<Round, String> {
+/// seconds after Monday 00:00. With a `period` (more than 0) the rounds
+/// start again from time 0 every `period` seconds, and the round that
+/// reaches it is cut there.
+pub fn solve(slots: &[Slot], start: f64, period: f64, t: f64) -> Result<Round, String> {
     let t = t.max(0.0);
+    let periodic = period > 0.0 && period.is_finite();
+    let t = if periodic { t.rem_euclid(period) } else { t };
     let mut pos = 0.0;
     let mut last: Option<u64> = None;
     for _ in 0..1_000_000 {
@@ -111,7 +126,7 @@ pub fn solve(slots: &[Slot], start: f64, t: f64) -> Result<Round, String> {
         let mask = mask_at(slots, week);
         let change = until_change(slots, tod);
         // A round, and how many in a row start before the set can change.
-        let (len, count) = if mask == 0 {
+        let (len, mut count) = if mask == 0 {
             (change, 1.0)
         } else {
             let len: f64 = slots
@@ -125,9 +140,20 @@ pub fn solve(slots: &[Slot], start: f64, t: f64) -> Result<Round, String> {
         if !len.is_finite() || len <= 0.0 {
             return Err("a playlist with nothing scheduled and no end".into());
         }
+        // The rounds of this stretch that start before the period: the last
+        // of them reaches it.
+        let mut reaches = false;
+        if periodic {
+            let before = ((period - pos) / len - 1e-9).ceil().max(1.0);
+            if before <= count {
+                count = before;
+                reaches = true;
+            }
+        }
         let hit = ((t - pos) / len).floor();
         if hit < count {
             let start_of_round = pos + hit * len;
+            let wrap = reaches && hit + 1.0 >= count;
             return Ok(Round {
                 start: start_of_round,
                 mask,
@@ -136,7 +162,13 @@ pub fn solve(slots: &[Slot], start: f64, t: f64) -> Result<Round, String> {
                 } else {
                     last.unwrap_or(mask)
                 },
-                next: mask_at(slots, start + start_of_round + len),
+                next: if wrap {
+                    mask_at(slots, start)
+                } else {
+                    mask_at(slots, start + start_of_round + len)
+                },
+                len: if wrap { period - start_of_round } else { len },
+                wrap,
             });
         }
         pos += count * len;
@@ -165,9 +197,11 @@ fn slots_from(v: &Value) -> Option<Vec<Slot>> {
 }
 
 pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
-    // [ [slot days from to] ... ] start t .plsolve  ->  round-start mask prev next
+    // [ [slot days from to] ... ] start period t .plsolve
+    //   ->  round-start mask prev next length wrap
     reg(interp, ctx, ".plsolve", |i, ctx| {
         let t = i.pop_f64()?;
+        let period = i.pop_f64()?;
         let start = i.pop_f64()?;
         let Some(slots) = slots_from(&i.pop_value()?) else {
             return fail(
@@ -183,12 +217,14 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 format!("a playlist holds at most {MAX_SCENES} scenes"),
             );
         }
-        match solve(&slots, start, t) {
+        match solve(&slots, start, period, t) {
             Ok(r) => {
                 i.push_real(r.start);
                 i.push_int(r.mask as i64);
                 i.push_int(r.prev as i64);
                 i.push_int(r.next as i64);
+                i.push_real(r.len);
+                i.push_bool(r.wrap);
                 Ok(())
             }
             Err(msg) => fail(ctx, PsError::Rangecheck, format!("playlist: {msg}")),
@@ -214,10 +250,10 @@ mod tests {
     #[test]
     fn an_unscheduled_list_is_one_fixed_loop() {
         let s = [always(10.0), always(5.0)];
-        let r = solve(&s, 0.0, 47.0).unwrap();
+        let r = solve(&s, 0.0, 0.0, 47.0).unwrap();
         assert_eq!((r.start, r.mask, r.prev, r.next), (45.0, 3, 3, 3));
         // And far into a long run, in one step.
-        let r = solve(&s, 0.0, 1.0e9 + 7.0).unwrap();
+        let r = solve(&s, 0.0, 0.0, 1.0e9 + 7.0).unwrap();
         assert_eq!(r.start, 1.0e9 + 5.0);
         assert_eq!(r.mask, 3);
     }
@@ -235,17 +271,17 @@ mod tests {
             },
         ];
         // Starting at 08:00, the first round has only scene 0.
-        let r = solve(&s, 8.0 * 3600.0, 50.0).unwrap();
+        let r = solve(&s, 8.0 * 3600.0, 0.0, 50.0).unwrap();
         assert_eq!((r.mask, r.start), (1, 0.0));
         // Rounds of 100 s start at 0, 100, ...; the first to start at or
         // after 09:00 (3600 s in) has both.
-        let r = solve(&s, 8.0 * 3600.0, 3650.0).unwrap();
+        let r = solve(&s, 8.0 * 3600.0, 0.0, 3650.0).unwrap();
         assert_eq!((r.mask, r.start, r.prev), (3, 3600.0, 1));
         // The round before the change hands over to the one after it.
-        let r = solve(&s, 8.0 * 3600.0, 3590.0).unwrap();
+        let r = solve(&s, 8.0 * 3600.0, 0.0, 3590.0).unwrap();
         assert_eq!((r.mask, r.next), (1, 3));
         // After 17:00 it goes again.
-        let r = solve(&s, 8.0 * 3600.0, 9.0 * 3600.0 + 50.0).unwrap();
+        let r = solve(&s, 8.0 * 3600.0, 0.0, 9.0 * 3600.0 + 50.0).unwrap();
         assert_eq!(r.mask, 1);
     }
 
@@ -259,12 +295,12 @@ mod tests {
             from: 0.0,
             to: DAY,
         }];
-        let r = solve(&s, 0.0, 3.0 * DAY).unwrap();
+        let r = solve(&s, 0.0, 0.0, 3.0 * DAY).unwrap();
         assert_eq!(r.mask, 0);
-        let r = solve(&s, 0.0, 5.0 * DAY + 30.0).unwrap();
+        let r = solve(&s, 0.0, 0.0, 5.0 * DAY + 30.0).unwrap();
         assert_eq!((r.mask, r.prev, r.start), (1, 0, 5.0 * DAY));
         // Sunday again is empty.
-        let r = solve(&s, 0.0, 6.0 * DAY + 100.0).unwrap();
+        let r = solve(&s, 0.0, 0.0, 6.0 * DAY + 100.0).unwrap();
         assert_eq!(r.mask, 0);
     }
 
@@ -276,9 +312,9 @@ mod tests {
             from: 22.0 * 3600.0,
             to: 6.0 * 3600.0,
         }];
-        assert_eq!(solve(&s, 23.0 * 3600.0, 0.0).unwrap().mask, 1);
-        assert_eq!(solve(&s, 3.0 * 3600.0, 0.0).unwrap().mask, 1);
-        assert_eq!(solve(&s, 12.0 * 3600.0, 0.0).unwrap().mask, 0);
+        assert_eq!(solve(&s, 23.0 * 3600.0, 0.0, 0.0).unwrap().mask, 1);
+        assert_eq!(solve(&s, 3.0 * 3600.0, 0.0, 0.0).unwrap().mask, 1);
+        assert_eq!(solve(&s, 12.0 * 3600.0, 0.0, 0.0).unwrap().mask, 0);
     }
 
     #[test]
@@ -296,7 +332,7 @@ mod tests {
         let mut t = 0.0;
         let mut starts = vec![];
         while t < 4.0 * 3600.0 {
-            let r = solve(&s, 0.0, t).unwrap();
+            let r = solve(&s, 0.0, 0.0, t).unwrap();
             starts.push(r.start);
             t = r.start + if r.mask == 3 { 18.0 } else { 7.0 };
         }
@@ -304,7 +340,80 @@ mod tests {
         for w in starts.windows(2) {
             assert!(w[1] > w[0]);
         }
-        let r = solve(&s, 0.0, 3.0 * 3600.0 + 1.0).unwrap();
+        let r = solve(&s, 0.0, 0.0, 3.0 * 3600.0 + 1.0).unwrap();
         assert!(starts.contains(&r.start));
+    }
+
+    /// A list with one scene on the list only at lunchtime on weekdays.
+    fn lunch() -> [Slot; 2] {
+        [
+            always(9.7),
+            Slot {
+                slot: 13.3,
+                days: 31,
+                from: 11.5 * 3600.0,
+                to: 14.0 * 3600.0,
+            },
+        ]
+    }
+
+    #[test]
+    fn with_a_period_the_rounds_tile_it_exactly() {
+        let s = lunch();
+        for start in [0.0, 1.0 * DAY + 11.75 * 3600.0, 6.0 * DAY + 23.9 * 3600.0] {
+            let mut t = 0.0;
+            let mut n = 0;
+            let mut last = None;
+            // Round by round: each starts where the one before ended, and
+            // the last ends at the period.
+            loop {
+                // Just after the hand-over: exactly at it, rounding may
+                // land on either side.
+                let r = solve(&s, start, WEEK, t + 1e-6).unwrap();
+                assert!((r.start - t).abs() < 1e-6, "a gap or overlap at {t}");
+                // Rounds found one at a time agree with the jump to them.
+                let mid = r.start + r.len / 2.0;
+                assert_eq!(solve(&s, start, WEEK, mid).unwrap(), r);
+                t = r.start + r.len;
+                n += 1;
+                if r.wrap {
+                    last = Some(r);
+                    break;
+                }
+                assert!(r.len > 0.0 && n < 200_000);
+            }
+            let last = last.unwrap();
+            assert!((t - WEEK).abs() < 1e-6, "the last round ends at {t}");
+            assert!(last.len > 0.0 && last.len <= 13.3 + 9.7 + 1e-9);
+            // It hands over to the week's first round, and time wraps to it.
+            let first = solve(&s, start, WEEK, 0.0).unwrap();
+            assert_eq!(last.next, first.mask);
+            assert_eq!(solve(&s, start, WEEK, WEEK + 0.25).unwrap(), first);
+            assert_eq!(
+                solve(&s, start, WEEK, 3.0 * WEEK + mid_of(&last)).unwrap(),
+                last
+            );
+        }
+    }
+
+    fn mid_of(r: &Round) -> f64 {
+        r.start + r.len / 2.0
+    }
+
+    #[test]
+    fn a_period_changes_nothing_before_the_last_round() {
+        let s = lunch();
+        let start = 1.0 * DAY + 11.75 * 3600.0;
+        let mut t = 0.0;
+        while t < WEEK - 100.0 {
+            let a = solve(&s, start, 0.0, t).unwrap();
+            let b = solve(&s, start, WEEK, t).unwrap();
+            assert_eq!(
+                (a.start, a.mask, a.prev, a.next, a.len),
+                (b.start, b.mask, b.prev, b.next, b.len)
+            );
+            assert!(!a.wrap && !b.wrap);
+            t += 3607.3;
+        }
     }
 }
