@@ -90,16 +90,49 @@ dn-row length 0 eq { /dn-row [3] def } if      % nobody named: the frog alone
   now bi 0.77 mul add 3.5 div floor /bk exch def
   now bi 0.77 mul add bk 3.5 mul sub  bk bi 10 mul add hash01 3.0 mul 0.3 add  sub  dup 0 ge exch 0.13 lt and
 } def
+% d dn-delayed -: the beat as it was d seconds ago, for a pet that steps
+% later than the first: pb, ps, pl (its loudness) and psg (the last's)
+/dn-delayed {
+  /dd exch def
+  dn-track /audio eq {
+    % the newest beat heard by then, of the last few
+    /pb -1 def /ps 1.0e6 def
+    0 1 7 { /j exch def /tj j audiobeattime def
+      tj -1.0e5 lt { exit } if
+      tj now dd sub le { /pb nb j sub def /ps now dd sub tj sub def exit } if
+    } for
+    /pl pb 0 ge { /audio.level ps dd add signalago 0 max 1 min } { 0 } ifelse def
+    /psg pb 0 gt { /audio.level ps dd add bl add signalago 0 max 1 min } { 0 } ifelse def
+  } {
+  dn-track /none ne {
+    % an event track says only when its last event was: count back a period a beat
+    /pb nb def /ps since dd sub def
+    { ps 0 ge pb 0 lt or { exit } if /pb pb 1 sub def /ps ps bl add def } loop
+    pb 0 lt { /ps 1.0e6 def } if
+    /pl dn-level type /nametype eq { dn-level dd signalago 0 max 1 min } { loud } ifelse def
+    /psg pb 0 gt { pl } { 0 } ifelse def
+  } {
+    dn-bpm 0 gt {
+      /tnow dn-until 0 gt { now dd sub dn-until 0.001 sub min } { now dd sub } ifelse dn-from sub def
+      /pb tnow bl div floor cvi def
+      /ps now dd sub dn-from sub pb bl mul sub def
+      pb 0 lt { /ps 1.0e6 def } if
+      /pl pb 0 ge { dn-acc pb dn-acc length mod get dn-level-now mul } { 0 } ifelse def
+      /psg pb 0 gt { dn-acc pb 1 sub dn-acc length mod get dn-level-now mul } { 0 } ifelse def
+    } { /pb -1 def /ps 1.0e6 def /pl 0 def /psg 0 def } ifelse
+  } ifelse
+  } ifelse
+} def
 % k dn-pose pose: the k-th in the row; sets zt, the seconds asleep (for the z)
 /dn-pose {
   /k exch def
   % its step, /Ripple later than the one on its left: before it, still the beat before
-  /pb nb def /ps since k dn-ripple mul sub def
-  ps 0 lt pb 0 ge and { /pb pb 1 sub def /ps ps bl add def } if
+  /dd k dn-ripple mul def
+  dd 0 gt { dd dn-delayed } { /pb nb def /ps since def /pl loud def /psg sing def } ifelse
   /awake pb 0 ge ps bl 2 mul lt and def
   awake {
     /zt -1 def
-    << /Beat pb /Since ps /Length bl /Loud loud /Sing sing >> dancepose
+    << /Beat pb /Since ps /Length bl /Loud pl /Sing psg >> dancepose
     dup /Eyes get /open eq k dn-blink and { dup /Eyes /blink put } if
     % past the end of a step and no next beat: the music has stopped; they
     % ease out of the step they were in (arms first) and drop off

@@ -1632,6 +1632,26 @@ fn dancers_dance_only_to_music_and_sleep_still_without_it() {
     );
 }
 
+/// The right half of a frame, as rows of pixels.
+fn right_half(f: &[u8], width: usize) -> Vec<u8> {
+    f.chunks(width * 4)
+        .flat_map(|row| row[width * 2..].to_vec())
+        .collect()
+}
+
+#[test]
+fn a_rippling_dancer_waits_for_its_own_first_beat() {
+    // Two pets, the second 2 s behind the first: it is asleep and still
+    // until its first beat arrives at 2 s, then dances.
+    let mut m = dancers("/Pets [/frog /bear] /Ripple 2", None);
+    let w = m.meta().pixel_width as usize;
+    let half = |m: &mut Movie, t| right_half(&frame_at(m, t), w);
+    let asleep = half(&mut m, 0.6);
+    assert_eq!(asleep, half(&mut m, 1.2), "asleep before its first beat");
+    assert_eq!(asleep, half(&mut m, 1.9), "asleep before its first beat");
+    assert_ne!(half(&mut m, 3.1), half(&mut m, 3.3), "dancing after it");
+}
+
 #[test]
 fn dancers_are_the_pets_named_one_slot_each() {
     let width = |pets: psanim::Param| {
