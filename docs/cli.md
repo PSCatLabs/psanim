@@ -170,6 +170,9 @@ A simulation's `step` (or a persistent movie's scene) can say `sound`
 mixes those sounds into the film's sound, with no flag: an MP4, WebM,
 ProRes or FFV1 of a movie that sounds has a stereo track at 48 kHz (the
 codec as for `--audio`). A movie that makes no sound renders exactly as before.
+`--no-sounds` leaves the sounds out: the film is the one a movie that
+makes none would give, with only the `--audio` soundtrack if there is one,
+and a name no voice has is then no error.
 
 ```postscript
 %!PS
@@ -190,6 +193,7 @@ codec as for `--audio`). A movie that makes no sound renders exactly as before.
 ```sh
 psanim render bounce.ps -o bounce.mp4                          # the thuds, mixed in
 psanim render bounce.ps --audio song.wav -o bounce.mp4         # over a soundtrack
+psanim render bounce.ps --no-sounds -o silent.mp4              # the pictures alone
 psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice alone
 ```
 
@@ -235,7 +239,8 @@ psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice 
 - With `--json` the result has `"sounds"`: `"count"` (mixed), `"names"`
   (how many of each), `"catchup"` (left out), `"dropped"` (lost: more
   than 4096 between two frames), `"mixed"` and `"rate"`. It is `null`
-  for a movie that made none. `"audio"` still describes only `--audio`.
+  for a movie that made none. With `--no-sounds` the sounds are still
+  counted, and `"mixed"` is `false`. `"audio"` still describes only `--audio`.
 
 Measured on a three-ball version of the example (60 ticks a second,
 one ball sounding per render, the decoded MP4's onsets against the
@@ -261,7 +266,12 @@ and their keys. A name no voice has, or an option out of range, is a
 usage error (exit 2).
 
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
-WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. PNG frames
+WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. An MP4 and
+ProRes are tagged BT.709 for the colour space, the primaries and the
+transfer, limited range (`ffprobe` says `bt709` for each; before #576 the
+primaries and transfer said `unknown`: ffmpeg 9.0.2, where this was
+measured, takes them from the frames, which carry none when made from
+RGB, over its `-color_primaries` and `-color_trc`). PNG frames
 keep transparency, as do `webm-alpha`, `prores4444`, `ffv1`, APNG and WebP; MP4,
 WebM, GIF and `prores` are flattened onto the background colour (black
 when the background is transparent).
@@ -379,7 +389,9 @@ The directory must be writable (it was enough before that the file was).
 
 Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
 --sheet` runs stops the render (at once while frames are drawn; a video
-ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away), removes its
+ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away; after the
+last frame, the decode of the soundtrack a movie's sounds are mixed over, the mix and its
+limiter, and the second ffmpeg that adds the mix stop too), removes its
 temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
 (a shell sees an interrupted command); a second Ctrl-C ends it at once.
 Ctrl-C while a PNG sequence is being moved into place moves no further

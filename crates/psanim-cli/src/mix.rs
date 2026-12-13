@@ -22,6 +22,13 @@ pub const RATE: u32 = 48_000;
 /// headroom for the AAC and Opus encoders' overshoot.
 pub const CEILING: f32 = voice::PEAK as f32;
 
+/// What the mix says when Ctrl-C stops it (#576).
+const INTERRUPTED: &str = "interrupted while the sounds were mixed";
+
+/// How many samples the limiter goes between looks at Ctrl-C: about a
+/// second and a half at 48 kHz.
+const POLL: usize = 1 << 16;
+
 /// How fast the limiter turns down before a peak, in seconds.
 const ATTACK: f64 = 0.005;
 
@@ -119,6 +126,9 @@ pub struct Mix {
     catchup: u64,
     /// Sounds the movie dropped before they were taken.
     pub dropped: usize,
+    /// `render --no-sounds` (#576): the sounds are counted, never made or
+    /// mixed, so a name no voice has is no error.
+    pub muted: bool,
 }
 
 impl Mix {
@@ -138,7 +148,9 @@ impl Mix {
                 self.catchup += 1;
                 continue;
             }
-            resolve(&name).map_err(|e| format!("sound at {t} s: {e}"))?;
+            if !self.muted {
+                resolve(&name).map_err(|e| format!("sound at {t} s: {e}"))?;
+            }
             *self.by_name.entry(name.clone()).or_insert(0) += 1;
             self.placed.push(Placed {
                 at: at(t),
@@ -178,7 +190,13 @@ impl Mix {
     /// sounds over `bed` (the soundtrack, interleaved stereo at the same
     /// rate, padded or cut to the length), then limited to [`CEILING`]. A
     /// sound still playing at the end fades out over its last 50 ms.
-    pub fn render(&self, seconds: f64, bed: Option<Vec<f32>>) -> Result<Vec<f32>, String> {
+    /// Polls `stopped` (Ctrl-C) as it goes, and stops once it is up (#576).
+    pub fn render(
+        &self,
+        seconds: f64,
+        bed: Option<Vec<f32>>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>, String> {
         let n = (seconds * f64::from(RATE)).round().max(0.0) as usize;
         let mut out = bed.unwrap_or_default();
         out.resize(2 * n, 0.0);
@@ -188,6 +206,9 @@ impl Mix {
         let mut made: HashMap<Key, Vec<f32>> = HashMap::new();
         let mut held = 0usize;
         for p in &self.placed {
+            if stopped() {
+                return Err(INTERRUPTED.into());
+            }
             let first = (p.at * f64::from(RATE)).round() as usize;
             if first >= n {
                 continue;
@@ -217,7 +238,7 @@ impl Mix {
                 out[2 * at + 1] += (v * right) as f32;
             }
         }
-        limit(&mut out, CEILING, RATE);
+        limit(&mut out, CEILING, RATE, stopped)?;
         Ok(out)
     }
 }
@@ -235,28 +256,42 @@ fn pan_gains(pan: f64) -> (f64, f64) {
 /// so it looks ahead: the gain falls over [`ATTACK`] before a peak (the
 /// lowest gain any sample in the next `ATTACK` needs, averaged over the
 /// last `ATTACK`) and recovers over [`RELEASE`], never above what each
-/// sample needs, so no sample passes the ceiling.
-pub fn limit(buf: &mut [f32], ceiling: f32, rate: u32) {
+/// sample needs, so no sample passes the ceiling. Polls `stopped` every
+/// [`POLL`] samples and stops once it is up.
+pub fn limit(
+    buf: &mut [f32],
+    ceiling: f32,
+    rate: u32,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let frames = buf.len() / 2;
+    let poll = |i: usize| -> Result<(), String> {
+        if i.is_multiple_of(POLL) && stopped() {
+            return Err(INTERRUPTED.into());
+        }
+        Ok(())
+    };
     let peak = |i: usize| buf[2 * i].abs().max(buf[2 * i + 1].abs());
     if (0..frames).all(|i| peak(i) <= ceiling) {
-        return;
+        return Ok(());
     }
     let need: Vec<f64> = (0..frames)
         .map(|i| {
+            poll(i)?;
             let p = f64::from(peak(i));
-            if p > f64::from(ceiling) {
+            Ok(if p > f64::from(ceiling) {
                 f64::from(ceiling) / p
             } else {
                 1.0
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     let a = ((ATTACK * f64::from(rate)).round() as usize).max(1);
     // The lowest need in [i, i + a], by a deque of rising minima.
     let mut ahead = vec![1.0; frames];
     let mut q: VecDeque<usize> = VecDeque::new();
     for j in (0..frames).rev() {
+        poll(j)?;
         while q.back().is_some_and(|&k| need[k] >= need[j]) {
             q.pop_back();
         }
@@ -272,6 +307,7 @@ pub fn limit(buf: &mut [f32], ceiling: f32, rate: u32) {
     let mut sum = 0.0;
     let mut gain: f64 = 1.0;
     for i in 0..frames {
+        poll(i)?;
         sum += ahead[i];
         if i > a {
             sum -= ahead[i - a - 1];
@@ -289,6 +325,7 @@ pub fn limit(buf: &mut [f32], ceiling: f32, rate: u32) {
             buf[2 * i + 1] = (f64::from(buf[2 * i + 1]) * gain) as f32;
         }
     }
+    Ok(())
 }
 
 /// A WAV file of 32-bit float samples: `channels` interleaved at `rate`.
@@ -397,6 +434,24 @@ mod tests {
     }
 
     #[test]
+    fn a_muted_mix_counts_any_name() {
+        let mut m = Mix {
+            muted: true,
+            ..Mix::default()
+        };
+        m.take(
+            Sounds {
+                list: vec![sound(1.0, "boing", SoundOpts::default(), false)],
+                dropped: 0,
+            },
+            |t| t,
+        )
+        .unwrap();
+        assert_eq!(m.names(), "/boing 1");
+        assert_eq!(m.json(false)["mixed"], false);
+    }
+
+    #[test]
     fn the_mix_places_pans_and_cuts() {
         let mut m = Mix::default();
         let left = SoundOpts {
@@ -419,7 +474,7 @@ mod tests {
             |t| t + 0.25,
         )
         .unwrap();
-        let out = m.render(0.5, None).unwrap();
+        let out = m.render(0.5, None, &|| false).unwrap();
         assert_eq!(out.len(), 2 * 24_000);
         // Silence before 0.25 s, sound after.
         assert!(out[..2 * 12_000].iter().all(|&v| v == 0.0));
@@ -490,12 +545,12 @@ mod tests {
         let m = Mix::default();
         let bed: Vec<f32> = (0..2000).map(|i| ((i % 7) as f32 - 3.0) / 10.0).collect();
         let out = m
-            .render(1000.0 / f64::from(RATE), Some(bed.clone()))
+            .render(1000.0 / f64::from(RATE), Some(bed.clone()), &|| false)
             .unwrap();
         assert_eq!(out, bed);
         // Padded to the length.
         let out = m
-            .render(2000.0 / f64::from(RATE), Some(bed.clone()))
+            .render(2000.0 / f64::from(RATE), Some(bed.clone()), &|| false)
             .unwrap();
         assert_eq!(&out[..2000], &bed[..]);
         assert!(out[2000..].iter().all(|&v| v == 0.0));
@@ -531,7 +586,7 @@ mod tests {
         }
         x[2 * 15_000 + 1] = 7.0; // one sample, right only
         let mut y = x.clone();
-        limit(&mut y, CEILING, RATE);
+        limit(&mut y, CEILING, RATE, &|| false).unwrap();
         assert!(
             y.iter().all(|v| v.abs() <= CEILING),
             "{:?}",
@@ -551,13 +606,57 @@ mod tests {
         assert!(x[2 * 14_000] == 0.0 && y[2 * 14_000] == 0.0);
         // A track that starts over the ceiling.
         let mut start = vec![3.0f32, -3.0, 0.5, 0.5, 0.1, 0.1];
-        limit(&mut start, CEILING, RATE);
+        limit(&mut start, CEILING, RATE, &|| false).unwrap();
         assert!(start.iter().all(|v| v.abs() <= CEILING), "{start:?}");
         // Quiet input is the identity.
         let quiet: Vec<f32> = x.iter().map(|v| v.clamp(-0.5, 0.5)).collect();
         let mut q = quiet.clone();
-        limit(&mut q, CEILING, RATE);
+        limit(&mut q, CEILING, RATE, &|| false).unwrap();
         assert_eq!(q, quiet);
+    }
+
+    /// Ctrl-C stops the mix and the limiter part way (#576): a stop that
+    /// comes after a number of looks ends each with the interrupt's error.
+    #[test]
+    fn ctrl_c_stops_the_mix_and_the_limiter() {
+        use std::cell::Cell;
+        // Up after `n` looks: the first `n` say go on.
+        let after = |n: usize| {
+            let looks = Cell::new(0usize);
+            move || {
+                looks.set(looks.get() + 1);
+                looks.get() > n
+            }
+        };
+        let mut m = Mix::default();
+        let list = (0..10)
+            .map(|k| sound(f64::from(k) * 0.1, "click", SoundOpts::default(), false))
+            .collect();
+        m.take(Sounds { list, dropped: 0 }, |t| t).unwrap();
+        assert_eq!(m.render(2.0, None, &after(0)), Err(INTERRUPTED.into()));
+        // Stopped between sounds.
+        assert_eq!(m.render(2.0, None, &after(5)), Err(INTERRUPTED.into()));
+        // A loud bed, ten seconds: the limiter has work in each of its
+        // passes, and a stop in any of them ends it.
+        let loud = vec![2.0f32; 2 * 10 * RATE as usize];
+        let looks_per_pass = (10 * RATE as usize).div_ceil(POLL);
+        for n in [
+            0,
+            looks_per_pass,
+            2 * looks_per_pass,
+            3 * looks_per_pass - 1,
+        ] {
+            let mut buf = loud.clone();
+            assert_eq!(
+                limit(&mut buf, CEILING, RATE, &after(n)),
+                Err(INTERRUPTED.into()),
+                "{n}"
+            );
+        }
+        // With no stop, all of it.
+        let mut buf = loud.clone();
+        limit(&mut buf, CEILING, RATE, &after(usize::MAX)).unwrap();
+        assert!(buf.iter().all(|v| v.abs() <= CEILING));
     }
 
     #[test]

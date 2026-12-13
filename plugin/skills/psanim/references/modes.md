@@ -63,7 +63,7 @@ whatever *it* changes is rolled back as usual.
   (`docs/audio.md`, "Sound out"). Only `step` and a persistent scene may
   sound; anywhere else it is an error. `psanim check` lists the sounds a
   run made, by name, and `psanim render` mixes them into the film
-  (`docs/cli.md`, "Sounds a movie makes"); `psanim voice thud` writes
+  (`docs/cli.md`, "Sounds a movie makes"; `--no-sounds` leaves them out); `psanim voice thud` writes
   one voice to a WAV to hear it. A step that will sound later must not
   say `stepsettled` meanwhile. Each `/click`, `/tick`, `/thud`, `/knock`,
   `/pluck` or `/whoosh` is the same noise every time; give `/Seed n` (a

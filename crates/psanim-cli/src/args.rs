@@ -42,6 +42,7 @@ const SWITCHES: &[&str] = &[
     "keep-frames",
     "all",
     "sheet",
+    "no-sounds",
 ];
 
 impl Common {
