@@ -536,13 +536,29 @@ fn render_audio_muxes_a_soundtrack_in_sync_with_the_frames() {
             2.1,
             &[0.6, 1.6][..],
         ),
+        // ProRes with PCM, FFV1 with FLAC (#24).
+        (
+            "flash.mov",
+            &["--format", "prores"][..],
+            3.0,
+            &[0.0, 1.0, 2.0][..],
+        ),
+        (
+            "flash.mkv",
+            &["--format", "ffv1"][..],
+            3.0,
+            &[0.0, 1.0, 2.0][..],
+        ),
     ] {
         let (out, r) = render(name, extra);
         assert_eq!(r["audio"]["cut"], true, "{r}");
-        assert_eq!(
-            r["audio"]["codec"],
-            if name.ends_with("mp4") { "aac" } else { "opus" }
-        );
+        let codec = match name.rsplit('.').next() {
+            Some("mp4") => "aac",
+            Some("webm") => "opus",
+            Some("mov") => "pcm_s16le",
+            _ => "flac",
+        };
+        assert_eq!(r["audio"]["codec"], codec);
         let (v, a) = (stream_seconds(&out, "v:0"), stream_seconds(&out, "a:0"));
         assert!((v - seconds).abs() < frame, "{name}: video {v}");
         assert!((a - v).abs() < frame, "{name}: audio {a} vs video {v}");
@@ -1348,6 +1364,7 @@ fn render_alpha_formats_keep_transparency_after_decoding() {
             false,
         ),
         ("apng", "a.apng", &["codec_name=apng", "pix_fmt=rgba"], true),
+        ("ffv1", "a.mkv", &["codec_name=ffv1", "pix_fmt=bgra"], true),
     ] {
         let out = dir.join(name);
         render(format, &out);
@@ -1420,6 +1437,145 @@ fn render_alpha_formats_keep_transparency_after_decoding() {
     );
     let white = pixel(&first_frame_rgba(&dir.join("opaque.apng"), false), 60, 4);
     assert_eq!(white, [255, 255, 255, 255]);
+}
+
+/// FFV1 is lossless: every frame decodes to the bytes of the PNG
+/// sequence's, alpha included (#24).
+#[test]
+fn render_ffv1_is_lossless() {
+    if !has_encoder("ffv1") {
+        eprintln!("skipped: needs ffmpeg with ffv1");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ffv1_format");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ps = dir.join("moving.ps");
+    std::fs::write(
+        &ps,
+        CLEAR.replace("40 16 16 16", "frame 4 mul 30 add 16 16 16"),
+    )
+    .unwrap();
+    let render = |args: &[&str], out: &std::path::Path| {
+        let o = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("render")
+            .arg(&ps)
+            .arg("-q")
+            .args(args)
+            .arg("-o")
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+    };
+    let decode = |input: &std::path::Path| {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(input)
+            .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        o.stdout
+    };
+    render(&["--format", "ffv1"], &dir.join("a.mkv"));
+    render(&[], &dir.join("frames"));
+    let video = decode(&dir.join("a.mkv"));
+    let pngs = decode(&dir.join("frames").join("frame_%05d.png"));
+    assert_eq!(video.len(), 3 * 64 * 48 * 4);
+    assert!(video == pngs, "the FFV1 frames differ from the PNGs");
+}
+
+/// `--gif-colors` caps the palette; `--gif-dither` takes ffmpeg's dithers;
+/// either on a format that is not a GIF is a usage error (#24).
+#[test]
+fn render_gif_palette_and_dither_options() {
+    if !has_encoder("gif") {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gif_options");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ps = dir.join("ramp.ps");
+    // A grey ramp: many colours, so a small palette shows.
+    std::fs::write(
+        &ps,
+        "<< /Size [64 48] /Duration 0.3 /FPS 10 >> animation
+/scene { 0 1 63 { dup 63 div frame 0.1 mul add setgray 0 1 48 rectfill } for } def",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg("render")
+            .arg(&ps)
+            .arg("-q")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let colours = |file: &std::path::Path| {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        o.stdout
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    };
+    let full = dir.join("full.gif");
+    let o = run(&["-o", full.to_str().unwrap()]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(colours(&full) > 16, "{}", colours(&full));
+    for dither in [
+        "bayer:3",
+        "none",
+        "floyd_steinberg",
+        "sierra2",
+        "sierra3",
+        "burkes",
+        "heckbert",
+    ] {
+        let small = dir.join(format!("small-{}.gif", dither.replace(':', "")));
+        let o = run(&[
+            "--gif-colors",
+            "8",
+            "--gif-dither",
+            dither,
+            "-o",
+            small.to_str().unwrap(),
+        ]);
+        assert!(o.status.success(), "{dither}: {o:?}");
+        assert!(colours(&small) <= 8, "{dither}: {}", colours(&small));
+    }
+    for (args, says) in [
+        (
+            &["--gif-colors", "8", "-o", "x.mp4"][..],
+            "--gif-colors is for a GIF",
+        ),
+        (
+            &["--gif-dither", "none", "-o", "x.webm"][..],
+            "--gif-dither is for a GIF",
+        ),
+        (&["--gif-colors", "1", "-o", "x.gif"][..], "outside 2..=256"),
+        (
+            &["--gif-dither", "bayer:9", "-o", "x.gif"][..],
+            "is not a dither",
+        ),
+    ] {
+        let o = run(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(says),
+            "{args:?}: {o:?}"
+        );
+    }
 }
 
 /// An animated WebP keeps alpha (#24). It needs ffmpeg built with libwebp:

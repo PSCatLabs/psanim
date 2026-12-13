@@ -80,8 +80,18 @@ const MAX_SHEET_FRAMES: u64 = 48;
 const MAX_SHEET_COLS: u64 = 12;
 const MAX_THUMB: u64 = 1024;
 
-/// The output formats `start_render` writes.
-const RENDER_EXTS: [&str; 3] = ["mp4", "webm", "gif"];
+/// The output formats `start_render` writes, by extension (`.mov` is
+/// H.264, as for `psanim render`; `.mkv` only with `format` ffv1).
+const RENDER_EXTS: [&str; 7] = ["mp4", "webm", "gif", "apng", "webp", "mov", "mkv"];
+
+/// The formats `start_render`'s `format` names, each with the extension
+/// its out_path must have (#24).
+const RENDER_FORMATS: [(&str, &str); 4] = [
+    ("webm-alpha", "webm"),
+    ("prores", "mov"),
+    ("prores4444", "mov"),
+    ("ffv1", "mkv"),
+];
 
 const USAGE: &str = "usage: psanim mcp [options]
 
@@ -619,7 +629,7 @@ fn instructions(cfg: &Config) -> String {
          declares `animation` and draws each frame). The loop: write the movie, run `check` \
          (errors, blank or static frames, pops; fix what it reports), look at a `sheet` \
          (a contact sheet of frames: judge motion and layout from it), look closer with \
-         `frame` at a time t, then `start_render` to an .mp4, .webm or .gif and poll \
+         `frame` at a time t, then `start_render` to an .mp4, .webm, .gif, .apng or .webp and poll \
          `render_status` / `render_result`. `api` lists the vocabulary or explains one word. \
          Pass the program as `source` (its text) or `path` (a file). Each call is limited to \
          {}s; a render job to {}s. The image you get back is seen by you, not necessarily the \
@@ -825,16 +835,19 @@ fn tool_list(cfg: &Config) -> Value {
         {
             "name": "start_render",
             "title": "Start a render",
-            "description": format!("Start rendering a movie to a video file (.mp4, .webm or .gif, by out_path's extension) in the background, and return a job_id at once. The sounds a simulation's step makes (`sound`) are mixed into an .mp4's or .webm's sound. Poll render_status, then render_result; cancel_render stops it. Needs ffmpeg on the server's PATH. A job may run {}s. {roots}", cfg.job_timeout.as_secs()),
+            "description": format!("Start rendering a movie to a video file (.mp4, .webm, .gif, .apng or .webp, by out_path's extension, or the `format` named) in the background, and return a job_id at once. The sounds a simulation's step makes (`sound`) are mixed into the sound of an .mp4, a .webm, ProRes or FFV1. Poll render_status, then render_result; cancel_render stops it. Needs ffmpeg on the server's PATH. A job may run {}s. {roots}", cfg.job_timeout.as_secs()),
             "inputSchema": schema(json!({
-                "out_path": {"type": "string", "description": "Where to write: inside the output root, ending in .mp4, .webm or .gif."},
+                "out_path": {"type": "string", "description": "Where to write: inside the output root, ending in .mp4, .webm, .gif, .apng, .webp, .mov (H.264, or ProRes with `format`) or .mkv (with `format` ffv1)."},
+                "format": {"type": "string", "enum": RENDER_FORMATS.map(|(f, _)| f), "description": "A format out_path's extension does not name: webm-alpha (.webm, VP9 with alpha), prores (.mov, ProRes 422 HQ), prores4444 (.mov, with alpha), ffv1 (.mkv, lossless with alpha)."},
+                "gif_colors": {"type": "integer", "minimum": 2, "maximum": 256, "description": "A GIF's palette size (default 256)."},
+                "gif_dither": {"type": "string", "description": "A GIF's dither: sierra2_4a (default), none, bayer, bayer:0 to bayer:5, floyd_steinberg, sierra2, sierra3, burkes, heckbert."},
                 "from": {"type": "number", "minimum": 0, "description": "Start of the range, seconds."},
                 "to": {"type": "number", "minimum": 0, "description": "End of the range, seconds."},
                 "width": {"type": "integer", "minimum": 16, "maximum": MAX_SIDE, "description": "Output width in pixels (default: the declared size)."},
                 "scale": {"type": "number", "exclusiveMinimum": 0, "maximum": 16, "description": "Pixels per canvas unit, instead of width."},
                 "fps": {"type": "number", "minimum": 1, "maximum": 120, "description": "Override the frame rate."},
                 "crf": {"type": "integer", "minimum": 0, "maximum": 51, "description": "Video quality, lower is better."},
-                "audio": {"type": "string", "description": "A soundtrack inside the read roots, muxed into an .mp4 or .webm."},
+                "audio": {"type": "string", "description": "A soundtrack inside the read roots, muxed into an .mp4, a .webm, ProRes or FFV1."},
                 "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."}
             }), &["out_path"], true),
             "annotations": {"title": "Start a render", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
@@ -1688,6 +1701,9 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
                 "scale",
                 "fps",
                 "crf",
+                "format",
+                "gif_colors",
+                "gif_dither",
                 "audio",
                 "audio_offset",
             ],
@@ -1697,6 +1713,20 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
     let raw =
         opt_str(args, "out_path")?.ok_or("start_render needs an out_path (.mp4, .webm or .gif)")?;
     let dest = confine_write(cfg, raw, &RENDER_EXTS)?;
+    let format = opt_str(args, "format")?;
+    match format {
+        Some(f) => {
+            let Some((_, ext)) = RENDER_FORMATS.iter().find(|(n, _)| *n == f) else {
+                let names = RENDER_FORMATS.map(|(n, _)| n).join(", ");
+                return Err(format!("format must be one of {names}").into());
+            };
+            if dest.ext != *ext {
+                return Err(format!("format {f} writes a .{ext}, not a .{}", dest.ext).into());
+            }
+        }
+        None if dest.ext == "mkv" => return Err("an .mkv needs format ffv1".into()),
+        None => {}
+    }
     let prog = program(cfg, args)?;
     let size = size_flags(args)?;
     let mut more = size.clone();
@@ -1710,6 +1740,17 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
     }
     if let Some(c) = opt_int(args, "crf", 0, 51)? {
         more.extend(["--crf".to_string(), c.to_string()]);
+    }
+    if let Some(f) = format {
+        more.extend(["--format".to_string(), f.to_string()]);
+    }
+    if let Some(n) = opt_int(args, "gif_colors", 2, 256)? {
+        more.extend(["--gif-colors".to_string(), n.to_string()]);
+    }
+    if let Some(d) = opt_str(args, "gif_dither")? {
+        crate::encode::Dither::from_name(d)
+            .map_err(|e| ToolError(e.replace("--gif-dither", "gif_dither")))?;
+        more.extend(["--gif-dither".to_string(), d.to_string()]);
     }
     if let Some(a) = opt_str(args, "audio")? {
         let file = confine_read(cfg, a, "audio")?;

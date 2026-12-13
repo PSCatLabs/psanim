@@ -80,8 +80,8 @@ a header ending in `!` is an event track. `--audio FILE` and
 frames. `render --format mp4|webm|gif|png` names it instead, whatever the
 name says, for an output whose name has no extension or a different one;
 `--format` also names the formats that have no extension of their own
-(`webm-alpha`, `prores`, `prores4444`; "Alpha, ProRes, APNG and WebP",
-below). A
+(`webm-alpha`, `prores`, `prores4444`, `ffv1`; "Alpha, ProRes, APNG and
+WebP", below). A
 name with no extension that already exists and is not a directory
 (`/dev/null`, a FIFO, a file) is not made a PNG sequence: the run stops
 (exit 2) and says to pass `--format`; with it, a video is written into
@@ -90,7 +90,9 @@ it (in place, for a device or a FIFO). `render --format gif -o
 it can seek, so it cannot go into a FIFO (ffmpeg says so); GIF and WebM
 can. Run on macOS with ffmpeg 9.0: MP4, WebM and GIF into `/dev/null`,
 GIF and WebM into a FIFO with a reader. `--crf N` sets video
-quality (lower is better; default 16 for MP4, 28 for WebM). `-j N`
+quality (lower is better; default 16 for MP4, 28 for WebM);
+`--gif-colors` and `--gif-dither` set a GIF's palette ("GIF palette and
+dither", below). `-j N`
 threads (default one per core; stateful and persistent movies use one).
 `-q` quiet. `--cols N`, `--thumb PX` for sheets.
 
@@ -145,8 +147,9 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
 - A file longer than the render is cut at its end with a 50 ms fade; a
   shorter one is padded with silence. The video and audio streams are
   the same length to within a frame.
-- A GIF or a PNG sequence has no sound: `--audio` prints a warning and
-  the frames are written anyway.
+- A GIF, APNG, WebP or a PNG sequence has no sound: `--audio` prints a
+  warning and the frames are written anyway. ProRes takes it as 16-bit
+  PCM, FFV1 as FLAC.
 - With `--json` the result has `"audio"`: the file, `"codec"` (`aac` or
   `opus`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
@@ -227,7 +230,8 @@ psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice 
   the video stream as it is, into a new file that then takes the
   target's place: the target is the film with its sound, or untouched.
   A video written in place (a FIFO, `/dev/null`) keeps no sound, with a
-  warning, as does a format with none (GIF, PNG, ProRes, APNG, WebP).
+  warning, as does a format with none (GIF, PNG, APNG, WebP). ProRes
+  takes the mix as 16-bit PCM, FFV1 as FLAC.
 - With `--json` the result has `"sounds"`: `"count"` (mixed), `"names"`
   (how many of each), `"catchup"` (left out), `"dropped"` (lost: more
   than 4096 between two frames), `"mixed"` and `"rate"`. It is `null`
@@ -258,7 +262,7 @@ usage error (exit 2).
 
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
 WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. PNG frames
-keep transparency, as do `webm-alpha`, `prores4444`, APNG and WebP; MP4,
+keep transparency, as do `webm-alpha`, `prores4444`, `ffv1`, APNG and WebP; MP4,
 WebM, GIF and `prores` are flattened onto the background colour (black
 when the background is transparent).
 
@@ -272,15 +276,17 @@ These formats keep it, for compositing over other footage:
 | `webm-alpha` | `.webm` | VP9 with alpha (yuva420p) in a WebM; `--crf` as for WebM; `--audio` as Opus |
 | `prores4444` | `.mov` | ProRes 4444 with alpha (prores_ks, yuva444p10le, 16-bit alpha) |
 | `prores` | `.mov` | ProRes 422 HQ (prores_ks, yuv422p10le), opaque: flattened like MP4 |
+| `ffv1` | `.mkv` | FFV1 level 3 in Matroska, lossless (bgra: the frames' own bytes, alpha included); `--audio` as FLAC |
 | `apng` | `.apng` | animated PNG, lossless RGBA; plays once, or for ever for a `/Loop true` movie |
 | `webp` | `.webp` | animated WebP with alpha (libwebp, lossy at quality 90); loops as APNG does |
 
 `.mov` alone is still H.264: ProRes is asked for by name, `--format
 prores -o cut.mov`. `.apng` and `.webp` name their formats. Asked of a
 movie with a background colour, a format with alpha still renders, with a
-note that every frame is opaque. ProRes, APNG and WebP carry no sound
-(`--audio` is ignored, with a warning), and `--crf` does not apply to
-them. VP9's alpha is a second stream that ffmpeg's own VP9 decoder
+note that every frame is opaque. ProRes carries sound as 16-bit PCM and
+FFV1 as FLAC; APNG and WebP carry none (`--audio` is ignored, with a
+warning). `--crf` does not apply to ProRes, FFV1, APNG or WebP. `.mkv`
+names no format: FFV1 is asked for by name, `--format ffv1 -o cut.mkv`. VP9's alpha is a second stream that ffmpeg's own VP9 decoder
 drops: decode a `webm-alpha` file with `-c:v libvpx-vp9` before `-i`
 (browsers and libvpx-based players keep it). WebP needs an ffmpeg built
 with libwebp (encoder `libwebp_anim`); Homebrew's is not, and the run
@@ -298,9 +304,45 @@ Ubuntu (8.0.1) and Windows (9.1 essentials), which have libwebp, not on
 macOS: `render_webp_is_an_animated_webp_with_alpha` reads the file's
 RIFF chunks (alpha and animation flags, loop count, frames carrying
 alpha) and fails rather than skip on Linux CI if the encoder is missing.
+`ffv1` was run on macOS with ffmpeg 9.0.2: every frame decodes to the
+bytes the PNG sequence of the same movie decodes to
+(`render_ffv1_is_lossless`), and ProRes
+and FFV1 with a soundtrack keep it in sync
+(`render_audio_muxes_a_soundtrack_in_sync_with_the_frames`).
 The ffmpeg arguments of MP4, WebM and GIF are unchanged (a unit test
 holds the arguments the binary before these formats gave a logging
-stand-in for ffmpeg). A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+stand-in for ffmpeg).
+
+### GIF palette and dither
+
+A GIF has one palette of at most 256 colours for the whole film, made
+from what changes between frames (ffmpeg's `palettegen=stats_mode=diff`),
+and each frame is dithered onto it (`paletteuse`). Two options change
+that, for a GIF only (on another format they are a usage error, exit 2):
+
+- `--gif-colors N`: the palette's size, 2 to 256 (default 256). Fewer
+  colours make a smaller file and coarser gradients.
+- `--gif-dither D`: `sierra2_4a` (the default), `none`, `bayer` (an
+  ordered pattern; `bayer:0` to `bayer:5` sets its scale, ffmpeg's
+  default 2, 0 the strongest crosshatch), `floyd_steinberg`, `sierra2`,
+  `sierra3`, `burkes` or `heckbert`. Error diffusion (the default and the
+  others but `bayer` and `none`) moves its noise every frame; `bayer` and
+  `none` keep a still area the same from frame to frame.
+
+With neither option the GIF is the one it has always been, byte for byte
+(checked on `hello-world`, `taiji` and `orrery` against the binary before
+the options). What they save depends on the film: a film whose every
+pixel moves keeps most of its size. Measured with ffmpeg 9.0.2 on macOS,
+480 wide at 20 fps, as the gallery renders its GIFs:
+
+| film | default | `--gif-colors 64` | `--gif-dither none` | `--gif-colors 64 --gif-dither bayer:3` | `--gif-colors 32 --gif-dither bayer` |
+|---|---|---|---|---|---|
+| `orrery` | 30.4 MB | 23.1 MB | 27.1 MB | 19.2 MB | 15.9 MB |
+| `taiji` | 7.3 MB | 8.6 MB | 7.2 MB | 5.4 MB | 4.5 MB |
+
+The gallery's GIFs run from 0.2 to 45 MB mostly because of how long a
+film is and how much of each frame moves, not the palette: these options
+take a third to a half off a large one, not a factor of ten. A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other

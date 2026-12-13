@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use args::{Common, number_list};
-use encode::{Encoder, Format, FrameShape, Soundtrack};
+use encode::{Dither, Encoder, Format, FrameShape, GIF_COLORS, GifStyle, Soundtrack};
 use psanim::render::{Rendered, effective_threads, render_frames, render_frames_from};
 use psanim::sheet::{self, Still};
 use psanim::{Error, Meta, Movie, Options, Scale, raster};
@@ -123,7 +123,11 @@ OUTPUT
   --crf N             video quality, lower is better (default 16 for mp4, 28 for webm)
   --format F          mp4, webm, gif or png (a PNG sequence), whatever -o's name says;
                       for an -o with no extension, as /dev/null; also webm-alpha,
-                      prores, prores4444, apng, webp (docs/cli.md)          (render)
+                      prores, prores4444, apng, webp, ffv1 (docs/cli.md)    (render)
+  --gif-colors N      a GIF's palette size, 2 to 256 (default 256)          (render)
+  --gif-dither D      a GIF's dither: sierra2_4a (default), none, bayer, bayer:0
+                      to bayer:5, floyd_steinberg, sierra2, sierra3, burkes,
+                      heckbert                                              (render)
   --cols N            contact sheet columns (default 4)
   --thumb PX          contact sheet thumbnail width (default 320)
   --poster FILE.png   also write one of the render's frames, as `frame` would  (render)
@@ -603,6 +607,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "to",
             "crf",
             "format",
+            "gif-colors",
+            "gif-dither",
             "audio",
             "audio-offset",
             "poster",
@@ -652,6 +658,33 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             ),
         }));
     }
+    let gif = GifStyle {
+        colors: c.extra_num("gif-colors").map_err(usage)?,
+        dither: c
+            .extra
+            .get("gif-dither")
+            .map(|d| Dither::from_name(d))
+            .transpose()
+            .map_err(usage)?,
+    };
+    if let Some(n) = gif.colors.filter(|n| !GIF_COLORS.contains(n)) {
+        return Err(usage(format!(
+            "--gif-colors: {n} is outside {}..={}",
+            GIF_COLORS.start(),
+            GIF_COLORS.end()
+        )));
+    }
+    if gif != GifStyle::default() && format != Format::Gif {
+        let flag = if gif.colors.is_some() {
+            "--gif-colors"
+        } else {
+            "--gif-dither"
+        };
+        return Err(usage(format!(
+            "{flag} is for a GIF, and this render writes {}",
+            format.name()
+        )));
+    }
     let audio_offset: f64 = c.extra_num("audio-offset").map_err(usage)?.unwrap_or(0.0);
     if !audio_offset.is_finite() {
         return Err(usage(format!(
@@ -670,7 +703,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         if !with_sound {
             // GIFs and PNG sequences have no sound; the frames are still worth having.
             eprintln!(
-                "warning: --audio is ignored: a {} has no sound (use .mp4, .webm or --format webm-alpha)",
+                "warning: --audio is ignored: a {} has no sound (use .mp4, .webm, or --format webm-alpha, prores, prores4444 or ffv1)",
                 format.name()
             );
         }
@@ -739,6 +772,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             fps: meta.fps,
         },
         crf,
+        &gif,
         meta.looping,
         soundtrack.as_ref(),
     )
@@ -869,7 +903,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             if with_sound {
                 "it was written in place, with no file to add them to"
             } else {
-                "it has no sound (use .mp4, .webm or --format webm-alpha)"
+                "it has no sound (use .mp4, .webm, or --format webm-alpha, prores, prores4444 or ffv1)"
             }
         );
     }
@@ -926,6 +960,8 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 .flatten()
             {
                 Some("aac") => " + AAC audio",
+                Some("pcm_s16le") => " + PCM audio",
+                Some("flac") => " + FLAC audio",
                 Some(_) => " + Opus audio",
                 None => "",
             },

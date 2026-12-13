@@ -30,6 +30,8 @@ pub enum Format {
     Apng,
     /// Animated WebP, with alpha (#24). Needs an ffmpeg built with libwebp.
     WebP,
+    /// FFV1 in a Matroska file: lossless, with alpha (#24).
+    Ffv1,
 }
 
 impl Format {
@@ -65,8 +67,9 @@ impl Format {
             "prores4444" => Ok(Format::ProRes4444),
             "apng" => Ok(Format::Apng),
             "webp" => Ok(Format::WebP),
+            "ffv1" => Ok(Format::Ffv1),
             _ => Err(format!(
-                "--format: '{name}' is not a format: use mp4, webm, gif, png (a PNG sequence), webm-alpha, prores, prores4444, apng or webp"
+                "--format: '{name}' is not a format: use mp4, webm, gif, png (a PNG sequence), webm-alpha, prores, prores4444, apng, webp or ffv1"
             )),
         }
     }
@@ -80,6 +83,7 @@ impl Format {
             Format::ProRes | Format::ProRes4444 => "mov",
             Format::Apng => "apng",
             Format::WebP => "webp",
+            Format::Ffv1 => "matroska",
             Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
         }
     }
@@ -95,6 +99,7 @@ impl Format {
             Format::ProRes4444 => "mov (ProRes 4444 with alpha, yuva444p10le)",
             Format::Apng => "apng (animated PNG, rgba)",
             Format::WebP => "webp (animated WebP with alpha)",
+            Format::Ffv1 => "mkv (FFV1 lossless, bgra)",
         }
     }
 
@@ -109,6 +114,7 @@ impl Format {
                 | Format::ProRes4444
                 | Format::Apng
                 | Format::WebP
+                | Format::Ffv1
         )
     }
 
@@ -117,6 +123,10 @@ impl Format {
         match self {
             Format::Mp4 => Some("aac"),
             Format::WebM | Format::WebMAlpha => Some("opus"),
+            // QuickTime's usual sound beside ProRes: 16-bit PCM.
+            Format::ProRes | Format::ProRes4444 => Some("pcm_s16le"),
+            // Lossless beside lossless.
+            Format::Ffv1 => Some("flac"),
             _ => None,
         }
     }
@@ -131,6 +141,7 @@ impl Format {
             Format::ProRes | Format::ProRes4444 => Some("prores_ks"),
             Format::Apng => Some("apng"),
             Format::WebP => Some("libwebp_anim"),
+            Format::Ffv1 => Some("ffv1"),
             _ => None,
         }
     }
@@ -140,6 +151,91 @@ impl Format {
     /// ones only with `--format`, as before.
     fn always_named(self) -> bool {
         self.needs_encoder().is_some()
+    }
+}
+
+/// How a GIF's palette is made and its frames dithered onto it
+/// (`--gif-colors`, `--gif-dither`, #24). The default is the filter GIFs
+/// have always had, word for word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GifStyle {
+    /// Colours in the palette, 2 to 256; `None` leaves ffmpeg's 256.
+    pub colors: Option<u32>,
+    /// `None` leaves sierra2_4a.
+    pub dither: Option<Dither>,
+}
+
+/// The fewest and most colours a GIF's palette takes (ffmpeg's palettegen).
+pub const GIF_COLORS: std::ops::RangeInclusive<u32> = 2..=256;
+
+/// A way to dither a GIF's frames onto its palette: ffmpeg's paletteuse
+/// modes, all of them in ffmpeg 2.6 and later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dither {
+    None,
+    /// An ordered 8x8 pattern; its scale (0 to 5, ffmpeg's default 2) is
+    /// how strong the crosshatch is, 0 the strongest.
+    Bayer(Option<u8>),
+    Heckbert,
+    FloydSteinberg,
+    Sierra2,
+    Sierra2_4a,
+    Sierra3,
+    Burkes,
+}
+
+impl Dither {
+    pub const NAMES: &'static str = "none, bayer, bayer:0 to bayer:5, heckbert, floyd_steinberg, sierra2, sierra2_4a, sierra3 or burkes";
+
+    pub fn from_name(name: &str) -> Result<Dither, String> {
+        let bad = || {
+            format!(
+                "--gif-dither: '{name}' is not a dither: use {}",
+                Self::NAMES
+            )
+        };
+        Ok(match name.to_ascii_lowercase().as_str() {
+            "none" => Dither::None,
+            "bayer" => Dither::Bayer(None),
+            "heckbert" => Dither::Heckbert,
+            "floyd_steinberg" => Dither::FloydSteinberg,
+            "sierra2" => Dither::Sierra2,
+            "sierra2_4a" => Dither::Sierra2_4a,
+            "sierra3" => Dither::Sierra3,
+            "burkes" => Dither::Burkes,
+            other => match other.strip_prefix("bayer:").map(str::parse::<u8>) {
+                Some(Ok(n)) if n <= 5 => Dither::Bayer(Some(n)),
+                _ => return Err(bad()),
+            },
+        })
+    }
+
+    /// paletteuse's options for it.
+    fn options(self) -> String {
+        match self {
+            Dither::None => "dither=none".into(),
+            Dither::Bayer(None) => "dither=bayer".into(),
+            Dither::Bayer(Some(n)) => format!("dither=bayer:bayer_scale={n}"),
+            Dither::Heckbert => "dither=heckbert".into(),
+            Dither::FloydSteinberg => "dither=floyd_steinberg".into(),
+            Dither::Sierra2 => "dither=sierra2".into(),
+            Dither::Sierra2_4a => "dither=sierra2_4a".into(),
+            Dither::Sierra3 => "dither=sierra3".into(),
+            Dither::Burkes => "dither=burkes".into(),
+        }
+    }
+}
+
+impl GifStyle {
+    /// The `-vf` filter: one palette for the whole film from what changes
+    /// between frames, then every frame dithered onto it.
+    fn filter(&self) -> String {
+        let colors = self
+            .colors
+            .map(|n| format!(":max_colors={n}"))
+            .unwrap_or_default();
+        let dither = self.dither.unwrap_or(Dither::Sierra2_4a).options();
+        format!("split[a][b];[a]palettegen=stats_mode=diff{colors}[p];[b][p]paletteuse={dither}")
     }
 }
 
@@ -512,12 +608,14 @@ impl Encoder {
     /// better and larger; `None` picks a visually lossless default.
     /// `named`: the format was given with `--format`, so ffmpeg is told it
     /// rather than going by the file's name (`/dev/null` has no extension).
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         format: Format,
         named: bool,
         out: &Path,
         shape: FrameShape,
         quality: Option<u32>,
+        gif: &GifStyle,
         looping: bool,
         audio: Option<&Soundtrack>,
     ) -> Result<Encoder, String> {
@@ -566,6 +664,7 @@ impl Encoder {
             named,
             shape,
             quality,
+            gif,
             looping,
             audio,
             staged.path(),
@@ -708,6 +807,21 @@ impl FfmpegJob {
     }
 }
 
+/// ffmpeg's audio encoder arguments for a format with sound.
+fn audio_encoder(format: Format) -> &'static [&'static str] {
+    match format {
+        // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
+        // new default (nmr) never finishes some sounds (the tests' 192k
+        // mono clicks, cut 0.4 s in, spin forever), so the render would
+        // hang (#2).
+        Format::Mp4 => &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
+        // Uncompressed beside ProRes, lossless beside FFV1 (#24).
+        Format::ProRes | Format::ProRes4444 => &["-c:a", "pcm_s16le"],
+        Format::Ffv1 => &["-c:a", "flac"],
+        _ => &["-c:a", "libopus", "-b:a", "128k"],
+    }
+}
+
 /// ffmpeg's arguments to put the sound `-f f32le` stereo at `rate` on its
 /// stdin beside the pictures of `video`, copied as they are, into `dest`:
 /// the audio codec and container settings [`ffmpeg_args`] gives `format`.
@@ -741,16 +855,10 @@ fn mux_args(
         ],
     );
     add(&mut args, &["-map", "0:v", "-map", "1:a", "-c:v", "copy"]);
-    match format {
-        // As `ffmpeg_args` encodes a soundtrack (twoloop: #2).
-        Format::Mp4 => {
-            add(
-                &mut args,
-                &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
-            );
-            add(&mut args, &["-movflags", "+faststart"]);
-        }
-        _ => add(&mut args, &["-c:a", "libopus", "-b:a", "128k"]),
+    // As `ffmpeg_args` encodes a soundtrack.
+    add(&mut args, audio_encoder(format));
+    if format == Format::Mp4 {
+        add(&mut args, &["-movflags", "+faststart"]);
     }
     if named || format.always_named() {
         add(&mut args, &["-f", format.muxer()]);
@@ -762,11 +870,13 @@ fn mux_args(
 /// ffmpeg's arguments for a video of `format` written to `dest`. The
 /// formats before #24 keep the arguments they had, word for word (a test
 /// holds them), so their files do not change.
+#[allow(clippy::too_many_arguments)]
 fn ffmpeg_args(
     format: Format,
     named: bool,
     shape: FrameShape,
     quality: Option<u32>,
+    gif: &GifStyle,
     looping: bool,
     audio: Option<&Soundtrack>,
     dest: &Path,
@@ -781,24 +891,14 @@ fn ffmpeg_args(
     add(&mut args, &["-s", &format!("{width}x{height}")]);
     add(&mut args, &["-r", &format!("{fps}")]);
     add(&mut args, &["-i", "-"]);
-    // GIF, ProRes, APNG and WebP carry no sound; the caller has said so already.
+    // GIF, APNG and WebP carry no sound; the caller has said so already.
     match audio.filter(|_| format.audio_codec().is_some()) {
         Some(a) => {
             add(&mut args, &["-i"]);
             args.push(a.path.clone().into());
             add(&mut args, &["-filter_complex", &a.filter()]);
             add(&mut args, &["-map", "0:v", "-map", "[a]"]);
-            match format {
-                // twoloop, the default AAC coder of recent ffmpeg before 9.1: 9.1's
-                // new default (nmr) never finishes some sounds (the
-                // tests' 192k mono clicks, cut 0.4 s in, spin forever),
-                // so the render would hang (#2).
-                Format::Mp4 => add(
-                    &mut args,
-                    &["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"],
-                ),
-                _ => add(&mut args, &["-c:a", "libopus", "-b:a", "128k"]),
-            }
+            add(&mut args, audio_encoder(format));
         }
         None => add(&mut args, &["-an"]),
     }
@@ -843,13 +943,7 @@ fn ffmpeg_args(
             );
         }
         Format::Gif => {
-            add(
-                &mut args,
-                &[
-                    "-vf",
-                    "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a",
-                ],
-            );
+            add(&mut args, &["-vf", &gif.filter()]);
             add(&mut args, &["-loop", if looping { "0" } else { "-1" }]);
         }
         Format::ProRes => {
@@ -893,6 +987,14 @@ fn ffmpeg_args(
             );
             add(&mut args, &["-pix_fmt", "yuva420p"]);
             add(&mut args, &["-loop", if looping { "0" } else { "1" }]);
+        }
+        Format::Ffv1 => {
+            // Level 3, every frame a keyframe: the archival setting. bgra
+            // is the input's bytes reordered, so nothing is lost.
+            add(
+                &mut args,
+                &["-c:v", "ffv1", "-level", "3", "-g", "1", "-pix_fmt", "bgra"],
+            );
         }
         Format::PngSequence => unreachable!("psanim writes a PNG sequence itself"),
     }
@@ -1216,6 +1318,7 @@ mod tests {
                 named,
                 shape,
                 quality,
+                &GifStyle::default(),
                 looping,
                 audio,
                 Path::new("OUT"),
@@ -1243,12 +1346,9 @@ mod tests {
             (Format::ProRes4444, "mov", "yuva444p10le", true),
             (Format::Apng, "apng", "rgba", true),
             (Format::WebP, "webp", "yuva420p", true),
+            (Format::Ffv1, "matroska", "bgra", true),
         ] {
-            let got = ffmpeg_args(format, false, shape, None, true, None, Path::new("OUT"))
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let got = args_of(format, None, &GifStyle::default(), None);
             assert!(got.ends_with(&format!(" -f {muxer} OUT")), "{got}");
             assert!(got.contains(&format!(" -pix_fmt {pix} ")), "{got}");
             assert_eq!(format.keeps_alpha(), alpha);
@@ -1256,6 +1356,95 @@ mod tests {
             if got.contains("pad=") {
                 assert_eq!(got.contains("color=black@0"), alpha, "{got}");
             }
+        }
+    }
+
+    /// ffmpeg's arguments as one string, `OUT` for the file.
+    fn args_of(
+        format: Format,
+        quality: Option<u32>,
+        gif: &GifStyle,
+        audio: Option<&Soundtrack>,
+    ) -> String {
+        let shape = FrameShape {
+            width: 64,
+            height: 48,
+            fps: 10.0,
+        };
+        ffmpeg_args(
+            format,
+            false,
+            shape,
+            quality,
+            gif,
+            false,
+            audio,
+            Path::new("OUT"),
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+
+    /// `--gif-colors` and `--gif-dither` change only the palette's size
+    /// and the dither; with neither, or with sierra2_4a named, the filter
+    /// is the one GIFs have always had (#24).
+    #[test]
+    fn gif_palette_and_dither() {
+        let vf = |colors, dither: Option<&str>| {
+            let style = GifStyle {
+                colors,
+                dither: dither.map(|d| Dither::from_name(d).unwrap()),
+            };
+            let got = args_of(Format::Gif, None, &style, None);
+            let at = got.find("-vf ").unwrap() + 4;
+            got[at..].split(' ').next().unwrap().to_string()
+        };
+        let old = "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";
+        assert_eq!(vf(None, None), old);
+        assert_eq!(vf(None, Some("sierra2_4a")), old);
+        assert_eq!(
+            vf(Some(64), Some("bayer:3")),
+            "split[a][b];[a]palettegen=stats_mode=diff:max_colors=64[p];[b][p]paletteuse=dither=bayer:bayer_scale=3"
+        );
+        assert_eq!(
+            vf(Some(16), None),
+            "split[a][b];[a]palettegen=stats_mode=diff:max_colors=16[p];[b][p]paletteuse=dither=sierra2_4a"
+        );
+        assert!(vf(None, Some("NONE")).ends_with("paletteuse=dither=none"));
+        assert!(vf(None, Some("bayer")).ends_with("paletteuse=dither=bayer"));
+        for bad in ["bayer:6", "bayer:", "bayer:x", "atkinson", "none:1", ""] {
+            assert!(Dither::from_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// ProRes takes 16-bit PCM, FFV1 FLAC, as a soundtrack and as a
+    /// movie's own sounds (#24).
+    #[test]
+    fn prores_and_ffv1_carry_sound() {
+        let a = Soundtrack {
+            path: PathBuf::from("./tone.wav"),
+            offset: 0.0,
+            start: 0.0,
+            seconds: 0.3,
+            source_seconds: 1.0,
+        };
+        for (format, codec) in [
+            (Format::ProRes, "pcm_s16le"),
+            (Format::ProRes4444, "pcm_s16le"),
+            (Format::Ffv1, "flac"),
+        ] {
+            assert_eq!(format.audio_codec(), Some(codec));
+            let got = args_of(format, None, &GifStyle::default(), Some(&a));
+            assert!(got.contains(&format!(" -map [a] -c:a {codec} ")), "{got}");
+            assert!(!got.contains(" -an "), "{got}");
+            let mux = mux_args(format, false, Path::new("V"), 48000, Path::new("OUT"))
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(mux.contains(&format!(" -c:v copy -c:a {codec} ")), "{mux}");
         }
     }
 
