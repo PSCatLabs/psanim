@@ -83,9 +83,7 @@ sister film, and read fainter on a contact sheet.
   lag): a scroll or a clear.
 - `during` to swap the first pipeline and test grid (failed) for a second
   pair (green) when the tests are run again, and to change the progress
-  bar's caption from BUILD to DEPLOY. At the rerun's Enter the first run's
-  result, dots and tally together, fades out, and the new run's empty grid
-  comes in a frame before its first test line prints (#560).
+  bar's caption from BUILD to DEPLOY.
 - The release spinner is a still, faint track until the Enter of
   `./deploy --prod`; it spins only while the release goes out, as the
   pipeline's ship stage does (#560).
