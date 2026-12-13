@@ -588,6 +588,11 @@ impl Scan {
                         .get(near)
                         .copied()
                         .filter(|&t| t <= next && t <= g)
+                        // Only an onset heard there: one the level does not
+                        // hear yet leaves the beat where the tempo placed it.
+                        .filter(|&t| {
+                            heard(level, t, NUDGE_SPAN * period, self.rule.quiet) == Some(true)
+                        })
                         .unwrap_or(next);
                     if at > g {
                         return;
@@ -1540,6 +1545,19 @@ mod tests {
         assert!(far.beats.is_empty());
         far.run(None, None, &[1.0], 1.02);
         assert_eq!(far.beats, vec![(1.02, 0.5, 1.02)]);
+        // An onset the level does not hear yet (its attack a few ms on)
+        // leaves the beat at its place, heard there.
+        let mut level = Signals::default();
+        for k in 0..=100 {
+            level.record(audio::LEVEL, k as f64 * 0.01, 0.0);
+        }
+        level.record(audio::LEVEL, 1.005, 0.8);
+        let track = recorded_level(&level);
+        let mut attack = follow(1.006);
+        attack.run(None, track, &[1.0], 1.0);
+        assert!(attack.beats.is_empty());
+        attack.run(None, track, &[1.0], 1.006);
+        assert_eq!(attack.beats, vec![(1.006, 0.5, 1.006)]);
         let mut before = follow(1.0);
         before.run(None, None, &[1.005], 1.0);
         assert_eq!(before.beats, vec![(1.0, 0.5, 1.0)]);
