@@ -218,3 +218,39 @@ fn a_feathered_wipe_is_gone_at_the_start_and_whole_at_the_end() {
         at(&mut hard, 12).premultiplied
     );
 }
+
+#[test]
+fn a_body_that_fails_leaves_the_next_frame_as_a_fresh_movie_draws_it() {
+    let path = "newpath 0 0 moveto 50 0 lineto 50 40 lineto 0 40 lineto closepath";
+    let src = format!(
+        "/scene {{ {path} 6 frame 0 eq {{ {{ 1 0 0 setrgbcolor 0 0 9 9 rectfill nosuchword }} }} {{ {WHITE} }} ifelse softclip }} def"
+    );
+    let mut m = load(&src);
+    assert!(m.render_frame(0).is_err());
+    let after = at(&mut m, 1);
+    let fresh = at(&mut load(&src), 1);
+    assert_eq!(after.premultiplied, fresh.premultiplied);
+}
+
+#[test]
+fn in_a_component_the_feather_grows_with_its_scale() {
+    // A 50x40 component placed twice its size: the path's edge at its
+    // x = 25 lands at 50, and the feather of 10 spans about 20 pixels.
+    let f = frame(
+        &format!(
+            "/c << /Size [50 20] /Scene {{
+                newpath 0 0 moveto 25 0 lineto 25 20 lineto 0 20 lineto closepath
+                10 {WHITE} softclip }} >> component
+             /scene {{ /c << /Box [0 0 100 40] >> place }} def"
+        ),
+        0,
+    );
+    let edge = i32::from(red(&f, 49, 20)) + i32::from(red(&f, 50, 20));
+    assert!((edge - 255).abs() <= 16, "{edge}");
+    let partial = (30..70)
+        .filter(|x| (5..250).contains(&red(&f, *x, 20)))
+        .count();
+    assert!(partial >= 14, "{partial}");
+    assert_eq!(red(&f, 10, 20), 255);
+    assert_eq!(red(&f, 95, 20), 0);
+}

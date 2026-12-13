@@ -490,7 +490,9 @@ total from `reelduration`.
 ```
 
 Transitions: `/cut /dissolve /dip /wipe-left /wipe-right /wipe-up
-/wipe-down /iris /push-left /push-right /zoom`. Under `/dissolve`, the
+/wipe-down /softwipe-left /softwipe-right /softwipe-up /softwipe-down
+/iris /push-left /push-right /zoom` (the `softwipe`s are the wipes with
+a feathered edge). Under `/dissolve`, the
 wipes and `/iris` the incoming clip is drawn over the outgoing one,
 which is not faded: give each clip its own ground, as above, or what the
 incoming clip leaves uncovered stays at full strength and vanishes when

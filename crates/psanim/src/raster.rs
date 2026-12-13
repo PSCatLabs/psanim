@@ -607,20 +607,24 @@ fn value_noise(x: f64, y: f64, seed: u32) -> f64 {
     top + (bot - top) * b
 }
 
-/// Two octaves of [`value_noise`], `cell` pixels to the large one.
+/// Two octaves of [`value_noise`], `cell` pixels to the large one,
+/// stretched so the edge uses most of its -1..1 range.
 fn ragged_noise(x: f64, y: f64, cell: f64, seed: u32) -> f64 {
-    0.65 * value_noise(x / cell, y / cell, seed)
+    let n = 0.65 * value_noise(x / cell, y / cell, seed)
         + 0.35
             * value_noise(
                 x * 3.0 / cell + 0.37,
                 y * 3.0 / cell + 0.71,
                 seed ^ 0x9E37_79B9,
-            )
+            );
+    (n * 1.6).clamp(-1.0, 1.0)
 }
 
 /// Soften a coverage mask (one byte a pixel, `w` by `h`, 0 outside
 /// `support`) in place: blur it by `edge.feather`, then move its edge by
-/// up to `edge.ragged` with a noise fixed to the canvas. Moving reads the
+/// up to `edge.ragged` with a noise fixed to the canvas (across by the
+/// row, down by the column, so a straight front keeps its shape as it
+/// moves). Moving reads the
 /// mask at a displaced point, so it is pointwise: masks that tile the
 /// canvas still tile it once each is moved, and with no feather a mask of
 /// whole pixels stays one. Returns the new support.
@@ -673,6 +677,15 @@ pub fn soften_mask(
         };
         const TILE: usize = 16;
         let [ax0, ay0, ax1, ay1] = area;
+        // Across x the shift depends on the row alone, down y on the
+        // column alone: an upright or level edge keeps its shape as it
+        // travels across the canvas, rather than crawling (#32).
+        let shift_x: Vec<f64> = (0..h)
+            .map(|y| edge.ragged * ragged_noise(0.5, y as f64 + 0.5, cell, sx))
+            .collect();
+        let shift_y: Vec<f64> = (0..w)
+            .map(|x| edge.ragged * ragged_noise(x as f64 + 0.5, 0.5, cell, sy))
+            .collect();
         for ty in (ay0..ay1).step_by(TILE) {
             for tx in (ax0..ax1).step_by(TILE) {
                 let tile = [tx, ty, (tx + TILE).min(ax1), (ty + TILE).min(ay1)];
@@ -685,9 +698,8 @@ pub fn soften_mask(
                 }
                 for y in tile[1]..tile[3] {
                     for x in tile[0]..tile[2] {
-                        let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
-                        let px = x as f64 + edge.ragged * ragged_noise(cx, cy, cell, sx);
-                        let py = y as f64 + edge.ragged * ragged_noise(cx, cy, cell, sy);
+                        let px = x as f64 + shift_x[y];
+                        let py = y as f64 + shift_y[x];
                         let v = if nearest {
                             read(px.round() as i64, py.round() as i64)
                         } else {

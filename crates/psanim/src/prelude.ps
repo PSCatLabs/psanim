@@ -484,7 +484,7 @@
     .d /left eq  { width .s sub  .f neg  .s .f add  height .f 2 mul add } if
     .d /up eq    { .f neg  .f neg  width .f 2 mul add  .s .f add } if
     .d /down eq  { .f neg  height .s sub  width .f 2 mul add  .s .f add } if
-    .f
+    .f unitscale mul                                                  % softclip's feather is in canvas units
   end
   7 -1 roll exec
   5 1 roll newpath 4 -2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath
