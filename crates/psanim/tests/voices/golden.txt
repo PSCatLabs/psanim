@@ -31,3 +31,10 @@ glide	48000	{"Gain":0.42,"From":220,"Pitch":745.1,"Length":0.9,"Hold":0.45}	6480
 glide	44100	{"From":880,"Pitch":220,"Length":0.5}	22050	1b911e38
 whoosh	48000	{"Gain":0.35,"Length":0.8,"Pitch":1200}	38400	88c60512
 whoosh	192000	{"Length":0.3}	57600	d3069ca6
+click	48000	{"Seed":1}	576	8043e4b0
+tick	44100	{"Seed":2,"Pitch":2200}	2205	118eb996
+thud	48000	{"Seed":3}	21600	373a3b79
+knock	48000	{"Seed":2147483647,"Gain":0.7}	8640	e3cfd8b6
+pluck	44100	{"Seed":5,"Pitch":440}	44100	ec77f16e
+whoosh	48000	{"Seed":6}	24000	e8cdb674
+tone	48000	{"Seed":7}	19200	efee4438

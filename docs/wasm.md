@@ -288,7 +288,7 @@ text is also in its error's `info.printed`.
 `takeSounds()` returns the sounds the last `render` made (`sound` in a
 simulation's `step` or a persistent movie's scene), oldest first, each
 `{ t, name, opts, catchup }`: the tick's movie time, the name, the
-options given (`Gain`, `Pitch`, `Length`, `Pan`, `From`, `Hold`) and whether the tick ran
+options given (`Gain`, `Pitch`, `Length`, `Pan`, `From`, `Hold`, `Seed`) and whether the tick ran
 only to catch up (drop those). `[]` when it made none, after a failed
 render (which leaves its sounds for the next render that draws) and on a
 second call. The element's frame result carries them as `sounds`

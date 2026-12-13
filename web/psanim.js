@@ -232,7 +232,7 @@ export class PsAnim {
   /**
    * The sounds the last `render` made (`sound` in a simulation's `step` or
    * a persistent movie's scene), oldest first, each
-   * { t, name, opts: { Gain, Pitch, Length, Pan, From, Hold } (only those given), catchup },
+   * { t, name, opts: { Gain, Pitch, Length, Pan, From, Hold, Seed } (only those given), catchup },
    * `t` being the movie time of the tick that made it. A host plays the
    * ones whose `catchup` is false (the rest ran only to catch up: again
    * after a seek back, or by the first or a backward frame to reach the
@@ -252,7 +252,8 @@ export class PsAnim {
    * mono, from -1 to 1, at `rate` samples a second, the sound starting at
    * the first sample: the same to the bit as the native engine makes them,
    * so a page sounds as the rendered film does. `opts` takes `Gain` (0 to
-   * 1), `Pitch` (Hz), `Length` (s), and for `glide` `From` and `Hold`;
+   * 1), `Pitch` (Hz), `Length` (s), for `glide` `From` and `Hold`, and for the
+   * voices made of noise `Seed` (a whole number, 0 to 2147483647);
    * `Pan` is accepted and left to the caller's mix. Needs no open movie.
    * Throws PsAnimError (kind `voice`) for an unknown name or a bad option.
    * @returns {Float32Array} a copy, the caller's to keep

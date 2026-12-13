@@ -14,7 +14,7 @@ use pscat::{Interp, PsError};
 use serde_json::json;
 
 use crate::ops::{Shared, fail, reg};
-use crate::voice::{MAX_SECONDS, MIN_LENGTH};
+use crate::voice::{MAX_SECONDS, MAX_SEED, MIN_LENGTH};
 
 /// The most sounds one tick may make: more is a runaway loop, not a
 /// sound anyone could hear.
@@ -45,6 +45,9 @@ pub struct SoundOpts {
     pub from: Option<f64>,
     /// `/Hold`, in seconds: how long a glide holds `/Pitch` after it.
     pub hold: Option<f64>,
+    /// `/Seed`, a whole number 0 to 2147483647: which noise a noise voice
+    /// makes (#569).
+    pub seed: Option<f64>,
 }
 
 impl SoundOpts {
@@ -59,6 +62,7 @@ impl SoundOpts {
             ("Pan", self.pan),
             ("From", self.from),
             ("Hold", self.hold),
+            ("Seed", self.seed),
         ] {
             if let Some(v) = v {
                 m.insert(k.into(), json!(v));
@@ -172,7 +176,7 @@ pub(crate) struct Said {
 /// The keys and ranges of the built-in voices (`crate::voice`), so what a
 /// step says is what a voice can make. A pitch too high for a host's
 /// sample rate (0.45 of it) is the host's to refuse.
-const KEYS: &[&str] = &["Gain", "Pitch", "Length", "Pan", "From", "Hold"];
+const KEYS: &[&str] = &["Gain", "Pitch", "Length", "Pan", "From", "Hold", "Seed"];
 
 /// Read a `sound` options dictionary.
 fn opts_of(v: &Value) -> Result<SoundOpts, String> {
@@ -210,6 +214,11 @@ fn opts_of(v: &Value) -> Result<SoundOpts, String> {
                 &mut o.pan,
                 (-1.0..=1.0).contains(&x),
                 "-1 (left) to 1 (right)",
+            ),
+            "Seed" => (
+                &mut o.seed,
+                (0.0..=MAX_SEED).contains(&x) && x.fract() == 0.0,
+                "a whole number, 0 to 2147483647",
             ),
             _ => {
                 return Err(format!(
@@ -319,6 +328,7 @@ mod tests {
             ("Pan", Value::Real(-1.0)),
             ("From", Value::Int(220)),
             ("Hold", Value::Real(0.5)),
+            ("Seed", Value::Int(7)),
         ]))
         .unwrap();
         assert_eq!(
@@ -330,11 +340,12 @@ mod tests {
                 pan: Some(-1.0),
                 from: Some(220.0),
                 hold: Some(0.5),
+                seed: Some(7.0),
             }
         );
         assert_eq!(
             o.to_json().to_string(),
-            r#"{"From":220.0,"Gain":0.5,"Hold":0.5,"Length":0.25,"Pan":-1.0,"Pitch":660.0}"#
+            r#"{"From":220.0,"Gain":0.5,"Hold":0.5,"Length":0.25,"Pan":-1.0,"Pitch":660.0,"Seed":7.0}"#
         );
         // The voices' own options (crate::voice::KEYS) are all taken.
         for k in crate::voice::KEYS {
@@ -354,12 +365,20 @@ mod tests {
             ("Hold", -0.1),
             ("Hold", 10.5),
             ("Pan", 1.5),
+            ("Seed", -1.0),
+            ("Seed", 0.5),
+            ("Seed", 2_147_483_648.0),
             ("Gain", f64::NAN),
         ] {
             assert!(opts_of(&dict(&[(k, Value::Real(v))])).is_err(), "/{k} {v}");
         }
         let e = opts_of(&dict(&[("Volume", Value::Real(1.0))])).unwrap_err();
-        assert!(e.contains("/Gain /Pitch /Length /Pan /From /Hold"), "{e}");
+        assert!(
+            e.contains("/Gain /Pitch /Length /Pan /From /Hold /Seed"),
+            "{e}"
+        );
+        let top = opts_of(&dict(&[("Seed", Value::Real(MAX_SEED))])).unwrap();
+        assert_eq!(top.seed, Some(MAX_SEED));
         let e = opts_of(&dict(&[
             ("Length", Value::Real(6.0)),
             ("Hold", Value::Real(6.0)),
