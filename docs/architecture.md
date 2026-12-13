@@ -117,7 +117,8 @@ interpreter, and should not need to.
 
 - Native (`ops.rs`): the clock and scope stack, easing curves, keyframe
   evaluation, hashing and noise, arc-length path operations (`trimpath`,
-  `pathpoint`, `resamplepath`, `morphpath`), layers and pixel effects.
+  `pathpoint`, `resamplepath`, `resampleeach`, `morphpath`), layers and
+  pixel effects.
 - PostScript (`prelude.ps`): the combinators themselves. `during` is
   `.during { exec .timepop } if`: the native half decides and pushes the
   scope, the PostScript half runs the body.

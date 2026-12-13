@@ -468,6 +468,12 @@ Like trimpath, but every subpath is trimmed to the same fractions of its own len
 
 n points evenly spaced along the current path, as [x0 y0 x1 y1 ...], in the user space current now (y up, like every coordinate). Does not change the path.
 
+### `resampleeach`
+
+`n  resampleeach  [array ...]`
+
+Like resamplepath, but every subpath on its own: n points along each, as one array per subpath, [[x0 y0 ...] [x0 y0 ...] ...]. A glyph from `true charpath` gives one array per contour, holes included, for `alignpath` and `morphpath`. Does not change the path.
+
 ### `polypath`
 
 `array  polypath  -`
@@ -478,13 +484,13 @@ Replace the current path by the open polyline through [x0 y0 x1 y1 ...], in the 
 
 `arrayA arrayB u  morphpath  -`
 
-Replace the current path by the closed polygon u of the way from A to B, two arrays from resamplepath with the same n. The points are placed in the current user space, so the transformation in force applies to them as to any path.
+Replace the current path by the closed polygon u of the way from A to B, two arrays from resamplepath with the same n. The points are placed in the current user space, so the transformation in force applies to them as to any path. For shapes of several contours (a glyph with holes, a word) A and B are lists of contours from resampleeach: contour k of A becomes contour k of B, and one without a partner (the other list is shorter, or its entry is []) shrinks to its centre, or grows from it; `alignpath` pairs them first.
 
 ### `alignpath`
 
 `arrayA arrayB  alignpath  arrayB2`
 
-B's points (from resamplepath, a closed outline) started from the place that lies closest to A's, as a new array; if B runs the other way round it is also reversed, since a morph between opposite senses collapses on the way. Morph A into the result with `morphpath` and every point travels the least, so a shape melts into the next rather than twisting. Do it once in setup for each pair you will morph, not per frame (it costs n squared).
+B's points (from resamplepath, a closed outline) started from the place that lies closest to A's, as a new array; if B runs the other way round it is also reversed, since a morph between opposite senses collapses on the way. Morph A into the result with `morphpath` and every point travels the least, so a shape melts into the next rather than twisting. Do it once in setup for each pair you will morph, not per frame (it costs n squared). Given two lists of contours (from resampleeach, the same n) it pairs them: an outline with an outline and a hole with a hole, by position and size, each pair turned as above; the result lists B's partner of each of A's contours in A's order ([] where one has none and shrinks away), then B's contours left over, which grow.
 
 ### `projectpath`
 

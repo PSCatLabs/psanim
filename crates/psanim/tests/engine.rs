@@ -981,6 +981,82 @@ fn alignpath_turns_an_outline_to_its_best_start_and_sense() {
     assert!(eval_at("", &raw, 0) < 79.0);
 }
 
+/// An outline 4..44 square with square holes (wound the other way) of
+/// side 12 whose lower left corners are `holes`, as `resampleeach` gives it.
+fn holed(holes: &[(i32, i32)]) -> String {
+    let mut s = String::from("newpath 4 4 moveto 44 4 lineto 44 44 lineto 4 44 lineto closepath ");
+    for (x, y) in holes {
+        s += &format!(
+            "{x} {y} moveto {x} {y1} lineto {x1} {y1} lineto {x1} {y} lineto closepath ",
+            x1 = x + 12,
+            y1 = y + 12
+        );
+    }
+    s + "16 resampleeach"
+}
+
+#[test]
+fn morphpath_carries_holes_from_one_shape_to_another() {
+    // A: one hole on the left. B: a hole on the right and one on the left,
+    // listed first and second; alignpath pairs A's hole with B's left one
+    // and lets the right one grow.
+    let setup = format!(
+        "/A {} def /B A {} alignpath def",
+        holed(&[(8, 18)]),
+        holed(&[(28, 18), (10, 18)])
+    );
+    for fill in ["fill", "eofill"] {
+        // Rows count down from the top: y = 24 is row 23. The left hole,
+        // the right hole, and the body below both.
+        let probe = |u: f64| {
+            let mut m = load(&format!(
+                "{setup} /scene {{ A B {u} morphpath 1 setgray {fill} }} def"
+            ));
+            let f = m.render_frame(0).unwrap();
+            (px(&f, 14, 23)[0], px(&f, 34, 23)[0], px(&f, 24, 40)[0])
+        };
+        assert_eq!(probe(0.0), (0, 255, 255), "{fill}");
+        assert_eq!(probe(1.0), (0, 0, 255), "{fill}");
+    }
+    // At either end the path is the shape itself: no contour of nothing.
+    let len = |u: &str| eval_at(&setup, &format!("A B {u} morphpath pathlength"), 0);
+    assert_eq!(len("0"), 160.0 + 48.0);
+    assert_eq!(len("1"), 160.0 + 96.0);
+}
+
+#[test]
+fn morphpath_mixes_a_flat_outline_and_contours() {
+    // A circle (flat, from resamplepath) into a holed square: the circle
+    // becomes the outline and the hole grows.
+    let setup = format!(
+        "/A newpath 24 24 18 0 360 arc closepath 16 resamplepath def /B A {} alignpath def",
+        holed(&[(18, 18)])
+    );
+    assert_eq!(eval_at(&setup, "B length", 0), 2.0);
+    let mut m = load(&format!(
+        "{setup} /scene {{ A B 1 morphpath 1 setgray fill }} def"
+    ));
+    let f = m.render_frame(0).unwrap();
+    assert_eq!((px(&f, 24, 23)[0], px(&f, 5, 23)[0]), (0, 255));
+}
+
+#[test]
+fn morphpath_contour_errors_name_the_fix() {
+    let mut m = load("/scene { [[0 0 1 0 1 1]] [[0 0 1 0 1 1 0 1]] 0.5 morphpath } def");
+    let e = m.render_frame(0).unwrap_err();
+    assert!(e.hint.unwrap().contains("different number of points"));
+    let mut m = load("/scene { [[0 0 1 0 1 1]] [(x)] 0.5 morphpath } def");
+    let e = m.render_frame(0).unwrap_err();
+    assert!(e.hint.unwrap().contains("resampleeach"));
+    // A flat outline beside a list is held to the same rule.
+    let mut m = load("/scene { [0 0 1] [[0 0 1 0 1 1]] 0.5 morphpath } def");
+    let e = m.render_frame(0).unwrap_err();
+    assert!(e.hint.unwrap().contains("x y pairs"));
+    let mut m = load("/scene { [[0 0 1 0 1 1]] [[0 0 1 0] [0 0 1 0 1 1]] alignpath } def");
+    let e = m.render_frame(0).unwrap_err();
+    assert!(e.hint.unwrap().contains("same number of points"));
+}
+
 #[test]
 fn trimpath_draws_on() {
     let mut m = load(

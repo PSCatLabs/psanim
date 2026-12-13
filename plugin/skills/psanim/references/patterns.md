@@ -202,15 +202,57 @@ grestore
 `morphpath` carries point *i* of one outline to point *i* of the other, so
 where the two start decides whether the shape melts or twists. For a pair
 you will morph, `alignpath` turns the second array to start where it moves
-least (and walks it the same way round); do it once in setup. A shape with
-a hole is two contours, which `morphpath` cannot match; draw it as one
-outline instead: a thick pen stroke turned into an outline with
-`strokepath` is a single contour even for a 0 or an 8 (the pen path of a
-0 starts and ends at one point, so the outline is cut by a slit of zero
-width and fills as a ring). The `/clock-morph` catalog entry does exactly
-this for its ten digits.
+least (and walks it the same way round); do it once in setup.
 
-Both arrays are plain `[x y x y ...]` in the user space that was current
+### Shapes of several contours
+
+A letter with a hole, or a word, is several contours, and one array from
+`resamplepath` runs them together with bridges between. `resampleeach`
+gives one array per contour instead, and `alignpath` given two such lists
+pairs them: an outline with an outline, a hole with a hole, each with the
+partner nearest in place and size, every pair turned to move least. A
+contour with no partner shrinks to its own centre, or grows from it, so
+an A (one hole) becomes a B (two) by growing the second hole. Fill with
+`fill` or `eofill`: a hole never turns into an outline on the way. A
+contour left over shrinks or grows where it is, so when the shapes lie
+far apart a shrinking hole can be left behind by its moving outline for a
+while; morph shapes that overlap, as the letters below do.
+
+```postscript
+%!PS
+<< /Size [640 360] /Duration 4 /FPS 30 /Background [0.08 0.09 0.12] >> animation
+
+% A glyph's contours, 80 points each, centred on the origin.
+/contours {  % string -> [[x y ...] ...]
+  /Times-Bold findfont 220 scalefont setfont
+  newpath 0 0 moveto dup stringwidth pop 2 div neg -75 rmoveto
+  true charpath 80 resampleeach
+} def
+% Paired once, in setup: [A B'] for each pair of letters.
+/pairs [ (A) (B)  (B) (8)  (o) (g) ] def
+/shapes [ 0 2 4 { /k exch def
+  pairs k get contours dup pairs k 1 add get contours alignpath 2 array astore
+} for ] def
+
+/scene {
+  0 1 2 { /k exch def
+    gsave 120 k 200 mul add 180 translate
+      shapes k get aload pop  0.6 3.2 /cubic-inout tween  morphpath
+      1 0.75 0.3 setrgbcolor fill
+    grestore
+  } for
+} def
+```
+
+A flat array and a list mix: a circle from `resamplepath` into a glyph's
+list becomes its outline, and the glyph's holes grow. The other way to
+morph a 0 or an 8 is one outline: a thick pen stroke turned into an
+outline with `strokepath` is a single contour (the pen path of a 0 starts
+and ends at one point, so the outline is cut by a slit of zero width and
+fills as a ring). The `/clock-morph` catalog entry does that for its ten
+digits.
+
+The arrays are plain `[x y x y ...]` in the user space that was current
 when they were sampled (y up, like everything). `morphpath` and `polypath`
 place points in the user space current when *they* run, so an array made
 once in setup can be drawn many times under different `translate`s and

@@ -244,7 +244,7 @@ pub fn resample(polys: &[Poly], n: usize) -> Vec<f64> {
 
 /// Twice the signed area of the polygon `[x0, y0, x1, y1, ...]`: positive
 /// when it runs counter-clockwise (y up).
-fn signed_area2(p: &[f64]) -> f64 {
+pub(crate) fn signed_area2(p: &[f64]) -> f64 {
     let n = p.len() / 2;
     (0..n)
         .map(|k| {
