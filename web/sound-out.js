@@ -162,6 +162,7 @@ export class SoundOut {
       this.ctx = this.given ?? audioContext();
       this.out = this.ctx.createGain();
       this.out.gain.value = this.volume;
+      this.glide = null;
       this.out.connect(this.ctx.destination);
       for (const url of this.files.values()) decodeFile(this.ctx, url, (m) => this.#warnOnce(url, m));
     }
@@ -186,6 +187,7 @@ export class SoundOut {
       g.setTargetAtTime(this.volume, t0, 0.01);
       this.glide = { from: g.value, to: this.volume, t0 };
     } else {
+      this.glide = null;
       g.value = this.volume;
     }
   }

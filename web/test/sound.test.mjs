@@ -207,6 +207,19 @@ test("a voice that gives way, and stop, fade out over 10 ms rather than cut; one
   glide.out.stop();
   const want = 0.2 + 0.4 * Math.exp(-0.005 / 0.01);         // at now + 5 ms
   assert.ok(Math.abs(gmix.gain.curves[0].c[0] - want) < 1e-6, `${gmix.gain.curves[0].c[0]} is not ${want}`);
+  // A volume set directly (a context not running) ends any glide.
+  const direct = await running();
+  automated(direct.out.out);
+  direct.out.out.gain.setTargetAtTime = () => {};
+  direct.ctx.currentTime = 5;
+  direct.out.play([tick(0.9)], { frameTime: 1, interval: 0.5, shown: 4 });
+  direct.out.setVolume(0.2);
+  direct.ctx.state = "suspended";
+  direct.out.setVolume(0.8);
+  direct.ctx.state = "running";
+  const dmix = direct.out.out;
+  direct.out.stop();
+  assert.equal(dmix.gain.curves[0].c[0], Math.fround(0.8));
   // One that has not started yet gives way at once: nothing of it is heard.
   const later = await running();
   later.ctx.createGain = () => automated(gain());
