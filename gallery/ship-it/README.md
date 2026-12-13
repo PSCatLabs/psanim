@@ -5,7 +5,8 @@ green terminal, in PSCat's Phosphor face, builds a release, watches one test go 
 one-line `sed`, runs the tests again and ships. A pipeline, a progress bar
 and a grid of test dots keep score beside the screen, and when the deploy
 finishes the banner prints, the release spinner closes into a check and a
-ring of green light leaves the monitor.
+ring of green light leaves the monitor, fading out before it reaches the
+scoreboard (#560).
 
 ## What it is for
 
@@ -82,7 +83,13 @@ sister film, and read fainter on a contact sheet.
   lag): a scroll or a clear.
 - `during` to swap the first pipeline and test grid (failed) for a second
   pair (green) when the tests are run again, and to change the progress
-  bar's caption from BUILD to DEPLOY.
+  bar's caption from BUILD to DEPLOY. At the rerun's Enter the tally goes
+  to the new run, and the first run's dots, placed again without their
+  tally (`/Label false`), fade out over the new grid until its first test
+  line prints (#560).
+- The release spinner is a still, faint track until the Enter of
+  `./deploy --prod`; it spins only while the release goes out, as the
+  pipeline's ship stage does (#560).
 - `/After /hold` on every placed entry, so each keeps its last picture.
 
 Cost, measured with `psanim bench` while the machine was busy (load
