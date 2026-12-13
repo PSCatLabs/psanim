@@ -56,10 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("psanim-menubar: library \(Movie.version); \(config.widgets.count) widget(s)")
         let positions = Positions(url: positionsURL)
+        let mutes = Mutes(url: MuteStore.beside(positionsURL))
         let column = DefaultColumn()
         var deskIndex = 0
         widgets = config.widgets.map { w in
-            let widget = Widget(config: w, host: config, deskIndex: deskIndex, positions: positions, column: column)
+            let widget = Widget(config: w, host: config, deskIndex: deskIndex, positions: positions, column: column,
+                                mutes: mutes)
             if w.windowPlace != nil { deskIndex += 1 }
             return widget
         }
@@ -73,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.onFullScreenChange = { [weak self] in self?.rehomeLink() }
         }
         updateFallbackItem()
+        // Every widget's sound before any feed (an output tap leaves this
+        // process out), #580.
+        widgets.forEach { $0.startSound() }
         widgets.forEach { $0.startFeeds() }
         // The display link of the first menu-bar item's view (it follows
         // the screen the menu bar is on; macOS 14's NSView.displayLink), or
@@ -297,8 +302,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("psanim-menubar: resumed (\(why))")
         widgets.forEach {
             $0.wake()
-            $0.startFeeds()
+            $0.startSound()
         }
+        widgets.forEach { $0.startFeeds() }
         lastLinkTick = CACurrentMediaTime()
         link?.isPaused = false
     }

@@ -31,7 +31,9 @@ let usage = """
                size, never lowered for slow frames
     --positions FILE
                where desktop widgets' positions and sizes are kept (default
-               ~/Library/Application Support/psanim/desktop-widgets.json)
+               ~/Library/Application Support/psanim/desktop-widgets.json);
+               the widgets muted from their menus are kept beside it, in
+               sound-muted.json
     --render-once DIR
                no UI: poll each feed once (a system feed every `every` seconds
                until --at, in real time), render each widget's menu-bar and

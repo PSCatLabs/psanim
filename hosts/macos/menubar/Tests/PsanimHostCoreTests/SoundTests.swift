@@ -429,3 +429,107 @@ private func stream(fps: Double, every: Int, jitter: (Int) -> Double) -> [Double
     #expect(abs(on.count - 4800) <= 1)
     #expect(abs(l[1000] - 0.25) < 1e-6)
 }
+
+// MARK: idle (#580)
+
+@Test func theEngineIdlesOnlyOnceTheLastVoiceIsOver() {
+    var idle = SoundIdle(now: 100)
+    let after: Double = 30
+    #expect(!idle.idle(at: 129.9, after: after))
+    #expect(idle.idle(at: 130, after: after))
+    // A voice handed over at 120 that lasts 2 s holds it to 152.
+    idle.busy(until: 122)
+    #expect(!idle.idle(at: 151.9, after: after))
+    #expect(idle.idle(at: 152, after: after))
+    // An earlier end, or none, never moves it back.
+    idle.busy(until: 110)
+    idle.busy(until: -Double.infinity)
+    #expect(idle.busyUntil == 122)
+    #expect(idle.nextCheck(from: 130, after: after) == 22)
+    #expect(idle.nextCheck(from: 160, after: after) == 0.5)
+    // Started again: busy from then.
+    idle.started(at: 200)
+    #expect(idle.busyUntil == 200)
+    #expect(SoundIdle.after == 30)
+}
+
+@Test func aSoundOutNotStartedIsNotIdle() {
+    let out = SoundOut(config: SoundConfig(on: true), files: [:], label: "idle",
+                       voice: { _, _, _ in .success([0.5]) }, clock: { _ in (0, true) })
+    #expect(!out.running)
+    #expect(!out.idle)
+}
+
+// MARK: mute remembered (#580)
+
+private func muteURL() -> URL {
+    FileManager.default.temporaryDirectory
+        .appendingPathComponent("psanim-mute-\(UUID().uuidString)/sub/sound-muted.json")
+}
+
+@Test func muteIsRememberedByName() throws {
+    let url = muteURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    let (empty, none) = MuteStore.load(url)
+    #expect(empty.muted.isEmpty && none == nil)   // missing: no complaint
+    var a = empty
+    try a.set("metronome", muted: true)   // makes the directories
+    // Another host mutes another widget meanwhile: both are kept.
+    var b = MuteStore(url: url)
+    try b.set("pachinko", muted: true)
+    #expect(b.muted == ["metronome", "pachinko"])
+    try a.set("metronome", muted: false)
+    let back = MuteStore.load(url).store
+    #expect(back.muted == ["pachinko"])
+    #expect(back.isMuted("pachinko") && !back.isMuted("metronome"))
+}
+
+@Test func anUnreadableMuteFileMutesNothingAndIsKept() throws {
+    let url = muteURL()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("{not json".utf8).write(to: url)
+    let (loaded, problem) = MuteStore.load(url)
+    #expect(loaded.muted.isEmpty && problem != nil)
+    var s = loaded
+    #expect(try s.set("a", muted: true) != nil)
+    #expect(try Data(contentsOf: s.backupURL) == Data("{not json".utf8))
+    #expect(MuteStore.load(url).store.muted == ["a"])
+}
+
+@Test func theMuteFileIsBesideThePositions() {
+    let p = URL(fileURLWithPath: "/x/y/desktop-widgets.json")
+    #expect(MuteStore.beside(p).path == "/x/y/sound-muted.json")
+    #expect(MuteStore.beside(PositionStore.defaultURL).path
+        .hasSuffix("Library/Application Support/psanim/sound-muted.json"))
+}
+
+@MainActor @Test func anIdleEnginePausesAndTheNextSoundWakesIt() async throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    let out = SoundOut(config: SoundConfig(on: true, volume: 1), files: [:], label: "idle",
+                       voice: { _, _, _ in .success([0.5, 0.25]) },
+                       clock: { ts in (ts.pointee.mSampleTime / rate, true) }, lead: 0, idleAfter: 0)
+    var made: AVAudioEngine?
+    out.makeEngine = {
+        let e = AVAudioEngine()
+        // Before touching the engine's nodes: no device is opened.
+        try? e.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        made = e
+        return e
+    }
+    defer { out.stop() }
+    #expect(out.start() == nil)
+    #expect(out.running && !out.idle)
+    // Nothing sounds: the check (at least 0.5 s away) pauses it.
+    try await Task.sleep(nanoseconds: 900_000_000)
+    #expect(out.running && out.idle)
+    // A sound wakes it and plays (late, whole: its time is long past).
+    out.play([(SoundEvent(t: 0, name: "tick"), 0.001)])
+    #expect(!out.idle)
+    out.flush()
+    let engine = try #require(made)
+    let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512)!
+    #expect(try engine.renderOffline(512, to: buf) == .success)
+    let l = Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength)))
+    #expect(l.contains { $0 != 0 })
+}
