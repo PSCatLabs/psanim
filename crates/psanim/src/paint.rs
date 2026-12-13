@@ -293,7 +293,7 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
                 return Err(at(
                     "Cache",
                     &format!(
-                        "is {}: a name, string or number (or an array of them) that names this plan; the stroke's index is added to it, and the two are `cachedlayer`'s key",
+                        "is {}: a name, string or number (or an array of them, under about 1000 bytes in all) that names this plan; the stroke's index is added to it, and the two are `cachedlayer`'s key",
                         show(c)
                     ),
                 ));
@@ -343,15 +343,25 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
     })
 }
 
-/// What `cachedlayer` takes as (part of) a key: a number, name, string or
-/// boolean, or an array of them.
+/// What `cachedlayer` takes as (part of) a key: a number, name, string
+/// or boolean, or an array of them, short enough that `[c k]` stays well
+/// inside cachedlayer's key limit.
 fn cache_key(v: &Value) -> bool {
-    match v {
-        Value::Int(_) | Value::Real(_) | Value::Name(_) | Value::String(_) | Value::Bool(_) => true,
-        Value::Array(a) => a.iter().all(cache_key),
-        _ => false,
+    fn size(v: &Value) -> Option<usize> {
+        match v {
+            Value::Int(_) | Value::Real(_) | Value::Bool(_) => Some(16),
+            Value::Name(n) => Some(16 + n.len()),
+            Value::String(t) => Some(16 + t.len()),
+            Value::Array(a) => a.iter().try_fold(16, |n, x| Some(n + size(x)?)),
+            _ => None,
+        }
     }
+    size(v).is_some_and(|n| n <= MAX_CACHE_KEY)
 }
+
+/// The longest /Cache, roughly in bytes: a name for a plan, well inside
+/// `cachedlayer`'s own limit once the stroke's index is added.
+const MAX_CACHE_KEY: usize = 1024;
 
 fn type_word(v: &Value) -> &'static str {
     match v {

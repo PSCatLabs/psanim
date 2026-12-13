@@ -275,6 +275,10 @@ fn errors_name_the_stroke_and_the_field() {
             "<< /At 0 /For 1 /Path { } /Reveal 4 /Paint { pop } /Cache { } >>",
             "stroke 1: /Cache is a procedure",
         ),
+        (
+            "<< /At 0 /For 1 /Path { } /Reveal 4 /Paint { pop } /Cache 4070 string >>",
+            "stroke 1: /Cache is a string",
+        ),
     ];
     for (bad, want) in cases {
         let e = error_of(&format!("{ok} {bad}"));
