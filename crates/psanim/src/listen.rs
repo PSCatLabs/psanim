@@ -466,6 +466,9 @@ impl Scan {
     }
 
     fn count(&mut self, t: f64, period: f64, from: f64) {
+        // A beat never counts before the one before it: an accent's wait
+        // varies (#682), and `upto` needs the times it counts from in order.
+        let from = self.beats.last().map_or(from, |b| from.max(b.2));
         self.beats.push((t, period, from));
         if self.beats.len() > MAX_BEATS + MAX_BEATS / 16 {
             let cut = self.beats.len() - MAX_BEATS;
@@ -1479,6 +1482,36 @@ mod tests {
             s.record_bank(audio::BAND, t, &bands);
             s.record(audio::LEVEL, t, v);
             k += 1;
+        }
+    }
+
+    /// With a gap shorter than the accent's wait, a later accent that shows
+    /// at once still counts no sooner than the one before it, so a scan
+    /// asked ahead answers an earlier time as a fresh one does.
+    #[test]
+    fn close_accents_count_in_order() {
+        let rule = BeatRule { gap: 0.0, ..RULE };
+        let mut s = Signals::default();
+        for k in 0..=150 {
+            s.record(audio::LEVEL, k as f64 * 0.005, 0.1);
+        }
+        s.record(audio::LEVEL, 0.75, 0.1);
+        for (t, v) in [
+            (1.0, 0.1),
+            (1.005, 0.8),
+            (1.01, 0.1),
+            (1.02, 0.8),
+            (1.03, 0.8),
+            (1.1, 0.8),
+        ] {
+            s.record(audio::LEVEL, t, v);
+        }
+        s.push_event(audio::ONSET, 1.0);
+        s.push_event(audio::ONSET, 1.005);
+        let fresh = s.clone();
+        assert_eq!(beats(&s, rule, 1.1).count, 2);
+        for g in [1.0, 1.005, 1.01, 1.02, 1.03] {
+            assert_eq!(beats(&s, rule, g), beats(&fresh.clone(), rule, g), "at {g}");
         }
     }
 
