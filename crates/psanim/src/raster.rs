@@ -271,7 +271,11 @@ pub fn composite_placed(dst: &mut [u8], src: &[u8], w: usize, h: usize, place: &
                 texel(iu, iv + 1),
                 texel(iu + 1, iv + 1),
             );
-            let opw = if soft { op * shown(u + 0.5, v + 0.5) } else { op };
+            let opw = if soft {
+                op * shown(u + 0.5, v + 0.5)
+            } else {
+                op
+            };
             let mut s = [0.0f64; 4];
             for c in 0..4 {
                 let top = p00[c] + (p10[c] - p00[c]) * a;
@@ -598,15 +602,20 @@ fn value_noise(x: f64, y: f64, seed: u32) -> f64 {
     let fade = |t: f64| t * t * (3.0 - 2.0 * t);
     let (a, b) = (fade(x - fx), fade(y - fy));
     let top = lattice(ix, iy, seed) + (lattice(ix + 1, iy, seed) - lattice(ix, iy, seed)) * a;
-    let bot = lattice(ix, iy + 1, seed)
-        + (lattice(ix + 1, iy + 1, seed) - lattice(ix, iy + 1, seed)) * a;
+    let bot =
+        lattice(ix, iy + 1, seed) + (lattice(ix + 1, iy + 1, seed) - lattice(ix, iy + 1, seed)) * a;
     top + (bot - top) * b
 }
 
 /// Two octaves of [`value_noise`], `cell` pixels to the large one.
 fn ragged_noise(x: f64, y: f64, cell: f64, seed: u32) -> f64 {
     0.65 * value_noise(x / cell, y / cell, seed)
-        + 0.35 * value_noise(x * 3.0 / cell + 0.37, y * 3.0 / cell + 0.71, seed ^ 0x9E37_79B9)
+        + 0.35
+            * value_noise(
+                x * 3.0 / cell + 0.37,
+                y * 3.0 / cell + 0.71,
+                seed ^ 0x9E37_79B9,
+            )
 }
 
 /// Soften a coverage mask (one byte a pixel, `w` by `h`, 0 outside
@@ -686,7 +695,8 @@ pub fn soften_mask(
                             let (a, b) = (px - fx, py - fy);
                             let (ix, iy) = (fx as i64, fy as i64);
                             let top = read(ix, iy) + (read(ix + 1, iy) - read(ix, iy)) * a;
-                            let bot = read(ix, iy + 1) + (read(ix + 1, iy + 1) - read(ix, iy + 1)) * a;
+                            let bot =
+                                read(ix, iy + 1) + (read(ix + 1, iy + 1) - read(ix, iy + 1)) * a;
                             top + (bot - top) * b
                         };
                         alpha[y * w + x] = v.round().clamp(0.0, 255.0) as u8;

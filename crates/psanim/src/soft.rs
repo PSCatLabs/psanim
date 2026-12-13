@@ -27,7 +27,11 @@ fn parse(ctx: &Shared, v: Value) -> Result<(SoftEdge, bool), PsError> {
     let num = |k: &str, v: &Value| -> Result<f64, PsError> {
         match v.as_f64() {
             Some(n) if n.is_finite() => Ok(n),
-            _ => fail(ctx, PsError::Typecheck, format!("softclip: /{k} must be a number")),
+            _ => fail(
+                ctx,
+                PsError::Typecheck,
+                format!("softclip: /{k} must be a number"),
+            ),
         }
     };
     match v {
@@ -126,7 +130,11 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // - .softend -   put the body's layer down through the mask.
     reg(interp, ctx, ".softend", |i, ctx| {
         let Some(soft) = ctx.borrow_mut().soft.pop() else {
-            return fail(ctx, PsError::Rangecheck, "softclip ended without having begun");
+            return fail(
+                ctx,
+                PsError::Rangecheck,
+                "softclip ended without having begun",
+            );
         };
         refuse_unclosed_inside(i, ctx, WHO)?;
         let Some(mut below) = ctx.borrow_mut().layers.pop() else {

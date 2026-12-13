@@ -39,7 +39,9 @@ const WHITE: &str = "{ 1 0 0 setrgbcolor 0 0 100 40 rectfill }";
 #[test]
 fn a_feather_ramps_across_the_path_edge() {
     let f = frame(
-        &format!("/scene {{ newpath 0 0 moveto 50 0 lineto 50 40 lineto 0 40 lineto closepath 20 {WHITE} softclip }} def"),
+        &format!(
+            "/scene {{ newpath 0 0 moveto 50 0 lineto 50 40 lineto 0 40 lineto closepath 20 {WHITE} softclip }} def"
+        ),
         0,
     );
     assert_eq!(red(&f, 20, 20), 255, "well inside");
@@ -193,8 +195,16 @@ fn a_feathered_wipe_is_gone_at_the_start_and_whole_at_the_end() {
     // shows less than the hard one.
     let s1 = at(&mut soft, 1);
     let h1 = at(&mut hard, 1);
-    let sum = |f: &Px| f.premultiplied.chunks(4).map(|p| u32::from(p[0])).sum::<u32>();
-    assert!(s1.premultiplied.chunks(4).all(|p| p[0] < 255), "a soft start");
+    let sum = |f: &Px| {
+        f.premultiplied
+            .chunks(4)
+            .map(|p| u32::from(p[0]))
+            .sum::<u32>()
+    };
+    assert!(
+        s1.premultiplied.chunks(4).all(|p| p[0] < 255),
+        "a soft start"
+    );
     assert!(sum(&s1) < sum(&h1));
     // Mid-way the edge is a ramp, not a step.
     let s5 = at(&mut soft, 5);
