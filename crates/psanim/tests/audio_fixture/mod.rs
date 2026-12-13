@@ -271,7 +271,10 @@ pub const MUSIC_WAVE_EVERY: usize = 27;
 /// each onset on a row of its own at its own time (its other cells empty,
 /// so it is not rounded to a row). The waveform banks of both channels
 /// ([`wave_bank`]) come after the onset column, on every
-/// [`MUSIC_WAVE_EVERY`]th row, so the other rows end at the onset cell.
+/// [`MUSIC_WAVE_EVERY`]th row, so the other rows end at the onset cell;
+/// their samples are written to five places (#485): at three, the quiet
+/// passage's (about ±0.002, 24 dB down) took only five values, a
+/// staircase on the scope even at its most gain.
 /// `widgets/visualizers/fixture/music.csv` is this, written by
 /// `scripts/gen_music_fixture.sh`.
 pub fn music_csv() -> String {
@@ -294,9 +297,9 @@ pub fn music_csv() -> String {
         }
     }
     out.push('\n');
-    // Three places, and 0 for anything that rounds to it.
-    let place = |v: f64| match format!("{v:.3}") {
-        z if z == "0.000" || z == "-0.000" => "0".to_string(),
+    // Five places, and 0 for anything that rounds to it.
+    let place = |v: f64| match format!("{v:.5}") {
+        z if z == "0.00000" || z == "-0.00000" => "0".to_string(),
         s => s,
     };
     let mut onsets = a.onsets.iter().peekable();
