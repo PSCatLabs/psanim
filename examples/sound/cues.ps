@@ -1,0 +1,43 @@
+%!PS
+% Three cards land on storyboard beats, each with a thud as it stops, and
+% a marimba note from a sound map rings as the last beat starts (#194).
+% The cues are worked out above `animation` from the storyboard the scene
+% draws from, so lengthening a beat (`--param Beat=1.6`) moves the cards
+% and their sounds together, with the cue list untouched.
+%
+%   psanim render examples/sound/cues.ps --sounds examples/sound/sounds.json -o cues.mp4
+%
+% Without the map, /marimba is no sound and the render stops before its
+% first frame, naming the cue. marimba.wav was made for this example from
+% ffmpeg's own sine source, and is free to use (CC0):
+%   ffmpeg -f lavfi -i "aevalsrc='(0.55*sin(2*PI*523.25*t)*exp(-9*t)+0.18*sin(2*PI*2093*t)*exp(-30*t))*min(1,t/0.002)':s=24000:d=0.6" \
+%     -af "afade=t=out:st=0.5:d=0.1" -c:a pcm_s16le -ac 1 marimba.wav
+
+/Beat /Beat 1.0 param def                      % seconds a card's beat lasts
+/Fall 0.5 def                             % seconds from the top to the table
+[ /intro 0.5 /c1 Beat /c2 Beat /c3 Beat /lit 1.5 ] storyboard
+/cards [ /c1 /c2 /c3 ] def
+<< /Size [480 270] /Duration storylength /FPS 30 /Background [0.05 0.16 0.11]
+   /Title (Cards on cue)
+   /Cues [
+     cards { beat Fall add [ exch /thud 0.8 ] } forall   % each card lands
+     [ /lit beat /marimba ]                              % the map's file
+   ]
+>> animation
+
+/card {                                   % i: card i, where it is now
+  /i exch def
+  /b cards i get beat def
+  now b ge {
+    /y b b Fall add /quad-in tween 290 70 between def
+    0.96 0.94 0.88 setrgbcolor
+    90 i 120 mul add y 80 110 rectfill
+  } if
+} def
+
+/scene {
+  0 1 2 { card } for
+  /lit beat dup 0.4 add /cubic-out tween dup 0 gt {
+    0.98 0.72 0.25 setrgbcolor 0 0 480 8 rectfill
+  } if pop
+} def

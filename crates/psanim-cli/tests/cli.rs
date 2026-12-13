@@ -1977,3 +1977,217 @@ fn render_webp_is_an_animated_webp_with_alpha() {
         eprintln!("note: this ffmpeg cannot decode an animated WebP; read as a container only");
     }
 }
+
+/// The example of `/Cues` and a sound map (#194).
+fn cue_example(file: &str) -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sound")).join(file)
+}
+
+/// `render` with `args` (OsStr or str), and `--json`.
+fn render_with(args: &[&dyn AsRef<std::ffi::OsStr>]) -> (i32, serde_json::Value, String) {
+    let mut all: Vec<&std::ffi::OsStr> = vec!["render".as_ref()];
+    all.extend(args.iter().map(|a| a.as_ref()));
+    run_raw(&all)
+}
+
+/// #194's acceptance check: three cards land on storyboard beats, each
+/// with a thud as it stops, and a marimba note from the sound map rings as
+/// the last beat starts. Lengthen a beat and every sound moves with its
+/// card, the cue list untouched. A cue plays at its own time (no frame's
+/// lag), a map's name is looked up before the voices, `--from` keeps the
+/// cues in the span at their offsets, and a name nothing makes stops the
+/// render before its first frame.
+#[test]
+fn render_mixes_cues_at_their_own_times_from_a_sound_map() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let ps = cue_example("cues.ps");
+    let map = cue_example("sounds.json");
+    // `check` names the cue no voice makes, unless the map names it.
+    let (code, r, _) = run_raw(&["check".as_ref(), ps.as_os_str()]);
+    assert_eq!(code, 0, "{r}");
+    let warned = r["warnings"].to_string();
+    assert!(
+        warned.contains("sounds /marimba, which") && warned.contains("--sounds"),
+        "{r}"
+    );
+    assert_eq!(r["movie"]["cues"].as_array().unwrap().len(), 4, "{r}");
+    assert_eq!(r["movie"]["cues"][3]["name"], "marimba", "{r}");
+    assert_eq!(r["movie"]["cues"][0]["opts"]["Gain"], 0.8, "{r}");
+    let (code, r, _) = run_raw(&[
+        "check".as_ref(),
+        ps.as_os_str(),
+        "--sounds".as_ref(),
+        map.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert!(!r["warnings"].to_string().contains("/marimba"), "{r}");
+    if !have_audio_tools() {
+        eprintln!("skipped the renders: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    // A cue's sound starts on its own time, to the onset finder's grain
+    // (AAC's): one sample is 0.02 ms, a frame 33 ms.
+    let tol = 0.004;
+    for (beat, want) in [("1.0", [1.0, 2.0, 3.0, 3.5]), ("1.6", [1.0, 2.6, 4.2, 5.3])] {
+        let out = dir.join(format!("cues_{beat}.mp4"));
+        let param = format!("Beat={beat}");
+        let (code, r, _) = render_with(&[&ps, &"--sounds", &map, &"--param", &param, &"-o", &out]);
+        assert_eq!(code, 0, "{r}");
+        assert_eq!(r["sounds"]["cues"], 4, "{r}");
+        assert_eq!(r["sounds"]["names"]["thud"], 3, "{r}");
+        assert_eq!(r["sounds"]["names"]["marimba"], 1, "{r}");
+        assert_eq!(r["sounds"]["mixed"], true, "{r}");
+        let got = click_onsets_apart(&out, 0.2);
+        assert_eq!(got.len(), want.len(), "Beat {beat}: onsets at {got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < tol, "Beat {beat}: onset at {g}, want {w}");
+        }
+    }
+    // From 1.5 s: the cue at 1.0 is left out, the rest come 1.5 s sooner.
+    let out = dir.join("cues_from.mp4");
+    let (code, r, _) = render_with(&[
+        &ps,
+        &"--sounds",
+        &map,
+        &"--from",
+        &"1.5",
+        &"--to",
+        &"3.2",
+        &"-o",
+        &out,
+    ]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["sounds"]["cues"], 2, "{r}");
+    let got = click_onsets_apart(&out, 0.2);
+    assert_eq!(got.len(), 2, "{got:?}");
+    for (g, w) in got.iter().zip([0.5, 1.5]) {
+        assert!((g - w).abs() < tol, "--from 1.5: onset at {g}, want {w}");
+    }
+    // The map's file, not a voice: a name the map gives to a voice's name
+    // plays the file.
+    let knock = movie(
+        "cue_knock",
+        "<< /Size [64 48] /Duration 1 /FPS 10 /Cues [ [0.2 /knock] ] >> animation\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let pcm = |out: &std::path::Path| -> Vec<f32> {
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(out)
+            .args(["-f", "f32le", "-ac", "2", "-ar", "48000", "-"])
+            .output()
+            .unwrap();
+        // The left side.
+        o.stdout
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .step_by(2)
+            .map(|b| f32::from_le_bytes(*b))
+            .collect()
+    };
+    let as_voice = dir.join("cue_knock_voice.wav");
+    let as_file = dir.join("cue_knock_file.wav");
+    let knock_map = dir.join("knock_map.json");
+    std::fs::copy(cue_example("marimba.wav"), dir.join("marimba.wav")).unwrap();
+    std::fs::write(
+        &knock_map,
+        r#"{"knock": {"file": "marimba.wav", "gain": 0.5}}"#,
+    )
+    .unwrap();
+    // Lossless (FFV1 takes the mix as FLAC), and no limiter at work (the
+    // sounds are quiet), so the samples are the mix's own...
+    let (code, r, _) = render_with(&[
+        &knock,
+        &"--format",
+        &"ffv1",
+        &"-o",
+        &as_voice.with_extension("mkv"),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let (code, r, _) = render_with(&[
+        &knock,
+        &"--sounds",
+        &knock_map,
+        &"--format",
+        &"ffv1",
+        &"-o",
+        &as_file.with_extension("mkv"),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let (v, f) = (
+        pcm(&as_voice.with_extension("mkv")),
+        pcm(&as_file.with_extension("mkv")),
+    );
+    assert_eq!(v.len(), f.len());
+    assert_ne!(v, f, "the map's knock is the voice's");
+    // ... the file's samples, at the map's gain, from 0.2 s: its peak is
+    // the sample's (-3.5 dBFS, 0.67) times 0.5, times 1/√2 on each side.
+    let peak = f.iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(
+        (peak - 0.668 * 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01,
+        "{peak}"
+    );
+    let first = f.iter().position(|v| v.abs() > 1e-4).unwrap();
+    assert!((first as f64 / 48_000.0 - 0.2).abs() < 0.001, "{first}");
+    // A cue nothing makes: the render stops before its first frame, naming
+    // it, and writes nothing.
+    let out = dir.join("cues_unmapped.mp4");
+    std::fs::write(&out, b"before").unwrap();
+    let (code, r, _) = render_with(&[&ps, &"-o", &out]);
+    assert_eq!(code, 1, "{r}");
+    assert_eq!(r["error"]["kind"], "sound", "{r}");
+    assert_eq!(r["error"]["frame"], serde_json::Value::Null, "{r}");
+    let said = r["error"]["message"].to_string();
+    assert!(said.contains("cue 3") && said.contains("/marimba"), "{r}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"before");
+    // A map that names a file that is not there is a usage error.
+    let bad = dir.join("missing_map.json");
+    std::fs::write(&bad, r#"{"marimba": "nowhere.wav"}"#).unwrap();
+    let (code, r, _) = render_with(&[&ps, &"--sounds", &bad, &"-o", &out]);
+    assert_eq!(code, 2, "{r}");
+    assert!(
+        r["error"]["message"].to_string().contains("nowhere.wav"),
+        "{r}"
+    );
+    // --no-sounds leaves the cues out: the film is the one the movie
+    // without them makes, to the byte.
+    let source = std::fs::read_to_string(&ps).unwrap();
+    let start = source.find("   /Cues [").unwrap();
+    let end = source[start..].find("   ]\n").unwrap() + start + "   ]\n".len();
+    let bare = movie(
+        "cues_bare",
+        &format!("{}{}", &source[..start], &source[end..]),
+    );
+    let muted = dir.join("cues_muted.mp4");
+    let plain = dir.join("cues_plain.mp4");
+    let (code, r, _) = render_with(&[&ps, &"--no-sounds", &"-o", &muted]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["sounds"]["cues"], 4, "{r}");
+    assert_eq!(r["sounds"]["mixed"], false, "{r}");
+    let (code, r, _) = render_with(&[&bare, &"-o", &plain]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["sounds"], serde_json::Value::Null, "{r}");
+    assert!(
+        std::fs::read(&muted).unwrap() == std::fs::read(&plain).unwrap(),
+        "--no-sounds differs from the movie with no cues"
+    );
+}
+
+/// pkchart's `barcues` builds a list `/Cues` takes as it is (#194, #479).
+#[test]
+fn barcues_go_into_cues_as_they_are() {
+    let ps = movie(
+        "barcues_cues",
+        "/pkchart use\n\
+         /cues [ 42 67 35 ] << /Time [0.5 2] /Range [0 100] >> barcues def\n\
+         << /Size [64 48] /Duration 3 /FPS 10 /Cues cues >> animation\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let (code, r, _) = run_raw(&["info".as_ref(), ps.as_os_str()]);
+    assert_eq!(code, 0, "{r}");
+    let cues = r["movie"]["cues"].as_array().unwrap();
+    assert_eq!(cues.len(), 3, "{r}");
+    assert!(cues.iter().all(|c| c["name"] == "glide"), "{r}");
+    assert!(cues[0]["opts"]["Pitch"].as_f64().unwrap() > 220.0, "{r}");
+}

@@ -189,6 +189,10 @@ pub struct Meta {
     /// Moments (seconds) where the movie cuts on purpose: `check` does not
     /// report the abrupt change there.
     pub cuts: Vec<f64>,
+    /// Sounds at times known in advance (`/Cues`, #194), in the order
+    /// given: what `render` mixes at their own times and a live host
+    /// schedules ahead.
+    pub cues: Vec<crate::sound::Cue>,
     /// The smallest em (canvas units) the movie means to draw: `check`
     /// reports held type only under it, instead of under its own floor.
     /// `None` when the movie declares none, or declares it by span.
@@ -299,6 +303,7 @@ impl Meta {
             "background": self.background,
             "loop": self.looping,
             "cuts": self.cuts,
+            "cues": self.cues.iter().map(crate::sound::Cue::to_json).collect::<Vec<_>>(),
             "type_floor": self.type_floor,
             "type_floor_spans": self.type_floor_spans,
             "bleed": self.bleed,
@@ -1053,6 +1058,7 @@ impl Movie {
                 background: decl.background,
                 looping: decl.looping,
                 cuts: decl.cuts,
+                cues: decl.cues,
                 type_floor: decl.type_floor,
                 type_floor_spans: decl.type_floor_spans,
                 bleed: decl.bleed,
@@ -2855,6 +2861,7 @@ struct Declaration {
     background: Option<[f64; 3]>,
     looping: bool,
     cuts: Vec<f64>,
+    cues: Vec<crate::sound::Cue>,
     type_floor: Option<f64>,
     type_floor_spans: Vec<[f64; 3]>,
     bleed: Vec<[f64; 2]>,
@@ -2876,6 +2883,7 @@ const DECLARATION_KEYS: &[&str] = &[
     "Description",
     "Loop",
     "Cuts",
+    "Cues",
     "TypeFloor",
     "Bleed",
     "Scene",
@@ -2907,6 +2915,7 @@ impl Declaration {
             background: Some([0.0, 0.0, 0.0]),
             looping: false,
             cuts: Vec::new(),
+            cues: Vec::new(),
             type_floor: None,
             type_floor_spans: Vec::new(),
             bleed: Vec::new(),
@@ -2984,6 +2993,15 @@ impl Declaration {
                         .ok_or_else(|| {
                             bad("Cuts", "an array of times in seconds, like [4 12.5]")
                         })?;
+                }
+                "Cues" => {
+                    d.cues = crate::sound::cues_of(v).map_err(|e| {
+                        Error::new(
+                            Phase::Load,
+                            "declaration",
+                            format!("/Cues in the animation dictionary must be {e}"),
+                        )
+                    })?;
                 }
                 "TypeFloor" => {
                     let ok = |f: &f64| f.is_finite() && *f >= 0.0;

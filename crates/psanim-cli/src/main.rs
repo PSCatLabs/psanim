@@ -605,6 +605,18 @@ fn contact_sheet(
     })
 }
 
+/// What a render says of a sound's name that nothing makes.
+const CUE_HINT: &str = "a film's sounds are the files of the --sounds map, then the built-in voices; `psanim voice` lists the voices";
+
+/// `--sounds MAP.json`, read and its files checked (#194); none, an empty
+/// map.
+fn sound_map(c: &Common) -> Result<mix::SoundMap, Fail> {
+    match c.extra.get("sounds") {
+        Some(f) => mix::SoundMap::read(Path::new(f)).map_err(|e| usage(format!("--sounds: {e}"))),
+        None => Ok(mix::SoundMap::default()),
+    }
+}
+
 fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     let c = parse(
         rest,
@@ -624,12 +636,15 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "cols",
             "thumb",
             "no-sounds",
+            "sounds",
         ],
     )?;
     let (path, source) = program(&c)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
     // The sounds the movie makes are counted, not made or mixed (#576).
     let no_sounds = c.has("no-sounds");
+    // The sound map (#194): names to files, looked up before the voices.
+    let sound_map = sound_map(&c)?;
     if c.has("poster-at") && !c.has("poster") {
         return Err(usage("--poster-at needs --poster FILE.png"));
     }
@@ -812,6 +827,20 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // on this thread, in order.
     let mut sounds = mix::Mix::default();
     sounds.muted = no_sounds;
+    sounds.map = sound_map;
+    // The cues (`/Cues`, #194) in the span, at their own times; a name
+    // nothing makes stops the render before its first frame.
+    sounds
+        .add_cues(
+            &meta.cues,
+            first as f64 / meta.fps,
+            (first + total as u64) as f64 / meta.fps,
+        )
+        .map_err(|e| {
+            let mut e = Error::new(psanim::Phase::Load, "sound", e);
+            e.hint = Some(CUE_HINT.into());
+            Fail::Program(Box::new(e))
+        })?;
     let place = {
         let (start, fps, tick_rate) = (first as f64 / meta.fps, meta.fps, meta.tick_rate);
         let persistent = meta.mode == psanim::Mode::Persistent;
@@ -833,8 +862,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
                 time: f.time,
             };
             let mut e = Error::new(phase, "sound", e);
-            e.hint =
-                Some("a film's sounds are the built-in voices; `psanim voice` lists them".into());
+            e.hint = Some(CUE_HINT.into());
             unsounded = Some(e);
             return Err("a sound no voice makes".into());
         }
@@ -892,6 +920,9 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         encoder.finish().map_err(Fail::Output)?;
     } else {
         // Ctrl-C stops the decode and the mix too (#576).
+        sounds
+            .load_files(&interrupt::caught)
+            .map_err(Fail::Output)?;
         let bed = match &soundtrack {
             Some(s) => Some(
                 s.decode(mix::RATE, &interrupt::caught)
@@ -1260,8 +1291,10 @@ struct Join {
 }
 
 fn cmd_check(rest: &[String]) -> Result<(), Fail> {
-    let c = parse(rest, &["count", "from", "to", "all", "sweep"])?;
+    let c = parse(rest, &["count", "from", "to", "all", "sweep", "sounds"])?;
     let (path, source) = c.source().map_err(usage)?;
+    // The sound map a render would get, so its names are not reported.
+    let sound_map = sound_map(&c)?;
     // Small frames: a check is about whether the movie works, not how it looks.
     let opts = c.options(Scale::Width(320)).map_err(usage)?;
     let load_started = Instant::now();
@@ -1850,19 +1883,48 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
             if joins_passed == 1 { "its reel" } else { "their reels" }
         ));
     }
+    // The names of the step's sounds and the cues that neither the map
+    // (`--sounds`) nor a built-in voice makes.
     let unknown: Vec<String> = sounds
         .keys()
-        .filter(|n| psanim::voice::info(n).is_none())
+        .chain(meta.cues.iter().map(|c| &c.name))
+        .filter(|n| psanim::voice::info(n).is_none() && !sound_map.entries.contains_key(*n))
         .map(|n| format!("/{n}"))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect();
     if !unknown.is_empty() {
         warnings.push(format!(
-            "the movie sounds {}, which no built-in voice is, so `render` stops there: the voices are {}",
+            "the movie sounds {}, which no built-in voice is{}, so `render` stops there unless its --sounds map names {}: the voices are {}",
             unknown.join(" "),
+            if sound_map.entries.is_empty() {
+                ""
+            } else {
+                " and the --sounds map does not name"
+            },
+            if unknown.len() == 1 { "it" } else { "them" },
             psanim::voice::names()
                 .map(|n| format!("/{n}"))
                 .collect::<Vec<_>>()
                 .join(" ")
+        ));
+    }
+    let late: Vec<String> = meta
+        .cues
+        .iter()
+        .filter(|c| c.t >= meta.duration)
+        .map(|c| format!("/{} at {} s", c.name, c.t))
+        .collect();
+    if !late.is_empty() {
+        warnings.push(format!(
+            "{} at or after the end ({} s), so never heard: {}",
+            if late.len() == 1 {
+                "a cue is"
+            } else {
+                "cues are"
+            },
+            meta.duration,
+            late.join(", ")
         ));
     }
     if sounds_dropped > 0 {
@@ -2064,6 +2126,20 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     }
     for n in &notes {
         outln!("  note: {n}");
+    }
+    if !meta.cues.is_empty() {
+        let mut by_name: BTreeMap<&str, u64> = BTreeMap::new();
+        for c in &meta.cues {
+            *by_name.entry(c.name.as_str()).or_insert(0) += 1;
+        }
+        outln!(
+            "  cues: {}",
+            by_name
+                .iter()
+                .map(|(name, n)| format!("/{name} {n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     if !sounds.is_empty() {
         outln!(
