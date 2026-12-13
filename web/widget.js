@@ -65,6 +65,9 @@
 //            without it. The page's first user gesture (a click or a key
 //            anywhere on it) starts the sound, as the browsers' autoplay
 //            rule wants; the sounds of frames before it are dropped.
+//   volume   the sounds' volume, 0 to 1 (default 0.6, the macOS host's);
+//            out of range is clamped, anything else is the default.
+//            Changing it changes the sounds playing too.
 //
 // Inputs, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
@@ -100,6 +103,7 @@
 //              fetched and decoded once, played at the sound's /Gain and
 //              /Pan instead of the built-in voice of that name (or as a
 //              new name). A name in neither is silent, with a warning.
+//   widget.volume  the `volume` attribute, as a number (0 to 1)
 //   widget.soundStats  { played, dropped, afterPictureMeanMs,
 //              afterPictureMaxMs, jitterMeanMs, jitterMaxMs, baseLatency,
 //              outputLatency }, or null while sound is off
@@ -124,14 +128,31 @@ import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
  * page's gesture finds it loaded (Safari starts sound only within it). */
 let soundModule = null;
-let contextLoaded = null; // audio-context.js, once loaded: a gesture can resume the context at once
 function soundOuts() {
-  // The context's module first, alone: it is tiny, so a gesture that comes
-  // while sound-out.js loads most likely finds it (and a page without
-  // sound never needs it).
-  import("./audio-context.js").then((m) => (contextLoaded = m), () => {});
   soundModule ??= import("./sound-out.js");
   return soundModule;
+}
+
+/** The page's AudioContext, made or resumed now, within a gesture, even
+ * while sound-out.js still loads: Safari starts a context only within one.
+ * It is kept where audio-context.js keeps it (its CONTEXT_SLOT, with the
+ * same options), so the sound out and the audio feed take this one; a page
+ * without sound never loads that module, so it is not imported here. */
+const CONTEXT_SLOT = Symbol.for("psanim.audioContext");
+const CONTEXT_OPTIONS = { latencyHint: "interactive" };
+function resumePageContext() {
+  try {
+    globalThis[CONTEXT_SLOT] ??= new AudioContext(CONTEXT_OPTIONS);
+    globalThis[CONTEXT_SLOT].resume().catch(() => {});
+  } catch { /* no Web Audio */ }
+}
+
+/** The `volume` attribute: 0 to 1, the default (VOLUME in sound-out.js, the
+ * macOS host's) when it is absent or not a number. */
+const DEFAULT_VOLUME = 0.6;
+function parseVolume(value) {
+  const v = value == null || String(value).trim() === "" ? NaN : Number(value);
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : DEFAULT_VOLUME;
 }
 
 /** Widgets whose sound waits for a gesture: a click or a key anywhere on
@@ -187,7 +208,7 @@ canvas { display: block; width: 100%; height: auto; }
 `;
 
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume"];
 
   constructor() {
     super();
@@ -426,6 +447,10 @@ export class PsAnimWidget extends HTMLElement {
       else this.#soundOn();
       return;
     }
+    if (name === "volume") {
+      this.soundOut?.setVolume(parseVolume(value));
+      return;
+    }
     if (name === "audio") {
       // A new source: listen to it at the next gesture (or now, if this
       // widget was listening already, the page having had its gesture).
@@ -529,6 +554,16 @@ export class PsAnimWidget extends HTMLElement {
     this.soundOut?.setFiles(this.soundFiles);
   }
 
+  /** The sounds' volume, 0 to 1: the `volume` attribute (default 0.6). */
+  get volume() {
+    return parseVolume(this.getAttribute("volume"));
+  }
+
+  set volume(v) {
+    if (v == null) this.removeAttribute("volume");
+    else this.setAttribute("volume", String(v));
+  }
+
   /** What the sound out has done (sound-out.js `report`), or null while
    * sound is off. */
   get soundStats() {
@@ -546,7 +581,7 @@ export class PsAnimWidget extends HTMLElement {
     awaitGesture(this.soundGesture, true);
     soundOuts().then(({ SoundOut }) => {
       if (want !== this.soundWant || this.soundOut || !this.isConnected || !this.hasAttribute("sound")) return;
-      this.soundOut = new SoundOut();
+      this.soundOut = new SoundOut({ volume: this.volume });
       this.soundOut.setFiles(this.soundFiles);
       this.soundEpoch++;
       this.soundDriver = null;
@@ -562,15 +597,15 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   /** From a gesture (or once the page has had one): let the context run.
-   * A gesture while sound-out.js still loads resumes the page's context
-   * there and then (Safari allows it only within the gesture), and the
-   * sound out starts on it once loaded. */
+   * A gesture while sound-out.js still loads makes or resumes the page's
+   * context there and then (Safari allows it only within the gesture), and
+   * the sound out starts on it once loaded. */
   #startSound() {
     const out = this.soundOut;
     if (!out) {
       if (this.soundWant && this.hasAttribute("sound")) {
         this.gestureEarly = true;
-        try { contextLoaded?.audioContext().resume().catch(() => {}); } catch { /* no Web Audio */ }
+        resumePageContext();
       }
       return;
     }

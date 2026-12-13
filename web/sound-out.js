@@ -38,7 +38,8 @@ import { voiceKey } from "./widget-core.js";
 export const STALE_AFTER = 0.25;
 /** At most this many sounds play at once. */
 export const MAX_VOICES = 32;
-/** The widget's mix gain (the macOS host's default `volume`). */
+/** The widget's mix gain by default (the macOS host's default `volume`;
+ * the widget's `volume` attribute sets it, widget.js DEFAULT_VOLUME). */
 export const VOLUME = 0.6;
 
 /**
@@ -138,6 +139,22 @@ export class SoundOut {
       ? Promise.resolve()
       : ctx.resume().catch(() => {});
     return done;
+  }
+
+  /** The widget's volume, 0 to 1, for its sounds from now and those
+   * playing (a short glide on a running context, so the change does not
+   * click). */
+  setVolume(v) {
+    this.volume = clamp(Number(v), 0, 1);
+    if (!Number.isFinite(this.volume)) this.volume = VOLUME;
+    const g = this.out?.gain;
+    if (!g) return;
+    if (typeof g.setTargetAtTime === "function" && this.running) {
+      g.cancelScheduledValues?.(this.ctx.currentTime);
+      g.setTargetAtTime(this.volume, this.ctx.currentTime, 0.01);
+    } else {
+      g.value = this.volume;
+    }
   }
 
   /** The `sounds` map: a sound's name to a file's URL, used instead of the

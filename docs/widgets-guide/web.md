@@ -263,12 +263,18 @@ the `sound` attribute; without it the widget is silent:
   warning in the console.
 - Browsers start sound only after a click or a key, so nothing sounds
   until the page's first one (anywhere on the page, not only on the
-  widget); the sounds before it are dropped, not saved up.
+  widget); the sounds before it are dropped, not saved up. A click that
+  comes while the sound's scripts are still loading starts it too
+  (checked in Chromium and WebKit, not yet in Safari).
 - Each sound starts with the picture its tick drew, or up to one frame
   after it, never before; sounds of one frame keep their spacing. One
   that comes more than 0.25 s late (the frame drawn on waking, after the
-  tab was hidden) is dropped, and at most 32 sound at once. The mix is at
-  0.6, the macOS host's default volume.
+  tab was hidden) is dropped, and at most 32 sound at once.
+- The `volume` attribute (or `widget.volume`) sets the widget's volume, 0
+  to 1, for every sound it makes, those playing included; 0.6 without it,
+  the macOS host's default. A value out of range is clamped, one that is
+  not a number is the default. `<psanim-widget src="metronome.ps" sound
+  volume="0.3">`
 - `widget.soundStats` counts what it played and dropped, and how long after
   its picture each sound starts. `web/test/sound.html` is a metronome to
   try it with.
@@ -464,7 +470,9 @@ inside the page, not heard. `scripts/browser_smoke.mjs` checks a
 frame's sounds to the sample in an `OfflineAudioContext` in Playwright's
 Chromium and WebKit, and in Chromium the metronome
 (`web/test/sound.html`) on the page's thread and in a Worker
-([Audio](../audio.md#sound-out-design-notes) has the numbers). **Not run:
+([Audio](../audio.md#sound-out-design-notes) has the numbers). In
+Chromium and WebKit it also checks a first click made while the sound's
+scripts are still loading, and the `volume` attribute (#579). **Not run:
 Firefox, Safari, and anyone listening.**
 
 The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a
