@@ -540,24 +540,40 @@ for a dissolve; otherwise the audience sees two of it.
 
 ### Parallax
 
-Depth from one number: draw each layer under its own camera, offset by a
-fraction of the travel. Far layers move less, are dimmer, and can be
-`blurred`.
+Depth from one number: `p { ... } parallax`, right under the camera, runs
+a layer that moves the share p of the camera's travel (and of its zoom).
+1 is the world, a far range of hills 0.2 or so, 0 stays in the frame (a
+sun), a foreground above 1. Draw the farthest first; far layers can also be
+paler and `blurred`. Inside a layer, `visiblebox` is the part of that layer
+in view, so a layer as wide as the journey draws only the columns on screen.
 
 ```postscript
-/travel 0 4 /sine-inout tween 900 mul def            % how far the camera has gone
-[ [0.15 0.28 0.36 0.48 60] [0.45 0.18 0.24 0.34 110] [1.0 0.09 0.11 0.16 170] ] {
-  aload pop /top exch def /b exch def /g exch def /r exch def /depth exch def
-  gsave
-    travel depth mul neg 0 translate                 % far layers (small depth) slide less
-    r g b setrgbcolor
-    0 1 30 { /i exch def
-      i 120 mul 0 moveto
-      i 120 mul 60 add  top [i depth] hash01 60 mul add  lineto
-      i 120 mul 120 add 0 lineto closepath fill
-    } for
-  grestore
-} forall
+% pitch proc tiles: run proc with i for every column of that pitch the frame
+% shows, and one more either side, so each layer draws only what is in view
+/tiles {
+  /tp exch def /tw exch def
+  visiblebox aload pop pop exch pop                  % x w
+  1 index tw div floor cvi 1 sub                     % x w i0
+  3 1 roll add tw div ceiling cvi                    % i0 i1
+  1 exch /tp load for
+} def
+0.66 0.80 0.93 backdrop                              % sky: frame coordinates
+gsave
+  0 4 /sine-inout tween dup 320 1200 between 180  3 -1 roll 1 1.15 between  0  camera
+  0 { 1 0.95 0.78 setrgbcolor 470 260 30 0 360 arc fill } parallax         % the sun: fixed
+  0.25 { 0.60 0.67 0.82 setrgbcolor 200 { /i exch def                     % far mountains
+    i 200 mul -100 moveto  i 200 mul 100 add 190 [i 1] hash01 90 mul add lineto
+    i 200 mul 200 add -100 lineto fill } tiles } parallax
+  0.45 { 0.42 0.62 0.47 setrgbcolor 150 { /i exch def                     % hills
+    i 150 mul 75 add 55 70 [i 2] hash01 30 mul add 0 360 arc fill
+    i 150 mul -200 151 230 rectfill } tiles } parallax
+  0.55 0.43 0.30 setrgbcolor 100 { /i exch def                            % the world: ground, posts
+    i 100 mul -300 101 370 rectfill
+    0.35 0.26 0.18 setrgbcolor i 100 mul 40 add 70 8 56 rectfill
+    0.55 0.43 0.30 setrgbcolor } tiles
+  1.5 { 0.10 0.22 0.13 setrgbcolor 240 { /i exch def                     % near bushes
+    [i 3] hash01 0.65 lt { i 240 mul [i 4] hash01 120 mul add 25 60 0 360 arc fill } if } tiles } parallax
+grestore
 ```
 
 ## Keyframes

@@ -574,7 +574,8 @@ how often they came up:
   recipe in `modes.md` does it by hand);
 - a gradient shorthand without loading artkit;
 - radial repetition (`n { } around`), a disc primitive;
-- a parallax camera and "visible world rectangle" for culling;
+- a parallax camera and "visible world rectangle" for culling (since
+  built: `parallax` and `visiblebox`, #15 and #29);
 - velocity-continuous keyframes;
 - per-contour morphing (a paper fold reads as a blob);
 - canvas checkpoints cached on disk, so iterating on the end of a
