@@ -328,25 +328,27 @@ cbfont
 } for
 
 % ---- drawing ------------------------------------------------------------------
-% box tail-side  cbubblepath -    the bubble and, if side is 1 or -1, its tail
+% box tail-side  cbubblepath -    the bubble and, if side is not 0, its tail: on the
+% right if side is above 0, on the left if below, the size of a full one at 1 or -1
 /cbubblepath {
   8 dict begin
     /b-s exch def aload pop /b-h exch def /b-w exch def /b-y exch def /b-x exch def
+    /b-k b-s abs def
     newpath
     [ b-x b-y b-w b-h ] b-h 2 div 18 min roundpath
     b-s 0 ne {
       b-s 0 gt { b-x b-w add } { b-x } ifelse /b-e exch def
       % drawn the way round the bubble goes, so the two shapes add up and do not cancel
       b-s 0 gt {
-        b-e 15 sub b-y 7 add moveto
-        b-e 12 sub b-y 1 add  b-e 5 sub b-y  b-e 2 add b-y 0.5 sub curveto
-        b-e 6 add b-y 1 sub  b-e 8 add b-y 4 sub  b-e 9 add b-y 5 sub curveto
-        b-e 4 add b-y 2.5 add  b-e 0.5 add b-y 8 add  b-e 2 sub b-y 14 add curveto
+        b-e 15 b-k mul sub b-y 7 b-k mul add moveto
+        b-e 12 b-k mul sub b-y 1 b-k mul add  b-e 5 b-k mul sub b-y  b-e 2 b-k mul add b-y 0.5 b-k mul sub curveto
+        b-e 6 b-k mul add b-y 1 b-k mul sub  b-e 8 b-k mul add b-y 4 b-k mul sub  b-e 9 b-k mul add b-y 5 b-k mul sub curveto
+        b-e 4 b-k mul add b-y 2.5 b-k mul add  b-e 0.5 b-k mul add b-y 8 b-k mul add  b-e 2 b-k mul sub b-y 14 b-k mul add curveto
       } {
-        b-e 2 add b-y 14 add moveto
-        b-e 0.5 sub b-y 8 add  b-e 4 sub b-y 2.5 add  b-e 9 sub b-y 5 sub curveto
-        b-e 8 sub b-y 4 sub  b-e 6 sub b-y 1 sub  b-e 2 sub b-y 0.5 sub curveto
-        b-e 5 add b-y  b-e 12 add b-y 1 add  b-e 15 add b-y 7 add curveto
+        b-e 2 b-k mul add b-y 14 b-k mul add moveto
+        b-e 0.5 b-k mul sub b-y 8 b-k mul add  b-e 4 b-k mul sub b-y 2.5 b-k mul add  b-e 9 b-k mul sub b-y 5 b-k mul sub curveto
+        b-e 8 b-k mul sub b-y 4 b-k mul sub  b-e 6 b-k mul sub b-y 1 b-k mul sub  b-e 2 b-k mul sub b-y 0.5 b-k mul sub curveto
+        b-e 5 b-k mul add b-y  b-e 12 b-k mul add b-y 1 b-k mul add  b-e 15 b-k mul add b-y 7 b-k mul add curveto
       } ifelse
       closepath
     } if
@@ -375,15 +377,33 @@ cbfont
     cy0 f-top sub /f-y exch def              % top edge of the bubble, in y up
     f-me { clistr f-vw sub } { cthemx } ifelse /f-x exch def
     [ f-x f-y f-vh sub f-vw f-vh ] /f-box exch def
-    f-m /Tail get { f-me { 1 } { -1 } ifelse } { 0 } ifelse /f-side exch def
+    % growing in, it is faint and its tail small until it is a line of text high
+    /f-gk f-vh cdh div 1 min def
+    f-m /Tail get { f-me { f-gk } { f-gk neg } ifelse } { 0 } ifelse /f-side exch def
+    % with no dots before it, it grows in whole from its tail's corner
+    /f-pop f-m /Dots get not f-m /Big get not and f-a1 1 lt and def
     f-m /Big get { 1 f-a1 3 mul sub 0 max } { 1 } ifelse /f-ba exch def
     f-m /EdT known f-m /GoneT known or {
       f-m cdims /f-d exch def /f-e exch def pop /f-cw exch def
       f-a1 0.35 gt { 1 f-d sub } { f-ba } ifelse /f-ba exch def
     } { /f-d 0 def /f-e 0 def } ifelse
+    /f-ba f-ba f-gk mul def
     f-m cimageq { f-y cimh 6 add sub } { f-y } ifelse /f-ty exch def   % the top of the words
     f-ba 0 gt {
       gsave
+        f-pop {
+          % drawn at its full size, scaled by how far it has come, about the corner
+          % under its tail; these names hold until the end below
+          8 dict begin
+            f-me { clistr } { cthemx } ifelse f-y f-vh sub /f-ay exch def /f-ax exch def
+            f-ax f-ay translate f-a1 dup scale f-ax neg f-ay neg translate
+            f-m cdims pop pop /f-vh exch def /f-vw exch def
+            /f-y f-ay f-vh add def
+            f-me { clistr f-vw sub } { cthemx } ifelse /f-x exch def
+            [ f-x f-y f-vh sub f-vw f-vh ] /f-box exch def
+            f-m /Tail get { f-me { 1 } { -1 } ifelse } { 0 } ifelse /f-side exch def
+            f-m cimageq { f-y cimh 6 add sub } { f-y } ifelse /f-ty exch def
+        } if
         f-me { /me } { /them } ifelse f-ba cca
         f-box f-side cbubblepath fill
         f-box f-side cbubblepath clip newpath
@@ -427,6 +447,7 @@ cbfont
             } if
           } for
         } if
+        f-pop { end } if
       grestore
     } if
     % deleted: an outline where it was, and a note that says so
@@ -687,9 +708,14 @@ cbfont
     /cfr [ cmsgs { cstate } forall ] def
     /coff ccur 16 add clistt clistb sub sub 0 max def
     /cy0 clistt coff add def
+    % someone is typing while their dots show: from when they start until the dots
+    % fade into the message (the first of them, if the next has already started)
     /ctyping false def
-    cmsgs { dup cthemq 1 index /Dots get and 1 index /T0 get now le and 1 index /T1 get now gt and
-            { /ctyping true def dup /From get /cwho exch def } if pop } forall
+    0 1 cn 1 sub {
+      /i exch def cmsgs i get
+      ctyping not 1 index cthemq and 1 index /Dots get and 1 index /T0 get now le and cfr i get 3 get 0.35 lt and
+        { /ctyping true def dup /From get /cwho exch def } if pop
+    } for
 
     gsave
       [ cbez clistb csw clistt clistb sub ] boxpath clip newpath
