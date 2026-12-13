@@ -73,6 +73,7 @@ fn synthesize(name: &str, opts: &SoundOpts, rate: u32) -> Result<Vec<f32>, Strin
         length: opts.length,
         from: opts.from,
         hold: opts.hold,
+        seed: opts.seed,
     };
     voice::render(name, &o, rate).map_err(|e| format!("/{name}: {e}"))
 }
@@ -84,13 +85,19 @@ const CACHE_SAMPLES: usize = 16 << 20;
 
 /// A sound's name and the options its samples depend on (not `/Gain` or
 /// `/Pan`, which the mix applies), as a key for samples made once.
-type Key = (String, [u64; 4]);
+type Key = (String, [u64; 5]);
 
 fn key(name: &str, o: &SoundOpts) -> Key {
     let bits = |v: Option<f64>| v.map_or(u64::MAX, f64::to_bits);
     (
         name.to_string(),
-        [bits(o.pitch), bits(o.length), bits(o.from), bits(o.hold)],
+        [
+            bits(o.pitch),
+            bits(o.length),
+            bits(o.from),
+            bits(o.hold),
+            bits(o.seed),
+        ],
     )
 }
 
@@ -439,6 +446,43 @@ mod tests {
         assert!(out[2 * 23_999].abs() < 1e-3 && out[2 * 23_999 + 1].abs() < 1e-3);
         // Under the ceiling the mix is the plain sum, untouched.
         assert!(out.iter().all(|v| v.abs() <= CEILING));
+    }
+
+    #[test]
+    fn each_seed_is_its_own_noise_in_the_mix() {
+        // Two clicks with other seeds, at other times: each is made with
+        // its own seed (the cache keys on it), so neither is the other.
+        let seeded = |k: f64| SoundOpts {
+            seed: Some(k),
+            pan: Some(-1.0),
+            ..SoundOpts::default()
+        };
+        let mut m = Mix::default();
+        m.take(
+            Sounds {
+                list: vec![
+                    sound(0.0, "click", seeded(1.0), false),
+                    sound(0.1, "click", seeded(2.0), false),
+                ],
+                dropped: 0,
+            },
+            |t| t,
+        )
+        .unwrap();
+        let out = m.render(0.2, None).unwrap();
+        let made = |k: f64| -> Vec<f32> {
+            let o = VoiceOptions {
+                seed: Some(k),
+                ..VoiceOptions::default()
+            };
+            psanim::voice::render("click", &o, RATE).unwrap()
+        };
+        let (one, two) = (made(1.0), made(2.0));
+        assert_ne!(one, two);
+        let left =
+            |at: usize, len: usize| -> Vec<f32> { (at..at + len).map(|i| out[2 * i]).collect() };
+        assert_eq!(left(0, one.len()), one);
+        assert_eq!(left(4_800, two.len()), two);
     }
 
     #[test]

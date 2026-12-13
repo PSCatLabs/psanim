@@ -506,8 +506,9 @@ a moment inside a pure component needs #74 first, as #194 does.
 ### What a sound is
 
 A name and options: `/Gain` 0 to 1, `/Pitch` 20 to 20000 Hz, `/Length`
-0.02 to 10 s, `/Pan` -1 to 1, and for `glide` `/From` (20 to 20000 Hz)
-and `/Hold` (0 to 10 s, with `/Length` at most 10 in all): the built-in
+0.02 to 10 s, `/Pan` -1 to 1, for `glide` `/From` (20 to 20000 Hz)
+and `/Hold` (0 to 10 s, with `/Length` at most 10 in all), and for the
+voices made of noise `/Seed` (a whole number, 0 to 2147483647): the built-in
 voices' own keys and ranges (`crate::voice`), so a step can say anything
 a voice can make. Names resolve in order:
 
@@ -561,21 +562,21 @@ second.
 
 | Voice | Keys | What it is (defaults in brackets) |
 |---|---|---|
-| `click` | `/Gain` | a dry 12 ms click: a burst of high-passed noise, for a button or a switch |
-| `tick` | `/Gain` `/Pitch` | a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock |
-| `thud` | `/Gain` `/Pitch` | a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact |
-| `knock` | `/Gain` `/Pitch` | a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s |
-| `pluck` | `/Gain` `/Pitch` `/Length` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner |
+| `click` | `/Gain` `/Seed` | a dry 12 ms click: a burst of high-passed noise, for a button or a switch |
+| `tick` | `/Gain` `/Pitch` `/Seed` | a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock |
+| `thud` | `/Gain` `/Pitch` `/Seed` | a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact |
+| `knock` | `/Gain` `/Pitch` `/Seed` | a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s |
+| `pluck` | `/Gain` `/Pitch` `/Length` `/Seed` | a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner, and above about 4 kHz (at 44.1 or 48 kHz) it is a burst of under 20 ms, not a note |
 | `chime` | `/Gain` `/Pitch` `/Length` | a bell of three partials of /Pitch (880 Hz) ringing for /Length (1.8 s), for an arrival |
 | `tone` | `/Gain` `/Pitch` `/Length` | a sine at /Pitch (440 Hz) held for /Length (0.4 s), for a value heard as pitch |
 | `glide` | `/Gain` `/Pitch` `/Length` `/From` `/Hold` | a sine rising evenly in pitch from /From (an octave below) to /Pitch (440 Hz) over /Length (0.9 s), then holding /Pitch for /Hold (0 s); with a hold, the rise is quieter |
-| `whoosh` | `/Gain` `/Pitch` `/Length` | pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving |
+| `whoosh` | `/Gain` `/Pitch` `/Length` `/Seed` | pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving |
 
 The options are a JSON object with these keys, each a number: `Gain` 0
 to 1, `Pitch` and `From` 20 Hz up to just under half the rate (0.45 of
 it), `Length` 0.02 to 10 s, `Hold` 0 to 10 s (`Length` plus `Hold` at
-most 10). `Pan` is accepted and ignored: where a sound sits is the
-host's mix. A key a voice does not read is ignored, whatever its
+most 10), `Seed` a whole number 0 to 2147483647. `Pan` is accepted and
+ignored: where a sound sits is the host's mix. A key a voice does not read is ignored, whatever its
 value, so a host can pass a movie's options on as they are; a key not
 in that list, a value out of range for a key the voice reads, an
 unknown voice or a rate out of range is an error.
@@ -585,9 +586,36 @@ rises from the axis's pitch and holds its bar's note (`barsound.ps`).
 The thud, tick, whoosh, chime, tone and glide are the demo's
 `cue_demo.py` recipes; `click`, `knock` (the modes of a struck wooden
 bar) and `pluck` (Karplus-Strong, its all-pass tuned at the note itself,
-measured within 3 cents up to 2 kHz; above a few kHz the string's own
-damping leaves a short burst more than a note) are new. Noise comes from a fixed seed, so every
-`thud` is the same `thud`.
+measured within 3 cents up to 2 kHz) are new.
+
+**A high `pluck` is a burst, not a note** (#569). Each time round the
+string loses a little to the average of two neighbours that makes it a
+string, more the higher the note, and a note goes round /Pitch times a
+second, so high notes die much sooner than /Length says. Measured with
+the default /Length 1, the time from the loudest moment until the sound
+(its level over 1 ms) first falls 20 dB below it: at 44.1 and 48 kHz
+about 75 ms at 2 kHz, 30 ms at 3 kHz, 12 to 15 ms at 4 kHz and 8 to 14
+ms above, a tick with a pitch rather than a note. The loss goes with
+/Pitch over the sample rate, so at a lower rate it starts lower: at
+22.05 kHz a 2 kHz pluck falls 20 dB in 23 ms, and at 8 kHz a 1 kHz one
+in 20 ms. For a ringing note above about 2 kHz use `chime` or `tone`.
+
+**Noise and `/Seed`.** `click`, `tick`, `thud`, `knock`, `pluck` and
+`whoosh` are made with noise (`click` and `whoosh` all of it; the strike
+of `tick`, `thud` and `knock`; the string's first shape in `pluck`). The
+noise comes from a fixed seed, so every `thud` is the same `thud`, as a
+sample would be. `/Seed` picks another noise: a whole number from 0 to
+2147483647, where 0 (the default) is the voice's own, and the same seed
+gives the same sound to the bit. Every seed has the same peak (the
+voice's level) and the same recipe; the detail moves, so a run of
+sounds with seeds 1, 2, 3 is one thing heard again, not a loop of one
+sample. Measured at 48 kHz over seeds 0 to 9: the loudness (RMS) of
+`click` and `pluck` moves by up to 4 dB and of the others by 2 dB or
+less, and the spectrum's centre by under 10% (`pluck`, whose string
+starts from the noise, by up to 35%); `thud` and `knock` change least,
+their noise being only the strike. `chime`, `tone`
+and `glide` have no noise and ignore it. The OSC message (below) does
+not carry `/Seed`.
 
 **The same to the bit everywhere.** The voices use only `+ - * /`,
 `floor` and bit operations on `f64`, which IEEE 754 rounds alike on

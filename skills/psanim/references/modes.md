@@ -65,7 +65,11 @@ whatever *it* changes is rolled back as usual.
   run made, by name, and `psanim render` mixes them into the film
   (`docs/cli.md`, "Sounds a movie makes"); `psanim voice thud` writes
   one voice to a WAV to hear it. A step that will sound later must not
-  say `stepsettled` meanwhile.
+  say `stepsettled` meanwhile. Each `/click`, `/tick`, `/thud`, `/knock`,
+  `/pluck` or `/whoosh` is the same noise every time; give `/Seed n` (a
+  whole number) to vary repeats, from a small set such as a ball's
+  index or a count mod 8 (each seed is made and kept once per host).
+  A `/pluck` above about 2 kHz dies fast, and from 4 kHz is a burst.
 - No motion blur.
 - **Iteration cost.** Every CLI invocation starts from tick 0, so `psanim
   frame --at 20` simulates twenty seconds before it draws, and a sheet of

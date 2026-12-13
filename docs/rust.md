@@ -216,7 +216,7 @@ psanim_close(h);
   out"). `Movie::take_sounds()` returns what the ticks said since the
   last call, oldest first: each `Sound` has the tick's time `t`, the
   `name`, the `opts` given (`/Gain`, `/Pitch`, `/Length`, `/Pan`, `/From`,
-  `/Hold`) and
+  `/Hold`, `/Seed`) and
   `catchup`, true for a tick run only to catch up (again after a seek
   back, or by the first or a backward frame to reach the frame one
   interval before it: `render --from`, a host that starts late), which a

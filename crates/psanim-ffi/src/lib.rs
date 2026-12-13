@@ -1500,7 +1500,7 @@ fn set_voice_error(message: &str) {
 /// starting at the first sample, the same to the bit on every platform
 /// and in the browser build. `opts_json` is null, empty, or a JSON object
 /// (`{"Gain":0.5,"Pitch":660}`; keys `Gain`, `Pitch`, `Length`, `Pan`,
-/// `From`, `Hold`). Writes the sample count to `len` and returns a buffer
+/// `From`, `Hold`, `Seed`). Writes the sample count to `len` and returns a buffer
 /// to free with [`psanim_voice_free`]; null on an error (an unknown name, a
 /// bad option or rate), with `len` 0 and the reason in
 /// [`psanim_voice_error`]. Needs no handle and runs no PostScript.
