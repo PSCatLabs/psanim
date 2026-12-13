@@ -37,6 +37,11 @@ translucent washes and glazes come out as they would painted in one go.
 - **The schedule is written as a hand would work**: a cursor `t` moves on
   by each stroke's length and a small gap, so the strokes can be
   reordered or retimed without touching the others.
+- **`/Cache /harbour`** on every `/along` with `/Reveal` and every
+  `/sweep`: the plan draws each such stroke whole once with
+  `cachedlayer` and puts its pixels down through the band or front from
+  then on, live and kept alike (#394). Before it, every frame built each
+  stroke in progress whole again for the part that shows.
 - **Overlay**: a ring at `painttip`, where the brush is, and the title
   (pktype `face`, pkmotion `enters`).
 
@@ -51,9 +56,12 @@ ran):
   25 and 60.
 - **Nothing vanishes.** `psanim check --all` at `--fps 24` and `--fps
   60` finds no pop in any pair of frames.
-- **Cost** (`psanim bench --count 1260`): median 2.6 ms a frame, mean
-  13.3, p95 84, max 112: a frame pays for the strokes in progress, each
-  drawn whole under its band, and for those kept on its step.
+- **Cost** (`psanim bench --count 1260`): before `/Cache`, median 2.6 ms
+  a frame, mean 13.3, p95 84, max 112: a frame paid for the strokes in
+  progress, each drawn whole under its band. With it (#394; Apple M4,
+  load average about 3): median 0.17 ms, mean 0.81, p95 2.7; leaving the
+  strokes in progress out altogether (a wrong picture, the floor) gives
+  a mean of 0.61.
 - **Render** (`NOGIF=1 scripts/build_gallery.sh evening-harbour`): 1260
   frames in 19.4 s on one thread (persistent movies render in order),
   1.4 MB MP4.

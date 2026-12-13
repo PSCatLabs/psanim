@@ -20,6 +20,9 @@
 %     underpainting, the far shore and the sail, each washed in behind
 %     a moving front. /soak: the sun and its
 %     haze, faint washes laid one over another.
+%   - /Cache on the /along and /sweep strokes: each is drawn whole once
+%     (`cachedlayer`) and its pixels put down through the band or front
+%     every frame after, in the overlay and on the kept canvas alike.
 %   - The brush (a ring at `painttip`) and the title are in `overlay`.
 %   - `--param oneshot=1` paints the finished board on frame 0 from the
 %     same plan: the reference the last frame is compared with.
@@ -67,7 +70,7 @@
 /gap 0.12 def
 /brushed { % {path} width {paint} dur ->
   /b-dur exch def /b-paint exch def /b-w exch def /b-path exch def
-  << /At t /For b-dur /Path /b-path load /Reveal b-w /Ease /sine-inout
+  << /At t /For b-dur /Path /b-path load /Reveal b-w /Ease /sine-inout /Cache /harbour
      /Paint [ /pop cvx /b-paint load /exec cvx ] cvx >> addstroke
   /t t b-dur add gap add def
 } def
@@ -86,7 +89,7 @@
 
 % The underpainting: sky and sea blocked in thin, swept down the board,
 % with a wash over it for the paper's grain.
-<< /Kind /sweep /At t /For 2.2 /Across [740 -20] /Axis /y /Seed 11 /Ease /sine-inout
+<< /Kind /sweep /Cache /harbour /At t /For 2.2 /Across [740 -20] /Axis /y /Seed 11 /Ease /sine-inout
    /Paint { pop
      horizon 740 [c-gold c-peach c-rose c-violet c-zenith c-zenith] colourramp
      horizon -20 [c-sea2 c-sea c-sea c-dark] colourramp
@@ -136,7 +139,7 @@
   470 horizon 16 add 540 horizon 20 add 620 horizon 6 add curveto
   700 horizon 2 sub 1000 horizon 4 add 1290 horizon 10 add curveto
   1290 horizon 14 sub lineto -10 horizon 14 sub lineto closepath } def
-<< /Kind /sweep /At t /For 2.2 /Across [-10 1290] /Seed 71 /Ease /sine-inout
+<< /Kind /sweep /Cache /harbour /At t /For 2.2 /Across [-10 1290] /Seed 71 /Ease /sine-inout
    /Paint { pop c-shore rgb shore
      << /Alpha 0.85 /Layers 2 /Wet 2 /Bloom 0.2 /Grain 0.4 /Seed 71 >> pkwash
      c-shore2 rgb newpath -10 horizon 4 add moveto 150 horizon 40 add 290 horizon 40 add 420 horizon 16 add curveto
@@ -191,7 +194,7 @@
 8 { c-dark rgb << /Width 3.6 /Taper 0.3 /Waver 0.2 /Depletion 0 >> pkliner } 0.6 brushed
 { bx 26 add by 22 add moveto bx 114 add by 18 add lineto }
 8 { c-dark rgb << /Width 3 /Taper 0.2 /Waver 0.2 /Depletion 0 >> pkliner } 0.4 brushed
-<< /Kind /sweep /At t /For 1.3 /Across [by 14 add by 202 add] /Axis /y /Seed 81 /Ease /sine-inout
+<< /Kind /sweep /Cache /harbour /At t /For 1.3 /Across [by 14 add by 202 add] /Axis /y /Seed 81 /Ease /sine-inout
    /Paint { pop c-sail rgb sail << /Alpha 0.9 /Layers 2 /Wet 3 /Bloom 0.2 /Grain 0.5 /Seed 81 >> pkwash
      c-peach rgb newpath bx 98 add by 30 add moveto bx 96 add by 176 add lineto
      << /Width 10 /Bristles 10 /BristleWidth 1.2 /Load 0.5 /Dropout 0.5 >> pkdry } >> addstroke
