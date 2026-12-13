@@ -25,7 +25,7 @@ pub(crate) const MAX_PASSES: i64 = 1_000;
 const KINDS: &[&str] = &["along", "sweep", "soak"];
 const KEYS: &[&str] = &[
     "Kind", "At", "For", "Until", "Seed", "Paint", "Path", "Reveal", "Across", "Axis", "Passes",
-    "Ease",
+    "Ease", "Cache",
 ];
 
 const ALONG: i64 = 0;
@@ -272,6 +272,35 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
             )?;
         }
     }
+    // /Cache: the stroke's whole picture (/Paint given 1) kept as pixels by
+    // `cachedlayer`, keyed [Cache k]. Only where /Paint is given 1 whatever
+    // the stroke's progress: an /along with /Reveal, and a /sweep.
+    let cache = match get("Cache") {
+        None | Some(Value::Null) => Value::Null,
+        Some(c) => {
+            let kept = match kind {
+                ALONG => reveal > 0.0,
+                SWEEP => true,
+                _ => false,
+            };
+            if !kept {
+                return Err(at(
+                    "Cache",
+                    "is for an /along with /Reveal or a /sweep, whose /Paint draws the whole stroke (given 1): a stroke that grows with u, or a soak's passes, has no one picture to keep",
+                ));
+            }
+            if !cache_key(c) {
+                return Err(at(
+                    "Cache",
+                    &format!(
+                        "is {}: a name, string or number (or an array of them) that names this plan; the stroke's index is added to it, and the two are `cachedlayer`'s key",
+                        show(c)
+                    ),
+                ));
+            }
+            c.clone()
+        }
+    };
     let ease = match get("Ease") {
         None => Value::Null,
         Some(Value::Name(n)) if crate::ease::ease(n, 0.5).is_some() => Value::Name(n.clone()),
@@ -304,6 +333,7 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
     put("Axis", Value::Name(axis.into()));
     put("Passes", Value::Int(passes));
     put("Ease", ease);
+    put("Cache", cache);
     Ok(Checked {
         dict,
         kind,
@@ -311,6 +341,16 @@ fn check_stroke(k: usize, v: &Value) -> Result<Checked, String> {
         t1,
         passes,
     })
+}
+
+/// What `cachedlayer` takes as (part of) a key: a number, name, string or
+/// boolean, or an array of them.
+fn cache_key(v: &Value) -> bool {
+    match v {
+        Value::Int(_) | Value::Real(_) | Value::Name(_) | Value::String(_) | Value::Bool(_) => true,
+        Value::Array(a) => a.iter().all(cache_key),
+        _ => false,
+    }
 }
 
 fn type_word(v: &Value) -> &'static str {

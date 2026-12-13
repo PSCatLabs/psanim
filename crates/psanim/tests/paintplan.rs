@@ -263,6 +263,18 @@ fn errors_name_the_stroke_and_the_field() {
             "<< /At 3 /Until 2 /Path { } /Paint { pop } >>",
             "stroke 1: /Until is 2",
         ),
+        (
+            "<< /At 0 /For 1 /Path { } /Paint { pop } /Cache /p >>",
+            "stroke 1: /Cache is for an /along with /Reveal or a /sweep",
+        ),
+        (
+            "<< /Kind /soak /At 0 /For 1 /Passes 3 /Paint { pop } /Cache /p >>",
+            "stroke 1: /Cache is for an /along with /Reveal or a /sweep",
+        ),
+        (
+            "<< /At 0 /For 1 /Path { } /Reveal 4 /Paint { pop } /Cache { } >>",
+            "stroke 1: /Cache is a procedure",
+        ),
     ];
     for (bad, want) in cases {
         let e = error_of(&format!("{ok} {bad}"));
@@ -577,6 +589,81 @@ fn a_plan_in_a_component_drawn_onto_a_kept_canvas_is_an_error() {
     let src = src.replace("/scene {", "/scene { } def /overlay {");
     let mut m = Movie::load(&src, &Options::default()).unwrap();
     m.render_at(1.0).unwrap();
+}
+
+/// PLAN with its sweep and its revealed stroke kept by `cachedlayer`
+/// (/Cache): their whole pictures are drawn once and put down after.
+fn cached_plan() -> String {
+    let src = PLAN
+        .replace(
+            "<< /Kind /sweep /At 0.5",
+            "<< /Kind /sweep /Cache /t /At 0.5",
+        )
+        .replace("/Reveal 9", "/Reveal 9 /Cache [/t 2]");
+    assert_ne!(src, PLAN);
+    src
+}
+
+fn cached(fps: Option<f64>, oneshot: bool, budget: Option<usize>) -> Movie {
+    let mut params = std::collections::BTreeMap::new();
+    if oneshot {
+        params.insert("oneshot".to_string(), Param::Number(1.0));
+    }
+    let mut m = Movie::load(
+        &cached_plan(),
+        &Options {
+            fps,
+            params,
+            ..Options::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    if let Some(b) = budget {
+        m.set_layer_cache_bytes(b);
+    }
+    m
+}
+
+/// With /Cache the plan keeps its promises: the last frame is the board
+/// painted in one go (kept, live and `paintall` all put the same pixels
+/// down), no stroke loses ink between frames, and a frame is the same
+/// however it is reached: played, sought cold, in reverse, or with nothing
+/// kept. The pictures are kept: later frames hit.
+#[test]
+fn a_cached_plan_keeps_every_promise_and_is_kept() {
+    let board = last(&mut cached(None, true, None));
+    for fps in [None, Some(24.0), Some(60.0)] {
+        let mut m = cached(fps, false, None);
+        let mut prev: Option<Vec<i32>> = None;
+        let mut frames = Vec::new();
+        for k in 0..m.meta().frames {
+            let px = m.render_frame(k).unwrap().premultiplied.to_vec();
+            let d = darkness(&px);
+            if let Some(p) = &prev {
+                let lost = d.iter().zip(p).filter(|(a, b)| *a < *b).count();
+                assert_eq!(lost, 0, "frame {k} at --fps {fps:?} lost ink");
+            }
+            prev = Some(d);
+            frames.push(px);
+        }
+        assert_eq!(
+            frames.last().unwrap(),
+            &board,
+            "last frame at --fps {fps:?}"
+        );
+        let stats = m.layer_cache_stats();
+        assert!(stats.hits > 20 && stats.entries >= 2, "{stats:?}");
+        if fps.is_none() {
+            let mut cold = cached(fps, false, None);
+            let mut none = cached(fps, false, Some(0));
+            for k in [60, 3, 44, 27, 74, 0, 45, 46, 41, 89] {
+                let want = &frames[k as usize][..];
+                assert_eq!(cold.render_frame(k).unwrap().premultiplied, want, "{k}");
+                assert_eq!(none.render_frame(k).unwrap().premultiplied, want, "{k}");
+            }
+            assert_eq!(none.layer_cache_stats().entries, 0);
+        }
+    }
 }
 
 /// Evening Harbour's last frame against its board painted in one go

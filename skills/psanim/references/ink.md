@@ -212,6 +212,7 @@ A stroke is a dictionary:
 | | `/soak` | `/Passes n`: n passes laid one over another, evenly over its time, `/Paint` given (k+1)/n for pass k: a bloom that soaks outward, a glaze built up |
 | `/Seed` | integer | given to `srand` just before `/Path` and `/Paint` (pass k of a soak: Seed + k), which pins every paintkit preset; default the stroke's index + 1. pkwash and pkpaper take their own `/Seed` |
 | `/Ease` | name or `{ u -> u }` | paces an `/along` or a `/sweep` |
+| `/Cache` | a name (or string, number, array) | an `/along` with `/Reveal`, or a `/sweep`: the whole stroke is drawn once with `cachedlayer`, keyed `[c k]` (`k` the stroke's index), and its pixels put down through the band or the front from then on |
 | lower case | anything | yours, kept: `plan /Strokes get k get /colour get` |
 
 `plan painttip` leaves `x y angle k true` while a stroke is being drawn
@@ -231,6 +232,17 @@ is 0: how long the stroke takes, in seconds, more than 0`.
   up to `u`, and for the units kept on its step; finished strokes cost
   nothing. Choosing them is a binary search and a pass over the plan's
   times, native.
+- **`/Cache` for a stroke shown through a band or a front.** Its `/Paint`
+  is given 1 every frame, so the same whole stroke is built every frame
+  for the part that shows. With `/Cache /myplan` it is built once and
+  kept as pixels (`cachedlayer`, above), live, kept and in `paintall`
+  alike, so the last frame is still the board painted in one go. Evening
+  Harbour's frames got about three times cheaper. The cost: a stroke put down
+  from a layer rounds a few levels differently from one drawn straight
+  on the canvas (a visible change to review, not a byte-identical one),
+  and rand is where it was before the stroke's `/Paint`, not after.
+  Give each plan in a movie its own name: the key is that name and the
+  stroke's index.
 - In a pure movie the same calls work, at the cost of repainting every
   finished stroke each frame: call `paintkept` then `paintlive` in
   `scene`. So does a component (components.md): its plan runs on its
