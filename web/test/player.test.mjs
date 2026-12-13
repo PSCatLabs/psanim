@@ -94,22 +94,28 @@ test("the player renders in a Worker and sends the pointer with each frame", asy
   assert.ok("mousey" in last.signals && "mousedown" in last.signals);
 });
 
+/** Run `f` with `new Date()` (no arguments) giving the local time `at`:
+ * the wall clock frozen, so a test of it cannot straddle midnight or a
+ * daylight-saving change. `Date.now` and every other use stay real (the
+ * waits time out on it). */
+async function frozenDate(at, f) {
+  const Real = globalThis.Date;
+  const fixed = at.getTime();
+  globalThis.Date = class extends Real {
+    constructor(...a) { if (a.length === 0) super(fixed); else super(...a); }
+  };
+  try { return await f(); } finally { globalThis.Date = Real; }
+}
+
 test("the player sets the wall clock's signals, clock and weektime, with each frame (#78)", async () => {
   const { p, worker } = await player();
-  const before = Date.now();
-  await p.seek(1);
+  // Sunday 13 December 2026, half a second before midnight: the last moment of psanim's week.
+  const at = new Date(2026, 11, 13, 23, 59, 59, 500);
+  assert.equal(at.getDay(), 0);
+  await frozenDate(at, () => p.seek(1));
   const { clock, weektime } = worker.frames.at(-1).signals;
-  const d = new Date(before);
-  const midnight = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
-  assert.ok((clock >= midnight - 1 || d.getDate() !== new Date().getDate()) && clock < 86400, `clock ${clock}`);
-  // The same moment, a whole number of days on from Monday 00:00.
-  // (Rounded before its range is checked: a Sunday's 6 can come out a hair over.)
-  const days = (weektime - clock) / 86400;
-  assert.ok(Math.abs(days - Math.round(days)) < 1e-9, `weektime ${weektime}, clock ${clock}`);
-  const day = Math.round(days);
-  // Read just before the frame: a frame drawn across midnight is a day on.
-  const after = new Date();
-  assert.ok(day === (d.getDay() + 6) % 7 || day === (after.getDay() + 6) % 7, `day ${day}`);
+  assert.equal(clock, 86399.5);
+  assert.equal(weektime, 6 * 86400 + 86399.5);
 });
 
 test("what the program printed is a psanim-print event, setup and frames", async () => {

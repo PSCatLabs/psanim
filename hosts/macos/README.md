@@ -162,7 +162,7 @@ A feed:
 
 | Key | Meaning |
 |---|---|
-| `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. `system`: the machine's `metric`, below. `audio`: sound, analyzed into the audio contract's signals ("The audio feed" below). `file`: a JSON-lines file another program appends to, tailed ("The agent visualizer" below). |
+| `feed` | `clock`: local seconds since midnight, set before every frame (`clock` and `weektime` are set anyway; this sets another name). `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. `system`: the machine's `metric`, below. `audio`: sound, analyzed into the audio contract's signals ("The audio feed" below). `file`: a JSON-lines file another program appends to, tailed ("The agent visualizer" below). |
 | `command`, `cwd` | The command line and its working directory. |
 | `url`, `path` | The endpoint (http or https only), and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). Bodies over 1 MB are refused. |
 | `every` | Seconds between polls (default 60, a `system` feed 1; 1 to 86400, a `system` feed from 0.25). A poll still running when the next is due is not overlapped. |
@@ -241,8 +241,15 @@ widget that reads one, give each such feed `"record": false`. The engine keeps u
 readings a signal; the host gives a movie its 300-reading window again
 after ten times that many, which starts each track afresh at that size.
 
-The clock signal `clock` is always set, as the web element sets it; a
-`clock` feed under another name sets that name too.
+The wall clock's two signals are always set before every frame, as the
+web elements set them, from one reading of the time: `clock` (local
+seconds since midnight, with the fraction) and `weektime` (local seconds
+since Monday 00:00, what `weektime` reads outside a playlist and in a
+playlist's scenes with `/Clock /signal`). A `clock` feed under another
+name sets that name too, to `clock`'s value. A signal named `weektime`
+in the widget's `signals` replaces the wall clock's, from the start (no
+wall-clock value before its first reading), as a page's own `weektime`
+signal does on the web.
 
 A failed poll (a non-zero exit, a timeout, an HTTP error, text with no
 mapping) keeps the signal's last value, prints the reason to stderr, and

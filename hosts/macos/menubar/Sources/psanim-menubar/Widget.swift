@@ -47,6 +47,8 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var pollers: [FeedPoller] = []
     private var systemPollers: [SystemPoller] = []
     private let clockNames: [String]
+    /// The signal names the config declares (a feed named `weektime` replaces the wall clock's).
+    private let declaredSignals: [String]
     /// Readings of the recorded signals, given to each movie with their times.
     private var log = SignalLog()
     /// The signals that are recorded rather than set (a `cores` feed adds one per core).
@@ -80,6 +82,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             bar = nil
         }
         clockNames = config.signals.filter { $0.value.feed == .clock }.map(\.key)
+        declaredSignals = Array(config.signals.keys)
         super.init()
         var system: [Double: [(name: String, feed: FeedConfig)]] = [:]
         for (name, feed) in config.signals.sorted(by: { $0.key < $1.key }) {
@@ -202,7 +205,7 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     func tick(now: CFTimeInterval) {
         let elapsed = now - t0
-        let sig = frameSignals(signals, clockNames: clockNames)
+        let sig = frameSignals(signals, clockNames: clockNames, declared: declaredSignals)
         let txt = texts.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
         // The waveform banks, made once a tick and only if a surface draws.
         var waveMade = false

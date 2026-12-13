@@ -277,9 +277,9 @@ measurement, and room, contrast and font weight move it.
     the element has a `seek(time)` method). The rounds are then found from
     Monday 00:00 whenever the page opened, and the loop wraps at the week's
     end, once, with a cut. For the tiles give the playlist `/Clock
-    /signal`: `<psanim-player>` and `<psanim-widget>` set the `weektime`
-    signal (local seconds since Monday 00:00) before each frame they
-    draw, and a page that drives the engine itself sets it the same way
+    /signal`: `<psanim-player>`, `<psanim-widget>` and the macOS host set
+    the `weektime` signal (local seconds since Monday 00:00) before each
+    frame they draw, and a page that drives the engine itself sets it the same way
     (`engine.setSignal("weektime", secondsSinceMonday)`).
 - **What does not loop.** Anything that reads the real time of day (a
   clock) shows the same minute each time the file loops: a rendered
