@@ -324,3 +324,173 @@ fn a_programs_own_transition_and_a_lunchtime_offset() {
     let sat_noon = 5.0 * 86_400.0 + 12.0 * 3600.0;
     assert_eq!(printed(&mut m, sat_noon + 2.0), "[/a 3.0]");
 }
+
+#[test]
+fn a_later_entry_can_continue_a_scene() {
+    let body = |cont: &str| {
+        format!(
+            "{}{}/show [ [2 /a] [1 /dissolve] [2 /b] [1 /dissolve] [2 /a << {cont} >>] [1 /dissolve] ] << >> playlist
+             /scene {{ /show << >> place }} def",
+            probe("a"),
+            probe("b")
+        )
+    };
+    // A round of 9 s: a 0..3, b 3..6, a again 6..9 (each with its hand-over).
+    let mut m = load(&body("/Continue true"));
+    // The first a's clip ran 4 s (a second in, two held, a second out), so
+    // the second picks up at 4 as its hand-over begins.
+    assert_eq!(printed(&mut m, 0.5), "[/a 1.5]");
+    assert_eq!(printed(&mut m, 5.5), "[/b 3.5]\n[/a 4.5]");
+    assert_eq!(printed(&mut m, 7.0), "[/a 6.0]");
+    // The next round's first a starts again, as every round does.
+    assert_eq!(printed(&mut m, 8.5), "[/a 7.5]\n[/a 0.5]");
+    // By default it starts again.
+    let mut m = load(&body(""));
+    assert_eq!(printed(&mut m, 7.0), "[/a 2.0]");
+    assert!(load_err(&body("/Continue 1")).contains("/Continue is true or false"));
+}
+
+#[test]
+fn a_scheduled_week_hands_over_at_the_wrap() {
+    let src = format!(
+        "{}{}/show [ [3 /a] [1 /dissolve] [2 /b << /From 9 /To 17 >>] [1 /dissolve] ] << >> playlist
+         << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+         /scene {{ /show << >> place }} def",
+        probe("a"),
+        probe("b")
+    );
+    let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    // Monday 00:00: a alone, its clock a hand-over (1 s) ahead.
+    assert_eq!(printed(&mut m, 0.25), "[/a 1.25]");
+    // The week's last hand-over ends at the wrap and goes to that a, with the
+    // clock it has at time 0.
+    let end = printed(&mut m, 604_800.0 - 0.25);
+    assert!(end.ends_with("[/a 0.75]"), "{end}");
+    // Week two is week one again.
+    assert_eq!(printed(&mut m, 604_800.25), "[/a 1.25]");
+}
+
+#[test]
+fn weektime_wraps_at_the_week() {
+    let src = "/clock << /Size [10 10] /Duration 100 /Scene { weektime == } >> component
+        /show [ [10 /clock] ] << /Day /sun /Time (23:59:59) >> playlist
+        << /Size [20 10] /Duration 10 >> animation
+        /scene { /show << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap();
+    assert_eq!(printed(&mut m, 0.5), "604799.5");
+    assert_eq!(printed(&mut m, 2.0), "1.0");
+}
+
+/// A week from Monday 00:00 of a (3 + 1) and b (5 + 1), with c (`hc` + 1)
+/// only on Sundays: Monday to Saturday tile into 10 s rounds, and Sunday's
+/// rounds of 11 + `hc` leave the week's last round 86400 mod that long.
+fn sunday_week(hc: f64) -> Movie {
+    let src = format!(
+        "{}{}{}/show [ [3 /a] [1 /dissolve] [5 /b] [1 /dissolve] [{hc} /c << /Days /sun >>] [1 /dissolve] ] << >> playlist
+         << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+         /scene {{ /show << >> place }} def",
+        probe("a"),
+        probe("b"),
+        probe("c")
+    );
+    Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn the_weeks_last_round_is_fitted_to_the_wrap() {
+    const W: f64 = 604_800.0;
+    // A 12 s last round (c holds 6.25): a, then b, which keeps more than half
+    // its hold where c would keep 1 s of its 6.25; c is left out. b is on from
+    // 4 s in and holds 7 s, then hands over to Monday's a, whose clock at the
+    // wrap is a hand-over (1 s), as at time 0.
+    let mut m = sunday_week(6.25);
+    assert_eq!(printed(&mut m, W - 12.0 + 0.5), "[/a 1.5]");
+    assert_eq!(printed(&mut m, W - 3.0), "[/b 6.0]");
+    assert_eq!(printed(&mut m, W - 0.5), "[/b 8.5]\n[/a 0.5]");
+    assert_eq!(printed(&mut m, 0.5), "[/a 1.5]");
+    // 2 s (c holds 2): a cannot keep half its 3 s, and nothing else fits, so
+    // a holds what is left, 1 s, and hands over as usual.
+    let mut m = sunday_week(2.0);
+    assert_eq!(printed(&mut m, W - 1.5), "[/a 1.5]");
+    assert_eq!(printed(&mut m, W - 0.5), "[/a 2.5]\n[/a 0.5]");
+    // 0.75 s (c holds 1.25): shorter than a's hand-over, which is sped up to
+    // it; the incoming a still reaches its time-0 clock at the wrap.
+    let mut m = sunday_week(1.25);
+    assert_eq!(printed(&mut m, W - 0.25), "[/a 1.5]\n[/a 0.75]");
+    assert_eq!(printed(&mut m, 0.25), "[/a 1.25]");
+}
+
+#[test]
+fn a_procedure_scene_can_continue_too() {
+    // The same procedure object twice, and a lone procedure that continues
+    // nothing (it starts at 0).
+    let mut m = load(
+        "/p { [ /p now ] == } def
+         /show [ [2 /p load] [1 /dissolve] [2 { [ /q now ] == } << /Continue true >>] [1 /dissolve]
+                 [2 /p load << /Continue true >>] [1 /dissolve] ] << >> playlist
+         /scene { /show << >> place } def",
+    );
+    assert_eq!(printed(&mut m, 4.0), "[/q 2.0]");
+    assert_eq!(printed(&mut m, 7.0), "[/p 6.0]");
+}
+
+#[test]
+fn the_incoming_scenes_loop_matches_across_the_wrap() {
+    // Hand-overs of different lengths (1, 2 and 3 s; c only on Sundays): the
+    // week's last hand-over is not as long as the one Monday's a was given,
+    // yet a's `turns` angle, which closes over its window, runs on unbroken.
+    let src = "/a { [ /a 1 turns ] == } def /b { } def /c { } def
+        /show [ [3 /a] [1 /dissolve] [5 /b] [2 /dissolve] [0.5 /c << /Days /sun >>] [3 /dissolve] ] << >> playlist
+        << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+        /scene { /show << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let angle = |m: &mut Movie, t: f64| -> f64 {
+        let out = printed(m, t);
+        let line = out
+            .lines()
+            .rfind(|l| l.starts_with("[/a"))
+            .unwrap_or_else(|| panic!("{out}"));
+        line.trim_matches(|c| c == '[' || c == ']')
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let before = angle(&mut m, 604_800.0 - 0.01);
+    let after = angle(&mut m, 0.01);
+    // 0.02 s of a 6 s window is 1.2 degrees.
+    assert!((after - before - 1.2).abs() < 0.01, "{before} then {after}");
+}
+
+#[test]
+fn a_fitted_first_scene_keeps_the_window_it_was_previewed_in() {
+    // Holds 3, 5 and 2 (c only on Sundays), a second of dissolve after each:
+    // the week's last round starts at 604798 with a, fitted to 2 s. The round
+    // before previewed a in its whole 5 s window, so its angle runs on.
+    let src = "/a { [ /a 1 turns ] == } def /b { } def /c { } def
+        /show [ [3 /a] [1 /dissolve] [5 /b] [1 /dissolve] [2 /c << /Days /sun >>] [1 /dissolve] ] << >> playlist
+        << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+        /scene { /show << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let angle = |m: &mut Movie, t: f64| -> f64 {
+        let out = printed(m, t);
+        let line = out
+            .lines()
+            .rfind(|l| l.starts_with("[/a"))
+            .unwrap_or_else(|| panic!("{out}"));
+        line.trim_matches(|c| c == '[' || c == ']')
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let before = angle(&mut m, 604_798.0 - 0.01);
+    let after = angle(&mut m, 604_798.0 + 0.01);
+    // 0.02 s of a 5 s window is 1.44 degrees.
+    assert!(
+        (after - before - 1.44).abs() < 0.01,
+        "{before} then {after}"
+    );
+}

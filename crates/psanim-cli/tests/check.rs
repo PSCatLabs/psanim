@@ -644,6 +644,11 @@ fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
         warnings.len() == 1 && warnings[0].contains("its /TypeFloor"),
         "{warnings:?}"
     );
+    // A declared floor may be a room's, well over 3%: the advice is the floor.
+    assert!(
+        warnings[0].contains("to the floor or over") && !warnings[0].contains("3%"),
+        "{warnings:?}"
+    );
     // A bleed elsewhere in the film does not excuse this one.
     let warnings = check(
         "bleed_elsewhere",
