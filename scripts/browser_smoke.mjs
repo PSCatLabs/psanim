@@ -1360,16 +1360,16 @@ w.source = ${JSON.stringify(WORDS_SOURCE)};
       // have held 1.5 s (those, and any change before then, are not).
       await page.waitForFunction(() => document.getElementById("w").words?.said === "Deploy running", null, { timeout: 10000 });
       await page.evaluate(() => document.getElementById("w").setText("state", "finished"));
-      await page.waitForFunction(() => document.getElementById("w").shadowRoot.querySelector(".said").textContent === "Deploy finished", null, { timeout: 8000 });
+      await page.waitForFunction(() => document.getElementById("w").shadowRoot.querySelector(".said").textContent === "finished", null, { timeout: 8000 });
       if (name === "chromium") {
         const nodes = await ax();
-        if (!nodes.some((n) => n.live === "polite" && n.text.startsWith("Deploy finished"))) {
+        if (!nodes.some((n) => n.live === "polite" && n.text.startsWith("finished"))) {
           throw new Error(`the announcement is not in a polite live region: ${JSON.stringify(nodes.filter((n) => n.live))}`);
         }
         tree += ", and the announcement in a polite live region";
       }
       if (problems.length) throw new Error(problems.join(" | "));
-      out.push({ name: check, ok: true, note: `image "Deploy status"; read "Deploy running"; announced "Deploy finished"${tree}` });
+      out.push({ name: check, ok: true, note: `image "Deploy status"; read "Deploy running"; announced "finished" (the words that changed)${tree}` });
     } catch (e) {
       out.push({ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] });
     }

@@ -34,6 +34,34 @@ export function secondsSinceMonday(d = new Date()) {
   return ((d.getDay() + 6) % 7) * 86400 + secondsSinceMidnight(d);
 }
 
+/** What to announce when the words a widget shows go from `before` to
+ * `after` (#688): the words that changed, where that is well defined,
+ * else all of `after`. Words are split at spaces. Kept from the start and
+ * the end alike, the run between is what changed ("CPU 67 %" to "CPU 70 %"
+ * says "70"; a chat's new message between the old ones and the footer
+ * says the message); a list that scrolled on, its end now its start, says
+ * what came in at the end. A change that only took words away, or that
+ * shares no word at either end, says all of `after`. */
+export function changedWords(before, after) {
+  const a = before ? before.split(" ") : [];
+  const b = after ? after.split(" ") : [];
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  if (p + s > 0) {
+    const run = b.slice(p, b.length - s);
+    return run.length ? run.join(" ") : after;
+  }
+  // Scrolled: the longest end of `before` that starts `after`.
+  for (let k = Math.min(a.length, b.length - 1); k > 0; k--) {
+    let same = true;
+    for (let i = 0; i < k && same; i++) same = a[a.length - k + i] === b[i];
+    if (same) return b.slice(k).join(" ");
+  }
+  return after;
+}
+
 /** The wall-clock signals both elements set before every frame:
  * [["clock", s], ["weektime", s]], read from one `Date`. */
 export function clockSignals(d = new Date()) {

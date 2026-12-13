@@ -527,6 +527,18 @@ A widget tells a screen reader what it shows, with nothing to set up:
   announced, only read when asked. The words a widget shows until they
   first hold that long are not announced, so a page of widgets does not
   talk over itself as it opens.
+- **Only what changed is said**, where that is clear: the words between
+  those that stayed at the start and at the end ("CPU 67 %" to "CPU 70 %"
+  says "70"; a chat's new message between the old ones says the message),
+  or, for a list that scrolled on, what came in at its end. A change that
+  only took words away, or that kept none at either end, says all the
+  words.
+- **A loop says each change once.** Words the widget has already shown
+  long enough to announce are not announced again until the page gives it
+  an input: `setSignal`, `setText` or `event` with something new, a press
+  or a key. A credits roll or a chat that loops is announced on its first
+  round only, while a status the page sets from "failed" back to "passed"
+  says "passed" again. Opening another movie starts afresh.
 
 Some pictures have characters but no words to read. A split-flap board or
 an odometer draws each character on its own, overprinted and clipped to

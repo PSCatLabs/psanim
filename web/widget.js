@@ -85,7 +85,11 @@
 // strings it draws, in drawing order: engine.frameText) are read with it,
 // at most once a second, and a change to them is announced, politely, once
 // it has held for 1.5 s: a counter or a clock that changes every frame is
-// read when asked, never announced. The words a movie shows until they
+// read when asked, never announced. Only the words that changed are said
+// where that is clear (a new number between a label and its unit, a line
+// added). Words already announced are not announced again until the page
+// gives the widget an input (setSignal, setText, event, a press or a key),
+// so a looping movie says each change once. The words a movie shows until they
 // first hold that long are not announced. A movie whose characters are a picture (a split-flap board, an
 // odometer), a persistent movie, and one that draws no text give the name
 // only; `alt` gives words of the page's own. widget.shownText has them.
@@ -152,7 +156,7 @@
 // when no region holds it).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings, fillsBox, clockSignals } from "./widget-core.js";
+import { pointerReadings, fillsBox, clockSignals, changedWords } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
@@ -248,6 +252,9 @@ const TEXT_SETTLE_MS = 1500;
 /** An announcement is taken out again after this long (ms), so the words
  * are not read twice when the page is read through. */
 const TEXT_ANNOUNCED_MS = 10000;
+/** At most this many words a widget has settled on are remembered, so
+ * that a loop does not announce them again (#688). */
+const TEXT_REMEMBERED = 64;
 
 export class PsAnimWidget extends HTMLElement {
   static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume", "sounds", "alt"];
@@ -264,7 +271,7 @@ export class PsAnimWidget extends HTMLElement {
     // The host's own role and name, as defaults a page's role and
     // aria-label attributes win over (where the browser has them).
     try { this.internals = this.attachInternals?.() ?? null; } catch { this.internals = null; }
-    this.words = { now: "", since: 0, shown: null, shownAt: -Infinity, said: null, timer: 0 };
+    this.words = { now: "", since: 0, shown: null, shownAt: -Infinity, said: null, timer: 0, heard: new Set() };
     this.err = root.querySelector(".err");
     this.listenNote = root.querySelector(".listen");
     this.feed = null;               // the audio feed, once it listens (audio-feed.js)
@@ -354,9 +361,13 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   /** Give a screen reader the words shown (at most every TEXT_EVERY_MS),
-   * and announce a change once it has held TEXT_SETTLE_MS. The words a
-   * movie shows until they first hold that long are not announced, only
-   * read when asked; nor is a change to no words. Not with `alt`. */
+   * and announce a change once it has held TEXT_SETTLE_MS: only what
+   * changed (changedWords). The words a movie shows until they first hold
+   * that long are not announced, only read when asked; nor is a change to
+   * no words. Words the widget has already settled on are not announced
+   * again until the page gives it an input (#688): a looping title card
+   * says each line once, while a status the page sets back to "passed"
+   * says it again. Not with `alt`. */
   #speak(now) {
     if (this.hasAttribute("alt")) return;
     const w = this.words;
@@ -367,12 +378,24 @@ export class PsAnimWidget extends HTMLElement {
     }
     if (w.now !== w.said && now - w.since >= TEXT_SETTLE_MS) {
       const first = w.said == null;
+      const before = w.said;
       w.said = w.now;
-      if (first || !w.now) return;
-      this.saidNote.textContent = w.now;
+      if (!w.now) return;
+      const again = w.heard.has(w.now);
+      if (!again) {
+        if (w.heard.size >= TEXT_REMEMBERED) w.heard.delete(w.heard.values().next().value);
+        w.heard.add(w.now);
+      }
+      if (first || again) return;
+      this.saidNote.textContent = changedWords(before, w.now);
       clearTimeout(w.timer);
       w.timer = setTimeout(() => this.#unsay(), TEXT_ANNOUNCED_MS);
     }
+  }
+
+  /** The page gave an input: words heard before may mean something new. */
+  #inputChanged() {
+    this.words.heard.clear();
   }
 
   #unsay() {
@@ -383,7 +406,7 @@ export class PsAnimWidget extends HTMLElement {
   /** A new movie: no words heard from it yet, and its first are not announced. */
   #wordsAfresh() {
     this.#unsay();
-    this.words = { now: "", since: performance.now(), shown: null, shownAt: -Infinity, said: null, timer: 0 };
+    this.words = { now: "", since: performance.now(), shown: null, shownAt: -Infinity, said: null, timer: 0, heard: new Set() };
     this.wordsNote.textContent = "";
   }
 
@@ -680,6 +703,7 @@ export class PsAnimWidget extends HTMLElement {
   setSignal(name, value) {
     if (this.signals.get(name) === value) return;
     this.signals.set(name, value);
+    this.#inputChanged();
     this.dirty = true;
   }
 
@@ -695,6 +719,7 @@ export class PsAnimWidget extends HTMLElement {
       this.texts.set(name, value);
       this.textClears.delete(name);
     }
+    this.#inputChanged();
     this.dirty = true;
   }
 
@@ -809,6 +834,7 @@ export class PsAnimWidget extends HTMLElement {
   #push(name) {
     if (!this.meta || !this.driver) return undefined;
     this.eventNames.add(name);
+    this.#inputChanged();
     // Wrap first, so clearing the last time round cannot take this event.
     const elapsed = this.#elapsed();
     const t = this.#movieTime(elapsed);
