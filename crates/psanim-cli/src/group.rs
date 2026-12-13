@@ -18,6 +18,11 @@
 //!   child, still suspended, and the call fails (#585): run without a job,
 //!   a cancel or the time limit would stop psanim alone and leave the
 //!   ffmpeg it started running.
+//!
+//! `render` puts its own ffmpeg in a Job Object as well (`prepare_job`,
+//! `job_or_none`; Windows only, #495), for an ffmpeg on PATH that is a
+//! launcher running the real one. There a refused job is not an error:
+//! ffmpeg runs without one, as before.
 
 use std::process::{Child, Command};
 
@@ -79,6 +84,40 @@ fn attach_with(
     }
 }
 
+/// A Job Object for a child that runs whether or not the system makes one
+/// (Windows): `render` puts its ffmpeg in one, so that killing an ffmpeg
+/// that is a launcher reaches the real ffmpeg it started (#495). The child
+/// was spawned after [`prepare_job`]. Unlike [`attach`], a refusal does
+/// not fail the call: the child runs without a job, as it did before, and
+/// a kill reaches it alone.
+#[cfg(windows)]
+pub fn job_or_none(child: &Child) -> Option<windows::Job> {
+    job_or_none_with(child, windows::Job::holding)
+}
+
+/// `job_or_none`, with the job made by `holding` (a test's stand-in fails).
+#[cfg(windows)]
+fn job_or_none_with(
+    child: &Child,
+    holding: impl FnOnce(&Child) -> std::io::Result<windows::Job>,
+) -> Option<windows::Job> {
+    let job = holding(child).ok();
+    // Let it run in either case: never left suspended.
+    windows::resume(child);
+    job
+}
+
+/// Before spawning a child for [`job_or_none`]: create it suspended, so it
+/// starts nothing before it is in the job. Its process group is left as
+/// it is.
+#[cfg(windows)]
+pub fn prepare_job(cmd: &mut Command) {
+    std::os::windows::process::CommandExt::creation_flags(
+        cmd,
+        windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
+    );
+}
+
 impl Group {
     /// Kill the child and what it started, then reap the child.
     pub fn kill(&self, child: &mut Child) {
@@ -101,7 +140,7 @@ impl Group {
 }
 
 #[cfg(windows)]
-mod windows {
+pub mod windows {
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
@@ -193,7 +232,7 @@ mod windows {
 }
 
 #[cfg(all(test, windows))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
@@ -214,7 +253,7 @@ mod tests {
     }
 
     /// PowerShell's answer to one expression, trimmed.
-    fn powershell(expr: &str) -> String {
+    pub(crate) fn powershell(expr: &str) -> String {
         let out = Command::new("powershell.exe")
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", expr])
             .output()
@@ -223,7 +262,7 @@ mod tests {
     }
 
     /// The process id of the ping `parent` started, once it has.
-    fn ping_of(parent: u32) -> String {
+    pub(crate) fn ping_of(parent: u32) -> String {
         let started = Instant::now();
         loop {
             let id = powershell(&format!(
@@ -240,7 +279,7 @@ mod tests {
         }
     }
 
-    fn running(pid: &str) -> bool {
+    pub(crate) fn running(pid: &str) -> bool {
         powershell(&format!(
             "if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ 'yes' }} else {{ 'no' }}"
         )) == "yes"
@@ -322,5 +361,28 @@ mod tests {
             "@(Get-CimInstance Win32_Process -Filter \"ParentProcessId={pid} and Name='PING.EXE'\" -ErrorAction Stop).Count"
         ));
         assert_eq!(pings, "0", "cmd.exe {pid}: ping.exe processes");
+    }
+
+    /// A job the system will not make leaves the child running, not
+    /// suspended (`render`'s ffmpeg, #495): it starts its ping.
+    #[test]
+    fn a_child_with_no_job_runs_without_one() {
+        let mut cmd = Command::new("cmd.exe");
+        prepare_job(&mut cmd);
+        cmd.raw_arg("/d /c ping -n 120 127.0.0.1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().unwrap();
+        let job = job_or_none_with(&child, |_| {
+            Err(std::io::Error::other("refused by the test"))
+        });
+        assert!(job.is_none());
+        let ping = ping_of(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &ping])
+            .output();
     }
 }
