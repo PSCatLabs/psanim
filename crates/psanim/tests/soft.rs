@@ -277,3 +277,51 @@ fn a_motions_feather_grows_with_a_components_scale() {
     assert!(one >= 4, "{one}");
     assert!((two as f64 / one as f64 - 2.0).abs() < 0.5, "{one} {two}");
 }
+
+#[test]
+fn a_soft_wipe_enters_and_leaves_the_canvas_without_a_jump() {
+    // Black to white at 200 fps: no pixel changes by more than the moving
+    // ramp allows between two frames, at the canvas's edges included,
+    // where the edge comes on and goes off it.
+    for side in ["right", "left", "up", "down"] {
+        let mut m = Movie::load(
+            &format!(
+                "<< /Size [100 40] /Duration 3 /FPS 200 >> animation
+                 /scene {{ [ [2 {{ 0 0 0 backdrop }}] [1 /softwipe-{side}] [2 {{ 1 1 1 backdrop }}] ] reel }} def"
+            ),
+            &Options::default(),
+        )
+        .unwrap();
+        let mut prev = at(&mut m, 195).premultiplied;
+        for k in 196..406 {
+            let f = at(&mut m, k).premultiplied;
+            let jump = f
+                .iter()
+                .zip(&prev)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(jump <= 60, "{side}: frame {k} jumps by {jump}");
+            prev = f;
+        }
+        assert!(prev.iter().all(|v| *v == 255), "{side}: ends on white");
+    }
+}
+
+#[test]
+fn a_soft_wipe_fades_in_while_its_edge_is_still_off_the_canvas() {
+    // The first column brightens over the half feather the edge travels
+    // before it reaches the canvas (5 units here), not in the one unit
+    // after it does, as it would if only the mask on the canvas counted.
+    let mut m = Movie::load(
+        "<< /Size [100 40] /Duration 3 /FPS 200 >> animation
+         /scene { [ [2 { 0 0 0 backdrop }] [1 /softwipe-right] [2 { 1 1 1 backdrop }] ] reel } def",
+        &Options::default(),
+    )
+    .unwrap();
+    let rising = (200..300)
+        .map(|k| red(&at(&mut m, k), 0, 20))
+        .filter(|v| (1..120).contains(v))
+        .count();
+    assert!(rising >= 6, "the first column rises in {rising} frames");
+}

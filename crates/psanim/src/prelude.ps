@@ -471,24 +471,33 @@
   gsave rectclip exec grestore
 } bind def
 % A B u side .softwipe: A, then B through a feathered edge moving toward
-% side (/right /left /up /down), a tenth of the travel wide; the path
-% overshoots by the feather, so neither end shows the edge (#32).
+% side (/right /left /up /down), a tenth of the travel wide (#32). The edge
+% runs from a feather before the canvas to a feather past it. The mask is
+% painted on the canvas only, so while the edge is off it B is faded in
+% (k) or out to whole (t) instead: the wipe starts and ends without a jump.
 /.softwipe {
   exch /smooth ease exch
-  6 dict begin
+  8 dict begin
     /.d exch def /.e exch def
     /.l .d /right eq .d /left eq or { width } { height } ifelse def   % the travel
     /.f .l 0.1 mul def
     /.s .e .f 2 mul .l add mul .f sub def                             % the edge, from the start
+    /.k .s .f 2 div add .f 2 div 1 add div 0 1 clamp def               % on from a half feather off to 1 on
+    /.t .s .l 1 sub sub .f 2 div 1 add div 0 1 clamp def
+    /.s .s 1 .l 1 sub clamp def
     .d /right eq { .f neg  .f neg  .s .f add  height .f 2 mul add } if
     .d /left eq  { width .s sub  .f neg  .s .f add  height .f 2 mul add } if
     .d /up eq    { .f neg  .f neg  width .f 2 mul add  .s .f add } if
     .d /down eq  { .f neg  height .s sub  width .f 2 mul add  .s .f add } if
     .f unitscale mul                                                  % softclip's feather is in canvas units
-  end
-  7 -1 roll exec
+    .k .t
+  end                                     % A B x y w h f k t
+  9 -1 roll exec                          % B x y w h f k t
+  exch 7 2 roll                           % B t k x y w h f
   5 1 roll newpath 4 -2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath
-  exch softclip
+  [ exch 4 index /softclip cvx ] cvx      % B t k { f B softclip }
+  exch dup 1 ge { pop exec } { dup 0 gt { exch faded } { pop pop newpath } ifelse } ifelse
+  dup 0 gt { exch faded } { pop pop } ifelse
 } bind def
 /transitions 16 dict def
 transitions begin
