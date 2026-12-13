@@ -814,7 +814,12 @@ Mac), Safari (it would play aloud), and a person listening.
 `scripts/browser_smoke.mjs` checks the rule to the sample in an
 `OfflineAudioContext` (Chromium and WebKit: three ticks of one frame at
 samples 4800, 5600 and 6400 at 48 kHz, panned left, centre and right),
-and the metronome on both threads in Chromium (CI runs that one). A
+and the metronome on both threads in Chromium (CI runs that one). Until
+its click nothing of Playwright's runs in the page, whose `evaluate`
+gives the page user activation as a click would (#645): the page itself
+reports, on the console, no activation, no context, nothing played and
+four beats dropped, and after the click no more sounds play than the
+beats since it, and none of a tick offered before it. A
 first click that lands while `sound-out.js` and `audio-context.js` are
 still loading (the script holds both) makes the context within the click,
 and the metronome sounds from that one click, with no second (#579):
