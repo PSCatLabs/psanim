@@ -38,7 +38,7 @@ A cellular automaton that really runs: the Game of Life or another Life-like rul
 
 ## `/chat`: Chat
 
-A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, when a pause in seconds or a dictionary (/Typing /At /Time /React ...); the length of the movie follows it.
+A phone conversation of text messages: bubbles in two colours with tails, bouncing dots before each message, timestamps, delivered and read marks, reactions, emoji, and the list scrolling up as messages arrive. Its /Script is a list of [ sender (text) when ]: sender /me or /them, or a name for each person in a group chat; when a pause in seconds or a dictionary (/Typing /At /Time /React /Edit /Delete /Image ...); the length of the movie follows it.
 
 400x800, 16.5 s. `/x /chat component`, then `/x << /Box [..] >> place`.
 
@@ -53,6 +53,7 @@ A phone conversation of text messages: bubbles in two colours with tails, bounci
 | /Hold | `2.5` | seconds to rest on the finished conversation |
 | /Lead | `0.8` | seconds before the first message starts |
 | /Pace | `1` | speed of the default typing and pauses: 2 is twice as quick |
+| /People | `null` | null, or a group chat's people: << /ana (Ana) /ben << /Name (Ben) /Color [r g b] >> >>, each key a sender in /Script; a sender not given here is named from its key and coloured in turn |
 | /Receipts | `true` | Delivered, then Read, under my last message |
 | /Script | `[]` | [ sender (text) when ] per message: see the top of this file; empty shows a demo |
 | /Subtitle | `(online)` | under the name; "typing..." takes its place while they type |
