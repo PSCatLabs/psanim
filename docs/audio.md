@@ -819,10 +819,21 @@ its click nothing of Playwright's runs in the page, whose `evaluate`
 gives the page user activation as a click would (#645): the page itself
 reports, on the console, no activation, no context, nothing played and
 four beats dropped, and after the click no more sounds play than the
-beats since it, and none of a tick offered before it. A
+beats since it, and none of a tick offered before it. After the click
+its waits count beats, not seconds (#649): on a loaded machine the frames
+come slower, and a simulation's beats with them (89 frames and 5 beats in
+6 s, every one played, failed the old 6 s wait), so it waits for the first
+sound played (within 6 beats offered) and then judges windows of 12
+beats, at most 2 dropped in one. A window that dropped more while its
+frames came at under 20 a second was a stall of the machine (a
+persistent movie's beats keep the clock's pace while its frames lag, and
+the rule drops them stale, rightly), so the next is judged instead, up to
+three; a page that offers no beats at all fails after a wall-clock cap. A
 first click that lands while `sound-out.js` and `audio-context.js` are
 still loading (the script holds both) makes the context within the click,
-and the metronome sounds from that one click, with no second (#579):
+and the metronome sounds from that one click, with no second (#579);
+that check too runs nothing of Playwright's in the page before its click
+(#649), and waits for its first sound by beats:
 checked in Playwright's Chromium 159 (muted) and, with the metronome
 silent, its WebKit 27.2, whose context ran after the click. Neither
 browser holds a context to a gesture the way Safari does, so the Node

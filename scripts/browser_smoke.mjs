@@ -644,6 +644,14 @@ async function vizPageChecks(browser, url) {
             note: problems.length ? problems.join(" | ") : note }];
 }
 
+/** Wait (in Node, not the page) for one more of the page's console reports
+ * than `count()` gives now, up to 2 s: the state judged before a click is
+ * then one the page reported after whatever ran before (#649). */
+async function nextReport(count) {
+  const n = count();
+  for (let i = 0; i < 40 && count() === n; i++) await new Promise((r) => setTimeout(r, 50));
+}
+
 /**
  * Poll the widget's sound counts after a click until `done(stats)`, or until
  * `beats` sounds have been offered (played or dropped) past `from`, or for
@@ -691,6 +699,11 @@ async function untilBeats(page, done, from, beats, capMs) {
  * widget plays no more sounds than the beats since it, and none of a tick
  * offered before it: the four were not kept to play once the context ran
  * (sound-out.js drops them).
+ *
+ * After the click the waits count beats, not seconds (#649): on a loaded
+ * machine the frames, and a simulation's beats with them, come slower, and
+ * a wait of 5 or 6 s failed a widget that had played every beat it was
+ * offered. A wall-clock cap still fails a page that stalls outright.
  */
 async function soundChecks(browser, url) {
   const out = [];
@@ -720,13 +733,17 @@ async function soundChecks(browser, url) {
             clearInterval(id);
             return;
           }
+          const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : null;
+          // Seen by any report before the click, so that the click records
+          // it too: an evaluate after the last report read here shows (#649).
+          if (active) window.smokeActiveBefore = true;
           console.log(tag + JSON.stringify({
-            active: navigator.userActivation ? navigator.userActivation.hasBeenActive : null,
+            active,
             context: w.soundOut?.ctx?.state ?? null, frames: w.framesDrawn, stats: w.soundStats,
           }));
         }, 50);
         addEventListener("pointerdown", () => {
-          window.smokeClick ??= { at: performance.now(), stats: document.getElementById("w")?.soundStats ?? null };
+          window.smokeClick ??= { at: performance.now(), stats: document.getElementById("w")?.soundStats ?? null, activeBefore: !!window.smokeActiveBefore };
         }, true);
         // Every frame's sounds as the sound out takes them (the module the
         // widget loads, by the same URL): the latest tick offered before the
@@ -751,12 +768,14 @@ async function soundChecks(browser, url) {
         }
       }, TAG);
       let last = null;
+      let reports = 0;
       let ready;
       const readied = new Promise((r) => (ready = r));
       page.on("console", (m) => {
         const text = m.text();
         if (!text.startsWith(TAG)) return;
         last = JSON.parse(text.slice(TAG.length));
+        reports++;
         // Ready, or already wrong (checked below).
         if ((last.frames > 5 && last.stats?.dropped >= 4) || last.active || last.context != null || last.stats?.played > 0) ready();
       });
@@ -765,6 +784,7 @@ async function soundChecks(browser, url) {
       const why = await readied;
       clearTimeout(t);
       if (why === "timeout") throw new Error(`no four beats with sound-out.js loaded in 20 s: ${JSON.stringify(last)}`);
+      await nextReport(() => reports);
       const before = last;
       if (before.active || before.context != null || before.stats.played !== 0) {
         throw new Error(`before the click: ${JSON.stringify(before)}`);
@@ -790,26 +810,42 @@ async function soundChecks(browser, url) {
         throw new Error(`nothing played after the click: ${start.why} (${r.context}, ${JSON.stringify(r.stats)}; ${start.stats.frames} frames drawn, ${start.stats.slept} slept, ${r.flashes} beats printed; errors ${JSON.stringify(r.errors)})`);
       }
       const first = start.stats;
-      // The next 12 beats (6 s at the movie's pace), however long they take.
-      const window12 = await untilBeats(page, () => false, first.played + first.dropped, 12, 60000);
-      if (window12.timedOut) throw new Error(`after the first click played: ${window12.why}`);
+      // Then windows of 12 beats (6 s at the movie's pace), however long
+      // they take: at most 2 dropped in one. A stall of the machine may drop
+      // more, rightly: a persistent movie's beats keep the clock's pace while
+      // its frames lag, so the rule drops them stale (69 of 79 in a 40 s
+      // stall at 4 frames a second, #649). A window with more dropped whose
+      // frames came at under 20 a second (30 wanted) is such a stall, and the
+      // next one is judged instead, up to three.
+      const windows = [];
+      let from = first;
+      let judged = null;
+      for (let k = 0; k < 3 && !judged; k++) {
+        const w = await untilBeats(page, () => false, from.played + from.dropped, 12, 60000);
+        if (w.timedOut) throw new Error(`after the first click played: ${w.why}`);
+        const ms = w.stats.at - from.at;
+        const d = { played: w.stats.played - from.played, dropped: w.stats.dropped - from.dropped, ms: Math.round(ms), frames: w.stats.frames - from.frames };
+        d.fps = (d.frames * 1000) / ms;
+        d.text = `${d.played} played and ${d.dropped} dropped of ${d.played + d.dropped} offered in ${d.ms} ms (${d.frames} frames, ${d.fps.toFixed(1)} a second)`;
+        windows.push(d);
+        if (d.dropped <= 2 || d.fps >= 20) judged = d;
+        from = w.stats;
+      }
+      if (!judged) throw new Error(`after the first click played: three windows of 12 beats, each a stall that dropped more than 2: ${windows.map((d) => d.text).join("; ")}`);
+      const span = (windows.length > 1 ? `after ${windows.length - 1} stalled (${windows.slice(0, -1).map((d) => d.text).join("; ")}), ` : "") + judged.text;
+      if (judged.dropped > 2) throw new Error(`after the first click played: ${span}, more than 2 dropped`);
+      if (judged.played < 8) throw new Error(`after the first click played: ${span}, not 8 or more played`);
       const r = await page.evaluate(() => ({ ...window.soundReport(), click: window.smokeClick, now: performance.now(), sounds: window.smokeSounds }));
       const s = r.stats;
-      const span = `${s.played - first.played} played and ${s.dropped - first.dropped} dropped of the ${s.played + s.dropped - first.played - first.dropped} offered ` +
-        `in ${Math.round(r.now - first.at)} ms (${window12.stats.frames - first.frames} frames)`;
-      if (s.played - first.played < 8) throw new Error(`after the first click played: ${span}, not 8 or more played`);
       // None played by the click, and no more since than the beats (two a
       // second) in that time and the quarter second before it (a sound that
       // old still plays with its frame): none was kept from before it.
-      if (r.click?.stats?.played !== 0) throw new Error(`at the click: ${JSON.stringify(r.click)}`);
+      if (r.click?.stats?.played !== 0 || r.click.activeBefore) throw new Error(`at the click: ${JSON.stringify(r.click)}`);
       const beats = Math.floor((r.now - r.click.at + 250) / 500) + 1;
       if (s.played > beats) throw new Error(`played ${s.played} in the ${Math.round(r.now - r.click.at)} ms since the click, which had ${beats} beats at most`);
       // And none of a tick offered before the click, by its time.
       if (!(r.sounds?.lastBefore > -Infinity)) throw new Error(`no sound was seen offered before the click: ${JSON.stringify(r.sounds)}`);
       if (r.sounds.replayed.length) throw new Error(`a sound from before the click played after it: ${JSON.stringify(r.sounds.replayed[0])}`);
-      // A stall on a loaded runner may leave a click stale (dropped by the
-      // rule, rightly): a few are allowed, the 8 played are not waived.
-      if (s.dropped - first.dropped > 2) throw new Error(`after the first click played: ${span}, more than 2 dropped`);
       if (!(s.afterPictureMaxMs <= 1000 / 30 + 0.5)) throw new Error(`a click started ${s.afterPictureMaxMs} ms after its picture`);
       const f = (x) => (x == null ? "-" : x.toFixed(1));
       let note = `${s.played} played (at most ${beats} beats since the click); after the first, ${span}; after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
@@ -876,23 +912,27 @@ async function soundColdCheck(browser, url, name) {
           clearInterval(id);
           return;
         }
+        const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : null;
+        if (active) window.smokeActiveBefore = true;   // as in soundChecks
         console.log(tag + JSON.stringify({
-          active: navigator.userActivation ? navigator.userActivation.hasBeenActive : null,
+          active,
           frames: w.framesDrawn ?? 0, out: !!w.soundOut, ctx: !!globalThis[Symbol.for("psanim.audioContext")],
         }));
       }, 50);
       window.addEventListener("pointerdown", () => {
         const c = globalThis[Symbol.for("psanim.audioContext")];
-        window.inClick ??= { context: c ? c.state : null, soundOut: !!document.getElementById("w")?.soundOut };
+        window.inClick ??= { context: c ? c.state : null, soundOut: !!document.getElementById("w")?.soundOut, activeBefore: !!window.smokeActiveBefore };
       });
     }, TAG);
     let last = null;
+    let reports = 0;
     let ready;
     const readied = new Promise((r) => (ready = r));
     page.on("console", (m) => {
       const text = m.text();
       if (!text.startsWith(TAG)) return;
       last = JSON.parse(text.slice(TAG.length));
+      reports++;
       // Ready, or already wrong (checked below).
       if (last.frames > 5 || last.active || last.out || last.ctx) ready();
     });
@@ -901,12 +941,14 @@ async function soundColdCheck(browser, url, name) {
     const why = await readied;
     clearTimeout(t);
     if (why === "timeout") throw new Error(`no frames drawn in 20 s: ${JSON.stringify(last)}`);
+    await nextReport(() => reports);
     // The page's own activation is false where the browser says
     // (Chromium and WebKit both do), so the click below is its first.
     if (last.active !== false || last.out || last.ctx) throw new Error(`before the click: ${JSON.stringify(last)} (the modules were held)`);
     await page.mouse.click(10, 10);
     const inClick = await page.evaluate(() => window.inClick);
     if (!inClick || inClick.soundOut) throw new Error(`the click did not land while sound-out.js loaded: ${JSON.stringify(inClick)}`);
+    if (inClick.activeBefore) throw new Error(`the page had activation before the click: ${JSON.stringify(inClick)}`);
     if (inClick.context == null) throw new Error("no AudioContext when the click's listeners had run");
     release();
     await page.waitForFunction(() => document.getElementById("w").soundOut?.out, null, { timeout: 10000 });
