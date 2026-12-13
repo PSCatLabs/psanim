@@ -1161,7 +1161,8 @@ fn chat_grows_my_message_in_whole_with_no_flash_of_its_tail() {
             .count()
     };
     assert_eq!(blue(&chat_frame(p, 2.1)), 0);
-    assert!(blue(&chat_frame(p, 3.0)) > 500, "{}", blue(&chat_frame(p, 3.0)));
+    let settled = blue(&chat_frame(p, 3.0));
+    assert!(settled > 500, "{settled}");
 }
 
 #[test]
