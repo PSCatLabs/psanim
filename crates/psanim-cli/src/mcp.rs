@@ -752,6 +752,10 @@ fn program_schema() -> Map<String, Value> {
         "signals".into(),
         json!({"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "CSV files of signals and events (`signal`, `sinceevent`), inside the read roots."}),
     );
+    m.insert(
+        "texts".into(),
+        json!({"type": "object", "maxProperties": MAX_TEXTS, "description": "Text signals for `textsignal`, by name: the command line's --text NAME=VALUE, set for the whole movie over a signals CSV's text column of the same name. A name is 1 to 128 bytes with no `=`; a text at most 512 bytes of UTF-8, of which the engine keeps 256.", "additionalProperties": {"type": "string"}}),
+    );
     m
 }
 
@@ -918,7 +922,13 @@ fn reject_unknown(args: &Value, schema_props: &[&str]) -> Result<(), ToolError> 
     Ok(())
 }
 
-const PROGRAM_KEYS: [&str; 5] = ["source", "path", "params", "seed", "signals"];
+const PROGRAM_KEYS: [&str; 6] = ["source", "path", "params", "seed", "signals", "texts"];
+
+/// At most this many `texts`, each at most this many bytes: the engine
+/// keeps 256 bytes of a text, and the rest only lengthens the child's
+/// command line (about 32 K characters on Windows).
+const MAX_TEXTS: usize = 32;
+const MAX_TEXT_LEN: usize = 512;
 
 /// A number as the command line reads it.
 fn num_arg(n: f64) -> String {
@@ -967,7 +977,8 @@ struct Prog {
     /// The program argument: a file, or `-` with `stdin` holding the text.
     arg: String,
     stdin: Option<Vec<u8>>,
-    /// `--json --untrusted ...`, read roots, limits, params, seed, signals.
+    /// `--json --untrusted ...`, read roots, limits, params, seed, signals,
+    /// texts.
     flags: Vec<String>,
 }
 
@@ -1039,6 +1050,30 @@ fn program(cfg: &Config, args: &Value) -> Result<Prog, ToolError> {
                     .to_string_lossy()
                     .into_owned(),
             );
+        }
+    }
+    if let Some(t) = args.get("texts").filter(|v| !v.is_null()) {
+        let obj = t
+            .as_object()
+            .ok_or("texts must be an object of name to text")?;
+        if obj.len() > MAX_TEXTS {
+            return Err(format!("texts: at most {MAX_TEXTS}").into());
+        }
+        for (k, v) in obj {
+            // The command line splits NAME=VALUE at the first `=`.
+            if k.is_empty() || k.contains('=') || k.contains('\0') || k.len() > 128 {
+                return Err(format!("texts: '{k}' is not a text signal name").into());
+            }
+            let v = v
+                .as_str()
+                .ok_or_else(|| ToolError(format!("texts.{k} must be a string")))?;
+            if v.contains('\0') || v.len() > MAX_TEXT_LEN {
+                return Err(
+                    format!("texts.{k} must have no NUL and at most {MAX_TEXT_LEN} bytes").into(),
+                );
+            }
+            flags.push("--text".into());
+            flags.push(format!("{k}={v}"));
         }
     }
     Ok(Prog { arg, stdin, flags })
