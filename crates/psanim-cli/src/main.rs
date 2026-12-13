@@ -919,7 +919,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             }
         );
     }
-    if sounds.dropped > 0 && !c.quiet {
+    if sounds.dropped > 0 && !no_sounds && !c.quiet {
         eprintln!(
             "warning: {} sounds were lost: the movie's ticks made more than {} between two frames",
             sounds.dropped,

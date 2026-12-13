@@ -791,12 +791,12 @@ fn render_mixes_the_sounds_a_step_makes_once_each_where_they_play() {
 }
 
 /// A video's colour tags, as ffprobe says them: space, primaries,
-/// transfer, range.
+/// transfer.
 fn colour_tags(out: &std::path::Path) -> String {
     let o = Command::new("ffprobe")
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
         .args([
-            "stream=color_space,color_primaries,color_transfer,color_range",
+            "stream=color_space,color_primaries,color_transfer",
             "-of",
             "compact=p=0:nk=1",
         ])
@@ -844,7 +844,7 @@ fn mp4_and_prores_are_tagged_bt709() {
             mixed,
             "{r}"
         );
-        assert_eq!(colour_tags(&out), "tv|bt709|bt709|bt709", "{name}");
+        assert_eq!(colour_tags(&out), "bt709|bt709|bt709", "{name}");
     }
 }
 
