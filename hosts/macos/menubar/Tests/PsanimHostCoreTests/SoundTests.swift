@@ -503,3 +503,33 @@ private func muteURL() -> URL {
     #expect(MuteStore.beside(PositionStore.defaultURL).path
         .hasSuffix("Library/Application Support/psanim/sound-muted.json"))
 }
+
+@MainActor @Test func anIdleEnginePausesAndTheNextSoundWakesIt() async throws {
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    let out = SoundOut(config: SoundConfig(on: true, volume: 1), files: [:], label: "idle",
+                       voice: { _, _, _ in .success([0.5, 0.25]) },
+                       clock: { ts in (ts.pointee.mSampleTime / rate, true) }, lead: 0, idleAfter: 0)
+    var made: AVAudioEngine?
+    out.makeEngine = {
+        let e = AVAudioEngine()
+        // Before touching the engine's nodes: no device is opened.
+        try? e.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        made = e
+        return e
+    }
+    defer { out.stop() }
+    #expect(out.start() == nil)
+    #expect(out.running && !out.idle)
+    // Nothing sounds: the check (at least 0.5 s away) pauses it.
+    try await Task.sleep(nanoseconds: 900_000_000)
+    #expect(out.running && out.idle)
+    // A sound wakes it and plays (late, whole: its time is long past).
+    out.play([(SoundEvent(t: 0, name: "tick"), 0.001)])
+    #expect(!out.idle)
+    out.flush()
+    let engine = try #require(made)
+    let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512)!
+    #expect(try engine.renderOffline(512, to: buf) == .success)
+    let l = Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength)))
+    #expect(l.contains { $0 != 0 })
+}

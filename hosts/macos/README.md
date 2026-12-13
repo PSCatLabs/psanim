@@ -1027,13 +1027,15 @@ and right in turn, each with a flash of its dot and of a wide bar.
   and pauses it when idle (above). A standalone probe (not the app: an
   `AVAudioEngine` whose only source renders zeros, its main mixer at
   volume 0, Mac mini speakers at 48 kHz, #580) saw the assertion while
-  it ran, none 3 s after `pause()` or `stop()`, `start()` after a pause
+  it ran and none 3 s after `pause()` (nor 2 s after a later `stop()`), `start()` after a pause
   take 26 ms on the calling thread and the first render come 36 ms
   after the call (three tries each). The same probe found this
   process's Core Audio process object (the one an output tap leaves
   out) before it made any engine: asking for it is itself a call to
-  Core Audio. The app's idle pause was not run with sound on (only the
-  owner runs sound), and whether a widget keeps an idle Mac awake
+  Core Audio. `swift test` pauses a `SoundOut` whose engine is in
+  offline manual rendering mode and wakes it with a sound
+  (`anIdleEnginePausesAndTheNextSoundWakesIt`); the app's idle pause
+  was not run with sound on (only the owner runs sound), and whether a widget keeps an idle Mac awake
   through a whole idle-sleep timeout was not waited out.
 
 **The owner's check** (sound plays out loud, so a person runs it):
@@ -1634,8 +1636,9 @@ Xcode; Swift Testing ships with them), one external display at scale
   taking over from the desktop window, a device change, and the tap
   leaving the app's own sounds out were none of them heard or seen. The
   owner's steps are in "Sound out". Not built: `/Cues` (#194). The idle
-  pause and the remembered mute (#580) are tested offline (the rule and
-  the file), not run with sound on.
+  pause and the remembered mute (#580) are tested offline (the pause
+  and wake on an offline engine, the file), not run with sound on; a
+  remembered mute was seen at launch on an OSC-only widget.
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at
   on an unlocked screen, so these are untested: the clock's legibility on

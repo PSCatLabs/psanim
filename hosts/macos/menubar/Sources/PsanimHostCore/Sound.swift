@@ -619,6 +619,8 @@ public final class SoundOut: @unchecked Sendable {
     private let voice: VoiceMaker
     private let clock: Clock
     private let queue: DispatchQueue
+    /// Makes the engine `start` runs (a test's is in offline manual rendering mode).
+    var makeEngine: () -> AVAudioEngine = { AVAudioEngine() }
     /// Said once each on stderr (a name with no voice, an unreadable file).
     public var warn: @Sendable (String) -> Void = { _ in }
 
@@ -695,7 +697,7 @@ public final class SoundOut: @unchecked Sendable {
     }
 
     private func startOnce() -> String? {
-        let engine = AVAudioEngine()
+        let engine = makeEngine()
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
         guard rate > 0 else { return "no audio output device" }
         if let why = attach(to: engine, rate: rate) { return why }
