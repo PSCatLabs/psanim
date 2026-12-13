@@ -168,6 +168,11 @@ pub(crate) struct Ctx {
     pub text_moves: Vec<TextMove>,
     /// The box whose rim `.motionclipbegin` is painting through the clip.
     pub rim: Option<[usize; 4]>,
+    /// Hit regions `hitregion` has tagged since the movie loaded (#78),
+    /// never reset: a `cachedlayer` body that tags one is drawn every time
+    /// rather than kept, since a kept picture runs nothing and so tags
+    /// nothing.
+    pub hit_tags: u64,
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
@@ -373,6 +378,7 @@ impl Ctx {
             poses: Vec::new(),
             text_moves: Vec::new(),
             rim: None,
+            hit_tags: 0,
             views: Vec::new(),
             spares: Vec::new(),
             scratch: Vec::new(),

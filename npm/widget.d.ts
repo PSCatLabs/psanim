@@ -84,6 +84,9 @@ export interface PsAnimWidgetEventMap {
   "psanim-error": CustomEvent<PsAnimErrorInfo | { message: string }>;
   "psanim-print": CustomEvent<{ text: string; phase: "setup" | "frame"; time: number }>;
   "psanim-audio": CustomEvent<{ state: string; message: string }>;
+  /** A press on a region the picture named with `hitregion` (the topmost
+   * where they overlap), at x, y in canvas units, y up. */
+  "psanim-hit": CustomEvent<{ name: string; x: number; y: number }>;
 }
 
 declare global {

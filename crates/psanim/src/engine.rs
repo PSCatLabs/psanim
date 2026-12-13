@@ -1455,6 +1455,35 @@ impl Movie {
         self.last_drawn.as_ref().map(reads::Drawn::summary)
     }
 
+    /// The names of the hit regions of the last frame drawn that hold the
+    /// point (`x`, `y`), topmost (last tagged) first, each name once. The
+    /// point is in canvas units with y up, as the `mousex` and `mousey`
+    /// signals are: a host converts its pointer once, the same way for
+    /// both. A frame's regions are the ones its drawing tagged with
+    /// `hitregion` or `eohitregion` (the current path, in device space,
+    /// where it was painted), so a host that slept through frames
+    /// ([`Movie::unchanged_at`]) still asks the picture it shows. Empty
+    /// before the first frame, after a frame that failed, and for a point
+    /// off the canvas. Runs no PostScript.
+    pub fn hits_at(&self, x: f64, y: f64) -> Vec<String> {
+        if self.poisoned.is_some()
+            || self.interp.poisoned().is_some()
+            || self.last_drawn.is_none()
+            || !x.is_finite()
+            || !y.is_finite()
+        {
+            return Vec::new();
+        }
+        let (w, h) = self.interp.canvas_size();
+        let px = x * f64::from(w) / f64::from(self.meta.width.max(1));
+        let py =
+            (f64::from(self.meta.height) - y) * f64::from(h) / f64::from(self.meta.height.max(1));
+        if px < 0.0 || py < 0.0 || px >= f64::from(w) || py >= f64::from(h) {
+            return Vec::new();
+        }
+        self.interp.hit_regions_at(px, py).unwrap_or_default()
+    }
+
     /// Render frame `index` (time `index / fps`).
     pub fn render_frame(&mut self, index: u64) -> Result<Frame<'_>, Error> {
         let time = self.meta.time_of(index);
@@ -1538,6 +1567,10 @@ impl Movie {
         if self.text_check {
             self.interp.clear_shown_text();
         }
+        // A frame's hit regions are the ones its own drawing tagged: a
+        // persistent movie's canvas is not erased between frames, and its
+        // overlay tags again each time (#78).
+        self.interp.clear_hit_regions();
         self.ctx.borrow_mut().text_moves.clear();
         self.last_drawn = None;
         self.frame_settled = None;

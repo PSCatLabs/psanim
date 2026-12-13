@@ -1089,6 +1089,22 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         c.poses.iter_mut().for_each(|p| p.2 = 0);
         Ok(())
     });
+    // .hittag -> bool: whether `hitregion` (the prelude's, over PSCat's)
+    // may tag the current path now (#78). PSCat keeps a region where the
+    // path is in device space; while a motion moves its body's layer, or a
+    // plane projects the painting, the picture shows elsewhere, so nothing
+    // is tagged (a motion at rest opens no layer, and tags as usual). A tag
+    // is counted, so a `cachedlayer` body that tags is not kept.
+    reg(interp, ctx, ".hittag", |i, ctx| {
+        let mut c = ctx.borrow_mut();
+        let placed = c.poses.is_empty() && c.planes.is_empty();
+        if placed {
+            c.hit_tags += 1;
+        }
+        drop(c);
+        i.push_bool(placed);
+        Ok(())
+    });
     reg(interp, ctx, ".motionend", |i, ctx| {
         let Some((pose, held, shown)) = ctx.borrow_mut().poses.pop() else {
             return fail(

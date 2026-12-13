@@ -270,6 +270,7 @@ engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /a
 engine.setText("now.playing", "Maple Leaf Rag"); // text: /now.playing () textsignal; null forgets it
 engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
 engine.takeSounds();                         // what its step said with `sound` in that render
+engine.hitsAt(40, 30);                       // names of that render's `hitregion`s under a point: ["ok"]
 engine.voice("thud", { Gain: 0.5 }, 48000);  // a built-in voice's samples: a Float32Array of 21600
 ```
 

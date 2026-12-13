@@ -99,6 +99,8 @@ pub(crate) struct Drawing {
     pub depth: usize,
     /// The count of clock and input reads when the body began.
     pub reads: u64,
+    /// The hit regions tagged so far when the body began (`Ctx::hit_tags`).
+    pub hit_tags: u64,
     /// `rrand` when the body began.
     pub seed: i64,
     /// The dictionary stack's height the body must leave.
@@ -415,6 +417,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 key: Vec::new(),
                 depth: 0,
                 reads: 0,
+                hit_tags: 0,
                 seed: 0,
                 dicts: 0,
                 dict_stack: None,
@@ -436,6 +439,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         {
             let mut c = ctx.borrow_mut();
             let reads = c.reads.seen();
+            let hit_tags = c.hit_tags;
             let cache = &mut c.layer_cache;
             let (Some(key), Some(d)) = (cache.looked.take(), cache.drawing.last_mut()) else {
                 drop(c);
@@ -444,6 +448,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             d.key = key;
             d.depth = i.operand_count().saturating_sub(1);
             d.reads = reads;
+            d.hit_tags = hit_tags;
             d.seed = seed;
             d.dicts = dicts;
             d.dict_stack = Some(dict_stack);
@@ -518,7 +523,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let dirty = [raster.x, raster.y, raster.x + raster.w, raster.y + raster.h];
         crate::ops::put_spare(ctx, layer, dirty);
         let mut c = ctx.borrow_mut();
-        let pure = seed == d.seed && c.reads.seen() == d.reads;
+        // A body that tagged a hit region is not kept either: a kept
+        // picture runs nothing, so a later frame would have no region (#78).
+        let pure = seed == d.seed && c.reads.seen() == d.reads && c.hit_tags == d.hit_tags;
         if let Some(expect) = &d.expect
             && pure
             && !expect.same_as(&raster)

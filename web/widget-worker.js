@@ -8,6 +8,7 @@
 //   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...],
 //     audio, texts: [[name, text], ...], sound }   (widget-core.js drawFrame)
 //   { type: "event", name, t }  { type: "clear", name }
+//   { type: "hits", id, x, y }  the last frame's hit regions at a point
 // and gets back, for each message with an id,
 //   { id, begun: true }   when it starts on it (the page times it from here)
 //   { id, ok: true, value }  or  { id, ok: false, info, text }
@@ -51,6 +52,8 @@ async function handle(d) {
     case "clear":
       engine.clearEvents(d.name);
       return undefined;
+    case "hits":
+      return engine.hitsAt(d.x, d.y);
     default:
       throw new Error(`widget worker: unknown message ${d.type}`);
   }

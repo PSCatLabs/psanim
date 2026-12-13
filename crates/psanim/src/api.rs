@@ -761,6 +761,18 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "hitregion",
+        "/name  hitregion  -",
+        "Name the current path as a region a live host can ask about, the other way from an event: a click on it tells the page which shape was pressed (`<psanim-widget>` dispatches `psanim-hit`). PSCat's operator, which keeps the path in device space as it is now (the CTM applied) and leaves it for the `fill` that usually follows: `50 50 20 0 360 arc /dial hitregion fill`. It paints nothing, so a larger, unpainted path can be a finger-sized target. The regions are the frame's own: the engine forgets them at the start of each frame drawn, so tag them in every frame that shows them (a persistent movie, in its overlay), and a host that slept through frames asks the picture it shows. Where shapes overlap the one tagged last is on top. While a motion moves its body (an entrance or exit under way), or inside `onplane`, it tags nothing, since the picture shows elsewhere; a motion at rest tags as usual. A `cachedlayer` body that tags one is drawn each frame, not kept. Changes nothing a render draws. The host asks with `Movie::hits_at` (C `psanim_hits`, the browser's `hitsAt`).",
+    ),
+    e(
+        "input",
+        "eohitregion",
+        "/name  eohitregion  -",
+        "`hitregion` by the even-odd rule, as `eofill` fills: the hole of a ring drawn as two circles is not in it.",
+    ),
+    e(
+        "input",
         "signalago",
         "/name dt  signalago  num",
         "The host's signal name as it was dt seconds ago, interpolated between readings: the recent past of a recording, or of a live signal its host records (`Movie::record_signal`). `/cpu 0.5 signalago` reads half a second late, so a value updated once a second glides instead of stepping.",

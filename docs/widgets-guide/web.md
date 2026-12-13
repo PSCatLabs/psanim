@@ -422,6 +422,7 @@ visualizer does which is the table in
 | `psanim-error` | The error, as the engine reports it, with `printed`: what the program printed before it failed. |
 | `psanim-print` | `{ text, phase, time }`: what the program printed with `print`, `=` or `==`. `phase` is `"setup"` while it opens, then `"frame"`, with the movie time; a frame the engine skipped prints nothing. |
 | `psanim-audio` | `{ state, message }` for a widget that listens: `waiting` (for a click), `starting`, `listening`, `denied` (the microphone was refused), `error` (with why), `stopped`. |
+| `psanim-hit` | `{ name, x, y }`: a press on a shape the program named with `hitregion` (below). `name` is the topmost region holding the point; `x`, `y` are where, in canvas units with y up, as `mousex` and `mousey`. A press on no region sends none. |
 
 ```js
 const w = document.querySelector("psanim-widget");
@@ -431,6 +432,41 @@ w.addEventListener("psanim-print", (e) => console.log(e.detail.phase, e.detail.t
 
 `psanim-print` is handy while you write a widget: put `(count: ) print n
 ==` in its `scene` and watch the browser's console.
+
+### Telling the page what was pressed
+
+A program names the shapes a person can press with `hitregion`: it takes
+the current path as the region, in the place it is drawn, and leaves the
+path for the `fill` that follows. A press on the widget sends the page
+`psanim-hit` with the name of the topmost region under it:
+
+```postscript
+<< /Size [200 80] /Duration 1 >> animation
+/button { % x name label
+  3 1 roll /n exch def /x exch def
+  newpath x 20 moveto 80 0 rlineto 0 40 rlineto -80 0 rlineto closepath
+  n hitregion 0.2 0.4 0.8 setrgbcolor fill
+  1 setgray /Helvetica 16 selectfont x 14 add 34 moveto show
+} def
+/scene { 10 /deploy (Deploy) button 110 /cancel (Cancel) button } def
+```
+
+```js
+w.addEventListener("psanim-hit", (e) => {
+  if (e.detail.name === "deploy") startDeploy();
+});
+```
+
+A region is the frame's own: the engine forgets them as each frame
+starts, so a program tags them in every frame that shows them (a
+persistent movie, in its overlay), and a widget asleep on an unchanged
+picture still answers for the picture it shows. While a motion is moving
+the shapes (an entrance under way) or inside `onplane`, `hitregion` tags
+nothing, as the shapes are not where they were drawn. The path need not
+be painted: an unpainted circle larger than a small dot makes a target a
+finger can find. `eohitregion` uses the even-odd rule. The engine's own
+call is `hitsAt(x, y)` (`psanim.js`), `psanim_hits` in C and
+`Movie::hits_at` in Rust, for any other host.
 
 ## A film, not a widget
 

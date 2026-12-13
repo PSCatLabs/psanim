@@ -104,7 +104,16 @@ globalThis.HTMLElement = class HTMLElement {
     this._attrs.set(k, String(v));
     if (this.constructor.observedAttributes?.includes(k)) return this.attributeChangedCallback?.(k, old, String(v));
   }
-  addEventListener() {}
+  /** Kept, so a test can deliver an event with `fire`. */
+  addEventListener(type, f) {
+    this.handlers ??= new Map();
+    if (!this.handlers.has(type)) this.handlers.set(type, []);
+    this.handlers.get(type).push(f);
+  }
+  /** Run the element's own listeners for `type` with `e` (a press, say). */
+  fire(type, e = {}) {
+    for (const f of this.handlers?.get(type) ?? []) f(e);
+  }
   dispatchEvent(e) { this.listeners.push(e); return true; }
 };
 
@@ -142,6 +151,8 @@ globalThis.Worker = class FakeWorker {
     this.sleeps = () => false;
     this.printed = () => "";
     this.answer = () => ({});
+    this.hits = () => [];                       // the names a `hits` call answers
+    this.hitAsks = [];
     this.holds = env.holds ?? (() => false);   // env.holds: for the next Workers made
     this.held = [];
     this.terminated = false;
@@ -158,6 +169,10 @@ globalThis.Worker = class FakeWorker {
         if (env.engine) {
           try { value = openMovie(env.engine, {}, d); } catch (e) { this.onmessage?.({ data: { id: d.id, ok: false, text: e.message } }); return; }
         } else value = { meta: env.meta, scale: 1, printed: this.printed(d) };
+      }
+      if (d.type === "hits") {
+        this.hitAsks.push({ x: d.x, y: d.y });
+        value = this.hits(d);
       }
       if (d.type === "frame") {
         const frame = { at: d.at, signals: Object.fromEntries(d.signals), texts: Object.fromEntries(d.texts ?? []), audio: d.audio, sound: d.sound ?? null };

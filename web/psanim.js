@@ -153,6 +153,18 @@ export class PsAnim {
     return this.x.pa_unchanged(time) === 1;
   }
 
+  /**
+   * The names of the hit regions (`hitregion` in the program) of the last
+   * frame rendered that hold the point (`x`, `y`), topmost first, each
+   * once: ["ok"]. The point is in canvas units with y up, as the `mousex`
+   * and `mousey` signals are. [] for none, before the first render and
+   * after a failed one. It runs no PostScript.
+   */
+  hitsAt(x, y) {
+    const n = this.x.pa_hits(x, y);
+    return n > 0 ? JSON.parse(this.#string(this.x.pa_out_ptr(), n)) : [];
+  }
+
   /** Set a signal the program reads with `/name signal`. */
   setSignal(name, value) {
     this.#withString(name, (p, n) => this.x.pa_set_signal(p, n, value));
