@@ -360,3 +360,83 @@ fn long_lines_wrap_at_the_papers_width() {
     assert!((wrapped - none).abs() < 1e-9, "{wrapped} {none}");
     assert!(wrapped > short + 0.5, "{wrapped} {short}");
 }
+
+/// The printer placed alone with `setup` run first, so its params can name what
+/// the setup made.
+fn movie_after(setup: &str, params: &str) -> Movie {
+    let src = format!(
+        "<< /Size [{W} {H}] /Duration 60 /FPS 30 /Background [0 0 0] >> animation
+         {setup}
+         /x /dotmatrix << /Params << {params} >> >> instance
+         /scene {{ /x << /Box [0 0 {W} {H}] /After /hold >> place }} def"
+    );
+    Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_terminal_session_prints_as_its_screen_ends() {
+    // The plan prints what the terminal shows when the session is over: its
+    // commands and output, a progress line in its last state, nothing a /clear cleared.
+    let setup = "/s [ [/out (gone)] [/clear] [/type (ls)] [/out (a.txt\\nb.txt)]
+                     [/progress (10%\\n100%) 0.2] ] 3 << /Prompt ($ ) /FinalPrompt false >> sessionplan def";
+    let rows = "[ ($ ls) (a.txt) (b.txt) (100%) ]";
+    let p = |text: &str| format!("{RED} /Text {text} /Speed 100 /Tear /none");
+    let d_plan = {
+        let src = format!(
+            "<< /Size [100 100] /Duration 1 >> animation {setup}
+             /x /dotmatrix << /Params << /Text s >> >> instance
+             /scene {{ /x componentduration == }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        m.take_output();
+        m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+        m.take_output().trim().parse::<f64>().unwrap()
+    };
+    assert!(
+        (d_plan - duration(&format!("/Text {rows}"))).abs() < 1e-9,
+        "the plan prints the same lines as its rows"
+    );
+    let mut from_plan = movie_after(setup, &p("s"));
+    let mut from_rows = movie(&p(rows));
+    for t in [0.5, 1.0, 2.0, 4.0] {
+        assert!(
+            at(&mut from_plan, t).px == at(&mut from_rows, t).px,
+            "a different picture at {t}"
+        );
+    }
+    // A dictionary that is not a plan is refused, by name.
+    let e = Movie::load(
+        &format!(
+            "<< /Size [{W} {H}] /Duration 1 >> animation
+             /x /dotmatrix << /Params << /Text << /A 1 >> >> >> instance
+             /scene {{ /x << >> place }} def"
+        ),
+        &Options::default(),
+    )
+    .err()
+    .map(|e| e.to_string())
+    .unwrap_or_default();
+    assert!(e.contains("sessionplan"), "{e}");
+}
+
+#[test]
+fn a_fresh_page_edge_feeds_out_after_the_last_tear_when_asked() {
+    let base = format!("{RED} /Text (MMMMMMMMMM\\nMMMMMMMMMM) /Speed 100 /Hold 1");
+    let (d0, d6) = (duration(&base), duration(&format!("{base} /FeedOut 6")));
+    assert!(d6 > d0 + 0.3, "the feed takes time: {d0} then {d6}");
+    // The paper above the printer's slot (y < 520 from the top), plain and bright.
+    let paper = |f: &Frame| {
+        f.pixels(|r, g, b| r > 230 && g > 230 && b > 210)
+            .iter()
+            .filter(|q| q.1 < 520)
+            .count()
+    };
+    let mut plain = movie(&base);
+    let mut fed = movie(&format!("{base} /FeedOut 6"));
+    // The same printout and tear, then a sliver of paper, or six lines of a new page.
+    assert!(at(&mut plain, 1.0).px == at(&mut fed, 1.0).px);
+    let sliver = paper(&at(&mut plain, d0));
+    let page = paper(&at(&mut fed, d6));
+    assert!(page > sliver + 20_000, "{sliver} then {page}");
+    assert!(at(&mut fed, d6).ink().is_empty(), "the new page is blank");
+}

@@ -8,8 +8,12 @@
 %   /pr /dotmatrix << /Params << /Text (NIGHTLY RUN\nALL JOBS OK) /Paper /plain /Quality /NLQ >> >> instance
 % Placed small, the type shrinks with the paper: from about 360 units wide it still
 % reads, smaller it is texture; /Cols 20 doubles the type. Place it with /After /hold:
-% the last picture it holds is the emptied printer after the tear, or with /Tear /none
-% the printout still in the machine.
+% the last picture it holds is the emptied printer after the tear (/FeedOut 6 feeds the
+% next page's fresh edge up into view first), or with /Tear /none the printout still in
+% the machine.
+% A terminal's session prints too: give /Text the plan sessionplan made, and the printer
+% prints the screen as the session ends (what a /clear in it cleared is not printed; the
+% plan's /FinalPrompt false leaves off the last, empty prompt).
 % The panel's labels (PWR, ON LINE, PAPER) are 12 units at the default width: placed at
 % under about three quarters of its size in a 1280x720 film they are under the type
 % floor `psanim check` holds to, so a film that shows it that small declares /TypeFloor.
@@ -31,7 +35,7 @@
 % The type is a 9-pin dot font (the pkpixel library: 5 columns of 9 pins, with real
 % descenders below the baseline). Each lit cell is a round ink dot.
 
-/Text null param /text0 exch def                 % what to print: a string with \n between lines, or an array of strings; a demo report if none and no /Banner
+/Text null param /text0 exch def                 % what to print: a string with \n between lines, an array of strings, or a terminal session made with sessionplan (the screen as the session ends); a demo report if none and no /Banner
 /Banner null param /banner exch def              % big letters printed sideways after the text (capitals, digits, punctuation): (HELLO)
 /BannerChar (#) param /bchar exch def            % the character the big letters are made of
 /Paper /greenbar param dup type /stringtype eq { cvn } if /paper exch def  % /greenbar (pale green bars every three lines) or /plain
@@ -53,6 +57,7 @@
 /Sheet false param dup type /booleantype ne { 0 ne } if /sheetmode exch def  % true: not the printer but one finished page lying flat (the paper alone), for laying the pages of a banner out
 /Page 0 param cvi /pagen exch def                % the page /Sheet shows, from 0
 /Face null param dup type /stringtype eq { cvn } if /face exch def   % null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Pinpoint-Sparse: PSCat's 5 dots wide, the same cell as psanim's; /Quality still chooses the passes
+/FeedOut 0 param /feedout exch def              % lines of blank paper fed out after the last tear, so the next page's fresh edge stands above the head in the held picture; 0 leaves only a sliver above the slot
 /Backdrop true param dup type /booleantype ne { 0 ne } if /backdrop exch def  % the dark inside of the printer behind the paper (false: transparent)
 
 % The font: 9 pins, the 7-row font with g j p q y reaching down to rows 7 and 8,
@@ -103,6 +108,12 @@
 
 topm { () addline } repeat
 text0 null eq banner null eq and { demo } { text0 } ifelse
+% a terminal session plan: its screen as the session ends, wrapped at the paper's width
+% (an empty last row, where the cursor waits with no prompt, is not printed)
+dup type /dicttype eq {
+  dup planlength 1000 cols screenat pop pop
+  dup length 0 gt { dup dup length 1 sub get length 0 eq { dup length 1 sub 0 exch getinterval } if } if
+} if
 dup null eq { pop } {
   dup type /stringtype eq { dup length 0 eq { pop [] } { splitlines } ifelse } if
   { addwrapped } forall
@@ -199,7 +210,15 @@ sheetmode { /wh pagel lp mul sheetpad 2 mul add def } if       % a flat page: th
   tear /each eq li 1 add pagel mod 0 eq and li 1 add nl lt and { li 1 add dotear retract } if
 } for
 /finalb nl pagel div ceiling pagel mul cvi def
-tear /none eq not { finalb dotear } if
+tear /none eq not {
+  finalb dotear
+  feedout 0 gt {                                 % the next page feeds out after the tear, its edge fresh
+    /tf tcur 0.3 add def
+    feedout 22 div 0.4 max /fdur exch def
+    fseg fn [ tf tf fdur add pcur pcur feedout add ] put  /fn fn 1 add def
+    /pcur pcur feedout add def  /tfinal tf fdur add def  /tcur tfinal def  /tpaper tfinal def
+  } if
+} if
 /endtime tfinal hold add def
 /tearthere tn 0 gt def
 
