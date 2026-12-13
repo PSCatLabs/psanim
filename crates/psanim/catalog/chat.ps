@@ -54,7 +54,7 @@ cscript length 0 eq { /cscript chatdemo def } if
 % any other name in /People.
 /cmembers [
   cscript { 0 get dup /me eq { pop } if } forall
-  cpeople { pop } forall
+  cpeople { pop dup /me eq { pop } if } forall
 ] def
 /cmembers [ 4 dict begin
   /g-seen 32 dict def

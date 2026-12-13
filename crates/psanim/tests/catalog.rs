@@ -1102,6 +1102,12 @@ fn chat_group_names_its_people_and_waits_for_each_to_read() {
     assert!((reads("<< /ana 1 /ben 4 >>") - 7.8).abs() < 1e-9);
     assert!((reads("<< /ana 1 /ben 2 >>") - 5.8).abs() < 1e-9);
     assert!((reads("1") - 4.8).abs() < 1e-9);
+    // /me in /People is not one of the readers
+    let me_named = chat_duration(
+        "/Script [ [ /ana (hi) << /At 1 /Typing 0.5 >> ] [ /me (hey) << /At 2 /Typing 0.5 /Read << /ana 1 >> >> ] ] \
+         /Hold 0 /People << /ana (Ana) /me (Me) >>",
+    );
+    assert!((me_named - 3.8).abs() < 1e-9, "{me_named}");
     // the second reader's initial appears after the first's
     let p = "/Script [ [ /ana (hi) << /At 1 /Typing 0.5 >> ] [ /ben (yo) << /At 2 /Typing 0.5 >> ] \
              [ /me (hey) << /At 3 /Typing 0.5 /Read << /ana 1 /ben 4 >> >> ] ] /Hold 1";
