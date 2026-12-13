@@ -341,6 +341,24 @@ that counts up). Give each its box's shape with /Width and /Height, so
 /scene { ground 0 1 5 { /i exch def [ /a /b /c /d /e /f ] i get << /Box boxes i get /After /hold >> place } for } def
 ```
 
+The catalog's `/dashboard` is that grid as one component: give it the
+panels row by row, `[/entry << params >>]` each (and a third
+dictionary of place options, `/At` or `/After`, where a panel needs
+them), and it makes every one the shape of its cell. `/Theme` reaches
+every panel that names none; `/Title` heads the grid.
+
+```postscript
+%!PS
+<< /Size [960 540] /Duration 6 >> animation
+/wall /dashboard << /Params << /Width 960 /Height 540 /Cols 2 /Title (Fleet) /Panels [
+  [/stat << /Title (Requests / s) /Short true /Decimals 1 >>]
+  [/gauge << /Title (Disk) >>]
+  [/counter << /To 48213 /Label (commits) /Icon /commit >> << /After /hold >>]
+  [/status << >>]
+] >> >> instance
+/scene { /wall << >> place } def
+```
+
 **Where the data comes from.** Never from a file the movie opens: from
 the host, as signals (`--signals day.csv`, a CSV whose first column is
 movie time; or a live host calling `Movie::record_signal` with each
