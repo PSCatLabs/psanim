@@ -123,9 +123,10 @@ ifelse
 % first, so set against loud beats a quiet passage's blooms were all warm
 % and the first loud beats after it all cool (12 and 5 blooms in a row on
 % the fixture). Set against beats of their own level, the first beats after
-% the silence take inks from 0.19 to 0.79 of the span, and no more than 4
+% the silence take inks from 0.19 to 0.79 of the span (0.31 to 0.71 on the
+% fixture of #485, 100 rows a second), and no more than 4
 % in a row fall at one end. The fixture's quiet passage keeps one ink,
-% magenta to violet (0.42 to 0.57): 24 dB down only its bass drum is
+% magenta to violet (0.42 to 0.57; 0.45 to 0.47 since #485): 24 dB down only its bass drum is
 % above the floor, its centres spread 0.016, under inkspan, and so there
 % is no colour in it to show. On the rag the longest run at the warm end
 % went from 15 blooms to 9; the rest of the rag is as before. A beat
@@ -192,10 +193,15 @@ ifelse
   % old ink goes; a new drop lands over two frames, not one. A small drop
   % dries and goes sooner: a quiet note's dot lasts a little over 2 s, not
   % 6 (#566), so a quiet passage's dots are gone when the clock stops 2.2 s
-  % into a silence (QuietFor; the fixture's last went 0.2 s before). A soft
+  % into a silence (QuietFor; the fixture's last goes 0.4 s before). A soft
   % note in the last 2 s before a silence still holds. It is the clock that
-  % ages it, so nothing comes back when the sound does.
-  /blife inklife 0.35 0.65 blv 0.5 div 1 min mul add mul def
+  % ages it, so nothing comes back when the sound does. The shortest life
+  % is for a level up to 0.25 and the longest from 0.55 (#485): with the
+  % beats on the kicks, as a feed of 100 rows a second gives them, the
+  % level 60 ms after a quiet passage's beat reads 0.18 to 0.25, where it
+  % read 0.02 to 0.06 when the fixture's beats came 20 ms late, and from 0
+  % to 0.5 those dots lasted 3.5 s and were still on the page in the silence.
+  /blife inklife 0.35 0.65 blv 0.25 sub 0.3 div 0 max 1 min mul add mul def
   /fade 1 bage blife 0.3 mul blife smooth sub  bage 0.07 div 1 min mul def
   /bfull 2 blv 1.5 exp 30 mul add def            % its radius once spread
   /br bfull 0.3 0.7 grow mul add mul def

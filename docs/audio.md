@@ -356,10 +356,11 @@ the pkaudio library's shared words (bands that rise at once and fall in
 time, the live beat rule, silence), and checked against a fixture of
 synthetic music in these names, `widgets/visualizers/fixture/music.csv`:
 [Writing a visualizer](widgets-guide/writing.md#writing-a-visualizer).
-Its level and bands are the music's left channel's, about 33 rows a
-second; its waveform banks are both channels', every 0.27 s (about 4 a
-second, to keep the file near 340 KB), so between those rows a frame
-sees two windows blended.
+Its level and bands are the music's left channel's, 100 rows a second
+as the analyzer and the hosts give them; its waveform banks are both
+channels', every 0.27 s (about 4 a second, to keep the file near
+680 KB), so between those rows a frame sees two windows blended. The
+music starts after half a second of silence, with a kick at 0.5 s.
 
 ## Sound out (design notes)
 
