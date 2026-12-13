@@ -294,8 +294,12 @@ at a tenth of its opacity instead, a faint hint over any background, and
 segments, it is the opacity of the colons' dim half second with
 `"Blink": 1`).
 
-Nothing goes the other way yet: a widget cannot tell the page "the user
-clicked the deploy stage". That needs hit regions (below).
+The other way, a widget tells the page what was pressed: a program
+names shapes with `path /name hitregion`, and a press on one sends the
+page `psanim-hit` with the name (`widgets-guide/web.md`, "Telling the
+page what was pressed"; #78). Other hosts ask the engine the same with
+`psanim_hits` (`rust.md`). The macOS host does not ask yet. The program
+itself sees only the `click` event, not which region it hit.
 
 ## Time
 
@@ -633,7 +637,7 @@ cited here except `font.rs`:
 |---|---|---|
 | Program model: a program with inputs, redrawn on demand | PSCat (convention), psanim (movies) | Redrawing with inputs is general. Time, scenes, tweens and `step` checkpoints are animation. |
 | Inputs: named values the program reads | psanim today. PSCat only to standardise | Any host can provide them now with `register_operator`/`define_value`. `sinceevent` and `eventcount` read time, so they stay in psanim. |
-| Hit regions: which named path holds a point | PSCat (the query), psanim (`hitregion` as an event) | It is geometry of one paint, as useful to a static form as to a movie. A host could build it today from `current_path` plus the CTM. Not built. |
+| Hit regions: which named path holds a point | PSCat (`hitregion`, the query, pscat#1565), psanim (the frame's regions, `Movie::hits_at`, `psanim-hit`, #78) | It is geometry of one paint, as useful to a static form as to a movie. psanim wraps PSCat's operator so a frame's regions are its own and a moving motion tags none. |
 | Host ABI: open, set input, render into RGBA, by handle | psanim (#160, `crates/psanim-ffi`) for movies. PSCat for a widget without psanim | PSCat's ABI has one global program and no inputs. |
 | Panic containment | psanim (#159), and PSCat since PSCatLabs/pscat#1560 (used from #170) | Every embedder that runs a program for hours needs it. #159 guards psanim's own entry points either way. |
 | Sleep and wake | psanim (which time words and signals a frame read: `Movie::unchanged_at`, #78). Host (visibility, display link, asking before each frame) | psanim owns the time words and `signal`, so it records their reads itself. PSCat needs nothing here. |
@@ -721,6 +725,8 @@ What that system would need, beyond this first step:
   (`/deploy sinceevent`) and as a DOM event to the page
   (`psanim-hit` with the name). That is the widget talking back without
   breaking purity: hit regions are a function of the frame, like pixels.
+  Built for the page (#78), in PSCat's form, `path /deploy hitregion`;
+  the event to the program is not.
 - **Composition across widgets.** Today a widget is one movie. The
   catalog's components already compose inside a movie (`place` with a
   box). A dashboard could be one movie placing many entries, each fed by

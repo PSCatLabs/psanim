@@ -1089,6 +1089,28 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         c.poses.iter_mut().for_each(|p| p.2 = 0);
         Ok(())
     });
+    // .hittag -> bool: whether `hitregion` (the prelude's, over PSCat's)
+    // may tag the current path now (#78). PSCat keeps a region where the
+    // path is in device space; while a motion moves its body's layer, or a
+    // plane projects the painting, the picture shows elsewhere, so nothing
+    // is tagged (a motion at rest opens no layer, and tags as usual). Nor
+    // in a persistent movie's scene, which runs once a tick, not once a
+    // frame: its regions would pile up over the ticks a frame catches up
+    // on, and be gone from a second frame at the same tick (its overlay,
+    // run each frame, tags). Every try is counted, so a `cachedlayer` body
+    // that tries is not kept.
+    reg(interp, ctx, ".hittag", |i, ctx| {
+        let mut c = ctx.borrow_mut();
+        let placed = c.poses.is_empty()
+            && c.planes.is_empty()
+            && !matches!(c.canvas, crate::ctx::Canvas::Kept);
+        // Counted even when refused: a `cachedlayer` first drawn inside a
+        // moving motion must not be kept, or at rest it would tag nothing.
+        c.hit_tags += 1;
+        drop(c);
+        i.push_bool(placed);
+        Ok(())
+    });
     reg(interp, ctx, ".motionend", |i, ctx| {
         let Some((pose, held, shown)) = ctx.borrow_mut().poses.pop() else {
             return fail(

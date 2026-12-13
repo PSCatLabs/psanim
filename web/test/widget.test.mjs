@@ -382,3 +382,31 @@ test("fill: an Aspect in params wins over the box's shape (#435)", async () => {
     env.engine = null;
   }
 });
+
+test("a press on a named region tells the page with psanim-hit; a press on none does not (#78)", async () => {
+  const { w, worker } = await widget(1);
+  try {
+    // The canvas is 1 by 1 client pixels: a press at (0.2, 0.3) is (20, 35)
+    // on the 100 by 50 canvas, y up.
+    worker.hits = (d) => (d.x < 50 ? ["ok", "panel"] : []);
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    w.fire("pointerdown", { clientX: 0.8, clientY: 0.3 });
+    await settle();
+    assert.deepEqual(worker.hitAsks, [{ x: 20, y: 35 }, { x: 80, y: 35 }]);
+    const hits = w.listeners.filter((e) => e.type === "psanim-hit");
+    assert.equal(hits.length, 1, "one press held a region");
+    assert.deepEqual(hits[0].detail, { name: "ok", x: 20, y: 35 });
+    // An answer for a movie since replaced is not given.
+    worker.holds = (d) => d.type === "hits";
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    w.source = "% another movie";
+    await settle();
+    worker.release();
+    await settle();
+    assert.equal(w.listeners.filter((e) => e.type === "psanim-hit").length, 1);
+  } finally {
+    w.disconnectedCallback();
+  }
+});

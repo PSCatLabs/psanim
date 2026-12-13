@@ -119,7 +119,11 @@
 // program printed, `phase` "setup" while it opened, else "frame" at movie
 // time `time`; a frame the engine slept through prints nothing) and
 // psanim-audio (detail: { state, message }: the feed's state, one of
-// waiting (for a gesture), starting, listening, denied, error, stopped).
+// waiting (for a gesture), starting, listening, denied, error, stopped)
+// and psanim-hit (detail: { name, x, y }: a press on a region the picture
+// shown named with `hitregion`, the topmost holding the point when they
+// overlap, at x, y in canvas units with y up, as mousex and mousey; none
+// when no region holds it).
 
 import { PsAnimError } from "./psanim.js";
 import { pointerReadings, fillsBox, clockSignals } from "./widget-core.js";
@@ -274,6 +278,7 @@ export class PsAnimWidget extends HTMLElement {
       this.pointer.down = 1;
       at(e);
       this.event("click");
+      this.#hit(this.pointer.x, this.pointer.y);
       this.#gesture();
     });
     this.addEventListener("pointerup", (e) => { this.pointer.down = 0; at(e); });
@@ -282,6 +287,19 @@ export class PsAnimWidget extends HTMLElement {
       this.event("keydown");
       this.#gesture();
     });
+  }
+
+  /** Ask which named regions (`hitregion`) of the picture shown hold a
+   * press at (`x`, `y`), canvas units, y up, and tell the page the topmost
+   * with psanim-hit. The answer is dropped if another movie opened since. */
+  #hit(x, y) {
+    const driver = this.driver;
+    if (!this.meta || !driver) return;
+    const generation = this.generation;
+    driver.hits(x, y).then((names) => {
+      if (generation !== this.generation || driver !== this.driver || !names?.length) return;
+      this.dispatchEvent(new CustomEvent("psanim-hit", { detail: { name: names[0], x, y } }));
+    }, () => {}); // a closed or stopped engine: no answer to give
   }
 
   /** A click or a key on the widget: the gesture that starts listening. */

@@ -6,7 +6,8 @@
 // the visualizer page (web/visualizers.html) doing the same with its stage
 // as the window changes (#435; Playwright's browsers only); a widget that
 // sounds (#477, #579: Chromium muted, and WebKit with a silent movie, so
-// nothing is heard). And, with --playground,
+// nothing is heard); a click on a region a widget's movie named sending
+// psanim-hit (#78; Playwright's browsers only). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,
@@ -886,6 +887,77 @@ async function soundColdCheck(browser, url, name) {
   }
 }
 
+/**
+ * Hit regions (#78), in Playwright's browsers: a widget whose movie names two
+ * buttons with `hitregion` (the right one unpainted) tells the page which one
+ * a real click pressed with `psanim-hit`, on the main thread and in a Worker;
+ * a click on neither sends none. The page is served by a route, so the
+ * server is unchanged.
+ */
+const HIT_SOURCE = `<< /Size [200 100] /Duration 1 >> animation
+/box { 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath } def
+/scene { 0.2 0.4 0.8 setrgbcolor 10 10 80 80 box /left hitregion fill
+         110 10 80 80 box /right hitregion newpath } def`;
+async function hitChecks(browser, url) {
+  const out = [];
+  const TAG = "psanim-smoke-hit ";
+  for (const thread of ["main", "worker"]) {
+    const name = `a click on a region the movie named sends psanim-hit with its name, ${thread} thread (#78)`;
+    const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    const problems = [];
+    const said = [];
+    page.on("pageerror", (e) => problems.push("page error: " + e.message));
+    page.on("console", (m) => { if (m.text().startsWith(TAG)) said.push(m.text().slice(TAG.length)); });
+    try {
+      await page.route(`${url}/hit-smoke.html`, (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+<body style="margin:0"><script type="module">
+import "/web/widget.js";
+const w = document.createElement("psanim-widget");
+w.id = "w";
+w.setAttribute("thread", ${JSON.stringify(thread)});
+w.style.width = "400px";
+const say = (text) => console.log(${JSON.stringify(TAG)} + text);
+w.addEventListener("psanim-hit", (e) => say("psanim-hit " + JSON.stringify(e.detail)));
+w.addEventListener("psanim-load", () => say("psanim-load"));
+w.addEventListener("psanim-error", (e) => say("psanim-error " + e.detail.message));
+document.body.append(w);
+w.source = ${JSON.stringify(HIT_SOURCE)};
+</script>` }));
+      await page.goto(`${url}/hit-smoke.html`);
+      const until = async (f, what, ms = 20000) => {
+        const end = Date.now() + ms;
+        while (!f()) {
+          if (Date.now() > end) throw new Error(`no ${what} within ${ms / 1000} s (heard: ${said.join(" | ") || "nothing"})`);
+          await page.waitForTimeout(50);
+        }
+      };
+      await until(() => said.some((s) => s.startsWith("psanim-load")), "psanim-load");
+      await page.waitForFunction(() => document.getElementById("w").framesDrawn > 0, null, { timeout: 20000 });
+      if (said.some((s) => s.startsWith("psanim-error"))) throw new Error(said.join(" | "));
+      // The widget is 400 by 200 pixels: two pixels a canvas unit, y up.
+      const hits = () => said.filter((s) => s.startsWith("psanim-hit ")).map((s) => JSON.parse(s.slice("psanim-hit ".length)));
+      await page.mouse.click(100, 100);      // (50, 50): left
+      await until(() => hits().length >= 1, "psanim-hit for the left button");
+      await page.mouse.click(300, 60);       // (150, 70): right, unpainted
+      await until(() => hits().length >= 2, "psanim-hit for the right button");
+      await page.mouse.click(200, 10);       // (100, 95): neither
+      await page.mouse.click(20, 190);       // (10, 5): neither
+      await page.waitForTimeout(500);
+      const got = hits();
+      const near = (h, n, x, y) => h?.name === n && Math.abs(h.x - x) < 1 && Math.abs(h.y - y) < 1;
+      if (got.length !== 2 || !near(got[0], "left", 50, 50) || !near(got[1], "right", 150, 70)) {
+        throw new Error(`heard ${JSON.stringify(got)}, not left at (50, 50) and right at (150, 70) only`);
+      }
+      if (problems.length) throw new Error(problems.join(" | "));
+      out.push({ name, ok: true, note: `left at (${got[0].x}, ${got[0].y}), right at (${got[1].x}, ${got[1].y}); none for two clicks on neither` });
+    } catch (e) {
+      out.push({ name, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    }
+    await page.close();
+  }
+  return out;
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -924,6 +996,7 @@ async function run(name, url) {
       await page.goto(test);
       r = await wait;
       r.results.push(...(await vizPageChecks(browser, url)));
+      r.results.push(...(await hitChecks(browser, url)));
       if (name === "chromium") r.results.push(...(await soundChecks(browser, url)));
       if (name === "chromium" || name === "webkit") r.results.push(...(await soundColdCheck(browser, url, name)));
     }

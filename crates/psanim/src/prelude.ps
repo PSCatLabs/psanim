@@ -1348,6 +1348,18 @@ end
 /.syssetpagedevice systemdict /setpagedevice get def
 /setpagedevice { .syssetpagedevice .textmovesforget } bind def
 
+% --- hit regions: named shapes a host can ask about (#78) --------------------
+% PSCat's `path /name hitregion` keeps the current path in device space as
+% a region, and leaves the path; a host asks which names hold a point
+% (`Movie::hits_at`). The engine forgets them at each frame's start.
+% Wrapped so a region is not tagged where the picture is not (while a
+% motion moves its body, or inside a plane), and so a `cachedlayer` body
+% that tags one is drawn each time, not kept.
+/.syshitregion   systemdict /hitregion   get def
+/.syseohitregion systemdict /eohitregion get def
+/hitregion   { .hittag { .syshitregion }   { pop } ifelse } bind def
+/eohitregion { .hittag { .syseohitregion } { pop } ifelse } bind def
+
 % The prelude's own words, as the libraries' will be when they load: a
 % component sees these whatever names the movie defines (see .mkinst).
 /.base userdict dup length 256 add dict copy def

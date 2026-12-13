@@ -212,6 +212,15 @@ psanim_close(h);
   when nothing changes"). `Movie::last_frame_reads()` lists the reads;
   `psanim_frame_reads(h)` gives them as JSON (`time`, `signals`,
   `events`, `texts`, `complete`), empty when the last render drew nothing.
+- **Hit regions.** A program names shapes with `path /name hitregion`;
+  `psanim_hits(h, x, y)` (`Movie::hits_at` in Rust) gives the names of the
+  regions of the picture `psanim_pixels` holds that contain a point, as a
+  JSON array, topmost first (`["ok"]`, `[]` for none). The point is in
+  canvas units with y up, the space of the `mousex` and `mousey` signals,
+  so a host converts a click once for both. A frame's regions are the ones
+  its drawing tagged; a host that slept through frames asks the picture it
+  shows. The browser's `<psanim-widget>` turns a press into a `psanim-hit`
+  event (`docs/widgets-guide/web.md`, "Telling the page what was pressed").
 - **Sound.** A simulation's `step` (or a persistent movie's scene) says
   `/name opts sound`; the host makes the sound (`docs/audio.md`, "Sound
   out"). `Movie::take_sounds()` returns what the ticks said since the

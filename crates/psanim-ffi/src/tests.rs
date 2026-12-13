@@ -780,6 +780,40 @@ fn frame_reads_list_what_the_last_frame_read() {
 }
 
 #[test]
+fn hits_name_the_regions_of_the_picture_held() {
+    let h = H::new();
+    // SAFETY: a live handle.
+    let hits = |x: f64, y: f64| s(unsafe { psanim_hits(h.0, x, y) });
+    assert_eq!(hits(5.0, 5.0), "[]", "nothing loaded");
+    // `a"b` under `top` where they overlap; at scale 2, canvas units in.
+    let src = r#"<< /Size [40 20] /Duration 2 /FPS 10 >> animation
+               /r { 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath } def
+               /scene { 2 2 20 10 r (a"b) cvn hitregion fill
+                        now 1 lt { 15 5 20 10 r /top hitregion fill } if
+                        now 1.5 ge { nosuchword } if } def"#;
+    assert_eq!(h.load(src, opts(2.0)), 0, "{}", h.error());
+    assert_eq!(hits(5.0, 5.0), "[]", "nothing rendered yet");
+    assert_eq!(h.render(0.5), 0, "{}", h.error());
+    assert_eq!(hits(5.0, 5.0), r#"["a\"b"]"#);
+    assert_eq!(hits(18.0, 8.0), r#"["top","a\"b"]"#);
+    assert_eq!(hits(38.0, 18.0), "[]");
+    // The next frame's regions are its own.
+    assert_eq!(h.render(1.2), 0, "{}", h.error());
+    assert_eq!(hits(18.0, 8.0), r#"["a\"b"]"#);
+    // A failed frame has none; nor does an unloaded movie.
+    assert_eq!(h.render(1.6), 1);
+    assert_eq!(hits(5.0, 5.0), "[]");
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { psanim_unload(h.0) }, 0);
+    assert_eq!(hits(5.0, 5.0), "[]", "unloaded");
+    // SAFETY: a null handle is allowed.
+    assert_eq!(
+        s(unsafe { psanim_hits(std::ptr::null_mut(), 5.0, 5.0) }),
+        "[]"
+    );
+}
+
+#[test]
 fn sounds_are_the_last_frames_and_a_failed_frame_keeps_them() {
     let h = H::new();
     // SAFETY: a live handle.

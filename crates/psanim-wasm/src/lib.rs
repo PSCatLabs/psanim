@@ -278,6 +278,25 @@ pub extern "C" fn pa_unchanged(time: f64) -> i32 {
     })
 }
 
+/// Put the names of the hit regions of the last frame drawn that hold the
+/// point (`x`, `y`) where [`pa_out_ptr`] reads them, as a JSON array of
+/// strings, topmost first: `["ok"]`. The point is in canvas units, y up
+/// (the `mousex` and `mousey` signals' space). `[]` for none, with no
+/// movie, and after a failed render. Returns the length. It runs no
+/// PostScript. See `psanim::Movie::hits_at`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pa_hits(x: f64, y: f64) -> i32 {
+    with(|s| {
+        let names = s
+            .movie
+            .as_ref()
+            .map(|m| m.hits_at(x, y))
+            .unwrap_or_default();
+        s.out = serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string());
+        s.out.len() as i32
+    })
+}
+
 /// Drop the loaded movie and free its memory.
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_unload() {
@@ -638,6 +657,28 @@ mod tests {
         assert!(string(pa_out_ptr(), pa_out_len()).contains("sample rate"));
         let n = pa_voice_names();
         assert!(string(pa_out_ptr(), n as usize).starts_with("click\ntick\n"));
+    }
+
+    /// A click asks which named regions of the last frame hold it.
+    #[test]
+    fn hits_name_the_regions_of_the_last_frame() {
+        let hits = |x: f64, y: f64| {
+            let n = pa_hits(x, y);
+            string(pa_out_ptr(), n as usize)
+        };
+        assert_eq!(hits(5.0, 5.0), "[]", "no movie");
+        let src = "<< /Size [32 16] /Duration 2 /FPS 10 >> animation
+                   /scene { 2 2 moveto 12 2 lineto 12 8 lineto 2 8 lineto closepath
+                            /ok hitregion fill } def";
+        // SAFETY: `src` is a live string.
+        assert_eq!(unsafe { pa_load(src.as_ptr(), src.len(), 2.0, 1e6) }, 0);
+        assert_eq!(hits(5.0, 5.0), "[]", "nothing drawn yet");
+        assert_eq!(pa_render(0.0), 0);
+        // Canvas units, y up, whatever the scale.
+        assert_eq!(hits(5.0, 5.0), r#"["ok"]"#);
+        assert_eq!(hits(5.0, 12.0), "[]");
+        pa_unload();
+        assert_eq!(hits(5.0, 5.0), "[]", "unloaded");
     }
 
     /// The same calls the page makes, natively.

@@ -5,7 +5,7 @@
 // A driver has the same calls either way:
 //   open(o)                      -> { meta, scale, printed }   (widget-core.js openMovie)
 //   frame(at, signals, readings, audio, texts, sound) -> { ms, steps, slept, printed, sounds, voices } (drawFrame)
-//   event(name, t), clear(name), close()
+//   event(name, t), clear(name), hits(x, y) -> names, close()
 // and `thread`, "worker" or "main".
 
 import { PsAnim, PsAnimError } from "./psanim.js";
@@ -89,6 +89,7 @@ export class PageDriver {
   }
   event(name, t) { this.engine?.event(name, t); }
   clear(name) { this.engine?.clearEvents(name); }
+  async hits(x, y) { return this.engine?.hitsAt(x, y) ?? []; }
   close() { this.engine?.close(); this.engine = null; }
 }
 
@@ -147,6 +148,7 @@ export class WorkerDriver {
   }
   event(name, t) { this.worker.postMessage({ type: "event", name, t }); }
   clear(name) { this.worker.postMessage({ type: "clear", name }); }
+  hits(x, y) { return this.#call({ type: "hits", x, y }); }
   close() {
     this.worker.terminate();
     // What was waiting on it was cut off by the element itself (a timeout,

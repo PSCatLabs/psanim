@@ -35,7 +35,7 @@ static void *const exported[] = {
     (void *)psanim_poisoned,     (void *)psanim_catalog_names, (void *)psanim_catalog_source,
     (void *)psanim_stuck_threads, (void *)psanim_unchanged,      (void *)psanim_frame_reads,
     (void *)psanim_set_signal_bank, (void *)psanim_record_signal_bank, (void *)psanim_set_text,
-    (void *)psanim_sounds,
+    (void *)psanim_sounds,       (void *)psanim_hits,
     (void *)psanim_voice_names,  (void *)psanim_voice,         (void *)psanim_voice_free,
     (void *)psanim_voice_error,
 };
@@ -189,6 +189,9 @@ int main(int argc, char **argv) {
     /* The clock makes no sound. */
     CHECK(strcmp(psanim_sounds(h), "[]") == 0, "sounds: %s", psanim_sounds(h));
     CHECK(strcmp(psanim_sounds(NULL), "[]") == 0, "sounds on a null handle");
+    /* The clock names no regions. */
+    CHECK(strcmp(psanim_hits(h, 10.0, 10.0), "[]") == 0, "hits: %s", psanim_hits(h, 10.0, 10.0));
+    CHECK(strcmp(psanim_hits(NULL, 10.0, 10.0), "[]") == 0, "hits on a null handle");
 
     /* A second handle at once, on its own thread. */
     psanim_movie *g = psanim_new();
