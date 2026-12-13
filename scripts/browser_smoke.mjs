@@ -670,15 +670,25 @@ async function untilBeats(page, done, from, beats, capMs) {
   let counted = 0;
   let last = null;
   for (;;) {
-    const s = await page.evaluate(() => {
-      const w = document.getElementById("w");
-      const st = w.soundStats;
-      return { played: st?.played ?? 0, dropped: st?.dropped ?? 0, frames: w.framesDrawn, slept: w.framesSlept, at: performance.now(),
-        gap: window.smokeFrameGap(), animationFrames: window.smokeAnimationFrames };
-    });
+    // A page whose script never yields would hold an evaluate for good:
+    // that fails at the cap too.
+    let held;
+    const s = await Promise.race([
+      page.evaluate(() => {
+        const w = document.getElementById("w");
+        const st = w.soundStats;
+        return { played: st?.played ?? 0, dropped: st?.dropped ?? 0, frames: w.framesDrawn, slept: w.framesSlept, at: performance.now(),
+          gap: window.smokeFrameGap(), animationFrames: window.smokeAnimationFrames };
+      }),
+      new Promise((_, reject) => {
+        held = setTimeout(() => reject(new Error(`the page did not answer for ${Math.round((Date.now() - t0) / 1000)} s`)), Math.max(0, 120000 - (Date.now() - t0)) + 1000);
+      }),
+    ]).finally(() => clearTimeout(held));
     s.gap = gap = Math.max(gap, s.gap);
     const now = Date.now();
-    if (last && s.animationFrames !== last.animationFrames) counted += now - last.now;
+    // Counted only where animation frames came, and at most a second a
+    // poll: one frame after a long starvation does not count all of it.
+    if (last && s.animationFrames !== last.animationFrames) counted += Math.min(now - last.now, 1000);
     last = { now, animationFrames: s.animationFrames };
     const offered = s.played + s.dropped - from.played - from.dropped;
     if (done(s)) return { stats: s, done: true };
@@ -734,7 +744,7 @@ function watchFrameGaps() {
 
 /**
  * What happened between two of untilBeats's counts: played, dropped, and
- * whether it was a stall: a wait of over 250 ms between two frames. The
+ * whether it was a stall: a wait of over 200 ms between two frames. The
  * frame after one runs the ticks it missed, and sound-out.js drops their
  * sounds as stale (older than their frame by over 0.25 s), rightly; with
  * no such wait none is stale. #649: an 8 s freeze of the page's main thread
@@ -744,7 +754,9 @@ function watchFrameGaps() {
 function stall(from, to) {
   const ms = to.at - from.at;
   const d = { played: to.played - from.played, dropped: to.dropped - from.dropped, frames: to.frames - from.frames, slept: (to.slept ?? 0) - (from.slept ?? 0) };
-  d.stalled = to.gap > 250;
+  // 200, not 250: a frame is seen up to an animation frame late, so a wait
+  // is measured up to that much short (Codex, #649).
+  d.stalled = to.gap > 200;
   d.text = `${d.played} played and ${d.dropped} dropped of ${d.played + d.dropped} offered in ${Math.round(ms)} ms ` +
     `(${d.frames} frames, ${((d.frames * 1000) / ms).toFixed(1)} a second, the longest wait ${Math.round(to.gap)} ms, ${d.slept} slept, ` +
     `${(to.animationFrames ?? 0) - (from.animationFrames ?? 0)} animation frames)`;
@@ -763,7 +775,8 @@ async function untilFirstPlayed(page, from) {
   const stalls = [];
   const t0 = Date.now();
   for (;;) {
-    const r = await untilBeats(page, (s) => s.played >= 1, from, 6, 20000);
+    // Played within the 6 beats: a sound played after 6 dropped is late.
+    const r = await untilBeats(page, (s) => s.played > from.played && s.dropped - from.dropped < 6, from, 6, 20000);
     if (r.done || r.timedOut) return r;
     const d = stall(from, r.stats);
     if (!d.stalled || Date.now() - t0 > STALLS_FOR) {
@@ -850,7 +863,10 @@ async function soundChecks(browser, url) {
         // widget loads, by the same URL): the latest tick offered before the
         // click, and any call after it that played more than its sounds of
         // later ticks, an earlier beat played late (Codex, PR #648).
-        const k = (window.smokeSounds = { lastBefore: -Infinity, replayed: [] });
+        // And every tick offered after the click, to find a beat missing
+        // (#649: the waits count the beats that came, so one never offered
+        // would not show in the counts).
+        const k = (window.smokeSounds = { lastBefore: -Infinity, replayed: [], after: [] });
         if (location.pathname.endsWith("/sound.html")) {
           import(new URL("/web/sound-out.js", location.href).href).then(({ SoundOut }) => {
             const play = SoundOut.prototype.play;
@@ -860,6 +876,7 @@ async function soundChecks(browser, url) {
               if (!window.smokeClick) {
                 for (const x of fresh) k.lastBefore = Math.max(k.lastBefore, x.t);
               } else {
+                if (k.after.length < 2000) k.after.push(...fresh.map((x) => x.t));
                 const later = fresh.filter((x) => x.t > k.lastBefore).length;
                 if (r.played > later) k.replayed.push({ played: r.played, later, ticks: fresh.map((x) => x.t), lastBefore: k.lastBefore });
               }
@@ -945,6 +962,11 @@ async function soundChecks(browser, url) {
       // And none of a tick offered before the click, by its time.
       if (!(r.sounds?.lastBefore > -Infinity)) throw new Error(`no sound was seen offered before the click: ${JSON.stringify(r.sounds)}`);
       if (r.sounds.replayed.length) throw new Error(`a sound from before the click played after it: ${JSON.stringify(r.sounds.replayed[0])}`);
+      // No beat missing since the click: the metronome's ticks offered are
+      // half a second apart (15 ticks at 30 a second), stalls or not.
+      const ticks = [...new Set(r.sounds.after)].sort((a, b) => a - b);
+      const missing = ticks.findIndex((t, i) => i > 0 && t - ticks[i - 1] > 0.5 + 0.01);
+      if (ticks.length < 12 || missing > 0) throw new Error(`the beats offered since the click are not every 0.5 s: ${ticks.length} ticks, ${missing > 0 ? `${ticks[missing - 1]} then ${ticks[missing]}` : "too few"}`);
       if (!(s.afterPictureMaxMs <= 1000 / 30 + 0.5)) throw new Error(`a click started ${s.afterPictureMaxMs} ms after its picture`);
       const f = (x) => (x == null ? "-" : x.toFixed(1));
       let note = `${s.played} played (at most ${beats} beats since the click); after the first, ${span}; after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
