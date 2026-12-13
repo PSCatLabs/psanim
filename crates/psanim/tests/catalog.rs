@@ -525,6 +525,17 @@ fn a_fast_odometer_wheel_is_blurred_and_a_still_one_crisp() {
     assert!(brightest(&moving, 0) > 230, "{}", brightest(&moving, 0));
 }
 
+#[test]
+fn an_odometer_wrapping_past_its_capacity_turns_forward() {
+    // 9500 to 10500 on four wheels: at 0.5 s the frame's turn runs from about
+    // 9966.7 to 10000, which the wheels show as 9966.7 to 0 (it rendered with a
+    // rangecheck when both ends were wrapped together without a safe digit index).
+    let p = "/From 9500 /To 10500 /Start 0 /Over 1 /Ease /linear /Digits 4 /Commas false";
+    let before = entry_sized("odometer", "200 88", p, 0.45);
+    let wrap = entry_sized("odometer", "200 88", p, 0.5);
+    assert!(before != wrap);
+}
+
 // ---- /ledmatrix ----------------------------------------------------------------
 
 /// A raw LED movie of a grid, as the host's parameters would give it.

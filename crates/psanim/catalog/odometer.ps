@@ -88,7 +88,7 @@ nw 1 sub -1 0 { /k exch def
         wx ww 2 div add wy wh 2 div add dy add translate 1 dc scale
         dtenth { fr lum mul fg lum mul fb lum mul } { ir lum mul ig lum mul ib lum mul } ifelse setrgbcolor
         da setalpha
-        digs dd 10 add 10 mod get dup stringwidth pop 2 div neg fsz 0.36 mul neg moveto show
+        digs dd 10 mod 10 add 10 mod get dup stringwidth pop 2 div neg fsz 0.36 mul neg moveto show
       grestore
     } if
   } for
@@ -101,7 +101,7 @@ nw 1 sub -1 0 { /k exch def
     gth abs 78 lt {
       matrix currentmatrix
       wx ww 2 div add wy wh 2 div add gth sin R mul add translate 1 gth cos scale
-      digs gd 10 add 10 mod get dup stringwidth pop 2 div neg fsz 0.36 mul neg moveto false charpath
+      digs gd 10 mod 10 add 10 mod get dup stringwidth pop 2 div neg fsz 0.36 mul neg moveto false charpath
       setmatrix
     } if
   } for
