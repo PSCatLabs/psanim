@@ -1016,7 +1016,14 @@ fn tmp631_old_and_new_mp4_chains_decode_alike() {
     let mut sources = Vec::new();
     for size in ["321x241", "1280x720"] {
         let name = format!("pattern-{size}");
-        let lavfi = format!("testsrc2=size={size}:rate=10:duration=2");
+        // testsrc2 makes even sizes only: one a pixel larger, cropped.
+        let (w, h) = size.split_once('x').unwrap();
+        let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+        let lavfi = format!(
+            "testsrc2=size={}x{}:rate=10:duration=2,format=rgba,crop={w}:{h}:0:0",
+            w + w % 2,
+            h + h % 2
+        );
         let raw = d(&format!("{name}.rgba"));
         ffmpeg(&[
             "-v", "error", "-f", "lavfi", "-i", &lavfi, "-pix_fmt", "rgba", "-f", "rawvideo", &raw,
