@@ -19,6 +19,9 @@
 //            frame may take in a Worker before the player stops it and
 //            shows an error (default 5000). On the main thread only the
 //            engine's step budget stops a frame.
+//   alt      the picture's name for a screen reader, instead of the movie's
+//            /Title (which names it otherwise, its /Description describing
+//            it); alt="" marks it decorative
 //
 // The element renders with the real engine, compiled to WebAssembly: the
 // frame on screen is computed at the time on the scrubber. One frame is
@@ -68,7 +71,7 @@ input[type=range] { flex: 1; accent-color: #ffc94d; min-width: 60px; }
 `;
 
 export class PsAnimPlayer extends HTMLElement {
-  static observedAttributes = ["src"];
+  static observedAttributes = ["src", "alt"];
 
   constructor() {
     super();
@@ -133,6 +136,10 @@ export class PsAnimPlayer extends HTMLElement {
   }
 
   async attributeChangedCallback(name, _old, value) {
+    if (name === "alt") {
+      this.#label();
+      return;
+    }
     if (name === "src" && value) {
       // A later src or source supersedes this fetch: only the newest
       // request may load its movie, whatever order the responses come in.
@@ -183,6 +190,27 @@ export class PsAnimPlayer extends HTMLElement {
     this.driver?.close();
     this.driver = null;
     this.inflight = null;
+  }
+
+  /** Name the picture for a screen reader: an image named by `alt`, else
+   * by the movie's /Title (its /Description as the description);
+   * `alt=""` makes it decorative. */
+  #label() {
+    const alt = this.getAttribute("alt");
+    const name = alt ?? (this.meta?.title || this.meta?.description || "");
+    const stage = this.stage;
+    if (name) {
+      stage.setAttribute("role", "img");
+      stage.setAttribute("aria-label", name);
+    } else {
+      stage.removeAttribute("role");
+      stage.removeAttribute("aria-label");
+    }
+    if (alt === "") stage.setAttribute("aria-hidden", "true");
+    else stage.removeAttribute("aria-hidden");
+    const description = alt == null && this.meta?.description && this.meta.description !== name ? this.meta.description : "";
+    if (description) stage.setAttribute("aria-description", description);
+    else stage.removeAttribute("aria-description");
   }
 
   /** A fresh canvas in place of the current one: a canvas handed to an
@@ -252,6 +280,7 @@ export class PsAnimPlayer extends HTMLElement {
       if (generation !== this.generation) return;
       this.meta = opened.meta;
       this.canvas.style.aspectRatio = `${this.meta.pixel_width} / ${this.meta.pixel_height}`;
+      this.#label();
       this.err.textContent = "";
       this.time = Math.min(this.time, this.meta.duration);
       this.opening = null;

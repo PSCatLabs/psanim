@@ -431,6 +431,7 @@ visualizer does which is the table in
 | `sound` | Play the sounds the program makes (above, "Making sounds"), from the page's first click or key on. Off without it. |
 | `sounds` | The URL of a sound map (JSON: a name to a file, or to `{ "file", "gain" }`), relative to the page, its files relative to it (above, "Making sounds"). |
 | `volume` | The sounds' volume, 0 to 1 (default 0.6). |
+| `alt` | What a screen reader reads for the picture, instead of the program's `/Title` and the words it draws (below, "Screen readers"). `alt=""` marks it decorative. |
 
 ## Events from the widget
 
@@ -508,6 +509,53 @@ be painted: an unpainted circle larger than a small dot makes a target a
 finger can find. `eohitregion` uses the even-odd rule. The engine's own
 call is `hitsAt(x, y)` (`psanim.js`), `psanim_hits` in C and
 `Movie::hits_at` in Rust, for any other host.
+
+## Screen readers
+
+A widget tells a screen reader what it shows, with nothing to set up:
+
+- **Its name** is the program's `/Title`: the picture is an image of that
+  name, described by its `/Description`, and the widget itself, where Tab
+  stops, a group of that name. Every catalog entry has both. A page's own
+  `aria-label` or `role` on the element wins.
+- **The words it draws** are read with it: the strings the frame shows,
+  in the order the program drew them (`(CPU) show (67) show` reads "CPU
+  67"), updated at most once a second. `widget.shownText` has them.
+- **A change to those words is announced**, politely, once it has held
+  for a second and a half: a stat panel that settles on a new number says
+  it, while a counter or a clock that changes every frame is never
+  announced, only read when asked. The words a widget shows until they
+  first hold that long are not announced, so a page of widgets does not
+  talk over itself as it opens.
+
+Some pictures have characters but no words to read. A split-flap board or
+an odometer draws each character on its own, overprinted and clipped to
+its window; the widget reads nothing for those rather than a jumble (a
+frame with strings drawn over others, more than 160 strings, or mostly
+strings of one character). A terminal that leaves faded copies of a line
+under it reads nothing while the copies overlap, and its lines once they
+have faded. A persistent movie reads nothing either: its canvas keeps
+text earlier frames drew, which the frame's own record does not have.
+Clocks drawn as segments or dots and spinners draw no text at all.
+For all of these the title is what is read, unless the page says more with
+`alt`:
+
+```html
+<psanim-widget entry="clock-digital" params='{"Signal": "clock"}' alt="The time in London"></psanim-widget>
+<psanim-widget entry="spinner" alt=""></psanim-widget>   <!-- decorative: nothing is read -->
+```
+
+`alt` replaces both the title and the drawn words, and turns the
+announcements off. `<psanim-player>` names its picture the same way (the
+title, the description, `alt`), without the drawn words. The engine's own
+call is `frameText()` in `psanim.js`.
+
+Checked by `scripts/browser_smoke.mjs` in Playwright's Chromium, where it
+reads the accessibility tree the browser builds (the image, the group, the
+words, the announcement in a polite live region), and in Playwright's
+WebKit with Playwright's own role query (13 December 2026). **Not checked
+with a real screen reader** (VoiceOver, NVDA, JAWS), nor in Safari or
+Firefox themselves.
 
 ## A film, not a widget
 
