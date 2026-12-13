@@ -27,7 +27,7 @@ const OVERLAP: f64 = 0.3;
 /// is `items` (in drawing order), one space between strings: "" when it
 /// drew none, or when what it drew is not text to read out.
 ///
-/// A string with no letters or digits to say, or whose box is wholly off
+/// A string of nothing but spaces, or whose box is wholly off
 /// the canvas, is left out, and one drawn again on the same box (a glow or
 /// a shadow under it) is read once. Where two different strings overlap,
 /// the one drawn last is read (it is on top: a crossfade's new label, a
@@ -39,7 +39,7 @@ pub fn readable(items: &[DrawnText], width: f64, height: f64) -> String {
     let mut kept: Vec<(&[f64; 4], String)> = Vec::new();
     let mut overlaps = 0usize;
     for item in items {
-        if !item.text.chars().any(char::is_alphanumeric) || !on_canvas(&item.bbox) {
+        if item.text.trim().is_empty() || !on_canvas(&item.bbox) {
             continue;
         }
         if kept.len() >= MAX_STRINGS {
@@ -120,12 +120,13 @@ mod tests {
             item("Requests  /\ts", [0.0, 80.0, 60.0, 90.0]),
             item("3,180", [0.0, 60.0, 30.0, 70.0]),
             item("3,180", [0.2, 60.1, 30.2, 70.1]), // a glow drawn under it again
+            item("%", [32.0, 60.0, 40.0, 70.0]),    // a unit drawn on its own is read
             item("   ", [0.0, 0.0, 10.0, 10.0]),
             item("off", [120.0, 0.0, 140.0, 10.0]), // past the right edge
             item("Delivered", [40.0, 20.0, 80.0, 30.0]),
             item("Read", [50.0, 20.0, 70.0, 30.0]), // fades in over it
         ];
-        assert_eq!(readable(&items, 100.0, 100.0), "Requests / s 3,180 Read");
+        assert_eq!(readable(&items, 100.0, 100.0), "Requests / s 3,180 % Read");
         assert_eq!(readable(&[], 100.0, 100.0), "");
     }
 

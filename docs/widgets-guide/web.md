@@ -518,12 +518,13 @@ A widget tells a screen reader what it shows, with nothing to set up:
 
 Some pictures have characters but no words to read. A split-flap board or
 an odometer draws each character on its own, overprinted and clipped to
-its window, and a terminal leaves faded copies of a line under it; the
-widget reads nothing for those rather than a jumble (a frame with strings
-drawn over others, more than 160 strings, or mostly strings of one
-character). A persistent movie reads nothing either: its canvas keeps text
-earlier frames drew, which the frame's own record does not have. Clocks
-drawn as segments or dots, spinners and visualizers draw no text at all.
+its window; the widget reads nothing for those rather than a jumble (a
+frame with strings drawn over others, more than 160 strings, or mostly
+strings of one character). A terminal that leaves faded copies of a line
+under it reads nothing while the copies overlap, and its lines once they
+have faded. A persistent movie reads nothing either: its canvas keeps
+text earlier frames drew, which the frame's own record does not have.
+Clocks drawn as segments or dots and spinners draw no text at all.
 For all of these the title is what is read, unless the page says more with
 `alt`:
 

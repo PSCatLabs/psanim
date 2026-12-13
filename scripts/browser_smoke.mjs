@@ -1328,7 +1328,7 @@ w.source = ${JSON.stringify(WORDS_SOURCE)};
       }
       // A change that holds is announced: one made once the first words
       // have held 1.5 s (those, and any change before then, are not).
-      await page.waitForTimeout(2000);
+      await page.waitForFunction(() => document.getElementById("w").words?.said === "Deploy running", null, { timeout: 10000 });
       await page.evaluate(() => document.getElementById("w").setText("state", "finished"));
       await page.waitForFunction(() => document.getElementById("w").shadowRoot.querySelector(".said").textContent === "Deploy finished", null, { timeout: 8000 });
       if (name === "chromium") {
