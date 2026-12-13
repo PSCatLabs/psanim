@@ -911,6 +911,78 @@ fn webm_pixels_are_bt601() {
     assert!((79..=83).contains(&luma), "red's luma is {luma}");
 }
 
+/// Whether ffmpeg is here with the encoders an MP4 and ProRes need. On CI
+/// they must be: a test that skipped there would pin nothing.
+fn have_video_tools() -> bool {
+    let encoders = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let have = encoders.contains(" libx264 ") && encoders.contains(" prores_ks ");
+    assert!(
+        have || std::env::var_os("CI").is_none(),
+        "CI has no ffmpeg with libx264 and prores_ks"
+    );
+    have
+}
+
+/// An MP4's and a ProRes's pixels are BT.709's, as tagged (#631): pure red
+/// and pure green decode to BT.709's limited-range Y, U and V, not
+/// BT.601's (red: Y 63 U 102 V 240, not 81 90 240; green: 173 42 26, not
+/// 145 54 34). The conversion is said in the filter chain, so an ffmpeg
+/// whose own would be BT.601 is caught here rather than in a film.
+#[test]
+fn mp4_and_prores_pixels_are_bt709() {
+    if !have_video_tools() {
+        eprintln!("skipped: needs ffmpeg with libx264 and prores_ks");
+        return;
+    }
+    // Left half red, right half green.
+    let ps = movie(
+        "red_green",
+        "<< /Size [64 48] /Duration 0.2 /FPS 10 /Background [1 0 0] >> animation\n\
+         /scene { 0 1 0 setrgbcolor 32 0 32 48 rectfill } def",
+    );
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    for (name, extra) in [
+        ("red_green.mp4", &[][..]),
+        ("red_green.mov", &["--format", "prores"][..]),
+        ("red_green_4444.mov", &["--format", "prores4444"][..]),
+    ] {
+        let out = dir.join(name);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(extra.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        // The first frame as 8-bit planar 4:4:4: a change of layout and
+        // depth only, which keeps the file's matrix.
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv444p"])
+            .arg("-")
+            .output()
+            .unwrap();
+        let (w, h) = (64, 48);
+        assert_eq!(o.stdout.len(), 3 * w * h, "{name}");
+        let at =
+            |x: usize, y: usize| [0, 1, 2].map(|plane| o.stdout[plane * w * h + y * w + x] as i32);
+        for (what, x, want) in [("red", 8, [63, 102, 240]), ("green", 56, [173, 42, 26])] {
+            let got = at(x, h / 2);
+            assert!(
+                got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 3),
+                "{name}: {what} decodes to Y U V {got:?}, not BT.709's {want:?}"
+            );
+        }
+    }
+}
+
 /// `render --no-sounds` leaves the movie's sounds out (#576): the file is
 /// the one a movie that makes no sound gives, with only `--audio` if
 /// any, and a name no voice has is no error; `"sounds"` still counts them.

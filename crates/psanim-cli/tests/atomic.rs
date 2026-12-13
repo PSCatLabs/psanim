@@ -522,6 +522,18 @@ fn signal_and_wait(
     }
 }
 
+/// Read a child's output on a thread as it comes, for the text once the
+/// pipe closes: a child's last write must not wait for a reader that waits
+/// for it to exit (a Mac's pipe can hold as little as 512 bytes, #629).
+#[cfg(unix)]
+fn drain(mut r: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = r.read_to_string(&mut s);
+        s
+    })
+}
+
 /// The pids of `parent`'s children, those whose command line matches
 /// `pattern` (a regex) when given. A listing that fails panics: it is
 /// never read as no children.
@@ -590,13 +602,13 @@ fn ctrl_c_ends_a_write_into_a_fifo_nobody_reads() {
             .unwrap(),
         );
         let child = &mut reaped.0;
+        let out = drain(child.stdout.take().unwrap());
         // The frame is drawn in well under this; the run then waits on the
         // FIFO.
         std::thread::sleep(Duration::from_millis(settle));
         assert!(child.try_wait().unwrap().is_none(), "it ended early");
         let status = signal_and_wait(child, "INT", "frame -o FIFO");
-        let mut out = String::new();
-        std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
+        let out = out.join().unwrap();
         assert_eq!(status.signal(), Some(2), "{status:?}: {out}");
         assert!(fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
         assert_eq!(listing(&d), ["f.png", "red.ps"]);
@@ -672,6 +684,8 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
             fifo.clone(),
         );
         let child = &mut reaped.0;
+        // ffmpeg's own stderr is a log file, so only psanim holds this.
+        let said = drain(child.stderr.take().unwrap());
         // The encoder: psanim's one child, and the one that writes the
         // FIFO (`ffmpeg -version`, an earlier child, is also the only one
         // while it runs). Waited for, not slept for: a loaded machine has
@@ -707,8 +721,7 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
             "{case}: psanim's children"
         );
         let status = signal_and_wait(child, "INT", &format!("render -o FIFO ({case})"));
-        let mut said = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        let said = said.join().unwrap();
         assert_eq!(status.signal(), Some(2), "{case}: {status:?}: {said}");
         assert!(said.contains("interrupted"), "{case}: {said}");
         // ffmpeg is gone too, not left waiting for a reader.
@@ -991,19 +1004,8 @@ fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
             .unwrap(),
         );
         let child = &mut reaped.0;
-        // Read as it comes: psanim's last write must not wait for a reader
-        // that waits for it to exit (a Mac's pipe can hold as little as 512
-        // bytes, #629).
-        let drain = |r: Box<dyn std::io::Read + Send>| {
-            std::thread::spawn(move || {
-                let mut r = r;
-                let mut s = String::new();
-                let _ = r.read_to_string(&mut s);
-                s
-            })
-        };
-        let out = drain(Box::new(child.stdout.take().unwrap()));
-        let err = drain(Box::new(child.stderr.take().unwrap()));
+        let out = drain(child.stdout.take().unwrap());
+        let err = drain(child.stderr.take().unwrap());
         // Wait until the second frame has moved in: the move is at the FIFO.
         let started = Instant::now();
         while frame(1) == old1 {

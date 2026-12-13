@@ -276,7 +276,10 @@ ProRes are tagged BT.709 for the colour space, the primaries and the
 transfer, limited range (`ffprobe` says `bt709` for each; before #576 the
 primaries and transfer said `unknown`: ffmpeg 9.0.2, where this was
 measured, takes them from the frames, which carry none when made from
-RGB, over its `-color_primaries` and `-color_trc`). A WebM is tagged
+RGB, over its `-color_primaries` and `-color_trc`), and their pixels are
+converted from RGB with the BT.709 matrix, as tagged: the filter chain
+says so (#631; red is luma 63), so an ffmpeg whose own conversion would
+be BT.601 does not make BT.601 pixels under a BT.709 tag. A WebM is tagged
 with the same primaries and transfer, limited range, and the colour
 space its pixels are made with, BT.601 (`ffprobe` says `smpte170m`; red
 is luma 81, not BT.709's 63; untagged before #629). PNG frames

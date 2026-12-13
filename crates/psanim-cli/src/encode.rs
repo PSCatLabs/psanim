@@ -991,7 +991,12 @@ fn ffmpeg_args(
     let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
     // The same, with a clear pad for a format that keeps alpha.
     let even_clear = "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0";
-    // RGB to BT.709 YUV, then the pixel format named after it.
+    // RGB to BT.709 YUV, limited range, then the pixel format named after
+    // it: the matrix the MP4 and ProRes are tagged with, said outright
+    // (#631). ffmpeg 9.0.2 converts with it for the encoder's
+    // `-colorspace bt709` unasked (measured: the frames decode the same
+    // with and without this), but an ffmpeg whose own conversion is BT.601
+    // would make BT.601 pixels under a BT.709 tag.
     let to_bt709 = "scale=out_color_matrix=bt709:out_range=tv,format=";
     // BT.709 primaries and transfer on the frames themselves. ffmpeg
     // (9.0.2, where it was measured) takes an encoder's primaries and
@@ -1011,7 +1016,10 @@ fn ffmpeg_args(
     ];
     match format {
         Format::Mp4 => {
-            add(&mut args, &["-vf", &format!("{even},{tag_bt709}")]);
+            add(
+                &mut args,
+                &["-vf", &format!("{even},{to_bt709}yuv420p,{tag_bt709}")],
+            );
             add(&mut args, &["-c:v", "libx264", "-preset", "medium"]);
             add(&mut args, &["-crf", &quality.unwrap_or(16).to_string()]);
             add(&mut args, &["-pix_fmt", "yuv420p"]);
@@ -1058,8 +1066,7 @@ fn ffmpeg_args(
         }
         Format::ProRes => {
             // 4:2:2 halves the width's chroma: an odd width is padded. The
-            // matrix is BT.709, as tagged: an older ffmpeg converts with
-            // BT.601 unless told.
+            // matrix is BT.709, as tagged, said outright as the MP4's.
             add(
                 &mut args,
                 &["-vf", &format!("{even},{to_bt709}yuv422p10le,{tag_bt709}")],
@@ -1358,7 +1365,8 @@ mod tests {
     /// log of a shim ffmpeg run by the binary built from main before #24,
     /// with the temporary name as `OUT`: they must not change, or every
     /// existing film would (but for the MP4's BT.709 frame tags, #576,
-    /// which change its tags and no pixel).
+    /// which change its tags and no pixel, and its BT.709 conversion said
+    /// outright, #631, the one ffmpeg 9.0.2 made unasked: no pixel).
     #[test]
     fn the_older_formats_keep_their_ffmpeg_arguments() {
         let shape = |w, h| FrameShape {
@@ -1374,9 +1382,10 @@ mod tests {
             source_seconds: 1.0,
         };
         let head = "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s 64x48 -r 10 -i -";
-        // The one change since: the MP4's frames are tagged BT.709 (#576),
-        // which tags the file and changes no pixel.
-        let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,setparams=color_primaries=bt709:color_trc=bt709 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
+        // The changes since: the MP4's frames are tagged BT.709 (#576),
+        // which tags the file and changes no pixel, and its conversion to
+        // BT.709 is said outright (#631), which ffmpeg 9.0.2 did unasked.
+        let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
         let webm = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,setparams=color_primaries=bt709:color_trc=bt709 -c:v libvpx-vp9 -b:v 0 -crf 28 -row-mt 1 -deadline good -cpu-used 2 -pix_fmt yuv420p -colorspace smpte170m -color_primaries bt709 -color_trc bt709";
         let gif =
             "-vf split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";
