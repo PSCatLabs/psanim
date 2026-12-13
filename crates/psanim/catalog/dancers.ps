@@ -1,0 +1,284 @@
+%!PS
+% Catalog entry: dancers. Twiddle's backing dancers: the troupe from twiddle's
+% pets visualizer (twiddle's CHARACTERS.md), a kitty with a flower, a bunny
+% with a bow, a floppy-eared puppy, a frog, a bear and a chick, in a row on
+% pkfigure's rig (dancepose, squashed, limb, eye, mouth). They keep
+% Twiddle's rule:
+%   - they dance only to a real beat: the /Tempo, an event track read with
+%     `--signals` (/Beat /beat), or the audio feed (/Beat /audio); louder
+%     beats hop higher, a big one is a grin;
+%   - with no music they sleep where they stand, with a z, and the picture
+%     is still; when the music stops they settle a beat later.
+% They take Twiddle's beat params, so one dictionary drives both in step:
+%   /beat << /Tempo 120 /Until 8 >> def
+%   /tw /twiddle << /Params beat >> instance
+%   /troupe /dancers << /Params beat >> instance
+% In a movie:  /troupe /dancers component   then   /troupe << /Box [x y w h] >> place
+% The canvas is 140 units wide a pet and 200 high: give it a box that shape.
+% A name given as text (`--param Beat=beat`) is read as a name.
+/astext { dup type /stringtype eq { cvn } if } bind def
+
+/Pets [/kitty /bunny /puppy /frog /bear /chick] param /dn-pets exch def   % who dances, left to right: /kitty /bunny /puppy /frog /bear /chick (a name not among them is left out)
+/Tempo 120 param /dn-bpm exch def          % beats a minute, from their clock; 0 is no music
+/From 0 param /dn-from exch def            % seconds into their clock when the tempo's music starts (asleep before)
+/Until 0 param /dn-until exch def          % seconds into their clock when the tempo's music stops (0: it never does)
+/Accents [1 0.5 0.8 0.5] param /dn-acc exch def   % loudness of beat after beat, cycled, times /Level
+/Level 0.9 param astext /dn-level exch def % loudness 0..1, or a signal name to read it from (/level)
+/Beat /none param astext /dn-track exch def   % an event track to dance to instead of the tempo (/beat, via --signals); /audio: the audio feed's beats (pkaudio)
+/Period 0.5 param /dn-period exch def      % with /Beat: about how long a beat is, in seconds
+/Ripple 0 param /dn-ripple exch def        % seconds each pet's step comes after the one on its left (0: all together; 0.07 a wave)
+dn-track /audio eq { /pkaudio use } if
+
+% the pets, by name: their order in /species below
+/dn-names [/kitty /bunny /puppy /frog /bear /chick] def
+/dn-index { % name -> i, or -1
+  astext /dn-n exch def -1 0 1 5 { dup dn-names exch get dn-n eq { exch pop exit } { pop } ifelse } for
+} def
+/dn-row [ dn-pets type /arraytype eq { dn-pets { dn-index dup 0 lt { pop } if } forall } if ] def
+/dn-count dn-row length 1 max def
+dn-row length 0 eq { /dn-row [3] def } if      % nobody named: the frog alone
+
+<< /Size [dn-count 140 mul 200] /Duration 16 /FPS 30 /Loop true /Background /transparent
+   /Title (Backing dancers)
+   /Description (Twiddle's backing dancers: a kitty, a bunny, a puppy, a frog, a bear and a chick dancing in a row to a real beat (a tempo, an event track or the audio feed), in step or in a wave, and asleep with a z when the music stops. They take Twiddle's beat params, so one dictionary drives both.)
+>> animation
+/pkfigure use
+
+% ---- the beat -------------------------------------------------------------
+/dn-level-now { dn-level type /nametype eq { dn-level signal } { dn-level } ifelse 0 max 1 min } def
+% Sets nb (the beat so far, -1 before the first), since (seconds since it),
+% bl (a beat's length), loud and sing (this beat's loudness and the last's).
+/dn-listen {
+  dn-track /audio eq {
+    /tp audiotempo def
+    /bl tp 0 gt { 60 tp div } { dn-period } ifelse def
+    audioquiet {
+      /nb -1 def /since 1.0e6 def /loud 0 def /sing 0 def
+    } {
+      /nb audiobeats 1 sub def
+      /since sinceaudiobeat def
+      /loud /audio.level since signalago 0 max 1 min def
+      /sing nb 0 gt { /audio.level since bl add signalago 0 max 1 min } { 0 } ifelse def
+    } ifelse
+  } {
+  dn-track /none ne {
+    /bl dn-period def
+    /nb dn-track eventcount 1 sub def
+    /since dn-track sinceevent def
+    /loud dn-level-now def
+    /sing nb 0 gt { loud } { 0 } ifelse def
+  } {
+    dn-bpm 0 gt {
+      /bl 60 dn-bpm div def
+      /tnow dn-until 0 gt { now dn-until 0.001 sub min } { now } ifelse dn-from sub def
+      /nb tnow bl div floor cvi def
+      /since now dn-from sub nb bl mul sub def
+      nb 0 lt { /since 1.0e6 def } if
+      /loud nb 0 ge { dn-acc nb dn-acc length mod get dn-level-now mul } { 0 } ifelse def
+      /sing nb 0 gt { dn-acc nb 1 sub dn-acc length mod get dn-level-now mul } { 0 } ifelse def
+    } {
+      /nb -1 def /since 1.0e6 def /bl 0.5 def /loud 0 def /sing 0 def
+    } ifelse
+  } ifelse
+  } ifelse
+} def
+
+% ---- poses ---------------------------------------------------------------
+% i dn-blink bool: a blink every few seconds, at times fixed by the pet
+/dn-blink {
+  /bi exch def
+  now bi 0.77 mul add 3.5 div floor /bk exch def
+  now bi 0.77 mul add bk 3.5 mul sub  bk bi 10 mul add hash01 3.0 mul 0.3 add  sub  dup 0 ge exch 0.13 lt and
+} def
+% k dn-pose pose: the k-th in the row; sets zt, the seconds asleep (for the z)
+/dn-pose {
+  /k exch def
+  % its step, /Ripple later than the one on its left: before it, still the beat before
+  /pb nb def /ps since k dn-ripple mul sub def
+  ps 0 lt pb 0 ge and { /pb pb 1 sub def /ps ps bl add def } if
+  /awake pb 0 ge ps bl 2 mul lt and def
+  awake {
+    /zt -1 def
+    << /Beat pb /Since ps /Length bl /Loud loud /Sing sing >> dancepose
+    dup /Eyes get /open eq k dn-blink and { dup /Eyes /blink put } if
+    % a beat late and no next one: the music has stopped; they settle and drop off
+    ps bl gt {
+      restpose ps bl sub bl div /cubic-inout ease blendpose
+      dup /Eyes get /sleep ne ps bl sub bl div 0.3 gt and { dup /Eyes /blink put } if
+    } if
+  } { /zt pb 0 ge { ps bl 2 mul sub } { 1.0e6 } ifelse def restpose } ifelse
+} def
+
+% ---- the pets (after twiddle's pets visualizer) -------------------------
+% body colour, half width and height, accent
+/species [
+  << /Body [0.98 0.7 0.45] /W 1.0 /H 0.86 /Acc [1 0.5 0.66] >>     % kitty
+  << /Body [0.95 0.92 0.98] /W 0.95 /H 0.88 /Acc [1 0.45 0.62] >>  % bunny
+  << /Body [0.86 0.66 0.44] /W 1.0 /H 0.86 /Acc [0.42 0.27 0.18] >> % puppy
+  << /Body [0.5 0.82 0.42] /W 1.1 /H 0.78 /Acc [1 0.55 0.6] >>     % frog
+  << /Body [0.64 0.44 0.3] /W 1.02 /H 0.86 /Acc [0.9 0.75 0.58] >> % bear
+  << /Body [1 0.86 0.3] /W 0.94 /H 0.9 /Acc [1 0.55 0.18] >>       % chick
+] def
+/pink [1 0.56 0.66] def
+/petink [0.14 0.08 0.06] def
+/shine [1 0.97 0.92] def
+/cy 1.45 def            % the body's centre above the ground
+/scale3 { % [r g b] k -> r g b, each times k
+  /sk exch def aload pop 3 { sk mul 3 1 roll } repeat
+} def
+/tint { % [r g b] k -> r g b, k of the way to white
+  /sk exch def aload pop 3 { 1 1 index sub sk mul add 3 1 roll } repeat
+} def
+/oval { % x y rx ry
+  matrix currentmatrix 5 1 roll
+  4 2 roll translate scale 0 0 1 0 360 arc setmatrix
+} def
+% x y a proc rotated: run proc with the origin at x y, turned a degrees
+/rotated { gsave 4 2 roll translate exch rotate exec grestore } def
+
+% the ears and anything behind the body
+/behind {
+  sp 0 eq {   % kitty: pointed ears
+    [-1 1] { /sg exch def
+      body aload pop setrgbcolor
+      newpath 0.78 sg mul 1.9 moveto 0.66 sg mul 2.75 lineto 0.16 sg mul 2.2 lineto closepath fill
+      pink aload pop setrgbcolor
+      newpath 0.64 sg mul 2.08 moveto 0.6 sg mul 2.52 lineto 0.32 sg mul 2.22 lineto closepath fill
+    } forall
+  } if
+  sp 1 eq {   % bunny: long ears, swinging with the hop
+    [-1 1] { /sg exch def
+      0.3 sg mul 2.15 sg -9 mul BobX 25 mul sub {
+        body aload pop setrgbcolor 0 0.55 0.18 0.62 oval fill
+        pink aload pop setrgbcolor 0 0.58 0.08 0.46 oval fill
+      } rotated
+    } forall
+  } if
+  sp 3 eq {   % frog: eye bumps
+    body aload pop setrgbcolor
+    -0.42 2.1 0.33 0 360 arc fill  0.42 2.1 0.33 0 360 arc fill
+  } if
+  sp 4 eq {   % bear: round ears
+    [-1 1] { /sg exch def
+      body 0.85 scale3 setrgbcolor 0.66 sg mul 2.12 0.26 0 360 arc fill
+      body 0.4 tint setrgbcolor 0.66 sg mul 2.12 0.13 0 360 arc fill
+    } forall
+  } if
+  sp 5 eq {   % chick: a tuft of three feathers
+    body 0.88 scale3 setrgbcolor 0.1 setlinewidth 1 setlinecap
+    [-28 0 28] { /fa exch def 0 2.25 fa { 0 0 moveto 0 0.42 lineto stroke } rotated } forall
+  } if
+} def
+
+% the face and anything in front of the body; the origin at the body's centre
+/front {
+  % eyes (the frog's on its bumps)
+  /eyy sp 3 eq { 0.66 } { 0.12 } ifelse def
+  /eyx sp 3 eq { 0.42 } { 0.36 } ifelse def
+  [-1 1] { /sg exch def
+    /st Eyes /wink eq { sg 0 lt { /grin } { /open } ifelse } { Eyes } ifelse def
+    eyx sg mul eyy 0.15 << /State st /Look Look /Ink petink /Shine shine >> eye
+  } forall
+  % cheeks
+  pink aload pop setrgbcolor
+  -0.62 -0.16 0.14 0.08 oval fill  0.62 -0.16 0.14 0.08 oval fill
+  sp 2 eq sp 4 eq or {   % puppy and bear: a muzzle and a nose
+    body 0.45 tint setrgbcolor 0 -0.24 0.34 0.23 oval fill
+    petink aload pop setrgbcolor 0 -0.1 0.1 0.065 oval fill
+  } if
+  sp 0 eq {   % kitty: a nose and whiskers
+    pink aload pop setrgbcolor newpath -0.07 -0.04 moveto 0.07 -0.04 lineto 0 -0.12 lineto closepath fill
+    petink aload pop setrgbcolor 0.035 setlinewidth
+    [-1 1] { /sg exch def
+      0.66 sg mul -0.02 moveto 1.12 sg mul 0.06 lineto stroke
+      0.66 sg mul -0.1 moveto 1.12 sg mul -0.16 lineto stroke
+    } forall
+  } if
+  sp 5 eq {   % chick: a beak that opens to sing
+    acc aload pop setrgbcolor
+    newpath -0.15 -0.02 moveto 0.15 -0.02 lineto 0 -0.16 lineto closepath fill
+    acc 0.8 scale3 setrgbcolor
+    /bo Mouth 0.12 mul def
+    newpath -0.11 -0.1 bo sub moveto 0.11 -0.1 bo sub lineto 0 -0.22 bo sub lineto closepath fill
+  } {
+    /my sp 2 eq sp 4 eq or { -0.3 } { -0.16 } ifelse def
+    0 my Eyes /sleep eq { 0.09 } { 0.12 Mouth 0.05 mul add } ifelse
+    << /Open Mouth /Ink petink /Tongue pink >> mouth
+  } ifelse
+  sp 0 eq {   % kitty: a flower by its ear
+    gsave 0.66 1.12 translate
+      pink aload pop setrgbcolor
+      0 72 288 { gsave rotate 0 0.13 0.1 0 360 arc fill grestore } for
+      1 0.88 0.4 setrgbcolor 0 0 0.08 0 360 arc fill
+    grestore
+  } if
+  sp 1 eq {   % bunny: a bow
+    gsave -0.42 0.78 translate
+      acc aload pop setrgbcolor
+      newpath 0 0 moveto -0.26 0.14 lineto -0.26 -0.14 lineto closepath fill
+      newpath 0 0 moveto 0.26 0.14 lineto 0.26 -0.14 lineto closepath fill
+      0 0 0.07 0 360 arc fill
+    grestore
+  } if
+  sp 2 eq {   % puppy: floppy ears, swinging with the hop
+    acc aload pop setrgbcolor
+    [-1 1] { /sg exch def
+      0.86 sg mul 0.55 sg 18 mul BobX 30 mul sub { 0 -0.4 0.2 0.46 oval fill } rotated
+    } forall
+  } if
+} def
+
+% pose sp drawpet: one pet standing on y = 0, two units wide
+/drawpet {
+  /sp exch def
+  /pdat species sp get def
+  /body pdat /Body get def /acc pdat /Acc get def
+  /bw pdat /W get def /bh pdat /H get def
+  begin
+    % a shadow, smaller in the air
+    gsave 0 0 0 setrgbcolor 0.3 setalpha Lean 0.3 mul -0.02 0.9 1 Hop 0.6 mul sub mul 0.09 oval fill grestore
+    Hop Squash Lean {
+      % legs and feet, one lifted on alternate steps
+      /feet sp 5 eq { [1 0.55 0.18] } { body 0.8 scale3 3 array astore } ifelse def
+      [ [-1 LiftL] [1 LiftR] ] {
+        aload pop /lift exch def /sg exch def
+        body 0.85 scale3 setrgbcolor
+        0.4 Spread add sg mul 0.74 0 0.42 lift sub 0.15 limb
+        /fy exch def /fx exch def
+        feet aload pop setrgbcolor fx 0.06 sg mul add fy 0.06 sub 0.24 0.13 oval fill
+      } forall
+      behind
+      % arms (the chick's are wings)
+      body 0.9 scale3 setrgbcolor
+      /ar sp 5 eq { 0.17 } { 0.13 } ifelse def
+      bw -0.86 mul cy 0.1 sub ArmL neg 0.6 ar limb 0.17 0 360 arc fill
+      bw 0.86 mul cy 0.1 sub ArmR 0.6 ar limb 0.17 0 360 arc fill
+      % the body: a rim at its lower right, a lighter belly
+      gsave 0 cy translate
+        body 0.8 scale3 setrgbcolor 0 0 bw bh oval fill
+        body aload pop setrgbcolor -0.06 0.05 bw 0.95 mul bh 0.95 mul oval fill
+        body 0.4 tint setrgbcolor 0 -0.5 bw 0.52 mul bh 0.3 mul oval fill
+        front
+      grestore
+    } squashed
+    % asleep: a z, coming in as it drops off
+    Eyes /sleep eq {
+      shine aload pop setrgbcolor
+      /Helvetica-Bold findfont /zf exch def
+      [ [0.95 2.5 0.32 (z)] [1.25 2.85 0.42 (z)] ] {
+        /zi 1 index 2 get 0.32 sub 0.1 div 0.2 mul def   % 0, then 0.2 s after it drops off
+        zt zi ge { aload pop exch zf exch scalefont setfont 3 1 roll moveto show } { pop } ifelse
+      } forall
+    } if
+  end
+} def
+
+/scene {
+  dn-listen
+  0 1 dn-row length 1 sub { /k exch def
+    gsave
+      k 0.5 add 140 mul 30 translate 38 dup scale
+      k dn-pose dn-row k get drawpet
+    grestore
+  } for
+} def

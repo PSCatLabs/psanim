@@ -1,0 +1,78 @@
+%!PS
+% Catalog entry: dashboard. A grid of catalog panels, each made the shape of
+% its cell, so `place` fits it without bars: the `cells` plus `sized` helper
+% of explain.md as one component.
+% In a movie:  /wall /dashboard << /Params << /Cols 2 /Panels [
+%                [/stat << /Signal /cpu /Title (CPU) /Unit (%) >>]
+%                [/gauge << /Signal /disk /Title (Disk) >>]
+%              ] >> >> instance
+%              then  /wall << /Box [x y w h] >> place
+% A panel is [/entry << its params >>], or [/entry << params >> << place opts >>]
+% for when it starts and what it does at its end (/At, /Speed, /After). Any
+% component the movie defined may be a panel too. Signals reach the panels
+% as they reach the movie (`--signals day.csv`, or a live host).
+% A name given as text (`--param Theme=paper`) is read as a name.
+/astext { dup type /stringtype eq { cvn } if } bind def
+
+/Width 960 param /cw0 exch def                 % its width in units: give it the shape of the box it is placed in
+/Height 540 param /ch0 exch def                % its height in units
+/Duration 12 param /dur exch def               % seconds before it loops
+<< /Size [cw0 ch0] /Duration dur /Loop true /Background /transparent
+   /Title (Dashboard)
+   /Description (A grid of dashboard panels (stat tiles, gauges, counters, lamps, time series, horizon charts, or any component), each instanced at the shape of its cell, under an optional title, on the theme's ground or over your own picture.)
+>> animation
+/pkchart use
+
+/demo [
+  [/stat << /Title (Requests / s) /Short true /Decimals 1 >>]
+  [/gauge << /Title (Disk) >>]
+  [/stat << /Title (p99 latency) /Unit (ms) /DownIsGood true /Thresholds [ /good 180 /warn 240 /bad ]
+     /Values [ 0 1 60 { 60 div 360 mul /a exch def a sin 60 mul a 3 mul sin 25 mul add a 7 mul cos 10 mul add 150 add } for ] >>]
+  [/status << >>]
+  [/timeseries << >>]
+  [/horizon << >>]
+] def
+/Panels demo param /panels exch def            % the panels, row by row from the top left: [/entry << params >>] or [/entry << params >> << place opts >>]
+/Cols 3 param /ncols exch def                  % panels across
+/Rows 0 param /nrows exch def                  % panels down (0: as many as the panels need)
+/Gap 12 param /gap exch def                    % units between panels
+/Margin 16 param /margin exch def              % units round the grid
+/Title () param /ttl exch def                  % a heading over the grid; () for none
+/Theme null param astext /thm exch def         % a theme name for it and every panel that names none, or null for the movie's own
+/Ground true param /ground? exch def           % true paints the theme's background behind it; false lets your picture show
+
+thm null ne { thm usetheme } if
+/ncols ncols 1 max cvi def
+/npanels panels length def
+/nrows nrows 0 gt { nrows cvi } { npanels ncols add 1 sub ncols idiv 1 max } ifelse def
+
+% the grid, under the title's strip
+/area canvasbox margin inset def
+/titlebox null def
+ttl length 0 gt {
+  /titlebox area 0 get area 1 get area 3 get add ch0 0.09 mul sub area 2 get ch0 0.09 mul 4 array astore def
+  /area area 0 get area 1 get area 2 get area 3 get ch0 0.09 mul sub gap sub 4 array astore def
+} if
+/boxes area ncols nrows gap cells def
+
+% each panel an instance the shape of its cell: /dash-0, /dash-1, ...
+/slots [
+  0 1 npanels ncols nrows mul min 1 sub { /k exch def
+    /spec panels k get def
+    /nm (dash-) k 4 string cvs strcat cvn def
+    /bx boxes k get def
+    /pp spec length 1 gt { spec 1 get } { << >> } ifelse dup length 3 add dict copy def
+    pp /Width bx 2 get put  pp /Height bx 3 get put
+    thm null ne pp /Theme known not and { pp /Theme thm put } if
+    nm spec 0 get astext << /Params pp >> instance
+    /po spec length 2 gt { spec 2 get } { << >> } ifelse dup length 1 add dict copy def
+    po /Box bx put
+    [ nm po ]
+  } for
+] def
+
+/scene {
+  ground? { ground } if
+  titlebox null ne { /title titlebox 3 get 0.62 mul face /fg ink ttl titlebox /w showin } if
+  slots { aload pop place } forall
+} def
