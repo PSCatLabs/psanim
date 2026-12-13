@@ -687,12 +687,14 @@ mod tests {
 
     #[test]
     fn the_map_comes_before_the_voices_and_cues_play_at_their_times() {
-        let mut m = Mix::default();
-        m.map = SoundMap::parse(
-            r#"{"thud": "x.wav", "bell": {"file": "b.wav", "gain": 0.5}}"#,
-            Path::new("/"),
-        )
-        .unwrap();
+        let mut m = Mix {
+            map: SoundMap::parse(
+                r#"{"thud": "x.wav", "bell": {"file": "b.wav", "gain": 0.5}}"#,
+                Path::new("/"),
+            )
+            .unwrap(),
+            ..Mix::default()
+        };
         assert!(resolve("thud", &m.map).is_ok());
         assert!(resolve("tick", &m.map).is_ok());
         let e = resolve("boing", &m.map).unwrap_err();
