@@ -1010,69 +1010,67 @@ fn tmp631_old_and_new_mp4_chains_decode_alike() {
         .next()
         .unwrap()
         .to_string();
-    // Sources, as raw RGBA: a test pattern, and hello-world 321 wide.
+    // Sources, as raw RGBA: a test pattern and hello-world, each at an odd
+    // width (the pad path) and at the gallery's 1280x720.
     let d = |n: &str| dir.join(n).to_str().unwrap().to_string();
-    ffmpeg(&[
-        "-v",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        "testsrc2=size=321x241:rate=10:duration=2",
-        "-pix_fmt",
-        "rgba",
-        "-f",
-        "rawvideo",
-        &d("pattern.rgba"),
-    ]);
+    let mut sources = Vec::new();
+    for size in ["321x241", "1280x720"] {
+        let name = format!("pattern-{size}");
+        let lavfi = format!("testsrc2=size={size}:rate=10:duration=2");
+        let raw = d(&format!("{name}.rgba"));
+        ffmpeg(&[
+            "-v", "error", "-f", "lavfi", "-i", &lavfi, "-pix_fmt", "rgba", "-f", "rawvideo", &raw,
+        ]);
+        sources.push((name, size.to_string()));
+    }
     let film =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../gallery/hello-world/hello-world.ps");
-    let seq = dir.join("seq");
-    let (code, r, _) = run_raw(&[
-        "render".as_ref(),
-        film.as_os_str(),
-        "--to".as_ref(),
-        "2".as_ref(),
-        "--width".as_ref(),
-        "321".as_ref(),
-        "-o".as_ref(),
-        seq.as_os_str(),
-    ]);
-    assert_eq!(code, 0, "{r}");
-    let first = seq.join("frame_00000.png");
-    let probe = Command::new("ffprobe")
-        .args([
+    for width in [Some("321"), None] {
+        let name = format!("film-{}", width.unwrap_or("native"));
+        let seq = dir.join(&name);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            film.as_os_str(),
+            "--to".as_ref(),
+            "2".as_ref(),
+            "-o".as_ref(),
+            seq.as_os_str(),
+        ];
+        if let Some(w) = width {
+            args.extend(["--width", w].map(std::ffi::OsStr::new));
+        }
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries", "stream=width,height"])
+            .args(["-of", "csv=p=0"])
+            .arg(seq.join("frame_00000.png"))
+            .output()
+            .unwrap();
+        let size = String::from_utf8_lossy(&probe.stdout)
+            .trim()
+            .replace(',', "x");
+        let pngs = seq.join("frame_%05d.png");
+        let raw = d(&format!("{name}.rgba"));
+        ffmpeg(&[
             "-v",
             "error",
-            "-show_entries",
-            "stream=width,height",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(&first)
-        .output()
-        .unwrap();
-    let size = String::from_utf8_lossy(&probe.stdout)
-        .trim()
-        .replace(',', "x");
-    let pattern = seq.join("frame_%05d.png");
-    ffmpeg(&[
-        "-v",
-        "error",
-        "-i",
-        pattern.to_str().unwrap(),
-        "-pix_fmt",
-        "rgba",
-        "-f",
-        "rawvideo",
-        &d("film.rgba"),
-    ]);
+            "-i",
+            pngs.to_str().unwrap(),
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            &raw,
+        ]);
+        sources.push((name, size));
+    }
     let tags = "setparams=color_primaries=bt709:color_trc=bt709";
     let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
     let old = format!("{even},{tags}");
     let new = format!("{even},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{tags}");
     let mut report = vec![version];
-    for (src, size) in [("pattern", "321x241".to_string()), ("film", size)] {
+    for (src, size) in &sources {
         let mut sums = Vec::new();
         for (which, vf) in [("old", &old), ("new", &new)] {
             let out = d(&format!("{src}-{which}.mp4"));
@@ -1086,7 +1084,7 @@ fn tmp631_old_and_new_mp4_chains_decode_alike() {
                 "-pix_fmt",
                 "rgba",
                 "-s",
-                &size,
+                size,
                 "-r",
                 "10",
                 "-i",
@@ -1144,11 +1142,9 @@ fn tmp631_old_and_new_mp4_chains_decode_alike() {
     // In the CI run's summary, where a passing test's output shows.
     if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .append(true)
-            .open(summary)
-            .unwrap();
-        writeln!(f, "### TMP631 old vs new MP4 chain\n```\n{report}\n```").unwrap();
+        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(summary) {
+            let _ = writeln!(f, "### TMP631 old vs new MP4 chain\n```\n{report}\n```");
+        }
     }
     println!("{report}");
     assert!(!report.contains("DIFFER"), "{report}");
