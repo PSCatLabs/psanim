@@ -384,8 +384,10 @@ impl Soundtrack {
 
     /// The soundtrack as it is muxed (lined up, padded, cut and faded as
     /// [`Soundtrack::filter`] has it), decoded to interleaved stereo at
-    /// `rate`: what `render` mixes a movie's sounds over (#475).
-    pub fn decode(&self, rate: u32) -> Result<Vec<f32>, String> {
+    /// `rate`: what `render` mixes a movie's sounds over (#475). Polls
+    /// `stopped` (Ctrl-C) while ffmpeg decodes, and once it is up kills
+    /// ffmpeg and stops (#576): a long soundtrack takes seconds.
+    pub fn decode(&self, rate: u32, stopped: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
         let mut chain = self.filter_on(0);
         if self.channels() == Some(1) {
             // A mono file on both sides at its own level, as a player plays
@@ -394,28 +396,83 @@ impl Soundtrack {
             chain.truncate(chain.len() - "[a]".len());
             chain += ",pan=stereo|c0=c0|c1=c0[a]";
         }
-        let out = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-i"])
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
             .arg(&self.path)
             .args(["-filter_complex", &chain, "-map", "[a]"])
-            .args(["-f", "f32le", "-ac", "2", "-ar", &rate.to_string(), "-"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?;
-        if !out.status.success() {
+            .args(["-f", "f32le", "-ac", "2", "-ar", &rate.to_string(), "-"]);
+        let interrupted = || "interrupted while ffmpeg read the soundtrack".to_string();
+        let (status, out, said) = run_stoppable(&mut cmd, stopped)
+            .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", self.path.display()))?
+            .ok_or_else(interrupted)?;
+        // An ffmpeg the terminal's Ctrl-C reached too may have ended early
+        // with what it had: never mixed as the whole soundtrack.
+        if stopped() {
+            return Err(interrupted());
+        }
+        if !status.success() {
             return Err(format!(
                 "ffmpeg could not read the soundtrack {} to mix sounds over it: {}",
                 self.path.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
+                String::from_utf8_lossy(&said).trim()
             ));
         }
         Ok(out
-            .stdout
             .as_chunks::<4>()
             .0
             .iter()
             .map(|b| f32::from_le_bytes(*b))
             .collect())
+    }
+}
+
+/// Run `cmd` with no stdin, taking all it writes to stdout and stderr,
+/// and poll `stopped` while it runs: once that is up, kill it (on Windows
+/// with what it started, through its Job Object) and return `Ok(None)`.
+fn run_stoppable(
+    cmd: &mut Command,
+    stopped: &dyn Fn() -> bool,
+) -> std::io::Result<Option<(std::process::ExitStatus, Vec<u8>, Vec<u8>)>> {
+    #[cfg(windows)]
+    crate::group::prepare_job(cmd);
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    #[cfg(windows)]
+    let job = crate::group::job_or_none(&child);
+    fn drain(
+        pipe: Option<impl std::io::Read + Send + 'static>,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut b);
+            }
+            b
+        })
+    }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let out = out.join().unwrap_or_default();
+            let err = err.join().unwrap_or_default();
+            return Ok(Some((status, out, err)));
+        }
+        if stopped() {
+            #[cfg(windows)]
+            if let Some(job) = &job {
+                job.terminate();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            // The readers end when the pipes close; not waited for, in case
+            // something ffmpeg started still holds one.
+            return Ok(None);
+        }
+        std::thread::sleep(TICK);
     }
 }
 
@@ -787,6 +844,10 @@ impl Encoder {
         )?);
         // In pieces, so a long film's mix is not held twice.
         for piece in mix.chunks(1 << 16) {
+            if crate::interrupt::caught() {
+                // The job, dropped, stops ffmpeg and removes its file.
+                return Err("interrupted while ffmpeg added the sounds to the video".into());
+            }
             second.write(&crate::mix::f32le(piece), Vec::new)?;
         }
         second.finish()?;
@@ -891,7 +952,9 @@ fn mux_args(
 
 /// ffmpeg's arguments for a video of `format` written to `dest`. The
 /// formats before #24 keep the arguments they had, word for word (a test
-/// holds them), so their files do not change.
+/// holds them), so their files do not change; the MP4's frames have been
+/// tagged BT.709 since (#576), which changes its colour tags, not its
+/// pixels.
 #[allow(clippy::too_many_arguments)]
 fn ffmpeg_args(
     format: Format,
@@ -930,6 +993,13 @@ fn ffmpeg_args(
     let even_clear = "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0";
     // RGB to BT.709 YUV, then the pixel format named after it.
     let to_bt709 = "scale=out_color_matrix=bt709:out_range=tv,format=";
+    // BT.709 primaries and transfer on the frames themselves. ffmpeg
+    // (9.0.2, where it was measured) takes an encoder's primaries and
+    // transfer from its frames, over `-color_primaries` and `-color_trc`,
+    // and frames made from RGB carry none: without this the file says
+    // `unknown` for both, and only the colour space is tagged (#576). A
+    // tag on each frame: no pixel changes.
+    let tag_bt709 = "setparams=color_primaries=bt709:color_trc=bt709";
     // BT.709 tags so players do not guess.
     let bt709 = [
         "-colorspace",
@@ -941,7 +1011,7 @@ fn ffmpeg_args(
     ];
     match format {
         Format::Mp4 => {
-            add(&mut args, &["-vf", even]);
+            add(&mut args, &["-vf", &format!("{even},{tag_bt709}")]);
             add(&mut args, &["-c:v", "libx264", "-preset", "medium"]);
             add(&mut args, &["-crf", &quality.unwrap_or(16).to_string()]);
             add(&mut args, &["-pix_fmt", "yuv420p"]);
@@ -974,7 +1044,7 @@ fn ffmpeg_args(
             // BT.601 unless told.
             add(
                 &mut args,
-                &["-vf", &format!("{even},{to_bt709}yuv422p10le")],
+                &["-vf", &format!("{even},{to_bt709}yuv422p10le,{tag_bt709}")],
             );
             add(
                 &mut args,
@@ -984,7 +1054,10 @@ fn ffmpeg_args(
             add(&mut args, &bt709);
         }
         Format::ProRes4444 => {
-            add(&mut args, &["-vf", &format!("{to_bt709}yuva444p10le")]);
+            add(
+                &mut args,
+                &["-vf", &format!("{to_bt709}yuva444p10le,{tag_bt709}")],
+            );
             add(
                 &mut args,
                 &["-c:v", "prores_ks", "-profile:v", "4", "-vendor", "apl0"],
@@ -1110,6 +1183,33 @@ mod tests {
     fn stop_after(ms: u64) -> Box<dyn Fn() -> bool + Send + Sync> {
         let at = Instant::now() + Duration::from_millis(ms);
         Box::new(move || Instant::now() >= at)
+    }
+
+    /// A decode that does not end by itself (the soundtrack's ffmpeg) ends
+    /// soon after the stop, and the process is gone (#576); one that ends
+    /// gives back what it wrote.
+    #[test]
+    fn a_decode_ends_on_ctrl_c() {
+        let started = Instant::now();
+        let got = run_stoppable(&mut deaf_encoder(), &*stop_after(300)).unwrap();
+        assert!(got.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        let mut echo = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "echo", "said"]);
+            c
+        } else {
+            let mut c = Command::new("echo");
+            c.arg("said");
+            c
+        };
+        let (status, out, _) = run_stoppable(&mut echo, &|| false).unwrap().unwrap();
+        assert!(status.success());
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "said");
     }
 
     /// A frame's write that the encoder never takes ends soon after the
@@ -1239,7 +1339,8 @@ mod tests {
     /// The arguments the formats before #24 gave ffmpeg, copied from the
     /// log of a shim ffmpeg run by the binary built from main before #24,
     /// with the temporary name as `OUT`: they must not change, or every
-    /// existing film would.
+    /// existing film would (but for the MP4's BT.709 frame tags, #576,
+    /// which change its tags and no pixel).
     #[test]
     fn the_older_formats_keep_their_ffmpeg_arguments() {
         let shape = |w, h| FrameShape {
@@ -1255,7 +1356,9 @@ mod tests {
             source_seconds: 1.0,
         };
         let head = "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s 64x48 -r 10 -i -";
-        let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
+        // The one change since: the MP4's frames are tagged BT.709 (#576),
+        // which tags the file and changes no pixel.
+        let mp4 = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2,setparams=color_primaries=bt709:color_trc=bt709 -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart";
         let webm = "-vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -c:v libvpx-vp9 -b:v 0 -crf 28 -row-mt 1 -deadline good -cpu-used 2 -pix_fmt yuv420p";
         let gif =
             "-vf split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a";

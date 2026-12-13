@@ -731,6 +731,160 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
     }
 }
 
+/// Ctrl-C after the last frame, while a movie's sounds are mixed (#576):
+/// while ffmpeg reads the soundtrack to mix them over, and while the
+/// second ffmpeg adds the mix to the finished video. A stand-in `ffmpeg`
+/// on PATH runs the real one, but for the one call it stalls in (a
+/// `sleep`, which never reads its stdin or ends by itself), and says its
+/// pid when it is there, so the Ctrl-C lands where the test means it to.
+/// One Ctrl-C ends the run by the signal, the stand-in is killed, the old
+/// output is as it was and no `.psanim-*` file is left. Before, the decode
+/// went on to its end, and the mix and limiter loops did not look.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_while_the_sounds_are_mixed_ends_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let real = Command::new("sh")
+        .args(["-c", "command -v ffmpeg"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
+    assert!(!real.is_empty(), "no ffmpeg on PATH");
+    for stall in ["decode", "mux"] {
+        let d = scratch(&format!("mix-interrupt-{stall}"));
+        let bin = d.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let mark = d.join("stalled");
+        // The decode is the call that writes f32le to stdout (`-` last);
+        // the mux, the one that copies the video.
+        let pattern = if stall == "decode" {
+            "*\" -f f32le \"*\" - \""
+        } else {
+            "*\" -c:v copy \"*"
+        };
+        let standin = bin.join("ffmpeg");
+        fs::write(
+            &standin,
+            format!(
+                "#!/bin/sh\ncase \" $* \" in {pattern}) echo $$ > '{}.tmp' && mv '{0}.tmp' '{0}'; exec sleep 60;; esac\nexec '{real}' \"$@\"\n",
+                mark.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&standin, fs::Permissions::from_mode(0o755)).unwrap();
+        // A mono tone to mix over, three seconds.
+        let tone = d.join("tone.wav");
+        ok(&Command::new(&real)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=3",
+                "-ac",
+                "1",
+            ])
+            .arg(&tone)
+            .output()
+            .unwrap());
+        let src = d.join("m.ps");
+        fs::write(
+            &src,
+            "<< /Size [64 48] /Duration 3 /FPS 30 /StepRate 60 >> animation\n\
+             /n 0 def\n\
+             /step { n 45 mod 0 eq { /click sound } if /n n 1 add def } def\n\
+             /scene { 0 0 64 48 rectfill } def\n",
+        )
+        .unwrap();
+        let out = d.join("v.mp4");
+        fs::write(&out, b"before").unwrap();
+        let before = listing(&d);
+        struct Reaped(std::process::Child);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut reaped = Reaped(
+            default_signals(
+                Command::new(env!("CARGO_BIN_EXE_psanim"))
+                    .args(["render", "-q", "--json", "-j", "1", "--audio"])
+                    .arg(&tone)
+                    .arg("-o")
+                    .arg(&out)
+                    .arg(&src)
+                    .env("PATH", path)
+                    .stdout(Stdio::piped()),
+            )
+            .spawn()
+            .unwrap(),
+        );
+        let child = &mut reaped.0;
+        // Read as it comes: a run that is not stalled is not held up by a
+        // full pipe.
+        let mut stdout = child.stdout.take().unwrap();
+        let said = std::thread::spawn(move || {
+            let mut said = String::new();
+            let _ = std::io::Read::read_to_string(&mut stdout, &mut said);
+            said
+        });
+        let started = Instant::now();
+        let pid = loop {
+            if let Ok(pid) = fs::read_to_string(&mark) {
+                break pid.trim().to_string();
+            }
+            if let Some(s) = child.try_wait().unwrap() {
+                let said = said.join().unwrap();
+                panic!("{stall}: it ended before the stall ({s:?}): {said}");
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{stall}: the stand-in never stalled"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let status = signal_and_wait(child, "INT", &format!("Ctrl-C in the {stall}"));
+        let said = said.join().unwrap();
+        assert_eq!(status.signal(), Some(2), "{stall}: {status:?}: {said}");
+        if stall == "decode" {
+            // Where it landed: the decode's own error.
+            assert!(
+                said.contains("interrupted while ffmpeg read the soundtrack"),
+                "{stall}: {said}"
+            );
+        }
+        // The stand-in is gone, not left sleeping.
+        let started = Instant::now();
+        while Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{stall}: the stand-in {pid} is still running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(fs::read(&out).unwrap(), b"before", "{stall}");
+        let mut after = listing(&d);
+        after.retain(|n| n != "stalled");
+        assert_eq!(after, before, "{stall}");
+    }
+}
+
 /// `-o` an existing name with no extension that is not a directory
 /// (`/dev/null`, a file) is not made a PNG sequence: the run says to pass
 /// `--format`, and with it writes the video in place (#539).

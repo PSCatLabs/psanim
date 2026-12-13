@@ -790,6 +790,110 @@ fn render_mixes_the_sounds_a_step_makes_once_each_where_they_play() {
     }
 }
 
+/// A video's colour tags, as ffprobe says them: space, primaries,
+/// transfer, range.
+fn colour_tags(out: &std::path::Path) -> String {
+    let o = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+        .args([
+            "stream=color_space,color_primaries,color_transfer,color_range",
+            "-of",
+            "compact=p=0:nk=1",
+        ])
+        .arg(out)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// An MP4 and a ProRes say BT.709 for the primaries and the transfer too,
+/// not only the colour space (#576), also after the sounds are added to
+/// the finished video by a copy.
+#[test]
+fn mp4_and_prores_are_tagged_bt709() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let silent = movie("tagged", &format!("{HEAD}{SCENE}"));
+    let sounding = clicking("tagged_clicks", "/click sound");
+    for (ps, name, extra, mixed) in [
+        (&silent, "tagged.mp4", &[][..], false),
+        (&sounding, "tagged_mixed.mp4", &[][..], true),
+        (&silent, "tagged.mov", &["--format", "prores"][..], false),
+        (
+            &sounding,
+            "tagged_mixed.mov",
+            &["--format", "prores4444"][..],
+            true,
+        ),
+    ] {
+        let out = dir.join(name);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(extra.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        assert_eq!(
+            r["sounds"]["mixed"].as_bool().unwrap_or(false),
+            mixed,
+            "{r}"
+        );
+        assert_eq!(colour_tags(&out), "tv|bt709|bt709|bt709", "{name}");
+    }
+}
+
+/// `render --no-sounds` leaves the movie's sounds out (#576): the file is
+/// the one a movie that makes no sound gives, with only `--audio` if
+/// any, and a name no voice has is no error; `"sounds"` still counts them.
+#[test]
+fn no_sounds_leaves_the_sounds_out() {
+    if !have_audio_tools() {
+        eprintln!("skipped: needs ffmpeg and ffprobe with aac and libopus");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let boing = clicking("no_sounds_boing", "/boing sound");
+    let silent = clicking("no_sounds_silent", "");
+    let track = dir.join("no_sounds.wav");
+    click_wav(&track, 3.0);
+    for (case, extra) in [("plain", &[][..]), ("audio", &["--audio", ""][..])] {
+        let render = |ps: &std::path::Path, out: &str, flags: &[&str]| {
+            let out = dir.join(out);
+            let mut args: Vec<&std::ffi::OsStr> = vec![
+                "render".as_ref(),
+                ps.as_os_str(),
+                "-o".as_ref(),
+                out.as_os_str(),
+            ];
+            for f in extra.iter().chain(flags) {
+                args.push(if f.is_empty() {
+                    track.as_os_str()
+                } else {
+                    std::ffi::OsStr::new(*f)
+                });
+            }
+            let (code, r, stderr) = run_raw(&args);
+            assert_eq!(code, 0, "{case}: {r}");
+            assert!(!stderr.contains("warning"), "{case}: {stderr}");
+            (std::fs::read(&out).unwrap(), r)
+        };
+        let (muted, r) = render(&boing, &format!("no_sounds_{case}.mp4"), &["--no-sounds"]);
+        assert_eq!(r["sounds"]["count"], 4, "{case}: {r}");
+        assert_eq!(r["sounds"]["names"]["boing"], 4, "{case}: {r}");
+        assert_eq!(r["sounds"]["mixed"], false, "{case}: {r}");
+        let (quiet, q) = render(&silent, &format!("no_sounds_{case}_silent.mp4"), &[]);
+        assert_eq!(q["sounds"], serde_json::Value::Null, "{case}: {q}");
+        assert_eq!(r["audio"], q["audio"], "{case}");
+        assert!(muted == quiet, "{case}: the files differ");
+    }
+}
+
 #[test]
 fn a_sound_no_voice_makes_fails_the_render_and_writes_nothing() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
