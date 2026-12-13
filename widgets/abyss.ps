@@ -394,6 +394,14 @@
            /ball { ball } /balls { balls } /pockets { pockets } /feature { feature } /overlay { overlay } >>
 >> pachinkonew def
 /bossi m /Pins get length m /Spinners get length add def
+% The header shows the jackpot's banner only until the next king rises at
+% `arrive`, then the name again; the jackpot itself (the lamps' chase) runs on.
+/libheader m /Skin get /header get def
+m /Skin get /header {
+  dup /jackpot pachinkomodetime arrive lt { libheader } {
+    /Helvetica-Bold 11 selectfont dup /Palette get /trim get aload pop setrgbcolor
+    /Name get dup stringwidth pop 2 div 79 exch sub 89 moveto show } ifelse
+} put
 
 /step { m pachinkostep } def
 /scene { m pachinkoscene } def
