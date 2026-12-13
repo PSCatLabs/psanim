@@ -476,14 +476,15 @@
 /.softwipe {
   exch /smooth ease exch
   6 dict begin
-    /d exch def /e exch def
-    /f d /right eq d /left eq or { width } { height } ifelse 0.1 mul def
-    /s e f 2 mul d /right eq d /left eq or { width } { height } ifelse add mul f sub def
-    d /right eq { f neg  f neg  s f add  height f 2 mul add } if
-    d /left eq  { width s sub  f neg  s f add  height f 2 mul add } if
-    d /up eq    { f neg  f neg  width f 2 mul add  s f add } if
-    d /down eq  { f neg  height s sub  width f 2 mul add  s f add } if
-    f
+    /.d exch def /.e exch def
+    /.l .d /right eq .d /left eq or { width } { height } ifelse def   % the travel
+    /.f .l 0.1 mul def
+    /.s .e .f 2 mul .l add mul .f sub def                             % the edge, from the start
+    .d /right eq { .f neg  .f neg  .s .f add  height .f 2 mul add } if
+    .d /left eq  { width .s sub  .f neg  .s .f add  height .f 2 mul add } if
+    .d /up eq    { .f neg  .f neg  width .f 2 mul add  .s .f add } if
+    .d /down eq  { .f neg  height .s sub  width .f 2 mul add  .s .f add } if
+    .f
   end
   7 -1 roll exec
   5 1 roll newpath 4 -2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath

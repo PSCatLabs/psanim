@@ -245,6 +245,50 @@ A straight sweep and a bloom no longer need the tricks they did by hand
 (the front on whole pixels, a dozen faint whole passes): a sweep in
 progress is shown, not kept, and kept whole once; a soak is its passes.
 
+## Soft and ragged edges
+
+A clip cuts hard, and a wash revealed by a moving rectangle reads as a
+scanner, not a brush. `spec proc softclip` draws `proc` through the
+current path with a soft edge: `spec` is a feather (the width, in canvas
+units, over which the edge goes from nothing to full, centred on the
+path), or `<< /Feather f /Ragged r /Seed n /Outside bool >>`. `/Ragged`
+moves the edge by up to `r` with a noise fixed to the canvas, so a
+moving front changes shape as it goes, like paint finding the paper.
+
+```postscript
+0.955 0.94 0.90 backdrop
+% two washes revealed by a soft, ragged front moving left to right
+/front 0.2 3.2 /sine-inout tween -40 700 between def
+newpath -40 -40 moveto front -40 lineto front 400 lineto -40 400 lineto closepath
+<< /Feather 20 /Ragged 14 /Seed 7 >> {
+  0.50 0.58 0.64 setrgbcolor 0.6 setalpha
+  newpath 0 120 moveto 170 280 330 150 640 250 curveto 640 0 lineto 0 0 lineto closepath fill
+  0.26 0.33 0.40 setrgbcolor 0.7 setalpha
+  newpath 0 0 moveto 0 90 lineto 260 50 420 170 640 100 curveto 640 0 lineto closepath fill
+} softclip
+```
+
+With `/Ragged` and no `/Feather` the edge stays whole pixels: slivers
+revealed one after another (a persistent canvas painting only what the
+front crossed this frame) meet without a seam or a doubled line, as long
+as every sliver uses the same `/Ragged` and `/Seed` and its straight
+edges fall on whole pixels.
+
+The same edge elsewhere:
+
+- `spotlight` takes a dictionary for a soft edge round its boxes:
+  `box << /Amount 0.6 /Feather 30 >> spotlight`.
+- A reel or a storyboard has `/softwipe-left`, `/softwipe-right`,
+  `/softwipe-up` and `/softwipe-down`: the wipes with a feathered edge.
+- A motion of your own fades a wipe's edge with `/feather`, in canvas
+  units; the wipe is still gone at 0 and whole at 1:
+
+```postscript
+motions /softreveal { /u exch def << /wipe [0 0 u 1] /feather 60 >> } put
+ground /fg ink /title 48 face
+0.3 [/softreveal 1.6] { 60 160 moveto (A soft entrance) show } enters
+```
+
 ## A shape that unrolls
 
 `u anchor straightenpath` unbends the current path while keeping its
