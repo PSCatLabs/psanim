@@ -454,20 +454,20 @@ cbfont
       grestore
     } if
     % a group: the person's name over their run of messages, their initial beside its last
-    f-m /Label get {
+    f-m /Label get f-p 0.5 gt and {
       gsave
         /Helvetica-Bold findfont unicodefont 12.5 scalefont setfont
-        f-m /From get cpc f-p setalpha
+        f-m /From get cpc f-p 2 mul 1 sub 0 max setalpha
         cthemx 12 add f-y 5 add f-m /Reacts known { 22 add } if moveto
         cpname f-m /From get get show
       grestore
     } if
-    cgroup f-me not and f-m /Tail get and f-p 0 gt and {
+    cgroup f-me not and f-m /Tail get and f-p 0.5 gt and {
       gsave
-        cpcol f-m /From get get aload pop setrgbcolor f-p setalpha
+        cpcol f-m /From get get aload pop setrgbcolor f-p 2 mul 1 sub 0 max setalpha
         clistl 13 add f-y f-vh sub 13 add /f-cy exch def /f-cx exch def
         f-cx f-cy 13 disc
-        1 1 1 setrgbcolor f-p setalpha
+        1 1 1 setrgbcolor f-p 2 mul 1 sub 0 max setalpha
         /Helvetica-Bold findfont unicodefont 13 scalefont setfont
         cpname f-m /From get get cinitial dup stringwidth pop 2 div f-cx exch sub f-cy 4.6 sub moveto show
       grestore
