@@ -39,6 +39,12 @@ export class PsAnimWidget extends HTMLElement {
    * of the built-in voice of that name (or as a new name).
    */
   sounds: Record<string, string>;
+  /**
+   * The `volume` attribute as a number: the widget's sounds' volume, 0 to 1
+   * (0.6 without it). Setting it sets the attribute; null removes it.
+   */
+  get volume(): number;
+  set volume(v: number | string | null);
   /** What the widget's sound out has done, or null while `sound` is off. */
   readonly soundStats: SoundStats | null;
   /** With `fill`: the `Aspect` the program was given for its box, or null for none. */

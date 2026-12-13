@@ -690,7 +690,10 @@ worker and cached.
 [the guide](widgets-guide/web.md#7-sound) says how a page uses it). Off
 without the attribute. The page's first click or key, anywhere on it,
 makes or resumes the AudioContext that `web/audio-context.js` shares
-with the audio feed; until it runs, a frame asks for no voices and its
+with the audio feed, within that click or key even while
+`sound-out.js` and `audio-context.js` are still loading (#579: the
+context is kept in a `globalThis` slot, so `widget.js` can make it
+before either has loaded, as Safari wants); until it runs, a frame asks for no voices and its
 sounds are dropped. Each frame's result carries its sounds, and the
 samples of each built-in voice the page does not hold yet for that
 name, options (without `/Pan`) and rate: made by `engine.voice` in the
@@ -700,7 +703,9 @@ record again. A name in the `sounds` property (a name to a URL) is a
 file, fetched and decoded once per URL and played at `/Gain`; a name in
 neither is a warning, once, and silence. Each sound is an
 `AudioBufferSourceNode` through a `GainNode` and a `StereoPannerNode`
-(`/Pan`) into the widget's gain (0.6, the macOS host's default volume),
+(`/Pan`) into the widget's gain (its `volume` attribute, 0 to 1; 0.6 by
+default, the macOS host's default volume; a change glides there in a few
+milliseconds),
 started with `start(when)`:
 
 - `when` is the rule above, `shown + D - (tF - t)` clamped to `shown` ...

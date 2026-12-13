@@ -671,6 +671,82 @@ async function soundChecks(browser, url) {
   return out;
 }
 
+/**
+ * The page's first click lands while sound-out.js and audio-context.js are
+ * still loading (#579, held here by the test): the widget must make the
+ * page's AudioContext within that click, as Safari wants, and sound from it
+ * with no second click; and the `volume` attribute and property set its
+ * gain. In Chromium (muted) the metronome sounds; in WebKit, which cannot
+ * be muted here, it is silent=1 (no sound word at all), and only the
+ * context and the gain are checked.
+ */
+async function soundColdCheck(browser, url, name) {
+  const audible = name === "chromium";
+  const check = `the page's first click makes the AudioContext within it while the sound modules load, and the volume sets the gain (#579)`;
+  const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
+  const problems = [];
+  page.on("pageerror", (e) => problems.push("page error: " + e.message));
+  let release;
+  const held = new Promise((r) => (release = r));
+  try {
+    await page.route(/\/web\/(sound-out|audio-context)\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    // What the click left behind, seen after every listener of the page's
+    // (the widget's are on the document, in the capture phase).
+    await page.addInitScript(() => {
+      window.addEventListener("pointerdown", () => {
+        const c = globalThis[Symbol.for("psanim.audioContext")];
+        window.inClick ??= { context: c ? c.state : null, soundOut: !!document.getElementById("w")?.soundOut };
+      });
+    });
+    await page.goto(`${url}/web/test/sound.html?volume=0.5${audible ? "" : "&silent=1"}`, { waitUntil: "commit" });
+    await page.waitForFunction(() => document.getElementById("w")?.framesDrawn > 5, null, { timeout: 20000 });
+    const before = await page.evaluate(() => ({ out: !!document.getElementById("w").soundOut, ctx: !!globalThis[Symbol.for("psanim.audioContext")] }));
+    if (before.out || before.ctx) throw new Error(`before the click: ${JSON.stringify(before)} (the modules were held)`);
+    await page.mouse.click(10, 10);
+    const inClick = await page.evaluate(() => window.inClick);
+    if (!inClick || inClick.soundOut) throw new Error(`the click did not land while sound-out.js loaded: ${JSON.stringify(inClick)}`);
+    if (inClick.context == null) throw new Error("no AudioContext when the click's listeners had run");
+    release();
+    await page.waitForFunction(() => document.getElementById("w").soundOut?.out, null, { timeout: 10000 });
+    const gain = () => page.evaluate(() => document.getElementById("w").soundOut.out.gain.value);
+    const near = (a, b) => Math.abs(a - b) < 0.01;
+    const g0 = await gain();
+    if (!near(g0, 0.5)) throw new Error(`volume="0.5": the gain is ${g0}`);
+    const same = await page.evaluate(() => document.getElementById("w").soundOut.ctx === globalThis[Symbol.for("psanim.audioContext")]);
+    if (!same) throw new Error("the sound out took another context than the click made");
+    let note = `context ${inClick.context} at the end of the click`;
+    const state = await page.evaluate(() => document.getElementById("w").soundOut.ctx.state);
+    if (audible) {
+      if (state !== "running") throw new Error(`the context is ${state} after the click`);
+      const played = await page.waitForFunction(() => document.getElementById("w").soundStats?.played >= 1, null, { timeout: 5000 })
+        .then(() => true, () => false);
+      if (!played) throw new Error(`nothing played after the one click (${JSON.stringify(await page.evaluate(() => document.getElementById("w").soundStats))})`);
+      note += `, ${state} after; played from the one click`;
+    } else {
+      note += `, ${state} after (silent: no sound word)`;
+    }
+    // A new volume (while it plays, in Chromium): the gain glides to it.
+    await page.evaluate(() => { document.getElementById("w").volume = 0.2; });
+    let g1 = await gain();
+    for (let i = 0; i < 20 && !near(g1, 0.2); i++) {
+      await page.waitForTimeout(100);
+      g1 = await gain();
+    }
+    if (!near(g1, 0.2)) throw new Error(`widget.volume = 0.2: the gain is ${g1} after 2 s`);
+    note += "; gain 0.5 from volume=\"0.5\", then 0.2 from widget.volume";
+    if (problems.length) throw new Error(problems.join(" | "));
+    return [{ name: check, ok: true, note }];
+  } catch (e) {
+    return [{ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] }];
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -710,6 +786,7 @@ async function run(name, url) {
       r = await wait;
       r.results.push(...(await vizPageChecks(browser, url)));
       if (name === "chromium") r.results.push(...(await soundChecks(browser, url)));
+      if (name === "chromium" || name === "webkit") r.results.push(...(await soundColdCheck(browser, url, name)));
     }
     if (playground) {
       r.results.push(...(await playgroundChecks(browser, url, name)));
