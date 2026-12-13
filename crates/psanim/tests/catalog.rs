@@ -1625,6 +1625,12 @@ fn dancers_dance_only_to_music_and_sleep_still_without_it() {
     let mut m = dancers("/Beat /beat /Level /level", Some(csv));
     assert_ne!(frame_at(&mut m, 1.1), frame_at(&mut m, 1.3));
     assert_eq!(frame_at(&mut m, 6.0), frame_at(&mut m, 9.0));
+    // An event track says only when its last event was, so its pets step
+    // together whatever /Ripple says.
+    let mut r = dancers("/Beat /beat /Level /level /Ripple 0.07", Some(csv));
+    for t in [1.02, 1.3, 2.05, 4.0] {
+        assert_eq!(frame_at(&mut m, t), frame_at(&mut r, t), "at {t}");
+    }
     // A ripple puts each pet a little after the one on its left.
     assert_ne!(
         frame_at(&mut dancers("", None), 1.1),

@@ -231,7 +231,7 @@ Twiddle's backing dancers: a kitty, a bunny, a puppy, a frog, a bear and a chick
 | /Level | `0.9` | loudness 0..1, or a signal name to read it from (/level) |
 | /Period | `0.5` | with /Beat: about how long a beat is, in seconds |
 | /Pets | `[/kitty /bunny /puppy /frog /bear /chick]` | who dances, left to right: /kitty /bunny /puppy /frog /bear /chick (a name not among them is left out) |
-| /Ripple | `0` | seconds each pet's step comes after the one on its left (0: all together; 0.07 a wave) |
+| /Ripple | `0` | seconds each pet's step comes after the one on its left (0: all together; 0.07 a wave); to a tempo or the audio feed, not an event track |
 | /Tempo | `120` | beats a minute, from their clock; 0 is no music |
 | /Until | `0` | seconds into their clock when the tempo's music stops (0: it never does) |
 

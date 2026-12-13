@@ -26,7 +26,7 @@
 /Level 0.9 param astext /dn-level exch def % loudness 0..1, or a signal name to read it from (/level)
 /Beat /none param astext /dn-track exch def   % an event track to dance to instead of the tempo (/beat, via --signals); /audio: the audio feed's beats (pkaudio)
 /Period 0.5 param /dn-period exch def      % with /Beat: about how long a beat is, in seconds
-/Ripple 0 param /dn-ripple exch def        % seconds each pet's step comes after the one on its left (0: all together; 0.07 a wave)
+/Ripple 0 param /dn-ripple exch def        % seconds each pet's step comes after the one on its left (0: all together; 0.07 a wave); to a tempo or the audio feed, not an event track
 dn-track /audio eq { /pkaudio use } if
 
 % the pets, by name: their order in /species below
@@ -99,18 +99,15 @@ dn-row length 0 eq { /dn-row [3] def } if      % nobody named: the frog alone
     /pb -1 def /ps 1.0e6 def
     0 1 7 { /j exch def /tj j audiobeattime def
       tj -1.0e5 lt { exit } if
-      tj now dd sub le { /pb nb j sub def /ps now dd sub tj sub def exit } if
+      tj signaltime dd sub le { /pb nb j sub def /ps signaltime dd sub tj sub def exit } if
     } for
     /pl pb 0 ge { /audio.level ps dd add signalago 0 max 1 min } { 0 } ifelse def
     /psg pb 0 gt { /audio.level ps dd add bl add signalago 0 max 1 min } { 0 } ifelse def
   } {
   dn-track /none ne {
-    % an event track says only when its last event was: count back a period a beat
-    /pb nb def /ps since dd sub def
-    { ps 0 ge pb 0 lt or { exit } if /pb pb 1 sub def /ps ps bl add def } loop
-    pb 0 lt { /ps 1.0e6 def } if
-    /pl dn-level type /nametype eq { dn-level dd signalago 0 max 1 min } { loud } ifelse def
-    /psg pb 0 gt { pl } { 0 } ifelse def
+    % an event track says only when its last event was, not the one before:
+    % its pets step together (see /Ripple)
+    /pb nb def /ps since def /pl loud def /psg sing def
   } {
     dn-bpm 0 gt {
       /tnow dn-until 0 gt { now dd sub dn-until 0.001 sub min } { now dd sub } ifelse dn-from sub def
