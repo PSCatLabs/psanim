@@ -76,8 +76,9 @@ COMMANDS
   sheet    Render several frames onto one labelled contact sheet PNG.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
            --poster and --contact-sheet, write a still and a sheet in the same run.
-           The sounds a simulation's step makes (`sound`) are mixed into the film
-           (--no-sounds leaves them out).
+           The sounds a simulation's step makes (`sound`) and the declaration's
+           /Cues are mixed into the film, from the built-in voices or a --sounds
+           map of files (--no-sounds leaves them out).
   bench    Time loading and rendering, per frame and on all cores.
   api      Print the animation vocabulary. `psanim api tween` shows one word.
   catalog  List the ready-made elements a movie can place as components.
@@ -118,8 +119,11 @@ INPUTS
                       ProRes (PCM) or FFV1 (FLAC)                           (render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
                       (default 0; negative skips into the file)            (render)
-  --no-sounds         leave out the sounds the movie makes (`sound`): the film
-                      has only --audio, if any                              (render)
+  --no-sounds         leave out the sounds the movie makes (`sound`, /Cues): the
+                      film has only --audio, if any                         (render)
+  --sounds MAP.json   sound files by name, looked up before the built-in voices:
+                      {\"c4\": \"c4.wav\", \"thud\": {\"file\": \"t.wav\", \"gain\": 0.8}}
+                                                                    (render, check)
 
 OUTPUT
   -o, --output PATH   where to write
@@ -841,6 +845,12 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             e.hint = Some(CUE_HINT.into());
             Fail::Program(Box::new(e))
         })?;
+    // The files the cues name are read now, so one ffmpeg cannot read
+    // fails before the first frame, as a soundtrack does; those a step
+    // names are read once the frames are done.
+    if with_sound && !no_sounds {
+        sounds.load_files(&interrupt::caught).map_err(usage)?;
+    }
     let place = {
         let (start, fps, tick_rate) = (first as f64 / meta.fps, meta.fps, meta.tick_rate);
         let persistent = meta.mode == psanim::Mode::Persistent;

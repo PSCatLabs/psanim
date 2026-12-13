@@ -349,7 +349,8 @@ impl Mix {
             .map(|(n, e)| (n.clone(), e.clone()))
             .collect();
         for (name, e) in wanted {
-            let mut x = crate::encode::decode_mono(&e.file, RATE, FILE_SECONDS, stopped)
+            // A little over the cut, so that `set_file` sees a file cut.
+            let mut x = crate::encode::decode_mono(&e.file, RATE, FILE_SECONDS + 0.1, stopped)
                 .map_err(|m| format!("--sounds /{name}: {m}"))?;
             self.set_file(&name, &mut x, e.gain);
         }
@@ -360,10 +361,10 @@ impl Mix {
     /// if [`FILE_SECONDS`] cut them.
     fn set_file(&mut self, name: &str, x: &mut Vec<f32>, gain: f64) {
         let full = (FILE_SECONDS * f64::from(RATE)) as usize;
+        let cut = x.len() > full;
         x.truncate(full);
         let fade = (FADE * f64::from(RATE)).round() as usize;
         let n = x.len();
-        let cut = n == full;
         for (i, v) in x.iter_mut().enumerate() {
             let mut g = gain;
             if cut && i + fade >= n {

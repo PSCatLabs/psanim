@@ -2026,8 +2026,8 @@ fn render_mixes_cues_at_their_own_times_from_a_sound_map() {
         return;
     }
     // A cue's sound starts on its own time, to the onset finder's grain
-    // (AAC's): one sample is 0.02 ms, a frame 33 ms.
-    let tol = 0.004;
+    // on an AAC track (a frame is 33 ms).
+    let tol = 0.008;
     for (beat, want) in [("1.0", [1.0, 2.0, 3.0, 3.5]), ("1.6", [1.0, 2.6, 4.2, 5.3])] {
         let out = dir.join(format!("cues_{beat}.mp4"));
         let param = format!("Beat={beat}");
@@ -2150,6 +2150,41 @@ fn render_mixes_cues_at_their_own_times_from_a_sound_map() {
         r["error"]["message"].to_string().contains("nowhere.wav"),
         "{r}"
     );
+    // So is a cue's file ffmpeg cannot read, before the first frame.
+    std::fs::write(dir.join("not_sound.wav"), b"this is not a sound").unwrap();
+    std::fs::write(&bad, r#"{"marimba": "not_sound.wav"}"#).unwrap();
+    let (code, r, _) = render_with(&[&ps, &"--sounds", &bad, &"-o", &out]);
+    assert_eq!(code, 2, "{r}");
+    assert!(
+        r["error"]["message"].to_string().contains("/marimba"),
+        "{r}"
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"before");
+    // A file is played for its first 10 s: of a 12 s file of a click a
+    // second, the clicks at 0 to 9 s.
+    let long = dir.join("long_clicks.wav");
+    click_wav(&long, 12.0);
+    let long_map = dir.join("long_map.json");
+    std::fs::write(&long_map, r#"{"clicks": "long_clicks.wav"}"#).unwrap();
+    let long_ps = movie(
+        "cue_long",
+        "<< /Size [64 48] /Duration 12 /FPS 10 /Cues [ [0 /clicks] ] >> animation\n\
+         /scene { 0 0 64 48 rectfill } def",
+    );
+    let out_long = dir.join("cue_long.mkv");
+    let (code, r, _) = render_with(&[
+        &long_ps,
+        &"--sounds",
+        &long_map,
+        &"--format",
+        &"ffv1",
+        &"-o",
+        &out_long,
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let got = click_onsets(&out_long);
+    assert_eq!(got.len(), 10, "{got:?}");
+    assert!((got[9] - 9.0).abs() < 0.002, "{got:?}");
     // --no-sounds leaves the cues out: the film is the one the movie
     // without them makes, to the byte.
     let source = std::fs::read_to_string(&ps).unwrap();

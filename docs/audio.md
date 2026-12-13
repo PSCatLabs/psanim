@@ -601,11 +601,12 @@ and a plan read with `planmark`, the same plan that draws the screen:
 storyboard beats, each with a thud as it stops, and a marimba note from a
 sound map (`examples/sound/sounds.json`, its `marimba.wav` made for it
 from ffmpeg's sine source, CC0). Rendered with `--param Beat=1.0` and
-`1.6`, every sound started within 4 ms of where its card lands (the
-onset finder's grain on the AAC track): 1.0, 2.0, 3.0 and 3.5 s, then
-1.0, 2.6, 4.2 and 5.3 s, the cue list untouched (the test
-`render_mixes_cues_at_their_own_times_from_a_sound_map`). Measured, not
-heard.
+`1.6`, every sound started within 8 ms (the test's bound; the onset
+finder reads an AAC track) of the time its cue gives, the beat plus the
+fall, which is when the scene's tween puts the card down: 1.0, 2.0, 3.0
+and 3.5 s, then 1.0, 2.6, 4.2 and 5.3 s, the cue list untouched (the
+test `render_mixes_cues_at_their_own_times_from_a_sound_map`). Measured
+against the cues' times, not the pictures, and not heard.
 
 Not supported: the times of `script`'s cursor (it runs in the scene, and
 its times are not known above `animation`), and moments inside a
