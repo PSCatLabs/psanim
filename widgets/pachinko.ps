@@ -36,7 +36,7 @@
 % is the board, the reels and the jackpot (skills/psanim/references/pachinko.md).
 %
 % /Compact 1: the menu bar's view, a small machine and the ball count in
-% white (a template image): the cabinet, its round glass with nails and a
+% white (a template image): the cabinet, its arched glass with nails and a
 % ball in it, and the tray's slot below, 52x20, with no simulation.
 % Signals: pachinko-session.csv
 /Compact 0 param /compact exch def
@@ -54,15 +54,15 @@ ifelse
 
 compact 1 eq {
   /scene {
-    1 setgray                                            % the machine: a cabinet, its round glass,
+    1 setgray                                            % the machine: a cabinet, its arched glass,
     newpath 3.5 0.5 moveto                               % a tray slot below
     17 0.5 17 19.5 2.5 arcto 4 {pop} repeat 17 19.5 1 19.5 2.5 arcto 4 {pop} repeat
     1 19.5 1 0.5 2.5 arcto 4 {pop} repeat 1 0.5 17 0.5 2.5 arcto 4 {pop} repeat closepath
-    9 12 6.2 0 360 arc closepath
+    3 6.5 moveto 3 12 lineto 9 12 6 180 0 arcn 15 6.5 lineto closepath
     3.5 2.2 moveto 14.5 2.2 lineto 14.5 4.4 lineto 3.5 4.4 lineto closepath
     eofill
-    [[5 10] [9 10] [13 10]] { aload pop 1 0 360 arc fill } forall   % a row of nails, each on whole pixels
-    10.5 14.5 1.9 0 360 arc fill                         % to read at 1x, and a ball dropping onto them
+    [[6 9] [10 9] [14 9] [4 12] [8 12]] { aload pop 1 0 360 arc fill } forall   % two staggered rows of
+    11.5 15 1.9 0 360 arc fill                           % nails, on whole pixels to read at 1x, a ball
     /Helvetica-Bold 13 selectfont
     19 5 moveto start 6 string cvs show
   } def
