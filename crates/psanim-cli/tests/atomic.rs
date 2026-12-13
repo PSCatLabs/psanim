@@ -991,6 +991,19 @@ fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
             .unwrap(),
         );
         let child = &mut reaped.0;
+        // Read as it comes: psanim's last write must not wait for a reader
+        // that waits for it to exit (a Mac's pipe can hold as little as 512
+        // bytes, #629).
+        let drain = |r: Box<dyn std::io::Read + Send>| {
+            std::thread::spawn(move || {
+                let mut r = r;
+                let mut s = String::new();
+                let _ = r.read_to_string(&mut s);
+                s
+            })
+        };
+        let out = drain(Box::new(child.stdout.take().unwrap()));
+        let err = drain(Box::new(child.stderr.take().unwrap()));
         // Wait until the second frame has moved in: the move is at the FIFO.
         let started = Instant::now();
         while frame(1) == old1 {
@@ -1003,12 +1016,10 @@ fn ctrl_c_part_way_through_moving_a_sequence_says_what_moved() {
         }
         std::thread::sleep(Duration::from_millis(300));
         let status = signal_and_wait(child, "INT", "a sequence's move");
-        let mut said = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+        let said = err.join().unwrap();
+        let out = out.join().unwrap();
         assert_eq!(status.signal(), Some(2), "{status:?}: {said}");
         if json {
-            let mut out = String::new();
-            std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
             let v: serde_json::Value = serde_json::from_str(out.trim()).expect(&out);
             let p = &v["error"]["partly_moved"];
             assert_eq!(

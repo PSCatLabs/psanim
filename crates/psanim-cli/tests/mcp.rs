@@ -754,6 +754,38 @@ fn a_cancelled_call_is_killed_and_gets_no_reply() {
     }
 }
 
+/// `no_sounds` is the command line's `--no-sounds` (#629): the movie's
+/// sounds are counted, never mixed.
+#[test]
+fn a_render_job_can_leave_the_sounds_out() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: needs ffmpeg");
+        return;
+    }
+    let ws = fresh_dir("no_sounds");
+    let mut c = Client::start(&ws, &[]);
+    let clicks = "<< /Size [64 48] /Duration 1 /FPS 10 /StepRate 60 >> animation
+/n 0 def
+/step { n 30 mod 0 eq { /click sound } if /n n 1 add def } def
+/scene { 0 0 64 48 rectfill } def";
+    let msg = c.call_err(
+        "start_render",
+        json!({"source": clicks, "out_path": "a.mp4", "no_sounds": "yes"}),
+    );
+    assert!(msg.contains("no_sounds must be true or false"), "{msg}");
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": clicks, "out_path": "a.mp4", "no_sounds": true}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    wait_for(&mut c, &job, "done");
+    let (t, _) = c.call_ok("render_result", json!({"job_id": job}));
+    let f = facts(&t);
+    assert_eq!(f["sounds"]["mixed"], false, "{f}");
+    assert_eq!(f["sounds"]["count"], 2, "{f}");
+    assert!(ws.join("a.mp4").exists());
+}
+
 #[test]
 fn closing_stdin_stops_a_render_and_the_server() {
     if !have_ffmpeg() {
