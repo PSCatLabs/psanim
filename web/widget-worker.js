@@ -8,6 +8,7 @@
 //   { type: "frame", id, at, signals: [[name, value], ...], readings: [[name, t, value], ...],
 //     audio, texts: [[name, text], ...], sound }   (widget-core.js drawFrame)
 //   { type: "event", name, t }  { type: "clear", name }
+//   { type: "clearHits" }  forget the hit.NAME events the presses added
 //   { type: "hits", id, x, y, t }  the last frame's hit regions at a point,
 //                                  and with t the topmost's hit.NAME event
 // and gets back, for each message with an id,
@@ -22,13 +23,14 @@
 // Worker (the element's `timeout`), which is why each element has its own.
 
 import { PsAnim, PsAnimError } from "./psanim.js";
-import { openMovie, drawFrame, pressAt } from "./widget-core.js";
+import { openMovie, drawFrame, pressAt, clearHits } from "./widget-core.js";
 
 let engine = null;
 let canvas = null;
 let ctx = null;
 let queue = Promise.resolve();
 let failedToStart = null; // why the engine could not start, for every later call
+let hitTracks = new Set(); // the hit.NAME tracks the presses added to, since the movie opened
 
 async function handle(d) {
   if (d.type !== "init" && !engine) throw failedToStart ?? new Error("the engine has not started");
@@ -44,6 +46,7 @@ async function handle(d) {
       return undefined;
     }
     case "open":
+      hitTracks = new Set();
       return openMovie(engine, canvas, d);
     case "frame":
       return drawFrame(engine, ctx, d.at, d.signals, d.readings, d.audio, d.texts, d.sound);
@@ -54,7 +57,10 @@ async function handle(d) {
       engine.clearEvents(d.name);
       return undefined;
     case "hits":
-      return pressAt(engine, d.x, d.y, d.t);
+      return pressAt(engine, d.x, d.y, d.t, hitTracks);
+    case "clearHits":
+      clearHits(engine, hitTracks);
+      return undefined;
     default:
       throw new Error(`widget worker: unknown message ${d.type}`);
   }

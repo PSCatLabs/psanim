@@ -129,7 +129,7 @@
 // when no region holds it).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings, fillsBox, clockSignals, hitTrack } from "./widget-core.js";
+import { pointerReadings, fillsBox, clockSignals } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
@@ -294,28 +294,17 @@ export class PsAnimWidget extends HTMLElement {
 
   /** Ask which named regions (`hitregion`) of the picture shown hold a
    * press at (`x`, `y`), canvas units, y up, made at movie time `t`; the
-   * engine adds the topmost's `hit.NAME` event at `t` as it answers, and the
-   * page is told with psanim-hit. The answer is dropped if another movie
-   * opened since. */
+   * engine adds the topmost's `hit.NAME` event at `t` as it answers (a
+   * loop's new round clears those with `clearHits`, in order with the
+   * presses), and the page is told with psanim-hit. The answer is dropped
+   * if another movie opened since. */
   #hit(x, y, t) {
     const driver = this.driver;
     if (!this.meta || !driver) return;
     const generation = this.generation;
-    const round = this.lastRound;
     driver.hits(x, y, t).then((names) => {
       if (generation !== this.generation || driver !== this.driver || !names?.length) return;
-      if (typeof t === "number") {
-        // The track is cleared with the others when the loop goes round.
-        // If it went round while the engine answered, this press's event is
-        // in the new round's future: a track the widget already had was
-        // cleared then, after the event (in order, in the engine); a new
-        // one was not, so clear it now.
-        const track = hitTrack(names[0]);
-        const fresh = !this.eventNames.has(track);
-        this.eventNames.add(track);
-        if (fresh && round !== this.lastRound) driver.clear(track);
-        this.dirty = true;
-      }
+      this.dirty = true;
       this.dispatchEvent(new CustomEvent("psanim-hit", { detail: { name: names[0], x, y } }));
     }, () => {}); // a closed or stopped engine: no answer to give
   }
@@ -675,6 +664,7 @@ export class PsAnimWidget extends HTMLElement {
     const round = this.#timeMode() === "loop" ? Math.floor(elapsed / this.meta.duration) : 0;
     if (this.lastRound != null && round !== this.lastRound) {
       for (const name of this.eventNames) this.driver.clear(name);
+      this.driver.clearHits();
       // A new round is a new picture even when the frame number is the
       // same (a one-frame loop): the clock signal and the events changed.
       this.dirty = true;

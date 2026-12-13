@@ -162,7 +162,7 @@ globalThis.Worker = class FakeWorker {
   postMessage(d) {
     if (this.terminated) return;
     if (d.id == null) {
-      if (d.type === "event" || d.type === "clear") this.posted.push(d);
+      if (d.type === "event" || d.type === "clear" || d.type === "clearHits") this.posted.push(d);
       return;
     }
     queueMicrotask(() => {

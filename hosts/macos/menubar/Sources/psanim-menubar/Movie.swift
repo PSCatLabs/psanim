@@ -182,6 +182,29 @@ final class Movie {
         return HitEvent.names(json: String(cString: p))
     }
 
+    /// The `hit.NAME` tracks `pressHit` added to, for `clearHits`.
+    private var hitTracks = Set<String>()
+
+    /// A press at (`x`, `y`) made at movie time `t`: when hit regions hold
+    /// it, an event at `t` on the topmost's track `hit.NAME` (#655).
+    /// Returns that name.
+    @discardableResult
+    func pressHit(x: Double, y: Double, at t: Double) -> String? {
+        guard let name = hits(x: x, y: y).first else { return nil }
+        let track = HitEvent.track(name)
+        event(track, at: t)
+        hitTracks.insert(track)
+        return name
+    }
+
+    /// Forget the events `pressHit` added (a loop's clock went round). Called
+    /// on the same queue as the presses, so it takes every press made before
+    /// and none made after, whenever the host hears of them.
+    func clearHits() {
+        hitTracks.forEach(clearEvents)
+        hitTracks.removeAll()
+    }
+
     /// Forget the track's events (a loop's clock went round).
     func clearEvents(_ name: String) {
         guard let h = handle, !name.contains("\0") else { return }

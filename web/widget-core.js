@@ -138,13 +138,27 @@ export function hitTrack(name) {
  * A press at (`x`, `y`), canvas units with y up: the names of the hit
  * regions (`hitregion`) of the last frame drawn that hold it, topmost
  * first, and, when one does and `t` is given, an event at movie time `t`
- * (the press's) on the topmost's track (`hitTrack`). One call, so no frame
- * can be drawn between the question and the event.
+ * (the press's) on the topmost's track (`hitTrack`), added to the set
+ * `tracks` for `clearHits`. One call, so no frame can be drawn between the
+ * question and the event.
  */
-export function pressAt(engine, x, y, t) {
+export function pressAt(engine, x, y, t, tracks = null) {
   const names = engine.hitsAt(x, y);
-  if (names.length && typeof t === "number") engine.event(hitTrack(names[0]), t);
+  if (names.length && typeof t === "number") {
+    const track = hitTrack(names[0]);
+    engine.event(track, t);
+    tracks?.add(track);
+  }
   return names;
+}
+
+/** Forget the events of every track in `tracks` (`pressAt`'s): a loop
+ * went round. Done where the presses are, in their order, so it takes
+ * every press made before the loop went round, whenever the page heard
+ * the answer, and none made after. */
+export function clearHits(engine, tracks) {
+  for (const track of tracks) engine.clearEvents(track);
+  tracks.clear();
 }
 
 /**

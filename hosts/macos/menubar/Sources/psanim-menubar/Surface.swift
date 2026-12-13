@@ -161,22 +161,10 @@ final class Surface {
         rollover(elapsed)
         eventNames.insert("click")
         let t = p.movieTime(elapsed)
-        let gen = generation, round = eventRound
-        queue.async { [weak self] in
+        queue.async {
             movie.event("click", at: t)
-            guard let name = movie.hits(x: x, y: y).first else { return }
-            let track = HitEvent.track(name)
-            movie.event(track, at: t)
-            DispatchQueue.main.async {
-                guard let self, gen == self.generation else { return }
-                // Cleared with the others when the loop goes round. If it
-                // went round while the engine answered, a track already
-                // known was cleared then, after this event (the queue is
-                // serial); a new one was not, so clear it now.
-                let fresh = self.eventNames.insert(track).inserted
-                if fresh && self.eventRound != round { self.queue.async { movie.clearEvents(track) } }
-                self.markDirty()
-            }
+            // A loop's new round clears it (`rollover`, on this queue).
+            movie.pressHit(x: x, y: y, at: t)
         }
         pacer?.markDirty()
     }
@@ -187,7 +175,10 @@ final class Surface {
         let r = p.round(elapsed)
         if let last = eventRound, last != r, !eventNames.isEmpty {
             let names = eventNames
-            queue.async { names.forEach { movie.clearEvents($0) } }
+            queue.async {
+                names.forEach { movie.clearEvents($0) }
+                movie.clearHits()
+            }
         }
         eventRound = r
     }

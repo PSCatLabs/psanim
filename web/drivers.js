@@ -8,10 +8,11 @@
 //   event(name, t), clear(name), close()
 //   hits(x, y, t) -> names       (widget-core.js pressAt: with t, the press
 //                                 also adds the topmost name's hit.NAME event)
+//   clearHits()                  forget those events (a loop went round)
 // and `thread`, "worker" or "main".
 
 import { PsAnim, PsAnimError } from "./psanim.js";
-import { openMovie, drawFrame, pressAt } from "./widget-core.js";
+import { openMovie, drawFrame, pressAt, clearHits } from "./widget-core.js";
 
 // Compiled engines, one per wasm URL. A failed fetch or compile is
 // forgotten, so a later element (or a retry) can try again.
@@ -84,6 +85,7 @@ export class PageDriver {
   }
   async open(o) {
     await this.ready;
+    this.hitTracks = new Set();
     return openMovie(this.engine, this.canvas, o);
   }
   async frame(at, signals, readings, audio, texts, sound) {
@@ -91,7 +93,8 @@ export class PageDriver {
   }
   event(name, t) { this.engine?.event(name, t); }
   clear(name) { this.engine?.clearEvents(name); }
-  async hits(x, y, t) { return this.engine ? pressAt(this.engine, x, y, t) : []; }
+  async hits(x, y, t) { return this.engine ? pressAt(this.engine, x, y, t, this.hitTracks) : []; }
+  clearHits() { if (this.engine && this.hitTracks) clearHits(this.engine, this.hitTracks); }
   close() { this.engine?.close(); this.engine = null; }
 }
 
@@ -151,6 +154,7 @@ export class WorkerDriver {
   event(name, t) { this.worker.postMessage({ type: "event", name, t }); }
   clear(name) { this.worker.postMessage({ type: "clear", name }); }
   hits(x, y, t) { return this.#call({ type: "hits", x, y, t }); }
+  clearHits() { this.worker.postMessage({ type: "clearHits" }); }
   close() {
     this.worker.terminate();
     // What was waiting on it was cut off by the element itself (a timeout,
