@@ -1048,6 +1048,10 @@ fn morphpath_contour_errors_name_the_fix() {
     let mut m = load("/scene { [[0 0 1 0 1 1]] [(x)] 0.5 morphpath } def");
     let e = m.render_frame(0).unwrap_err();
     assert!(e.hint.unwrap().contains("resampleeach"));
+    // A flat outline beside a list is held to the same rule.
+    let mut m = load("/scene { [0 0 1] [[0 0 1 0 1 1]] 0.5 morphpath } def");
+    let e = m.render_frame(0).unwrap_err();
+    assert!(e.hint.unwrap().contains("x y pairs"));
     let mut m = load("/scene { [[0 0 1 0 1 1]] [[0 0 1 0] [0 0 1 0 1 1]] alignpath } def");
     let e = m.render_frame(0).unwrap_err();
     assert!(e.hint.unwrap().contains("same number of points"));

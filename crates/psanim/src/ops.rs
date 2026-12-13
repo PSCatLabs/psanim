@@ -529,12 +529,17 @@ enum Shape {
 
 impl Shape {
     /// As a list of contours: a flat outline is a list of one (none, if it
-    /// is empty).
-    fn contours(self) -> Vec<Vec<f64>> {
+    /// is empty), held to the rule `pop_shape` holds a list's contours to.
+    fn contours(self, ctx: &Shared, who: &str) -> Result<Vec<Vec<f64>>, PsError> {
         match self {
-            Shape::Contours(c) => c,
-            Shape::Flat(f) if f.is_empty() => Vec::new(),
-            Shape::Flat(f) => vec![f],
+            Shape::Contours(c) => Ok(c),
+            Shape::Flat(f) if f.is_empty() => Ok(Vec::new()),
+            Shape::Flat(f) if f.len() % 2 != 0 || f.len() == 2 => fail(
+                ctx,
+                PsError::Rangecheck,
+                format!("{who}: an outline must hold x y pairs, two at least"),
+            ),
+            Shape::Flat(f) => Ok(vec![f]),
         }
     }
 }
@@ -1694,7 +1699,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let (a, b) = match (a, b) {
             (Shape::Flat(a), Shape::Flat(b)) => (a, b),
             (a, b) => {
-                let (a, b) = (a.contours(), b.contours());
+                let (a, b) = (a.contours(ctx, "morphpath")?, b.contours(ctx, "morphpath")?);
                 return match contours::morph_contours(&a, &b, u) {
                     Ok(path) => i.set_current_path(&path),
                     Err(k) => fail(
@@ -1735,7 +1740,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let (a, b) = match (a, b) {
             (Shape::Flat(a), Shape::Flat(b)) => (a, b),
             (a, b) => {
-                let (a, b) = (a.contours(), b.contours());
+                let (a, b) = (a.contours(ctx, "alignpath")?, b.contours(ctx, "alignpath")?);
                 check_contours_to_align(ctx, &a, &b)?;
                 return i.push_value(&contour_value(&contours::align_contours(&a, &b)));
             }
