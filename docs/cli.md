@@ -17,7 +17,7 @@ working directory.
 | `check` | Loads the program and renders a sample of frames small. Reports errors, blank frames (around each storyboard beat start and reel clip start too), no motion, abrupt changes, a loop that does not close, strings written by a frame, text cut off at an edge, too small to read or with no glyph, and timings. |
 | `frame` | Renders one frame to a PNG. |
 | `sheet` | Renders several frames onto one labelled contact-sheet PNG. |
-| `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs; the sounds a simulation's step makes are mixed in ("Sounds a movie makes"). |
+| `render` | Renders the movie to `.mp4`, `.webm`, `.gif`, or a directory of PNGs; the sounds a simulation's step makes and the declaration's `/Cues` are mixed in, from the built-in voices or a `--sounds` map of files ("Sounds a movie makes"). |
 | `bench` | Times loading and rendering, serial and on all cores. `--from`/`--to` time one stretch. A stateful or persistent movie times the stretch's first `--count` frames in order; given a `--from` past frame 0 it first reaches it (`catch_up_ms`, not counted in the frame times) and skips the pass on all cores (`parallel_fps` is null). |
 | `api` | Prints the vocabulary; `psanim api tween` explains one word; `--markdown`, `--json` (an array of entries: all of them, or only what the name picks: one word, a library's words with `psanim api pkmotion`, the libraries with `--libs`). |
 | `catalog` | Lists the ready-made elements a movie places as components, with their parameters; `psanim catalog spinner` prints one's source (with `--json`, `{"ok", "name", "source"}`); `--sheet -o a.png` draws every entry on one sheet; `--markdown`, `--json`. |
@@ -84,7 +84,9 @@ without one, quotes are characters like any other. `--text NAME=VALUE`
 (repeatable) sets a text signal for the whole movie, over a CSV's of the
 same name: `--text 'now.playing=Maple Leaf Rag'`. A text is cut to 256
 bytes of UTF-8. `--audio FILE` and
-`--audio-offset S` give `render` a soundtrack ("A soundtrack", below).
+`--audio-offset S` give `render` a soundtrack ("A soundtrack", below);
+`--sounds MAP.json` gives `render` (and `check`, for its warnings) a map
+of sound files ("Sounds a movie makes", below).
 
 ## Output
 
@@ -179,13 +181,15 @@ passes to the MP4 render; Fresh is the first.
 ### Sounds a movie makes
 
 A simulation's `step` (or a persistent movie's scene) can say `sound`
-(`docs/audio.md`, "Sound out"): a ball lands, a pin is struck. `render`
-mixes those sounds into the film's sound, with no flag: an MP4, WebM,
-ProRes or FFV1 of a movie that sounds has a stereo track at 48 kHz (the
-codec as for `--audio`). A movie that makes no sound renders exactly as before.
-`--no-sounds` leaves the sounds out: the film is the one a movie that
-makes none would give, with only the `--audio` soundtrack if there is one,
-and a name no voice has is then no error.
+(`docs/audio.md`, "Sound out"): a ball lands, a pin is struck. Any movie
+can declare `/Cues`, sounds at times known before it starts (a card
+lands on a storyboard beat; `docs/audio.md`, "Cues"). `render` mixes
+both into the film's sound, with no flag: an MP4, WebM, ProRes or FFV1
+of a movie that sounds has a stereo track at 48 kHz (the codec as for
+`--audio`). A movie that makes no sound renders exactly as before.
+`--no-sounds` leaves the sounds and the cues out: the film is the one a
+movie that makes none would give, with only the `--audio` soundtrack if
+there is one, and a name nothing makes is then no error.
 
 ```postscript
 %!PS
@@ -208,14 +212,43 @@ psanim render bounce.ps -o bounce.mp4                          # the thuds, mixe
 psanim render bounce.ps --audio song.wav -o bounce.mp4         # over a soundtrack
 psanim render bounce.ps --no-sounds -o silent.mp4              # the pictures alone
 psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice alone
+psanim render cues.ps --sounds sounds.json -o cues.mp4         # your own files (#194)
 ```
 
-- **The voices.** A sound's name is one of the built-in voices
+- **The voices, and your own files.** A sound's name is looked up first
+  in the `--sounds` map, if there is one, then among the built-in voices
   (`psanim::voice`: `click`, `tick`, `thud`, `knock`, `pluck`, `chime`,
-  `tone`, `glide`, `whoosh`), made with the options the step gave it.
-  A name no voice has stops the render at the frame that made it
-  (exit 1, the error's kind `sound`), and `check` warns about it first.
-  A sound map of samples is #194's.
+  `tone`, `glide`, `whoosh`), made with the options the step or the cue
+  gave it. A step's sound that nothing makes stops the render at the
+  frame that made it, a cue's before the first frame (exit 1, the
+  error's kind `sound`, naming the cue), and `check` warns about either
+  first (`check --sounds MAP.json` knows the map's names).
+- **The sound map** (#194) is a JSON object of names, each a file's path
+  or a file and a gain, 0 to 1 (1 if left out), that multiplies the
+  sound's own `/Gain`:
+
+  ```json
+  { "thud": "samples/thud.wav", "c4": { "file": "piano/c4.wav", "gain": 0.8 } }
+  ```
+
+  A relative path is from the map's folder, `~/` from your home. The
+  macOS host's `"sounds"` and the page's `sounds` take the same shape,
+  so one map serves the film and the widget. Each file named is checked
+  when the render starts (a usage error if one is not there), and the
+  files the cues name are read then too (one ffmpeg cannot read is a
+  usage error before the first frame; one only a step names is read after
+  the last). A file is read with ffmpeg (any format it reads): its first 10 s,
+  as one channel, the mean of its channels (as the macOS host plays it),
+  and placed and panned as a voice is. A file cut at 10 s fades out over
+  its last 50 ms. Of the sound's options only `/Gain` and `/Pan` apply to
+  a file: `/Pitch` does not retune it, so a piano is one file a note
+  (`c4`, `d4`, ...). Names the map gives a voice's name (`thud`) play
+  the file instead.
+- **Cues play at their own time.** A cue is known before the film, so it
+  plays as the frame showing its time goes up, to the sample, with no
+  frame's lag (a step's sound has one: below). With `--from` and `--to`,
+  the cues in the span play at their offsets in it, and one before it is
+  left out (its tail too, as a step's sound before `--from` is).
 - **When each plays.** A tick's sound plays one frame interval after
   the tick, and never before the frame that first shows what the tick
   did, the rule a live host follows (`docs/audio.md`, "Live"). So a sound
@@ -249,10 +282,11 @@ psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice 
   A video written in place (a FIFO, `/dev/null`) keeps no sound, with a
   warning, as does a format with none (GIF, PNG, APNG, WebP). ProRes
   takes the mix as 16-bit PCM, FFV1 as FLAC.
-- With `--json` the result has `"sounds"`: `"count"` (mixed), `"names"`
-  (how many of each), `"catchup"` (left out), `"dropped"` (lost: more
-  than 4096 between two frames), `"mixed"` and `"rate"`. It is `null`
-  for a movie that made none. With `--no-sounds` the sounds are still
+- With `--json` the result has `"sounds"`: `"count"` (mixed, cues
+  included), `"cues"` (of them, the cues), `"names"` (how many of each),
+  `"catchup"` (left out), `"dropped"` (lost: more than 4096 between two
+  frames), `"mixed"` and `"rate"`. It is `null` for a movie that made
+  none and has no cue in the span. With `--no-sounds` the sounds are still
   counted, and `"mixed"` is `false`. `"audio"` still describes only `--audio`.
 
 Measured on a three-ball version of the example (60 ticks a second,

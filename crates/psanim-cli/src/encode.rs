@@ -373,13 +373,7 @@ impl Soundtrack {
 
     /// How many channels the file's first audio stream has, from `ffprobe`.
     fn channels(&self) -> Option<u32> {
-        let out = Command::new("ffprobe")
-            .args(["-v", "error", "-select_streams", "a:0"])
-            .args(["-show_entries", "stream=channels", "-of", "csv=p=0"])
-            .arg(&self.path)
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+        channels_of(&self.path)
     }
 
     /// The soundtrack as it is muxed (lined up, padded, cut and faded as
@@ -424,6 +418,61 @@ impl Soundtrack {
             .map(|b| f32::from_le_bytes(*b))
             .collect())
     }
+}
+
+/// How many channels a file's first audio stream has, from `ffprobe`.
+fn channels_of(path: &Path) -> Option<u32> {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "a:0"])
+        .args(["-show_entries", "stream=channels", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// A sound file of a sound map (#194) decoded to mono at `rate`: the mean
+/// of its channels, as the macOS host plays one, at most `max_seconds`
+/// long. Polls `stopped` (Ctrl-C) while ffmpeg decodes.
+pub fn decode_mono(
+    path: &Path,
+    rate: u32,
+    max_seconds: f64,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
+    let channels = channels_of(path)
+        .filter(|c| (1..=64).contains(c))
+        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))?;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-t", &max_seconds.to_string()])
+        .args(["-f", "f32le", "-ac", &channels.to_string()])
+        .args(["-ar", &rate.to_string(), "-"]);
+    let interrupted = || format!("interrupted while ffmpeg read {}", path.display());
+    let (status, out, said) = run_stoppable(&mut cmd, stopped)
+        .map_err(|e| format!("cannot start ffmpeg to read {}: {e}", path.display()))?
+        .ok_or_else(interrupted)?;
+    if stopped() {
+        return Err(interrupted());
+    }
+    if !status.success() {
+        return Err(format!(
+            "ffmpeg could not read {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&said).trim()
+        ));
+    }
+    let c = channels as usize;
+    Ok(out
+        .as_chunks::<4>()
+        .0
+        .chunks_exact(c)
+        .map(|f| {
+            let sum: f64 = f.iter().map(|b| f64::from(f32::from_le_bytes(*b))).sum();
+            (sum / c as f64) as f32
+        })
+        .collect())
 }
 
 /// How a process ended, and all it wrote to stdout and to stderr.

@@ -70,6 +70,14 @@ whatever *it* changes is rolled back as usual.
   whole number) to vary repeats, from a small set such as a ball's
   index or a count mod 8 (each seed is made and kept once per host).
   A `/pluck` above about 2 kHz dies fast, and from 4 kHz is a burst.
+  A sound at a time known in advance (a storyboard beat, `counts`, a
+  plan's `planmark`) needs no step: declare it in the animation
+  dictionary, worked out above `animation`, so a pure movie sounds too:
+  `/Cues [ /c1 beat 0.5 add [ exch /thud 0.8 ] ... ]` gives
+  `[t /name]`, `[t /name gain]` or `[t /name << opts >>]` entries
+  (`docs/audio.md`, "Cues"). A render plays each at its own time; your
+  own samples come from `psanim render --sounds map.json`, a name to a
+  file or `{"file": ..., "gain": 0.8}`, looked up before the voices.
 - No motion blur.
 - **Iteration cost.** Every CLI invocation starts from tick 0, so `psanim
   frame --at 20` simulates twenty seconds before it draws, and a sheet of

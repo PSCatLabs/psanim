@@ -96,7 +96,7 @@ pub use ops::TRANSITIONS;
 pub use param::{Param, ParamError};
 pub use reads::FrameReads;
 pub use signals::{Signals, TextTrack};
-pub use sound::{Sound, SoundOpts, Sounds};
+pub use sound::{Cue, Sound, SoundOpts, Sounds};
 pub use vocab::{LIBRARIES, pixel_faces};
 
 /// Make the native operator `name` panic when called on this thread

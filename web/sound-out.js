@@ -133,6 +133,7 @@ export class SoundOut {
     this.warn = warn;
     this.voices = new Map();  // voice key -> AudioBuffer (what the engine sent)
     this.files = new Map();   // sound name -> URL (the `sounds` property)
+    this.fileGains = new Map(); // sound name -> the gain its entry gives (#194)
     this.playing = [];        // [{ src, nodes, when }] oldest first
     this.fading = new Set();  // voices that gave way, fading out (#637)
     this.warned = new Set();  // names already warned about
@@ -192,10 +193,26 @@ export class SoundOut {
     }
   }
 
-  /** The `sounds` map: a sound's name to a file's URL, used instead of the
-   * built-in voice of that name, or as a new name. */
+  /** The `sounds` map: a sound's name to a file's URL, or to
+   * `{ file: URL, gain: 0..1 }` (#194, the shape `psanim render --sounds`
+   * and the macOS host take), used instead of the built-in voice of that
+   * name, or as a new name. An entry of another shape is left out, with a
+   * warning. */
   setFiles(map) {
-    this.files = new Map(Object.entries(map ?? {}).filter(([k, v]) => k && typeof v === "string" && v));
+    this.files = new Map();
+    this.fileGains = new Map();
+    for (const [name, v] of Object.entries(map ?? {})) {
+      const url = typeof v === "string" ? v : v?.file;
+      const gain = typeof v === "string" || v?.gain == null ? 1 : v.gain;
+      const ok = name && typeof url === "string" && url && typeof gain === "number" && gain >= 0 && gain <= 1
+        && (typeof v === "string" || Object.keys(v).every((k) => k === "file" || k === "gain"));
+      if (!ok) {
+        this.#warnOnce(`sounds ${name}`, `psanim-widget: sounds: ${name} is not a URL or { file: URL, gain: 0 to 1 }; left out`);
+        continue;
+      }
+      this.files.set(name, url);
+      this.fileGains.set(name, gain);
+    }
     if (this.ctx) for (const url of this.files.values()) decodeFile(this.ctx, url, (m) => this.#warnOnce(url, m));
   }
 
@@ -269,8 +286,9 @@ export class SoundOut {
       const url = this.files.get(s.name);
       if (url != null) {
         buffer = decodeFile(this.ctx, url, (m) => this.#warnOnce(url, m)).entry.buffer;
-        // A file is played at the sound's /Gain; a voice has it built in.
-        gain = clamp(Number(opts.Gain ?? 1), 0, 1);
+        // A file is played at the sound's /Gain times its entry's gain; a
+        // voice has the /Gain built in.
+        gain = clamp(Number(opts.Gain ?? 1), 0, 1) * (this.fileGains.get(s.name) ?? 1);
       } else {
         buffer = this.voices.get(voiceKey(s.name, opts)) ?? null;
       }
