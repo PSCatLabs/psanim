@@ -828,8 +828,8 @@ beats, at most 2 dropped in one. The frame after a stall of the machine
 runs the ticks it missed and the rule drops their sounds stale, rightly
 (an 8 s freeze of the page's main thread dropped 15 of the 16 beats in
 it): a span with a wait of over 250 ms between two frames is such a
-stall (with none, no sound is stale), and the next is judged instead, up
-to three. A page that offers no beats at all fails after a wall-clock
+stall (with none, no sound is stale), and the next is judged instead,
+for up to 120 s. A page that offers no beats at all fails after a wall-clock
 cap (20 s for the first, 30 s a window), counting only time in which the
 page had animation frames: on a machine whose load average was over 100,
 Playwright's Chromium gave the page none for over 20 s while its script

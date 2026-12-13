@@ -751,16 +751,22 @@ function stall(from, to) {
   return d;
 }
 
+/** Stalls are passed over for up to this long, in ms, from the click or
+ * from the first sound played: on a machine whose load average was over
+ * 100 one window after another was a stall (#649). */
+const STALLS_FOR = 120000;
+
 /** untilBeats for the first sound played past `from` (counts as untilBeats
- * gives them): within 6 beats offered, or 6 more after each of up to two
- * stalls that dropped them all. */
+ * gives them): within 6 beats offered, or 6 more after each stall that
+ * dropped them all, for up to STALLS_FOR. */
 async function untilFirstPlayed(page, from) {
   const stalls = [];
+  const t0 = Date.now();
   for (;;) {
     const r = await untilBeats(page, (s) => s.played >= 1, from, 6, 20000);
     if (r.done || r.timedOut) return r;
     const d = stall(from, r.stats);
-    if (!d.stalled || stalls.length === 2) {
+    if (!d.stalled || Date.now() - t0 > STALLS_FOR) {
       return { ...r, why: r.why + (stalls.length ? `, after ${stalls.length} stalled (${stalls.join("; ")})` : "") + (d.stalled ? `, the last a stall too (${d.text})` : "") };
     }
     stalls.push(d.text);
@@ -908,11 +914,12 @@ async function soundChecks(browser, url) {
       // they take: at most 2 dropped in one. A stall of the machine may drop
       // more, rightly (`stall`; under load, once 69 of 79 in a 40 s window
       // with 163 frames, #649): a window with more dropped that was a stall
-      // is not judged, the next one is, up to three.
+      // is not judged, the next one is, for up to STALLS_FOR.
       const windows = [];
       let from = first;
       let judged = null;
-      for (let k = 0; k < 3 && !judged; k++) {
+      const t0 = Date.now();
+      while (!judged && (windows.length === 0 || Date.now() - t0 < STALLS_FOR)) {
         const w = await untilBeats(page, () => false, from, 12, 30000);
         if (w.timedOut) throw new Error(`after the first click played: ${w.why}`);
         const d = stall(from, w.stats);
@@ -922,7 +929,7 @@ async function soundChecks(browser, url) {
       }
       if (!judged) {
         const errors = await page.evaluate(() => window.smokeErrors);
-        throw new Error(`after the first click played: three windows of 12 beats, each a stall that dropped more than 2: ${windows.map((d) => d.text).join("; ")}; errors ${JSON.stringify(errors)}`);
+        throw new Error(`after the first click played: ${windows.length} windows of 12 beats in ${STALLS_FOR / 1000} s, each a stall that dropped more than 2: ${windows.map((d) => d.text).join("; ")}; errors ${JSON.stringify(errors)}`);
       }
       const span = (windows.length > 1 ? `after ${windows.length - 1} stalled (${windows.slice(0, -1).map((d) => d.text).join("; ")}), ` : "") + judged.text;
       if (judged.dropped > 2) throw new Error(`after the first click played: ${span}, more than 2 dropped`);
