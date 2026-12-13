@@ -56,13 +56,13 @@ export function fadeCurve(from, points = 129) {
   return c;
 }
 
-/** Fade `param` from its value now to 0 over FADE from `at`; false where
- * the context cannot (a stand-in, an automation it refuses). */
-function fadeOut(param, at) {
+/** Fade `param` from `from` (its value at `at`) to 0 over FADE from `at`;
+ * false where the context cannot (a stand-in, an automation it refuses). */
+function fadeOut(param, at, from = param?.value) {
   if (typeof param?.setValueCurveAtTime !== "function") return false;
   try {
     param.cancelScheduledValues?.(at);
-    param.setValueCurveAtTime(fadeCurve(param.value), at, FADE);
+    param.setValueCurveAtTime(fadeCurve(from), at, FADE);
     return true;
   } catch {
     return false;
@@ -181,8 +181,10 @@ export class SoundOut {
     const g = this.out?.gain;
     if (!g) return;
     if (typeof g.setTargetAtTime === "function" && this.running) {
-      g.cancelScheduledValues?.(this.ctx.currentTime);
-      g.setTargetAtTime(this.volume, this.ctx.currentTime, 0.01);
+      const t0 = this.ctx.currentTime;
+      g.cancelScheduledValues?.(t0);
+      g.setTargetAtTime(this.volume, t0, 0.01);
+      this.glide = { from: g.value, to: this.volume, t0 };
     } else {
       g.value = this.volume;
     }
@@ -419,7 +421,11 @@ export class SoundOut {
     // already set, no later than the mix's fade ends.
     const fading = [...this.fading];
     this.fading.clear();
-    if (out && sounding.length + fading.length && this.running && fadeOut(out.gain, now)) {
+    // A volume glide may still run: the fade starts from where it will be
+    // at `now` (Codex, PR #640: from the gain before it, it stepped).
+    const gl = this.glide;
+    const from = gl && now > gl.t0 ? gl.to + (gl.from - gl.to) * Math.exp(-(now - gl.t0) / 0.01) : out?.gain.value;
+    if (out && sounding.length + fading.length && this.running && fadeOut(out.gain, now, from)) {
       let left = sounding.length + fading.length;
       const gone = (v) => {
         this.#end(v, false);

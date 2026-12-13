@@ -195,6 +195,18 @@ test("a voice that gives way, and stop, fade out over 10 ms rather than cut; one
   assert.ok(bmix.to, "connected while the voice that gave way still fades");
   tail.src.onended();
   assert.equal(bmix.to, null, "let go once it ended");
+  // Stop during a change of volume (Codex, PR #640): the fade starts from
+  // where the glide will be then, not from the gain before it.
+  const glide = await running();
+  automated(glide.out.out);
+  glide.out.out.gain.setTargetAtTime = () => {};
+  glide.ctx.currentTime = 5;
+  glide.out.play([tick(0.9)], { frameTime: 1, interval: 0.5, shown: 4 });
+  glide.out.setVolume(0.2);                                  // from 0.6, tau 10 ms
+  const gmix = glide.out.out;
+  glide.out.stop();
+  const want = 0.2 + 0.4 * Math.exp(-0.005 / 0.01);         // at now + 5 ms
+  assert.ok(Math.abs(gmix.gain.curves[0].c[0] - want) < 1e-6, `${gmix.gain.curves[0].c[0]} is not ${want}`);
   // One that has not started yet gives way at once: nothing of it is heard.
   const later = await running();
   later.ctx.createGain = () => automated(gain());
