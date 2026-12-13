@@ -75,6 +75,20 @@
 //   volume   the sounds' volume, 0 to 1 (default 0.6, the macOS host's);
 //            out of range is clamped, anything else is the default.
 //            Changing it changes the sounds playing too.
+//   alt      the words a screen reader reads for the picture, instead of
+//            the movie's /Title and the text its frames draw (below);
+//            alt="" marks it decorative: nothing is read
+//
+// Screen readers: the picture is an image named by the movie's /Title (its
+// /Description describes it), and the host a group of that name, unless the
+// page gives its own role or aria-label. The words the frame shows (the
+// strings it draws, in drawing order: engine.frameText) are read with it,
+// at most once a second, and a change to them is announced, politely, once
+// it has held for 1.5 s: a counter or a clock that changes every frame is
+// read when asked, never announced. The words a movie shows until they
+// first hold that long are not announced. A movie whose characters are a picture (a split-flap board, an
+// odometer), a persistent movie, and one that draws no text give the name
+// only; `alt` gives words of the page's own. widget.shownText has them.
 //
 // Inputs, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
@@ -221,17 +235,36 @@ canvas { display: block; width: 100%; height: auto; }
           background: rgba(0, 0, 0, 0.55); color: #f2f2f2; font: 12px system-ui, sans-serif; text-align: center;
           pointer-events: none; }
 .listen:empty { display: none; }
+/* For a screen reader only: the words the picture shows, and their changes. */
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+      clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 `;
 
+/** A screen reader is given the words the picture shows at most this often
+ * (ms), and told of a change once they have held this long: a clock or a
+ * counter that changes every frame is read when asked, never announced. */
+const TEXT_EVERY_MS = 1000;
+const TEXT_SETTLE_MS = 1500;
+/** An announcement is taken out again after this long (ms), so the words
+ * are not read twice when the page is read through. */
+const TEXT_ANNOUNCED_MS = 10000;
+
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume", "sounds"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume", "sounds", "alt"];
 
   constructor() {
     super();
     this._request = 0;
     const root = this.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${css}</style><canvas part="canvas"></canvas><p class="listen" part="listen"></p><pre class="err" role="alert"></pre>`;
+    root.innerHTML = `<style>${css}</style><canvas part="canvas"></canvas><p class="sr words"></p>` +
+      `<p class="sr said" aria-live="polite"></p><p class="listen" part="listen"></p><pre class="err" role="alert"></pre>`;
     this.canvas = root.querySelector("canvas");
+    this.wordsNote = root.querySelector(".words");   // the words shown, read when asked
+    this.saidNote = root.querySelector(".said");     // a change to them, announced
+    // The host's own role and name, as defaults a page's role and
+    // aria-label attributes win over (where the browser has them).
+    try { this.internals = this.attachInternals?.() ?? null; } catch { this.internals = null; }
+    this.words = { now: "", since: 0, shown: null, shownAt: -Infinity, said: null, timer: 0 };
     this.err = root.querySelector(".err");
     this.listenNote = root.querySelector(".listen");
     this.feed = null;               // the audio feed, once it listens (audio-feed.js)
@@ -272,6 +305,86 @@ export class PsAnimWidget extends HTMLElement {
   /** Where the engine runs: "worker", "main", or null before it opens. */
   get thread() {
     return this.driver?.thread ?? null;
+  }
+
+  /** The words the picture shows, as a screen reader is given them: the
+   * `alt` attribute when there is one, else the text the last frame drew
+   * (engine.frameText: "" for none, or for characters drawn as a picture). */
+  get shownText() {
+    return this.getAttribute("alt") ?? this.words.now;
+  }
+
+  /** Name the picture for a screen reader: the canvas is an image named by
+   * `alt`, else by the movie's /Title (its /Description as the
+   * description), and the host a group of that name. `alt=""` makes it
+   * decorative: nothing is read. */
+  #label() {
+    const alt = this.getAttribute("alt");
+    const title = this.meta?.title || this.meta?.description || "";
+    const name = alt ?? title;
+    const c = this.canvas;
+    if (name) {
+      c.setAttribute("role", "img");
+      c.setAttribute("aria-label", name);
+      c.removeAttribute("aria-hidden");
+    } else {
+      c.removeAttribute("role");
+      c.removeAttribute("aria-label");
+      if (alt === "") c.setAttribute("aria-hidden", "true");
+      else c.removeAttribute("aria-hidden");
+    }
+    const description = alt == null && this.meta?.description && this.meta.description !== name ? this.meta.description : "";
+    if (description) c.setAttribute("aria-description", description);
+    else c.removeAttribute("aria-description");
+    if (this.internals && "role" in this.internals) {
+      this.internals.role = name ? "group" : null;
+      this.internals.ariaLabel = name || null;
+    }
+    if (alt != null) {
+      this.wordsNote.textContent = "";
+      this.#unsay();
+    }
+  }
+
+  /** The words a frame drew (drawFrame's `text`), from now. */
+  #heard(text) {
+    if (text === this.words.now) return;
+    this.words.now = text;
+    this.words.since = performance.now();
+  }
+
+  /** Give a screen reader the words shown (at most every TEXT_EVERY_MS),
+   * and announce a change once it has held TEXT_SETTLE_MS. The words a
+   * movie shows until they first hold that long are not announced, only
+   * read when asked; nor is a change to no words. Not with `alt`. */
+  #speak(now) {
+    if (this.hasAttribute("alt")) return;
+    const w = this.words;
+    if (w.now !== w.shown && now - w.shownAt >= TEXT_EVERY_MS) {
+      this.wordsNote.textContent = w.now;
+      w.shown = w.now;
+      w.shownAt = now;
+    }
+    if (w.now !== w.said && now - w.since >= TEXT_SETTLE_MS) {
+      const first = w.said == null;
+      w.said = w.now;
+      if (first || !w.now) return;
+      this.saidNote.textContent = w.now;
+      clearTimeout(w.timer);
+      w.timer = setTimeout(() => this.#unsay(), TEXT_ANNOUNCED_MS);
+    }
+  }
+
+  #unsay() {
+    clearTimeout(this.words.timer);
+    this.saidNote.textContent = "";
+  }
+
+  /** A new movie: no words heard from it yet, and its first are not announced. */
+  #wordsAfresh() {
+    this.#unsay();
+    this.words = { now: "", since: performance.now(), shown: null, shownAt: -Infinity, said: null, timer: 0 };
+    this.wordsNote.textContent = "";
   }
 
   // On the host, not the canvas: the canvas is replaced whenever a new
@@ -468,6 +581,7 @@ export class PsAnimWidget extends HTMLElement {
     document.removeEventListener("pointermove", this.onPagePointer);
     this.#dropDriver();
     this.meta = null;
+    this.#unsay();
     this.#soundOff();
     this.#holdFeed();
     // A removed widget is not kept alive by its feed's listeners.
@@ -484,6 +598,11 @@ export class PsAnimWidget extends HTMLElement {
     }
     if (name === "volume") {
       this.soundOut?.setVolume(parseVolume(value));
+      return;
+    }
+    if (name === "alt") {
+      this.#label();
+      if (value == null) this.words.shown = null;   // the drawn words again, at the next frame
       return;
     }
     if (name === "sounds") return this.#loadSoundMap(value);
@@ -764,6 +883,7 @@ export class PsAnimWidget extends HTMLElement {
     fresh.setAttribute("part", "canvas");
     this.canvas.replaceWith(fresh);
     this.canvas = fresh;
+    this.#label();
     return fresh;
   }
 
@@ -827,6 +947,8 @@ export class PsAnimWidget extends HTMLElement {
       // The canvas's pixel size is set where it is drawn; its shape here.
       this.canvas.style.aspectRatio = `${this.meta.pixel_width} / ${this.meta.pixel_height}`;
       this.#layout();
+      this.#label();
+      this.#wordsAfresh();
       this.err.textContent = "";
       this.t0 ??= performance.now();   // a reopen keeps the widget's clock
       this.lastFrame = -1;
@@ -994,6 +1116,7 @@ export class PsAnimWidget extends HTMLElement {
   #step() {
     // A frame still being drawn, or the movie being opened: wait, leaving
     // what changed meanwhile for the next frame.
+    this.#speak(performance.now());
     if (this.inflight || this.opening != null) return;
     const meta = this.meta;
     const fps = Math.min(Number(this.getAttribute("fps")) || meta.fps, meta.fps);
@@ -1066,6 +1189,7 @@ export class PsAnimWidget extends HTMLElement {
         // them as sent.
         if (r.voices && out === this.soundOut && r.voices.epoch === this.soundEpoch) out.addVoices(r.voices);
         if (generation !== this.generation) return;
+        if (typeof r.text === "string") this.#heard(r.text);
         // The cues it took, each at its own time from now (a frame the
         // engine slept through still shows its time).
         if (cues && out === this.soundOut) out.playCues(cues, { position });
