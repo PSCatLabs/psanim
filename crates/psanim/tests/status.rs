@@ -120,46 +120,43 @@ fn a_pipeline_lights_its_stages_and_a_failure_stops_it() {
 
 #[test]
 fn a_failure_crosses_out_its_stage_with_both_arms_at_once() {
-    // Stage 1 fails at 2. A frame later its icon is a ring with both arms of the
-    // cross inside it: red in all four quarters around the ring's centre. It once
-    // drew in as an empty ring, then one slash (two quarters).
-    let f = place("pipeline", "/Times [0.2 1 2 3] /Fail 1", 2.1);
-    let red = |x: usize, y: usize| {
-        let p = &f.premultiplied[(y * 400 + x) * 4..][..3];
-        p[0] > 150 && p[1] < 120
-    };
-    // the 602 x 120 pipeline, fitted to 400 wide, sits in rows 110..190; stage 1's
-    // icon is near x 172 (it shakes): find its ring's centre
-    let pts: Vec<(usize, usize)> = (130..170)
-        .flat_map(|y| (150..195).map(move |x| (x, y)))
-        .filter(|&(x, y)| red(x, y))
-        .collect();
-    assert!(!pts.is_empty(), "no red icon");
-    let (x0, x1) = (
-        pts.iter().map(|p| p.0).min().unwrap(),
-        pts.iter().map(|p| p.0).max().unwrap(),
-    );
-    let (y0, y1) = (
-        pts.iter().map(|p| p.1).min().unwrap(),
-        pts.iter().map(|p| p.1).max().unwrap(),
-    );
-    let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
-    // inside the ring (radius 14 units, about 9 px), away from the axes
-    let quarter = |sx: f64, sy: f64| {
-        pts.iter()
-            .filter(|&&(x, y)| {
-                let (dx, dy) = (x as f64 - cx, y as f64 - cy);
-                dx * sx > 1.0 && dy * sy > 1.0 && dx.hypot(dy) < 6.0
-            })
-            .count()
-    };
-    let q = [
-        quarter(-1.0, -1.0),
-        quarter(1.0, -1.0),
-        quarter(-1.0, 1.0),
-        quarter(1.0, 1.0),
-    ];
-    assert!(q.iter().all(|&n| n > 0), "{q:?}");
+    // Stage 1 fails at 2. From the next frame its icon is a ring with both arms
+    // of the cross inside it: red in all four quarters around the ring's centre.
+    // It once drew in as an empty ring, then one slash (two opposite quarters).
+    for t in [2.1, 2.2] {
+        let f = place("pipeline", "/Times [0.2 1 2 3] /Fail 1", t);
+        let red = |x: usize, y: usize| {
+            let p = &f.premultiplied[(y * 400 + x) * 4..][..3];
+            p[0] > 150 && p[1] < 120
+        };
+        // the 602 x 120 pipeline, fitted to 400 wide, sits in rows 110..190; stage
+        // 1's icon is near x 172 (it shakes), its label from x 186: find the ring
+        let pts: Vec<(usize, usize)> = (130..170)
+            .flat_map(|y| (150..186).map(move |x| (x, y)))
+            .filter(|&(x, y)| red(x, y))
+            .collect();
+        assert!(!pts.is_empty(), "t {t}: no red icon");
+        let xs = pts.iter().map(|p| p.0);
+        let ys = pts.iter().map(|p| p.1);
+        let cx = (xs.clone().min().unwrap() + xs.max().unwrap()) as f64 / 2.0;
+        let cy = (ys.clone().min().unwrap() + ys.max().unwrap()) as f64 / 2.0;
+        // inside the ring (radius 14 units, about 9 px), away from the axes
+        let quarter = |sx: f64, sy: f64| {
+            pts.iter()
+                .filter(|&&(x, y)| {
+                    let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+                    dx * sx > 1.0 && dy * sy > 1.0 && dx.hypot(dy) < 6.0
+                })
+                .count()
+        };
+        let q = [
+            quarter(-1.0, -1.0),
+            quarter(1.0, -1.0),
+            quarter(-1.0, 1.0),
+            quarter(1.0, 1.0),
+        ];
+        assert!(q.iter().all(|&n| n > 0), "t {t}: {q:?}");
+    }
 }
 
 #[test]

@@ -406,10 +406,12 @@ cbfont
         } if
         % the words, while a dots bubble widens into the message, shrunk to fit it from
         % the corner on its tail's side, so they are never cut off at its edge
+        % (a photo's caption: the room under the picture, from the top of the words)
         f-m cdims pop pop /f-fh exch def /f-fw exch def
-        f-vw f-fw 0.001 max div f-vh f-fh 0.001 max div min 1 min /f-ts exch def
+        /f-off f-y f-ty sub def
+        f-vw f-fw 0.001 max div  f-vh f-off sub 0 max f-fh f-off sub 0.001 max div  min 1 min /f-ts exch def
         /f-tsa f-ts 0.75 sub 0.25 div 0 1 clamp def   % and they show only once nearly full size
-        /f-fit { f-ts 1 lt { f-me { clistr } { cthemx } ifelse f-y 2 copy translate f-ts dup scale neg exch neg exch translate } if } def
+        /f-fit { f-ts 1 lt { f-me { clistr } { cthemx } ifelse f-ty 2 copy translate f-ts dup scale neg exch neg exch translate } if } def
         f-me { /me } { /them } ifelse f-ba cca
         f-box f-side cbubblepath fill
         f-box f-side cbubblepath clip newpath
