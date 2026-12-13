@@ -332,22 +332,22 @@
 /feature {                                                % m -> the king, his health and level
   pop
   king
-  gsave                                                   % the bar over him, between the pins at (110, 352) and (190, 352)
-  0.02 0.05 0.08 setrgbcolor 115 338 70 19 5 rr fill
-  0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 115 338 70 19 5 rr stroke
+  gsave                                                   % the bar over him, high in the glass above the upper sea's pins
+  0.02 0.05 0.08 setrgbcolor 92 367 116 18 5 rr fill
+  0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 92 367 116 18 5 rr stroke
   /bt beatenT 0 ge { now beatenT sub } { -1 } ifelse def % his name, bright as he rises
   /Helvetica-Bold 8.5 selectfont                          % large and light on a dark edge, to read over the water
-  kingname dup stringwidth pop 2 div 150 exch sub 366.5 moveto
+  kingname dup stringwidth pop 2 div 150 exch sub 389.5 moveto
   gsave dup false charpath 0.01 0.03 0.05 setrgbcolor 2.2 setlinewidth 1 setlinejoin stroke grestore
   bt arrive ge { 1 0.85 0.55 } { 0.88 0.98 0.95 } ifelse setrgbcolor
   show
-  /Helvetica-Bold 7 selectfont 0.6 0.9 0.88 setrgbcolor 119 344.5 moveto (LV) show
-  /Helvetica-Bold 9 selectfont 130.5 344 moveto level 3 string cvs show
+  /Helvetica-Bold 7 selectfont 0.6 0.9 0.88 setrgbcolor 97 373.5 moveto (LV) show
+  /Helvetica-Bold 9 selectfont 108 373 moveto level 3 string cvs show
   /full health level 1 sub 12 mul add def
-  0.1 0.16 0.2 setrgbcolor 143 343 38 9 2 rr fill
+  0.1 0.16 0.2 setrgbcolor 124 371.5 78 9 2 rr fill
   hp 0 gt {
     sea hitT sub 0.15 lt { 1 1 1 } { frenzy { 1 0.55 0.3 } { 0.9 0.3 0.4 } ifelse } ifelse setrgbcolor
-    143 343 38 hp full div mul 2 max 9 2 rr fill } if
+    124 371.5 78 hp full div mul 2 max 9 2 rr fill } if
   frenzy beatenT 0 lt and {
     /Helvetica-Bold 8 selectfont sea 8 mul cvi 2 mod 0 eq { 1 0.7 0.35 } { 1 0.95 0.8 } ifelse setrgbcolor
     (FRENZY x2) dup stringwidth pop 2 div 150 exch sub 328 moveto show } if
