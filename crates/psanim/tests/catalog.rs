@@ -1769,8 +1769,10 @@ fn dancers_listening_sleep_in_silence_so_a_live_host_can_too() {
     )
     .unwrap();
     for ripple in [0.0, 0.07] {
-        let mut o = Options::default();
-        o.signals = psanim::Signals::from_csv(&csv).unwrap();
+        let mut o = Options {
+            signals: psanim::Signals::from_csv(&csv).unwrap(),
+            ..Options::default()
+        };
         o.params
             .insert("Beat".into(), psanim::Param::Name("audio".into()));
         o.params
