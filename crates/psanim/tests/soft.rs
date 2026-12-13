@@ -325,3 +325,28 @@ fn a_soft_wipe_fades_in_while_its_edge_is_still_off_the_canvas() {
         .count();
     assert!(rising >= 6, "the first column rises in {rising} frames");
 }
+
+#[test]
+fn a_soft_wipe_puts_a_translucent_clip_down_once() {
+    // A half-strong incoming clip never shows stronger than half, at the
+    // end of the wipe included, where it is raised to whole.
+    let mut m = Movie::load(
+        "<< /Size [100 40] /Duration 3 /FPS 100 >> animation
+         /scene { [ [2 { 0 0 0 backdrop }] [1 /softwipe-right]
+                    [2 { 1 1 1 setrgbcolor 0.5 setalpha 0 0 100 40 rectfill }] ] reel } def",
+        &Options::default(),
+    )
+    .unwrap();
+    let after = red(&at(&mut m, 250), 50, 20);
+    for k in 100..201 {
+        let f = at(&mut m, k);
+        for x in [0, 50, 99] {
+            assert!(
+                red(&f, x, 20) <= after + 1,
+                "frame {k} x {x}: {} over {after}",
+                red(&f, x, 20)
+            );
+        }
+    }
+    assert_eq!(red(&at(&mut m, 200), 99, 20), after);
+}

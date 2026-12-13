@@ -473,8 +473,8 @@
 % A B u side .softwipe: A, then B through a feathered edge moving toward
 % side (/right /left /up /down), a tenth of the travel wide (#32). The edge
 % runs from a feather before the canvas to a feather past it. The mask is
-% painted on the canvas only, so while the edge is off it B is faded in
-% (k) or out to whole (t) instead: the wipe starts and ends without a jump.
+% painted on the canvas only, so while the edge is off it the mask is
+% faded in (k) or raised to whole (t) instead: no jump at either end.
 /.softwipe {
   exch /smooth ease exch
   8 dict begin
@@ -494,10 +494,15 @@
   end                                     % A B x y w h f k t
   9 -1 roll exec                          % B x y w h f k t
   exch 7 2 roll                           % B t k x y w h f
-  5 1 roll newpath 4 -2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath
-  [ exch 4 index /softclip cvx ] cvx      % B t k { f B softclip }
-  exch dup 1 ge { pop exec } { dup 0 gt { exch faded } { pop pop newpath } ifelse } ifelse
-  dup 0 gt { exch faded } { pop pop } ifelse
+  % softclip's own steps, with the mask painted at alpha k over a floor
+  % of t, so B is put down once whatever its own transparency
+  .softbegin                              % B t k x y w h
+  gsave initclip 1 setgray /Normal setblendmode
+    5 index setalpha clippath fill
+    newpath 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath
+    setalpha fill                         % B t
+  grestore newpath
+  pop .softmask exec .softend
 } bind def
 /transitions 16 dict def
 transitions begin
