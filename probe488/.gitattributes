@@ -1,0 +1,4 @@
+a.txt -diff
+a.rb binary
+tiny.ps diff text linguist-language=PostScript linguist-detectable
+noheader.ps diff=cpp
