@@ -1166,6 +1166,74 @@ fn chat_grows_my_message_in_whole_with_no_flash_of_its_tail() {
 }
 
 #[test]
+fn chat_header_says_typing_only_once_the_dots_show() {
+    // The dots start at 2: for the first frames they are too small to see, and the
+    // header still says "online"; a little later it says typing.
+    let p = "/Script [ [ /them (see you there) << /At 3 /Typing 1 >> ] ] /Hold 1";
+    let header = |t: f64| chat_frame(p, t)[29 * 200 * 4..61 * 200 * 4].to_vec();
+    assert!(header(1.9) == header(2.07), "typing before the dots show");
+    assert!(header(1.9) != header(2.3), "no typing while the dots show");
+}
+
+#[test]
+fn chat_words_fit_their_bubble_as_it_widens_into_the_message() {
+    // A long message's dots widen into it from 3: at no moment are its words cut
+    // off at the bubble's edge. The bubble's right edge stays clear of ink.
+    let p = "/Script [ [ /them (a long message that fills the width of a bubble) << /At 3 /Typing 1 >> ] ] \
+             /Hold 2 /Frame false /Header false /Composer false";
+    for k in 0..12 {
+        let t = 3.0 + k as f64 * 0.04;
+        let f = chat_frame(p, t);
+        let px = f.as_chunks::<4>().0;
+        // in each row, the bubble's last pixel against the last of its ink
+        for y in 0..400 {
+            let row = &px[y * 200..(y + 1) * 200];
+            let bubble = row
+                .iter()
+                .rposition(|p| (226..=238).contains(&p[0]) && p[2] > p[0]);
+            let ink = row
+                .iter()
+                .rposition(|p| p[0] < 200 && p[1] < 200 && p[2] < 200);
+            if let (Some(b), Some(i)) = (bubble, ink) {
+                assert!(
+                    i + 3 <= b,
+                    "t {t}: ink at x {i}, the bubble ends at {b} (row {y})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chat_bubbles_fade_under_the_header_as_the_list_scrolls() {
+    // Twelve messages scroll up under the header. The row just under its edge
+    // (y 32 of 400: with no phone around it, the list starts 64 of 800 units
+    // down) is all but the background, never a bubble cut off there.
+    let msgs: String = (0..12)
+        .map(|i| {
+            format!(
+                "[ {} (message number {i} with a few words) << /At {} /Typing 0.5 >> ]",
+                if i % 2 == 0 { "/them" } else { "/me" },
+                2 + i * 2
+            )
+        })
+        .collect();
+    let p = format!("/Script [ {msgs} ] /Hold 2 /Frame false /Composer false");
+    let mut darkest = 255;
+    for k in 0..60 {
+        let f = chat_frame(&p, 12.0 + k as f64 * 0.25);
+        let row = &f.as_chunks::<4>().0[32 * 200..33 * 200];
+        darkest = row
+            .iter()
+            .map(|p| p[0].min(p[1]).min(p[2]))
+            .min()
+            .unwrap()
+            .min(darkest);
+    }
+    assert!(darkest > 215, "a bubble at the header's edge: {darkest}");
+}
+
+#[test]
 fn chat_header_names_a_typist_until_their_dots_turn_into_the_message() {
     // Ana's message arrives at 2, the moment Ben starts typing. Her dots take a
     // moment to fade into it, and the header names her until they have.

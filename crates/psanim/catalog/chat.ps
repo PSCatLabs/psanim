@@ -404,6 +404,14 @@ cbfont
             f-m /Tail get { f-me { 1 } { -1 } ifelse } { 0 } ifelse /f-side exch def
             f-m cimageq { f-y cimh 6 add sub } { f-y } ifelse /f-ty exch def
         } if
+        % the words, while a dots bubble widens into the message, shrunk to fit it from
+        % the corner on its tail's side, so they are never cut off at its edge
+        % (a photo's caption: the room under the picture, from the top of the words)
+        f-m cdims pop pop /f-fh exch def /f-fw exch def
+        /f-off f-y f-ty sub def
+        f-vw f-fw 0.001 max div  f-vh f-off sub 0 max f-fh f-off sub 0.001 max div  min 1 min /f-ts exch def
+        /f-tsa f-ts 0.75 sub 0.25 div 0 1 clamp def   % and they show only once nearly full size
+        /f-fit { f-ts 1 lt { f-me { clistr } { cthemx } ifelse f-ty 2 copy translate f-ts dup scale neg exch neg exch translate } if } def
         f-me { /me } { /them } ifelse f-ba cca
         f-box f-side cbubblepath fill
         f-box f-side cbubblepath clip newpath
@@ -419,13 +427,15 @@ cbfont
           f-x f-vw 2 div add f-y f-vh 2 div sub cdots
         } if
         f-a1 0.35 gt f-m /Big get not and f-m /EdT known not and f-m /GoneT known not and {
-          cbfont f-me { /meText } { /themText } ifelse f-a1 0.35 sub 0.5 div 1 min cca
+          cbfont f-me { /meText } { /themText } ifelse f-a1 0.35 sub 0.5 div 1 min f-tsa mul cca
           f-me { clistr f-m /W get sub cpx add } { cthemx cpx add } ifelse /f-tx exch def
           /f-k 0 def
+          gsave f-fit
           f-m /Lines get {
             f-tx f-ty cpy sub clh f-k 0.5 add mul sub cfs 0.3 mul sub moveto emojitext
             /f-k f-k 1 add def
           } forall
+          grestore
         } if
         % an edited or deleted message: the old words fade as the new come in
         f-a1 0.35 gt f-m /EdT known f-m /GoneT known or and {
@@ -436,14 +446,16 @@ cbfont
             f-m /EdT known { f-m /Lines2 get  f-e 2 mul 1 sub 0 max } if ] /f-ver exch def
           0 2 f-ver length 1 sub {
             /f-v exch def
-            f-ver f-v 1 add get f-ta mul 1 f-d 2 mul sub 0 max mul /f-va exch def
+            f-ver f-v 1 add get f-ta mul 1 f-d 2 mul sub 0 max mul f-tsa mul /f-va exch def
             f-va 0 gt {
               f-me { /meText } { /themText } ifelse f-va cca
               /f-k 0 def
+              gsave f-fit
               f-ver f-v get {
                 f-tx f-ty cpy sub clh f-k 0.5 add mul sub cfs 0.3 mul sub moveto emojitext
                 /f-k f-k 1 add def
               } forall
+              grestore
             } if
           } for
         } if
@@ -708,12 +720,13 @@ cbfont
     /cfr [ cmsgs { cstate } forall ] def
     /coff ccur 16 add clistt clistb sub sub 0 max def
     /cy0 clistt coff add def
-    % someone is typing while their dots show: from when they start until the dots
-    % fade into the message (the first of them, if the next has already started)
+    % someone is typing while their dots show: from when they can be seen (a quarter
+    % grown) until they fade into the message (the first of them, if the next has
+    % already started)
     /ctyping false def
     0 1 cn 1 sub {
       /i exch def cmsgs i get
-      ctyping not 1 index cthemq and 1 index /Dots get and 1 index /T0 get now le and cfr i get 3 get 0.35 lt and
+      ctyping not 1 index cthemq and 1 index /Dots get and cfr i get 2 get 0.25 ge and cfr i get 3 get 0.35 lt and
         { /ctyping true def dup /From get /cwho exch def } if pop
     } for
 
@@ -725,6 +738,12 @@ cbfont
           cmsgs i get fr cmessage
         } if
       } for
+      % once it scrolls, the top of the list fades into the background, so a bubble
+      % going up under the header goes softly rather than cut off at its edge: boxes
+      % h high hung from the edge, each at alpha 1/h, add up to an even fade
+      coff 0 gt {
+        1 1 18 { /c-fh exch def /bg 1 c-fh div cca [ cbez clistt c-fh sub csw c-fh ] boxpath fill } for
+      } if
     grestore
 
     cheader { cheaderbar } if
