@@ -30,9 +30,10 @@
 %                    against the centres of the 15 beats before it that
 %                    were about as loud, the ink. Those beats are past, so
 %                    a bloom keeps its colour (#483, #566).
-%   where and shape  a hash of the beat's number (audiobeats less n): its
-%                    place on the page, the wobble of its edge, its
-%                    splashes.
+%   where and shape  the beat's number (audiobeats less n): its place on
+%                    the page, stepped round it so neighbours fall apart
+%                    (#566), and from a hash of it the wobble of its edge
+%                    and its splashes.
 %   silence          audioquiet is held for 2.2 s (QuietFor), so the
 %                    newest ink dries in front of you, then everything is
 %                    read at that one moment and the page is still.
@@ -205,7 +206,12 @@ ifelse
   /dry 1 wet sub def
   /ib 0.42 0.38 dry mul add def  /is 0.72 1 0.1 dry mul add mul def
   gsave
-  [ bn 4 ] hash01 W 40 sub mul 20 add  [ bn 5 ] hash01 H 30 sub mul 15 add translate
+  % where: the beat's number stepped round the page by the plastic number's
+  % two irrationals (an R2 sequence), so the blooms on the page at once,
+  % which are consecutive beats, fall apart from each other instead of on
+  % each other in dark clusters (#566), each pushed a little by its hash
+  bn 0.7548776662 mul [ bn 4 ] hash01 0.12 mul add 0.44 add dup floor sub W 40 sub mul 20 add
+  bn 0.5698402910 mul [ bn 5 ] hash01 0.12 mul add 0.44 add dup floor sub H 30 sub mul 15 add translate
   % the feather: three faint layers, each turned a little, so the edge
   % bleeds unevenly into the paper; once dry only the nearest is left
   gsave
