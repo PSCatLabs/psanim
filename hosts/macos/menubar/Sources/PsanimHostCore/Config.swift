@@ -440,7 +440,7 @@ public struct HostConfig: Decodable, Equatable {
     /// resolved against the config's directory.
     public func soundFileURLs(_ widget: WidgetConfig) -> [String: URL] {
         widget.sound.sounds.mapValues { s in
-            let expanded = (s as NSString).expandingTildeInPath
+            let expanded = (s.file as NSString).expandingTildeInPath
             if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
             return baseDirectory.appendingPathComponent(expanded).standardizedFileURL
         }

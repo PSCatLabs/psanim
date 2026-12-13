@@ -651,6 +651,117 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_map_is_read_and_checked() {
+        let base = Path::new("/maps");
+        let m = SoundMap::parse(
+            r#"{"thud": "thud.wav", "c4": {"file": "piano/c4.wav", "gain": 0.8},
+                "abs": {"file": "/s/a.wav"}}"#,
+            base,
+        )
+        .unwrap();
+        assert_eq!(
+            m.entries["thud"],
+            MapEntry {
+                file: "/maps/thud.wav".into(),
+                gain: 1.0
+            }
+        );
+        assert_eq!(m.entries["c4"].file, PathBuf::from("/maps/piano/c4.wav"));
+        assert_eq!(m.entries["c4"].gain, 0.8);
+        assert_eq!(m.entries["abs"].file, PathBuf::from("/s/a.wav"));
+        assert_eq!(m.to_json()["c4"]["gain"], 0.8);
+        for (bad, says) in [
+            ("[]", "a JSON object of names"),
+            ("{", "not JSON"),
+            (r#"{"": "a.wav"}"#, "1 to 64 bytes"),
+            (r#"{"a": ""}"#, "empty"),
+            (r#"{"a": 3}"#, "a file's path or"),
+            (r#"{"a": {"gain": 0.5}}"#, "\"file\" must be"),
+            (r#"{"a": {"file": "a.wav", "gain": 2}}"#, "0 to 1"),
+            (r#"{"a": {"file": "a.wav", "Gain": 1}}"#, "no key \"Gain\""),
+        ] {
+            let e = SoundMap::parse(bad, base).unwrap_err();
+            assert!(e.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_map_comes_before_the_voices_and_cues_play_at_their_times() {
+        let mut m = Mix::default();
+        m.map = SoundMap::parse(
+            r#"{"thud": "x.wav", "bell": {"file": "b.wav", "gain": 0.5}}"#,
+            Path::new("/"),
+        )
+        .unwrap();
+        assert!(resolve("thud", &m.map).is_ok());
+        assert!(resolve("tick", &m.map).is_ok());
+        let e = resolve("boing", &m.map).unwrap_err();
+        assert!(e.contains("/bell /thud") && e.contains("/chime"), "{e}");
+        let e = resolve("boing", &SoundMap::default()).unwrap_err();
+        assert!(e.contains("no --sounds map"), "{e}");
+        let cue = |t: f64, name: &str| Cue {
+            t,
+            name: name.into(),
+            opts: SoundOpts::default(),
+        };
+        // From 1 s to 2 s: the cue at 0.5 and the one at 2 are left out.
+        m.add_cues(
+            &[
+                cue(0.5, "bell"),
+                cue(1.0, "bell"),
+                cue(1.25, "tick"),
+                cue(2.0, "bell"),
+            ],
+            1.0,
+            2.0,
+        )
+        .unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m.json(true)["cues"], 2);
+        let e = m.add_cues(&[cue(5.0, "boing")], 1.0, 2.0).unwrap_err();
+        assert!(e.starts_with("cue 0 at 5 s") && e.contains("/boing"), "{e}");
+        // A muted mix counts any name.
+        let mut muted = Mix {
+            muted: true,
+            ..Mix::default()
+        };
+        muted.add_cues(&[cue(0.0, "boing")], 0.0, 1.0).unwrap();
+        assert_eq!(muted.names(), "/boing 1");
+        // Its file not read: an error, not a voice in its place.
+        assert!(m.render(1.0, None, &|| false).is_err());
+        // The file's samples, at the map's gain, from the cue's time less
+        // the start, centred.
+        let mut x = vec![0.5f32; 100];
+        m.set_file("bell", &mut x, 0.5);
+        let out = m.render(1.0, None, &|| false).unwrap();
+        let c = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(out[1], out[0]);
+        assert!((f64::from(out[0]) - 0.25 * c).abs() < 1e-6, "{}", out[0]);
+        assert!((f64::from(out[2 * 99]) - 0.25 * c).abs() < 1e-6);
+        assert_eq!(out[2 * 100], 0.0);
+        // The tick at 1.25 is the voice's.
+        let tick = psanim::voice::render("tick", &VoiceOptions::default(), RATE).unwrap();
+        let i = 12_000 + 3;
+        assert!((f64::from(out[2 * i]) - f64::from(tick[3]) * c).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_file_cut_at_ten_seconds_fades_out() {
+        let mut m = Mix::default();
+        let n = (FILE_SECONDS * f64::from(RATE)) as usize;
+        let mut long = vec![1.0f32; n + 500];
+        m.set_file("long", &mut long, 1.0);
+        let x = &m.files["long"];
+        assert_eq!(x.len(), n);
+        assert_eq!(x[0], 1.0);
+        assert!(x[n - 1] < 0.001 && x[n - 1200] < 0.51 && x[n - 1200] > 0.49);
+        // A shorter one is kept as it is, at its gain.
+        let mut short = vec![1.0f32; 10];
+        m.set_file("short", &mut short, 0.25);
+        assert_eq!(m.files["short"], vec![0.25f32; 10]);
+    }
+
+    #[test]
     fn a_muted_mix_counts_any_name() {
         let mut m = Mix {
             muted: true,

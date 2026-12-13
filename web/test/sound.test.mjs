@@ -257,6 +257,26 @@ test("a name the sounds map gives plays its file at the sound's /Gain and /Pan; 
   assert.equal(warned.length, 1);
 });
 
+test("a sounds entry may give a gain, which multiplies the sound's /Gain; another shape is left out with a warning (#194)", async () => {
+  const warned = [];
+  const ctx = new StandInContext({ state: "running" });
+  const out = new SoundOut({ context: ctx, warn: (m) => warned.push(m) });
+  env.fetches.set("https://example.test/c4.wav", () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }));
+  out.setFiles({
+    c4: { file: "https://example.test/c4.wav", gain: 0.5 },
+    loud: { file: "https://example.test/c4.wav", gain: 2 },
+    odd: { file: "https://example.test/c4.wav", Gain: 1 },
+    none: { gain: 1 },
+  });
+  await out.start();
+  await settle();
+  assert.deepEqual(out.request(1).files, ["c4"]);
+  assert.equal(warned.length, 3);
+  out.play([{ t: 1, name: "c4", opts: { Gain: 0.5 }, catchup: false }], { frameTime: 1, interval: 0.1 });
+  assert.equal(ctx.started.length, 1);
+  assert.equal(ctx.started[0].gain, 0.25);
+});
+
 test("a frame carries each voice once for an epoch, keyed without /Pan; files, catch-ups and refusals carry none", () => {
   const made = [];
   const engine = {

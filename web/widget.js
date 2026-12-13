@@ -105,7 +105,9 @@
 //   widget.sounds = { name: URL, ... }  a sound's name to a sound file,
 //              fetched and decoded once, played at the sound's /Gain and
 //              /Pan instead of the built-in voice of that name (or as a
-//              new name). A name in neither is silent, with a warning.
+//              new name). An entry may be { file: URL, gain: 0 to 1 }
+//              instead, the gain times the sound's /Gain (#194). A name
+//              in neither is silent, with a warning.
 //   widget.volume  the `volume` attribute, as a number (0 to 1)
 //   widget.soundStats  { played, dropped, afterPictureMeanMs,
 //              afterPictureMaxMs, jitterMeanMs, jitterMaxMs, baseLatency,
@@ -568,7 +570,8 @@ export class PsAnimWidget extends HTMLElement {
     this.dirty = true;
   }
 
-  /** The `sounds` map: a sound's name to a sound file's URL. */
+  /** The `sounds` map: a sound's name to a sound file's URL, or to
+   * `{ file: URL, gain }`. */
   get sounds() {
     return { ...this.soundFiles };
   }

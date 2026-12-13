@@ -3150,6 +3150,39 @@ mod tests {
         }
     }
 
+    /// `/Cues` (#194) is read at `animation` into the meta, and a bad one
+    /// is the declaration's error.
+    #[test]
+    fn cues_are_declared() {
+        let m = Movie::load(
+            "[ /a 1 /b 1 ] storyboard
+             << /Size [64 48] /Duration storylength /Cues [ [ /b beat /thud 0.5 ] [ 0.25 (c4) ] ] >> animation
+             /scene { } def",
+            &Options::default(),
+        )
+        .unwrap();
+        let cues = &m.meta().cues;
+        assert_eq!(cues.len(), 2);
+        assert_eq!(
+            (cues[0].t, cues[0].name.as_str(), cues[0].opts.gain),
+            (1.0, "thud", Some(0.5))
+        );
+        assert_eq!(cues[1].name, "c4");
+        assert_eq!(m.meta().to_json()["cues"][0]["opts"]["Gain"], 0.5);
+        let e = Movie::load(
+            "<< /Cues [ [ 1 /thud 2 ] ] >> animation /scene { } def",
+            &Options::default(),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(e.kind, "declaration");
+        assert!(
+            e.message.contains("/Cues") && e.message.contains("gain from 0 to 1"),
+            "{}",
+            e.message
+        );
+    }
+
     const SPIN: &str = "<< /Size [64 48] /Duration 1 /FPS 10 >> animation
         /scene { 32 24 translate now 90 mul rotate 0.9 0.3 0.1 setrgbcolor -10 -10 20 20 rectfill } def";
 

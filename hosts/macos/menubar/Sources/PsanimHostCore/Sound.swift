@@ -14,6 +14,53 @@ import os
 
 // MARK: config
 
+/// One name of a widget's sound map: a file and the gain to play it at
+/// (#194). In JSON a file's path, or `{"file": path, "gain": 0.8}`, the
+/// shape `psanim render --sounds` and the page's `sounds` take.
+public struct SoundFile: Decodable, Equatable, Sendable, ExpressibleByStringLiteral {
+    /// The path, relative to the config file.
+    public var file: String
+    /// 0 to 1, times the sound's own `/Gain` (default 1).
+    public var gain: Double
+
+    public init(file: String, gain: Double = 1) {
+        self.file = file
+        self.gain = gain
+    }
+
+    public init(stringLiteral file: String) {
+        self.init(file: file)
+    }
+
+    enum CodingKeys: String, CodingKey { case file, gain }
+
+    public init(from decoder: Decoder) throws {
+        if let file = try? decoder.singleValueContainer().decode(String.self) {
+            self.init(file: file)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let all = try decoder.container(keyedBy: AnyKey.self)
+        if let k = all.allKeys.first(where: { CodingKeys(rawValue: $0.stringValue) == nil }) {
+            throw DecodingError.dataCorruptedError(
+                forKey: k, in: all, debugDescription: "a sound has `file` and, if you like, `gain`; not `\(k.stringValue)`")
+        }
+        let file = try c.decode(String.self, forKey: .file)
+        let gain = try c.decodeIfPresent(Double.self, forKey: .gain) ?? 1
+        if !(gain >= 0 && gain <= 1) {
+            throw DecodingError.dataCorruptedError(forKey: .gain, in: c, debugDescription: "a sound's `gain` is 0 to 1")
+        }
+        self.init(file: file, gain: gain)
+    }
+
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+}
+
 /// A widget's `"sound"` block: off unless `on`.
 public struct SoundConfig: Decodable, Equatable, Sendable {
     /// Play the movie's sounds (default false: a widget that makes noise
@@ -21,14 +68,15 @@ public struct SoundConfig: Decodable, Equatable, Sendable {
     public var on: Bool
     /// The whole mix's gain, 0 to 1 (default 0.6).
     public var volume: Double
-    /// A sound's name to a sound file (relative to the config file), used
-    /// instead of the built-in voice of that name, or as a new name.
-    public var sounds: [String: String]
+    /// A sound's name to a sound file (relative to the config file) and its
+    /// gain, used instead of the built-in voice of that name, or as a new
+    /// name.
+    public var sounds: [String: SoundFile]
     /// Also send every sound as OSC to this `host:port` (#478, `Osc.swift`),
     /// whether or not `on` plays it here. Nil (the default): no OSC.
     public var osc: OscEndpoint?
 
-    public init(on: Bool = false, volume: Double = 0.6, sounds: [String: String] = [:], osc: OscEndpoint? = nil) {
+    public init(on: Bool = false, volume: Double = 0.6, sounds: [String: SoundFile] = [:], osc: OscEndpoint? = nil) {
         self.on = on
         self.volume = volume
         self.sounds = sounds
@@ -41,7 +89,7 @@ public struct SoundConfig: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? false
         volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 0.6
-        sounds = try c.decodeIfPresent([String: String].self, forKey: .sounds) ?? [:]
+        sounds = try c.decodeIfPresent([String: SoundFile].self, forKey: .sounds) ?? [:]
         if let o = try c.decodeIfPresent(String.self, forKey: .osc) {
             guard let e = OscEndpoint(o) else {
                 throw DecodingError.dataCorruptedError(
@@ -54,7 +102,7 @@ public struct SoundConfig: Decodable, Equatable, Sendable {
         if !(volume >= 0 && volume <= 1) {
             throw DecodingError.dataCorruptedError(forKey: .volume, in: c, debugDescription: "`volume` is 0 to 1")
         }
-        for (name, file) in sounds where name.isEmpty || file.isEmpty {
+        for (name, s) in sounds where name.isEmpty || s.file.isEmpty {
             throw DecodingError.dataCorruptedError(
                 forKey: .sounds, in: c, debugDescription: "`sounds` maps a sound's name to a file's path, neither empty")
         }
@@ -991,14 +1039,15 @@ public final class SoundOut: @unchecked Sendable {
     public func flush() { queue.sync {} }
 
     /// On the queue: the samples for a sound and the gain to play them at
-    /// (a file's is the sound's `/Gain`; a voice has applied its own).
+    /// (a file's is the sound's `/Gain` times the config's `gain` for it; a
+    /// voice has applied its own).
     private func buffer(for s: SoundEvent, rate: Double) -> (VoiceBuffer, Double)? {
         let file = files[s.name]
         let key = file != nil ? "file \(s.name) \(formatNumber(rate))" : "\(s.name) \(s.voiceOptionsJSON) \(formatNumber(rate))"
         useCount += 1
         if let c = cache[key] {
             cache[key]?.used = useCount
-            return (c.buffer, file != nil ? s.gain : 1)
+            return (c.buffer, file != nil ? s.gain * fileGain(s.name) : 1)
         }
         let samples: [Float]
         if let file {
@@ -1028,7 +1077,12 @@ public final class SoundOut: @unchecked Sendable {
             cache[k] = nil
             cachedSamples -= v.buffer.count
         }
-        return (b, file != nil ? s.gain : 1)
+        return (b, file != nil ? s.gain * fileGain(s.name) : 1)
+    }
+
+    /// The gain the config gives a name's file (`{"file", "gain"}`; 1 for a path alone).
+    private func fileGain(_ name: String) -> Double {
+        config.sounds[name]?.gain ?? 1
     }
 
     private func readFile(_ name: String, _ url: URL) -> (samples: [Float], rate: Double)? {

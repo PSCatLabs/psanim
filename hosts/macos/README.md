@@ -875,7 +875,10 @@ out (design notes)"), voiced by the engine's built-in voices (#474,
 sound's name to a file (relative to the config; its first 10 s, the
 channels' mean, resampled to the output's rate by straight lines),
 used before a built-in voice of that name; of the sound's options only
-`/Gain` and `/Pan` apply to a file. A name in neither is silence
+`/Gain` and `/Pan` apply to a file. An entry may also be `{"file":
+"c4.wav", "gain": 0.8}`, the gain (0 to 1) times the sound's `/Gain`:
+the shape `psanim render --sounds` and the page's `sounds` take (#194),
+so one map serves the film and the widget. A name in neither is silence
 and one line on stderr. `examples/sound.json` is a metronome
 (`examples/metronome.ps`): a knock and three ticks a bar, panned left
 and right in turn, each with a flash of its dot and of a wide bar.
@@ -985,8 +988,9 @@ and right in turn, each with a flash of its dot and of a wide bar.
   outright (a host that does not resolve) is made again a second later. It is not left out of an output tap:
   the receiver is another process. `examples/sound-osc.json` is the
   metronome with OSC only.
-- **Cues** (`/Cues`, #194) are not played: the declaration does not
-  exist yet.
+- **Cues** (`/Cues`, #194) are not played yet: the declaration exists
+  and `psanim render` mixes it, but this host does not schedule the
+  meta's cues ahead (a follow-up of #194).
 - `--stats` adds, per widget with sound on, the sounds played and
   dropped each second, how long after its picture each is scheduled
   (mean and largest, before the lead), the sounding surface's frame
@@ -1651,7 +1655,7 @@ Xcode; Swift Testing ships with them), one external display at scale
   to the ear and to a camera (the acoustic delay), Mute Sound, the panel
   taking over from the desktop window, a device change, and the tap
   leaving the app's own sounds out were none of them heard or seen. The
-  owner's steps are in "Sound out". Not built: `/Cues` (#194). The idle
+  owner's steps are in "Sound out". Not built: playing `/Cues` (#194). The idle
   pause and the remembered mute (#580) are tested offline (the pause
   and wake on an offline engine, the file), not run with sound on; a
   remembered mute was seen at launch on an OSC-only widget.

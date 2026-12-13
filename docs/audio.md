@@ -371,8 +371,9 @@ mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
 makes"), the macOS host's playback (#476), the browser's playback
 (#477: below, "The browser"), the macOS host's OSC out (#478: below,
 "OSC out") and the first consumers (#479: pkpachinko's sounds and
-pkchart's `barcues`, below) are built; `/Cues` and the sound map (#194)
-are not yet. The demo works with no engine change.
+pkchart's `barcues`, below) are built, and so are `/Cues` and `render`'s
+sound map (#194: below, "Cues"); the macOS host and the page do not play
+`/Cues` yet. The demo works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -436,12 +437,13 @@ word. The real design (below) costs one word, one declaration key
 
 A sound is said only where code runs exactly once for each moment:
 
-- **Before the film, for times known in advance: `/Cues`** (#194). A
-  storyboard beat, a `counts` time, a plan's mark or a data-driven
-  schedule worked out in setup (the demo's cues are all of this kind). A
-  render mixes them; a live host reads them from the meta and schedules
-  them ahead on its audio clock, again at each loop. They have no
-  latency and no jitter.
+- **Before the film, for times known in advance: `/Cues`** (#194, below,
+  "Cues"). A storyboard beat, a `counts` time, a plan's mark or a
+  data-driven schedule worked out above `animation` (the demo's cues
+  are all of this kind). A render mixes them at their own times. A live
+  host is to read them from the meta and schedule them ahead on its
+  audio clock, again at each loop (not built yet: the macOS host and the
+  page ignore them for now). They have no latency and no jitter.
 - **While running, for what a simulation decides: `sound`**
   (#473). `/name sound` or `/name << /Gain 0.5 /Pitch 660 >> sound`
   inside `step`: a pin hit seen by `worldevents`, a jackpot, a click
@@ -493,7 +495,7 @@ A sound is said only where code runs exactly once for each moment:
 
 One declaration serves both outputs: `/Cues` and the `sound` outbox are
 what `render` mixes into the film (#194, #475) and what a live host
-plays (#476, #477). `render` places a step's sound by the live rule
+plays (#476, #477; the hosts play only the outbox so far). `render` places a step's sound by the live rule
 below, with the frame shown at its own time: one frame interval after
 the tick, never before the frame that first shows what the tick did (a
 persistent movie's tick paints its own frame, so its sound is on it).
@@ -512,9 +514,10 @@ voices made of noise `/Seed` (a whole number, 0 to 2147483647): the built-in
 voices' own keys and ranges (`crate::voice`), so a step can say anything
 a voice can make. Names resolve in order:
 
-1. the host's sound map, a name to a file and a gain (#194's `render
-   --sounds map.json`, the Mac widget's `"sounds"`, the page's `sounds`
-   property), for samples, licensed and small as D7 says;
+1. the host's sound map, a name to a file and a gain (`render --sounds
+   map.json`, the Mac widget's `"sounds"`, the page's `sounds` property,
+   all one shape: below, "Cues"), for samples, licensed and small as D7
+   says;
 2. a built-in voice (#474): `click`, `tick`, `thud`, `knock`, `pluck`,
    `chime`, `tone`, `glide`, `whoosh`. These sound with no asset.
 
@@ -531,6 +534,107 @@ widget. The owner decided (12-10, on #201) that synthesis belongs in
 the engine crate, as a module of its own that decodes and analyses
 nothing: `psanim::voice` computes samples as the engine computes
 pixels, with no audio I/O.
+
+### Cues
+
+`/Cues` in the animation dictionary (#194) lists sounds at times known
+before the film starts, so a pure movie can sound: `[ [t /name] [t /name
+gain] [t /name << options >>] ... ]`, with `t` in seconds of movie time,
+the name as `sound` takes it (1 to 64 bytes) and either a gain from 0 to
+1 or the options dictionary `sound` takes (`/Gain`, `/Pitch`, `/Length`,
+`/Pan`, `/From`, `/Hold`, `/Seed`, with its ranges). So `barcues`'s list
+goes in as it is. It is read and checked at `animation` (a bad one is the
+declaration's error), at most 10 000 cues, and carried in the meta
+(`"cues"` in `info --json`, `psanim_info`, the page's meta): `[{"t", "name",
+"opts"}]`, in the order given. `check` lists them, and warns about a
+name nothing makes and a cue at or after the end, which is never heard.
+
+Work the times out above `animation`, from the same data the scene draws
+from, and retiming the film moves its sounds with it. The two supported
+sources: a storyboard's beats or `counts`,
+
+```postscript
+%!PS
+% Four cards land on storyboard beats, written in counts at 120 a
+% minute; each thuds as it stops, and a tick keeps the time.
+/Fall 0.5 def
+[ /intro 2 counts /c1 2 counts /c2 2 counts /c3 2 counts /end 4 counts ] storyboard
+/cards [ /c1 /c2 /c3 ] def
+<< /Size [320 180] /Duration storylength /FPS 30 /Background [0.05 0.16 0.11]
+   /Cues [
+     cards { beat Fall add [ exch /thud 0.8 ] } forall   % each card lands
+     0 1 11 { counts [ exch /tick 0.3 ] } for            % the count
+   ] >> animation
+/scene {
+  0 1 2 {
+    /i exch def
+    cards i get beat dup Fall add /quad-in tween 190 50 between /y exch def
+    0.95 0.93 0.88 setrgbcolor 40 i 90 mul add y 60 80 rectfill
+  } for
+} def
+```
+
+and a plan read with `planmark`, the same plan that draws the screen:
+
+```postscript
+%!PS
+% A terminal session is data: the plan that draws the screen also says
+% when the build starts (a tick) and when the tests pass (a chime).
+/session [
+  [/type (make test)] [/mark /built] [/lines (cc a.c\ncc b.c\nlink) 0.25]
+  [/out (all 12 tests passed)] [/mark /passed]
+] 3 << /Prompt ($ ) /Tail 1 >> sessionplan def
+<< /Size [480 200] /Duration session planlength /FPS 30
+   /Cues [
+     [ session /built planmark /tick 0.5 ]
+     [ session /passed planmark /chime 0.6 ]
+   ] >> animation
+/scene {
+  /Courier 16 selectfont 0.6 1 0.6 setrgbcolor
+  session now 6 40 screenat pop pop
+  /rows exch def
+  0 1 rows length 1 sub { /i exch def 20 170 i 24 mul sub moveto rows i get show } for
+} def
+```
+
+`examples/sound/cues.ps` is #194's acceptance check: three cards land on
+storyboard beats, each with a thud as it stops, and a marimba note from a
+sound map (`examples/sound/sounds.json`, its `marimba.wav` made for it
+from ffmpeg's sine source, CC0). Rendered with `--param Beat=1.0` and
+`1.6`, every sound started within 4 ms of where its card lands (the
+onset finder's grain on the AAC track): 1.0, 2.0, 3.0 and 3.5 s, then
+1.0, 2.6, 4.2 and 5.3 s, the cue list untouched (the test
+`render_mixes_cues_at_their_own_times_from_a_sound_map`). Measured, not
+heard.
+
+Not supported: the times of `script`'s cursor (it runs in the scene, and
+its times are not known above `animation`), and moments inside a
+component that its owner does not publish (#74).
+
+**Rendering.** `psanim render` mixes the cues in the span with the
+sounds the steps make (`docs/cli.md`, "Sounds a movie makes"). A cue
+plays at its own time, to the sample: the frame that shows `t` is
+already its moment, so it has none of a step's one-frame lag. With
+`--from` and `--to` the cues in the span keep their offsets, and one
+before it is left out. A name in neither the sound map nor the voices
+stops the render before its first frame, naming the cue; `--no-sounds`
+leaves the cues out with the rest.
+
+**The sound map** is one JSON shape for every host: an object of names,
+each a file's path, or `{"file": path, "gain": 0.8}` with the gain (0 to
+1, default 1) multiplying the sound's own `/Gain`. `render --sounds
+map.json` reads it (relative paths from the map's folder), the macOS
+host's widget config takes it as `"sound": {"sounds": ...}` (relative to
+the config), the page as `widget.sounds` (URLs). A name in the map is
+played from its file before a built-in voice of that name is. The file is
+played as one channel, the mean of its channels, its first 10 s, at the
+sound's `/Gain` and `/Pan`; its other options do not change it, so a
+piano is one file a note. In a render the sound map's files are read by
+ffmpeg, so any format it reads works.
+
+Not built yet: the macOS host and the page scheduling `/Cues` (they play
+the `sound` outbox and the map's files already), cue pitch for a file,
+and ducking.
 
 ### Built-in voices
 
@@ -1009,11 +1113,14 @@ only with its sound on.
 
 **pkchart's `barcues`** turns a bar chart's values and its `/Grow`
 timing into a cue list, `[t /name opts]`, one glide a bar from 220 Hz to
-its pitch on the scale above, landing as the bar lands. Until `/Cues`
-(#194), a pure scene cannot sound, so a chart that sounds is a
-simulation whose `step` sounds each cue on the tick it falls in; the
-scene stays a function of time. `gallery/bars-you-can-hear` is
-`barsound.ps` built this way. Measured on its MP4 (30 fps, 5 ms onset
+its pitch on the scale above, landing as the bar lands. Its list is
+what `/Cues` takes (#194), so a chart can stay a pure movie that sounds
+in a render. `gallery/bars-you-can-hear` came before `/Cues`: it is a
+simulation whose `step` sounds each cue on the tick it falls in (so
+each glide plays a frame after its beat, the render's rule for a step);
+the scene stays a function of time. It is `barsound.ps` built this way,
+and is left so: moving it to `/Cues` would move each glide a frame
+sooner, a change to hear before making. Measured on its MP4 (30 fps, 5 ms onset
 grid): each glide starts on the frame its bar's first pixel shows (one
 frame after the beat, as the render places a step's sound), the held
 pitches are 393.8, 556.9, 357.4, 745.1, 465.1, 588.7 and 328.9 Hz
@@ -1026,9 +1133,9 @@ one-frame placement), where the default cubic-out grow ran a mean 9 to
 29 units ahead (37 at most). A person has not yet named the tallest bar
 with eyes shut.
 
-The cue's third element is the options dictionary of `sound`, where
-#194 plans a gain number and leaves pitch out: whether `/Cues` takes this
-shape is open (#194).
+The cue's third element is the options dictionary of `sound`: `/Cues`
+takes this shape as well as a gain alone (the owner's call on #194,
+12-10).
 
 ## What was run
 

@@ -32,6 +32,18 @@ private func widget(_ sound: String) throws -> WidgetConfig {
     #expect(!HostConfig(widgets: [try widget("")], baseDirectory: URL(fileURLWithPath: "/")).anySound)
 }
 
+@Test func aSoundsEntryMayGiveAGain() throws {
+    // `{"file", "gain"}`, the shape `psanim render --sounds` takes (#194).
+    let w = try widget(", \"sound\": {\"sounds\": {\"c4\": {\"file\": \"piano/c4.wav\", \"gain\": 0.8}, \"thud\": \"thud.wav\"}}")
+    #expect(w.sound.sounds["c4"] == SoundFile(file: "piano/c4.wav", gain: 0.8))
+    #expect(w.sound.sounds["thud"] == SoundFile(file: "thud.wav", gain: 1))
+    let host = HostConfig(widgets: [w], baseDirectory: URL(fileURLWithPath: "/tmp/cfg"))
+    #expect(host.soundFileURLs(w)["c4"]?.path == "/tmp/cfg/piano/c4.wav")
+    for bad in ["{\"file\": \"a.wav\", \"gain\": 1.5}", "{\"gain\": 0.5}", "{\"file\": \"a.wav\", \"Gain\": 1}", "{\"file\": \"\"}", "3"] {
+        #expect(throws: DecodingError.self) { try widget(", \"sound\": {\"sounds\": {\"a\": \(bad)}}") }
+    }
+}
+
 @Test func theMetronomeExampleSounds() throws {
     let examples = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -536,13 +548,15 @@ private func stream(fps: Double, every: Int, jitter: (Int) -> Double) -> [Double
     let engine = AVAudioEngine()
     let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
     try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
-    let out = SoundOut(config: SoundConfig(on: true, volume: 1, sounds: ["pin": "pin.wav"]), files: ["pin": url],
+    // The config's gain for the file (#194) times the sound's own.
+    let out = SoundOut(config: SoundConfig(on: true, volume: 1, sounds: ["pin": SoundFile(file: "pin.wav", gain: 0.5)]), files: ["pin": url],
                        label: "file", voice: { _, _, _ in .failure(.init("not a voice")) },
                        clock: { ts in (ts.pointee.mSampleTime / rate, true) }, lead: 0)
     #expect(out.attach(to: engine, rate: rate) == nil)
     try engine.start()
     defer { engine.stop() }
     out.play([(SoundEvent(t: 0, name: "pin", opts: ["Gain": 0.5, "Pan": -1]), 0.01)])
+    // (0.5 in the file, at 0.5 times 0.5: 0.125.)
     out.flush()
     let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512)!
     var l: [Float] = []
@@ -552,9 +566,9 @@ private func stream(fps: Double, every: Int, jitter: (Int) -> Double) -> [Double
     }
     let on = l.indices.filter { l[$0] != 0 }
     #expect(on.first == 480)
-    // 0.1 s at 48 kHz (resampled), at the sound's gain.
+    // 0.1 s at 48 kHz (resampled), at the sound's gain times the file's.
     #expect(abs(on.count - 4800) <= 1)
-    #expect(abs(l[1000] - 0.25) < 1e-6)
+    #expect(abs(l[1000] - 0.125) < 1e-6)
 }
 
 // MARK: idle (#580)
