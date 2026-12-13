@@ -28,8 +28,26 @@ hosts/macos/build.sh          # cargo build --release -p psanim-ffi, then swift 
 hosts/macos/build.sh test     # also swift test, and the --render-once self-test below
 ```
 
-The binary is `hosts/macos/menubar/.build/release/psanim-menubar`. To
-run SwiftPM by hand, once `target/release/libpsanim_ffi.a` exists, do it
+The binary is `hosts/macos/menubar/.build/release/psanim-menubar`.
+Beside it `build.sh` makes `psanim-menubar.app` (#677), the same binary
+in an app bundle: its `Contents/Info.plist` is `menubar/Info.plist` (the
+usage strings) with a bundle's keys added (`CFBundleIdentifier`
+`com.pscatlabs.psanim-menubar`, `CFBundleExecutable`, `LSUIElement` true
+for no Dock icon, `LSMinimumSystemVersion` 14.0, the workspace version),
+signed ad hoc (`codesign --sign -`). It is for the system output feed's
+permission ("System output: what the spike found"): opened with `open`,
+the app is the one macOS asks about and records the grant for, not the
+terminal. Being signed ad hoc, its identity is its code hash, which
+changes with every build, so a grant may not survive a rebuild (expected,
+not tried; what then helps, removing the entry and granting again, is not
+tried either). `build.sh test` checks the bundle (`plutil -lint`, the keys,
+`codesign --verify --strict`, the signing identifier) and runs its binary's
+`--render-once` self-test to `target/menubar-selftest-app/`. Nothing is
+installed: the bundle stays in `.build`; copying it elsewhere (not
+`/Applications` for a build that changes) is expected to work the same
+(not tried).
+
+To run SwiftPM by hand, once `target/release/libpsanim_ffi.a` exists, do it
 from the repository root:
 
 ```sh
@@ -67,6 +85,21 @@ there.
 hosts/macos/menubar/.build/release/psanim-menubar                         # ~/.config/psanim/widgets.json
 hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/widgets.json
 ```
+
+From the app bundle, for the system output feed's permission, open it
+with `open`, so that macOS counts the app, not the terminal, as the one
+asking. `open` starts it in `/`, so give absolute paths, and send its
+output to a file to read it (`-W` waits until it quits; Quit is in the
+panel), and `tail -f` the file from another window (`--stderr "$(tty)"`,
+to the terminal itself, was not tried):
+
+```sh
+open -W -n --stderr /tmp/psanim-menubar.log hosts/macos/menubar/.build/release/psanim-menubar.app \
+  --args "$PWD/hosts/macos/examples/visualizer-output.json" --stats --open-panel visualizer
+```
+
+Its binary run directly (`psanim-menubar.app/Contents/MacOS/psanim-menubar`)
+behaves as the bare one, the terminal included.
 
 Without a config file it shows the clock alone and says so on stderr.
 The panel has a Quit button. Other flags:
@@ -346,14 +379,22 @@ first sound comes.
   aggregate are made private (meant to be seen by this process only; not
   checked in Audio MIDI Setup) and are destroyed when the feed stops: nothing is
   installed and no setting is changed. Choosing another output, or
-  plugging in headphones, restarts the feed. Its first start is expected to ask
-  for system audio recording permission; the binary's `Info.plist` carries
-  the `NSAudioCaptureUsageDescription` string for it. There is no public
-  call to ask first or to check the answer, and a refusal is expected to
-  give silence rather than an error, so the panel cannot say "refused":
-  the bars just stay still. Below macOS 14.2 the feed says so in the
-  panel and on stderr. **Not run yet**: "System output: what the spike
-  found" below.
+  plugging in headphones, restarts the feed. It needs System Audio
+  Recording permission (System Settings > Privacy & Security > Screen &
+  System Audio Recording > System Audio Recording Only) for the app that
+  started it. The bare binary started from a terminal raised no prompt
+  (#466): without the grant the tap runs and gives exact zeros, with no
+  error, and there is no public call to ask first or to check. So the feed
+  watches for it (#677, `SilenceWatch` in
+  `Sources/PsanimHostCore/Silence.swift`): a tap that has given nothing but
+  exact zeros for 5 s since it started gets one line on stderr and in the
+  panel, saying nothing is playing or the permission is missing and where
+  the setting is, and `--stats` adds `(exactly silent: no permission?)` to
+  the audio part. The first sample that is not zero clears it, and from
+  then on silence is only silence (an allowed tap with nothing playing is
+  expected to be exact zeros too; not seen, the bars came to rest). Below macOS 14.2 the feed says so in the panel and on
+  stderr. "System output: what the spike found" below has the owner's run
+  and how to grant it.
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
   anything `AVAudioFile` reads (tried: 16-bit and 32-bit float WAV, AIFF,
   AAC in M4A), its first two channels, at most its first 6 minutes (kept in memory, 138 MB
@@ -395,63 +436,88 @@ without playing it, and never opens the microphone or the system output
 ### System output: what the spike found
 
 #199 asked which API captures what the Mac plays, on which macOS, behind
-which prompt, and whether a bare SwiftPM binary is enough. What was done:
-the SDK headers were read (Command Line Tools SDK, macOS 27.2.1 on an M4
-Mac), the tap code was compiled and its config tested, and nothing was
-started: starting a tap is expected to raise a permission prompt only a
-person can answer (creating one may too), so no agent run made or opened
-a tap.
+which prompt, and whether a bare SwiftPM binary is enough. The agents'
+part: the SDK headers were read (Command Line Tools SDK, macOS 27.2.1 on an
+M4 Mac), the tap code was compiled and its config tested, and no agent run
+made or opened a tap. The owner ran it (#466, below).
 
-| Way | macOS | Prompt | Notes |
+| Way | macOS | Permission | Notes |
 |---|---|---|---|
-| Core Audio process tap (chosen) | 14.2 and later (`AudioHardwareCreateProcessTap` in `CoreAudio/AudioHardwareTapping.h`; the open-source AudioCap sample, github.com/insidegui/AudioCap, says 14.4) | System audio recording, under Privacy & Security (the prompt and the setting's exact names not seen here). Needs `NSAudioCaptureUsageDescription` in `Info.plist` | Audio only, no screen. No public call to request or check the permission; AudioCap's README says it is asked the first time recording starts (`AudioDeviceStart`). |
+| Core Audio process tap (chosen) | 14.2 and later (`AudioHardwareCreateProcessTap` in `CoreAudio/AudioHardwareTapping.h`; the open-source AudioCap sample, github.com/insidegui/AudioCap, says 14.4) | System Audio Recording: System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only. Needs `NSAudioCaptureUsageDescription` in `Info.plist` | Audio only, no screen. No public call to request or check the permission; without it the tap gives exact zeros, no error. |
 | ScreenCaptureKit audio (`SCStreamConfiguration.capturesAudio`) | 13 and later (the SDK header) | Screen Recording, as far as is known (not tried) | Captures through a screen-capture stream with a content filter, so it asks for more than the feed needs. Not used, not tried. |
 | A loopback device (BlackHole, Loopback) as the default input | any | The microphone's (the feed's `input`) | Installs an audio driver and changes the Mac's output routing (a multi-output device to keep hearing it). The way below macOS 14.2. Not tried: nothing was installed. |
 
-**A bare binary or an `.app`?** The microphone's answer applies: the
-binary embeds its `Info.plist` in its `__TEXT,__info_plist` section
-(`otool -s __TEXT __info_plist`), and the prompt is expected to name the
-app that started it, Terminal for instance, which then holds the
-permission for everything it starts. Whether macOS accepts the embedded
-plist for this prompt, or needs an `.app` bundle, is what the owner's
-run below decides.
+**What the owner saw** (#466, 12-13, macOS 27.2.1, a Mac mini, the bare
+binary started from the Ghostty terminal with
+`examples/visualizer-output.json --stats --open-panel visualizer`):
 
-Two more unknowns come from clocking the aggregate by the default
+- **No permission prompt appeared**, at all, though the binary embeds
+  `NSAudioCaptureUsageDescription` in its `__TEXT,__info_plist` section.
+  The tap started and gave about 100 audio rows a second, but every
+  buffer was silence (`--stats`: `drawn 1`, the visualizer asleep), on
+  both Bose QC Earbuds (an output with a microphone, so the tap-only
+  aggregate) and the Mac mini's speakers.
+- Adding **Ghostty** by hand under System Settings > Privacy & Security >
+  **Screen & System Audio Recording** > **System Audio Recording Only**,
+  then quitting and reopening Ghostty: **the bars move with the music.**
+- With the permission granted: on the Bluetooth Bose QC Earbuds (the
+  tap-only aggregate) the bars keep moving with the music; with the music
+  paused or muted they come to rest.
+
+So the capture code works, the tap-only aggregate delivers sound, the
+permission belongs to the app responsible for the process (the terminal
+that started it), and a refusal or a missing grant is silence, not an
+error. The embedded plist is not enough for a prompt from a bare binary.
+
+**The `.app` bundle** (#677): `build.sh` makes
+`menubar/.build/release/psanim-menubar.app` ("Build"), and opened with
+`open` ("Run"), macOS should treat the app as responsible, ask with its
+`NSAudioCaptureUsageDescription`, and record the grant under
+psanim-menubar. **Expected, not seen**: no agent can answer the prompt,
+so none started a tap from the bundle. Until the owner's run confirms it,
+the manual grant below is the way that is known to work.
+
+**Granting it by hand** (known to work, for the bare binary):
+
+1. System Settings > Privacy & Security > Screen & System Audio Recording.
+2. Under **System Audio Recording Only**, turn on the app that starts the
+   host: the terminal (Ghostty, Terminal, iTerm) for the bare binary, or
+   psanim-menubar for the bundle if it is listed. Not listed: the **+**
+   button, then choose the app (for the bundle,
+   `hosts/macos/menubar/.build/release/psanim-menubar.app`; Shift-Command-G
+   in the file dialog takes a path).
+3. Quit and reopen that app (a terminal: every window of it), then start
+   the host again.
+
+Without the grant, after 5 s of exact zeros the host says so once on
+stderr and in the panel (`feed audio: system output exactly silent since
+it started: allow System Audio Recording ...`), and `--stats` shows
+`(exactly silent: no permission?)`. With nothing playing the same line is
+expected even when the permission is there: play something, and it clears at the first sound.
+
+One more unknown comes from clocking the aggregate by the default
 output device (as AudioCap does). The feed analyzes at the aggregate's
 nominal rate, says on stderr when the tap's format has another one, and
 restarts when either changes; whether that ever happens was not seen.
-And an output device with inputs of its own (a headset with a
-microphone) would put its microphone's channels in the same buffers, so
-for such a device the aggregate holds the tap alone, unclocked by any
-device; whether a tap-only aggregate delivers sound was not seen.
 
-**What a person must check** (the issue's perceptual check):
+**What a person must check** (the bundle's prompt, #677):
 
-1. `hosts/macos/build.sh`, then, from Terminal:
-   `hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/visualizer-output.json --stats --open-panel visualizer`
-2. Note the prompt: whether it comes at all, the app it names, the
-   string it shows. Allow it.
-3. Headphones on, music playing (Music, a browser), the room silent: the
-   menu-bar bars and the panel's should move with the music, and
-   `--stats` should show about 100 audio rows a second.
-4. Pause the music: the bars rest. Unplug the headphones (or choose
-   another output): the feed restarts and the bars move again.
-5. To see a refusal: in System Settings > Privacy & Security, find where
-   the step 2 permission was recorded (write its name here), turn off the
-   app that started it, run again.
-   Expected: the bars stay still with no error. If instead an error
-   shows, or the run at step 2 never asked, write it here.
-6. Once with a headset that has a microphone as the output (the
-   tap-only aggregate): the bars should move with the music; watch for a
-   microphone prompt or the orange microphone indicator, a drop in the
-   headset's sound quality, and bars that move when you speak with the
-   music paused (none of them should happen).
-7. Change the output's sample rate in Audio MIDI Setup while it plays:
+1. `hosts/macos/build.sh`, then, from the repository root:
+   `open -W -n --stderr /tmp/psanim-menubar.log hosts/macos/menubar/.build/release/psanim-menubar.app --args "$PWD/hosts/macos/examples/visualizer-output.json" --stats --open-panel visualizer`,
+   with `tail -f /tmp/psanim-menubar.log` in another window
+2. Note the prompt: whether it comes, the app it names, the string it
+   shows. Allow it. Play music: the bars should move, and `--stats`
+   should show about 100 audio rows a second and no `exactly silent`.
+3. If no prompt came and the panel shows the `exactly silent` line with
+   music playing: grant psanim-menubar by hand (above), Quit from the
+   panel and run step 1 again.
+4. To see a refusal: turn psanim-menubar off in the setting, run step 1
+   again with music playing. Expected: the bars stay still and, after 5 s,
+   the `exactly silent` line on stderr and in the panel.
+5. Change the output's sample rate in Audio MIDI Setup while it plays:
    the feed restarts and the bars stay in step.
-
-If the embedded plist is not enough (no prompt and silence, or a
-crash), the next step is an `.app` bundle for the host, a separate
-issue.
+6. Rebuild (`hosts/macos/build.sh`) and run step 1 again: whether the
+   grant survives the new ad-hoc signature, or macOS asks again.
 
 ## The audio visualizer
 
@@ -1618,6 +1684,19 @@ Xcode; Swift Testing ships with them), one external display at scale
   bar and clock stopped at the stop, "ran" in grey while still counted
   as running); both reviewers found the rows contradicting the count, so
   that was dropped and the widget is the one the first round passed.
+- The app bundle and the silence hint (#677), by an agent: `build.sh
+  test` made `psanim-menubar.app`; `plutil -p` showed the keys above,
+  `codesign -dv` `Identifier=com.pscatlabs.psanim-menubar`,
+  `Signature=adhoc`, `Format=app bundle with Mach-O thin (arm64)`, and
+  `codesign --verify --strict` passed. Its binary ran the `--render-once`
+  self-test (108 files, as the bare binary), and so did the bundle
+  opened by `open -W -n --stdout ... --stderr ... --args <absolute
+  selftest.json> --render-once <dir>` (arguments passed, the files
+  written, the app quit), and `--args --help` (its usage printed; `open`
+  said "Unable to block on applications", the app having quit before it
+  could wait). `SilenceWatch` was tested
+  with zero buffers and a quiet tone (`SilenceTests.swift`). No tap was
+  started, so the prompt and the hint in a live run were not seen.
 
 ## Not verified, and limits
 
@@ -1653,12 +1732,16 @@ Xcode; Swift Testing ships with them), one external display at scale
   was not heard either (the runs were muted). The owner's check: run
   `examples/visualizer.json` from Terminal with `--stats --open-panel
   visualizer`, allow the microphone, play music, then stay quiet.
-- **System output (`"source": "output"`, #199) has not been run.** It
-  compiles and its config is tested; the tap, the aggregate device, the
-  prompt, its wording, a refusal, the device-change restart, the rate
-  check, a headset's microphone in the buffers and the latency were none
-  of them seen. The owner's steps are in "System
-  output: what the spike found".
+- **System output (`"source": "output"`, #199, #466, #677).** The owner
+  ran it from a terminal: no prompt from the bare binary, silence until
+  the terminal was granted System Audio Recording by hand, then the bars
+  moved with the music, on speakers and on earbuds with a microphone (the
+  tap-only aggregate), and rested when the music paused. Not seen: the
+  prompt from `psanim-menubar.app` (#677), whether a grant survives a
+  rebuild of the ad-hoc signed bundle, the `exactly silent` hint in a live
+  run (tested with zeros only), the device-change restart, the rate
+  check, and the latency. The steps are in "System output: what the
+  spike found".
 
 - **Sound out (#476) has not been heard.** The schedule and the mix are
   tested offline to the sample, and the app ran with sound on at volume
@@ -1743,8 +1826,8 @@ Xcode; Swift Testing ships with them), one external display at scale
 ## Owner steps (not done)
 
 - **Signing and notarisation.** The binary is ad-hoc signed by the
-  linker. To hand it to others: wrap it in an `.app` bundle with an
-  `Info.plist` (`LSUIElement` true, a bundle id), sign it with a Developer
+  linker, and `build.sh`'s `psanim-menubar.app` by `codesign --sign -`.
+  To hand it to others: sign the bundle with a Developer
   ID (`codesign --options runtime --timestamp`), notarise it
   (`xcrun notarytool submit --wait`), and staple the ticket.
 - **Login Items.** To start it at login: the `.app` bundle, then System
