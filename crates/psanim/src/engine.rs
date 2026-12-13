@@ -1946,7 +1946,7 @@ impl Movie {
             // A range past the record's end was drawn before something
             // cleared the record (a page device that `grestore` put
             // back): stale, so it moves nothing.
-            if mv.to > shown.len() {
+            if mv.from >= mv.to || mv.to > shown.len() {
                 continue;
             }
             let m = mv.m;

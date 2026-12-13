@@ -837,6 +837,26 @@ motions /pull { pop << /dx -200 >> } put
             "{name}: {warnings:?}"
         );
     }
+    // A motion under a device that `grestore` then takes back: the record
+    // it moved is gone (the prelude cannot see the restore), and its range
+    // runs past the shorter record now, so it moves nothing.
+    let restored_after = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /pull { pop << /dx -200 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  gsave << >> setpagedevice 1 setgray 0 0 640 360 rectfill
+  0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /pull { 100 100 moveto (Gone) show 100 150 moveto (Also gone) show } motion
+  grestore 1 setgray 0 0 640 360 rectfill
+  0 setgray /Helvetica findfont 30 scalefont setfont
+  560 300 moveto (Stays put) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("device_restored_after", restored_after, &[]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("(Stays put) runs past the right edge"),
+        "{warnings:?}"
+    );
     // A new device inside an open motion: its body's text after it is
     // still the motion's.
     let inside = "
