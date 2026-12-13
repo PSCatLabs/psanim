@@ -288,8 +288,8 @@ pub const API: &[ApiEntry] = &[
     e(
         "value",
         "keyframes",
-        "[ t v /ease t v ... ]  keyframes  v",
-        "The value at now of a track through the keys. Each key is a time and a value (number or array), optionally followed by the easing used to arrive at it. Holds the first value before the first key and the last after the last.",
+        "[ t v /ease /stop t v ... ]  keyframes  v",
+        "The value at now of a track through the keys. Each key is a time and a value (number or array), optionally followed by the easing used to arrive at it, then optionally `/stop`. Holds the first value before the first key and the last after the last. The speed into a key comes from the arriving easing and the speed out from the leaving one: a key reached still moving (no easing, an -in) and left from rest (an -in or -inout), the motion going on the same way, stops it dead, and `psanim check` warns. `/stop` after a key marks such a stop as meant (`1 100 /quad-in /stop`); it changes nothing drawn.",
     ),
     e(
         "value",
