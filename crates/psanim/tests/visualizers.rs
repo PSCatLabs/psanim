@@ -187,6 +187,41 @@ fn ink_varies_its_colour_over_a_drum_heavy_mix() {
     }
 }
 
+/// Ink over the fixture, its `bloom` replaced by one that prints each
+/// bloom's age and place (bn age lv p bloom) and draws nothing.
+fn ink_probe() -> Movie {
+    let src = std::fs::read_to_string(root().join("widgets/visualizers/ink.ps")).unwrap()
+        + "\n/bloom { 4 2 roll exch pop =only ( ) print = pop } def\n";
+    let mut opts = Options {
+        signals: fixture(),
+        ..Options::default()
+    };
+    opts.params.insert("Compact".into(), Param::Number(0.0));
+    Movie::load(&src, &opts).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Ink sets a bloom only against the beats before it that were about as
+/// loud (#566): the quiet passage sits lower on the spectrum than the
+/// music, so set against it the first beats after the silence were all at
+/// the cool end (0.56 to 1). Now they take inks from the warm half too.
+#[test]
+fn ink_does_not_colour_a_change_of_level() {
+    let mut m = ink_probe();
+    let now = read(&mut m, 37.9);
+    // The blooms of the music after the silence (34 s on): younger than 3.9 s.
+    let after: Vec<f64> = now
+        .chunks(2)
+        .filter(|b| b[0] < 3.9)
+        .map(|b| b[1])
+        .collect();
+    assert!(after.len() >= 6, "{now:?}");
+    let low = after.iter().copied().fold(1.0, f64::min);
+    assert!(
+        low < 0.45,
+        "the first beats after the silence all sit at the cool end: {after:?}"
+    );
+}
+
 /// Without a producer of waveforms (the browser's feed, an analyzer that
 /// gives none), the banks read 128 zeros, `hassignal` says they are absent,
 /// and the frame sleeps; set as a host sets them, they are present, and a

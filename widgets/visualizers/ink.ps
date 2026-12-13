@@ -1,9 +1,9 @@
 %!PS
 % ink: each beat drops a bloom of ink on paper. The bloom's colour is the
-% sound's colour at that beat against the beats just before it (lower than
-% they were, warm: vermilion and crimson; between, magenta and violet;
-% higher, cool: indigo and teal), its size the level then, so a quiet note
-% leaves a small dot. A bloom spreads over its first half
+% sound's colour at that beat against the beats just before it as loud as
+% it (lower than they were, warm: vermilion and crimson; between, magenta
+% and violet; higher, cool: indigo and teal), its size the level then, so
+% a quiet note leaves a small dot. A bloom spreads over its first half
 % second, feathers at the edge, and dries lighter, the pigment pooling in a
 % darker rim as it goes; old ink fades away over six seconds, so the page
 % never fills. It is psanim's own look: no twiddle original.
@@ -25,9 +25,9 @@
 %   colour and size  the 16 bands and the level as they were just after
 %                    the beat (0.06 s, signalat that one moment): the
 %                    level picks the size; the bands' centre of mass, set
-%                    against the centres of the 15 beats before it, the
-%                    ink. Those beats are past, so a bloom keeps its
-%                    colour (#483).
+%                    against the centres of the 15 beats before it that
+%                    were about as loud, the ink. Those beats are past, so
+%                    a bloom keeps its colour (#483, #566).
 %   where and shape  a hash of the beat's number (audiobeats less n): its
 %                    place on the page, the wobble of its edge, its
 %                    splashes.
@@ -108,15 +108,26 @@ ifelse
 % 0.075) so a mix that never moves does not flicker through every ink on
 % noise. At 120 beats a minute that is the last 8 s of music: on the
 % fixture the inks go round with its chords, warm to cool and back every
-% 4 s, from 0.15 to 0.85 of the span. A change of level shows as a run at
-% one end: the quiet passage's beats sit lower than the loud ones before
-% them, so its blooms are warm (0 to 0.11), and the first beats after the
-% silence, set against the quiet ones, cool (0.56 to 1). On the rag,
-% measured at its beats over its 130 s, 16 to 24% of the blooms fall in
-% each fifth of the span (the old fixed scale put 81% in the middle
-% three fifths, 11% at the warm end).
+% 4 s, from 0.15 to 0.85 of the span. On the rag, measured at its beats
+% over its 130 s, 17 to 23% of the blooms fall in each fifth of the span
+% (the old fixed scale put 81% in the middle three fifths, 11% at the
+% warm end).
+% Only the beats about as loud as the bloom's own count (#566): within
+% inklevel of its level (0 to 1 as it picks the size; 0.2 is about 7 dB).
+% A quieter sound sits lower on the spectrum, its treble under the floor
+% first, so set against loud beats a quiet passage's blooms were all warm
+% and the first loud beats after it all cool (12 and 5 blooms in a row on
+% the fixture). Set against beats of their own level, the first beats after
+% the silence take inks from 0.19 to 0.79 of the span, and no more than 4
+% in a row fall at one end. The fixture's quiet passage keeps one ink,
+% magenta to violet (0.42 to 0.57): 24 dB down only its bass drum is
+% above the floor, its centres spread 0.016, under inkspan, and so there
+% is no colour in it to show. On the rag the longest run at the warm end
+% went from 15 blooms to 9; the rest of the rag is as before. A beat
+% unlike any before it in level is placed against itself: the middle.
 /inkwin 16 def
 /inkspan 0.1 def
+/inklevel 0.2 def
 
 % p inkhue -> h: the ink for a place 0 (low) to 1 (high), round the colour
 % wheel the warm way down: vermilion, crimson, magenta, violet, indigo,
@@ -257,8 +268,11 @@ ifelse
   inkb 1 sub -1 0 {
     /bi exch def
     /iwlo 1 def /iwhi 0 def
+    /iwlv bl bi get 2 get def
     bl bi  bl length bi sub inkwin min  getinterval {
-      3 get dup iwlo min /iwlo exch def  iwhi max /iwhi exch def
+      dup 2 get iwlv sub abs inklevel le {
+        3 get dup iwlo min /iwlo exch def  iwhi max /iwhi exch def
+      } { pop } ifelse
     } forall
     iwhi iwlo sub inkspan lt {
       /iwlo iwhi iwlo add inkspan sub 2 div def  /iwhi iwlo inkspan add def
