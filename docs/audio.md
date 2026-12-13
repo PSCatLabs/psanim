@@ -608,19 +608,27 @@ of `tick`, `thud` and `knock`; the string's first shape in `pluck`). The
 noise comes from a fixed seed, so every `thud` is the same `thud`, as a
 sample would be. `/Seed` picks another noise: a whole number from 0 to
 2147483647, where 0 (the default) is the voice's own, and the same seed
-gives the same sound to the bit. Every seed has the same peak (the
-voice's level) and the same recipe; the detail moves, so a run of
-sounds with seeds 1, 2, 3 is one thing heard again, not a loop of one
-sample. Measured at 48 kHz over seeds 0 to 9: the loudness (RMS) of
-`click` and `pluck` moves by up to 4 dB and of the others by 2 dB or
-less, and the spectrum's centre by under 10% (`pluck`, whose string
-starts from the noise, by up to 35%); `thud` and `knock` change least,
-their noise being only the strike. `chime`, `tone`
+gives the same sound to the bit. Every seed has the same recipe and
+is scaled to the same peak (the voice's level); the detail moves, so a
+run of sounds with seeds 1, 2, 3 is one thing heard again, not a loop
+of one sample. At the same peak, the loudness (RMS) of `click` and
+`pluck` moved with the seed by up to 3.4 and 3.8 dB (48 kHz, seeds 0 to
+9), louder than seed 0 for every `click` seed, so for these two a seed
+louder than seed 0 at the same options and rate is turned down to seed
+0's loudness (#625); a quieter one is left at the level, since raising
+it would take its peak past it. Measured at 48 kHz over seeds 0 to 9,
+after this: `click` within 0.01 dB of seed 0 (0.4 dB at 96 kHz), `pluck`
+within 1 dB at 110, 330 and 1000 Hz but up to 4.6 dB quieter at 2 kHz,
+where it is a short burst (above); the others move by 2 dB or less. The
+spectrum's centre moves by under 10% (`pluck`, whose string starts from
+the noise, by up to 35%); `thud` and `knock` change least, their noise
+being only the strike. Seed 0 is never rescaled: every default sound is
+as it was. `chime`, `tone`
 and `glide` have no noise and ignore it. The OSC message (below)
 carries `/Seed` as its last argument.
 
 **The same to the bit everywhere.** The voices use only `+ - * /`,
-`floor` and bit operations on `f64`, which IEEE 754 rounds alike on
+`sqrt`, `floor` and bit operations on `f64`, which IEEE 754 rounds alike on
 every platform: sine, exponential and logarithm are computed in the
 module, never by the platform's maths library, whose last bits differ.
 `crates/psanim/tests/voices/golden.txt` holds a hash of each case's

@@ -10,12 +10,13 @@
 //! computes samples as the engine computes pixels, with no audio I/O.
 //!
 //! **Deterministic to the bit** on every platform and in wasm. The math
-//! uses only `+ - * /`, `floor`, comparisons and bit operations on `f64`,
+//! uses only `+ - * /`, `sqrt`, `floor`, comparisons and bit operations on `f64`,
 //! which IEEE 754 rounds the same everywhere; `sin`, `exp` and `ln` are
 //! computed here ([`sin2pi`], [`exp`], [`ln`]), never by the platform's
 //! maths library, whose last bits differ between systems. Noise comes
 //! from a fixed seed, so every `thud` is the same `thud`; a `/Seed` (#569)
-//! picks another noise, the same for the same seed. The golden file
+//! picks another noise, the same for the same seed (for `click` and
+//! `pluck`, no louder than seed 0's, #625). The golden file
 //! `crates/psanim/tests/voices/golden.txt` holds a hash of each case's
 //! samples; `tests/voices.rs` checks it natively (Linux, macOS and
 //! Windows in CI) and `scripts/wasm_smoke.mjs` in the browser build.
@@ -126,7 +127,9 @@ pub const PEAK: f64 = 0.891_250_938_133_745_6;
 /// The loudest sample of the voice `name` at `/Gain 1`: the peak of the
 /// demo's voice (`scripts/cue_demo.py` at gain 1, measured from ffmpeg's
 /// render) where it was below [`PEAK`], so `/Gain 0.35` is as loud as the
-/// demo's `gain=0.35`; else [`PEAK`].
+/// demo's `gain=0.35`; else [`PEAK`]. A seeded `click` or `pluck` may
+/// peak lower: one louder than seed 0 is turned down to its loudness
+/// (#625).
 pub fn level(name: &str) -> f64 {
     match name {
         "whoosh" => 0.2,
@@ -302,20 +305,50 @@ pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, Vo
             length + hold
         )));
     }
-    let mut x = match voice.name {
-        "click" => click(sr, seed),
-        "tick" => tick(sr, pitch, seed),
-        "thud" => thud(sr, pitch, seed),
-        "knock" => knock(sr, pitch, seed),
-        "pluck" => pluck(sr, pitch, length, seed),
-        "chime" => chime(sr, pitch, length),
-        "tone" => tone(sr, pitch, length),
-        "glide" => glide(sr, from, pitch, length, hold),
-        "whoosh" => whoosh(sr, pitch, length, seed),
-        _ => unreachable!("every name in VOICES has a recipe"),
+    let make = |seed: u64| {
+        let mut x = match voice.name {
+            "click" => click(sr, seed),
+            "tick" => tick(sr, pitch, seed),
+            "thud" => thud(sr, pitch, seed),
+            "knock" => knock(sr, pitch, seed),
+            "pluck" => pluck(sr, pitch, length, seed),
+            "chime" => chime(sr, pitch, length),
+            "tone" => tone(sr, pitch, length),
+            "glide" => glide(sr, from, pitch, length, hold),
+            "whoosh" => whoosh(sr, pitch, length, seed),
+            _ => unreachable!("every name in VOICES has a recipe"),
+        };
+        end_on_zero(&mut x, sr);
+        x
     };
-    end_on_zero(&mut x, sr);
-    Ok(scaled(&x, level(voice.name) * gain))
+    let x = make(seed);
+    let mut top = level(voice.name) * gain;
+    // Even loudness across seeds (#625). Scaled to the same peak, the
+    // noise of `click` and `pluck` makes some seeds up to 4 dB louder
+    // (RMS) than the voice's own noise, seed 0 (`pluck` more at high
+    // notes): a seed louder than seed 0, at the same options and rate, is
+    // turned down to its loudness. A quieter seed stays as it is, since
+    // raising it would take its peak past the voice's level. Seed 0 is
+    // never touched (mix64 maps only 0 to 0).
+    if seed != 0 && matches!(voice.name, "click" | "pluck") {
+        let k = loudness(&make(0)) / loudness(&x);
+        if k < 1.0 {
+            top *= k;
+        }
+    }
+    Ok(scaled(&x, top))
+}
+
+/// The RMS of `x` scaled to a peak of 1, so two sounds that [`scaled`]
+/// gives the same peak compare as they will be heard; 0 for silence.
+/// Only `+ * /` and `sqrt`, which IEEE 754 rounds alike everywhere.
+fn loudness(x: &[f64]) -> f64 {
+    let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    if peak == 0.0 || x.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = x.iter().map(|v| (v / peak) * (v / peak)).sum();
+    (sum / x.len() as f64).sqrt()
 }
 
 /// [`render`] with the options as JSON ([`VoiceOptions::from_json`]).
@@ -1040,12 +1073,37 @@ mod tests {
                 let x = with(v.name, Some(seed));
                 assert_eq!(x, with(v.name, Some(seed)), "{} {seed}", v.name);
                 assert_eq!(x.len(), own.len());
-                let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                assert!(
-                    (f64::from(peak) - level(v.name)).abs() < 1e-6,
-                    "{} {seed}: peak {peak}",
-                    v.name
-                );
+                let peak = f64::from(x.iter().fold(0.0f32, |m, s| m.max(s.abs())));
+                if matches!(v.name, "click" | "pluck") {
+                    // #625: no louder than seed 0, and never past the level.
+                    assert!(
+                        peak <= level(v.name) + 1e-6,
+                        "{} {seed}: peak {peak}",
+                        v.name
+                    );
+                    let rms = |x: &[f32]| {
+                        let e: f64 = x.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+                        (e / x.len() as f64).sqrt()
+                    };
+                    let (r, r0) = (rms(&x), rms(&own));
+                    assert!(
+                        r <= r0 * (1.0 + 1e-6),
+                        "{} {seed}: rms {r} over seed 0's {r0}",
+                        v.name
+                    );
+                    // Turned down to seed 0's loudness, or left at the level.
+                    assert!(
+                        (r / r0 - 1.0).abs() < 1e-6 || (peak - level(v.name)).abs() < 1e-6,
+                        "{} {seed}: rms {r} vs {r0}, peak {peak}",
+                        v.name
+                    );
+                } else {
+                    assert!(
+                        (peak - level(v.name)).abs() < 1e-6,
+                        "{} {seed}: peak {peak}",
+                        v.name
+                    );
+                }
                 assert!(x[0] != 0.0 || x[1] != 0.0, "{} {seed} starts late", v.name);
                 assert_eq!(*x.last().unwrap(), 0.0, "{} {seed}", v.name);
                 assert!(!seen.contains(&x), "{} {seed} repeats a noise", v.name);
