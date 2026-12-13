@@ -651,31 +651,6 @@ A scrolling line chart of up to four series with a legend; the y range follows t
 | /Width | `640` | its width in units: give it the shape of the box it is placed in |
 | /Window | `4` | seconds shown |
 
-## `/titlecard`: Title card
-
-A title card for an ending or an opening: a kicker, a headline sized to fit, a rule in the card's tone (accent, good, warn or bad) that draws out under it, and a detail line, arriving one after another and then held; over a picture or on the theme's ground.
-
-1280x720, 4.0 s. `/x /titlecard component`, then `/x << /Box [..] >> place`.
-
-| Param | Default | Meaning |
-|---|---|---|
-| /Align | `/c` | /c centred, /w from the left |
-| /Detail | `(Made with psanim)` | a smaller line under the rule; () for none |
-| /Duration | `4` | seconds: it holds once it has arrived; /Out ends it sooner |
-| /Enter | `/rise` | how each line arrives: an entrance from pkmotion's motionnames (/rise /fade /pop /mask-up ...) |
-| /Flash | `0` | 0..1: a wash of the tone over the card as it arrives, fading over 1.5 s (0: none) |
-| /Ground | `false` | true paints the theme's background behind the card |
-| /Height | `720` | its height in units |
-| /Kicker | `(Thanks for watching)` | a small line over the headline, in the tone; () for none |
-| /Message | `(The End)` | the headline; it shrinks to fit the width |
-| /Out | `0` | seconds into its clock when it leaves by the entrance run backward (0: it stays) |
-| /Size | `0` | the headline's size in units (0: a seventh of the height, less if it must fit) |
-| /Stagger | `0.25` | seconds between one line's arrival and the next |
-| /Start | `0.2` | seconds before the first line arrives |
-| /Theme | `null` | a theme name, or null for the movie's own |
-| /Tone | `/accent` | the rule's and kicker's colour, a theme role: /accent /accent2 /accent3 /good /warn /bad |
-| /Width | `1280` | its width in units: give it the shape of the box it is placed in |
-
 ## `/turing`: Turing machine
 
 A Turing machine at work: a paper tape, a head on a carriage that reads a cell, stamps or erases a mark and moves, a state dial, step and mark counters, and the program card with the rule in use lit. It simulates the table it is given; the busy beaver by default.
