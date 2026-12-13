@@ -208,11 +208,16 @@
     Pockets { /p exch def
       p /Cup known {
         p /Cup get aload pop /y_ exch def /x_ exch def /i p /Index get def
-        x_ y_ World i worldpocketage 0.6 lt World i worldpocketcount 0 gt and p /Role get clam
+        /lit World i worldpocketage 0.6 lt World i worldpocketcount 0 gt and def
+        x_ y_ lit p /Role get clam
         /Helvetica-Bold p /Label get length 1 gt { 7.5 } { 9 } ifelse selectfont   % as large as the shell holds,
-        p /Label get dup stringwidth pop 2 div x_ exch sub y_ 5.5 add moveto       % edged dark to read at 1x
-        gsave dup false charpath 0.02 0.08 0.12 setrgbcolor 1.8 setlinewidth 1 setlinejoin stroke grestore
-        1 setgray show
+        p /Label get dup stringwidth pop 2 div x_ exch sub y_ 5.5 add moveto
+        lit { 0.3 0.12 0.08 setrgbcolor show } {                % dark on the lit shell's gold, else white
+          gsave dup false charpath                              % edged in the shell's own deep hue
+          p /Role get /start eq { 0.32 0.06 0.12 } { 0.04 0.18 0.26 } ifelse setrgbcolor
+          1.4 setlinewidth 1 setlinejoin stroke grestore
+          1 setgray show
+        } ifelse
       } if
       p /Role get /out eq { 0 0.02 0.03 setrgbcolor 124 109 52 8 3 rr fill } if
     } forall
