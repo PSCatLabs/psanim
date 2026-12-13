@@ -331,7 +331,7 @@ name gets a feed that sets it.
 
 | Feed | What the widget gets | Example |
 |---|---|---|
-| `clock` | The time of day as seconds since midnight, fractions included, before every picture. A signal named `clock` is always set anyway; this sets another name too. | `{ "feed": "clock" }` |
+| `clock` | The time of day as seconds since midnight, fractions included, before every picture. A signal named `clock` is always set anyway (and `weektime`, the time of the week); this sets another name too. | `{ "feed": "clock" }` |
 | `command` | What a shell command prints, every `every` seconds: a number, or a word turned into one by `map`. | `{ "feed": "command", "command": "cat ~/count.txt", "every": 30 }` |
 | `http` | A value from a JSON web address, every `every` seconds. | `{ "feed": "http", "url": "https://example.com/status.json", "path": "builds.0.state", "map": { "ok": 0, "broken": 100 } }` |
 | `system` | One of the Mac's own counters (`metric`, next table), every second. | `{ "feed": "system", "metric": "cpu" }` |

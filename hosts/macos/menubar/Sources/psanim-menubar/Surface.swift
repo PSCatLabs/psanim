@@ -28,16 +28,6 @@ struct Program {
     }
 }
 
-/// The signals for one frame: the feeds' values, then the clock (as
-/// `clock`, and under any other name a clock feed was given).
-func frameSignals(_ feeds: [String: Double], clockNames: [String], date: Date = Date()) -> [(String, Double)] {
-    let clock = secondsSinceMidnight(date)
-    var out = feeds.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
-    out.append(("clock", clock))
-    for n in clockNames where n != "clock" { out.append((n, clock)) }
-    return out
-}
-
 final class Surface {
     let kind: SurfaceKind
     let widget: WidgetConfig

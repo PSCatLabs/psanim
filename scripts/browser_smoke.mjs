@@ -233,20 +233,27 @@ await check("src and autoplay: the clock runs and frames print", async () => {
   pl.pause();
 });
 
-await check("the player sets clock and weektime from the page's wall clock (#78)", async () => {
+await check("the player sets clock and weektime from the page's wall clock (#78, #611)", async () => {
   fresh();
   const pl = make({ thread: "worker" }, PROGRAMS.CLOCKS);
   ok(await until(() => pl.meta), "did not open");
-  const d = new Date();
-  ok((await pl.seek(1)) === true, "seek did not draw");
+  // The page's wall clock frozen for the seek (Sunday 23:59:59.5 local, the
+  // last moment of psanim's week), so the check cannot straddle midnight or
+  // a daylight-saving change; Date.now and the waits stay real.
+  const Real = Date;
+  const fixed = new Real(2026, 11, 13, 23, 59, 59, 500).getTime();
+  globalThis.Date = class extends Real {
+    constructor(...a) { if (a.length === 0) super(fixed); else super(...a); }
+  };
+  let drew;
+  try { drew = await pl.seek(1); } finally { globalThis.Date = Real; }
+  ok(drew === true, "seek did not draw");
   const ev = events.filter((e) => e.n === "psanim-print" && e.phase === "frame").at(-1);
   const m = /c=([0-9.]+)\\s+w=([0-9.]+)/.exec(ev?.text ?? "");
   ok(m, "the frame printed " + JSON.stringify(ev?.text));
   const [c, w] = [Number(m[1]), Number(m[2])];
-  const midnight = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
-  const monday = ((d.getDay() + 6) % 7) * 86400 + midnight;
-  ok(Math.abs(c - midnight) < 5, "clock " + c + ", the page's " + midnight);
-  ok(Math.abs(w - monday) < 5, "weektime " + w + ", the page's " + monday);
+  ok(Math.abs(c - 86399.5) < 0.01, "clock " + c + ", frozen at 86399.5");
+  ok(Math.abs(w - (6 * 86400 + 86399.5)) < 0.01, "weektime " + w + ", frozen at " + (6 * 86400 + 86399.5));
   return "clock " + c + ", weektime " + w;
 });
 

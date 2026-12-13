@@ -146,6 +146,53 @@ private func processes(matching marker: String) -> String {
     #expect(abs(secondsSinceMidnight(fraction, calendar: cal) - 86_399.5) < 1e-3)
 }
 
+@Test func secondsSinceMondayCountsFromMondayMidnight() {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "UTC")!
+    // 2026-12-07 is a Monday, 2026-12-13 a Sunday.
+    let mon = cal.date(from: DateComponents(year: 2026, month: 12, day: 7))!.addingTimeInterval(1.5)
+    #expect(abs(secondsSinceMonday(mon, calendar: cal) - 1.5) < 1e-6)
+    let wed = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 9, minute: 41, second: 50))!
+    #expect(secondsSinceMonday(wed, calendar: cal) == 2 * 86400 + 9 * 3600 + 41 * 60 + 50)
+    let sun = cal.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 23, minute: 59, second: 59))!
+    #expect(secondsSinceMonday(sun, calendar: cal) == 7 * 86400 - 1)
+    // Monday is day 0 whatever the calendar's first weekday.
+    for first in 1...7 {
+        var c = cal
+        c.firstWeekday = first
+        #expect(secondsSinceMonday(wed, calendar: c) == 2 * 86400 + 9 * 3600 + 41 * 60 + 50)
+    }
+}
+
+@Test func secondsSinceMondayIsWallClockOnDaylightSavingDays() {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+    // Both 2026 changes fall on a Sunday, day 6.
+    for day in [(3, 8), (11, 1)] {
+        let noon = cal.date(from: DateComponents(year: 2026, month: day.0, day: day.1, hour: 12))!
+        #expect(secondsSinceMonday(noon, calendar: cal) == 6 * 86400 + 12 * 3600)
+    }
+}
+
+@Test func frameSignalsSetClockAndWeektimeFromOneDate() {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "UTC")!
+    let wed = cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 9, minute: 41, second: 50))!
+    let clock = Double(9 * 3600 + 41 * 60 + 50)
+    let week = 2 * 86400 + clock
+    func dict(_ s: [(String, Double)]) -> [String: Double] {
+        s.reduce(into: [:]) { $0[$1.0] = $1.1 }   // a later value wins, as in the engine
+    }
+    let plain = dict(frameSignals(["cpu": 0.5], clockNames: [], date: wed, calendar: cal))
+    #expect(plain == ["cpu": 0.5, "clock": clock, "weektime": week])
+    // A clock feed under another name gets the time of day too.
+    let named = dict(frameSignals([:], clockNames: ["t"], date: wed, calendar: cal))
+    #expect(named == ["clock": clock, "weektime": week, "t": clock])
+    // A feed named weektime wins, as a page's own signal does on the web.
+    let fed = dict(frameSignals(["weektime": 3600], clockNames: [], date: wed, calendar: cal))
+    #expect(fed["weektime"] == 3600)
+}
+
 // MARK: config
 
 @Test func configParses() throws {
