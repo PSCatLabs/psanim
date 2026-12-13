@@ -328,6 +328,9 @@ public struct CueSchedule: Sendable {
 public struct SoundStats: Sendable {
     public var played = 0
     public var dropped = 0
+    /// The frame sounds among `played`, which `lateSum` is over (a cue
+    /// plays at its own time, not after a picture).
+    public var timed = 0
     public var lateSum = 0.0
     public var lateMax = 0.0
     /// |(shown − shown′) − (tF − tF′)| between frames in a row.
@@ -342,6 +345,7 @@ public struct SoundStats: Sendable {
         self.dropped += dropped
         for at in plays {
             played += 1
+            timed += 1
             lateSum += at - shown
             lateMax = max(lateMax, at - shown)
         }
@@ -362,12 +366,12 @@ public struct SoundStats: Sendable {
     /// One line, and counters back to zero (the last frame is kept).
     public mutating func take() -> String {
         defer {
-            played = 0; dropped = 0; lateSum = 0; lateMax = 0
+            played = 0; dropped = 0; timed = 0; lateSum = 0; lateMax = 0
             jitterSum = 0; jitterMax = 0; jitterCount = 0
         }
         let ms = { (s: Double) in String(format: "%.1f", s * 1000) }
         var out = "sound played \(played) dropped \(dropped)"
-        if played > 0 { out += " after picture mean \(ms(lateSum / Double(played))) max \(ms(lateMax)) ms" }
+        if timed > 0 { out += " after picture mean \(ms(lateSum / Double(timed))) max \(ms(lateMax)) ms" }
         if jitterCount > 0 { out += " frame jitter mean \(ms(jitterSum / Double(jitterCount))) max \(ms(jitterMax)) ms" }
         return out
     }

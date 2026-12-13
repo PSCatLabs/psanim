@@ -178,6 +178,14 @@ private func widget(_ sound: String) throws -> WidgetConfig {
     let line = s.take()
     #expect(line == "sound played 3 dropped 1 after picture mean 18.3 max 30.0 ms frame jitter mean 2.5 max 3.3 ms", "\(line)")
     #expect(s.take() == "sound played 0 dropped 0")
+    // Cues count as played, but plays at their own times: not in the
+    // after-picture mean (#194, the #680 review).
+    s.frame(shown: 20, frameTime: 2, plays: [20.02], dropped: 0)
+    s.cues(played: 9)
+    let mixed = s.take()
+    #expect(mixed.hasPrefix("sound played 10 dropped 0 after picture mean 20.0 max 20.0 ms"), "\(mixed)")
+    s.cues(played: 2)
+    #expect(s.take() == "sound played 2 dropped 0")
 }
 
 // MARK: the mixer, offline

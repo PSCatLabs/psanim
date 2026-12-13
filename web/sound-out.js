@@ -238,7 +238,7 @@ export class SoundOut {
     this.playing = [];        // [{ src, nodes, when }] oldest first
     this.fading = new Set();  // voices that gave way, fading out (#637)
     this.warned = new Set();  // names already warned about
-    this.stats = { played: 0, dropped: 0, afterSum: 0, afterMax: 0, jitterSum: 0, jitterMax: 0, jitterCount: 0 };
+    this.stats = { played: 0, dropped: 0, timed: 0, afterSum: 0, afterMax: 0, jitterSum: 0, jitterMax: 0, jitterCount: 0 };
     this.logged = false;      // the latency was logged
     this.last = null;         // { shown, frameTime } of the last frame with sounds
     this.cueSchedule = null;  // the movie's cues (`takeCues`), and what they came from
@@ -431,6 +431,7 @@ export class SoundOut {
         continue;
       }
       played++;
+      this.stats.timed++;   // a cue is counted in played, never here
       this.stats.afterSum += when - shown;
       this.stats.afterMax = Math.max(this.stats.afterMax, when - shown);
     }
@@ -570,8 +571,10 @@ export class SoundOut {
     return {
       played: s.played,
       dropped: s.dropped,
-      afterPictureMeanMs: s.played ? msOf(s.afterSum / s.played) : null,
-      afterPictureMaxMs: s.played ? msOf(s.afterMax) : null,
+      // Over a frame's sounds only: a cue plays at its own time, not
+      // after a picture (#194).
+      afterPictureMeanMs: s.timed ? msOf(s.afterSum / s.timed) : null,
+      afterPictureMaxMs: s.timed ? msOf(s.afterMax) : null,
       jitterMeanMs: s.jitterCount ? msOf(s.jitterSum / s.jitterCount) : null,
       jitterMaxMs: s.jitterCount ? msOf(s.jitterMax) : null,
       baseLatency: c?.baseLatency ?? null,

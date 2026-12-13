@@ -476,6 +476,7 @@ test("cues play through the voices and the files at their own times; none while 
   const r = out.report();
   assert.equal(r.played, 2);
   assert.deepEqual([out.stats.afterSum, out.last], [0, null], "a cue is not a frame's sound: not in the after-picture times nor the jitter");
+  assert.equal(r.afterPictureMeanMs, null, "cues alone give no after-picture time (#680 review)");
   // Suspended (a phone call): nothing is taken, and on resuming the cues
   // start afresh from the frame then, none of those passed meanwhile.
   ctx.state = "suspended";
