@@ -13,7 +13,9 @@ movie) and the psanim MCP server, whose tools are the skill's loop:
 | `start_render`, `render_status`, `render_result`, `cancel_render` | A render to `.mp4`, `.webm`, `.gif`, `.apng` or `.webp` (or, with `format`, alpha WebM, ProRes or lossless FFV1; `gif_colors` and `gif_dither` for a GIF; `no_sounds` leaves out the sounds the movie makes) as a background job, for films longer than one tool call. Needs `ffmpeg` on `PATH`. |
 
 Every movie tool takes the program as `source` (its text) or `path` (a
-file), with optional `params`, `seed` and `signals`.
+file), with optional `params`, `seed`, `signals` (CSV files) and `texts`
+(text signals for `textsignal` by name, as the command line's `--text
+NAME=VALUE`: `{"now.playing": "Maple Leaf Rag"}`).
 
 The server is `psanim mcp`, a command of the psanim binary itself (see
 "Design" below). Registered by hand it is
