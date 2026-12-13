@@ -483,11 +483,26 @@ struct Shared {
     stopped: Box<dyn Fn() -> bool + Send + Sync>,
     /// Set when the job is finished with: the watcher ends.
     done: AtomicBool,
+    /// The Job Object ffmpeg runs in (Windows), when the system made one:
+    /// what ffmpeg starts is in it too, so a kill reaches the real ffmpeg
+    /// when the one on PATH is a launcher that runs it (#495). Closing it
+    /// kills what is left.
+    #[cfg(windows)]
+    job: Option<crate::group::windows::Job>,
 }
 
 impl Shared {
     fn child(&self) -> std::sync::MutexGuard<'_, Child> {
         self.child.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Kill ffmpeg, and on Windows what it started. Does not reap it.
+    fn kill(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+        let _ = self.child().kill();
     }
 }
 
@@ -514,7 +529,7 @@ fn watch(shared: &Shared) {
         match seen {
             Some((w, since)) if w == write => {
                 if since.elapsed() >= STUCK {
-                    let _ = shared.child().kill();
+                    shared.kill();
                     return;
                 }
             }
@@ -532,6 +547,9 @@ impl FfmpegJob {
         stopped: Box<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<FfmpegJob, String> {
         let (log, log_file) = ffmpeg_log()?;
+        // Created suspended, and let run once it is in its job.
+        #[cfg(windows)]
+        crate::group::prepare_job(cmd);
         let mut child = match cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -544,12 +562,16 @@ impl FfmpegJob {
                 return Err(format!("cannot start ffmpeg: {e}"));
             }
         };
+        #[cfg(windows)]
+        let job = crate::group::job_or_none(&child);
         let stdin = child.stdin.take();
         let shared = Arc::new(Shared {
             child: Mutex::new(child),
             writes: AtomicU64::new(0),
             stopped,
             done: AtomicBool::new(false),
+            #[cfg(windows)]
+            job,
         });
         let mut job = FfmpegJob {
             shared: shared.clone(),
@@ -583,20 +605,20 @@ impl Drop for FfmpegJob {
         self.stop_watching();
         if !self.exited {
             // Closing the pipe ends ffmpeg by itself; kill it only if it
-            // does not (and a launcher that runs the real ffmpeg, as some
-            // Windows installs have, is not left holding the file).
+            // does not. On Windows the kill takes ffmpeg's job, so a
+            // launcher that runs the real ffmpeg, as some installs have,
+            // does not leave it holding the file (#495).
             drop(self.stdin.take());
             // The watcher is gone: nothing else locks the child now.
-            let mut child = self.shared.child();
             let patience = Instant::now();
             while patience.elapsed() < Duration::from_secs(3) {
-                if child.try_wait().map_or(true, |s| s.is_some()) {
+                if self.shared.child().try_wait().map_or(true, |s| s.is_some()) {
                     break;
                 }
                 std::thread::sleep(TICK);
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            self.shared.kill();
+            let _ = self.shared.child().wait();
             let _ = std::fs::remove_file(&self.log);
         }
     }
@@ -1142,6 +1164,58 @@ mod tests {
         assert!(shared.child().try_wait().unwrap().is_none());
         drop(Encoder::Ffmpeg(job));
         assert!(exits(&shared));
+    }
+
+    /// An ffmpeg on PATH that is a launcher (#495): cmd.exe stands in for
+    /// it, and the ping.exe it starts for the real ffmpeg, which outlives
+    /// a kill of cmd.exe alone (`group.rs` tests that) and never reads
+    /// its stdin.
+    #[cfg(windows)]
+    fn launcher() -> Command {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd.exe");
+        c.raw_arg("/d /c ping -n 120 127.0.0.1");
+        c
+    }
+
+    /// Wait, a bounded time, for process `pid` to be gone.
+    #[cfg(windows)]
+    fn gone(pid: &str) {
+        let started = Instant::now();
+        while crate::group::tests::running(pid) {
+            assert!(
+                started.elapsed() < Duration::from_secs(15),
+                "ping.exe {pid}, the launcher's child, outlived the kill"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// A job dropped before ffmpeg finished (a frame failed) kills what
+    /// the launcher started, not the launcher alone (#495).
+    #[cfg(windows)]
+    #[test]
+    fn dropping_the_job_kills_what_a_launcher_started() {
+        let job = FfmpegJob::spawn(&mut launcher(), None, Box::new(|| false)).unwrap();
+        let ping = crate::group::tests::ping_of(job.shared.child().id());
+        drop(Encoder::Ffmpeg(job));
+        gone(&ping);
+    }
+
+    /// The watcher's kill of a write that is not taken after Ctrl-C
+    /// reaches what the launcher started too (#495): the write ends, and
+    /// the real ffmpeg is gone before the job is dropped.
+    #[cfg(windows)]
+    #[test]
+    fn the_watchers_kill_reaches_what_a_launcher_started() {
+        let job = FfmpegJob::spawn(&mut launcher(), None, stop_after(2000)).unwrap();
+        let ping = crate::group::tests::ping_of(job.shared.child().id());
+        let mut enc = Encoder::Ffmpeg(job);
+        let frame = vec![0u8; 8 << 20];
+        let err = enc.write(&frame, Vec::new).unwrap_err();
+        assert!(err.contains("ffmpeg stopped accepting frames"), "{err}");
+        gone(&ping);
+        drop(enc);
     }
 
     #[test]

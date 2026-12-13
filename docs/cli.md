@@ -362,8 +362,14 @@ frame by frame once every frame is made, so a render that fails or is
 stopped leaves the old sequence, every frame of it, as it was. The move is
 not one step: a reader in the moment it takes, or a second run finishing
 into the same directory at the same moment, can see frames of both runs.
-Its frames are not flushed to the disk one by one (a full flush costs 4 to
-50 ms a file on macOS). While it renders, the new sequence sits beside the
+That is by design, not left to do (#495): a true swap would need the
+sequence in a directory of psanim's own (a rename cannot replace a
+directory that holds files, and other files in this one are left alone),
+or an exchanging rename that Linux and macOS each spell their own way
+and Windows lacks, and it matters only to two runs rendering into one
+directory at once. Its frames are not flushed to the disk one by one,
+also by design: a full flush costs 4 to 50 ms a file on macOS, and a
+sequence lost to a power cut is rendered again. While it renders, the new sequence sits beside the
 old one, so it needs room for both. Its frames are moved into the
 directory itself: an old frame that is a symlink is followed, but one that
 leads to a regular file on another filesystem fails. A target, or an old
@@ -400,6 +406,16 @@ and on Windows with Ctrl-Break sent to the render's process group
 process group alone, and the same handler takes both). A run killed outright (SIGKILL, a crash, power) can
 leave its `.psanim-*` file or directory behind; the number in its name is
 the process id, and it is safe to delete once that process is gone.
+psanim does not sweep them itself (#495): another run's live temporary
+file sits in the same directory, and telling a dead process from a live
+one by its id is not safe (ids are reused). On Windows, ffmpeg runs in
+a Job Object of its own, so a kill of ffmpeg (Ctrl-C, a failed frame)
+also ends what it started: when the `ffmpeg` on PATH is a launcher that
+runs the real one, the real one dies too and does not hold the
+temporary file open. Tested on Windows with `cmd.exe` running `ping` as
+the stand-in launcher and ffmpeg (`src/encode.rs`), not with a real
+launcher install; when the system will not make the job, ffmpeg runs
+without one and a kill reaches the launcher alone.
 ffmpeg's log is `psanim-ffmpeg-PID-N.log` in the system's
 temporary directory, removed when the render ends.
 
