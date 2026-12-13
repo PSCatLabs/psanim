@@ -353,6 +353,47 @@ await check("a widget's sounds start at their times, to the sample, at their pan
   return "onsets at samples " + hits.map((h) => h[0]).join(", ") + " (" + want.join(", ") + " wanted), left, centre, right";
 });
 
+// #637: a voice that gives way at 32, and stop, fade out over 10 ms rather
+// than cut, rendered by an OfflineAudioContext (nothing is heard): a 440 Hz
+// sine never steps by more than its own slope, and is exact 0 after.
+await check("a voice that gives way and stop fade out, never cut (#637)", async () => {
+  if (typeof OfflineAudioContext !== "function") return "NOT VERIFIED: no OfflineAudioContext";
+  const { SoundOut, MAX_VOICES, FADE, VOLUME } = await import("/web/sound-out.js");
+  const { voiceKey } = await import("/web/widget-core.js");
+  const rate = 48000, at = 0.1;
+  const sine = new Float32Array(rate);
+  for (let i = 0; i < rate; i++) sine[i] = 0.5 * Math.sin(2 * Math.PI * 440 * i / rate);
+  const D = 1 / 30;
+  const sound = (name, pan) => ({ t: 1 - D, name, opts: pan == null ? {} : { Pan: pan }, catchup: false });
+  async function run(act) {
+    const ctx = new OfflineAudioContext(2, rate * 0.3, rate);
+    const out = new SoundOut({ context: ctx, warn: () => {} });
+    await out.start();
+    out.addVoices({ epoch: 1, rate, list: [[voiceKey("sine", {}), sine], [voiceKey("zero", {}), new Float32Array(rate)]] });
+    // The sine first, so it is the first to give way; 31 silent voices besides.
+    out.play([sound("sine", -1), ...Array.from({ length: MAX_VOICES - 1 }, () => sound("zero", -1))], { frameTime: 1, interval: D, shown: 0 });
+    let when = null;
+    // The fades start at the first time not rendered yet: shownTime().
+    ctx.suspend(at).then(() => { when = out.shownTime(); act(out, ctx); ctx.resume(); });
+    const L = (await ctx.startRendering()).getChannelData(0);
+    const cut = Math.round(when * rate);
+    let step = 0;
+    for (let i = 1; i < L.length; i++) step = Math.max(step, Math.abs(L[i] - L[i - 1]));
+    let after = 0;
+    for (let i = cut + Math.ceil(FADE * rate) + 1; i < L.length; i++) after = Math.max(after, Math.abs(L[i]));
+    return { step, after, before: Math.abs(L[cut - 1]) };
+  }
+  const slope = VOLUME * 0.5 * 2 * Math.PI * 440 / rate;    // the sine's own largest step
+  const steal = await run((out, ctx) => out.play([sound("zero", -1)], { frameTime: 1, interval: D, shown: ctx.currentTime }));
+  const stop = await run((out) => out.stop());
+  for (const [name, r] of [["gave way", steal], ["stop", stop]]) {
+    ok(r.before > 0.05, name + ": the sine was sounding when it went (" + r.before + ")");
+    ok(r.step < 1.2 * slope, name + ": a step of " + r.step.toFixed(4) + ", over the sine's own " + slope.toFixed(4));
+    ok(r.after === 0, name + ": " + r.after + " after the fade, not 0");
+  }
+  return "largest step " + steal.step.toFixed(4) + " (gave way), " + stop.step.toFixed(4) + " (stop), the sine's own " + slope.toFixed(4) + "; exact 0 after";
+});
+
 await check("no uncaught errors in the page", async () => { ok(logs.length === 0, logs.join(" | ")); });
 
 fresh();

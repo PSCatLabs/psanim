@@ -25,7 +25,8 @@
 // sample in an OfflineAudioContext). Older than its frame by more than 0.25 s (or
 // one interval, when that is longer) it is dropped: a frame drawn on waking
 // runs many ticks at once. A catch-up sound (a replay) is never played. At
-// most 32 sound at once; a new one stops the one that started first.
+// most 32 sound at once; a new one stops the one that started first, fading
+// it out over 10 ms (#637: cut, it clicked), as `stop` fades the whole mix.
 //
 // Nothing is made or played before the context runs: a page may start
 // sound only after a user gesture (the browsers' autoplay rule), and the
@@ -38,6 +39,35 @@ import { voiceKey } from "./widget-core.js";
 export const STALE_AFTER = 0.25;
 /** At most this many sounds play at once. */
 export const MAX_VOICES = 32;
+/** How long a voice that gives way, and the mix on `stop`, take to fade
+ * out (seconds): as a change of volume, and the macOS host's mixer. */
+export const FADE = 0.01;
+
+/** A smootherstep from `from` down to 0, for setValueCurveAtTime, which
+ * joins its points with straight lines: at 129 points over 10 ms the
+ * corners between them are far below a straight fade's two. */
+export function fadeCurve(from, points = 129) {
+  const c = new Float32Array(points);
+  for (let i = 0; i < points; i++) {
+    const u = 1 - i / (points - 1);
+    c[i] = from * u * u * u * (10 + u * (6 * u - 15));
+  }
+  c[points - 1] = 0;
+  return c;
+}
+
+/** Fade `param` from `from` (its value at `at`) to 0 over FADE from `at`;
+ * false where the context cannot (a stand-in, an automation it refuses). */
+function fadeOut(param, at, from = param?.value) {
+  if (typeof param?.setValueCurveAtTime !== "function") return false;
+  try {
+    param.cancelScheduledValues?.(at);
+    param.setValueCurveAtTime(fadeCurve(from), at, FADE);
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** The widget's mix gain by default (the macOS host's default `volume`;
  * the widget's `volume` attribute sets it, widget.js DEFAULT_VOLUME). */
 export const VOLUME = 0.6;
@@ -104,6 +134,7 @@ export class SoundOut {
     this.voices = new Map();  // voice key -> AudioBuffer (what the engine sent)
     this.files = new Map();   // sound name -> URL (the `sounds` property)
     this.playing = [];        // [{ src, nodes, when }] oldest first
+    this.fading = new Set();  // voices that gave way, fading out (#637)
     this.warned = new Set();  // names already warned about
     this.stats = { played: 0, dropped: 0, afterSum: 0, afterMax: 0, jitterSum: 0, jitterMax: 0, jitterCount: 0 };
     this.logged = false;      // the latency was logged
@@ -131,6 +162,7 @@ export class SoundOut {
       this.ctx = this.given ?? audioContext();
       this.out = this.ctx.createGain();
       this.out.gain.value = this.volume;
+      this.glide = null;
       this.out.connect(this.ctx.destination);
       for (const url of this.files.values()) decodeFile(this.ctx, url, (m) => this.#warnOnce(url, m));
     }
@@ -150,9 +182,12 @@ export class SoundOut {
     const g = this.out?.gain;
     if (!g) return;
     if (typeof g.setTargetAtTime === "function" && this.running) {
-      g.cancelScheduledValues?.(this.ctx.currentTime);
-      g.setTargetAtTime(this.volume, this.ctx.currentTime, 0.01);
+      const t0 = this.ctx.currentTime;
+      g.cancelScheduledValues?.(t0);
+      g.setTargetAtTime(this.volume, t0, 0.01);
+      this.glide = { from: g.value, to: this.volume, t0 };
     } else {
+      this.glide = null;
       g.value = this.volume;
     }
   }
@@ -289,7 +324,7 @@ export class SoundOut {
     while (i > 0 && this.playing[i - 1].when > when) i--;
     if (i === 0 && this.playing.length >= MAX_VOICES) return false;
     while (this.playing.length >= MAX_VOICES) {
-      this.#end(this.playing.shift(), true);
+      this.#release(this.playing.shift());
       i--;
     }
     const src = ctx.createBufferSource();
@@ -301,7 +336,7 @@ export class SoundOut {
     src.connect(g);
     g.connect(p);
     p.connect(this.out);
-    const voice = { src, nodes: [src, g, p], when };
+    const voice = { src, gain: g.gain, nodes: [src, g, p], when };
     src.onended = () => {
       const k = this.playing.indexOf(voice);
       if (k >= 0) this.playing.splice(k, 1);
@@ -315,6 +350,26 @@ export class SoundOut {
     }
     this.playing.splice(Math.max(0, i), 0, voice);
     return true;
+  }
+
+  /** A voice that gave way: one sounding fades out over FADE, then stops;
+   * one not started yet stops at once (nothing to cut). */
+  #release(voice) {
+    // From the first time the audio thread has not rendered yet, as a
+    // sound's start: a fade at `currentTime` may already be past.
+    const now = this.shownTime();
+    if (!(voice.when < now) || !fadeOut(voice.gain, now)) {
+      this.#end(voice, true);
+      return;
+    }
+    this.fading.add(voice);
+    voice.src.onended = () => { this.fading.delete(voice); this.#end(voice, false); };
+    try {
+      voice.src.stop(now + FADE);
+    } catch {
+      this.fading.delete(voice);
+      this.#end(voice, true);
+    }
   }
 
   #end(voice, stop) {
@@ -353,10 +408,40 @@ export class SoundOut {
     };
   }
 
-  /** Stop every sound and let the context go (it is the page's, shared). */
+  /** Stop every sound and let the context go (it is the page's, shared).
+   * On a running context the mix fades out over FADE first, and each
+   * voice stops at its end (#637: cut, it clicked). */
   stop() {
-    for (const v of this.playing.splice(0)) this.#end(v, true);
-    try { this.out?.disconnect(); } catch { /* already */ }
+    const out = this.out;
+    const voices = this.playing.splice(0);
+    const now = this.shownTime();   // as #release: a time not rendered yet
+    // Those not started yet stop at once: nothing of them is heard.
+    const sounding = voices.filter((v) => v.when < now);
+    for (const v of voices) if (!(v.when < now)) this.#end(v, true);
+    // Those that gave way are still fading through the mix (Codex, PR
+    // #640): the mix stays connected until they end too. Their stop is
+    // already set, no later than the mix's fade ends.
+    const fading = [...this.fading];
+    this.fading.clear();
+    // A volume glide may still run: the fade starts from where it will be
+    // at `now` (Codex, PR #640: from the gain before it, it stepped).
+    const gl = this.glide;
+    const from = gl && now > gl.t0 ? gl.to + (gl.from - gl.to) * Math.exp(-(now - gl.t0) / 0.01) : out?.gain.value;
+    if (out && sounding.length + fading.length && this.running && fadeOut(out.gain, now, from)) {
+      let left = sounding.length + fading.length;
+      const gone = (v) => {
+        this.#end(v, false);
+        if (--left === 0) { try { out.disconnect(); } catch { /* already */ } }
+      };
+      for (const v of fading) v.src.onended = () => gone(v);
+      for (const v of sounding) {
+        v.src.onended = () => gone(v);
+        try { v.src.stop(now + FADE); } catch { v.src.onended = null; gone(v); }
+      }
+    } else {
+      for (const v of [...sounding, ...fading]) this.#end(v, true);
+      try { out?.disconnect(); } catch { /* already */ }
+    }
     this.out = null;
     this.ctx = null;
     this.voices.clear();
