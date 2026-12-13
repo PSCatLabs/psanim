@@ -62,18 +62,23 @@ final class Widget: NSObject, NSPopoverDelegate {
     private var filePollers: [FilePoller] = []
     private var events = EventLog()
     /// The widget's sound out (#476), when its config turns sound on; one
-    /// surface at a time sounds (`tick`). Muted from a menu, for the session.
+    /// surface at a time sounds (`tick`). Muted from a menu, remembered
+    /// across launches (`mutes`, #580).
     private var soundOut: SoundOut?
     /// Its OSC out (#478), when its config gives `sound.osc`: every sound
     /// played (or that would be, with `on` false) is sent there too.
     private var oscOut: OscOut?
     private(set) var muted = false
+    private let mutes: Mutes
     private var soundStats = SoundStats()
 
     /// `deskIndex`: this widget's place among the desktop widgets.
-    init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn) {
+    init(config: WidgetConfig, host: HostConfig, deskIndex: Int, positions: Positions, column: DefaultColumn,
+         mutes: Mutes)
+    {
         self.config = config
         self.host = host
+        self.mutes = mutes
         if config.place.contains(.menubar) {
             item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             bar = Surface(kind: .menubar, widget: config, host: host, heightPx: 36)
@@ -158,6 +163,10 @@ final class Widget: NSObject, NSPopoverDelegate {
             let o = OscOut(endpoint: endpoint, label: name)
             o.warn = { m in FileHandle.standardError.write(Data("psanim-menubar: \(name): \(m)\n".utf8)) }
             oscOut = o
+        }
+        if soundOut != nil || oscOut != nil, mutes.isMuted(config.name) {
+            muted = true
+            log("psanim-menubar: \(config.name): sound muted (remembered; Mute Sound in its menu turns it back on)")
         }
         buildPanel()
         if let bar {
@@ -265,15 +274,16 @@ final class Widget: NSObject, NSPopoverDelegate {
         pollers.forEach { $0.start() }
         systemPollers.forEach { $0.start() }
         filePollers.forEach { $0.start() }
-        // The sound out first: this process is then known to Core Audio
-        // when the output tap looks for it to leave out.
-        if !muted { startSound() }
         audioFeed?.start()
     }
 
     // MARK: sound
 
-    private func startSound() {
+    /// Start the sound out and the OSC out, unless muted. The app starts
+    /// every widget's before any feed, so this process is known to Core
+    /// Audio when an output tap looks for it to leave out (#580).
+    func startSound() {
+        guard !muted else { return }
         oscOut?.start()
         guard let out = soundOut, let why = out.start() else { return }
         FileHandle.standardError.write(Data("psanim-menubar: \(config.name): sound: \(why)\n".utf8))
@@ -306,6 +316,7 @@ final class Widget: NSObject, NSPopoverDelegate {
 
     @objc private func toggleMute() {
         muted.toggle()
+        mutes.set(config.name, muted: muted)
         if muted {
             soundOut?.stop()
             oscOut?.stop()
@@ -695,7 +706,7 @@ final class Widget: NSObject, NSPopoverDelegate {
             return " osc \(o.running ? "" : "(stopped) ")sent \(sent) failed \(failed)"
         } ?? ""
         let soundPart = soundOut.map { out -> String in
-            var part = "; \(out.running ? "" : "(stopped) ")\(soundStats.take())"
+            var part = "; \(out.running ? (out.idle ? "(idle) " : "") : "(stopped) ")\(soundStats.take())"
             // Where the mixer put them: on their sample, or late at a
             // buffer's start; and how far ahead of now a buffer is heard.
             if let (m, lead) = out.takeTiming(), m.onTime + m.late > 0 || m.hostTimed + m.guessed > 0 {
@@ -735,5 +746,30 @@ struct FileFeedState {
         self.config = config
         tracker = AgentTracker(slots: config.slots, window: config.window, stale: config.stale, settle: config.settle)
         clock = AgentClock(replay: config.replay)
+    }
+}
+
+/// The widgets muted from their menus, shared by every widget and written
+/// after each change (#580).
+final class Mutes {
+    private var store: MuteStore
+
+    init(url: URL) {
+        let (s, problem) = MuteStore.load(url)
+        store = s
+        if let problem { log("psanim-menubar: \(problem)") }
+    }
+
+    func isMuted(_ name: String) -> Bool { store.isMuted(name) }
+
+    func set(_ name: String, muted: Bool) {
+        guard store.isMuted(name) != muted else { return }
+        do {
+            if let problem = try store.set(name, muted: muted) {
+                log("psanim-menubar: \(problem); the old file is kept as \(store.backupURL.path)")
+            }
+        } catch {
+            log("psanim-menubar: cannot save \(store.url.path): \(error)")
+        }
     }
 }

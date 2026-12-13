@@ -539,6 +539,38 @@ public func resample(_ x: [Float], from: Double, to: Double) -> [Float] {
     return out
 }
 
+// MARK: idle
+
+/// When a sound out's engine pauses (#580): `after` seconds once the last
+/// voice handed to it is over. A running output keeps `coreaudiod`'s
+/// `PreventUserIdleSystemSleep` assertion, which a paused engine lets go;
+/// the price is the engine's start-up on the next sound (measured on its
+/// own: `start()` 26 ms, its first render 36 ms after).
+public struct SoundIdle: Equatable, Sendable {
+    /// Seconds with no voice sounding before the engine pauses.
+    public static let after: Double = 30
+
+    /// The host time the last voice handed over is over (its time, the
+    /// lead and its length), or when the engine last started.
+    public private(set) var busyUntil: Double
+
+    public init(now: Double) { busyUntil = now }
+
+    /// A voice sounds until `t`: never moves the time back.
+    public mutating func busy(until t: Double) {
+        if t.isFinite { busyUntil = max(busyUntil, t) }
+    }
+
+    /// The engine started again at `now`: busy from then.
+    public mutating func started(at now: Double) { busyUntil = now }
+
+    /// Whether the engine may pause at `now`.
+    public func idle(at now: Double, after: Double = Self.after) -> Bool { now >= busyUntil + after }
+
+    /// When to look again, from `now`: at least half a second away.
+    public func nextCheck(from now: Double, after: Double = Self.after) -> Double { max(0.5, busyUntil + after - now) }
+}
+
 // MARK: the engine
 
 /// One widget's sound out: its own AVAudioEngine (not the audio feed's,
@@ -547,6 +579,8 @@ public func resample(_ x: [Float], from: Double, to: Double) -> [Float] {
 /// a serial queue of its own, from the built-in voices (`voice`, the
 /// library's `psanim_voice`) or the config's files, and kept by name,
 /// options and rate. `start`, `stop` and `play` are called on the main thread.
+/// With no voice sounding for `SoundIdle.after` seconds the engine pauses
+/// (`idle`), and the next `play` starts it again (#580).
 public final class SoundOut: @unchecked Sendable {
     /// The samples of a built-in voice: name, options as JSON, rate; nil
     /// (and why) when it cannot be made.
@@ -592,6 +626,13 @@ public final class SoundOut: @unchecked Sendable {
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
     private var wanted = false
+    /// The engine is paused for want of sounds (it still counts as running).
+    public private(set) var idle = false
+    /// Bumped to cancel the idle check that is waiting.
+    private var idleCheck = 0
+    private let idleAfter: Double
+    /// Main thread and queue: when the last voice is over.
+    private let busy = OSAllocatedUnfairLock(initialState: SoundIdle(now: 0))
     // The queue's.
     private var mixer: SoundMixer?
     private var cache: [String: (buffer: VoiceBuffer, used: Int)] = [:]
@@ -607,10 +648,12 @@ public final class SoundOut: @unchecked Sendable {
     /// `lead`: a fixed time added to every sound's (a test's 0); nil, the
     /// mixer's measured `SoundMixer.lead`, so a sound handed over at once
     /// still starts on its own sample and every sound keeps its spacing.
+    /// `idleAfter`: seconds with no voice sounding before the engine pauses.
     public init(config: SoundConfig, files: [String: URL], label: String, voice: @escaping VoiceMaker,
-                clock: @escaping Clock, lead: Double? = nil)
+                clock: @escaping Clock, lead: Double? = nil, idleAfter: Double = SoundIdle.after)
     {
         self.fixedLead = lead
+        self.idleAfter = idleAfter
         self.config = config
         self.files = files
         self.voice = voice
@@ -618,6 +661,7 @@ public final class SoundOut: @unchecked Sendable {
         queue = DispatchQueue(label: "psanim.sound.\(label)", qos: .userInteractive)
     }
 
+    /// Started and not stopped, paused for idleness or not.
     public var running: Bool { engine != nil }
 
     /// Start on the default output; nil once it runs, else why not.
@@ -663,6 +707,10 @@ public final class SoundOut: @unchecked Sendable {
             return "the sound engine did not start: \(error.localizedDescription)"
         }
         self.engine = engine
+        idle = false
+        let now = Self.hostNow()
+        busy.withLock { $0.started(at: now) }
+        scheduleIdleCheck()
         // Another output chosen, headphones in: start again on it (at its rate).
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
@@ -707,7 +755,44 @@ public final class SoundOut: @unchecked Sendable {
         queue.sync { self.mixer = nil }
     }
 
+    /// Look again once the last voice has been over `idleAfter` seconds:
+    /// pause the engine then, unless a voice came meanwhile.
+    private func scheduleIdleCheck() {
+        idleCheck += 1
+        let mine = idleCheck
+        let wait = busy.withLock { $0.nextCheck(from: Self.hostNow(), after: idleAfter) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, mine == self.idleCheck, let engine = self.engine, !self.idle else { return }
+            let after = self.idleAfter
+            if self.busy.withLock({ $0.idle(at: Self.hostNow(), after: after) }) {
+                engine.pause()
+                self.idle = true
+            } else {
+                self.scheduleIdleCheck()
+            }
+        }
+    }
+
+    /// Start a paused engine again; one that will not (its output went
+    /// away meanwhile) is made afresh.
+    private func wake() {
+        guard idle, let engine else { return }
+        idle = false
+        do {
+            try engine.start()
+            let now = Self.hostNow()
+            busy.withLock { $0.started(at: now) }
+            scheduleIdleCheck()
+        } catch {
+            warn("the sound engine did not start again: \(error.localizedDescription); starting afresh")
+            halt()
+            if let why = start() { warn(why) }
+        }
+    }
+
     private func halt() {
+        idleCheck += 1
+        idle = false
         if let o = observer { NotificationCenter.default.removeObserver(o) }
         observer = nil
         engine?.stop()
@@ -725,15 +810,24 @@ public final class SoundOut: @unchecked Sendable {
     /// the queue; a voice not ready by its time starts as soon as it is.
     public func play(_ sounds: [(SoundEvent, Double)]) {
         guard !sounds.isEmpty else { return }
+        // Started before the voices are handed over, so none waits in a
+        // paused mixer; busy until the last starts, until the queue knows
+        // how long each lasts.
+        if idle { wake() }
+        if let last = sounds.map(\.1).max() { busy.withLock { $0.busy(until: last) } }
         queue.async { [self] in
             guard let mixer else { return }
             mixer.collect()
             let lead = fixedLead ?? mixer.lead
             leadUsed = lead
+            var over = -Double.infinity
             for (s, at) in sounds {
                 guard let (buffer, gain) = buffer(for: s, rate: mixer.rate) else { continue }
                 mixer.schedule(buffer, at: at + lead, gain: gain, pan: s.pan)
+                over = max(over, at + lead + Double(buffer.count) / mixer.rate)
             }
+            let end = over
+            busy.withLock { $0.busy(until: end) }
         }
     }
 

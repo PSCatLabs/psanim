@@ -83,7 +83,7 @@ The panel has a Quit button. Other flags:
 | `--full-screen NAME` | Opens that widget full screen at launch ("Full screen" below). |
 | `--screen N` | With `--full-screen`: on the Nth display in `NSScreen.screens` (1, the default, is the display with the menu bar). |
 | `--full-screen-native` | Diagnostics. Renders full screen at the window's whole pixel size (at most 4096 a side), never lowered for slow frames. |
-| `--positions FILE` | Where desktop widgets' positions, sizes and locks are kept (default `~/Library/Application Support/psanim/desktop-widgets.json`). For trying a config without moving the widgets you use. |
+| `--positions FILE` | Where desktop widgets' positions, sizes and locks are kept (default `~/Library/Application Support/psanim/desktop-widgets.json`), and beside it, in `sound-muted.json`, the widgets muted from their menus. For trying a config without moving the widgets you use. |
 
 ## The config file
 
@@ -880,10 +880,25 @@ and right in turn, each with a flash of its dot and of a wide bar.
   output's rate, with one `AVAudioSourceNode` that runs a `SoundMixer`.
   It starts with the feeds (unless muted) and stops with them (sleep, a
   lock), on **Mute Sound** (the menu-bar item's menu and the desktop
-  window's; for the session) and at quit. A change of output device
+  window's) and at quit. A change of output device
   starts it again on the new one; with no output to start on, it tries
-  again every 3 s. It starts before the widget's audio feed, so the
-  output tap finds this process to leave out.
+  again every 3 s. Every widget's sound out starts before any widget's
+  feeds (at launch and on waking), so an output tap finds this process
+  to leave out (#580).
+- **Idle** (#580). 30 s after the last voice is over the engine pauses
+  (`AVAudioEngine.pause`), and the next sound starts it again;
+  `--stats` says `(idle)` meanwhile. A running output keeps a
+  `PreventUserIdleSystemSleep` assertion in `coreaudiod`; a paused
+  engine lets it go. The price is the start-up on the sound that wakes
+  it, which may start late (whole, as any late voice). `SoundIdle` in
+  `Sound.swift`.
+- **Mute Sound is remembered** (#580) across launches, by widget name,
+  in `sound-muted.json` beside the positions file
+  (`~/Library/Application Support/psanim/`, or beside `--positions
+  FILE`), written as the positions are (read again, merged and replaced
+  holding `sound-muted.json.lock`; an unreadable file is kept as
+  `sound-muted.json.bak`). A widget that starts muted says so once on
+  stderr; Mute Sound again turns it back on.
 - **Which surface sounds.** One a widget: the full-screen window if
   open, else the open panel, else the desktop window if not hidden. The
   menu bar's picture never does. Only that surface reads
@@ -1008,8 +1023,18 @@ and right in turn, each with a flash of its dot and of a wide bar.
 - While the sound out ran (in a `--timer` run, which ignores lock and
   sleep), `coreaudiod` held a `PreventUserIdleSystemSleep` assertion for
   the speakers (`pmset -g assertions`). The app stops the engine with
-  the feeds on a lock, display sleep or system sleep, and on Mute Sound;
-  whether a running widget keeps an idle Mac awake was not checked.
+  the feeds on a lock, display sleep or system sleep, and on Mute Sound,
+  and pauses it when idle (above). A standalone probe (not the app: an
+  `AVAudioEngine` whose only source renders zeros, its main mixer at
+  volume 0, Mac mini speakers at 48 kHz, #580) saw the assertion while
+  it ran, none 3 s after `pause()` or `stop()`, `start()` after a pause
+  take 26 ms on the calling thread and the first render come 36 ms
+  after the call (three tries each). The same probe found this
+  process's Core Audio process object (the one an output tap leaves
+  out) before it made any engine: asking for it is itself a call to
+  Core Audio. The app's idle pause was not run with sound on (only the
+  owner runs sound), and whether a widget keeps an idle Mac awake
+  through a whole idle-sleep timeout was not waited out.
 
 **The owner's check** (sound plays out loud, so a person runs it):
 
@@ -1021,6 +1046,9 @@ and right in turn, each with a flash of its dot and of a wide bar.
    second.
 2. Right-click it: **Mute Sound** silences it (`(stopped)` on stderr);
    again turns it back on. The menu-bar item's menu has the same item.
+   Mute it, quit (Control-C) and start it again: it starts muted, says
+   `sound muted (remembered; ...)` on stderr, and makes no sound until
+   Mute Sound is chosen again. Unmute it before going on.
 3. Open its panel from the menu: the panel sounds, the floating window
    no longer does (one tick a beat, not two). Full Screen: the same.
 4. The delay: film the screen and the speaker with a phone at 240 fps
@@ -1030,7 +1058,16 @@ and right in turn, each with a flash of its dot and of a wide bar.
    picture.
 5. Feedback: add `"signals": { "audio": { "feed": "audio", "source": "output" } }`
    to the widget, play music, and check that the ticks do not show as
-   onsets (`--stats` audio rows; a visualizer beside it).
+   onsets (`--stats` audio rows; a visualizer beside it). Then the same
+   with the sound out started after the tap: Mute Sound, quit, start it
+   again (it starts muted, the tap opens), unmute it, and check the ticks
+   still do not show as onsets.
+6. Idle (#580): with the metronome running, choose **Hide** in its
+   window's menu (no surface sounds then; the menu bar's never does).
+   30 s later `--stats` shows `(idle)` and
+   `pmset -g assertions | grep coreaudiod` prints nothing (with no other
+   app playing). **Show Hidden Widgets** in the menu-bar item's menu: the ticks
+   come back (the first may be a little late) and so does the assertion.
 
 ## How it works
 
@@ -1596,9 +1633,9 @@ Xcode; Swift Testing ships with them), one external display at scale
   to the ear and to a camera (the acoustic delay), Mute Sound, the panel
   taking over from the desktop window, a device change, and the tap
   leaving the app's own sounds out were none of them heard or seen. The
-  owner's steps are in "Sound out". Not built: `/Cues` (#194), an idle
-  stop of the engine (it holds a sleep assertion while it runs), the
-  mute remembered across launches.
+  owner's steps are in "Sound out". Not built: `/Cues` (#194). The idle
+  pause and the remembered mute (#580) are tested offline (the rule and
+  the file), not run with sound on.
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at
   on an unlocked screen, so these are untested: the clock's legibility on
