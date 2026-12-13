@@ -7,7 +7,10 @@
 % places that: "scale about its own centre" needs no anchor from you.
 % While a thing is fully in place it is drawn directly, at no cost.
 %
-% A motion is given as /name, [/name seconds] or [/name seconds /easing].
+% A motion is given as /name, [/name seconds] or [/name seconds /easing], or
+% as << /Motion /name /Seconds s /Ease /easing /Box [x y w h] >>: with /Box,
+% the drawing's resting box in the current coordinates, the pose is applied
+% to the coordinates instead (vector, in the drawing's own axes; #37).
 %
 %   spec { ... } entering         arrive at the start of the current time scope
 %   spec { ... } leaving          depart at its end
@@ -41,7 +44,7 @@
   } if
 } bind def
 
-% proc u /name .domotion
+% proc u /name|dict .domotion      measured and placed as a layer
 /.domotion {
   dup motions exch known { motions exch get 1 index exch exec } if
   .motionbegin
@@ -50,10 +53,80 @@
   } ifelse
 } bind def
 
-/motion     { 3 1 roll .motionspec .domotion } bind def          % u spec proc
-/entering   { exch .enterspec .domotion } bind def               % spec proc
-/leaving    { exch .leavespec .domotion } bind def               % spec proc
-/emphasized { 3 1 roll .emphspec .domotion } bind def            % t spec proc
+% A motion given its box, << /Motion /name ... /Box [x y w h] >> (#37), is a
+% change of coordinates: the pose is applied in the box's own space (its
+% units, its axes), so the drawing stays vector while it moves and "up" is
+% the drawing's up under a rotation. A mask or a wipe is a clip (a
+% feathered one a softclip, on layers); only a pose with an opacity below
+% 1 or a blur still takes a layer, at rest (unmoved), for that alone. The
+% body leaves the graphics state as it would at rest (but for a clip of
+% its own under a mask or wipe, which cliprestore ends with the motion's):
+% its own relative changes of coordinates stay, and its current
+% point is where it would be at rest. It starts from the current point,
+% moved with it, so `show` at the current point moves.
+% x y w h .vmrect -    a rectangle as the current path
+/.vmrect { newpath 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath } bind def
+% MCinv C .vmafter -   undo the pose's change of coordinates, keeping the body's
+/.vmafter {
+  mark { currentpoint } stopped { cleartomark null } { 2 array astore exch pop } ifelse
+  3 1 roll
+  matrix currentmatrix 3 -1 roll matrix concatmatrix
+  exch matrix concatmatrix setmatrix
+  dup null eq { pop } { aload pop moveto } ifelse
+} bind def
+% proc u dict .vmlayer -   the opacity and blur, on a layer placed where it is
+/.vmlayer {
+  .motionbegin
+  dup 0 eq { pop pop } {
+    1 eq { exec } { .motionclip exec .motionend } ifelse
+  } ifelse
+} bind def
+% proc matrix mask wipe feather alpha blur .vmotionplay -
+/.vmotionplay {
+  12 dict begin
+    /vm-r exch def /vm-a exch def /vm-f exch def /vm-w exch def /vm-k exch def
+    /vm-m exch def /vm-b exch def
+    % the current point the body starts from, moved with it: set first
+    % thing in the body, after every clip and soft edge has used the path
+    /vm-p mark { currentpoint } stopped { cleartomark null } { 2 array astore exch pop } ifelse def
+    vm-p null ne { /vm-b [ vm-p aload pop /moveto cvx /vm-b load /exec cvx ] cvx def } if
+    % what still needs a layer, opened at rest inside the change of coordinates
+    vm-a 0.998 lt vm-r 0.001 ge or {
+      /vm-b [ /vm-b load 1 << /alpha vm-a /blur vm-r >> /.vmlayer cvx ] cvx def
+    } if
+    /vm-soft vm-w null ne vm-f 0 gt and def
+    vm-soft { /vm-b [ vm-w aload pop /.vmrect cvx vm-f /vm-b load /softclip cvx ] cvx def } if
+    /vm-clip vm-k null ne vm-w null ne vm-soft not and or def
+    /vm-c matrix currentmatrix def
+    /vm-i vm-m vm-c matrix concatmatrix matrix invertmatrix def
+    [
+      vm-clip { /clipsave cvx } if
+      vm-k null ne { vm-k aload pop /rectclip cvx } if
+      vm-m /concat cvx
+      vm-w null ne vm-soft not and { vm-w aload pop /rectclip cvx } if
+      /vm-b load /exec cvx
+      vm-i vm-c /.vmafter cvx
+      vm-clip { /cliprestore cvx } if
+    ] cvx
+  end                                % the body runs with no dictionary open
+  exec
+} bind def
+% proc u /name|dict box .domotion?    with a box, by a change of coordinates
+/.domotion? {
+  dup null eq { pop .domotion } {
+    3 1 roll
+    dup motions exch known { motions exch get 1 index exch exec } if
+    3 -1 roll unitscale .motionpose
+    dup 0 eq { pop pop } {
+      1 eq { exec } { .vmotionplay } ifelse
+    } ifelse
+  } ifelse
+} bind def
+
+/motion     { 3 1 roll .motionspec .domotion? } bind def         % u spec proc
+/entering   { exch .enterspec .domotion? } bind def              % spec proc
+/leaving    { exch .leavespec .domotion? } bind def              % spec proc
+/emphasized { 3 1 roll .emphspec .domotion? } bind def           % t spec proc
 /enters     { [ 3 1 roll /entering cvx ] cvx after } bind def    % t spec proc
 /leaves     { [ 3 1 roll /leaving cvx ] cvx before } bind def    % t spec proc
 % specin specout proc staged     arrive at the start of the current time
