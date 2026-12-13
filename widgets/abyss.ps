@@ -315,15 +315,15 @@
   0.3 0.04 0.08 setrgbcolor 0.8 setlinewidth               % where mantle meets head
   newpath -15 9 moveto -6 13 6 13 15 9 curveto stroke
   fl { 1 0.75 0.75 setrgbcolor 1.2 setlinewidth newpath 0 0 kr 0.5 add 0 360 arc stroke } if
-  [-8 8] { /ex exch def                                   % the eyes: a glow, gold, a bar of a pupil
+  [-8 8] { /ex exch def                                   % the eyes, wide open: a glow, gold, a slit of a pupil
     1 0.6 0.3 setrgbcolor 0.2 lg 0.3 mul add fade mul setalpha ex -1 7.5 0 360 arc fill fade setalpha
-    0.3 0.04 0.08 setrgbcolor ex -0.4 5.4 0 360 arc fill
-    1 0.82 0.35 setrgbcolor ex -1 4.4 0 360 arc fill
-    0.05 0.02 0.04 setrgbcolor ex 3 sub -1.8 6 1.6 rectfill
-    1 1 0.9 setrgbcolor ex 1.6 sub 0.6 0.9 0 360 arc fill } forall
-  0.3 0.04 0.08 setrgbcolor 1.4 setlinewidth               % brows, frowning
-  newpath -14 4.5 moveto -10 7.3 -6 7.3 -3 5 curveto stroke
-  newpath 14 4.5 moveto 10 7.3 6 7.3 3 5 curveto stroke
+    0.3 0.04 0.08 setrgbcolor ex -1 5.6 0 360 arc fill
+    1 0.82 0.35 setrgbcolor ex -1 4.6 0 360 arc fill
+    0.05 0.02 0.04 setrgbcolor gsave ex -1 translate 0.32 1 scale newpath 0 0 3.6 0 360 arc fill grestore
+    1 1 0.9 setrgbcolor ex 1.9 sub 1.1 1 0 360 arc fill } forall
+  0.3 0.04 0.08 setrgbcolor 1.4 setlinewidth 1 setlinecap   % brows, slanting down to a scowl, clear of the eyes
+  newpath -15 8.6 moveto -11 9.4 -6.5 8.6 -3 6.4 curveto stroke
+  newpath 15 8.6 moveto 11 9.4 6.5 8.6 3 6.4 curveto stroke
 } def
 
 /feature {                                                % m -> the king, his health and level
