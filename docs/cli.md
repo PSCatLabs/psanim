@@ -236,8 +236,12 @@ psanim render cues.ps --sounds sounds.json -o cues.mp4         # your own files 
   so one map serves the film and the widget. Each file named is checked
   when the render starts (a usage error if one is not there), and the
   files the cues name are read then too (one ffmpeg cannot read is a
-  usage error before the first frame; one only a step names is read after
-  the last). A file is read with ffmpeg (any format it reads): its first 10 s,
+  usage error before the first frame). The rest, which only a step's
+  `sound` may name, are probed then (for a movie with a step; a pure
+  movie has none), so one ffprobe finds no audio in is a usage error
+  before the first frame as well, even if no step names it; they are read
+  after the last frame, so one that ffprobe passes but ffmpeg cannot
+  decode still stops the render there. A file is read with ffmpeg (any format it reads): its first 10 s,
   as one channel, the mean of its channels (as the macOS host plays it),
   and placed and panned as a voice is. A file cut at 10 s fades out over
   its last 50 ms. Of the sound's options only `/Gain` and `/Pan` apply to

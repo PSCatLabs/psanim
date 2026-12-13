@@ -849,9 +849,14 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         })?;
     // The files the cues name are read now, so one ffmpeg cannot read
     // fails before the first frame, as a soundtrack does; those a step
-    // names are read once the frames are done.
+    // names are read once the frames are done, and probed now, so one
+    // ffmpeg cannot read fails before the first frame too. A pure movie
+    // has no step to name them.
     if with_sound && !no_sounds {
         sounds.load_files(&interrupt::caught).map_err(usage)?;
+        if meta.mode != psanim::Mode::Pure {
+            sounds.probe_files(&interrupt::caught).map_err(usage)?;
+        }
     }
     let place = {
         let (start, fps, tick_rate) = (first as f64 / meta.fps, meta.fps, meta.tick_rate);

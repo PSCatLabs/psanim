@@ -183,9 +183,10 @@ export function clearHits(engine, tracks) {
  * would be the picture already on the canvas (it read no clock, or the
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
- * `sound` ({ rate, epoch, files }, from a widget whose sound plays:
+ * `sound` ({ rate, epoch, files, cues }, from a widget whose sound plays:
  * sound-out.js `request`) asks for the samples of the built-in voices its
- * fresh sounds need (`voicesFor`), returned as `voices`.
+ * fresh sounds and the cues it took (`/Cues`, #194) need (`voicesFor`),
+ * returned as `voices`, on a frame slept through too when it took cues.
  */
 export function drawFrame(engine, ctx, at, signals, readings = [], audio = null, texts = [], sound = null) {
   if (audio) {
@@ -197,7 +198,12 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   for (const [name, t, value] of readings) engine.recordSignal(name, t, value);
   for (const [name, value] of signals) engine.setSignal(name, value);
   for (const [name, text] of texts) engine.setText(name, text);
-  if (engine.unchanged(at)) return { ms: 0, steps: 0, slept: true, printed: "", sounds: [] };
+  if (engine.unchanged(at)) {
+    const slept = { ms: 0, steps: 0, slept: true, printed: "", sounds: [] };
+    // The page still plays the cues the frame took (#194): their voices.
+    if (sound?.cues?.length) slept.voices = voicesFor(engine, sound.cues, sound);
+    return slept;
+  }
   const started = performance.now();
   let frame;
   try {
@@ -212,7 +218,7 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   ctx.putImageData(new ImageData(frame.data, frame.width, frame.height), 0, 0);
   const sounds = engine.takeSounds();
   const out = { ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted(), sounds };
-  if (sound) out.voices = voicesFor(engine, sounds, sound);
+  if (sound) out.voices = voicesFor(engine, sound.cues?.length ? [...sounds, ...sound.cues] : sounds, sound);
   const words = engine.frameText?.() ?? "";
   if (words !== shownText.get(engine)) {
     shownText.set(engine, words);

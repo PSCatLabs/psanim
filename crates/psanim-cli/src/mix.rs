@@ -357,6 +357,23 @@ impl Mix {
         Ok(())
     }
 
+    /// Check with ffprobe that ffmpeg can read each of the map's files not
+    /// decoded yet (those only a step's `sound` may name: [`Mix::load_files`]
+    /// decodes them once the frames are done), so a file it cannot read
+    /// stops the render before its first frame. Polls `stopped` (Ctrl-C).
+    pub fn probe_files(&self, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+        for (name, e) in &self.map.entries {
+            if self.files.contains_key(name) {
+                continue;
+            }
+            if stopped() {
+                return Err("interrupted while ffprobe read the --sounds map's files".into());
+            }
+            crate::encode::probe_mono(&e.file).map_err(|m| format!("--sounds /{name}: {m}"))?;
+        }
+        Ok(())
+    }
+
     /// Keep a map name's decoded samples, scaled by its gain and faded out
     /// if [`FILE_SECONDS`] cut them.
     fn set_file(&mut self, name: &str, x: &mut Vec<f32>, gain: f64) {

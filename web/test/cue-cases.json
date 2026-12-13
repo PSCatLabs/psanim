@@ -1,0 +1,79 @@
+{
+  "about": "Which cues (`/Cues`, #194) each frame takes: one table for the page's CueSchedule (web/sound-out.js, web/test/sound.test.mjs) and the macOS host's (Sound.swift, SoundTests.swift). Each frame is [u, [\"name@at\", ...]]: its time on the movie's unwrapped clock and the cues it takes, each with its place on that clock. The cue at 1 is at the duration, so it is never heard.",
+  "cues": [
+    { "t": 0.875, "name": "c", "opts": {} },
+    { "t": 0, "name": "a", "opts": {} },
+    { "t": 0.1875, "name": "d", "opts": { "Gain": 0.5 } },
+    { "t": 0.5, "name": "b", "opts": {} },
+    { "t": 1, "name": "never", "opts": {} }
+  ],
+  "duration": 1,
+  "cases": [
+    {
+      "what": "a loop takes each cue once a round, by the frame before it, the cue at 0 included",
+      "loop": true,
+      "interval": 0.25,
+      "frames": [
+        [0, ["a@0", "d@0.1875"]],
+        [0.25, ["b@0.5"]],
+        [0.5, []],
+        [0.75, ["c@0.875", "a@1"]],
+        [1, ["d@1.1875"]],
+        [1.25, ["b@1.5"]]
+      ]
+    },
+    {
+      "what": "the same frame drawn again takes none",
+      "loop": true,
+      "interval": 0.25,
+      "frames": [
+        [0, ["a@0", "d@0.1875"]],
+        [0, []],
+        [0.25, ["b@0.5"]]
+      ]
+    },
+    {
+      "what": "a step forward of more than an interval and 0.25 s (waking) takes none already past; a step back starts afresh",
+      "loop": true,
+      "interval": 0.25,
+      "frames": [
+        [0, ["a@0", "d@0.1875"]],
+        [3.5, ["b@3.5"]],
+        [3.75, ["c@3.875", "a@4"]],
+        [2, ["a@2", "d@2.1875"]]
+      ]
+    },
+    {
+      "what": "a held movie takes each cue once, and none at its end",
+      "loop": false,
+      "interval": 0.25,
+      "frames": [
+        [0, ["a@0", "d@0.1875"]],
+        [0.25, ["b@0.5"]],
+        [0.5, []],
+        [0.75, ["c@0.875"]],
+        [0.999999, []],
+        [0.999999, []]
+      ]
+    },
+    {
+      "what": "a slow movie's frame a little late (under 0.25 s past its interval) takes the cues it passed, played at once",
+      "loop": true,
+      "interval": 1,
+      "frames": [
+        [0, ["a@0", "d@0.1875", "b@0.5", "c@0.875", "a@1"]],
+        [1.25, ["d@1.1875", "b@1.5", "c@1.875", "a@2", "d@2.1875"]]
+      ]
+    },
+    {
+      "what": "a frame late by less than 0.25 s takes the cues it passed",
+      "loop": false,
+      "interval": 0.125,
+      "frames": [
+        [0, ["a@0"]],
+        [0.25, ["d@0.1875"]],
+        [0.375, ["b@0.5"]]
+      ]
+    }
+  ]
+}
