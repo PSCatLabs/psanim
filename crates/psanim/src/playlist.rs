@@ -363,10 +363,9 @@ mod tests {
         for start in [0.0, 1.0 * DAY + 11.75 * 3600.0, 6.0 * DAY + 23.9 * 3600.0] {
             let mut t = 0.0;
             let mut n = 0;
-            let mut last = None;
             // Round by round: each starts where the one before ended, and
             // the last ends at the period.
-            loop {
+            let last = loop {
                 // Just after the hand-over: exactly at it, rounding may
                 // land on either side.
                 let r = solve(&s, start, WEEK, t + 1e-6).unwrap();
@@ -377,12 +376,10 @@ mod tests {
                 t = r.start + r.len;
                 n += 1;
                 if r.wrap {
-                    last = Some(r);
-                    break;
+                    break r;
                 }
                 assert!(r.len > 0.0 && n < 200_000);
-            }
-            let last = last.unwrap();
+            };
             assert!((t - WEEK).abs() < 1e-6, "the last round ends at {t}");
             assert!(last.len > 0.0 && last.len <= 13.3 + 9.7 + 1e-9);
             // It hands over to the week's first round, and time wraps to it.
