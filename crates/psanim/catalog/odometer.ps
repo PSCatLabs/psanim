@@ -106,26 +106,16 @@ nw 1 sub -1 0 { /k exch def
     } if
   } for
 } def
-/blurstep wh 0.6 mul ceiling cvi 8 max 48 min def   % samples across a unit of travel: one every 1.5 units of the wheel's height
-/blurred-wheel { % k: wheel k averaged over the numbers it showed since the last frame
+/blurred-wheel { % k: wheel k averaged over the turn it made since the last frame
   /bk exch def
-  % the turns the samples put the wheel at, each once with how many samples did
-  /bps ws length array def /bws ws length array def /bm 0 def
-  ws { bk wpos /bp exch def /bf false def
-    0 1 bm 1 sub { /bi exch def
-      bf not { bps bi get bp eq { bws bi bws bi get 1 add put /bf true def } if } if
-    } for
-    bf not { bps bm bp put bws bm 1 put /bm bm 1 add def } if
-  } forall
-  % a wheel that did not turn is drawn once, crisp
-  bm 1 eq { bps 0 get 1 digits } {
-    /bsum 0 def
-    0 1 bm 1 sub { /bi exch def
+  va bk wpos /pa exch def vn bk wpos /pb exch def
+  pa pb eq { pb 1 digits } {                   % a wheel that did not turn is drawn once, crisp
+    pa pb samples /bps exch def
+    0 1 bps length 1 sub { /bi exch def
       bps bi get /bp exch def
-      /bsum bsum bws bi get add def
-      bws bi get bsum div /bal exch def        % a running average, each turn weighed by its samples
+      1 bi 1 add div /bal exch def             % a running average: sample i is 1/(i+1) of the picture
       bi 0 gt {
-        % the face where this turn has no digit, at the same weight
+        % the face where this sample has no digit, at the same weight
         newpath wx wy moveto ww 0 rlineto 0 wh rlineto ww neg 0 rlineto closepath
         bp glyphs
         dtenth { ink } { face } ifelse aload pop setrgbcolor bal setalpha eofill
@@ -135,23 +125,23 @@ nw 1 sub -1 0 { /k exch def
     1 setalpha
   } ifelse
 } def
-/samples { % wa wb -> the numbers the frame shows, from wb back towards wa
+/samples { % pa pb -> the turns to average, from pb back towards pa
   /sb exch def /sa exch def
   sb sa sub /st exch def
   st abs blurstep mul ceiling cvi 1 max blurstep min /sn exch def
   [ 0 1 sn 1 sub { sn div /su exch def
-      % within a unit the samples are spaced evenly; past one, each still takes its
-      % own phase of a unit, and its whole part is spread over the travel
+      % within a digit the samples are spaced evenly; past one, each still takes its
+      % own phase of a digit, and its whole part is spread over the turn
       st abs 1 le { su st mul } { su su st abs mul floor add st 0 lt { neg } if } ifelse
-      sb exch sub cap fmod dup 0 lt { cap add } if
+      sb exch sub
   } for ]
 } def
 /shade { % darkness at the top and bottom of the window, where the drum turns away
-  0 setgray /sb wh 0.035 mul def
-  0 1 11 { /bi exch def
-    1 bi 12 div sub dup mul 0.6 mul setalpha
-    wx wy wh add bi 1 add sb mul sub ww sb 0.6 add rectfill
-    wx wy bi sb mul add ww sb 0.6 add rectfill
+  0 setgray /sb wh 0.014 mul def
+  0 1 29 { /bi exch def
+    1 bi 30 div sub dup mul 0.6 mul setalpha
+    wx wy wh add bi 1 add sb mul sub ww sb 0.3 add rectfill
+    wx wy bi sb mul add ww sb 0.3 add rectfill
   } for
 } def
 /wheelat { % k: draw wheel k, blurred along the turn it made since the last frame
@@ -170,7 +160,9 @@ nw 1 sub -1 0 { /k exch def
   /vn now numat scaled def
   /va now dt sub 0 max numat scaled def
   /cap 10 nw exp def
-  /ws va vn samples def
+  /vn vn cap fmod def /va va cap fmod def
+  % samples across a digit of turn: one every pixel and a half of the wheel's travel
+  0 wh 0.9 mul dtransform dup mul exch dup mul add sqrt 1.5 div ceiling cvi 8 max 96 min /blurstep exch def
   housing aload pop setrgbcolor
   newpath 10 0 moveto bw 0 bw bh 10 arcto 4 { pop } repeat bw bh 0 bh 10 arcto 4 { pop } repeat 0 bh 0 0 10 arcto 4 { pop } repeat 0 0 bw 0 10 arcto 4 { pop } repeat closepath fill
   0 setgray 0.5 setalpha pad wh gap 2 mul add pad add 1 sub bw pad 2 mul sub 1 rectfill
