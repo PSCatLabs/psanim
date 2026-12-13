@@ -543,14 +543,16 @@ fn chime(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
 }
 
 fn tone(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
-    // cue_demo.py: sin(2πft)·min(1, t/0.01)·min(1, (len − t)/0.04).
+    // cue_demo.py: sin(2πft)·min(1, t/0.01)·min(1, (len − t)/0.04), but
+    // the attack and the release turn on a smootherstep, as `glide`'s do
+    // (#628): a straight ramp's corner is a faint broadband tick.
     let n = samples(sr, length);
     let rise = (length * 0.25).min(0.01);
     let release = samples(sr, (length * 0.25).min(0.04));
     (0..n)
         .map(|i| {
             let t = i as f64 / sr;
-            sin2pi(pitch * t) * attack(i, sr, rise) * fade_out(i, n, release)
+            sin2pi(pitch * t) * smoother(attack(i, sr, rise)) * smoother(fade_out(i, n, release))
         })
         .collect()
 }
@@ -634,12 +636,14 @@ fn fade_out(i: usize, n: usize, len: usize) -> f64 {
 }
 
 /// Every voice ends on an exact 0 over its last 2 ms, so a host can stop
-/// it at its end without a click.
+/// it at its end without a click. The ramp turns on a smootherstep (#628):
+/// a straight one's corners are a faint broadband tick, loudest in a
+/// voice still sounding at its end.
 fn end_on_zero(x: &mut [f64], sr: f64) {
     let n = x.len();
     let len = samples(sr, 0.002).min(n / 4).max(1);
     for (i, v) in x.iter_mut().enumerate().skip(n.saturating_sub(len)) {
-        *v *= fade_out(i, n, len);
+        *v *= smoother(fade_out(i, n, len));
     }
 }
 
@@ -1118,12 +1122,32 @@ mod tests {
         assert!(render_json("tone", r#"{"Seed": -1}"#, 48000).is_ok());
     }
 
+    /// The largest fourth difference of `x`, as a multiple of a steady
+    /// sine's at `top` Hz and `x`'s peak. The fourth difference of a sine
+    /// at f peaks at (2 sin(πf/sr))^4 of its amplitude; a ramp's corner
+    /// (a straight ramp's end, #622) is many times that, a smooth turn's
+    /// not.
+    fn corner(x: &[f64], top: f64, rate: u32) -> f64 {
+        let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let bound = peak * (2.0 * (std::f64::consts::PI * top / f64::from(rate)).sin()).powi(4);
+        let worst = x
+            .windows(5)
+            .map(|w| (w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4]).abs())
+            .fold(0.0f64, f64::max);
+        worst / bound
+    }
+
+    fn rendered(name: &str, o: &VoiceOptions, rate: u32) -> Vec<f64> {
+        render(name, o, rate)
+            .unwrap()
+            .iter()
+            .map(|&v| f64::from(v))
+            .collect()
+    }
+
     #[test]
     fn a_glide_has_no_corner_to_tick_at() {
-        // #622: a straight ramp's corner (the attack's end, the swell to
-        // full, the release) is a faint broadband tick. The fourth
-        // difference of a sine at f peaks at (2 sin(πf/sr))^4 of its
-        // amplitude; a corner's is many times that, a smooth turn's not.
+        // #622: the attack's end, the swell to full and the release.
         for (rate, from, to, length, hold) in [
             (48000, 220.0, 600.0, 0.9, 0.45),
             (48000, 220.0, 440.0, 0.9, 0.0),
@@ -1137,23 +1161,56 @@ mod tests {
                 hold: Some(hold),
                 ..Default::default()
             };
-            let x: Vec<f64> = render("glide", &o, rate)
-                .unwrap()
-                .iter()
-                .map(|&v| f64::from(v))
-                .collect();
-            let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-            let top = from.max(to);
-            let bound = peak * (2.0 * (std::f64::consts::PI * top / f64::from(rate)).sin()).powi(4);
-            let worst = x
-                .windows(5)
-                .map(|w| (w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4]).abs())
-                .fold(0.0f64, f64::max);
+            let k = corner(&rendered("glide", &o, rate), from.max(to), rate);
             assert!(
-                worst < 4.0 * bound,
-                "glide {from} to {to} Hz at {rate}: fourth difference {:.1} times a sine's",
-                worst / bound
+                k < 4.0,
+                "glide {from} to {to} Hz at {rate}: fourth difference {k:.1} times a sine's"
             );
+        }
+    }
+
+    #[test]
+    fn a_tone_has_no_corner_to_tick_at() {
+        // #628: the attack's end and the release's start, as the glide's.
+        for (rate, pitch, length) in [
+            (48000, 440.0, 0.4),
+            (48000, 330.0, 0.25),
+            (44100, 220.0, 1.0),
+            (48000, 1000.0, 0.03),
+        ] {
+            let o = VoiceOptions {
+                pitch: Some(pitch),
+                length: Some(length),
+                ..Default::default()
+            };
+            let k = corner(&rendered("tone", &o, rate), pitch, rate);
+            assert!(
+                k < 4.0,
+                "tone {pitch} Hz for {length} s at {rate}: fourth difference {k:.1} times a sine's"
+            );
+        }
+    }
+
+    #[test]
+    fn the_end_ramp_has_no_corner_to_tick_at() {
+        // #628: every voice's last 2 ms, the ramp to an exact 0, turns
+        // smoothly. A voice that is still loud at its end (a short pluck,
+        // a thud) has this ramp's corners at nearly full level, so it is
+        // tried on a steady sine at full level.
+        for rate in [44100u32, 48000] {
+            for phase in [0.0, 0.125, 0.25, 0.375] {
+                let sr = f64::from(rate);
+                let mut x: Vec<f64> = (0..samples(sr, 0.1))
+                    .map(|i| sin2pi(1000.0 * i as f64 / sr + phase))
+                    .collect();
+                end_on_zero(&mut x, sr);
+                assert_eq!(*x.last().unwrap(), 0.0);
+                let k = corner(&x, 1000.0, rate);
+                assert!(
+                    k < 2.0,
+                    "a sine's end at {rate}, phase {phase}: fourth difference {k:.1} times a sine's"
+                );
+            }
         }
     }
 

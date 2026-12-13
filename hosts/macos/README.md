@@ -944,7 +944,12 @@ and right in turn, each with a flash of its dot and of a wide bar.
   `CACurrentMediaTime`'s clock as the audio feed's); one handed over
   late starts at once, whole. At most 32 voices sound at once (a new
   one replaces the one furthest through), `Pan` is an equal-power law
-  (−3 dB a side at centre), and the mix is clipped to ±1.
+  (−3 dB a side at centre), and the mix is clipped to ±1. The mix's
+  gain is the config's `volume` from the first sample; a new one
+  (`setVolume`, which the app does not call yet) glides there over
+  10 ms on a smootherstep, from the gain it has, as the web host's
+  does, so it never steps (#628: a step at a buffer's edge is a click
+  on anything sounding).
 - **Feedback.** With `"source": "output"`, the tap leaves this process
   out (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, the
   process object from `kAudioHardwarePropertyTranslatePIDToProcessObject`)
