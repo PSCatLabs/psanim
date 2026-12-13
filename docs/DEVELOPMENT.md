@@ -609,7 +609,8 @@ built; `docs/roadmap.md` ranks it.
   `lib/pkpixel.ps`), though films, tests and docs also spell the names,
   so a rename is a grep as well.
 - Motions rasterize what moves (soft at large scale-ups) and cost a
-  layer each, about 1 to 1.5 ms at 720p.
+  layer each, about 1 to 1.5 ms at 720p, unless given the drawing's box
+  (#37).
 - Cuts between storyboard beats leave single blank frames unless
   something persists across them; only `check --all` sees them.
 - `reelduration` cannot tell an undefined clip from an undefined

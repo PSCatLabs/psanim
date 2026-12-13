@@ -143,7 +143,9 @@ ground
 | `swapped` | `t spec { A } { B }` | A until t, B from t (B's clock starts at t; A's is the outer clock) |
 | `motion` | `u spec { }` | you drive it: 0 absent, 1 in place |
 
-A spec is `/name`, `[/name seconds]` or `[/name seconds /easing]`.
+A spec is `/name`, `[/name seconds]` or `[/name seconds /easing]`, or a
+dictionary, `<< /Motion /rise /Seconds 0.8 /Ease /cubic-out /Box [x y w h] >>`
+(every key but `/Motion` optional; `/Box` is below).
 
 - **Entrances**: `/fade /rise /fall /slide-left /slide-right /pop /grow
   /zoom /drop /focus /spin /flip /unfold /unroll /wipe-right /wipe-left
@@ -154,12 +156,36 @@ A spec is `/name`, `[/name seconds]` or `[/name seconds /easing]`.
   from the right, moving left.
 - A motion moves in the frame's own directions whatever transformation
   is in force: `/rise` under `90 rotate` still rises up the screen.
+  Give it the drawing's box to move in the drawing's own directions.
 - `/mask-up` is the kinetic-type line reveal: the thing rises into its
   own box from below, cut off at the box's edge. `/unfold` grows from the
   bottom edge (bars); `/unroll` from the left (rules).
 - Choosing: `/rise` or `/fade` for text, `/pop` for objects that should
   feel placed, `/wipe-right` for rules and underlines, `/drop` once per
   film at most.
+
+**A motion given its box.** With `/Box`, the drawing's resting box in
+the current coordinates, the motion is not measured and moved as pixels:
+its pose becomes a change of coordinates in that box's own space. The
+drawing stays sharp while it scales (no soft `/zoom` or `/pop`), and under
+a rotation `/rise` rises along the drawing's own up. Offsets are then in
+the box's units, so under `2 2 scale` a `/slide-left` travels twice as
+far; `/blur` and a wipe's `/feather` stay in canvas units. A wipe or
+`/mask` is a clip; an opacity below 1 or a blur still draws the moving
+thing on a layer, so a fading motion costs what it did. Give the box
+the drawing really has (a `showin` box, a node's box): the pivot and
+`/dxrel` are read from it, not measured. At rest the drawing is
+exactly as without a motion, as always.
+
+```postscript
+ground /title 36 face /fg ink
+gsave 320 180 translate 18 rotate
+  /tb [ -170 -24 340 48 ] def
+  1.6 << /Motion /pulse /Box tb >> {
+    0.3 << /Motion /rise /Seconds 0.8 /Box tb >> { (along its own axis) tb /c showin } enters
+  } emphasized
+grestore
+```
 
 Your own motion is a procedure in `motions` that takes u and returns a
 dictionary (keys: `/dx /dy` in canvas units, `/dxrel /dyrel` in multiples
@@ -240,6 +266,31 @@ shorter), and each beat with one paints its own `ground`; see
 the beat's length); `/name { } frombeat` from its start to the end of the
 film. `/name beat` is its start time and `/name beatspan` its start and
 end, for arithmetic. `storyboard` goes before `animation`.
+
+**A whole shot leaving.** To take everything in a beat off by one motion
+over its last seconds, wrap the beat's drawing (not its `ground`) in
+`leaving`: the drawing is measured and moved as one, entrances nested
+inside it included. Keep `ground` outside the braces, or the ground is
+measured too and the whole frame moves. With a transition into the
+next beat, the exit and the transition overlap; time the exit to end
+with it.
+
+```postscript
+%!PS
+[ /title 3 [0.6 /dissolve] /build 3 ] storyboard
+<< /Size [640 360] /Duration storylength /FPS 30 >> animation
+/pkstage use /pkmotion use
+/scene {
+  /title {
+    ground /title 30 face /fg ink
+    [/fall 0.8] {
+      320 200 moveto (everything in the shot) showcenter
+      0.4 /pop { /accent ink 320 140 20 disc } enters
+    } leaving
+  } inbeat
+  /build { ground /title 30 face /fg ink 320 180 moveto (the next shot) showcenter } inbeat
+} def
+```
 
 ## Rows of things
 

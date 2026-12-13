@@ -387,6 +387,269 @@ fn a_programs_own_motion_is_a_dictionary_from_u_and_bad_ones_are_explained() {
     assert!(e.to_string().contains("/scael"), "{e}");
 }
 
+// --- motions given their box: a change of coordinates (#37) ------------------
+
+const NAMES: [&str; 29] = [
+    "fade",
+    "rise",
+    "fall",
+    "slide-left",
+    "slide-right",
+    "pop",
+    "grow",
+    "zoom",
+    "drop",
+    "focus",
+    "spin",
+    "flip",
+    "unfold",
+    "unroll",
+    "wipe-right",
+    "wipe-left",
+    "wipe-up",
+    "wipe-down",
+    "mask-up",
+    "mask-down",
+    "mask-right",
+    "pulse",
+    "shake",
+    "wobble",
+    "jump",
+    "squash",
+    "blink",
+    "tada",
+    "dim",
+];
+
+/// `/name` as the dictionary form, with the block's box when `boxed`.
+fn spec(name: &str, boxed: bool) -> String {
+    let b = if boxed { " /Box [60 40 80 40]" } else { "" };
+    format!("<< /Motion /{name} /Seconds 1{b} >>")
+}
+
+#[test]
+fn a_motion_given_its_box_is_absent_moves_and_rests_exactly_like_the_drawing() {
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    let rest = pixels(&mut plain, 0.0);
+    for (k, name) in NAMES.iter().enumerate() {
+        let entrance = k < 21;
+        let word = if entrance { "enters" } else { "emphasized" };
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ 1 {} {{ blk }} {word} count 0 ne {{ (left) print }} if }} def",
+            spec(name, true)
+        ));
+        m.take_output();
+        if entrance {
+            assert!(ink_at(&mut m, 0.5).is_none(), "{name}: before its time");
+            assert!(ink_at(&mut m, 1.0).is_none(), "{name}: visible at u = 0");
+        } else {
+            assert_eq!(pixels(&mut m, 0.5), rest, "{name}: moves before its time");
+        }
+        let mid = pixels(&mut m, 1.4);
+        assert!(mid != rest, "{name}: already at rest part-way");
+        assert!(mid.iter().any(|b| *b > 8), "{name}: nothing drawn part-way");
+        assert_eq!(
+            pixels(&mut m, 2.2),
+            rest,
+            "{name}: not the drawing once done"
+        );
+        assert_eq!(m.take_output(), "", "{name}: left something on the stack");
+    }
+}
+
+#[test]
+fn a_motion_given_its_box_lands_where_the_placed_layer_does() {
+    // Unturned, at 1 and at 2 pixels a unit: the same pose, drawn as vector.
+    for scale in [1.0, 2.0] {
+        for name in NAMES {
+            let opts = Options {
+                scale: psanim::Scale::Factor(scale),
+                ..Options::default()
+            };
+            let at = |boxed: bool| {
+                let mut m = Movie::load(
+                    &format!(
+                        "{HEAD}{BLOCK} /scene {{ 1 {} {{ blk }} {} }} def",
+                        spec(name, boxed),
+                        if NAMES.iter().position(|n| *n == name).unwrap() < 21 {
+                            "enters"
+                        } else {
+                            "emphasized"
+                        }
+                    ),
+                    &opts,
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+                ink_at(&mut m, 1.35).unwrap_or_else(|| panic!("{name}: nothing drawn"))
+            };
+            let (a, b) = (at(false), at(true));
+            let near = |p: u32, q: u32| p.abs_diff(q) as f64 <= 2.0 * scale;
+            assert!(
+                near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+                "{name} at {scale}x: layer {a:?}, vector {b:?}"
+            );
+        }
+    }
+    // Inside a viewport the box is in the viewport's coordinates.
+    for name in ["rise", "pop", "spin", "mask-up", "wipe-right", "jump"] {
+        let at = |boxed: bool| {
+            let b = if boxed { " /Box [20 20 60 30]" } else { "" };
+            let mut m = load(&format!(
+                "/scene {{ [30 10 150 100] {{ 1 1 1 setrgbcolor
+                   0.6 << /Motion /{name}{b} >> {{ 20 20 60 30 rectfill }} motion }} within }} def"
+            ));
+            ink_at(&mut m, 0.0).unwrap()
+        };
+        let (a, b) = (at(false), at(true));
+        let near = |p: u32, q: u32| p.abs_diff(q) <= 2;
+        assert!(
+            near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+            "{name} within: layer {a:?}, vector {b:?}"
+        );
+    }
+    // Text shown at a current point set before the motion moves with it.
+    for name in ["rise", "slide-left", "pop"] {
+        let at = |boxed: bool| {
+            let b = if boxed { " /Box [40 50 60 30]" } else { "" };
+            let mut m = load(&format!(
+                "/scene {{ /Helvetica-Bold findfont 40 scalefont setfont 1 1 1 setrgbcolor 40 50 moveto
+                   0.5 << /Motion /{name}{b} >> {{ (Ab) show }} motion }} def"
+            ));
+            ink_at(&mut m, 0.0).unwrap()
+        };
+        let mut rest = load(
+            "/scene { /Helvetica-Bold findfont 40 scalefont setfont 1 1 1 setrgbcolor 40 50 moveto (Ab) show } def",
+        );
+        let (r, a, b) = (ink_at(&mut rest, 0.0).unwrap(), at(false), at(true));
+        assert!(b != r, "{name}: the text did not move");
+        if name != "pop" {
+            let near = |p: u32, q: u32| p.abs_diff(q) <= 2;
+            assert!(
+                near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+                "{name}: layer {a:?}, vector {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_motion_given_its_box_moves_in_the_drawings_own_axes() {
+    // Turned a quarter: the block's "up" is the canvas's left. Its box is
+    // given in the turned coordinates.
+    let body = |s: &str| {
+        format!(
+            "/scene {{ 100 60 translate 90 rotate 1 1 1 setrgbcolor
+               0 {s} {{ -20 -30 40 20 rectfill }} motion }} def"
+        )
+    };
+    let mut rest = load(&body("<< /Motion /rise >>").replace("0 <<", "1 <<"));
+    let r = ink_at(&mut rest, 0.0).unwrap();
+    let u = "0.5";
+    let mut own =
+        load(&body("<< /Motion /rise /Box [-20 -30 40 20] >>").replace("0 <<", &format!("{u} <<")));
+    let o = ink_at(&mut own, 0.0).unwrap();
+    let mut screen = load(&body("<< /Motion /rise >>").replace("0 <<", &format!("{u} <<")));
+    let s = ink_at(&mut screen, 0.0).unwrap();
+    // /rise comes up from below: in its own axes from its right on the
+    // canvas, along x; in the canvas's from below, along y.
+    assert!(
+        o.0 > r.0 + 2 && o.1 == r.1 && o.3 == r.3,
+        "own axes: rest {r:?}, moving {o:?}"
+    );
+    assert!(
+        s.1 > r.1 + 2 && s.0 == r.0,
+        "canvas axes: rest {r:?}, moving {s:?}"
+    );
+    // Under a scale the offset is in the drawing's units: twice as far.
+    let d = |sc: &str| {
+        let mut m = load(&format!(
+            "/scene {{ 20 20 translate {sc} {sc} scale 1 1 1 setrgbcolor
+               0.5 << /Motion /slide-right /Box [0 0 20 10] >> {{ 0 0 20 10 rectfill }} motion }} def"
+        ));
+        let mut at_rest = load(&format!(
+            "/scene {{ 20 20 translate {sc} {sc} scale 1 1 1 setrgbcolor 0 0 20 10 rectfill }} def"
+        ));
+        ink_at(&mut at_rest, 0.0).unwrap().0 as i64 - ink_at(&mut m, 0.0).unwrap().0 as i64
+    };
+    let (one, two) = (d("1"), d("2"));
+    assert!(one > 2 && (two - 2 * one).abs() <= 1, "1x {one}, 2x {two}");
+}
+
+#[test]
+fn a_motion_given_its_box_leaves_the_graphics_state_as_it_would_at_rest() {
+    // Colour, the body's own change of coordinates and the current point
+    // after it are as at rest, moving or not, with a clip (mask-up) or not.
+    for name in ["rise", "pop", "mask-up", "wipe-right", "fade"] {
+        let probe = |u: &str| {
+            eval_at(
+                "",
+                &format!(
+                    "/Helvetica findfont 10 scalefont setfont 20 30 moveto
+                     {u} << /Motion /{name} /Box [20 28 20 12] >> {{ 1 0 0 setrgbcolor (Ab) show 5 0 translate }} motion
+                     [ currentrgbcolor currentpoint matrix currentmatrix aload pop count ] ==
+                     clippath pathbbox 4 array astore =="
+                ),
+                0.0,
+            )
+        };
+        assert_eq!(probe("0.5"), probe("1"), "{name}");
+    }
+}
+
+#[test]
+fn a_motion_dictionary_without_a_box_is_the_array_form_and_bad_ones_are_explained() {
+    let mut a = load(&format!(
+        "{BLOCK} /scene {{ 0 [/pop 1] {{ blk }} enters }} def"
+    ));
+    let mut d = load(&format!(
+        "{BLOCK} /scene {{ 0 << /Motion /pop /Seconds 1 >> {{ blk }} enters }} def"
+    ));
+    assert_eq!(pixels(&mut a, 0.4), pixels(&mut d, 0.4));
+    // Every word that takes a spec takes the dictionary, and a program's
+    // own motion with a feathered wipe draws a soft edge, not a hard one.
+    let b = "<< /Motion /rise /Seconds 1 /Box [60 40 80 40] >>";
+    for scene in [
+        format!("0 2 {b} {b} {{ blk }} onstage"),
+        format!("0 2 {{ {b} {b} {{ blk }} staged }} during"),
+        format!("1 {b} {{ blk }} {{ blk }} swapped"),
+        format!(
+            "/Helvetica findfont 20 scalefont setfont 60 40 moveto (Ab) /glyphs 0.1 {b} kinetic"
+        ),
+    ] {
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ 1 1 1 setrgbcolor {scene} }} def"
+        ));
+        assert!(ink_at(&mut m, 0.5).is_some(), "{scene}");
+    }
+    let mut m = load(&format!(
+        "{BLOCK} motions /soft {{ << exch /u exch >> begin << /wipe [0 0 u 1] /feather 20 >> end }} put
+         /scene {{ 0.5 << /Motion /soft /Box [60 40 80 40] >> {{ blk }} motion }} def"
+    ));
+    let f = m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let row: Vec<u8> = (60..140)
+        .map(|x| f.premultiplied[((60 * f.width + x) * 4) as usize])
+        .collect();
+    assert!(
+        row.iter().any(|v| *v > 20 && *v < 235),
+        "no soft edge: {row:?}"
+    );
+    assert!(row[0] >= 252, "the still edge is not whole: {row:?}");
+    assert_eq!(row[79], 0, "{row:?}");
+    for (bad, says) in [
+        ("<< /Motion /pop /Bx [0 0 1 1] >>", "/Bx"),
+        ("<< /Seconds 1 >>", "/Motion"),
+        ("<< /Motion /pop /Box [0 0 0 1] >>", "/Box"),
+        ("<< /Motion /pop /Box [0 0 1] >>", "/Box"),
+        ("<< /Motion (pop) >>", "/Motion"),
+    ] {
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ 0 {bad} {{ blk }} enters }} def"
+        ));
+        let e = m.render_at(0.2).map(|_| ()).expect_err(bad);
+        assert!(e.to_string().contains(says), "{bad}: {e}");
+    }
+}
+
 #[test]
 fn swapped_and_echoed_and_rank() {
     let mut m = load(
