@@ -754,7 +754,7 @@ fn program_schema() -> Map<String, Value> {
     );
     m.insert(
         "texts".into(),
-        json!({"type": "object", "maxProperties": MAX_TEXTS, "description": "Text signals for `textsignal`, by name: the command line's --text NAME=VALUE, set for the whole movie over a signals CSV's text column of the same name. A name is 1 to 128 bytes with no `=`; a text at most 512 bytes of UTF-8, of which the engine keeps 256.", "additionalProperties": {"type": "string"}}),
+        json!({"type": "object", "maxProperties": MAX_TEXTS, "description": "Text signals for `textsignal`, by name: the command line's --text NAME=VALUE, set for the whole movie over a signals CSV's text column of the same name. A name is 1 to 128 bytes with no `=` or NUL; a text at most 512 bytes of UTF-8 with no NUL, of which the engine keeps 256; all of them together at most about 12 KB.", "additionalProperties": {"type": "string"}}),
     );
     m
 }
@@ -929,6 +929,9 @@ const PROGRAM_KEYS: [&str; 6] = ["source", "path", "params", "seed", "signals", 
 /// command line (about 32 K characters on Windows).
 const MAX_TEXTS: usize = 32;
 const MAX_TEXT_LEN: usize = 512;
+/// All the texts together, as the child's command line holds them (a `"`
+/// or `\` counted twice).
+const MAX_TEXTS_WRITTEN: usize = 12 * 1024;
 
 /// A number as the command line reads it.
 fn num_arg(n: f64) -> String {
@@ -1074,6 +1077,19 @@ fn program(cfg: &Config, args: &Value) -> Result<Prog, ToolError> {
             }
             flags.push("--text".into());
             flags.push(format!("{k}={v}"));
+        }
+        // Windows quotes each argument and escapes `"` and `\`, and caps a
+        // command line near 32 K: bound the texts as they would be written.
+        let written: usize = flags
+            .iter()
+            .skip_while(|f| *f != "--text")
+            .map(|f| f.len() + 3 + f.matches(['"', '\\']).count())
+            .sum();
+        if written > MAX_TEXTS_WRITTEN {
+            return Err(format!(
+                "texts: {written} bytes on the command line, at most {MAX_TEXTS_WRITTEN}"
+            )
+            .into());
         }
     }
     Ok(Prog { arg, stdin, flags })

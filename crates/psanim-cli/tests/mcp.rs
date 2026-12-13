@@ -305,7 +305,7 @@ fn texts_reach_textsignal_in_every_movie_tool() {
     )
     .unwrap();
     let movie = "<< /Size [64 48] /Duration 1 /FPS 4 >> animation
-/scene { /title (none) textsignal print (|) print /caption (none) textsignal print (;) print } def";
+/scene { /title (none) textsignal print (|) print /caption (none) textsignal print (;) print /empty (unset) textsignal print (.) print } def";
     let texts = json!({"title": "Hello, w\u{f6}rld=1", "empty": ""});
     let mut c = Client::start(&ws, &[]);
     for (tool, extra) in [
@@ -320,7 +320,7 @@ fn texts_reach_textsignal_in_every_movie_tool() {
         let (t, _) = c.call_ok(tool, args);
         let printed = facts(&t)["printed"].as_str().unwrap_or("").to_string();
         assert!(
-            printed.contains("Hello, w\u{f6}rld=1|kept;"),
+            printed.contains("Hello, w\u{f6}rld=1|kept;."),
             "{tool}: the text wins over the file's column: {t}"
         );
     }
@@ -339,6 +339,13 @@ fn texts_reach_textsignal_in_every_movie_tool() {
         (0..33).map(|i| (format!("t{i}"), json!("x"))).collect();
     let msg = c.call_err("frame", json!({"source": movie, "texts": many}));
     assert!(msg.contains("at most 32"), "{msg}");
+    // Within each limit, but too long for a Windows command line once its
+    // quotes are escaped.
+    let quotes: serde_json::Map<String, Value> = (0..32)
+        .map(|i| (format!("{i:0>128}"), json!("\"".repeat(512))))
+        .collect();
+    let msg = c.call_err("check", json!({"source": movie, "texts": quotes}));
+    assert!(msg.contains("on the command line"), "{msg}");
     // A render job refuses bad texts before it starts.
     let msg = c.call_err(
         "start_render",
