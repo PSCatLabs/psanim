@@ -659,7 +659,11 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
             "{case}: it ended early"
         );
         let children = children_of(child.id(), None);
-        assert_eq!(children, [ffmpeg.clone()], "{case}: psanim's children");
+        assert_eq!(
+            children,
+            std::slice::from_ref(&ffmpeg),
+            "{case}: psanim's children"
+        );
         let status = signal_and_wait(child, "INT", &format!("render -o FIFO ({case})"));
         let mut said = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
