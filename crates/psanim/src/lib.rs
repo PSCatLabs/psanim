@@ -61,6 +61,7 @@ pub mod embedded;
 mod engine;
 mod error;
 mod groups;
+mod keystops;
 mod layercache;
 mod listen;
 pub mod motion;

@@ -666,7 +666,8 @@ transitions /t-drain {
   /ex [0 1700  2.6 1650  7 1000 /sine-inout] keyframes def   % the way out: centre and radius
   /er [0 40  2.6 70  7 440 /sine-inout] keyframes def
   /W-y 236 def /W-wl 250 def /W-ph now 300 mul def /W-fl sc 0.6 mul def
-  /W-amp [0 13  2.5 9  7 3.5 /sine-inout] keyframes def
+  % The waves' height: its stop at 2.5 cannot be seen, so it is marked /stop.
+  /W-amp [0 13  2.5 9 /stop  7 3.5 /sine-inout] keyframes def
   /vx0 -40 def /vx1 1320 def
   % rings of the pipe
   dk1 setc 9 setlinewidth

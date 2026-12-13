@@ -68,6 +68,12 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
   for a miniature's or a device's tiny labels (`/TypeFloor [t0 t1 size]`
   when only those seconds draw them).
+- `check` warns on a `keyframes` key the motion stops dead at: reached
+  still moving (no easing, an `-in`) and left from rest (an `-in` or
+  `-inout`), going on the same way. Fix the easings (an `-out` to leave,
+  or `smoothkeys`), or mark a stop that is meant, or that cannot be seen
+  (an amplitude, a level), with `/stop` after the key:
+  `1 100 /quad-in /stop`.
 - A contact sheet shows *composition over time*. Useful forms: `--at
   2,7.5,12` (named moments), `--count 16 --cols 4 --thumb 480` (legible
   thumbnails). A 24-up sheet hides small type: look at one full-size

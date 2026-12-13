@@ -742,3 +742,22 @@ leaks into every later frame. The warning names it (`buf`, `table/name`,
 (`/buf buf dup length string copy def`). Only pure movies are checked:
 stateful and persistent ones keep state on purpose. A literal string in a
 procedure body is not looked at.
+
+**A key that stops a motion dead (#227).** `check` judges every
+`keyframes` and `keyat` track the frames it renders evaluate. The speed
+into a key comes from the arriving easing and the speed out from the
+leaving one; each easing's ends are measured (a slope under 0.2 is at
+rest, 0.5 or more is moving; no easing is linear, `/hold` is skipped). A
+key is a warning when the motion goes on through it the same way (the
+two segments' changes point the same way; numbers, points, boxes), it is
+reached moving and left at rest (`/quad-in` into `/sine-inout`), and the
+arriving speed is at least a quarter of the leaving segment's average,
+so the stop can be seen. A turn back, an arrival at rest (a pause, or a
+snap away with `/back-out`) and a `/bounce-` landing are not reported.
+The warning gives the track as written (frames run no source lines), the
+key, both easings and the movie time nearest the key; each track once,
+by its times and easings, five at most. A stop that is meant, or that
+cannot be seen (an amplitude, a level), is marked `/stop` after the
+key's value or easing: `[0 0  1 100 /quad-in /stop  2 200 /sine-inout]`.
+It changes nothing drawn. A track only frames outside the sample reach
+needs `--all`.

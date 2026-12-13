@@ -211,6 +211,10 @@ pub(crate) struct Ctx {
     /// movie's clock, when [`Ctx::record_joins`] is on (`psanim check`).
     pub reel_joins: Vec<f64>,
     pub record_joins: bool,
+    /// Keys where a `keyframes` track stops dead, when
+    /// [`Ctx::record_stops`] is on (`psanim check`), each once.
+    pub key_stops: Vec<crate::keystops::KeyStop>,
+    pub record_stops: bool,
     /// Reels drawn but not yet confirmed: the offset of each one's clock
     /// from the movie's, its clip starts, and the frame that drew it.
     pub reel_offsets: Vec<(f64, Vec<f64>, i64)>,
@@ -405,6 +409,8 @@ impl Ctx {
             measured_reels: Vec::new(),
             reel_joins: Vec::new(),
             record_joins: false,
+            key_stops: Vec::new(),
+            record_stops: false,
             reel_offsets: Vec::new(),
             hint: None,
             failure: None,
@@ -664,6 +670,27 @@ impl Ctx {
     /// and what those frames report is not kept. Only while a
     /// frame draws, and without noting a read of the clock: recording
     /// changes nothing drawn.
+    /// Keep a key where a track stops dead, once, with the movie's time
+    /// of the evaluation nearest the key (not a read of the clock:
+    /// recording changes nothing drawn).
+    pub fn note_key_stop(&mut self, mut stop: crate::keystops::KeyStop) {
+        stop.at = self.global_t;
+        let full = self.key_stops.len() >= crate::keystops::MAX_STOPS;
+        match self
+            .key_stops
+            .iter_mut()
+            .find(|s| s.signature == stop.signature)
+        {
+            Some(seen) if stop.near < seen.near => {
+                seen.near = stop.near;
+                seen.at = stop.at;
+            }
+            Some(_) => {}
+            None if !full => self.key_stops.push(stop),
+            None => {}
+        }
+    }
+
     pub fn note_reel_joins(&mut self, t: f64, starts: impl Iterator<Item = f64>) {
         if !self.record_joins || self.running != Running::Frame {
             return;

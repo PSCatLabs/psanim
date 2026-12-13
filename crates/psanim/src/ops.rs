@@ -299,16 +299,20 @@ pub(crate) fn ease_named(ctx: &Shared, name: &str, x: f64) -> Result<f64, PsErro
     }
 }
 
-/// One keyframe: time, value, and the easing of the segment arriving at it.
-struct Key<'a> {
-    t: f64,
-    v: &'a Value,
-    ease: Option<&'a str>,
+/// One keyframe: time, value, the easing of the segment arriving at it,
+/// and whether a stop there is meant (`/stop`, which `psanim check` then
+/// does not report: `crate::keystops`).
+pub(crate) struct Key<'a> {
+    pub t: f64,
+    pub v: &'a Value,
+    pub ease: Option<&'a str>,
+    pub stop: bool,
 }
 
-/// Parse `[t v /ease t v ...]`: a time, a value, and optionally the name of
-/// the easing used to arrive at that value.
-fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsError> {
+/// Parse `[t v /ease /stop t v ...]`: a time, a value, optionally the name
+/// of the easing used to arrive at that value, and optionally `/stop`,
+/// which marks a stop at the key as meant. It changes nothing drawn.
+pub(crate) fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsError> {
     let mut keys = Vec::new();
     let mut k = 0;
     while k < items.len() {
@@ -316,17 +320,21 @@ fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsEr
             return fail(
                 ctx,
                 PsError::Typecheck,
-                "keyframes: expected [time value /easing? time value ...]",
+                "keyframes: expected [time value /easing? /stop? time value ...]",
             );
         };
         k += 2;
         let ease = match items.get(k) {
-            Some(Value::Name(n)) => {
+            Some(Value::Name(n)) if n.as_str() != "stop" => {
                 k += 1;
                 Some(n.as_str())
             }
             _ => None,
         };
+        let stop = matches!(items.get(k), Some(Value::Name(n)) if n.as_str() == "stop");
+        if stop {
+            k += 1;
+        }
         if keys.last().is_some_and(|p: &Key| p.t > t) {
             return fail(
                 ctx,
@@ -334,12 +342,29 @@ fn parse_keys<'a>(ctx: &Shared, items: &'a [Value]) -> Result<Vec<Key<'a>>, PsEr
                 "keyframes: times must not decrease",
             );
         }
-        keys.push(Key { t, v, ease });
+        keys.push(Key { t, v, ease, stop });
     }
     if keys.is_empty() {
         return fail(ctx, PsError::Rangecheck, "keyframes: the array is empty");
     }
     Ok(keys)
+}
+
+/// While `psanim check` looks for them ([`crate::Movie::set_key_check`]),
+/// note the keys of a track the motion stops dead at. Called after the
+/// track was evaluated, so it parses.
+fn note_key_stops(ctx: &Shared, word: &'static str, items: &[Value], now: f64) {
+    if !ctx.borrow().record_stops {
+        return;
+    }
+    let Ok(keys) = parse_keys(ctx, items) else {
+        return;
+    };
+    let found = crate::keystops::find(word, items, &keys, now);
+    let mut c = ctx.borrow_mut();
+    for s in found {
+        c.note_key_stop(s);
+    }
 }
 
 pub(crate) fn eval_keys(ctx: &Shared, items: &[Value], t: f64) -> Result<Value, PsError> {
@@ -1372,6 +1397,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         };
         let t = ctx.borrow().scope().t;
         let v = eval_keys(ctx, &items, t)?;
+        note_key_stops(ctx, "keyframes", &items, t);
         i.push_value(&v)?;
         Ok(())
     });
@@ -1381,6 +1407,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         };
         let t = i.pop_f64()?;
         let v = eval_keys(ctx, &items, t)?;
+        note_key_stops(ctx, "keyat", &items, t);
         i.push_value(&v)?;
         Ok(())
     });
