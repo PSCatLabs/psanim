@@ -94,6 +94,20 @@ test("the player renders in a Worker and sends the pointer with each frame", asy
   assert.ok("mousey" in last.signals && "mousedown" in last.signals);
 });
 
+test("the player sets the wall clock's signals, clock and weektime, with each frame (#78)", async () => {
+  const { p, worker } = await player();
+  const before = Date.now();
+  await p.seek(1);
+  const { clock, weektime } = worker.frames.at(-1).signals;
+  const d = new Date(before);
+  const midnight = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+  assert.ok(clock >= midnight - 1 && clock < 86400, `clock ${clock}`);
+  // The same moment, a whole number of days on from Monday 00:00.
+  const days = (weektime - clock) / 86400;
+  assert.ok(Math.abs(days - Math.round(days)) < 1e-9 && days >= 0 && days <= 6, `weektime ${weektime}, clock ${clock}`);
+  assert.equal(Math.round(days), (d.getDay() + 6) % 7);
+});
+
 test("what the program printed is a psanim-print event, setup and frames", async () => {
   const { p } = await player({}, (w) => {
     w.printed = (d) => (d.type === "open" ? "setup text" : `at ${d.at}\n`);

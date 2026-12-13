@@ -84,7 +84,8 @@ cd ~/my-site && python3 -m http.server 8000     # then open http://localhost:800
 ([Writing your own](writing.md#catalog-entries-that-make-good-widgets)
 lists the ones made for this). `params` sets its settings, as JSON.
 `Signal` tells the clock to read the time of day, which every widget is
-given as the signal `clock`.
+given as the signal `clock` (and the time of the week as `weektime`, for
+a playlist's schedule).
 
 The widget is as wide as CSS makes it (300 pixels unless you say), and
 as tall as its shape needs.

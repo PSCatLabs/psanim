@@ -5,6 +5,10 @@ import type { MovieMeta, ParamValue, PsAnimErrorInfo } from "./index.js";
  * read with `/Signal /clock`. */
 export function secondsSinceMidnight(d?: Date): number;
 
+/** Local seconds since Monday 00:00, with the fraction: the `weektime`
+ * signal both elements set before each frame. */
+export function secondsSinceMonday(d?: Date): number;
+
 export class PsAnimWidget extends HTMLElement {
   /** The program text. Setting it opens the movie. */
   source: string;

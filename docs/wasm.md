@@ -327,7 +327,7 @@ CLI prints with `--json`.
 The player sets three signals from the pointer before every frame:
 `mousex`, `mousey` (canvas units, y up) and `mousedown`. A program that
 reads them is interactive in the page and still renders offline (with the
-signals from a file, or zero).
+signals from a file, or zero). It sets the wall clock's two too, below.
 
 A live clock is the same mechanism: the catalog's clocks take a `Signal`
 parameter naming a signal that carries seconds since midnight, and a page
@@ -335,8 +335,12 @@ that embeds the engine sets it before each frame, fractions included
 (`const d = new Date(); engine.setSignal("clock", d.getHours() * 3600 +
 d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000)`),
 and opens the clock with `{ params: { Signal: "clock" } }`.
-`<psanim-widget>` sets `clock` before every frame; `<psanim-player>` does
-not. Offline the same
+`<psanim-widget>` and `<psanim-player>` both set `clock` before every
+frame they draw, and `weektime` (local seconds since Monday 00:00, what
+`weektime` reads outside a playlist and in a playlist's scenes with
+`/Clock /signal`), so a clock or a scheduled playlist runs live in
+either. The player sets them only in the frames it draws: paused, a clock
+shows the time of the last seek. Offline the same
 movie takes a start time instead, so a render is still a pure function of
 its own time.
 

@@ -21,6 +21,25 @@ export function aspectParam(w, h) {
   return Math.round((w / h) * 1e6) / 1e6;
 }
 
+/** Local seconds since midnight, with the fraction: the `clock` signal,
+ * what the catalog clocks read with `/Signal /clock`. */
+export function secondsSinceMidnight(d = new Date()) {
+  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
+}
+
+/** Local seconds since Monday 00:00, with the fraction: the `weektime`
+ * signal, what `weektime` reads outside a playlist and inside one given
+ * `/Clock /signal` (Monday is day 0, as psanim counts). */
+export function secondsSinceMonday(d = new Date()) {
+  return ((d.getDay() + 6) % 7) * 86400 + secondsSinceMidnight(d);
+}
+
+/** The wall-clock signals both elements set before every frame:
+ * [["clock", s], ["weektime", s]], read from one `Date`. */
+export function clockSignals(d = new Date()) {
+  return [["clock", secondsSinceMidnight(d)], ["weektime", secondsSinceMonday(d)]];
+}
+
 /**
  * Open a widget's movie on `engine` and size `canvas` to it.
  * `o`: { text, entry, params, scale, want, wantHeight, box, shape }: the
