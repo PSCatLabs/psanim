@@ -659,6 +659,7 @@ fn a_motion_dictionary_without_a_box_is_the_array_form_and_bad_ones_are_explaine
         ("<< /Motion /pop /Box [0 0 0 1] >>", "/Box"),
         ("<< /Motion /pop /Box [0 0 1] >>", "/Box"),
         ("<< /Motion (pop) >>", "/Motion"),
+        ("<< /Motion /pop /Vector 1 >>", "/Vector"),
     ] {
         let mut m = load(&format!(
             "{BLOCK} /scene {{ 0 {bad} {{ blk }} enters }} def"
@@ -690,6 +691,239 @@ fn swapped_and_echoed_and_rank() {
         nums(&eval_at("", "[ 0 1 3 { 4 /reverse rank } for ] ==", 0.0)),
         [3.0, 2.0, 1.0, 0.0]
     );
+}
+
+/// The built-ins whose every pose is an offset only (`motion.rs` pins the
+/// list): a `/Vector` motion moves them without a layer.
+const OFFSET_ONLY: [&str; 10] = [
+    "fade",
+    "rise",
+    "fall",
+    "slide-left",
+    "slide-right",
+    "drop",
+    "focus",
+    "shake",
+    "blink",
+    "dim",
+];
+
+#[test]
+fn a_vector_motion_without_a_box_moves_offsets_where_the_layer_does_and_places_the_rest() {
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    let rest = pixels(&mut plain, 0.0);
+    for (k, name) in NAMES.iter().enumerate() {
+        let word = if k < 21 { "enters" } else { "emphasized" };
+        let at = |vector: bool, t: f64| {
+            let v = if vector { " /Vector true" } else { "" };
+            let mut m = load(&format!(
+                "{BLOCK} /scene {{ 1 << /Motion /{name} /Seconds 1{v} >> {{ blk }} {word} count 0 ne {{ (left) print }} if }} def"
+            ));
+            m.take_output();
+            let got = {
+                let f = m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+                (f.premultiplied.to_vec(), ink(&f))
+            };
+            assert_eq!(m.take_output(), "", "{name}: left something on the stack");
+            got
+        };
+        // At rest, the drawing; absent, nothing.
+        assert_eq!(at(true, 2.2).0, rest, "{name}: not the drawing once done");
+        if k < 21 {
+            assert!(at(true, 1.0).1.is_none(), "{name}: visible at u = 0");
+        }
+        for t in [1.2, 1.35, 1.6] {
+            let (l, v) = (at(false, t), at(true, t));
+            if OFFSET_ONLY.contains(name) {
+                let (a, b) = (l.1, v.1);
+                let near = |p: u32, q: u32| p.abs_diff(q) <= 1;
+                match (a, b) {
+                    (Some(a), Some(b)) => assert!(
+                        near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+                        "{name} at {t}: layer {a:?}, vector {b:?}"
+                    ),
+                    (a, b) => assert_eq!(a.is_some(), b.is_some(), "{name} at {t}"),
+                }
+            } else {
+                // Any pose that needs the drawing's box is placed as a
+                // layer, as without /Vector.
+                assert_eq!(l.0, v.0, "{name} at {t}");
+            }
+        }
+    }
+    // A program's own motion that is only an offset, under a scale: the
+    // offset is in canvas units along the canvas's axes, as a layer's.
+    let at = |v: &str| {
+        let mut m = load(&format!(
+            "motions /nudge {{ 1 exch sub 30 mul /dx exch << 3 1 roll >> }} put
+             /scene {{ 20 20 translate 2 2 scale 90 rotate 1 1 1 setrgbcolor
+               0.5 << /Motion /nudge{v} >> {{ 0 -30 20 10 rectfill }} motion }} def"
+        ));
+        ink_at(&mut m, 0.0).unwrap()
+    };
+    assert_eq!(at(""), at(" /Vector true"));
+}
+
+#[test]
+fn a_vector_motion_without_a_box_stays_sharp_and_carries_the_current_point() {
+    // Text at a current point set before the motion moves with it, and is
+    // drawn as type: every glyph edge pixel of the moved text is a pixel
+    // of the same text drawn at the moved place.
+    let src = |motion: &str| {
+        format!(
+            "/scene {{ /Helvetica-Bold findfont 40 scalefont setfont 1 1 1 setrgbcolor 40 50 moveto
+               {motion} }} def"
+        )
+    };
+    let mut v = load(&src(
+        "motions /up { 1 exch sub -10 mul /dy exch << 3 1 roll >> } put
+         0.5 << /Motion /up /Vector true >> { (Ab) show } motion",
+    ));
+    let mut moved = load(&src("0 -5 rmoveto (Ab) show"));
+    assert_eq!(pixels(&mut v, 0.0), pixels(&mut moved, 0.0));
+}
+
+#[test]
+fn kinetic_with_vector_gives_each_glyph_its_box() {
+    let src = |spec: &str| {
+        format!(
+            "/scene {{ /Helvetica-Bold findfont 30 scalefont setfont 1 1 1 setrgbcolor 20 50 moveto
+               (Kin) /glyphs 0.1 {spec} kinetic count 0 ne {{ (left) print }} if }} def"
+        )
+    };
+    let mut plain = load(
+        "/scene { /Helvetica-Bold findfont 30 scalefont setfont 1 1 1 setrgbcolor 20 50 moveto (Kin) show } def",
+    );
+    let rest = pixels(&mut plain, 0.0);
+    for name in ["pop", "spin", "rise", "wipe-right", "mask-up"] {
+        let mut l = load(&src(&format!("<< /Motion /{name} >>")));
+        let mut v = load(&src(&format!("<< /Motion /{name} /Vector true >>")));
+        v.take_output();
+        assert!(ink_at(&mut v, 0.0).is_none(), "{name}: drawn before");
+        assert_eq!(pixels(&mut v, 3.0), rest, "{name}: not the text once done");
+        // Part-way, each glyph about its own box: where the layers put it.
+        let (a, b) = (ink_at(&mut l, 0.25).unwrap(), ink_at(&mut v, 0.25).unwrap());
+        let near = |p: u32, q: u32| p.abs_diff(q) <= 2;
+        assert!(
+            near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+            "{name}: layers {a:?}, boxes {b:?}"
+        );
+        assert_eq!(v.take_output(), "", "{name}: left something on the stack");
+    }
+}
+
+#[test]
+fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
+    let probe = "[ currentrgbcolor currentpoint matrix currentmatrix aload pop count ] ==
+                 clippath pathbbox 4 array astore == newpath";
+    let soft = "motions /soft { << exch /u exch >> begin << /wipe [0 0 u 1] /feather 6 /dy 1 u sub 9 mul >> end } put
+                motions /dn { pop << /dy 10 >> } put";
+    let start = eval_at(soft, &format!("20 30 moveto {probe}"), 0.0);
+    for spec in [
+        "/dn",
+        "/pop",
+        "/fade",
+        "<< /Motion /mask-up /Box [20 20 40 20] >>",
+        "<< /Motion /pop /Box [20 20 40 20] >>",
+        "<< /Motion /fade /Box [20 20 40 20] >>",
+        "<< /Motion /soft /Box [20 20 40 20] >>",
+        "<< /Motion /rise /Vector true >>",
+        "<< /Motion /pop /Vector true >>",
+    ] {
+        for body in [
+            "nonexistent",
+            "1 0 0 setrgbcolor 5 0 translate 1 0 div",
+            "gsave 9 9 translate 0 0 1 1 rectclip 1 0 div",
+            "0.5 /rise { 0.5 /pop { 1 0 div } motion } motion",
+            "0.5 { 0.5 { 1 0 div } blurred } faded",
+            "0 0 10 10 rectpath 4 { 1 0 div } softclip",
+            "stop",
+        ] {
+            let run = |u: &str| {
+                eval_at(
+                    soft,
+                    &format!(
+                        "20 30 moveto mark {{ {u} {spec} {{ {body} }} motion }} stopped pop cleartomark {probe}"
+                    ),
+                    0.0,
+                )
+            };
+            // As the same error at rest leaves it: the body's own changes
+            // stay (only one body makes any). A gsave it left open is
+            // closed, and so are the layers of `faded`, `blurred` and
+            // `softclip` inside it, which at rest stay open.
+            let expected = if body.starts_with("1 0 0") {
+                run("1")
+            } else {
+                start.clone()
+            };
+            assert_eq!(run("0.5"), expected, "{spec} {{ {body} }}");
+        }
+    }
+    // What is drawn after it lands on the page, and the frame is whole.
+    let mut m = load(&format!(
+        "{BLOCK} /scene {{ mark {{ 0.5 /pop {{ 1 1 1 setrgbcolor 0 0 50 50 rectfill 1 0 div }} motion }} stopped pop cleartomark blk }} def"
+    ));
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    assert_eq!(pixels(&mut m, 0.0), pixels(&mut plain, 0.0));
+    // Text drawn on the layer thrown away is not the frame's.
+    let mut m = load(
+        "/scene { /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto
+           mark { 0.5 /rise { (Gone) show 1 0 div } motion } stopped pop cleartomark
+           20 60 moveto (Kept) show } def",
+    );
+    m.set_text_check(true);
+    m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+    assert_eq!(text, ["Kept"]);
+}
+
+#[test]
+fn an_error_nothing_catches_in_a_moving_body_is_reported_from_the_body() {
+    for spec in [
+        "/rise",
+        "<< /Motion /pop /Box [10 10 40 40] >>",
+        "<< /Motion /rise /Vector true >>",
+    ] {
+        let mut m = load(&format!(
+            "/oops {{ 1 0 div }} def /scene {{ 0.5 {spec} {{ 10 10 40 40 rectfill oops }} motion }} def"
+        ));
+        let e = m.render_at(0.0).map(|_| ()).expect_err(spec);
+        assert_eq!(e.kind, "undefinedresult", "{spec}: {e}");
+        assert_eq!(
+            e.backtrace[0].procedure.as_deref(),
+            Some("oops"),
+            "{spec}: {e}"
+        );
+    }
+}
+
+#[test]
+fn a_motion_sees_a_stopped_around_it_and_no_other_plumbing() {
+    // `.motiondepth?` reads PSCat's execution stack for a `stopped`: a
+    // PSCat move that shows it differently fails here, not in a film.
+    let none = "(-) print";
+    let seen = |scene: &str| {
+        let mut m = load(&format!(
+            "/c << /Size [100 60] /Duration 4 /Scene {{ .motiondepth? null eq {{ {none} }} {{ (+) print }} ifelse }} >> component
+             /probe {{ .motiondepth? null eq {{ {none} }} {{ (+) print }} ifelse }} def
+             /scene {{ {scene} }} def"
+        ));
+        m.take_output();
+        m.render_at(0.5).unwrap_or_else(|e| panic!("{e}"));
+        m.take_output()
+    };
+    assert_eq!(seen("probe"), "-");
+    assert_eq!(seen("{ probe } stopped pop"), "+");
+    assert_eq!(seen("0 2 { probe } during"), "-");
+    assert_eq!(seen("0 1 2 { 0.1 { probe } staggered } for"), "---");
+    assert_eq!(seen("[10 10 100 50] { probe } within"), "-");
+    assert_eq!(seen("/c << /Box [20 10 100 60] >> place"), "-");
+    assert_eq!(
+        seen("[ [2 { probe }] [0.2 /wipe-right] [2 { probe }] ] reel"),
+        "-"
+    );
+    assert_eq!(seen("0.5 /pop { probe } motion"), "-");
 }
 
 // --- time: scripts, storyboards, cascades -----------------------------------

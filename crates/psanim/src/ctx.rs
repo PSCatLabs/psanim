@@ -86,6 +86,9 @@ pub(crate) struct TextMove {
     /// `x' = m[0] x + m[2] y + m[4]`, `y' = m[1] x + m[3] y + m[5]`, in
     /// canvas pixels, y down.
     pub m: [f64; 6],
+    /// The range was drawn on a layer that was thrown away (a motion's
+    /// body that failed inside a `stopped`, #37): not on the frame.
+    pub gone: bool,
 }
 
 /// The most motions [`Ctx::text_moves`] keeps between two erases; text

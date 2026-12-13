@@ -133,10 +133,13 @@ fn push_motion(i: &mut Interp, ctx: &Shared, spec: &Spec, linear: f64) -> OpResu
     push_box(i, spec)
 }
 
-/// The spec's `/Box` (#37), or null: the motion is then placed as a layer.
+/// The spec's `/Box` (#37); `true` for `/Vector true` without one (a pose
+/// that is only an offset is then a change of coordinates); or null: the
+/// motion is placed as a layer.
 fn push_box(i: &mut Interp, spec: &Spec) -> OpResult {
     i.push_value(&match spec.bbox {
         Some(b) => Value::Array(b.iter().map(|v| Value::Real(*v)).collect()),
+        None if spec.vector => Value::Bool(true),
         None => Value::Null,
     })
 }
@@ -1056,6 +1059,118 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_int(2);
         Ok(())
     });
+    // u /name|dict .motionvector -> 0 | 1 | u /name|dict 3 |
+    //     dx dy alpha blur 2
+    // A `/Vector` motion without a box (#37): 0 draws nothing, 1 draws it
+    // as it is, 3 is a pose that needs the drawing's box (a scale, a turn,
+    // a relative offset, a mask or a wipe), placed as a layer as always;
+    // 2 is an offset only, in device pixels (canvas units along the
+    // canvas's axes, as a placed layer moves), for `idtransform` and a
+    // change of coordinates, with the opacity and blur that still need a
+    // layer at rest.
+    reg(interp, ctx, ".motionvector", |i, ctx| {
+        let what = i.pop_value()?;
+        let u = i.pop_f64()?;
+        let pose = pose_of(ctx, &what, u)?;
+        if pose.absent() {
+            i.push_int(0);
+        } else if pose.at_rest() {
+            i.push_int(1);
+        } else if !pose.offset_only() {
+            i.push_real(u);
+            i.push_value(&what)?;
+            i.push_int(3);
+        } else {
+            let px = ctx.borrow().px_scale;
+            i.push_real(pose.dx * px);
+            i.push_real(-pose.dy * px);
+            i.push_real(pose.alpha);
+            i.push_real(pose.blur);
+            i.push_int(2);
+        }
+        Ok(())
+    });
+    // .motiondepth -> [layers soft pending poses text gsaves]   how deep the
+    // stacks a motion's body can leave open are, taken before it begins:
+    // `.motionunwind` goes back to it when the body fails inside a
+    // `stopped` (#37).
+    reg(interp, ctx, ".motiondepth", |i, ctx| {
+        let d = {
+            let c = ctx.borrow();
+            [
+                c.layers.len(),
+                c.soft.len(),
+                c.pending.len(),
+                c.poses.len(),
+                i.shown_text_count(),
+                i.gsave_depth(),
+            ]
+        };
+        i.push_value(&Value::Array(
+            d.iter().map(|n| Value::Int(*n as i64)).collect(),
+        ))
+    });
+    // [depths] .motionunwind -> n   end what the failed body and the
+    // motion left open since `.motiondepth`: the poses, the soft clips and
+    // the pending effects with their masks, and the layers, thrown away
+    // (the canvas under them is current again, and the text drawn on them
+    // is not on the frame). n is how many `grestore`s take the graphics
+    // state back to where the motion began.
+    reg(interp, ctx, ".motionunwind", |i, ctx| {
+        let d = match i.pop_value()? {
+            Value::Array(a) if a.len() == 6 => a
+                .iter()
+                .map(|v| v.as_f64().map(|n| n.max(0.0) as usize))
+                .collect::<Option<Vec<usize>>>(),
+            _ => None,
+        };
+        let Some(&[layers, soft, pending, poses, text, gsaves]) = d.as_deref() else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                ".motionunwind takes .motiondepth's array",
+            );
+        };
+        {
+            let mut c = ctx.borrow_mut();
+            c.poses.truncate(poses);
+            c.rim = None;
+            while c.soft.len() > soft {
+                if let Some(m) = c.soft.pop().and_then(|s| s.mask) {
+                    c.recycle_mask(m);
+                }
+            }
+            while c.pending.len() > pending {
+                if let Some(m) = c.pending.pop().and_then(|e| e.clip) {
+                    c.recycle_mask(m);
+                }
+            }
+        }
+        let (w, h) = i.canvas_size();
+        let mut dropped = false;
+        while ctx.borrow().layers.len() > layers {
+            let Some(below) = ctx.borrow_mut().layers.pop() else {
+                break;
+            };
+            let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
+            put_spare(ctx, layer, [0, 0, w as usize, h as usize]);
+            dropped = true;
+        }
+        let to = i.shown_text_count();
+        if dropped && to > text {
+            let moves = &mut ctx.borrow_mut().text_moves;
+            if moves.len() < MAX_TEXT_MOVES {
+                moves.push(TextMove {
+                    from: text,
+                    to,
+                    m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                    gone: true,
+                });
+            }
+        }
+        i.push_int(i.gsave_depth().saturating_sub(gsaves) as i64);
+        Ok(())
+    });
     // .motionclipbegin -> bool, with the clip as the current path in
     // device space (`.motionclip` in pkmotion), when a clip is set. A clip
     // that reads as an upright box on whole pixels may be the placed
@@ -1286,7 +1401,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             let to = i.shown_text_count();
             let moves = &mut ctx.borrow_mut().text_moves;
             if to > shown && moves.len() < MAX_TEXT_MOVES {
-                moves.push(TextMove { from: shown, to, m });
+                moves.push(TextMove {
+                    from: shown,
+                    to,
+                    m,
+                    gone: false,
+                });
             }
         }
         let layer = i.swap_canvas(below).map_err(|_| PsError::Rangecheck)?;
