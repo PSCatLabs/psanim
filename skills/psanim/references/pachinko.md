@@ -100,7 +100,7 @@ the glass a tray of balls, the counter and the knob. You add the inside:
 | `/Pay n` | balls paid out from it, by the library, before `/OnPocket` |
 | `/Back true` | the ball comes back to hand |
 | `/Pass true` | a sensor: counted (and `/OnPocket` called), the ball goes on |
-| `/Label (s)`, `/LabelSize 9` | the default cup's label (default: the pay) |
+| `/Label (s)`, `/LabelSize 9` | the default cup's label (default: the pay): in the cup if it fits its floor, else on a plate under it |
 
 The default `/pockets` slot draws cups and `/out` drains only: a `/Box`
 pocket of any other role (a lane, a sensor) is yours to draw, in
@@ -197,7 +197,7 @@ is not a `/jackpot` mode sounds its own.
 | `/walls` | the walls by style | `m` |
 | `/pockets` | cups (lit for 0.6 s after a ball), labels, the drain | `m` |
 | `/pins` | each nail, spinner and bumper, through the next three | `m` |
-| `/nail` | a brass nail that glows amber when struck | `x y age` |
+| `/nail` | a brass nail that glows a soft amber when struck | `x y age` |
 | `/spinner` | a windmill | `x y angle age` |
 | `/bumper` | a ring that flashes | `x y r age` |
 | `/feature` | nothing: your display, reels, boss | `m` |

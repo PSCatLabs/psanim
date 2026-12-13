@@ -36,8 +36,8 @@
 % is the board, the reels and the jackpot (skills/psanim/references/pachinko.md).
 %
 % /Compact 1: the menu bar's view, a small machine and the ball count in
-% white (a template image): a ball dropping through a fan of pins, 52x20,
-% with no simulation.
+% white (a template image): the cabinet, its round glass with nails and a
+% ball in it, and the tray's slot below, 52x20, with no simulation.
 % Signals: pachinko-session.csv
 /Compact 0 param /compact exch def
 /Seed 68 param cvi /seed exch def          % the reels' seed
@@ -54,9 +54,15 @@ ifelse
 
 compact 1 eq {
   /scene {
-    1 setgray                                            % a ball dropping through a fan of pins
-    [[3 17.5] [9 17.5] [15 17.5] [6 12.5] [12 12.5]] { aload pop 1.05 0 360 arc fill } forall
-    9 5 4.2 0 360 arc fill
+    1 setgray                                            % the machine: a cabinet, its round glass,
+    newpath 3.5 0.5 moveto                               % a tray slot below
+    17 0.5 17 19.5 2.5 arcto 4 {pop} repeat 17 19.5 1 19.5 2.5 arcto 4 {pop} repeat
+    1 19.5 1 0.5 2.5 arcto 4 {pop} repeat 1 0.5 17 0.5 2.5 arcto 4 {pop} repeat closepath
+    9 12 6.2 0 360 arc closepath
+    3.5 2.2 moveto 14.5 2.2 lineto 14.5 4.4 lineto 3.5 4.4 lineto closepath
+    eofill
+    [[6.6 14.3] [9 15.8] [11.4 14.3] [7.8 11.8] [10.2 11.8]] { aload pop 0.75 0 360 arc fill } forall   % nails
+    9 8.6 1.6 0 360 arc fill                             % and a ball dropping through them
     /Helvetica-Bold 13 selectfont
     19 5 moveto start 6 string cvs show
   } def
@@ -244,7 +250,7 @@ compact 1 eq {
     [86 246 120 232 /trim]  [214 246 180 232 /trim]       % the guides under the display
   ]
   /Pockets [
-    << /Cup [150 198] /Role /start /Pay 3 /Label (START) /LabelSize 6.5 >>
+    << /Cup [150 198] /Role /start /Pay 3 /Label (START) /LabelSize 8 >>
     << /Cup [66 170] /Pay 10 >>
     << /Cup [234 170] /Pay 10 >>
   ]

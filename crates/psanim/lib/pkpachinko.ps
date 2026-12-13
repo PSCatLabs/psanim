@@ -122,8 +122,16 @@
           closepath .lit { fill } { 0.25 setalpha fill 1 setalpha } ifelse
           2 setlinewidth newpath .x 10 sub .y 16 add moveto .x 7 sub .y lineto .x 7 add .y lineto
           .x 10 add .y 16 add lineto stroke
-          /label .pc /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
-          dup stringwidth pop 2 div .x exch sub .y 3 add moveto show
+          /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
+          dup stringwidth pop dup 14 le {                                          % in the cup, if it fits
+            /label .pc 2 div .x exch sub .y 3 add moveto show
+          } {                                                                      % else on a plate under it
+            /.w exch 5 add def
+            /screen .pc .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr fill
+            .lit { /lit } { .p /Role get /start eq { /start } { /cup } ifelse } ifelse .pc
+            0.8 setlinewidth .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr stroke
+            .lit { /lit } { /label } ifelse .pc .w 5 sub 2 div .x exch sub .y 9 sub moveto show
+          } ifelse
         } if
         .p /Role get /out eq {                                                     % the drain
           /drain .pc .p /Box get aload pop pop 3 1 roll 1 add exch 4 add exch 3 -1 roll 8 sub 8 3 .pkrr fill
@@ -152,10 +160,11 @@
   } bind
   /nail {                                                    % x y age -> a brass nail, lit from the top left
     .pkd begin /.ag exch def /.ny exch def /.nx exch def
-    .ag 0.3 lt {                                             % struck: an amber glow that fades
-      /.g 1 .ag 0.3 div sub def
-      1 0.6 0.15 setrgbcolor 0.35 setalpha .nx .ny .g 4.5 mul 2.3 add 0 360 arc fill   % shrinking as it fades
-      1 0.8 0.3 setrgbcolor 0.75 setalpha .nx .ny .g 2 mul 2.3 add 0 360 arc fill 1 setalpha
+    .ag 0.3 lt {                                             % struck: a soft amber glow, feathered so
+      /.g 1 .ag 0.3 div sub def                              % it reads as light, not a ring or a coin,
+      1 0.62 0.18 setrgbcolor 0.13 .g mul setalpha           % shrinking as it fades
+      1 1 5 { .g 1.5 mul mul 1.8 add .nx .ny 3 -1 roll 0 360 arc fill } for
+      1 setalpha
     } if
     0.36 0.25 0.1 setrgbcolor .nx .ny 2.3 0 360 arc fill
     0.86 0.66 0.3 setrgbcolor .nx 0.25 sub .ny 0.25 add 1.75 0 360 arc fill
