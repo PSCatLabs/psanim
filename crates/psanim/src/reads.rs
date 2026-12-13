@@ -305,7 +305,7 @@ impl Probe {
             Probe::Count(name) => Answer::Int(signals.last_event(name, g).1 as i64),
             Probe::Has(name) => Answer::Bool(signals.tracks.contains_key(name)),
             Probe::Bank(prefix, n) => Answer::Reals(signals.bank(prefix, g, *n)),
-            Probe::Text(name) => Answer::Text(signals.text(name).map(str::to_string)),
+            Probe::Text(name) => Answer::Text(signals.text(name, g).map(str::to_string)),
             Probe::Beat(rule, read) => {
                 let b = listen::beats(signals, *rule, g);
                 let since = b.last.map(|t| (g - t).max(0.0));

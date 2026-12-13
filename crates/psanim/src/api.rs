@@ -805,7 +805,7 @@ pub const API: &[ApiEntry] = &[
         "input",
         "textsignal",
         "/name (default)  textsignal  string",
-        "The host's text signal name, a new string each time: short text a live host sets (`psanim_set_text`, `setText` in the browser), such as a title now playing, a build's name or an agent's task; the default when the host set none (offline, too). UTF-8, at most 256 bytes; it is data, never run. A frame that reads it sleeps until the text changes, as for `signal`. Text signals are their own names: `/x signal` and `/x () textsignal` read two different signals.",
+        "The host's text signal name, a new string each time: short text a live host sets (`psanim_set_text`, `setText` in the browser) or the command line gives (`--text name=value`, or a `--signals` CSV column whose header ends in `$`), such as a title now playing, a build's name or an agent's task; the default when none is set. UTF-8, at most 256 bytes; it is data, never run. A frame that reads it sleeps until the text changes, as for `signal`. Text signals are their own names: `/x signal` and `/x () textsignal` read two different signals.",
     ),
     e(
         "input",
