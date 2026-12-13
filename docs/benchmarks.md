@@ -841,6 +841,26 @@ versions the same (6.5 of 10 each) and saw no difference at normal size.
 No other film uses the word, and the whole gallery's other films hash
 the same frame for frame.
 
+## `cachedlayer` in Heron and Evening Harbour (#394)
+
+Heron wraps its pen and wash bodies in `cachedlayer`; Evening Harbour
+gives its revealed and swept strokes paintplan's `/Cache`. Measured on
+2026-12-13 with `psanim bench <film> --count <every frame> -j 3`, "before"
+being `main` at `51d1d82` with its own films and "after" the #394 branch
+with the edited films. Apple M4 (10 cores, 16 GB), macOS 27.2, Rust
+1.100.1; load averages 2.4 to 3.6. User CPU is for the whole bench run
+(`/usr/bin/time -l`).
+
+| Film | Mean frame before | after | floor | User CPU before | after |
+|---|---|---|---|---|---|
+| Heron (1380 frames) | 11.21 ms | 1.13 ms | | 30.9 s | 3.2 s |
+| Evening Harbour (1260 frames) | 13.36 ms | 0.81 ms | 0.61 ms | 33.8 s | 2.1 s |
+
+The Evening Harbour floor leaves `plan paintlive` out: the strokes in
+progress are not drawn at all (a wrong picture). Both films change by a
+few levels where a stroke is put down from a layer, and were reviewed
+blind.
+
 ## What these numbers are not
 
 - Not a comparison with other animation systems: none was run.

@@ -112,6 +112,10 @@
 /snap { 2 div round 2 mul } def       % whole pixels at scale 1 and 0.5: no seams
 /strokeu {                            % t -> u   (uses t0 dur kind)
   t0 sub dur div 0 1 clamp kind /soak ne { /sine-inout ease } if } def
+% A sweep's and a pen's body draws the whole stroke, the same every frame:
+% `cachedlayer` draws it once and puts its pixels down through each
+% frame's sliver or band. The key is the stroke (its start and seed: two
+% strokes share a seed); the body puts rand back, so the picture is kept.
 /paintstroke { 24 dict begin
   aload pop /body exch def /cd exch def /kind exch def /seed exch def /dur exch def /t0 exch def
   /u1 now strokeu def  /u0 now dt sub strokeu def
@@ -124,12 +128,12 @@
       % moves them alike, so the slivers still tile without a seam
       x1 x0 gt { x0 12 sub 0 x1 x0 sub 24 add 720 rectclip
         newpath x0 0 moveto x1 0 lineto x1 720 lineto x0 720 lineto closepath
-        << /Ragged 10 /Seed seed >> { seed srand body } softclip } if } if
+        << /Ragged 10 /Seed seed >> { seed srand [/heron t0 seed] { rrand body srand } cachedlayer } softclip } if } if
     kind /soak eq { /npass cd 0 get def
       /pass u1 npass mul 0.5 add floor def
       pass u0 npass mul 0.5 add floor gt { seed pass cvi add srand body } if } if
     kind /pen eq { seed srand
-      /penpath cd 1 get def penpath u1 cd 0 get { body } revealalong } if
+      /penpath cd 1 get def penpath u1 cd 0 get { [/heron t0 seed] { rrand body srand } cachedlayer } revealalong } if
     grestore
   } if
   end } def

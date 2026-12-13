@@ -34,6 +34,12 @@ is drawn as a pure scene and never kept.
     `revealalong` (paintkit `pkliner`, `pkdry`, pkink `brushstroke`).
   - `/soak`: a wash laid as N faint passes, one every few frames (the
     sun growing from its centre, the mist drifting right to left).
+- `cachedlayer` around each sweep's and pen's body: the whole stroke
+  is the same every frame, so it is drawn once, keyed by the stroke's
+  start and seed, and its pixels are put down through each frame's
+  sliver or band (#394). The body seeds rand and puts it back, which
+  is what lets the picture be kept. A mark put down from a layer rounds
+  a few levels differently from one drawn on the paper.
 - PSCat media: `pkpaper`, `pkwash`, `pkdry`, `pkliner`; pkink
   `brushstroke`, `revealalong`; psanim's `softclip` for the ragged front.
 - Overlay: pktype `kinetic` (words, `/mask-up`), pkmotion `enters`,
@@ -50,3 +56,5 @@ psanim render gallery/heron/heron.ps -o out/heron/heron.mp4
 
 Measured on the authoring machine (macOS, one thread, as persistent
 movies render): 1380 frames in 17.7 s, about 13 ms per frame, 1.2 MB MP4.
+With `cachedlayer` (#394; Apple M4, load average about 3, `psanim bench
+--count 1380`): mean frame 11.2 ms before, 1.1 ms after.
