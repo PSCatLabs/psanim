@@ -119,6 +119,70 @@ fn a_pipeline_lights_its_stages_and_a_failure_stops_it() {
 }
 
 #[test]
+fn a_failure_crosses_out_its_stage_with_both_arms_at_once() {
+    // Stage 1 fails at 2. A frame later its icon is a ring with both arms of the
+    // cross inside it: red in all four quarters around the ring's centre. It once
+    // drew in as an empty ring, then one slash (two quarters).
+    let f = place("pipeline", "/Times [0.2 1 2 3] /Fail 1", 2.1);
+    let red = |x: usize, y: usize| {
+        let p = &f.premultiplied[(y * 400 + x) * 4..][..3];
+        p[0] > 150 && p[1] < 120
+    };
+    // the 602 x 120 pipeline, fitted to 400 wide, sits in rows 110..190; stage 1's
+    // icon is near x 172 (it shakes): find its ring's centre
+    let pts: Vec<(usize, usize)> = (130..170)
+        .flat_map(|y| (150..195).map(move |x| (x, y)))
+        .filter(|&(x, y)| red(x, y))
+        .collect();
+    assert!(!pts.is_empty(), "no red icon");
+    let (x0, x1) = (
+        pts.iter().map(|p| p.0).min().unwrap(),
+        pts.iter().map(|p| p.0).max().unwrap(),
+    );
+    let (y0, y1) = (
+        pts.iter().map(|p| p.1).min().unwrap(),
+        pts.iter().map(|p| p.1).max().unwrap(),
+    );
+    let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+    // inside the ring (radius 14 units, about 9 px), away from the axes
+    let quarter = |sx: f64, sy: f64| {
+        pts.iter()
+            .filter(|&&(x, y)| {
+                let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+                dx * sx > 1.0 && dy * sy > 1.0 && dx.hypot(dy) < 6.0
+            })
+            .count()
+    };
+    let q = [
+        quarter(-1.0, -1.0),
+        quarter(1.0, -1.0),
+        quarter(-1.0, 1.0),
+        quarter(1.0, 1.0),
+    ];
+    assert!(q.iter().all(|&n| n > 0), "{q:?}");
+}
+
+#[test]
+fn a_skipped_stage_looks_unlike_one_not_reached() {
+    // The last stage: skipped after a failure, against not reached yet. Its
+    // outline is dashed, so along the top edge of its box some of the faint line
+    // is missing; a stage not reached has a whole line there.
+    let times = "/Times [0.2 1 2 3]";
+    let skipped = place("pipeline", &format!("{times} /Fail 0"), 5.0);
+    let waiting = place("pipeline", times, 0.1);
+    let k: f64 = 400.0 / 602.0;
+    // the box's top edge: y = 60 + 32 up in its units, x from 432 + 14 to 432 + 136
+    let y = (110.0 + (120.0 - 92.0) * k).round() as usize;
+    let gaps = |f: &Frame| {
+        ((446.0 * k) as usize..(568.0 * k) as usize)
+            .filter(|&x| (y - 1..=y + 1).all(|yy| f.premultiplied[(yy * 400 + x) * 4] < 20))
+            .count()
+    };
+    assert_eq!(gaps(&waiting), 0);
+    assert!(gaps(&skipped) > 10, "{}", gaps(&skipped));
+}
+
+#[test]
 fn a_vertical_pipeline_stacks_its_stages_top_to_bottom() {
     let declared = |p: &str| {
         let src = format!(
