@@ -827,8 +827,9 @@ sound played (within 6 beats offered) and then judges windows of 12
 beats, at most 2 dropped in one. The frame after a stall of the machine
 runs the ticks it missed and the rule drops their sounds stale, rightly
 (an 8 s freeze of the page's main thread dropped 15 of the 16 beats in
-it): a span whose frames came at under 20 a second is such a stall, and
-the next is judged instead, up to three. A page that offers no beats at
+it): a span with a wait of over 250 ms between two frames is such a
+stall (with none, no sound is stale), and the next is judged instead, up
+to three. A page that offers no beats at
 all fails after a wall-clock cap (20 s for the first, 30 s a window). A
 first click that lands while `sound-out.js` and `audio-context.js` are
 still loading (the script holds both) makes the context within the click,
