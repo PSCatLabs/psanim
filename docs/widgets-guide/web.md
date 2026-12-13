@@ -265,8 +265,18 @@ the `sound` attribute; without it the widget is silent:
   0.8 }`, the gain (0 to 1) times the sound's `/Gain`: the shape
   `psanim render --sounds` and the macOS host's `"sounds"` take (#194). A
   name in neither is silent, with a warning in the console.
-- A movie's `/Cues` (sounds at times declared in advance, #194) are not
-  played in the page yet; `psanim render` mixes them.
+- A movie's `/Cues` (sounds at times it declares in advance, #194) play
+  too, each at its own time as the frame showing it goes up, with the
+  same voices, files and volume, again each time a loop goes round. The
+  cues the page missed (before the first click, while it was hidden) are
+  not played late.
+- `sounds="map.json"` loads the map from a file instead (a URL, relative
+  to the page; the files in it are relative to the map): the JSON that
+  `psanim render --sounds` takes, so one map serves the film and the
+  page. Once loaded it replaces `widget.sounds` (and setting
+  `widget.sounds` afterwards replaces it); removing the attribute
+  empties it. A map that does not load is a warning in the console, and
+  the one before it stays.
 - Browsers start sound only after a click or a key, so nothing sounds
   until the page's first one (anywhere on the page, not only on the
   widget); the sounds before it are dropped, not saved up. A click that
@@ -419,6 +429,8 @@ visualizer does which is the table in
 | `audio` | Listen: `mic`, `file:URL` or `#id` (above, "7. Sound"). |
 | `bands` | How many bands a listening widget hears in (default 16, at most 64). |
 | `sound` | Play the sounds the program makes (above, "Making sounds"), from the page's first click or key on. Off without it. |
+| `sounds` | The URL of a sound map (JSON: a name to a file, or to `{ "file", "gain" }`), relative to the page, its files relative to it (above, "Making sounds"). |
+| `volume` | The sounds' volume, 0 to 1 (default 0.6). |
 
 ## Events from the widget
 

@@ -75,7 +75,9 @@ whatever *it* changes is rolled back as usual.
   dictionary, worked out above `animation`, so a pure movie sounds too:
   `/Cues [ /c1 beat 0.5 add [ exch /thud 0.8 ] ... ]` gives
   `[t /name]`, `[t /name gain]` or `[t /name << opts >>]` entries
-  (`docs/audio.md`, "Cues"). A render plays each at its own time; your
+  (`docs/audio.md`, "Cues"). A render plays each at its own time, and
+  so does a widget with sound on (the page, the macOS host), again each
+  loop; your
   own samples come from `psanim render --sounds map.json`, a name to a
   file or `{"file": ..., "gain": 0.8}`, looked up before the voices.
 - No motion blur.

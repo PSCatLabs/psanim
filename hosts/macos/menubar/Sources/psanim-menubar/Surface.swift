@@ -97,6 +97,14 @@ final class Surface {
     /// tick interval (else 0), in seconds, on the main thread as its
     /// picture is put up.
     var onSounds: (([SoundEvent], Double, Double, Double) -> Void)?
+    /// The movie's cues (`/Cues`, #194) due before this surface's next
+    /// frame, each with its host time, on the main thread as the frame
+    /// goes up (or the engine sleeps through it: its time is still shown),
+    /// while `soundOn`. Not called for a movie without cues.
+    var onCues: (([(SoundEvent, Double)]) -> Void)?
+    /// Which cues each frame takes (`CueSchedule`); afresh whenever this
+    /// surface is not the one sounding.
+    private var cueSchedule = CueSchedule()
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
@@ -225,6 +233,7 @@ final class Surface {
                     self.movie = movie
                     self.meta = meta
                     self.pacer = FramePacer(timing: meta.timing, mode: w.time, fps: w.fps)
+                    self.cueSchedule = CueSchedule(cues: meta.cues, duration: meta.timing.duration)
                     self.lastPixels = nil
                     self.cursor = RecordCursor()   // a new handle: give it the whole window
                     self.audioCursor = AudioCursor()
@@ -284,6 +293,17 @@ final class Surface {
         let at = p.next(elapsed: elapsed, busy: inflight)
         pacer = p
         guard let at, let movie else { return }
+        // The cues due before the next frame (#194), on the unwrapped
+        // clock: a loop's rounds end to end, so each round plays them again.
+        let d = p.timing.duration
+        let cuePlace = p.mode == .loop && d > 0 ? Double(p.round(elapsed)) * d + at : at
+        var cuesTaken: [(SoundEvent, Double)] = []
+        if !soundOn {
+            cueSchedule.reset()
+        } else if !cueSchedule.isEmpty {
+            cuesTaken = cueSchedule.take(position: cuePlace, interval: 1 / p.fps, loop: p.mode == .loop)
+        }
+        let cues = cuesTaken
         // Recorded readings at their times on the movie's clock (the
         // widget's clock through the time mode: `run` keeps them in order),
         // and `sampletime`, the newest one's, for a window that moves only
@@ -355,6 +375,7 @@ final class Surface {
                     guard let self, gen == self.generation else { return }
                     self.inflight = false
                     self.framesSlept += 1
+                    self.playCues(cues, at: cuePlace)
                 }
                 return
             }
@@ -412,6 +433,7 @@ final class Surface {
                     // Its sounds, timed from now: the picture is up (every
                     // frame, for the timing stats, with sounds or none).
                     if self.soundOn { self.onSounds?(sounds, at, interval, tickInterval) }
+                    self.playCues(cues, at: cuePlace)
                 case .failure(let e):
                     if e.kind == "timeout" || poisoned {
                         // Dropped, and closed on the queue, not here.
@@ -423,6 +445,14 @@ final class Surface {
                 }
             }
         }
+    }
+
+    /// The cues a frame took, each at its host time from now: the frame
+    /// (at unwrapped place `u`) is up.
+    private func playCues(_ cues: [(SoundEvent, Double)], at u: Double) {
+        guard !cues.isEmpty, soundOn else { return }
+        let shown = CACurrentMediaTime()
+        onCues?(cues.map { ($0.0, CueSchedule.playTime(at: $0.1, position: u, shown: shown)) })
     }
 
     /// The mean milliseconds per frame drawn since the last call (render,

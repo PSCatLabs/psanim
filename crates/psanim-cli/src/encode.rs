@@ -431,6 +431,17 @@ fn channels_of(path: &Path) -> Option<u32> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
+/// Whether ffmpeg can read a sound map's file (#194): ffprobe finds an
+/// audio stream of 1 to 64 channels in it, what [`decode_mono`] needs
+/// first. Checked before a render's first frame for the files only a
+/// step's `sound` may name, which are decoded once the frames are done.
+pub fn probe_mono(path: &Path) -> Result<(), String> {
+    channels_of(path)
+        .filter(|c| (1..=64).contains(c))
+        .map(|_| ())
+        .ok_or_else(|| format!("{} holds no audio ffmpeg can read", path.display()))
+}
+
 /// A sound file of a sound map (#194) decoded to mono at `rate`: the mean
 /// of its channels, as the macOS host plays one, at most `max_seconds`
 /// long. Polls `stopped` (Ctrl-C) while ffmpeg decodes.

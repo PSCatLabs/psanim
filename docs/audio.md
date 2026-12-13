@@ -371,9 +371,9 @@ mix of the sounds a step makes (#475: `docs/cli.md`, "Sounds a movie
 makes"), the macOS host's playback (#476), the browser's playback
 (#477: below, "The browser"), the macOS host's OSC out (#478: below,
 "OSC out") and the first consumers (#479: pkpachinko's sounds and
-pkchart's `barcues`, below) are built, and so are `/Cues` and `render`'s
-sound map (#194: below, "Cues"); the macOS host and the page do not play
-`/Cues` yet. The demo works with no engine change.
+pkchart's `barcues`, below) are built, and so are `/Cues`, `render`'s
+sound map and the hosts playing the cues (#194: below, "Cues"). The demo
+works with no engine change.
 
 **The rule: PostScript says when and what kind; the host makes the
 sound.** A movie names a sound (`/thud`, `/tone` at 440 Hz) and a time.
@@ -441,9 +441,9 @@ A sound is said only where code runs exactly once for each moment:
   "Cues"). A storyboard beat, a `counts` time, a plan's mark or a
   data-driven schedule worked out above `animation` (the demo's cues
   are all of this kind). A render mixes them at their own times. A live
-  host is to read them from the meta and schedule them ahead on its
-  audio clock, again at each loop (not built yet: the macOS host and the
-  page ignore them for now). They have no latency and no jitter.
+  host reads them from the meta and schedules each ahead on its audio
+  clock, again at each loop (below, "Cues"). They have none of a step's
+  one-frame lag.
 - **While running, for what a simulation decides: `sound`**
   (#473). `/name sound` or `/name << /Gain 0.5 /Pitch 660 >> sound`
   inside `step`: a pin hit seen by `worldevents`, a jackpot, a click
@@ -495,7 +495,7 @@ A sound is said only where code runs exactly once for each moment:
 
 One declaration serves both outputs: `/Cues` and the `sound` outbox are
 what `render` mixes into the film (#194, #475) and what a live host
-plays (#476, #477; the hosts play only the outbox so far). `render` places a step's sound by the live rule
+plays (#476, #477, #194). `render` places a step's sound by the live rule
 below, with the frame shown at its own time: one frame interval after
 the tick, never before the frame that first shows what the tick did (a
 persistent movie's tick paints its own frame, so its sound is on it).
@@ -635,9 +635,42 @@ play a file as one channel, the mean of its channels, and only its first
 and its whole length. In a render the sound map's files are read by
 ffmpeg, so any format it reads works.
 
-Not built yet: the macOS host and the page scheduling `/Cues` (they play
-the `sound` outbox and the map's files already), cue pitch for a file,
-and ducking.
+**Live.** The macOS host and the page play a movie's cues too, from
+its meta, through the same voices, files, volume and mute as its other
+sounds, with no one-frame lag: one rule in both (`CueSchedule`, in
+`web/sound-out.js` and the host's `Sound.swift`, tested on one table,
+`web/test/cue-cases.json`):
+
+- Each frame of the surface that sounds takes the cues due from where
+  the last frame's reach ended up to one frame interval `D` past its own
+  time, so each cue is taken once, by the frame before it (or the one on
+  it), even a frame the engine sleeps through (a still picture). A cue
+  at `p` taken by a frame at `u` plays at `shown + (p - u)` on the
+  host's audio clock (`shown` as for a step's sound, below, "Live"), so
+  the cues one frame takes keep their spacing to the sample, and a cue
+  sounds as the frame showing its time goes up. Across frames they move
+  with the frames' own jitter (a few milliseconds, measured below).
+- Time is counted on the movie's unwrapped clock: a looping movie's
+  rounds end to end, so its cues play again each round, the cue at 0
+  included. A held movie plays each once; a cue at or after the
+  duration is never heard, as in a render.
+- A frame on the same time as the last (drawn again) takes none. The
+  first frame that sounds (the page's first gesture, unmuting, another
+  surface taking over), a step back, and a step forward of more than
+  0.25 s or `D` (a widget waking, a stall) take afresh from the frame's
+  own time: cues already past are not played late, as catch-up sounds
+  are not. At most 64 a frame.
+- The page asks the engine for a cue's voice with the frame that takes
+  it; the macOS host makes it on its sound out's queue, as for a step's
+  sound (a voice not ready by its time starts as soon as it is, and an
+  engine paused after 30 s of silence starts again with the next sound,
+  late by its start-up, about 60 ms).
+- `<psanim-widget sounds="map.json">` loads the map from a URL
+  (relative to the page; its files relative to the map, as `render`
+  takes them from the map's folder), so one file serves the film and the
+  page.
+
+Not built yet: cue pitch for a file, and ducking.
 
 ### Built-in voices
 

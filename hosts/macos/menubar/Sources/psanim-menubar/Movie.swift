@@ -22,6 +22,8 @@ struct MovieMeta {
     var unitHeight: Double = 0
     /// Width over height, from the canvas.
     var aspect: Double? { unitWidth > 0 && unitHeight > 0 ? unitWidth / unitHeight : nil }
+    /// The sounds the movie declares at their times (`/Cues`, #194).
+    var cues: [SoundEvent] = []
 }
 
 /// A rendered frame: premultiplied RGBA, rows top to bottom.
@@ -129,7 +131,8 @@ final class Movie {
                 loop: (m["loop"] as? Bool) ?? false, pure: (m["mode"] as? String ?? "pure") == "pure",
                 persistent: (m["mode"] as? String) == "persistent", tickRate: num("tick_rate")),
             pixelWidth: Int(num("pixel_width")), pixelHeight: Int(num("pixel_height")),
-            title: m["title"] as? String ?? "", unitWidth: num("width"), unitHeight: num("height"))
+            title: m["title"] as? String ?? "", unitWidth: num("width"), unitHeight: num("height"),
+            cues: SoundEvent.parse(list: m["cues"] as? [[String: Any]] ?? []))
     }
 
     func setSignal(_ name: String, _ value: Double) {

@@ -34,11 +34,13 @@ export class PsAnimWidget extends HTMLElement {
   /** The feed's own <audio> element, for `audio="file:URL"`, else null. */
   readonly audioElement: HTMLAudioElement | null;
   /**
-   * With the `sound` attribute: a sound's name to a sound file's URL,
+   * With the `sound` attribute: a sound's name to a sound file's URL (or
+   * `{ file: URL, gain: 0..1 }`, the gain times the sound's /Gain),
    * fetched and decoded once, played at the sound's /Gain and /Pan instead
-   * of the built-in voice of that name (or as a new name).
+   * of the built-in voice of that name (or as a new name). The `sounds`
+   * attribute, a map's URL, sets it once the map loads.
    */
-  sounds: Record<string, string>;
+  sounds: Record<string, string | { file: string; gain?: number }>;
   /**
    * The `volume` attribute as a number: the widget's sounds' volume, 0 to 1
    * (0.6 without it). Setting it sets the attribute; null removes it.

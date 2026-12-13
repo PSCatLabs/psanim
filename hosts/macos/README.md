@@ -988,9 +988,20 @@ and right in turn, each with a flash of its dot and of a wide bar.
   outright (a host that does not resolve) is made again a second later. It is not left out of an output tap:
   the receiver is another process. `examples/sound-osc.json` is the
   metronome with OSC only.
-- **Cues** (`/Cues`, #194) are not played yet: the declaration exists
-  and `psanim render` mixes it, but this host does not schedule the
-  meta's cues ahead (a follow-up of #194).
+- **Cues** (`/Cues`, #194): the sounding surface plays the movie's
+  cues from its meta (`CueSchedule` in `Sound.swift`, the page's rule,
+  docs/audio.md "Cues"). Each frame, drawn or slept through, takes the
+  cues due before the next frame, on the movie's unwrapped clock (a
+  loop's rounds end to end, so they come again each round), and each
+  plays at `shown + (p − u)`, its place less the frame's, with the lead
+  on top: no frame's lag, and the cues of one frame keep their spacing
+  to the sample. The first frame that sounds (sound started, unmuted, a
+  surface taking over), a step back and a step forward of more than
+  0.25 s (waking) take afresh from the frame's time, so cues already
+  past are not played late. They go through the same voices, files,
+  volume, Mute Sound and OSC out as a step's sounds; `--stats` counts
+  them with the sounds played. Tested offline to the sample
+  (`cuesPlayThroughTheMixAtTheirOwnTimesEachRound`), not heard.
 - `--stats` adds, per widget with sound on, the sounds played and
   dropped each second, how long after its picture each is scheduled
   (mean and largest, before the lead), the sounding surface's frame
@@ -1655,7 +1666,8 @@ Xcode; Swift Testing ships with them), one external display at scale
   to the ear and to a camera (the acoustic delay), Mute Sound, the panel
   taking over from the desktop window, a device change, and the tap
   leaving the app's own sounds out were none of them heard or seen. The
-  owner's steps are in "Sound out". Not built: playing `/Cues` (#194). The idle
+  owner's steps are in "Sound out". Playing `/Cues` (#194) is tested
+  offline, not heard either. The idle
   pause and the remembered mute (#580) are tested offline (the pause
   and wake on an offline engine, the file), not run with sound on; a
   remembered mute was seen at launch on an OSC-only widget.
