@@ -9,9 +9,9 @@ env.fetches.set(new URL("../psanim.wasm", import.meta.url).href,
   () => ({ ok: true, arrayBuffer: async () => emptyWasm.buffer }));
 
 /** A widget open on a pure movie of `duration` seconds at 10 fps. */
-async function widget(duration, attrs = {}) {
+async function widget(duration, attrs = {}, meta = {}) {
   env.now = 0;
-  env.meta = { duration, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  env.meta = { duration, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50, ...meta };
   const w = new PsAnimWidget();
   for (const [k, v] of Object.entries(attrs)) w.setAttribute(k, v);
   w.connectedCallback();
@@ -476,4 +476,75 @@ test("clearHits forgets the hit.NAME tracks pressAt added, in order with the pre
   assert.deepEqual([...tracks], ["hit.ok"], "the new round's track is kept for the next clear");
   clearHits(engine, tracks);
   assert.equal(tracks.size, 0);
+});
+
+test("the picture is an image named by its /Title, or by alt; alt=\"\" hides it (#78)", async () => {
+  const { w } = await widget(1, {}, { title: "Stat panel", description: "A dashboard tile." });
+  try {
+    const a = (k) => w.canvas.getAttribute(k);
+    assert.equal(a("role"), "img");
+    assert.equal(a("aria-label"), "Stat panel");
+    assert.equal(a("aria-description"), "A dashboard tile.");
+    w.setAttribute("alt", "CPU at 40%");
+    assert.equal(a("aria-label"), "CPU at 40%");
+    assert.equal(a("aria-description"), null, "the page's words stand alone");
+    assert.equal(w.shownText, "CPU at 40%");
+    w.setAttribute("alt", "");
+    assert.equal(a("role"), null);
+    assert.equal(a("aria-hidden"), "true", "decorative");
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("the words a frame draws are given to a screen reader; a change is announced once it holds (#78)", async () => {
+  const { w, worker } = await widget(100, { time: "run" });
+  try {
+    // The words of each frame: "3,180" until 4 s, then a number that
+    // changes every frame until 7 s, then "1,879" for good.
+    worker.answer = (f) => ({ text: f.at < 4 ? "3,180" : f.at < 7 ? `${Math.round(f.at * 10)}` : "1,879" });
+    const said = [];
+    let last = "";
+    const watch = async (from, to) => {
+      for (let t = from; t <= to + 1e-9; t += 1 / 60) {
+        await run(t, t);
+        if (w.saidNote.textContent && w.saidNote.textContent !== last) said.push([t, w.saidNote.textContent]);
+        last = w.saidNote.textContent;
+      }
+    };
+    await watch(0, 3);
+    assert.equal(w.wordsNote.textContent, "3,180", "read when asked");
+    assert.equal(w.shownText, "3,180");
+    assert.deepEqual(said, [], "a movie's first words are not announced");
+    await watch(3, 6.9);
+    assert.deepEqual(said, [], "words that change every frame are never announced");
+    assert.match(w.wordsNote.textContent, /^[0-9]+$/, "but are read when asked");
+    await watch(6.9, 9.5);
+    assert.equal(said.length, 1, JSON.stringify(said));
+    assert.equal(said[0][1], "1,879");
+    assert.ok(said[0][0] >= 8.5 && said[0][0] < 8.7, `announced once it held 1.5 s: ${said[0][0]}`);
+    assert.equal(w.wordsNote.textContent, "1,879");
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("drawFrame sends a frame's words only when they change (#78)", async () => {
+  const { drawFrame, openMovie } = await import("../widget-core.js");
+  let words = "a";
+  const engine = {
+    open: () => ({ width: 1, height: 1, pixel_width: 1, pixel_height: 1 }),
+    takePrinted: () => "", unchanged: () => false, takeSounds: () => [], lastSteps: 0,
+    render: () => ({ width: 1, height: 1, data: new Uint8ClampedArray(4) }),
+    frameText: () => words,
+    setSignal() {}, setText() {}, recordSignal() {},
+  };
+  const ctx = { putImageData() {} };
+  openMovie(engine, {}, { text: "%", scale: 1 });
+  assert.equal(drawFrame(engine, ctx, 0, []).text, "a");
+  assert.equal("text" in drawFrame(engine, ctx, 0.1, []), false);
+  words = "";
+  assert.equal(drawFrame(engine, ctx, 0.2, []).text, "");
+  openMovie(engine, {}, { text: "%", scale: 1 });
+  assert.equal(drawFrame(engine, ctx, 0, []).text, "", "a new movie says its words, even none");
 });

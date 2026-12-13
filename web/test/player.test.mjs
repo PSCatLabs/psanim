@@ -306,3 +306,23 @@ test("a program that arrives while the player is detached opens when it is put b
   await until(() => p.meta && env.workers.at(-1).frames.length > 0, "opened and drew once connected");
   await until(() => p.playing, "and autoplays");
 });
+
+test("the player's picture is an image named by its /Title, or by alt (#78)", async () => {
+  const meta = env.meta;
+  env.meta = { ...meta, title: "Spinner", description: "A loading indicator." };
+  const before = env.workers.length;
+  const p = new PsAnimPlayer();
+  p.source = "% a movie";
+  await until(() => env.workers.length > before && p.meta, "opened");
+  env.meta = meta;
+  const a = (k) => p.stage.getAttribute(k);
+  assert.equal(a("role"), "img");
+  assert.equal(a("aria-label"), "Spinner");
+  assert.equal(a("aria-description"), "A loading indicator.");
+  p.setAttribute("alt", "Loading");
+  assert.equal(a("aria-label"), "Loading");
+  assert.equal(a("aria-description"), null);
+  p.setAttribute("alt", "");
+  assert.equal(a("role"), null);
+  assert.equal(a("aria-hidden"), "true");
+});

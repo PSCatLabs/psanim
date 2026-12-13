@@ -16,6 +16,12 @@ export class PsAnimWidget extends HTMLElement {
   readonly params: Record<string, ParamValue>;
   /** Where the engine runs: "worker", "main", or null before it opens. */
   readonly thread: "worker" | "main" | null;
+  /**
+   * The words a screen reader is given for the picture: the `alt`
+   * attribute, else the text the last frame drew ("" for none, or for
+   * characters drawn as a picture).
+   */
+  readonly shownText: string;
   /** Set a signal the program reads with `/name signal`; it holds until set again. */
   setSignal(name: string, value: number): void;
   /** Set a text signal the program reads with `/name (default) textsignal`;
