@@ -315,7 +315,14 @@ public final class SoundMixer: @unchecked Sendable {
     private let taken: UnsafeMutablePointer<Voice>
     private let playing: UnsafeMutablePointer<Playing>
     private var playingCount = 0
+    /// The mix's gain now, on the audio thread, and the ramp to the last
+    /// volume set (#628): a change glides over `rampLength` samples on a
+    /// smootherstep, from wherever the gain is, so it never steps.
     private var volume: Float = 1
+    private var rampFrom: Float = 1
+    private var rampTo: Float = 1
+    private var rampPos = 0
+    private let rampLength: Int
     /// The audio thread's own, handed over when it next gets the lock.
     private var timing = MixTiming()
     private let done: UnsafeMutablePointer<Unmanaged<VoiceBuffer>>
@@ -330,6 +337,10 @@ public final class SoundMixer: @unchecked Sendable {
         s.volume = Float(volume)
         shared = OSAllocatedUnfairLock(uncheckedState: s)
         self.volume = Float(volume)
+        rampFrom = Float(volume)
+        rampTo = Float(volume)
+        rampLength = max(1, Int((rate * Self.volumeRamp).rounded()))
+        rampPos = rampLength
         taken = .allocate(capacity: Self.maxPending)
         playing = .allocate(capacity: Self.maxVoices)
         done = .allocate(capacity: Self.maxDone)
@@ -389,7 +400,13 @@ public final class SoundMixer: @unchecked Sendable {
         }
     }
 
-    /// The mix's gain, 0 to 1. Any thread.
+    /// How long a change of volume takes, in seconds: as the web host's
+    /// fade (#579).
+    public static let volumeRamp = 0.01
+
+    /// The mix's gain, 0 to 1. Any thread. It glides there over
+    /// `volumeRamp` from the next buffer; the volume given to `init` holds
+    /// from the first sample.
     public func setVolume(_ v: Double) {
         shared.withLockUnchecked { $0.volume = Float(min(1, max(0, v))) }
     }
@@ -449,7 +466,11 @@ public final class SoundMixer: @unchecked Sendable {
             return (k, s.volume)
         }) {
             n = k
-            volume = vol
+            if vol != rampTo {
+                rampFrom = volume
+                rampTo = vol
+                rampPos = 0
+            }
             timing = MixTiming()
         }
         for i in 0..<n {
@@ -476,7 +497,6 @@ public final class SoundMixer: @unchecked Sendable {
                 playing[oldest] = p
             }
         }
-        let vol = volume
         var j = 0
         while j < playingCount {
             var p = playing[j]
@@ -484,7 +504,7 @@ public final class SoundMixer: @unchecked Sendable {
             if start < frames {
                 let from = p.pos + start
                 let m = min(frames - start, p.count - from)
-                let gl = p.left * vol, gr = p.right * vol
+                let gl = p.left, gr = p.right
                 for i in 0..<m {
                     let s = p.base[from + i]
                     left[start + i] += s * gl
@@ -501,10 +521,33 @@ public final class SoundMixer: @unchecked Sendable {
                 j += 1
             }
         }
-        for i in 0..<frames {
-            left[i] = min(1, max(-1, left[i]))
-            right[i] = min(1, max(-1, right[i]))
+        // The volume, then the clip. While a ramp runs the gain moves each
+        // sample; once it is over it is the volume itself, so 0 is exact
+        // silence.
+        var i = 0
+        while i < frames && rampPos < rampLength {
+            rampPos += 1
+            // In Double: in Float the polynomial near 1 is off by more
+            // than its last steps, and the glide would not be monotonic.
+            let u = Double(rampPos) / Double(rampLength)
+            volume = rampPos == rampLength
+                ? rampTo : Float(Double(rampFrom) + (Double(rampTo) - Double(rampFrom)) * Self.smoother(u))
+            left[i] = min(1, max(-1, left[i] * volume))
+            right[i] = min(1, max(-1, right[i] * volume))
+            i += 1
         }
+        let vol = volume
+        while i < frames {
+            left[i] = min(1, max(-1, left[i] * vol))
+            right[i] = min(1, max(-1, right[i] * vol))
+            i += 1
+        }
+    }
+
+    /// Perlin's smootherstep, 0 to 1 as `u` goes 0 to 1: no corner at
+    /// either end (the voices' ramps, `crate::voice` in the engine).
+    static func smoother(_ u: Double) -> Double {
+        u * u * u * (10 + u * (6 * u - 15))
     }
 
     /// Forget every voice (only while the audio thread is not running);

@@ -558,7 +558,9 @@ demo's levels, which were lower: a `/Gain` is as loud as the same
 `gain=` in `cue_demo.py`, so the balance the demo's films had holds
 (`whoosh` normalised to −1 dBFS would be 14 dB louder than the demo's). `whoosh` and `glide` swell in by design; their
 first sample sounds, quietly. Any rate from 8 000 to 192 000 samples a
-second.
+second. The last 2 ms ramp to that 0 on a smootherstep (#628), so a
+host can stop a voice at its end without a click and the ramp has no
+corner to tick at.
 
 | Voice | Keys | What it is (defaults in brackets) |
 |---|---|---|
@@ -584,9 +586,10 @@ unknown voice or a rate out of range is an error.
 rises from the axis's pitch and holds its bar's note (`barsound.ps`).
 
 The thud, tick, whoosh, chime, tone and glide are the demo's
-`cue_demo.py` recipes (the glide's attack, swell and release turn
-smoothly where the demo's ramps were straight: a straight ramp's corner
-is a faint broadband tick, #622); `click`, `knock` (the modes of a struck wooden
+`cue_demo.py` recipes (the glide's attack, swell and release, #622, and
+the tone's attack and release, #628, turn smoothly where the demo's
+ramps were straight: a straight ramp's corner is a faint broadband
+tick); `click`, `knock` (the modes of a struck wooden
 bar) and `pluck` (Karplus-Strong, its all-pass tuned at the note itself,
 measured within 3 cents up to 2 kHz) are new.
 
