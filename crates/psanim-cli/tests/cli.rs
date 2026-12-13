@@ -911,6 +911,249 @@ fn webm_pixels_are_bt601() {
     assert!((79..=83).contains(&luma), "red's luma is {luma}");
 }
 
+/// Whether ffmpeg is here with the encoders an MP4 and ProRes need. On CI
+/// they must be: a test that skipped there would pin nothing.
+fn have_video_tools() -> bool {
+    let encoders = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let have = encoders.contains(" libx264 ") && encoders.contains(" prores_ks ");
+    assert!(
+        have || std::env::var_os("CI").is_none(),
+        "CI has no ffmpeg with libx264 and prores_ks"
+    );
+    have
+}
+
+/// An MP4's and a ProRes's pixels are BT.709's, as tagged (#631): pure red
+/// and pure green decode to BT.709's limited-range Y, U and V, not
+/// BT.601's (red: Y 63 U 102 V 240, not 81 90 240; green: 173 42 26, not
+/// 145 54 34). The conversion is said in the filter chain, so an ffmpeg
+/// whose own would be BT.601 is caught here rather than in a film.
+#[test]
+fn mp4_and_prores_pixels_are_bt709() {
+    if !have_video_tools() {
+        eprintln!("skipped: needs ffmpeg with libx264 and prores_ks");
+        return;
+    }
+    // Left half red, right half green.
+    let ps = movie(
+        "red_green",
+        "<< /Size [64 48] /Duration 0.2 /FPS 10 /Background [1 0 0] >> animation\n\
+         /scene { 0 1 0 setrgbcolor 32 0 32 48 rectfill } def",
+    );
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    for (name, extra) in [
+        ("red_green.mp4", &[][..]),
+        ("red_green.mov", &["--format", "prores"][..]),
+        ("red_green_4444.mov", &["--format", "prores4444"][..]),
+    ] {
+        let out = dir.join(name);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "render".as_ref(),
+            ps.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        args.extend(extra.iter().map(std::ffi::OsStr::new));
+        let (code, r, _) = run_raw(&args);
+        assert_eq!(code, 0, "{r}");
+        // The first frame as 8-bit planar 4:4:4: a change of layout and
+        // depth only, which keeps the file's matrix.
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv444p"])
+            .arg("-")
+            .output()
+            .unwrap();
+        let (w, h) = (64, 48);
+        assert_eq!(o.stdout.len(), 3 * w * h, "{name}");
+        let at =
+            |x: usize, y: usize| [0, 1, 2].map(|plane| o.stdout[plane * w * h + y * w + x] as i32);
+        for (what, x, want) in [("red", 8, [63, 102, 240]), ("green", 56, [173, 42, 26])] {
+            let got = at(x, h / 2);
+            assert!(
+                got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 3),
+                "{name}: {what} decodes to Y U V {got:?}, not BT.709's {want:?}"
+            );
+        }
+    }
+}
+
+/// TEMPORARY (#631, removed before merge): on this runner's ffmpeg, the
+/// MP4's filter chain before #631 and after it give the same decoded
+/// frames, yuv and rgb24, for a test pattern and a gallery film, at an odd
+/// width. Prints what it compared.
+#[test]
+fn tmp631_old_and_new_mp4_chains_decode_alike() {
+    if !have_video_tools() {
+        eprintln!("skipped: needs ffmpeg with libx264");
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tmp631");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ffmpeg = |args: &[&str]| {
+        let o = Command::new("ffmpeg").args(args).output().unwrap();
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        o.stdout
+    };
+    let version = String::from_utf8_lossy(&ffmpeg(&["-version"]))
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    // Sources, as raw RGBA: a test pattern, and hello-world 321 wide.
+    let d = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    ffmpeg(&[
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=321x241:rate=10:duration=2",
+        "-pix_fmt",
+        "rgba",
+        "-f",
+        "rawvideo",
+        &d("pattern.rgba"),
+    ]);
+    let film =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../gallery/hello-world/hello-world.ps");
+    let seq = dir.join("seq");
+    let (code, r, _) = run_raw(&[
+        "render".as_ref(),
+        film.as_os_str(),
+        "--to".as_ref(),
+        "2".as_ref(),
+        "--width".as_ref(),
+        "321".as_ref(),
+        "-o".as_ref(),
+        seq.as_os_str(),
+    ]);
+    assert_eq!(code, 0, "{r}");
+    let first = seq.join("frame_00000.png");
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&first)
+        .output()
+        .unwrap();
+    let size = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .replace(',', "x");
+    let pattern = seq.join("frame_%05d.png");
+    ffmpeg(&[
+        "-v",
+        "error",
+        "-i",
+        pattern.to_str().unwrap(),
+        "-pix_fmt",
+        "rgba",
+        "-f",
+        "rawvideo",
+        &d("film.rgba"),
+    ]);
+    let tags = "setparams=color_primaries=bt709:color_trc=bt709";
+    let even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+    let old = format!("{even},{tags}");
+    let new = format!("{even},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,{tags}");
+    let mut report = vec![version];
+    for (src, size) in [("pattern", "321x241".to_string()), ("film", size)] {
+        let mut sums = Vec::new();
+        for (which, vf) in [("old", &old), ("new", &new)] {
+            let out = d(&format!("{src}-{which}.mp4"));
+            ffmpeg(&[
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                &size,
+                "-r",
+                "10",
+                "-i",
+                &d(&format!("{src}.rgba")),
+                "-an",
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "medium",
+                "-crf",
+                "16",
+                "-pix_fmt",
+                "yuv420p",
+                "-colorspace",
+                "bt709",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-movflags",
+                "+faststart",
+                &out,
+            ]);
+            let sum = |pix: &str| {
+                let md5 = String::from_utf8_lossy(&ffmpeg(&[
+                    "-v", "error", "-i", &out, "-pix_fmt", pix, "-f", "framemd5", "-",
+                ]))
+                .into_owned();
+                md5.lines()
+                    .filter(|l| !l.starts_with('#'))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            sums.push((sum("yuv420p"), sum("rgb24")));
+        }
+        let frames = sums[0].0.lines().count();
+        report.push(format!(
+            "{src} {size}: {frames} frames, yuv {}, rgb24 {}",
+            if sums[0].0 == sums[1].0 {
+                "identical"
+            } else {
+                "DIFFER"
+            },
+            if sums[0].1 == sums[1].1 {
+                "identical"
+            } else {
+                "DIFFER"
+            },
+        ));
+        assert!(frames > 0, "{src}");
+    }
+    let report = report.join("\n");
+    // In the CI run's summary, where a passing test's output shows.
+    if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(summary)
+            .unwrap();
+        writeln!(f, "### TMP631 old vs new MP4 chain\n```\n{report}\n```").unwrap();
+    }
+    println!("{report}");
+    assert!(!report.contains("DIFFER"), "{report}");
+}
+
 /// `render --no-sounds` leaves the movie's sounds out (#576): the file is
 /// the one a movie that makes no sound gives, with only `--audio` if
 /// any, and a name no voice has is no error; `"sounds"` still counts them.
