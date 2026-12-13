@@ -9,6 +9,7 @@
 //   engine.setSignal("clock", 12 * 3600);               // live inputs
 //   engine.event("click", 3.2);                         // an event at movie time 3.2
 //   if (!engine.unchanged(1.3)) draw(engine.render(1.3)); // skip a frame that would repeat
+//   label.textContent = engine.frameText();              // the words that frame shows
 //   console.log(engine.takePrinted());                  // what the program printed since
 //   for (const s of engine.takeSounds()) play(s);       // { t, name, opts, catchup } from `sound`
 //   const thud = engine.voice("thud", { Gain: 0.5 }, 48000); // a built-in voice's samples
@@ -163,6 +164,19 @@ export class PsAnim {
   hitsAt(x, y) {
     const n = this.x.pa_hits(x, y);
     return n > 0 ? JSON.parse(this.#string(this.x.pa_out_ptr(), n)) : [];
+  }
+
+  /**
+   * The words the last frame rendered shows, for a screen reader: its
+   * strings in drawing order, one space apart, each once (at most 1024
+   * bytes). "" when it drew no text, when the characters it drew are a
+   * picture (a split-flap board, an odometer's wheels: overprinted, or
+   * mostly one character a string), for a persistent movie, before the
+   * first render and after a failed one. It runs no PostScript.
+   */
+  frameText() {
+    const n = this.x.pa_frame_text();
+    return n > 0 ? this.#string(this.x.pa_out_ptr(), n) : "";
   }
 
   /** Set a signal the program reads with `/name signal`. */

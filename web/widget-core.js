@@ -40,6 +40,10 @@ export function clockSignals(d = new Date()) {
   return [["clock", secondsSinceMidnight(d)], ["weektime", secondsSinceMonday(d)]];
 }
 
+/** The words (engine.frameText) of the last frame each engine drew, for
+ * drawFrame to send only a change. */
+const shownText = new WeakMap();
+
 /**
  * Open a widget's movie on `engine` and size `canvas` to it.
  * `o`: { text, entry, params, scale, want, wantHeight, box, shape }: the
@@ -90,6 +94,7 @@ export function openMovie(engine, canvas, o) {
     scale = Math.max(0.05, Math.min(o.maxScale > 0 ? Math.min(2, o.maxScale) : 2, fit));
   }
   const meta = engine.open(text, { scale, params });
+  shownText.delete(engine);   // a new movie's first frame says its words
   canvas.width = meta.pixel_width;
   canvas.height = meta.pixel_height;
   return { meta, scale, printed: engine.takePrinted(), shape, aspect };
@@ -169,9 +174,12 @@ export function clearHits(engine, tracks) {
  * { recordBanks: [[prefix, t, values]], record: [[name, t, value]],
  * events: [[name, t]], setBanks: [[prefix, values]] }: the bands and the
  * level recorded, the onsets added and the waveform banks set, in that
- * order, before everything else. Returns { ms, steps, slept, printed, sounds }, `printed` being what
+ * order, before everything else. Returns { ms, steps, slept, printed, sounds, text }, `printed` being what
  * the frame printed and `sounds` the sounds its ticks made (engine.takeSounds(): a
- * simulation's `step` says them; [] when it slept). When the engine knows the frame
+ * simulation's `step` says them; [] when it slept), and `text` the words it
+ * shows (engine.frameText()) when they differ from the last frame's this
+ * engine drew since the movie opened, else absent (a slept frame shows the
+ * same words). When the engine knows the frame
  * would be the picture already on the canvas (it read no clock, or the
  * same time, or a time its `steadyfor` promise covers, and the signals and events it read are as they were), it is
  * not rendered: `slept` is true and the canvas is left alone.
@@ -205,6 +213,11 @@ export function drawFrame(engine, ctx, at, signals, readings = [], audio = null,
   const sounds = engine.takeSounds();
   const out = { ms, steps: engine.lastSteps, slept: false, printed: engine.takePrinted(), sounds };
   if (sound) out.voices = voicesFor(engine, sounds, sound);
+  const words = engine.frameText?.() ?? "";
+  if (words !== shownText.get(engine)) {
+    shownText.set(engine, words);
+    out.text = words;
+  }
   return out;
 }
 

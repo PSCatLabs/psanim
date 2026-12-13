@@ -7,7 +7,9 @@
 // as the window changes (#435; Playwright's browsers only); a widget that
 // sounds (#477, #579: Chromium muted, and WebKit with a silent movie, so
 // nothing is heard); a click on a region a widget's movie named sending
-// psanim-hit (#78; Playwright's browsers only). And, with --playground,
+// psanim-hit (#78; Playwright's browsers only); a widget's name, words and
+// announcements for a screen reader (#78; Playwright's browsers, and the
+// accessibility tree itself in Chromium). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,
@@ -1264,6 +1266,88 @@ w.source = ${JSON.stringify(HIT_SOURCE)};
   return out;
 }
 
+/**
+ * Screen readers (#78), in Playwright's browsers: a widget's picture is an
+ * image named by the movie's /Title, its host a group of that name, and the
+ * words its frame draws are read with it; a change to them that holds is
+ * announced in a polite live region. Playwright's own role query runs in
+ * every browser; in Chromium the browser's accessibility tree is read too
+ * (the Chrome DevTools Protocol), which is what a screen reader is given.
+ */
+const WORDS_SOURCE = `<< /Size [200 100] /Duration 1 /Title (Deploy status) /Description (The state of the deploy.) >> animation
+/scene { 0.1 0.1 0.15 setrgbcolor 0 0 200 100 rectfill 1 setgray /Helvetica 16 selectfont
+         10 60 moveto (Deploy) show 10 30 moveto /state (running) textsignal show } def`;
+async function wordsChecks(browser, url, name) {
+  const out = [];
+  for (const thread of ["main", "worker"]) {
+    const check = `a widget is an image named by its /Title, reads the words it draws and announces a change, ${thread} thread (#78)`;
+    const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    const problems = [];
+    page.on("pageerror", (e) => problems.push("page error: " + e.message));
+    try {
+      await page.route(`${url}/words-smoke.html`, (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+<body style="margin:0"><script type="module">
+import "/web/widget.js";
+const w = document.createElement("psanim-widget");
+w.id = "w";
+w.setAttribute("thread", ${JSON.stringify(thread)});
+w.style.width = "400px";
+document.body.append(w);
+w.source = ${JSON.stringify(WORDS_SOURCE)};
+</script>` }));
+      await page.goto(`${url}/words-smoke.html`);
+      const shadow = (sel) => page.evaluate((s) => document.getElementById("w").shadowRoot.querySelector(s).textContent, sel);
+      const img = page.getByRole("img", { name: "Deploy status" });
+      await img.waitFor({ timeout: 20000 });
+      // The words, once the widget has given them (at most once a second).
+      await page.waitForFunction(() => document.getElementById("w").shownText === "Deploy running", null, { timeout: 20000 });
+      await page.waitForFunction(() => document.getElementById("w").shadowRoot.querySelector(".words").textContent === "Deploy running", null, { timeout: 5000 });
+      if (await shadow(".said")) throw new Error(`the first words were announced: ${await shadow(".said")}`);
+      // In Chromium, what the browser tells a screen reader.
+      let tree = "";
+      const ax = async () => {
+        const cdp = await page.context().newCDPSession(page);
+        const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+        await cdp.detach();
+        // Each node with the text of the nodes under it, which is what a
+        // live region reads out.
+        const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+        const below = (n) => [n.name?.value ?? "", ...(n.childIds ?? []).map((c) => byId.get(c)).filter(Boolean).map(below)].join(" ");
+        return nodes.filter((n) => !n.ignored).map((n) => ({
+          role: n.role?.value, name: n.name?.value ?? "", text: below(n).replace(/\s+/g, " ").trim(),
+          live: n.properties?.find((p) => p.name === "live")?.value?.value ?? "",
+        }));
+      };
+      if (name === "chromium") {
+        const nodes = await ax();
+        const has = (role, nm) => nodes.some((n) => n.role === role && n.name === nm);
+        if (!has("image", "Deploy status")) throw new Error(`no image named "Deploy status" in the accessibility tree: ${JSON.stringify(nodes.slice(0, 12))}`);
+        if (!has("group", "Deploy status")) throw new Error("the host is not a group named \"Deploy status\" in the accessibility tree");
+        if (!nodes.some((n) => n.name === "Deploy running")) throw new Error("the drawn words are not in the accessibility tree");
+        tree = "; Chromium's accessibility tree has the image, the group and the words";
+      }
+      // A change that holds is announced: one made once the first words
+      // have held 1.5 s (those, and any change before then, are not).
+      await page.waitForTimeout(2000);
+      await page.evaluate(() => document.getElementById("w").setText("state", "finished"));
+      await page.waitForFunction(() => document.getElementById("w").shadowRoot.querySelector(".said").textContent === "Deploy finished", null, { timeout: 8000 });
+      if (name === "chromium") {
+        const nodes = await ax();
+        if (!nodes.some((n) => n.live === "polite" && n.text.startsWith("Deploy finished"))) {
+          throw new Error(`the announcement is not in a polite live region: ${JSON.stringify(nodes.filter((n) => n.live))}`);
+        }
+        tree += ", and the announcement in a polite live region";
+      }
+      if (problems.length) throw new Error(problems.join(" | "));
+      out.push({ name: check, ok: true, note: `image "Deploy status"; read "Deploy running"; announced "Deploy finished"${tree}` });
+    } catch (e) {
+      out.push({ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    }
+    await page.close();
+  }
+  return out;
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -1304,6 +1388,7 @@ async function run(name, url) {
       r = await wait;
       r.results.push(...(await group("the visualizer page (#435)", () => vizPageChecks(browser, url))));
       r.results.push(...(await group("the hit-region checks, main and worker thread (#78)", () => hitChecks(browser, url))));
+      r.results.push(...(await group("the screen reader checks, main and worker thread (#78)", () => wordsChecks(browser, url, name))));
       if (name === "chromium") r.results.push(...(await group("the sound checks (#477)", () => soundChecks(browser, url))));
       if (name === "chromium" || name === "webkit") {
         r.results.push(...(await group("the cold sound check (#579)", () => soundColdCheck(browser, url, name))));
