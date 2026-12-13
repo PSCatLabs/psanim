@@ -1061,10 +1061,14 @@ and right in turn, each with a flash of its dot and of a wide bar.
   loop's rounds end to end, so they come again each round), and each
   plays at `shown + (p − u)`, its place less the frame's, with the lead
   on top: no frame's lag, and the cues of one frame keep their spacing
-  to the sample. The first frame that sounds (sound started, unmuted, a
-  surface taking over), a step back and a step forward of more than
-  0.25 s (waking) take afresh from the frame's time, so cues already
-  past are not played late. They go through the same voices, files,
+  to the sample. The widget's surfaces share one cursor (#684): a
+  surface taking over sounding (the panel, full screen, the desktop
+  window again) goes on from the last one's reach, so a cue near the
+  switch plays, locally and over OSC, once, and a cue a frame took
+  plays as that frame goes up even after a switch. The first frame that
+  sounds (sound started, unmuted), a step back of a frame interval or
+  more and a step forward of more than 0.25 s (waking) take afresh from
+  the frame's time, so cues already past are not played late. They go through the same voices, files,
   volume, Mute Sound and OSC out as a step's sounds; `--stats` counts
   them with the sounds played. Tested offline to the sample
   (`cuesPlayThroughTheMixAtTheirOwnTimesEachRound`), not heard.

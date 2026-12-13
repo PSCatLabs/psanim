@@ -102,9 +102,13 @@ final class Surface {
     /// goes up (or the engine sleeps through it: its time is still shown),
     /// while `soundOn`. Not called for a movie without cues.
     var onCues: (([(SoundEvent, Double)]) -> Void)?
-    /// Which cues each frame takes (`CueSchedule`); afresh whenever this
-    /// surface is not the one sounding.
+    /// Which of this movie's cues each frame takes (`CueSchedule`).
     private var cueSchedule = CueSchedule()
+    /// Where taking them has got to: the widget's, shared by all its
+    /// surfaces (#684), so the one that takes over sounding goes on from
+    /// the last one's reach and no cue is taken twice. The widget resets
+    /// it while none sounds.
+    var cueCursor = CueCursorBox()
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
@@ -298,10 +302,9 @@ final class Surface {
         let d = p.timing.duration
         let cuePlace = p.mode == .loop && d > 0 ? Double(p.round(elapsed)) * d + at : at
         var cuesTaken: [(SoundEvent, Double)] = []
-        if !soundOn {
-            cueSchedule.reset()
-        } else if !cueSchedule.isEmpty {
-            cuesTaken = cueSchedule.take(position: cuePlace, interval: 1 / p.fps, loop: p.mode == .loop)
+        if soundOn, !cueSchedule.isEmpty {
+            cuesTaken = cueSchedule.take(position: cuePlace, interval: 1 / p.fps, loop: p.mode == .loop,
+                                         cursor: &cueCursor.cursor)
         }
         let cues = cuesTaken
         // Recorded readings at their times on the movie's clock (the
@@ -448,9 +451,11 @@ final class Surface {
     }
 
     /// The cues a frame took, each at its host time from now: the frame
-    /// (at unwrapped place `u`) is up.
+    /// (at unwrapped place `u`) is up. Played even if another surface has
+    /// taken over sounding since the frame took them: the shared cursor
+    /// has moved past them, so the new one will not (#684).
     private func playCues(_ cues: [(SoundEvent, Double)], at u: Double) {
-        guard !cues.isEmpty, soundOn else { return }
+        guard !cues.isEmpty else { return }
         let shown = CACurrentMediaTime()
         onCues?(cues.map { ($0.0, CueSchedule.playTime(at: $0.1, position: u, shown: shown)) })
     }
@@ -472,4 +477,10 @@ final class Surface {
         movie = nil
         queue.async { m?.close() }
     }
+}
+
+/// A widget's one `CueCursor`, shared by reference among its surfaces
+/// (#684).
+final class CueCursorBox {
+    var cursor = CueCursor()
 }

@@ -655,13 +655,20 @@ sounds, with no one-frame lag: one rule in both (`CueSchedule`, in
   rounds end to end, so its cues play again each round, the cue at 0
   included. A held movie plays each once; a cue at or after the
   duration is never heard, as in a render.
-- A frame on the same time as the last (drawn again) takes none. The
-  first frame that sounds (the page's first gesture, unmuting, another
-  surface taking over), a step back, and a step forward of more than
-  `D` plus 0.25 s (a frame over 0.25 s late: a widget waking, a stall)
-  take afresh from the frame's
-  own time: cues already past are not played late, as catch-up sounds
-  are not. At most 64 a frame.
+- A frame on the same time as the last (drawn again) takes none, and
+  so does one a little behind it (less than its `D`), except for cues
+  past the last frame's reach. The first frame that sounds (the page's
+  first gesture, unmuting), a step back of `D` or more, and a step
+  forward of more than `D` plus 0.25 s (a frame over 0.25 s late: a
+  widget waking, a stall) take afresh from the frame's own time: cues
+  already past are not played late, as catch-up sounds are not. At most
+  64 a frame.
+- On the macOS host a widget's surfaces share where the taking has got
+  to (#684): the surface that takes over sounding (the panel opened,
+  full screen, back to the desktop window) goes on from the last one's
+  reach, so a cue near the switch is taken, and played and sent over
+  OSC, once. A cue a frame took plays when that frame goes up, even if
+  another surface has taken over by then.
 - The page asks the engine for a cue's voice with the frame that takes
   it; the macOS host makes it on its sound out's queue, as for a step's
   sound (a voice not ready by its time starts as soon as it is, and an
