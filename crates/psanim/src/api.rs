@@ -288,8 +288,8 @@ pub const API: &[ApiEntry] = &[
     e(
         "value",
         "keyframes",
-        "[ t v /ease t v ... ]  keyframes  v",
-        "The value at now of a track through the keys. Each key is a time and a value (number or array), optionally followed by the easing used to arrive at it. Holds the first value before the first key and the last after the last.",
+        "[ t v /ease /stop t v ... ]  keyframes  v",
+        "The value at now of a track through the keys. Each key is a time and a value (number or array), optionally followed by the easing used to arrive at it, then optionally `/stop`. Holds the first value before the first key and the last after the last. The speed into a key comes from the arriving easing and the speed out from the leaving one: a key reached still moving (no easing, an -in) and left from rest (an -in or -inout), the motion going on the same way, stops it dead, and `psanim check` warns. `/stop` after a key marks such a stop as meant (`1 100 /quad-in /stop`); it changes nothing drawn.",
     ),
     e(
         "value",
@@ -557,6 +557,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "layer",
+        "softclip",
+        "spec proc  softclip  -",
+        "Draw proc through the current path, as a clip would, but with a soft or ragged edge; the path is used up, as `fill` uses it. spec is a feather, the width in canvas units over which the edge goes from nothing to full (centred on the path), or << /Feather f /Ragged r /Seed n /Outside bool >>: /Ragged moves the edge by up to r canvas units by a noise fixed to the canvas (a brush or paper edge; with no feather it stays whole pixels, so slivers revealed one after another meet without a seam), /Outside keeps what lies outside the path instead. A feathered spotlight, a wash front, a vignette by hand. proc is drawn inside the clip in force. Not inside a PSCat begingroup (groupnesting): put the group inside proc.",
+    ),
+    e(
+        "layer",
         "glowing",
         "radius strength proc  glowing  -",
         "Draw proc with a halo of light. Try 8 1 for solid shapes, 24 1.6 for thin strokes. The radius is in canvas units whatever the CTM, like blurred's (`unitscale` converts). The halo stays inside the clip in force when it begins. Not inside a PSCat begingroup (groupnesting): put the group inside proc.",
@@ -596,6 +602,12 @@ pub const API: &[ApiEntry] = &[
         "camera",
         "cx cy zoom angle  camera  -",
         "Set the transformation so the world point (cx, cy) is at the centre of the frame, magnified by zoom and rotated by angle. Wrap in gsave/grestore.",
+    ),
+    e(
+        "canvas",
+        "parallax",
+        "p proc  parallax  -",
+        "Run proc as a layer nearer or farther than the world, which moves less or more than the world as the camera moves. The layer follows the share p of the camera's travel away from the canvas centre, and of its zoom (the zoom to the power p); the roll is the camera's. 1 is the world itself (proc runs as it would without `parallax`), below 1 farther (a far hill at 0.3; 0 is fixed to the frame, a sun or sky), above 1 nearer (foreground at 1.5). Every layer lines up with the world when the camera looks at the canvas centre at zoom 1. Put it right under `camera` or `lookat`, in the scope they set (several layers in a row are fine, and so is a camera scoped by gsave/grestore in between; anything else that changes the transformation between them is an error), and draw the farthest layer first. `visiblebox` inside proc is what that layer shows: draw only the tiles in it, and a layer of any width is as cheap as one screenful. No dictionary is open around proc, and it sees its caller's operands.",
     ),
     e(
         "canvas",
@@ -697,7 +709,7 @@ pub const API: &[ApiEntry] = &[
         "reel",
         "reel",
         "[ [dur proc] [dur /transition] [dur proc] ... ]  reel  -",
-        "Play clips in order with transitions between them. A transition overlaps the end of the clip before it and the start of the clip after it, so it is no longer than either, and a clip lasts at least the transitions into and out of it together. Transitions: /cut /dissolve /dip /wipe-left /wipe-right /wipe-up /wipe-down /iris /push-left /push-right /zoom. Under /dissolve, the wipes and /iris the incoming clip is drawn over the outgoing one, which is not faded: each clip must paint its own ground (`ground`, `backdrop`), or what the incoming clip does not cover stays at full strength through the transition and vanishes at its end. /cut, /dip, /push-left, /push-right and /zoom also work with clips that draw only their own subject over whatever the scene drew before the reel.",
+        "Play clips in order with transitions between them. A transition overlaps the end of the clip before it and the start of the clip after it, so it is no longer than either, and a clip lasts at least the transitions into and out of it together. Transitions: /cut /dissolve /dip /wipe-left /wipe-right /wipe-up /wipe-down /softwipe-left /softwipe-right /softwipe-up /softwipe-down (the wipes with a feathered edge) /iris /push-left /push-right /zoom. Under /dissolve, the wipes and /iris the incoming clip is drawn over the outgoing one, which is not faded: each clip must paint its own ground (`ground`, `backdrop`), or what the incoming clip does not cover stays at full strength through the transition and vanishes at its end. /cut, /dip, /push-left, /push-right and /zoom also work with clips that draw only their own subject over whatever the scene drew before the reel.",
     ),
     e(
         "reel",
@@ -761,6 +773,18 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "input",
+        "hitregion",
+        "/name  hitregion  -",
+        "Name the current path as a region a live host can ask about, the other way from an event: a click on it tells the page which shape was pressed (`<psanim-widget>` dispatches `psanim-hit`), and the movie itself as an event on the track `hit.NAME` for the topmost region, at the `click`'s time (`/hit.dial sinceevent`; `<psanim-widget>` and the macOS host add it). PSCat's operator, which keeps the path in device space as it is now (the CTM applied) and leaves it for the `fill` that usually follows: `50 50 20 0 360 arc /dial hitregion fill`. It paints nothing, so a larger, unpainted path can be a finger-sized target. The regions are the frame's own: the engine forgets them at the start of each frame drawn, so tag them in every frame that shows them (a persistent movie, in its overlay: its scene, run once a tick, tags nothing), and a host that slept through frames asks the picture it shows. Where shapes overlap the one tagged last is on top. A region is the whole path, whatever the clip, and follows the CTM (a camera, a placed component, a reel's push); it ignores opacity. While a motion moves its body (an entrance or exit under way), or inside `onplane`, it tags nothing, since the picture shows elsewhere; a motion at rest tags as usual. A `cachedlayer` body that tags one is drawn each frame, not kept. Under /MotionBlur the regions are the last sample's. Changes nothing a render draws. The host asks with `Movie::hits_at` (C `psanim_hits`, the browser's `hitsAt`).",
+    ),
+    e(
+        "input",
+        "eohitregion",
+        "/name  eohitregion  -",
+        "`hitregion` by the even-odd rule, as `eofill` fills: the hole of a ring drawn as two circles is not in it.",
+    ),
+    e(
+        "input",
         "signalago",
         "/name dt  signalago  num",
         "The host's signal name as it was dt seconds ago, interpolated between readings: the recent past of a recording, or of a live signal its host records (`Movie::record_signal`). `/cpu 0.5 signalago` reads half a second late, so a value updated once a second glides instead of stepping.",
@@ -805,7 +829,7 @@ pub const API: &[ApiEntry] = &[
         "input",
         "textsignal",
         "/name (default)  textsignal  string",
-        "The host's text signal name, a new string each time: short text a live host sets (`psanim_set_text`, `setText` in the browser), such as a title now playing, a build's name or an agent's task; the default when the host set none (offline, too). UTF-8, at most 256 bytes; it is data, never run. A frame that reads it sleeps until the text changes, as for `signal`. Text signals are their own names: `/x signal` and `/x () textsignal` read two different signals.",
+        "The host's text signal name, a new string each time: short text a live host sets (`psanim_set_text`, `setText` in the browser) or the command line gives (`--text name=value`, or a `--signals` CSV column whose header ends in `$`), such as a title now playing, a build's name or an agent's task; the default when none is set. UTF-8, at most 256 bytes; it is data, never run. A frame that reads it sleeps until the text changes, as for `signal`. Text signals are their own names: `/x signal` and `/x () textsignal` read two different signals.",
     ),
     e(
         "input",
@@ -823,7 +847,7 @@ pub const API: &[ApiEntry] = &[
         "input",
         "sound",
         "/name  sound  -   or   /name opts  sound  -",
-        "Make a sound now, in a simulation's `step` or a persistent movie's scene: PostScript says when and what kind, the host makes it. /name names the sound (`/thud`, `/tick`, `/tone`: a voice or the host's sound map decides what it is); opts is a dictionary of any of /Gain (0 to 1), /Pitch (20 to 20000 Hz), /Length (0.02 to 10 s), /Pan (-1 left to 1 right), and for a glide /From (20 to 20000 Hz, where it starts) and /Hold (0 to 10 s held at /Pitch; /Length plus /Hold at most 10), the built-in voices' keys: `/tone << /Pitch 660 /Gain 0.5 >> sound`. The sound is stamped with the tick's time (the movie's, inside a time scope or a component too) and kept until the host takes it after the frame (`Movie::take_sounds`, C `psanim_sounds`, the browser's `takeSounds`); a tick run only to catch up (a replay after a seek back, the ticks a first or backward frame runs to reach the frame before it, as in `render --from`; a loop that wraps sounds again) marks its sounds so the host can drop them. `psanim render` mixes them into the film, a frame interval after the tick and never before the frame that shows it (`docs/cli.md`, \"Sounds a movie makes\"); a name no built-in voice has stops the render. At most 64 a tick. Anywhere else (a pure scene, an overlay, setup) it is an error: those run any number of times a moment. A sound at a time known in advance belongs in the declaration's `/Cues` once #194 adds it. A step that will sound later must not say `stepsettled` while it waits, or a live host sleeps through the sound. `psanim check` counts the sounds a run made.",
+        "Make a sound now, in a simulation's `step` or a persistent movie's scene: PostScript says when and what kind, the host makes it. /name names the sound (`/thud`, `/tick`, `/tone`: a voice or the host's sound map decides what it is); opts is a dictionary of any of /Gain (0 to 1), /Pitch (20 to 20000 Hz), /Length (0.02 to 10 s), /Pan (-1 left to 1 right), for a glide /From (20 to 20000 Hz, where it starts) and /Hold (0 to 10 s held at /Pitch; /Length plus /Hold at most 10), and /Seed (a whole number 0 to 2147483647: which noise a voice made of noise, `click` `tick` `thud` `knock` `pluck` `whoosh`, makes; 0, the default, is its own, so each sound is the same until seeds vary it), the built-in voices' keys: `/tone << /Pitch 660 /Gain 0.5 >> sound`. A `pluck` above about 2 kHz rings much shorter than its /Length, and from about 4 kHz it is a burst, not a note (`docs/audio.md`, \"Built-in voices\"). The sound is stamped with the tick's time (the movie's, inside a time scope or a component too) and kept until the host takes it after the frame (`Movie::take_sounds`, C `psanim_sounds`, the browser's `takeSounds`); a tick run only to catch up (a replay after a seek back, the ticks a first or backward frame runs to reach the frame before it, as in `render --from`; a loop that wraps sounds again) marks its sounds so the host can drop them. `psanim render` mixes them into the film, a frame interval after the tick and never before the frame that shows it (`docs/cli.md`, \"Sounds a movie makes\"); a name no built-in voice has stops the render. At most 64 a tick. Anywhere else (a pure scene, an overlay, setup) it is an error: those run any number of times a moment. A sound at a time known in advance belongs in the declaration's `/Cues` once #194 adds it. A step that will sound later must not say `stepsettled` while it waits, or a live host sleeps through the sound. `psanim check` counts the sounds a run made.",
     ),
     // --- generated block: libraries ---
     e(
@@ -878,7 +902,7 @@ pub const API: &[ApiEntry] = &[
         "playlist",
         "playlist",
         "/name entries-or-(file) opts  playlist  -",
-        "Define a playlist, in setup (before `animation` too, to use `playlistduration` for /Duration). It is a component: `/name << /Box [x y w h] >> place` draws it, and it loops for ever, the last scene handing over to the first. entries is an array of [hold scene] and [seconds /transition], or the name of a file holding that array (read from the movie's directory, like a component file; it is data: write the array and nothing else). A scene is a catalog entry or component (/spinner), a component file ((events.ps)), a component dictionary, or a procedure (a name, or { }) that draws for `width` by `height`; [hold scene << options >>] adds /Params and /Seed (as for `instance`), /Fill true (the component is laid out for the whole box instead of its declared /Size), /Background (this scene's ground), /Days and /From /To (see below) and /Orientation /landscape or /portrait. hold is seconds fully on screen; the transition after a scene (any in `transitions`; [0 /cut] or none is a plain cut; none written gets /Transition) is extra, so a round takes the sum of both for every scene. Every scene is drawn over its own ground, full bleed, so transitions work as in a reel. opts, all optional: /Size [w h] (the playlist's canvas; default the movie's), /Safe 0.05 (the fraction of each edge kept clear, for a TV that crops; scenes are placed inside it, grounds and transitions are not), /Background [r g b] or a procedure (default a dark blue-black), /Transition [1 /dissolve] (the default), /Guides true (draw the safe area), /Seed. Schedule: a scene on the list only /Days (/mon .. /sun, /weekdays, /weekend, /daily, 0 Monday to 6, or an array) and between /From and /To (hours 9.5, or (9:30), crossing midnight allowed). The set is chosen when a round starts, so a scene is never cut off, and for a scheduled playlist the loop is one week (/Duration to change). The playlist knows the time of day from /Day (default /mon) and /Time (hours or (H:MM), default 0): the time at its own time 0, which the movie takes from `param`, never the wall clock. /Clock /signal makes `weektime` inside the scenes read the host's `weektime` signal instead of /Day and /Time plus the clock, for a live display whose page sets it every frame (the schedule still follows /Day and /Time).",
+        "Define a playlist, in setup (before `animation` too, to use `playlistduration` for /Duration). It is a component: `/name << /Box [x y w h] >> place` draws it, and it loops for ever, the last scene handing over to the first. entries is an array of [hold scene] and [seconds /transition], or the name of a file holding that array (read from the movie's directory, like a component file; it is data: write the array and nothing else). A scene is a catalog entry or component (/spinner), a component file ((events.ps)), a component dictionary, or a procedure (a name, or { }) that draws for `width` by `height`; [hold scene << options >>] adds /Params and /Seed (as for `instance`), /Fill true (the component is laid out for the whole box instead of its declared /Size), /Background (this scene's ground), /Days and /From /To (see below), /Orientation /landscape or /portrait, and /Continue true (for a scene listed more than once: this entry's clock goes on from where the same scene's last entry before it in the round left off, instead of starting again). hold is seconds fully on screen; the transition after a scene (any in `transitions`; [0 /cut] or none is a plain cut; none written gets /Transition) is extra, so a round takes the sum of both for every scene. Every scene is drawn over its own ground, full bleed, so transitions work as in a reel. opts, all optional: /Size [w h] (the playlist's canvas; default the movie's), /Safe 0.05 (the fraction of each edge kept clear, for a TV that crops; scenes are placed inside it, grounds and transitions are not), /Background [r g b] or a procedure (default a dark blue-black), /Transition [1 /dissolve] (the default), /Guides true (draw the safe area), /Seed. Schedule: a scene on the list only /Days (/mon .. /sun, /weekdays, /weekend, /daily, 0 Monday to 6, or an array) and between /From and /To (hours 9.5, or (9:30), crossing midnight allowed). The set is chosen when a round starts, so a scene is never cut off, and for a scheduled playlist the loop is one week (/Duration to change). With a loop of whole weeks the rounds start again every week, and the week's last round is fitted to the wrap (the last scene that keeps at least half its hold is held until its hand-over ends there, and the scenes after it wait for the next round) and hands over to the week's first, so the week loops without a cut; with another /Duration there is a cut at the wrap. The playlist knows the time of day from /Day (default /mon) and /Time (hours or (H:MM), default 0): the time at its own time 0, which the movie takes from `param`, never the wall clock. /Clock /signal makes `weektime` inside the scenes read the host's `weektime` signal instead of /Day and /Time plus the clock, for a live display whose page sets it every frame (the schedule still follows /Day and /Time).",
     ),
     e(
         "playlist",
@@ -890,7 +914,7 @@ pub const API: &[ApiEntry] = &[
         "playlist",
         "weektime",
         "-  weektime  seconds",
-        "The time the schedule is at, as seconds since Monday 00:00. Inside a scene of a playlist: its /Day and /Time plus its own clock, so a clock tile can read the time without owning one (`weektime 86400 fmod` is the time of day). Outside a playlist: the host's `weektime` signal, 0 if there is none.",
+        "The time the schedule is at, as seconds since Monday 00:00. Inside a scene of a playlist: its /Day and /Time plus its own clock, wrapping at a week, so a clock tile can read the time without owning one (`weektime 86400 fmod` is the time of day). Outside a playlist: the host's `weektime` signal, 0 if there is none.",
     ),
     e(
         "space",
@@ -1262,7 +1286,7 @@ pub const API: &[ApiEntry] = &[
         "pkstage",
         "visiblebox",
         "-  visiblebox  box",
-        "The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated): test against it to skip drawing what is off screen.",
+        "The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated; inside `parallax`, the part of that layer): test against it to skip drawing what is off screen.",
     ),
     e(
         "pkstage",
@@ -1315,8 +1339,8 @@ pub const API: &[ApiEntry] = &[
     e(
         "pkstage",
         "spotlight",
-        "box-or-boxes amount  spotlight  -",
-        "Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright.",
+        "box-or-boxes amount-or-dict  spotlight  -",
+        "Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright. For a soft edge round the boxes give << /Amount a /Feather f >> (canvas units; /Ragged r and /Seed n as for `softclip`); overlapping boxes then join.",
     ),
     e(
         "pkmotion",
@@ -1376,7 +1400,7 @@ pub const API: &[ApiEntry] = &[
         "pkmotion",
         "motions",
         "-  motions  dict",
-        "Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.",
+        "Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /feather (canvas units over which a wipe's edge fades: `<< /wipe [0 0 u 1] /feather 40 >>` is a soft wipe, gone at 0 and whole at 1) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.",
     ),
     e(
         "pkmotion",
@@ -1760,13 +1784,13 @@ pub const API: &[ApiEntry] = &[
         "pkchart",
         "bars",
         "[ v ... ] opts  bars  -",
-        "Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`.",
+        "Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Ease /cubic-out (how each bar rises over its window: any `ease` name; /linear rises evenly, in step with a `barcues` glide; a curve that overshoots overshoots, and while one dips below 0, as /back-in does, the bar is not drawn) /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`.",
     ),
     e(
         "pkchart",
         "barcues",
         "[ v ... ] opts  barcues  [ [ t /name opts ] ... ]",
-        "The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. A pure scene cannot sound, so a chart that sounds is a simulation whose `step` sounds each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).",
+        "The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; a rise under 0.02 s, the shortest glide, starts as its bar does and lands up to 0.02 s late; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. Give `bars` /Ease /linear and each bar rises in step with its glide, even in value as the glide is even in pitch (when /Range starts at the bars' base, 0 for a frame whose y range starts at 0); /Count true makes its label count up with it. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. A pure scene cannot sound, so a chart that sounds is a simulation whose `step` sounds each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).",
     ),
     e(
         "pkchart",

@@ -429,7 +429,9 @@ misbehave:
 - **Sound** (`"sound"` in the config). The timing and the mix are
   tested offline, sample by sample, and the app ran with sound on at
   volume 0, but nobody has listened to it: how loud the sounds are,
-  whether they keep time with the picture to the ear, Mute Sound, and a
+  whether they keep time with the picture to the ear, Mute Sound (and
+  that it is remembered when the app starts again), the engine pausing
+  after 30 s with no sound and waking for the next, and a
   widget not hearing its own sounds through `"source": "output"`.
   `hosts/macos/examples/sound.json` (a metronome) is the config to try,
   and `pachinko.json` and `abyss.json` sound too.

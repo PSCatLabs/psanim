@@ -25,7 +25,12 @@ working directory.
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
 Every command takes `--json` for a machine-readable result on stdout.
-Errors are JSON too in that mode, with `"ok": false`.
+Errors are JSON too in that mode, with `"ok": false`. The result is
+written as the command ends, so a caller reads stdout as it comes, or
+sends it to a file: one that waits for psanim to exit before it reads a
+pipe can wait forever, since psanim's last write waits for room in the
+pipe (on the Mac where #629 measured it, a pipe nobody reads holds 512
+bytes, and a render's result with `--audio` is longer).
 
 What the program prints (`=`, `==`, `print`, `pstack`) is shown by `frame`
 (on stderr) and `check`, and is `"printed"` in their JSON. At most 64 KB
@@ -69,8 +74,16 @@ not UTF-8. Text that starts with one of those characters is written as a
 string: `--param 'Path=(/tmp/a.png)'`. A literal may be up to 1 MiB, nest
 32 deep and hold 100 000 values.
 `--signals FILE.csv` (repeatable) for `signal`, `sinceevent`,
-`eventcount`. The CSV's first column is time; other columns are signals;
-a header ending in `!` is an event track. `--audio FILE` and
+`eventcount` and `textsignal`. The CSV's first column is time; other
+columns are signals; a header ending in `!` is an event track; a header
+ending in `$` is a text signal, each cell's text held from its row's time
+until the next (before the first, `textsignal` gives its default). In a
+file with a text column a cell may be quoted, `"Act one, scene two"`,
+with `""` for a quote inside and `""` alone for the empty text; in a file
+without one, quotes are characters like any other. `--text NAME=VALUE`
+(repeatable) sets a text signal for the whole movie, over a CSV's of the
+same name: `--text 'now.playing=Maple Leaf Rag'`. A text is cut to 256
+bytes of UTF-8. `--audio FILE` and
 `--audio-offset S` give `render` a soundtrack ("A soundtrack", below).
 
 ## Output
@@ -170,6 +183,9 @@ A simulation's `step` (or a persistent movie's scene) can say `sound`
 mixes those sounds into the film's sound, with no flag: an MP4, WebM,
 ProRes or FFV1 of a movie that sounds has a stereo track at 48 kHz (the
 codec as for `--audio`). A movie that makes no sound renders exactly as before.
+`--no-sounds` leaves the sounds out: the film is the one a movie that
+makes none would give, with only the `--audio` soundtrack if there is one,
+and a name no voice has is then no error.
 
 ```postscript
 %!PS
@@ -190,6 +206,7 @@ codec as for `--audio`). A movie that makes no sound renders exactly as before.
 ```sh
 psanim render bounce.ps -o bounce.mp4                          # the thuds, mixed in
 psanim render bounce.ps --audio song.wav -o bounce.mp4         # over a soundtrack
+psanim render bounce.ps --no-sounds -o silent.mp4              # the pictures alone
 psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice alone
 ```
 
@@ -235,7 +252,8 @@ psanim voice thud --opts '{"Gain": 0.6}' -o thud.wav           # hear one voice 
 - With `--json` the result has `"sounds"`: `"count"` (mixed), `"names"`
   (how many of each), `"catchup"` (left out), `"dropped"` (lost: more
   than 4096 between two frames), `"mixed"` and `"rate"`. It is `null`
-  for a movie that made none. `"audio"` still describes only `--audio`.
+  for a movie that made none. With `--no-sounds` the sounds are still
+  counted, and `"mixed"` is `false`. `"audio"` still describes only `--audio`.
 
 Measured on a three-ball version of the example (60 ticks a second,
 one ball sounding per render, the decoded MP4's onsets against the
@@ -261,7 +279,18 @@ and their keys. A name no voice has, or an option out of range, is a
 usage error (exit 2).
 
 Video needs `ffmpeg` on PATH. Formats exercised: MP4 (H.264, yuv420p),
-WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. PNG frames
+WebM (VP9, yuv420p), GIF, PNG sequence, and the formats below. An MP4 and
+ProRes are tagged BT.709 for the colour space, the primaries and the
+transfer, limited range (`ffprobe` says `bt709` for each; before #576 the
+primaries and transfer said `unknown`: ffmpeg 9.0.2, where this was
+measured, takes them from the frames, which carry none when made from
+RGB, over its `-color_primaries` and `-color_trc`), and their pixels are
+converted from RGB with the BT.709 matrix, as tagged: the filter chain
+says so (#631; red is luma 63), so an ffmpeg whose own conversion would
+be BT.601 does not make BT.601 pixels under a BT.709 tag. A WebM is tagged
+with the same primaries and transfer, limited range, and the colour
+space its pixels are made with, BT.601 (`ffprobe` says `smpte170m`; red
+is luma 81, not BT.709's 63; untagged before #629). PNG frames
 keep transparency, as do `webm-alpha`, `prores4444`, `ffv1`, APNG and WebP; MP4,
 WebM, GIF and `prores` are flattened onto the background colour (black
 when the background is transparent).
@@ -343,7 +372,13 @@ pixel moves keeps most of its size. Measured with ffmpeg 9.0.2 on macOS,
 | `taiji` | 7.3 MB | 8.6 MB | 7.2 MB | 5.4 MB | 4.5 MB |
 
 On these two films the options took a third to a half off at most, not
-a factor of ten; the gallery keeps its GIF settings. A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+a factor of ten. A gallery piece may set its own GIF's options with a
+`% Gif: colors=N dither=NAME` comment (either or both), which
+`scripts/build_gallery.sh` passes to its GIF render as `--gif-colors`
+and `--gif-dither`; a piece without one gets the default GIF, and none
+sets one yet (the published site builds no GIFs: `NOGIF=1`).
+
+A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other
@@ -379,7 +414,9 @@ The directory must be writable (it was enough before that the file was).
 
 Ctrl-C (or SIGTERM, SIGHUP) while `frame`, `sheet`, `render` or `catalog
 --sheet` runs stops the render (at once while frames are drawn; a video
-ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away), removes its
+ffmpeg is still encoding is given 3 s to exit, then killed, and thrown away; after the
+last frame, the decode of the soundtrack a movie's sounds are mixed over, the mix and its
+limiter, and the second ffmpeg that adds the mix stop too), removes its
 temporary files, stops ffmpeg and commits nothing more, then ends the process as the signal would
 (a shell sees an interrupted command); a second Ctrl-C ends it at once.
 Ctrl-C while a PNG sequence is being moved into place moves no further
@@ -648,8 +685,9 @@ away, faded out or covered is left alone.
 The box is the glyphs' advances by the face's ascent and descent, not their
 ink, in the coordinates the text was drawn in: the clip is not applied
 (PSCat 0.8.0 does not know it). Text a motion (pkmotion) draws is judged
-where the motion places it: the upright box around its moved box, its em
-scaled with it. Text projected `onplane` is drawn as outlines and not
+where the motion places it: the upright box around its box moved by every
+motion that placed it (nested motions composed, so a turn undone by an
+outer one leaves the box as it was), its em scaled with it. Text projected `onplane` is drawn as outlines and not
 judged. A stateful
 or persistent movie's text is what the frame and the ticks run to reach it
 drew.
@@ -704,3 +742,22 @@ leaks into every later frame. The warning names it (`buf`, `table/name`,
 (`/buf buf dup length string copy def`). Only pure movies are checked:
 stateful and persistent ones keep state on purpose. A literal string in a
 procedure body is not looked at.
+
+**A key that stops a motion dead (#227).** `check` judges every
+`keyframes` and `keyat` track the frames it renders evaluate. The speed
+into a key comes from the arriving easing and the speed out from the
+leaving one; each easing's ends are measured (a slope under 0.2 is at
+rest, 0.5 or more is moving; no easing is linear, `/hold` is skipped). A
+key is a warning when the motion goes on through it the same way (the
+two segments' changes point the same way; numbers, points, boxes), it is
+reached moving and left at rest (`/quad-in` into `/sine-inout`), and the
+arriving speed is at least a quarter of the leaving segment's average,
+so the stop can be seen. A turn back, an arrival at rest (a pause, or a
+snap away with `/back-out`) and a `/bounce-` landing are not reported.
+The warning gives the track as written (frames run no source lines), the
+key, both easings and the movie time nearest the key; each track once,
+by its times and easings, five at most. A stop that is meant, or that
+cannot be seen (an amplitude, a level), is marked `/stop` after the
+key's value or easing: `[0 0  1 100 /quad-in /stop  2 200 /sine-inout]`.
+It changes nothing drawn. A track only frames outside the sample reach
+needs `--all`.

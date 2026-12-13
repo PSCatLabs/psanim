@@ -968,6 +968,122 @@ fn lookat_fills_the_frame_with_a_box_and_visiblebox_reports_it() {
 }
 
 #[test]
+fn parallax_layers_follow_a_share_of_the_camera() {
+    // On a 200x120 canvas the camera at rest looks at (100, 60) at zoom 1.
+    // At (300, 60) zoom 2, a layer at 0.5 sees from (200, 60) at zoom
+    // sqrt 2; at 1 it is the world; at 0 the frame itself.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           0.5 { visiblebox == } parallax  1 { visiblebox == } parallax  0 { visiblebox == } parallax
+           visiblebox ==
+         grestore",
+        0.0,
+    ));
+    let h = 100.0 / 2f64.sqrt();
+    let want = [
+        200.0 - h,
+        60.0 - 0.6 * h,
+        2.0 * h,
+        1.2 * h,
+        250.0,
+        30.0,
+        100.0,
+        60.0,
+        0.0,
+        0.0,
+        200.0,
+        120.0,
+        250.0,
+        30.0,
+        100.0,
+        60.0,
+    ];
+    assert_eq!(v.len(), want.len(), "{v:?}");
+    for (got, want) in v.iter().zip(want) {
+        assert!((got - want).abs() < 1e-4, "{v:?}");
+    }
+    // A layer at 1 draws exactly what the world draws, through lookat too.
+    let draw = "1 1 1 setrgbcolor 230 40 30 20 rectfill 0.5 setgray 260 70 10 10 rectfill";
+    let world = pixels(
+        &mut load(&format!(
+            "/scene {{ gsave [ 200 20 100 60 ] lookat {draw} grestore }} def"
+        )),
+        0.0,
+    );
+    let layer = pixels(
+        &mut load(&format!(
+            "/scene {{ gsave [ 200 20 100 60 ] lookat 1 {{ {draw} }} parallax grestore }} def"
+        )),
+        0.0,
+    );
+    assert!(world == layer, "1 is the world");
+    // The camera's frame is wherever it was set up: in a `within` region,
+    // a layer at 0 fills that region, not the canvas.
+    let mut m = load(
+        "/scene { [ 20 10 100 60 ] { gsave 150 30 2 0 camera
+           0 { 1 1 1 setrgbcolor 0 0 width height rectfill } parallax grestore } within } def",
+    );
+    assert_eq!(
+        ink_at(&mut m, 0.0).map(|b| (b.0, b.1, b.2, b.3)),
+        Some((20, 50, 120, 110))
+    );
+    // No dictionary is open around the body, it sees its caller's operands,
+    // and the transformation comes back.
+    let out = eval_at(
+        "",
+        "gsave 300 60 2 0 camera matrix currentmatrix
+           7 countdictstack 0.5 { countdictstack /pdef 1 def } parallax
+           == == == pdef == matrix currentmatrix .mateq ==
+         grestore",
+        0.0,
+    );
+    let words: Vec<&str> = out.split_whitespace().collect();
+    assert_eq!(words[0], words[1], "{out}");
+    assert_eq!(words[2..], ["7", "1", "true"], "{out}");
+    // A camera of its own in a layer, or a scoped one beside the layers,
+    // leaves the outer camera's layers working.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           0.5 { gsave 100 60 1 0 camera grestore } parallax
+           gsave [ 0 0 50 30 ] lookat grestore
+           0 { visiblebox == } parallax
+         grestore",
+        0.0,
+    ));
+    assert_eq!(v, [0.0, 0.0, 200.0, 120.0]);
+    // A camera at rest nested under it leaves the matrix as it was, so it
+    // cannot be the camera a layer means; however many scoped cameras came
+    // between, the outer one is still found.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           gsave 100 60 1 0 camera grestore
+           40 { gsave 10 10 1 0 camera grestore } repeat
+           0 { visiblebox == } parallax
+         grestore
+         gsave 100 60 1 0 camera 0 { visiblebox == } parallax grestore",
+        0.0,
+    ));
+    assert_eq!(v, [0.0, 0.0, 200.0, 120.0, 0.0, 0.0, 200.0, 120.0]);
+    // Anywhere but right under a camera it says so.
+    for scene in [
+        "0.5 { } parallax",
+        "gsave 300 60 2 0 camera 10 0 translate 0.5 { } parallax grestore",
+    ] {
+        let e = load(&format!("/scene {{ {scene} }} def"))
+            .render_at(0.5)
+            .map(|_| ())
+            .expect_err(scene);
+        assert!(
+            e.to_string().contains("right under a camera"),
+            "{scene}: {e}"
+        );
+    }
+}
+
+#[test]
 fn themes_set_colour_and_type_by_role() {
     let out = eval_at(
         "/paper usetheme << /accent [0.5 0.25 1] >> usetheme",
@@ -3737,4 +3853,138 @@ fn barcues_lands_a_long_rise_on_time_and_takes_at_most_64_bars() {
     let mut m = load("/scene { [ 65 { 1 } repeat ] << /Time [0 1] >> barcues pop } def");
     let err = m.render_at(0.0).unwrap_err().to_string();
     assert!(err.contains("limitcheck"), "{err}");
+}
+
+/// The top of bar `i` in `HEARD`'s frame (1 pixel a unit), as a value: the
+/// highest lit row of its column, counted up from the base at row 110.
+fn bar_top(f: &Frame, i: u32) -> f64 {
+    let x = 20 + 160 * i / 3 + 26;
+    (0..f.height)
+        .find(|&y| {
+            let o = ((y * f.width + x) * 4) as usize;
+            f.premultiplied[o..o + 3].iter().any(|c| *c > 8)
+        })
+        .map_or(0.0, |y| 110.0 - y as f64)
+}
+
+#[test]
+fn bars_ease_linear_rise_in_step_with_their_glides() {
+    // #583: `/Ease /linear` grows each bar evenly, as its glide rises evenly
+    // in pitch, so mid-rise the bar's top is the value of the pitch then
+    // sounding. The default (cubic-out) runs ahead of it.
+    let linear = HEARD.replace(
+        "/Values false >> bars",
+        "/Values false /Ease /linear >> bars",
+    );
+    let mut m = Movie::load(&linear, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let mut heard = Vec::new();
+    for f in 0..150 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        heard.extend(m.take_sounds().list);
+    }
+    assert_eq!(heard.len(), 3, "{heard:?}");
+    let mut eased = Movie::load(HEARD, &Options::default()).unwrap();
+    for (i, s) in heard.iter().enumerate() {
+        let (from, to, len) = (
+            s.opts.from.unwrap(),
+            s.opts.pitch.unwrap(),
+            s.opts.length.unwrap(),
+        );
+        for k in 1..4 {
+            let dt = len * k as f64 / 4.0;
+            // the glide's pitch at dt (voice.rs: from·(to/from)^(dt/len)),
+            // heard as a value: 220 Hz is 0, two octaves up is 100
+            let f = from * (to / from).powf(dt / len);
+            let heard_value = (f / 220.0).log2() / 2.0 * 100.0;
+            let m = &mut Movie::load(&linear, &Options::default()).unwrap();
+            let top = bar_top(&m.render_at(s.t + dt).unwrap(), i as u32);
+            assert!(
+                (top - heard_value).abs() <= 1.5,
+                "bar {i} at {dt:.3} s into its glide: top {top}, the glide sounds {heard_value:.2}"
+            );
+            if k == 2 {
+                let ahead = bar_top(&eased.render_at(s.t + dt).unwrap(), i as u32);
+                let value = (to / 220.0).log2() / 2.0 * 100.0;
+                assert!(
+                    ahead > heard_value + 0.3 * value,
+                    "cubic-out bar {i}: {ahead}, the glide {heard_value:.2}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn barcues_never_cues_a_short_rise_before_its_bar_starts() {
+    // #583: a rise under the shortest glide (0.02 s) used to start its glide
+    // that much before the bar, so a bar rising at 0 was cued before 0 and,
+    // at 60 steps a second, never sounded.
+    let mut m = Movie::load(
+        "<< /Size [80 60] /Duration 1 /FPS 60 /Background [0 0 0] >> animation
+/pkchart use
+[10 10 60 40] [0 1] [0 100] plotframe
+/cues [50] << /Time [0 0.001] /Stagger 0 /Range [0 100] >> barcues def
+/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def
+/scene { ground } def\n",
+        &Options::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut heard = Vec::new();
+    for f in 0..30 {
+        m.render_frame(f).unwrap_or_else(|e| panic!("{e}"));
+        heard.extend(m.take_sounds().list);
+    }
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].name, "glide");
+    assert!(heard[0].t.abs() < 1e-9, "{}", heard[0].t);
+    assert!((heard[0].opts.length.unwrap() - 0.02).abs() < 1e-9);
+    // A rise of 0.02 s or more still lands as its bar does.
+    let out = eval_at(
+        "",
+        "[50] << /Time [1 1.001] /Stagger 0 /Range [0 100] >> barcues 0 get 0 get ==
+         [50] << /Time [1 1.5] /Stagger 0 /Range [0 100] >> barcues 0 get 0 get ==",
+        0.0,
+    );
+    assert_eq!(nums(&out), vec![1.0, 1.0], "{out}");
+}
+
+#[test]
+fn hbars_take_the_same_ease_and_any_curve_draws() {
+    // `hbars` takes `bars`' /Ease: half-way through a linear rise a row is
+    // half its length (cubic-out: seven eighths).
+    let right = |ease: &str| {
+        let mut m = load(&format!(
+            "/scene {{ [20 10 160 100] [0 100] [0 1] plotframe
+               [100] << /Grow 0.5 /Stagger 0 /Values false {ease} >> hbars }} def"
+        ));
+        let f = m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+        let y = 60;
+        (0..f.width)
+            .rev()
+            .find(|&x| {
+                let o = ((y * f.width + x) * 4) as usize;
+                f.premultiplied[o..o + 3].iter().any(|c| *c > 8)
+            })
+            .map_or(0, |x| x + 1)
+    };
+    assert!(
+        (right("/Ease /linear") as i32 - 100).abs() <= 1,
+        "{}",
+        right("/Ease /linear")
+    );
+    assert!((right("") as i32 - 160).abs() <= 1, "{}", right(""));
+    // Overshooting and undershooting curves, labels counting, draw at every
+    // moment of the rise (a bar below its base is not drawn).
+    for ease in ["/elastic-out", "/back-in", "/bounce-out", "/hold"] {
+        for word in ["bars", "hbars"] {
+            let mut m = load(&format!(
+                "/scene {{ [20 10 160 100] [0 100] [0 100] plotframe
+                   [40 90] << /Grow 0 2 ramp /Ease {ease} /Count true >> {word} }} def"
+            ));
+            for k in 0..=20 {
+                m.render_at(k as f64 * 0.1)
+                    .unwrap_or_else(|e| panic!("{word} {ease} at {k}: {e}"));
+            }
+        }
+    }
 }

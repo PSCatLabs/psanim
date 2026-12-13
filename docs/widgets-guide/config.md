@@ -294,8 +294,9 @@ widget plays them only if you turn sound on:
 Only the view you are using sounds: the full-screen view, else the open
 panel, else the desktop window. The menu bar's small picture never does.
 **Mute Sound**, in the widget's menu (right-click it in the menu bar or
-on the desktop), silences it until you quit the app, and stops its OSC
-too. With an `audio`
+on the desktop), silences it, and stops its OSC too. The app remembers
+it: a widget you muted starts muted next time, until you choose Mute
+Sound again. With an `audio`
 feed of `"source": "output"`, the widget does not hear its own sounds.
 A widget only in the menu bar sounds only while its panel is open, and
 a desktop window that is covered makes no sound.
@@ -331,7 +332,7 @@ name gets a feed that sets it.
 
 | Feed | What the widget gets | Example |
 |---|---|---|
-| `clock` | The time of day as seconds since midnight, fractions included, before every picture. A signal named `clock` is always set anyway; this sets another name too. | `{ "feed": "clock" }` |
+| `clock` | The time of day as seconds since midnight, fractions included, before every picture. A signal named `clock` is always set anyway (and `weektime`, the time of the week); this sets another name too. | `{ "feed": "clock" }` |
 | `command` | What a shell command prints, every `every` seconds: a number, or a word turned into one by `map`. | `{ "feed": "command", "command": "cat ~/count.txt", "every": 30 }` |
 | `http` | A value from a JSON web address, every `every` seconds. | `{ "feed": "http", "url": "https://example.com/status.json", "path": "builds.0.state", "map": { "ok": 0, "broken": 100 } }` |
 | `system` | One of the Mac's own counters (`metric`, next table), every second. | `{ "feed": "system", "metric": "cpu" }` |
@@ -436,6 +437,6 @@ These go on the command line, not in the file:
 | Flag | What it does |
 |---|---|
 | `--stats` | Every second, print what each widget drew and skipped. |
-| `--positions FILE` | Remember desktop widgets' places in another file, to try a config without moving your usual widgets. |
+| `--positions FILE` | Remember desktop widgets' places in another file, to try a config without moving your usual widgets (which widgets you muted is kept beside it). |
 | `--render-once DIR` | Open no windows: draw each widget once into PNG files in `DIR`, and exit. Fails (exit status 1) if a widget fails. |
 | `--at S` | With `--render-once`: draw as if the widget had been open `S` seconds (default 1). |

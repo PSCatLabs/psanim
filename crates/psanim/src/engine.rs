@@ -518,6 +518,9 @@ struct ByteFontText {
     no_glyph: bool,
 }
 
+/// The most keys [`Movie::key_warnings`] names one by one.
+const MAX_KEY_WARNINGS: usize = 5;
+
 /// The most fonts [`Movie::text_warnings`] names for UTF-8 shown in a byte font.
 const MAX_BYTE_FONTS: usize = 5;
 
@@ -1455,6 +1458,37 @@ impl Movie {
         self.last_drawn.as_ref().map(reads::Drawn::summary)
     }
 
+    /// The names of the hit regions of the last frame drawn that hold the
+    /// point (`x`, `y`), topmost (last tagged) first, each name once. The
+    /// point is in canvas units with y up, as the `mousex` and `mousey`
+    /// signals are: a host converts its pointer once, the same way for
+    /// both. A frame's regions are the ones its drawing tagged with
+    /// `hitregion` or `eohitregion` (the current path, in device space,
+    /// where it was painted), so a host that slept through frames
+    /// ([`Movie::unchanged_at`]) still asks the picture it shows. Empty
+    /// before the first frame, after a frame that failed, and for a point
+    /// off the canvas. Runs no PostScript.
+    pub fn hits_at(&self, x: f64, y: f64) -> Vec<String> {
+        if self.poisoned.is_some()
+            || self.interp.poisoned().is_some()
+            || self.last_drawn.is_none()
+            || !x.is_finite()
+            || !y.is_finite()
+        {
+            return Vec::new();
+        }
+        let (w, h) = self.interp.canvas_size();
+        // PSCat's own base transform: the scale asked for, y flipped at the
+        // canvas's pixel height (the rounded size would miss by a pixel).
+        let scale = self.ctx.borrow().px_scale;
+        let px = x * scale;
+        let py = f64::from(h) - y * scale;
+        if px < 0.0 || py < 0.0 || px >= f64::from(w) || py >= f64::from(h) {
+            return Vec::new();
+        }
+        self.interp.hit_regions_at(px, py).unwrap_or_default()
+    }
+
     /// Render frame `index` (time `index / fps`).
     pub fn render_frame(&mut self, index: u64) -> Result<Frame<'_>, Error> {
         let time = self.meta.time_of(index);
@@ -1538,6 +1572,10 @@ impl Movie {
         if self.text_check {
             self.interp.clear_shown_text();
         }
+        // A frame's hit regions are the ones its own drawing tagged: a
+        // persistent movie's canvas is not erased between frames, and its
+        // overlay tags again each time (#78).
+        self.interp.clear_hit_regions();
         self.ctx.borrow_mut().text_moves.clear();
         self.last_drawn = None;
         self.frame_settled = None;
@@ -1913,6 +1951,33 @@ impl Movie {
         self.ctx.borrow_mut().record_joins = on;
     }
 
+    /// Look for keys where a `keyframes` or `keyat` track stops dead, for
+    /// [`Movie::key_warnings`]; off by default. Looking changes no pixels.
+    pub fn set_key_check(&mut self, on: bool) {
+        self.ctx.borrow_mut().record_stops = on;
+    }
+
+    /// The keys where a track evaluated since [`Movie::set_key_check`] was
+    /// turned on stops dead (#227): reached still moving and left from
+    /// rest, the motion going on the same way, and not marked `/stop`. One
+    /// line each, said once however many frames evaluated the track.
+    pub fn key_warnings(&self) -> Vec<String> {
+        let c = self.ctx.borrow();
+        let mut out: Vec<String> = c
+            .key_stops
+            .iter()
+            .take(MAX_KEY_WARNINGS)
+            .map(crate::keystops::warning)
+            .collect();
+        if c.key_stops.len() > MAX_KEY_WARNINGS {
+            out.push(format!(
+                "and {} more keys where a track stops dead",
+                c.key_stops.len() - MAX_KEY_WARNINGS
+            ));
+        }
+        out
+    }
+
     /// The film times, in seconds, at which a reel drawn by the frames
     /// rendered since [`Movie::set_join_check`] was turned on starts a clip
     /// after its first (where a transition into it begins), in the order
@@ -1928,30 +1993,45 @@ impl Movie {
     /// its font, size and box in canvas units. For a stateful or persistent
     /// movie it includes what the ticks run to reach the frame drew. Text
     /// drawn in a motion's layer is where the motion placed it (the upright
-    /// box around its moved box, its size scaled with it; a wipe or a mask
-    /// does not narrow it); text a
+    /// box around its box moved by every motion that placed it, nested ones
+    /// composed, its size scaled with it; a wipe or a mask does not narrow
+    /// it); text a
     /// `cachedlayer` put down from its keep is not listed.
     pub fn frame_text(&self) -> Vec<DrawnText> {
         // PSCat's device y runs down from the raster's own (rounded) height.
         let s = self.meta.scale;
         let ph = f64::from(self.meta.pixel_height);
         let mut shown = self.interp.shown_text().unwrap_or_default();
-        // Innermost motion first, as they ended.
+        // Each moved string's four corners, carried through every motion
+        // that placed it, innermost first (as they ended); the upright box
+        // is taken once, after the last, so an inner turn undone by an
+        // outer one does not leave the box enlarged (#596).
+        let mut corners: Vec<Option<[(f64, f64); 4]>> = vec![None; shown.len()];
         for mv in &self.ctx.borrow().text_moves {
+            // A range past the record's end was drawn before something
+            // cleared the record (a page device that `grestore` put
+            // back): stale, so it moves nothing.
+            if mv.from >= mv.to || mv.to > shown.len() {
+                continue;
+            }
             let m = mv.m;
             let det = (m[0] * m[3] - m[1] * m[2]).abs();
-            let to = mv.to.min(shown.len());
-            for t in shown.get_mut(mv.from..to).unwrap_or_default() {
+            for (t, c) in shown[mv.from..mv.to]
+                .iter_mut()
+                .zip(&mut corners[mv.from..mv.to])
+            {
                 let [x0, y0, x1, y1] = t.bbox;
-                let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
-                    .map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
-                let lo =
-                    |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::INFINITY, f64::min);
-                let hi = |f: fn(&(f64, f64)) -> f64| {
-                    corners.iter().map(f).fold(f64::NEG_INFINITY, f64::max)
-                };
-                t.bbox = [lo(|c| c.0), lo(|c| c.1), hi(|c| c.0), hi(|c| c.1)];
+                let at = c.get_or_insert([(x0, y0), (x1, y0), (x0, y1), (x1, y1)]);
+                *at = at.map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
                 t.size *= det.sqrt();
+            }
+        }
+        for (t, c) in shown.iter_mut().zip(corners) {
+            if let Some(c) = c {
+                let lo = |f: fn(&(f64, f64)) -> f64| c.iter().map(f).fold(f64::INFINITY, f64::min);
+                let hi =
+                    |f: fn(&(f64, f64)) -> f64| c.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
+                t.bbox = [lo(|c| c.0), lo(|c| c.1), hi(|c| c.0), hi(|c| c.1)];
             }
         }
         shown

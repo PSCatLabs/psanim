@@ -247,8 +247,8 @@ WebKit 27.2 on a Mac; CI runs them in Chromium (its WebKit step runs the
 playground only). The two `fill` checks also passed in Safari 27.2 and
 Firefox 162.0 (the runs above). The visualizer page's check runs in
 Playwright's browsers only, so it was not run in Safari or Firefox, and
-neither was the playground's. Nor was the sound check (#477; `docs/audio.md`,
-"Sound out"), which the script gained after those runs.
+neither was the playground's. Nor were the sound checks (#477, #579;
+`docs/audio.md`, "Sound out"), which the script gained after those runs.
 
 Or drive the engine directly (`web/psanim.js`):
 
@@ -270,6 +270,7 @@ engine.setSignalBank("audio.band", bands);   // audio.band.0 ... in one call: /a
 engine.setText("now.playing", "Maple Leaf Rag"); // text: /now.playing () textsignal; null forgets it
 engine.takePrinted();                        // what it printed since the last call: "t=1.25\n"
 engine.takeSounds();                         // what its step said with `sound` in that render
+engine.hitsAt(40, 30);                       // names of that render's `hitregion`s under a point: ["ok"]
 engine.voice("thud", { Gain: 0.5 }, 48000);  // a built-in voice's samples: a Float32Array of 21600
 ```
 
@@ -288,7 +289,7 @@ text is also in its error's `info.printed`.
 `takeSounds()` returns the sounds the last `render` made (`sound` in a
 simulation's `step` or a persistent movie's scene), oldest first, each
 `{ t, name, opts, catchup }`: the tick's movie time, the name, the
-options given (`Gain`, `Pitch`, `Length`, `Pan`, `From`, `Hold`) and whether the tick ran
+options given (`Gain`, `Pitch`, `Length`, `Pan`, `From`, `Hold`, `Seed`) and whether the tick ran
 only to catch up (drop those). `[]` when it made none, after a failed
 render (which leaves its sounds for the next render that draws) and on a
 second call. The element's frame result carries them as `sounds`
@@ -327,7 +328,7 @@ CLI prints with `--json`.
 The player sets three signals from the pointer before every frame:
 `mousex`, `mousey` (canvas units, y up) and `mousedown`. A program that
 reads them is interactive in the page and still renders offline (with the
-signals from a file, or zero).
+signals from a file, or zero). It sets the wall clock's two too, below.
 
 A live clock is the same mechanism: the catalog's clocks take a `Signal`
 parameter naming a signal that carries seconds since midnight, and a page
@@ -335,8 +336,15 @@ that embeds the engine sets it before each frame, fractions included
 (`const d = new Date(); engine.setSignal("clock", d.getHours() * 3600 +
 d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000)`),
 and opens the clock with `{ params: { Signal: "clock" } }`.
-`<psanim-widget>` sets `clock` before every frame; `<psanim-player>` does
-not. Offline the same
+`<psanim-widget>` and `<psanim-player>` both set `clock` before every
+frame they draw, and `weektime` (local seconds since Monday 00:00, what
+`weektime` reads outside a playlist and in a playlist's scenes with
+`/Clock /signal`), so a clock, and the clock tiles of a playlist's
+scenes, run live in either. The signal does not move a playlist's
+schedule: that still follows its `/Day` and `/Time` plus movie time, so
+a live schedule also needs the page to seek to the present
+([signage](../skills/psanim/references/signage.md)). The player sets them only in the frames it draws: paused, a clock
+shows the time of the last seek. Offline the same
 movie takes a start time instead, so a render is still a pure function of
 its own time.
 

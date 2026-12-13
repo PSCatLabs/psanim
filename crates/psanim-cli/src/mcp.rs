@@ -752,6 +752,10 @@ fn program_schema() -> Map<String, Value> {
         "signals".into(),
         json!({"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "CSV files of signals and events (`signal`, `sinceevent`), inside the read roots."}),
     );
+    m.insert(
+        "texts".into(),
+        json!({"type": "object", "maxProperties": MAX_TEXTS, "description": "Text signals for `textsignal`, by name: the command line's --text NAME=VALUE, set for the whole movie over a signals CSV's text column of the same name. A name is 1 to 128 bytes with no `=` or NUL; a text at most 512 bytes of UTF-8 with no NUL, of which the engine keeps 256; all of them together at most about 12 KB.", "additionalProperties": {"type": "string"}}),
+    );
     m
 }
 
@@ -848,7 +852,8 @@ fn tool_list(cfg: &Config) -> Value {
                 "fps": {"type": "number", "minimum": 1, "maximum": 120, "description": "Override the frame rate."},
                 "crf": {"type": "integer", "minimum": 0, "maximum": 51, "description": "Video quality, lower is better."},
                 "audio": {"type": "string", "description": "A soundtrack inside the read roots, muxed into an .mp4, a .webm, ProRes or FFV1."},
-                "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."}
+                "audio_offset": {"type": "number", "description": "Movie time at which the soundtrack's first sample plays."},
+                "no_sounds": {"type": "boolean", "description": "Leave out the sounds the movie makes (`sound`): they are counted, never made or mixed (the command line's --no-sounds)."}
             }), &["out_path"], true),
             "annotations": {"title": "Start a render", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
         },
@@ -917,7 +922,16 @@ fn reject_unknown(args: &Value, schema_props: &[&str]) -> Result<(), ToolError> 
     Ok(())
 }
 
-const PROGRAM_KEYS: [&str; 5] = ["source", "path", "params", "seed", "signals"];
+const PROGRAM_KEYS: [&str; 6] = ["source", "path", "params", "seed", "signals", "texts"];
+
+/// At most this many `texts`, each at most this many bytes: the engine
+/// keeps 256 bytes of a text, and the rest only lengthens the child's
+/// command line (about 32 K characters on Windows).
+const MAX_TEXTS: usize = 32;
+const MAX_TEXT_LEN: usize = 512;
+/// All the texts together, as the child's command line holds them (a `"`
+/// or `\` counted twice).
+const MAX_TEXTS_WRITTEN: usize = 12 * 1024;
 
 /// A number as the command line reads it.
 fn num_arg(n: f64) -> String {
@@ -966,7 +980,8 @@ struct Prog {
     /// The program argument: a file, or `-` with `stdin` holding the text.
     arg: String,
     stdin: Option<Vec<u8>>,
-    /// `--json --untrusted ...`, read roots, limits, params, seed, signals.
+    /// `--json --untrusted ...`, read roots, limits, params, seed, signals,
+    /// texts.
     flags: Vec<String>,
 }
 
@@ -1038,6 +1053,43 @@ fn program(cfg: &Config, args: &Value) -> Result<Prog, ToolError> {
                     .to_string_lossy()
                     .into_owned(),
             );
+        }
+    }
+    if let Some(t) = args.get("texts").filter(|v| !v.is_null()) {
+        let obj = t
+            .as_object()
+            .ok_or("texts must be an object of name to text")?;
+        if obj.len() > MAX_TEXTS {
+            return Err(format!("texts: at most {MAX_TEXTS}").into());
+        }
+        for (k, v) in obj {
+            // The command line splits NAME=VALUE at the first `=`.
+            if k.is_empty() || k.contains('=') || k.contains('\0') || k.len() > 128 {
+                return Err(format!("texts: '{k}' is not a text signal name").into());
+            }
+            let v = v
+                .as_str()
+                .ok_or_else(|| ToolError(format!("texts.{k} must be a string")))?;
+            if v.contains('\0') || v.len() > MAX_TEXT_LEN {
+                return Err(
+                    format!("texts.{k} must have no NUL and at most {MAX_TEXT_LEN} bytes").into(),
+                );
+            }
+            flags.push("--text".into());
+            flags.push(format!("{k}={v}"));
+        }
+        // Windows quotes each argument and escapes `"` and `\`, and caps a
+        // command line near 32 K: bound the texts as they would be written.
+        let written: usize = flags
+            .iter()
+            .skip_while(|f| *f != "--text")
+            .map(|f| f.len() + 3 + f.matches(['"', '\\']).count())
+            .sum();
+        if written > MAX_TEXTS_WRITTEN {
+            return Err(format!(
+                "texts: {written} bytes on the command line, at most {MAX_TEXTS_WRITTEN}"
+            )
+            .into());
         }
     }
     Ok(Prog { arg, stdin, flags })
@@ -1706,6 +1758,7 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
                 "gif_dither",
                 "audio",
                 "audio_offset",
+                "no_sounds",
             ],
         ]
         .concat(),
@@ -1762,6 +1815,11 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
             return Err("audio_offset needs audio".into());
         }
         more.extend(["--audio-offset".to_string(), num_arg(o)]);
+    }
+    match args.get("no_sounds") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => more.push("--no-sounds".to_string()),
+        Some(_) => return Err("no_sounds must be true or false".into()),
     }
     more.extend(["-j".to_string(), cfg.threads.to_string()]);
 

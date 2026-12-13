@@ -43,8 +43,27 @@ test("a held movie past its end is still asked for frames, for the clock (#230)"
   for (const f of late) {
     assert.ok(Math.abs(f.at - (1 - 1e-6)) < 1e-9, `held time, got ${f.at}`);
     assert.equal(typeof f.signals.clock, "number");
+    assert.equal(typeof f.signals.weektime, "number");
   }
   w.disconnectedCallback();
+});
+
+test("the wall clock's signals: clock from midnight, weektime from Monday 00:00 (#78)", async () => {
+  const { secondsSinceMidnight, secondsSinceMonday, clockSignals } = await import("../widget-core.js");
+  // Local times: Monday is day 0 of psanim's week, Sunday day 6.
+  const mon = new Date(2026, 11, 7, 0, 0, 1, 500);   // Monday 7 December 2026
+  const wed = new Date(2026, 11, 9, 9, 41, 50);
+  const sun = new Date(2026, 11, 13, 23, 59, 59);
+  assert.equal(mon.getDay(), 1);
+  assert.equal(secondsSinceMidnight(wed), 9 * 3600 + 41 * 60 + 50);
+  assert.equal(secondsSinceMonday(mon), 1.5);
+  assert.equal(secondsSinceMonday(wed), 2 * 86400 + 9 * 3600 + 41 * 60 + 50);
+  assert.equal(secondsSinceMonday(sun), 7 * 86400 - 1);
+  assert.deepEqual(clockSignals(wed), [["clock", 34910], ["weektime", 2 * 86400 + 34910]]);
+  // Still exported where the package has always had it.
+  const widget = await import("../widget.js");
+  assert.equal(widget.secondsSinceMidnight, secondsSinceMidnight);
+  assert.equal(widget.secondsSinceMonday, secondsSinceMonday);
 });
 
 test("frames the engine says would repeat are slept through, past the end too", async () => {
@@ -362,4 +381,99 @@ test("fill: an Aspect in params wins over the box's shape (#435)", async () => {
     w.disconnectedCallback();
     env.engine = null;
   }
+});
+
+test("a press on a named region tells the page with psanim-hit; a press on none does not (#78)", async () => {
+  const { w, worker } = await widget(1);
+  try {
+    // The canvas is 1 by 1 client pixels: a press at (0.2, 0.3) is (20, 35)
+    // on the 100 by 50 canvas, y up.
+    worker.hits = (d) => (d.x < 50 ? ["ok", "panel"] : []);
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    w.fire("pointerdown", { clientX: 0.8, clientY: 0.3 });
+    await settle();
+    // Each asks at the press's movie time, the click's (#655).
+    const clicks = worker.posted.filter((d) => d.type === "event" && d.name === "click");
+    assert.equal(clicks.length, 2);
+    assert.deepEqual(worker.hitAsks, [{ x: 20, y: 35, t: clicks[0].t }, { x: 80, y: 35, t: clicks[1].t }]);
+    assert.equal(typeof clicks[0].t, "number");
+
+    const hits = w.listeners.filter((e) => e.type === "psanim-hit");
+    assert.equal(hits.length, 1, "one press held a region");
+    assert.deepEqual(hits[0].detail, { name: "ok", x: 20, y: 35 });
+    // An answer for a movie since replaced is not given.
+    worker.holds = (d) => d.type === "hits";
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    w.source = "% another movie";
+    await settle();
+    worker.release();
+    await settle();
+    assert.equal(w.listeners.filter((e) => e.type === "psanim-hit").length, 1);
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("pressAt adds the topmost region's hit.NAME event at the press's time, in the same call (#655)", async () => {
+  const { pressAt, hitTrack } = await import("../widget-core.js");
+  const events = [];
+  const engine = {
+    hitsAt: (x, y) => (x < 50 ? ["ok", "panel"] : []),
+    event: (name, t) => events.push([name, t]),
+  };
+  assert.equal(hitTrack("ok"), "hit.ok");
+  assert.deepEqual(pressAt(engine, 20, 35, 1.25), ["ok", "panel"]);
+  assert.deepEqual(events, [["hit.ok", 1.25]]);
+  assert.deepEqual(pressAt(engine, 80, 35, 1.5), [], "a press on no region");
+  assert.deepEqual(pressAt(engine, 20, 35), ["ok", "panel"], "no time: a question only");
+  assert.deepEqual(events, [["hit.ok", 1.25]]);
+});
+
+test("a loop going round clears the hit.NAME tracks in order with the presses, whenever the answers come (#655)", async () => {
+  const { w, worker } = await widget(1, { time: "loop" });
+  try {
+    worker.hits = () => ["ok"];
+    await run(0, 0.2);
+    // Two presses on the same region either side of the loop going round,
+    // the first answered late (Codex, PR #657): the engine hears press,
+    // clearHits, press, in that order, and nothing clears after the
+    // answers, so the second press's event stays.
+    worker.holds = (d) => d.type === "hits";
+    await run(0.9, 0.95);
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    await run(1.05, 1.1);
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    worker.release();
+    await settle();
+    const order = worker.posted.map((d) => d.type === "event" ? d.name : d.type).filter((n) => n !== "clear");
+    assert.deepEqual(order, ["click", "clearHits", "click"]);
+    assert.equal(worker.hitAsks.length, 2);
+    assert.ok(worker.hitAsks[0].t > 0.85 && worker.hitAsks[1].t < 0.2, JSON.stringify(worker.hitAsks));
+    // No clear of a hit track from the page itself: the engine side does it.
+    assert.ok(!worker.posted.some((d) => d.type === "clear" && d.name.startsWith("hit.")));
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("clearHits forgets the hit.NAME tracks pressAt added, in order with the presses (#655)", async () => {
+  const { pressAt, clearHits } = await import("../widget-core.js");
+  const log = [];
+  const engine = {
+    hitsAt: () => ["ok"],
+    event: (name, t) => log.push(["event", name, t]),
+    clearEvents: (name) => log.push(["clear", name]),
+  };
+  const tracks = new Set();
+  pressAt(engine, 1, 1, 0.95, tracks);
+  clearHits(engine, tracks);
+  pressAt(engine, 1, 1, 0.05, tracks);
+  assert.deepEqual(log, [["event", "hit.ok", 0.95], ["clear", "hit.ok"], ["event", "hit.ok", 0.05]]);
+  assert.deepEqual([...tracks], ["hit.ok"], "the new round's track is kept for the next clear");
+  clearHits(engine, tracks);
+  assert.equal(tracks.size, 0);
 });

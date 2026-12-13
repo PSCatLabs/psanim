@@ -234,6 +234,7 @@ name = "psanim-wasm"
 version = "0.2.0"
 dependencies = [
  "psanim",
+ "serde_json",
 ]
 
 [[package]]

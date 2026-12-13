@@ -119,6 +119,102 @@ fn a_pipeline_lights_its_stages_and_a_failure_stops_it() {
 }
 
 #[test]
+fn a_failure_crosses_out_its_stage_with_both_arms_at_once() {
+    // Stage 1 fails at 2. From the next frame its icon is a ring with both arms
+    // of the cross inside it: red in all four quarters around the ring's centre.
+    // It once drew in as an empty ring, then one slash (two opposite quarters).
+    for t in [2.1, 2.2] {
+        let f = place("pipeline", "/Times [0.2 1 2 3] /Fail 1", t);
+        let red = |x: usize, y: usize| {
+            let p = &f.premultiplied[(y * 400 + x) * 4..][..3];
+            p[0] > 150 && p[1] < 120
+        };
+        // the 602 x 120 pipeline, fitted to 400 wide, sits in rows 110..190; stage
+        // 1's icon is near x 172 (it shakes), its label from x 186: find the ring
+        let pts: Vec<(usize, usize)> = (130..170)
+            .flat_map(|y| (150..186).map(move |x| (x, y)))
+            .filter(|&(x, y)| red(x, y))
+            .collect();
+        assert!(!pts.is_empty(), "t {t}: no red icon");
+        let xs = pts.iter().map(|p| p.0);
+        let ys = pts.iter().map(|p| p.1);
+        let cx = (xs.clone().min().unwrap() + xs.max().unwrap()) as f64 / 2.0;
+        let cy = (ys.clone().min().unwrap() + ys.max().unwrap()) as f64 / 2.0;
+        // inside the ring (radius 14 units, about 9 px), away from the axes
+        let quarter = |sx: f64, sy: f64| {
+            pts.iter()
+                .filter(|&&(x, y)| {
+                    let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+                    dx * sx > 1.0 && dy * sy > 1.0 && dx.hypot(dy) < 6.0
+                })
+                .count()
+        };
+        let q = [
+            quarter(-1.0, -1.0),
+            quarter(1.0, -1.0),
+            quarter(-1.0, 1.0),
+            quarter(1.0, 1.0),
+        ];
+        assert!(q.iter().all(|&n| n > 0), "t {t}: {q:?}");
+    }
+}
+
+#[test]
+fn a_skipped_stage_looks_unlike_one_not_reached() {
+    // The last stage: skipped after a failure, against not reached yet. Its
+    // outline is dashed, so along the top edge of its box some of the faint line
+    // is missing; a stage not reached has a whole line there.
+    let times = "/Times [0.2 1 2 3]";
+    let skipped = place("pipeline", &format!("{times} /Fail 0"), 5.0);
+    let waiting = place("pipeline", times, 0.1);
+    let k: f64 = 400.0 / 602.0;
+    // the box's top edge: y = 60 + 32 up in its units, x from 432 + 14 to 432 + 136
+    let y = (110.0 + (120.0 - 92.0) * k).round() as usize;
+    let gaps = |f: &Frame| {
+        ((446.0 * k) as usize..(568.0 * k) as usize)
+            .filter(|&x| (y - 1..=y + 1).all(|yy| f.premultiplied[(yy * 400 + x) * 4] < 20))
+            .count()
+    };
+    assert_eq!(gaps(&waiting), 0);
+    assert!(gaps(&skipped) > 10, "{}", gaps(&skipped));
+}
+
+#[test]
+fn a_vertical_pipeline_stacks_its_stages_top_to_bottom() {
+    let declared = |p: &str| {
+        let src = format!(
+            "<< /Size [40 40] /Duration 1 >> animation
+             /x /pipeline << /Params << {p} >> >> instance
+             /scene {{ /x componentsize exch =only ( ) print = }} def"
+        );
+        let mut m = Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+        m.take_output();
+        m.render_at(0.0).unwrap();
+        m.take_output().trim().to_string()
+    };
+    assert_eq!(declared(""), "602 120");
+    assert_eq!(declared("/Layout /vertical"), "190 312");
+    assert_eq!(declared("/Layout /vertical /Stages [(a) (b)]"), "190 208");
+    // /horizontal is the default, as text too (from --param)
+    let times = "/Times [0.2 1 2 3]";
+    let row = place("pipeline", times, 1.6);
+    for named in ["/Layout /horizontal", "/Layout (horizontal)"] {
+        let f = place("pipeline", &format!("{times} {named}"), 1.6);
+        assert!(f.premultiplied == row.premultiplied, "{named}");
+    }
+    // Midway, the top stage has passed: the green is in the top half of the column.
+    let col = place("pipeline", &format!("{times} /Layout /vertical"), 1.6);
+    let green_rows = |f: &Frame, rows: std::ops::Range<usize>| {
+        f.premultiplied.as_chunks::<4>().0[rows.start * 400..rows.end * 400]
+            .iter()
+            .filter(|p| p[1] > 150 && p[0] < 120 && p[2] < 180)
+            .count()
+    };
+    let (top, bottom) = (green_rows(&col, 0..150), green_rows(&col, 150..300));
+    assert!(top > 100 && bottom < top / 4, "{top} {bottom}");
+}
+
+#[test]
 fn a_spinner_can_come_to_a_result() {
     let green = |f: &Frame| lit(f, |r, g, b| g > 180 && r < 120 && b < 160);
     let red = |f: &Frame| lit(f, |r, g, _| r > 200 && g < 120);

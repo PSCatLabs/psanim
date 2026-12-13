@@ -10,11 +10,13 @@
 //! computes samples as the engine computes pixels, with no audio I/O.
 //!
 //! **Deterministic to the bit** on every platform and in wasm. The math
-//! uses only `+ - * /`, `floor`, comparisons and bit operations on `f64`,
+//! uses only `+ - * /`, `sqrt`, `floor`, comparisons and bit operations on `f64`,
 //! which IEEE 754 rounds the same everywhere; `sin`, `exp` and `ln` are
 //! computed here ([`sin2pi`], [`exp`], [`ln`]), never by the platform's
 //! maths library, whose last bits differ between systems. Noise comes
-//! from a fixed seed, so every `thud` is the same `thud`. The golden file
+//! from a fixed seed, so every `thud` is the same `thud`; a `/Seed` (#569)
+//! picks another noise, the same for the same seed (for `click` and
+//! `pluck`, no louder than seed 0's, #625). The golden file
 //! `crates/psanim/tests/voices/golden.txt` holds a hash of each case's
 //! samples; `tests/voices.rs` checks it natively (Linux, macOS and
 //! Windows in CI) and `scripts/wasm_smoke.mjs` in the browser build.
@@ -42,28 +44,28 @@ pub struct VoiceInfo {
 pub const VOICES: &[VoiceInfo] = &[
     VoiceInfo {
         name: "click",
-        keys: &["Gain"],
+        keys: &["Gain", "Seed"],
         doc: "a dry 12 ms click: a burst of high-passed noise, for a button or a switch",
     },
     VoiceInfo {
         name: "tick",
-        keys: &["Gain", "Pitch"],
+        keys: &["Gain", "Pitch", "Seed"],
         doc: "a 50 ms ping at /Pitch (2600 Hz) with a hiss, for a card's edge or a clock",
     },
     VoiceInfo {
         name: "thud",
-        keys: &["Gain", "Pitch"],
+        keys: &["Gain", "Pitch", "Seed"],
         doc: "a sine falling from 1.8 × /Pitch to /Pitch (50 Hz) with a knock of brown noise, 0.45 s, for an impact",
     },
     VoiceInfo {
         name: "knock",
-        keys: &["Gain", "Pitch"],
+        keys: &["Gain", "Pitch", "Seed"],
         doc: "a hollow wooden knock, three damped partials over /Pitch (220 Hz), 0.18 s",
     },
     VoiceInfo {
         name: "pluck",
-        keys: &["Gain", "Pitch", "Length"],
-        doc: "a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner",
+        keys: &["Gain", "Pitch", "Length", "Seed"],
+        doc: "a plucked string at /Pitch (330 Hz), dying away over /Length (1 s); high notes die sooner, and above about 4 kHz (at 44.1 or 48 kHz) it is a burst of under 20 ms, not a note",
     },
     VoiceInfo {
         name: "chime",
@@ -82,7 +84,7 @@ pub const VOICES: &[VoiceInfo] = &[
     },
     VoiceInfo {
         name: "whoosh",
-        keys: &["Gain", "Pitch", "Length"],
+        keys: &["Gain", "Pitch", "Length", "Seed"],
         doc: "pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving",
     },
 ];
@@ -101,7 +103,12 @@ pub fn info(name: &str) -> Option<&'static VoiceInfo> {
 /// sound sits in the mix), so a voice accepts it and ignores it; a key
 /// that a voice does not read (a `/Pitch` for `click`) is ignored too. A
 /// key not in this list is an error.
-pub const KEYS: &[&str] = &["Gain", "Pitch", "Length", "Pan", "From", "Hold"];
+pub const KEYS: &[&str] = &["Gain", "Pitch", "Length", "Pan", "From", "Hold", "Seed"];
+
+/// The largest `/Seed`: seeds are whole numbers from 0 to this, the
+/// range of a PostScript integer's non-negative half, exact in every
+/// host's numbers.
+pub const MAX_SEED: f64 = 2_147_483_647.0;
 
 /// The lowest and highest sample rates [`render`] makes.
 pub const MIN_RATE: u32 = 8000;
@@ -120,7 +127,9 @@ pub const PEAK: f64 = 0.891_250_938_133_745_6;
 /// The loudest sample of the voice `name` at `/Gain 1`: the peak of the
 /// demo's voice (`scripts/cue_demo.py` at gain 1, measured from ffmpeg's
 /// render) where it was below [`PEAK`], so `/Gain 0.35` is as loud as the
-/// demo's `gain=0.35`; else [`PEAK`].
+/// demo's `gain=0.35`; else [`PEAK`]. A seeded `click` or `pluck` may
+/// peak lower: one louder than seed 0 is turned down to its loudness
+/// (#625).
 pub fn level(name: &str) -> f64 {
     match name {
         "whoosh" => 0.2,
@@ -143,6 +152,10 @@ pub struct VoiceOptions {
     pub from: Option<f64>,
     /// `glide`'s time on its last pitch, seconds.
     pub hold: Option<f64>,
+    /// The noise voices' noise, a whole number 0 to [`MAX_SEED`]: 0 (the
+    /// default) is the voice's own fixed noise, another seed another
+    /// noise, the same every time for the same seed.
+    pub seed: Option<f64>,
 }
 
 impl VoiceOptions {
@@ -172,6 +185,7 @@ impl VoiceOptions {
                 "Length" => o.length = Some(n),
                 "From" => o.from = Some(n),
                 "Hold" => o.hold = Some(n),
+                "Seed" => o.seed = Some(n),
                 "Pan" => {}
                 _ => {
                     return Err(VoiceError::new(format!(
@@ -262,6 +276,14 @@ pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, Vo
     )?;
     let from = checked("From", opts.from, pitch * 0.5, 20.0, 20000.0)?;
     let hold = checked("Hold", opts.hold, 0.0, 0.0, MAX_SECONDS)?;
+    let seed = checked("Seed", opts.seed, 0.0, 0.0, MAX_SEED)?;
+    if seed.fract() != 0.0 {
+        return Err(VoiceError::new(format!(
+            "/Seed {seed} is not a whole number"
+        )));
+    }
+    // 0 hashes to 0, so no seed and /Seed 0 are the voice's own noise.
+    let seed = mix64(seed as u64);
     if reads("Pitch") && pitch >= nyquist {
         return Err(VoiceError::new(format!(
             "/Pitch {pitch} Hz is too high for {rate} samples a second (below {nyquist})"
@@ -283,20 +305,50 @@ pub fn render(name: &str, opts: &VoiceOptions, rate: u32) -> Result<Vec<f32>, Vo
             length + hold
         )));
     }
-    let mut x = match voice.name {
-        "click" => click(sr),
-        "tick" => tick(sr, pitch),
-        "thud" => thud(sr, pitch),
-        "knock" => knock(sr, pitch),
-        "pluck" => pluck(sr, pitch, length),
-        "chime" => chime(sr, pitch, length),
-        "tone" => tone(sr, pitch, length),
-        "glide" => glide(sr, from, pitch, length, hold),
-        "whoosh" => whoosh(sr, pitch, length),
-        _ => unreachable!("every name in VOICES has a recipe"),
+    let make = |seed: u64| {
+        let mut x = match voice.name {
+            "click" => click(sr, seed),
+            "tick" => tick(sr, pitch, seed),
+            "thud" => thud(sr, pitch, seed),
+            "knock" => knock(sr, pitch, seed),
+            "pluck" => pluck(sr, pitch, length, seed),
+            "chime" => chime(sr, pitch, length),
+            "tone" => tone(sr, pitch, length),
+            "glide" => glide(sr, from, pitch, length, hold),
+            "whoosh" => whoosh(sr, pitch, length, seed),
+            _ => unreachable!("every name in VOICES has a recipe"),
+        };
+        end_on_zero(&mut x, sr);
+        x
     };
-    end_on_zero(&mut x, sr);
-    Ok(scaled(&x, level(voice.name) * gain))
+    let x = make(seed);
+    let mut top = level(voice.name) * gain;
+    // Even loudness across seeds (#625). Scaled to the same peak, the
+    // noise of `click` and `pluck` makes some seeds up to 4 dB louder
+    // (RMS) than the voice's own noise, seed 0 (`pluck` more at high
+    // notes): a seed louder than seed 0, at the same options and rate, is
+    // turned down to its loudness. A quieter seed stays as it is, since
+    // raising it would take its peak past the voice's level. Seed 0 is
+    // never touched (mix64 maps only 0 to 0).
+    if seed != 0 && matches!(voice.name, "click" | "pluck") {
+        let k = loudness(&make(0)) / loudness(&x);
+        if k < 1.0 {
+            top *= k;
+        }
+    }
+    Ok(scaled(&x, top))
+}
+
+/// The RMS of `x` scaled to a peak of 1, so two sounds that [`scaled`]
+/// gives the same peak compare as they will be heard; 0 for silence.
+/// Only `+ * /` and `sqrt`, which IEEE 754 rounds alike everywhere.
+fn loudness(x: &[f64]) -> f64 {
+    let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    if peak == 0.0 || x.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = x.iter().map(|v| (v / peak) * (v / peak)).sum();
+    (sum / x.len() as f64).sqrt()
 }
 
 /// [`render`] with the options as JSON ([`VoiceOptions::from_json`]).
@@ -327,9 +379,9 @@ fn attack(i: usize, sr: f64, rise: f64) -> f64 {
     if a < 1.0 { a } else { 1.0 }
 }
 
-fn click(sr: f64) -> Vec<f64> {
+fn click(sr: f64, seed: u64) -> Vec<f64> {
     let n = samples(sr, 0.012);
-    let mut noise = Noise::new(0x636c_6963_6b00);
+    let mut noise = Noise::new(0x636c_6963_6b00 ^ seed);
     let mut hp = Biquad::highpass(sr, 1500.0);
     let decay = exp(-1.0 / (0.0015 * sr));
     let mut env = 1.0;
@@ -342,12 +394,12 @@ fn click(sr: f64) -> Vec<f64> {
         .collect()
 }
 
-fn tick(sr: f64, pitch: f64) -> Vec<f64> {
+fn tick(sr: f64, pitch: f64, seed: u64) -> Vec<f64> {
     // cue_demo.py: g*sin(2πft)·e^(−90t)·min(1, 2000t) for 50 ms, and
     // white noise at 0.3 g for 12 ms through a high-pass at 3 kHz.
     let n = samples(sr, 0.05);
     let hiss = samples(sr, 0.012);
-    let mut noise = Noise::new(0x0074_6963_6b00);
+    let mut noise = Noise::new(0x0074_6963_6b00 ^ seed);
     let mut hp = Biquad::highpass(sr, 3000.0);
     (0..n)
         .map(|i| {
@@ -363,7 +415,7 @@ fn tick(sr: f64, pitch: f64) -> Vec<f64> {
         .collect()
 }
 
-fn thud(sr: f64, pitch: f64) -> Vec<f64> {
+fn thud(sr: f64, pitch: f64, seed: u64) -> Vec<f64> {
     // cue_demo.py: a sine whose pitch falls from 90 to 50 Hz,
     // f(t) = 50 + 40·e^(−28t), so its phase is 50t + 40(1 − e^(−28t))/28;
     // decaying e^(−11t) over 0.45 s; with brown noise at half the level
@@ -371,7 +423,7 @@ fn thud(sr: f64, pitch: f64) -> Vec<f64> {
     let n = samples(sr, 0.45);
     let knock = samples(sr, 0.09);
     let drop = 0.8 * pitch;
-    let mut noise = Noise::new(0x0074_6875_6400);
+    let mut noise = Noise::new(0x0074_6875_6400 ^ seed);
     let mut brown = Brown::default();
     let mut lp = Biquad::lowpass(sr, 320.0);
     (0..n)
@@ -389,14 +441,14 @@ fn thud(sr: f64, pitch: f64) -> Vec<f64> {
         .collect()
 }
 
-fn knock(sr: f64, pitch: f64) -> Vec<f64> {
+fn knock(sr: f64, pitch: f64, seed: u64) -> Vec<f64> {
     // Three modes of a struck wooden bar (ratios 1, 2.76, 5.4, the free
     // bar's), each dying fast, and a few ms of low-passed noise for the
     // strike itself.
     let n = samples(sr, 0.18);
     let strike = samples(sr, 0.006);
     let modes = [(1.0, 1.0, 38.0), (0.5, 2.76, 70.0), (0.25, 5.4, 120.0)];
-    let mut noise = Noise::new(0x6b6e_6f63_6b00);
+    let mut noise = Noise::new(0x6b6e_6f63_6b00 ^ seed);
     let mut lp = Biquad::lowpass(sr, 2000.0);
     (0..n)
         .map(|i| {
@@ -417,7 +469,7 @@ fn knock(sr: f64, pitch: f64) -> Vec<f64> {
         .collect()
 }
 
-fn pluck(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
+fn pluck(sr: f64, pitch: f64, length: f64, seed: u64) -> Vec<f64> {
     // Karplus-Strong: a delay line filled with noise, fed back through
     // the average of two neighbours. The loop's delay is sr / pitch: an
     // integer delay m, the average's half sample, and a first-order
@@ -433,7 +485,7 @@ fn pluck(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
     let c = sin2pi((1.0 - frac) * half) / sin2pi((1.0 + frac) * half);
     let m = m as usize;
     let loss = exp(ln(0.01) * period / (length * sr));
-    let mut noise = Noise::new(0x706c_7563_6b00);
+    let mut noise = Noise::new(0x706c_7563_6b00 ^ seed);
     // The pluck: noise, softened a little so it is not all scrape.
     let mut soft = 0.0;
     let mut line: Vec<f64> = (0..m)
@@ -471,7 +523,9 @@ fn pluck(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
 
 fn chime(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
     // cue_demo.py: (0.6 sin(2πft)e^(−2.5t) + 0.3 sin(2π2ft)e^(−4t)
-    // + 0.15 sin(2π3ft)e^(−6t))·min(1, 400t), the last 0.4 s fading out.
+    // + 0.15 sin(2π3ft)e^(−6t))·min(1, 400t), the last 0.4 s fading out,
+    // but the 2.5 ms attack turns on a smootherstep, as `tone`'s does
+    // (#637): the straight one's corners were the chime's loudest tick.
     let n = samples(sr, length);
     let release = samples(sr, (length * 0.22).min(0.4));
     let partials = [(0.6, 1.0, 2.5), (0.3, 2.0, 4.0), (0.15, 3.0, 6.0)];
@@ -485,20 +539,22 @@ fn chime(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
                     v += a * sin2pi(f * t) * exp(-d * t);
                 }
             }
-            v * attack(i, sr, 1.0 / 400.0) * fade_out(i, n, release)
+            v * smoother(attack(i, sr, 1.0 / 400.0)) * fade_out(i, n, release)
         })
         .collect()
 }
 
 fn tone(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
-    // cue_demo.py: sin(2πft)·min(1, t/0.01)·min(1, (len − t)/0.04).
+    // cue_demo.py: sin(2πft)·min(1, t/0.01)·min(1, (len − t)/0.04), but
+    // the attack and the release turn on a smootherstep, as `glide`'s do
+    // (#628): a straight ramp's corner is a faint broadband tick.
     let n = samples(sr, length);
     let rise = (length * 0.25).min(0.01);
     let release = samples(sr, (length * 0.25).min(0.04));
     (0..n)
         .map(|i| {
             let t = i as f64 / sr;
-            sin2pi(pitch * t) * attack(i, sr, rise) * fade_out(i, n, release)
+            sin2pi(pitch * t) * smoother(attack(i, sr, rise)) * smoother(fade_out(i, n, release))
         })
         .collect()
 }
@@ -508,6 +564,9 @@ fn glide(sr: f64, from: f64, to: f64, length: f64, hold: f64) -> Vec<f64> {
     // r = to/from, so the phase is from·len·(r^(t/len) − 1)/ln r; then
     // `to` held for /Hold, the phase running on with no jump (a jump
     // clicks). Quieter (0.4) while it rises when it holds after.
+    // Unlike the demo's straight ramps, the attack, the swell to full
+    // and the release each turn on a smootherstep (#622): a straight
+    // ramp's corner is a faint broadband tick, at each of its ends.
     let total = length + hold;
     let n = samples(sr, total);
     let r = to / from;
@@ -531,24 +590,23 @@ fn glide(sr: f64, from: f64, to: f64, length: f64, hold: f64) -> Vec<f64> {
                 from * length * (exp(lnr * t / length) - 1.0) / lnr
             };
             let amp = if hold > 0.0 {
-                let u = (t - length + 0.03) / 0.03;
-                0.4 + 0.6 * u.clamp(0.0, 1.0)
+                0.4 + 0.6 * smoother((t - length + 0.03) / 0.03)
             } else {
                 1.0
             };
-            amp * sin2pi(phase) * attack(i, sr, rise) * fade_out(i, n, release)
+            amp * sin2pi(phase) * smoother(attack(i, sr, rise)) * smoother(fade_out(i, n, release))
         })
         .collect()
 }
 
-fn whoosh(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
+fn whoosh(sr: f64, pitch: f64, length: f64, seed: u64) -> Vec<f64> {
     // cue_demo.py: pink noise through a band-pass at 900 Hz two octaves
     // wide, swelling in on ffmpeg's `exp` fade curve, e^(−11.51(1 − x)),
     // over 92% of its length, then out over the last 40 ms.
     let n = samples(sr, length);
     let swell = samples(sr, length * 0.92).max(1);
     let release = samples(sr, (length * 0.25).min(0.04));
-    let mut noise = Noise::new(0x7768_6f6f_7368);
+    let mut noise = Noise::new(0x7768_6f6f_7368 ^ seed);
     let mut pink = Pink::default();
     let mut bp = Biquad::bandpass_octaves(sr, pitch, 2.0);
     (0..n)
@@ -558,6 +616,14 @@ fn whoosh(sr: f64, pitch: f64, length: f64) -> Vec<f64> {
             bp.run(pink.run(noise.white())) * env * fade_out(i, n, release)
         })
         .collect()
+}
+
+/// Perlin's smootherstep: 0 to 1 as `u` goes 0 to 1 (clamped), with no
+/// corner at either end, in slope or in curvature. Only multiplies and
+/// adds, so every platform makes the same bits.
+fn smoother(u: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * u * (10.0 + u * (6.0 * u - 15.0))
 }
 
 /// 1 until the last `len` of `n` samples, then falling linearly to 0 at
@@ -572,12 +638,14 @@ fn fade_out(i: usize, n: usize, len: usize) -> f64 {
 }
 
 /// Every voice ends on an exact 0 over its last 2 ms, so a host can stop
-/// it at its end without a click.
+/// it at its end without a click. The ramp turns on a smootherstep (#628):
+/// a straight one's corners are a faint broadband tick, loudest in a
+/// voice still sounding at its end.
 fn end_on_zero(x: &mut [f64], sr: f64) {
     let n = x.len();
     let len = samples(sr, 0.002).min(n / 4).max(1);
     for (i, v) in x.iter_mut().enumerate().skip(n.saturating_sub(len)) {
-        *v *= fade_out(i, n, len);
+        *v *= smoother(fade_out(i, n, len));
     }
 }
 
@@ -604,12 +672,17 @@ impl Noise {
     /// Uniform in [−1, 1).
     fn white(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        (z >> 11) as f64 * (2.0 / 9_007_199_254_740_992.0) - 1.0
+        (mix64(self.0) >> 11) as f64 * (2.0 / 9_007_199_254_740_992.0) - 1.0
     }
+}
+
+/// splitmix64's finaliser: a seed spread over all 64 bits, so seeds 1
+/// and 2 start noises far apart (added to the state as they are, they
+/// would give one noise shifted a sample), and 0 stays 0.
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 /// Brown noise as ffmpeg's `anoisesrc` makes it: white noise integrated
@@ -981,6 +1054,199 @@ mod tests {
             let x = render("glide", &o, rate).unwrap();
             let got = pitch_of(&x[(1.0 * sr) as usize..], sr, 745.1);
             assert!(cents(got, 745.1).abs() < 3.0, "glide at {rate}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_seed_picks_another_noise_and_0_is_the_default() {
+        let with = |name: &str, seed: Option<f64>| {
+            let o = VoiceOptions {
+                seed,
+                ..Default::default()
+            };
+            render(name, &o, 48000).unwrap()
+        };
+        for v in VOICES {
+            let own = with(v.name, None);
+            assert_eq!(with(v.name, Some(0.0)), own, "{}", v.name);
+            if !v.keys.contains(&"Seed") {
+                // A voice with no noise ignores a seed.
+                assert_eq!(with(v.name, Some(5.0)), own, "{}", v.name);
+                continue;
+            }
+            let mut seen = vec![own.clone()];
+            for seed in [1.0, 2.0, 3.0, 1000.0, MAX_SEED] {
+                let x = with(v.name, Some(seed));
+                assert_eq!(x, with(v.name, Some(seed)), "{} {seed}", v.name);
+                assert_eq!(x.len(), own.len());
+                let peak = f64::from(x.iter().fold(0.0f32, |m, s| m.max(s.abs())));
+                if matches!(v.name, "click" | "pluck") {
+                    // #625: no louder than seed 0, and never past the level.
+                    assert!(
+                        peak <= level(v.name) + 1e-6,
+                        "{} {seed}: peak {peak}",
+                        v.name
+                    );
+                    let rms = |x: &[f32]| {
+                        let e: f64 = x.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+                        (e / x.len() as f64).sqrt()
+                    };
+                    let (r, r0) = (rms(&x), rms(&own));
+                    assert!(
+                        r <= r0 * (1.0 + 1e-6),
+                        "{} {seed}: rms {r} over seed 0's {r0}",
+                        v.name
+                    );
+                    // Turned down to seed 0's loudness, or left at the level.
+                    assert!(
+                        (r / r0 - 1.0).abs() < 1e-6 || (peak - level(v.name)).abs() < 1e-6,
+                        "{} {seed}: rms {r} vs {r0}, peak {peak}",
+                        v.name
+                    );
+                } else {
+                    assert!(
+                        (peak - level(v.name)).abs() < 1e-6,
+                        "{} {seed}: peak {peak}",
+                        v.name
+                    );
+                }
+                assert!(x[0] != 0.0 || x[1] != 0.0, "{} {seed} starts late", v.name);
+                assert_eq!(*x.last().unwrap(), 0.0, "{} {seed}", v.name);
+                assert!(!seen.contains(&x), "{} {seed} repeats a noise", v.name);
+                seen.push(x);
+            }
+        }
+        let e = |json: &str| render_json("thud", json, 48000).unwrap_err().message;
+        assert!(e(r#"{"Seed": 1.5}"#).contains("whole number"));
+        assert!(e(r#"{"Seed": -1}"#).contains("/Seed -1"));
+        assert!(e(r#"{"Seed": 2147483648}"#).contains("/Seed"));
+        // A seed for a voice with no noise is ignored, as /Pan is.
+        assert!(render_json("tone", r#"{"Seed": -1}"#, 48000).is_ok());
+    }
+
+    /// The largest fourth difference of `x`, as a multiple of a steady
+    /// sine's at `top` Hz and `x`'s peak. The fourth difference of a sine
+    /// at f peaks at (2 sin(πf/sr))^4 of its amplitude; a ramp's corner
+    /// (a straight ramp's end, #622) is many times that, a smooth turn's
+    /// not.
+    fn corner(x: &[f64], top: f64, rate: u32) -> f64 {
+        let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let bound = peak * (2.0 * (std::f64::consts::PI * top / f64::from(rate)).sin()).powi(4);
+        let worst = x
+            .windows(5)
+            .map(|w| (w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4]).abs())
+            .fold(0.0f64, f64::max);
+        worst / bound
+    }
+
+    fn rendered(name: &str, o: &VoiceOptions, rate: u32) -> Vec<f64> {
+        render(name, o, rate)
+            .unwrap()
+            .iter()
+            .map(|&v| f64::from(v))
+            .collect()
+    }
+
+    #[test]
+    fn a_glide_has_no_corner_to_tick_at() {
+        // #622: the attack's end, the swell to full and the release.
+        for (rate, from, to, length, hold) in [
+            (48000, 220.0, 600.0, 0.9, 0.45),
+            (48000, 220.0, 440.0, 0.9, 0.0),
+            (44100, 880.0, 220.0, 0.5, 0.0),
+            (48000, 300.0, 1200.0, 0.05, 0.02),
+        ] {
+            let o = VoiceOptions {
+                from: Some(from),
+                pitch: Some(to),
+                length: Some(length),
+                hold: Some(hold),
+                ..Default::default()
+            };
+            let k = corner(&rendered("glide", &o, rate), from.max(to), rate);
+            assert!(
+                k < 4.0,
+                "glide {from} to {to} Hz at {rate}: fourth difference {k:.1} times a sine's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tone_has_no_corner_to_tick_at() {
+        // #628: the attack's end and the release's start, as the glide's.
+        for (rate, pitch, length) in [
+            (48000, 440.0, 0.4),
+            (48000, 330.0, 0.25),
+            (44100, 220.0, 1.0),
+            (48000, 1000.0, 0.03),
+        ] {
+            let o = VoiceOptions {
+                pitch: Some(pitch),
+                length: Some(length),
+                ..Default::default()
+            };
+            let k = corner(&rendered("tone", &o, rate), pitch, rate);
+            assert!(
+                k < 4.0,
+                "tone {pitch} Hz for {length} s at {rate}: fourth difference {k:.1} times a sine's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_chime_has_no_corner_to_tick_at() {
+        // #637: the 2.5 ms attack's two ends. The chime's own ringing has
+        // a large fourth difference (its third partial), so the attack's
+        // first 6 ms are measured against the next 44 ms of the note: a
+        // smooth attack is no sharper than the ringing (1.0 to 1.07), the
+        // straight one's corner was 1.5 to 14 times it.
+        for (rate, pitch, length) in [
+            (48000, 880.0, 1.8),
+            (44100, 880.0, 1.8),
+            (48000, 660.0, 2.5),
+            (48000, 1175.0, 1.2),
+            (48000, 1568.0, 1.2),
+            (48000, 523.25, 0.6),
+        ] {
+            let o = VoiceOptions {
+                pitch: Some(pitch),
+                length: Some(length),
+                ..Default::default()
+            };
+            let x = rendered("chime", &o, rate);
+            let d4 = |w: &[f64]| (w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4]).abs();
+            let sr = f64::from(rate);
+            let (a, b) = (samples(sr, 0.006), samples(sr, 0.05));
+            let attack = x[..a + 4].windows(5).map(d4).fold(0.0f64, f64::max);
+            let ringing = x[a..b].windows(5).map(d4).fold(0.0f64, f64::max);
+            let k = attack / ringing;
+            assert!(
+                k < 1.2,
+                "chime {pitch} Hz for {length} s at {rate}: the attack's fourth difference is {k:.2} times the ringing's"
+            );
+        }
+    }
+
+    #[test]
+    fn the_end_ramp_has_no_corner_to_tick_at() {
+        // #628: every voice's last 2 ms, the ramp to an exact 0, turns
+        // smoothly. A voice that is still loud at its end (a short pluck,
+        // a thud) has this ramp's corners at nearly full level, so it is
+        // tried on a steady sine at full level.
+        for rate in [44100u32, 48000] {
+            for phase in [0.0, 0.125, 0.25, 0.375] {
+                let sr = f64::from(rate);
+                let mut x: Vec<f64> = (0..samples(sr, 0.1))
+                    .map(|i| sin2pi(1000.0 * i as f64 / sr + phase))
+                    .collect();
+                end_on_zero(&mut x, sr);
+                assert_eq!(*x.last().unwrap(), 0.0);
+                let k = corner(&x, 1000.0, rate);
+                assert!(
+                    k < 2.0,
+                    "a sine's end at {rate}, phase {phase}: fourth difference {k:.1} times a sine's"
+                );
+            }
         }
     }
 

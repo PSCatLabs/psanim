@@ -5,6 +5,10 @@ import type { MovieMeta, ParamValue, PsAnimErrorInfo } from "./index.js";
  * read with `/Signal /clock`. */
 export function secondsSinceMidnight(d?: Date): number;
 
+/** Local seconds since Monday 00:00, with the fraction: the `weektime`
+ * signal both elements set before each frame. */
+export function secondsSinceMonday(d?: Date): number;
+
 export class PsAnimWidget extends HTMLElement {
   /** The program text. Setting it opens the movie. */
   source: string;
@@ -35,6 +39,12 @@ export class PsAnimWidget extends HTMLElement {
    * of the built-in voice of that name (or as a new name).
    */
   sounds: Record<string, string>;
+  /**
+   * The `volume` attribute as a number: the widget's sounds' volume, 0 to 1
+   * (0.6 without it). Setting it sets the attribute; null removes it.
+   */
+  get volume(): number;
+  set volume(v: number | string | null);
   /** What the widget's sound out has done, or null while `sound` is off. */
   readonly soundStats: SoundStats | null;
   /** With `fill`: the `Aspect` the program was given for its box, or null for none. */
@@ -74,6 +84,10 @@ export interface PsAnimWidgetEventMap {
   "psanim-error": CustomEvent<PsAnimErrorInfo | { message: string }>;
   "psanim-print": CustomEvent<{ text: string; phase: "setup" | "frame"; time: number }>;
   "psanim-audio": CustomEvent<{ state: string; message: string }>;
+  /** A press on a region the picture named with `hitregion` (the topmost
+   * where they overlap), at x, y in canvas units, y up. The program gets
+   * it as an event on the track `hit.NAME`. */
+  "psanim-hit": CustomEvent<{ name: string; x: number; y: number }>;
 }
 
 declare global {

@@ -105,6 +105,11 @@ export class PsAnim {
   render(time: number): Frame;
   /** Whether rendering `time` now would draw exactly the last render's picture. */
   unchanged(time: number): boolean;
+  /**
+   * The names of the hit regions (`hitregion`) of the last frame rendered
+   * that hold the point, topmost first; canvas units, y up (as `mousex`).
+   */
+  hitsAt(x: number, y: number): string[];
   /** Set a signal the program reads with `/name signal`. */
   setSignal(name: string, value: number): void;
   /** Set a text signal the program reads with `/name (default) textsignal`

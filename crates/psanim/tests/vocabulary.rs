@@ -99,9 +99,9 @@ fn every_entry_is_complete_and_categories_are_known() {
 /// of psanim's operators (#283).
 const LOADERS: &[&str] = &["run", "bind"];
 
-/// The built-in the prelude wraps so where motions moved text is forgotten
-/// with the text an erase clears (#447).
-const ERASERS: &[&str] = &["erasepage"];
+/// The built-ins the prelude wraps so where motions moved text is forgotten
+/// with the text an erase or a new page device clears (#447, #596).
+const ERASERS: &[&str] = &["erasepage", "setpagedevice"];
 
 /// The built-ins the prelude redefines so `onplane` can project them.
 const PAINTERS: &[&str] = &[

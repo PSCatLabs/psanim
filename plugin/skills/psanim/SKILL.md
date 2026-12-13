@@ -68,6 +68,12 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
   is meant: `/Bleed [t0 t1]` for a crop by the framing, `/TypeFloor size`
   for a miniature's or a device's tiny labels (`/TypeFloor [t0 t1 size]`
   when only those seconds draw them).
+- `check` warns on a `keyframes` key the motion stops dead at: reached
+  still moving (no easing, an `-in`) and left from rest (an `-in` or
+  `-inout`), going on the same way. Fix the easings (an `-out` to leave,
+  or `smoothkeys`), or mark a stop that is meant, or that cannot be seen
+  (an amplitude, a level), with `/stop` after the key:
+  `1 100 /quad-in /stop`.
 - A contact sheet shows *composition over time*. Useful forms: `--at
   2,7.5,12` (named moments), `--count 16 --cols 4 --thumb 480` (legible
   thumbnails). A 24-up sheet hides small type: look at one full-size
@@ -310,7 +316,7 @@ number still passes `check`). So:
 | type that moves | `(TEXT) box /c placetext (TEXT) /glyphs 0.05 /mask-up kinetic` |
 | a diagram | `(label) box /surface node`, `boxA boxB << /Draw u /Label (x) /Pulse u >> edge` |
 | a chart | `box [x0 x1] [y0 y1] plotframe`, `<< >> plotaxes`, `[v ...] << /Grow u >> bars`, `pts plotline 0 u trimpath stroke`, `lines names << /Draw u >> serieslabels`, `pts x << >> tracer`, `x y << /Label (x) >> plotmark` |
-| a dashboard | catalog panels `/stat` `/gauge` `/horizon` `/timeseries` `/status` `/counter` reading `/Signal /cpu` from `--signals day.csv`; by hand `v box << /Thresholds [/good 70 /warn 90 /bad] >> stattile`, `/cpu 3 60 signalseries` |
+| a dashboard | the `/dashboard` grid of catalog panels `/stat` `/gauge` `/horizon` `/timeseries` `/status` `/counter` reading `/Signal /cpu` from `--signals day.csv`; by hand `v box << /Thresholds [/good 70 /warn 90 /bad] >> stattile`, `/cpu 3 60 signalseries` |
 | code | `/src (...) /rust codetokens def` in setup, `src box << /Reveal u /Focus [2] >> codeblock` |
 | a sign, a word in another language, emoji | type it: a `face` font reads UTF-8 (`(2πr → 👋🏽 Grüße)`); `/pi sym` for Symbol's design. Korean, Japanese, Chinese, Thai, Arabic and Indic scripts draw empty boxes, and `check` names them |
 | particles | `<< /At [x y] /Bursts [1.2] /Count 120 /Gravity 80 /Drag 1.5 >> { 1 particleu sub setalpha 0 0 3 0 360 arc fill } particles` |

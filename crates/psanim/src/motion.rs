@@ -35,6 +35,8 @@ pub struct Pose {
     /// The fixed point of scale and turn, as fractions of the drawing's box
     /// (0.5 0.5 is its centre, 0.5 0 the middle of its bottom edge).
     pub pivot: (f64, f64),
+    /// Canvas units over which a wipe's edge fades (#32); 0 cuts it hard.
+    pub feather: f64,
 }
 
 pub const REST: Pose = Pose {
@@ -50,6 +52,7 @@ pub const REST: Pose = Pose {
     wipe: [0.0, 0.0, 1.0, 1.0],
     mask: false,
     pivot: (0.5, 0.5),
+    feather: 0.0,
 };
 
 impl Pose {
@@ -116,13 +119,14 @@ impl Pose {
                     p.wipe = [a[0], a[1], a[2], a[3]];
                 }
                 "mask" => p.mask = matches!(v, Value::Bool(true)),
+                "feather" => p.feather = num()?.max(0.0),
                 "pivot" => {
                     let a = nums(2)?;
                     p.pivot = (a[0], a[1]);
                 }
                 other => {
                     return Err(format!(
-                        "motion: unknown key /{other}. Known: /dx /dy /dxrel /dyrel /scale /sx /sy /rotate /alpha /blur /wipe /mask /pivot"
+                        "motion: unknown key /{other}. Known: /dx /dy /dxrel /dyrel /scale /sx /sy /rotate /alpha /blur /wipe /feather /mask /pivot"
                     ));
                 }
             }

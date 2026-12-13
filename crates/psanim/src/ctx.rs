@@ -146,6 +146,8 @@ pub(crate) struct Ctx {
     /// its body is done. Kept here, not on the operand stack, so the body
     /// runs with the caller's operands on top.
     pub pending: Vec<LayerEnd>,
+    /// Each open `softclip`, innermost last (#32).
+    pub soft: Vec<SoftClip>,
     /// Each `faded` / `blended` running its body as a transparency group
     /// (because one was open around it), innermost last.
     pub fades: Vec<FadeGroup>,
@@ -158,13 +160,21 @@ pub(crate) struct Ctx {
     /// [`crate::Movie::frame_text`]: each the range of PSCat's text record
     /// (`from..to`) the motion's body drew and the placement's forward map
     /// of canvas pixels, innermost motion first. It lives as that record
-    /// does: cleared with it at a frame's start and by every `erasepage`
-    /// (the prelude's, the engine's own included), not by [`Ctx::begin`],
-    /// since a persistent movie's ticks add to one record. At most
+    /// does: cleared with it at a frame's start, by every `erasepage`
+    /// (the prelude's, the engine's own included) and by `setpagedevice`
+    /// (#596), not by [`Ctx::begin`], since a persistent movie's ticks add
+    /// to one record. A `grestore` or `restore` that puts back another page
+    /// device clears the record but not this: a range then past the
+    /// record's end is skipped, one inside it is not caught. At most
     /// [`MAX_TEXT_MOVES`].
     pub text_moves: Vec<TextMove>,
     /// The box whose rim `.motionclipbegin` is painting through the clip.
     pub rim: Option<[usize; 4]>,
+    /// Hit regions `hitregion` has tagged since the movie loaded (#78),
+    /// never reset: a `cachedlayer` body that tags one is drawn every time
+    /// rather than kept, since a kept picture runs nothing and so tags
+    /// nothing.
+    pub hit_tags: u64,
     /// Viewports opened by `within` and `fitted`: the width and height the
     /// program is told, innermost last.
     pub views: Vec<(f64, f64)>,
@@ -203,6 +213,10 @@ pub(crate) struct Ctx {
     /// movie's clock, when [`Ctx::record_joins`] is on (`psanim check`).
     pub reel_joins: Vec<f64>,
     pub record_joins: bool,
+    /// Keys where a `keyframes` track stops dead, when
+    /// [`Ctx::record_stops`] is on (`psanim check`), each once.
+    pub key_stops: Vec<crate::keystops::KeyStop>,
+    pub record_stops: bool,
     /// Reels drawn but not yet confirmed: the offset of each one's clock
     /// from the movie's, its clip starts, and the frame that drew it.
     pub reel_offsets: Vec<(f64, Vec<f64>, i64)>,
@@ -325,6 +339,16 @@ pub(crate) struct LayerEnd {
     pub who: &'static str,
 }
 
+/// An open `softclip`: how to soften the mask its path paints, and the
+/// mask once painted.
+#[derive(Clone, Debug)]
+pub(crate) struct SoftClip {
+    pub edge: crate::raster::SoftEdge,
+    /// Keep what lies outside the path rather than inside.
+    pub outside: bool,
+    pub mask: Option<ClipMask>,
+}
+
 /// A `faded` or `blended` run as a transparency group: who it is, and the
 /// group it opened, to check at its end that the body left that group the
 /// innermost one (see `crate::groups`).
@@ -366,10 +390,12 @@ impl Ctx {
             canvas: Canvas::Fresh,
             layers: Vec::new(),
             pending: Vec::new(),
+            soft: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
             text_moves: Vec::new(),
             rim: None,
+            hit_tags: 0,
             views: Vec::new(),
             spares: Vec::new(),
             scratch: Vec::new(),
@@ -396,6 +422,8 @@ impl Ctx {
             measured_reels: Vec::new(),
             reel_joins: Vec::new(),
             record_joins: false,
+            key_stops: Vec::new(),
+            record_stops: false,
             reel_offsets: Vec::new(),
             hint: None,
             failure: None,
@@ -655,6 +683,27 @@ impl Ctx {
     /// and what those frames report is not kept. Only while a
     /// frame draws, and without noting a read of the clock: recording
     /// changes nothing drawn.
+    /// Keep a key where a track stops dead, once, with the movie's time
+    /// of the evaluation nearest the key (not a read of the clock:
+    /// recording changes nothing drawn).
+    pub fn note_key_stop(&mut self, mut stop: crate::keystops::KeyStop) {
+        stop.at = self.global_t;
+        let full = self.key_stops.len() >= crate::keystops::MAX_STOPS;
+        match self
+            .key_stops
+            .iter_mut()
+            .find(|s| s.signature == stop.signature)
+        {
+            Some(seen) if stop.near < seen.near => {
+                seen.near = stop.near;
+                seen.at = stop.at;
+            }
+            Some(_) => {}
+            None if !full => self.key_stops.push(stop),
+            None => {}
+        }
+    }
+
     pub fn note_reel_joins(&mut self, t: f64, starts: impl Iterator<Item = f64>) {
         if !self.record_joins || self.running != Running::Frame {
             return;
@@ -704,6 +753,10 @@ impl Ctx {
         }
         let ends: Vec<LayerEnd> = std::mem::take(&mut self.pending);
         for m in ends.into_iter().filter_map(|e| e.clip) {
+            self.recycle_mask(m);
+        }
+        let soft: Vec<SoftClip> = std::mem::take(&mut self.soft);
+        for m in soft.into_iter().filter_map(|s| s.mask) {
             self.recycle_mask(m);
         }
         self.poses.clear();

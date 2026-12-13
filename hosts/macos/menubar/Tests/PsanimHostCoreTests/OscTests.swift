@@ -182,17 +182,44 @@ private func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joi
 
 @Test func theSoundsMessage() throws {
     let s = SoundEvent(t: 1.5, name: "glide", opts: ["Gain": 0.5, "Pitch": 660, "Length": 0.9, "Pan": -0.25,
-                                                      "From": 330, "Hold": 0.2])
+                                                      "From": 330, "Hold": 0.2, "Seed": 7])
     let data = try #require(OSC.soundMessage(s))
     let m = try #require(decodeMessage(data))
     #expect(m.address == "/psanim/sound")
-    #expect(m.tags == ",sfffffff")
+    #expect(m.tags == ",sfffffffi")
     #expect(m.args == [.string("glide"), .float(1.5), .float(0.5), .float(660), .float(0.9), .float(-0.25),
-                       .float(330), .float(0.2)])
+                       .float(330), .float(0.2), .int(7)])
     // Options not given: gain 1, pan 0, and 0 (the voice's own) for the rest.
     let bareData = try #require(OSC.soundMessage(SoundEvent(t: 2, name: "tick")))
     let bare = try #require(decodeMessage(bareData))
-    #expect(bare.args == [.string("tick"), .float(2), .float(1), .float(0), .float(0), .float(0), .float(0), .float(0)])
+    #expect(bare.args == [.string("tick"), .float(2), .float(1), .float(0), .float(0), .float(0), .float(0), .float(0),
+                          .int(0)])
+}
+
+@Test func theSoundsMessageToTheByte() throws {
+    // `click` at t 0.5 with /Seed 2147483647, the largest: the seed is the
+    // last argument, an int32 (#625), exact where a float32 would round.
+    let m = try #require(OSC.soundMessage(SoundEvent(t: 0.5, name: "click", opts: ["Seed": 2_147_483_647.0])))
+    #expect(hex(m) == "2f7073616e696d2f736f756e64" + "000000" // "/psanim/sound", padded to 16
+        + "2c736666666666666669" + "0000" // ",sfffffffi", padded to 12
+        + "636c69636b000000" // "click", padded to 8
+        + "3f000000" + "3f800000" + "00000000" + "00000000" + "00000000" + "00000000" + "00000000" // t gain ... hold
+        + "7fffffff")
+    // No seed: 0, the voice's own noise.
+    let bare = try #require(OSC.soundMessage(SoundEvent(t: 0.5, name: "click")))
+    #expect(hex(bare).hasSuffix("00000000" + "00000000"))
+    #expect(hex(bare).dropLast(8) == hex(m).dropLast(8))
+}
+
+@Test func aSeedTheMovieWouldRefuseIsSentAs0() {
+    let bad: [Double] = [-1, 0.5, 2_147_483_648, .nan, .infinity, -.infinity]
+    for v in bad {
+        #expect(OSC.seed(v) == 0, "\(v)")
+    }
+    #expect(OSC.seed(nil) == 0)
+    #expect(OSC.seed(0) == 0)
+    #expect(OSC.seed(16_777_217) == 16_777_217)   // past 2^24: a float32 would send 16777216
+    #expect(OSC.seed(2_147_483_647) == Int32.max)
 }
 
 // MARK: the timetag
@@ -268,9 +295,9 @@ private func collect(_ l: Listener, _ n: Int) -> [Data] {
         #expect(abs(Double(knock.0) / 4_294_967_296 - ntp(shown)) < 1e-6)
         #expect(abs(Double(tick.0) / 4_294_967_296 - ntp(shown + 1.0 / 60)) < 1e-6)
         #expect(knock.1.args == [.string("knock"), .float(Float(2.0 - 1.0 / 30)), .float(1), .float(0), .float(0), .float(-1),
-                                 .float(0), .float(0)])
+                                 .float(0), .float(0), .int(0)])
         #expect(tick.1.args == [.string("tick"), .float(Float(2.0 - 1.0 / 60)), .float(0.4), .float(2700), .float(0), .float(0),
-                                .float(0), .float(0)])
+                                .float(0), .float(0), .int(0)])
         out.flush()
         // The counts settle when the network has taken the packets.
         var counts = (sent: 0, failed: 0)

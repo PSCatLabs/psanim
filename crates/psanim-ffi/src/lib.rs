@@ -328,6 +328,8 @@ struct Inner {
     /// The sounds the last frame drawn made, as a JSON array
     /// ([`psanim::Sounds::list_json`]); `[]` when it drew nothing.
     sounds: CString,
+    /// The answer of the last [`psanim_hits`], a JSON array of names.
+    hits: CString,
     meta: CString,
     error: CString,
     error_text: CString,
@@ -361,6 +363,7 @@ impl Inner {
             last_steps: 0,
             reads: CString::default(),
             sounds: no_sounds(),
+            hits: c"[]".to_owned(),
             meta: CString::default(),
             error: CString::default(),
             error_text: CString::default(),
@@ -485,6 +488,25 @@ impl Inner {
             // call would retire it: the render then says no movie is loaded.
             Err(_) => 0,
         }
+    }
+
+    /// The names of the last frame's hit regions that hold (`x`, `y`), as
+    /// a JSON array kept in `hits`; `[]` whenever it cannot tell.
+    fn hits(&mut self, x: f64, y: f64) -> *const c_char {
+        let names = if self.poisoned.is_some() || !self.loaded || self.pixels.is_empty() {
+            Vec::new()
+        } else {
+            self.call(Some(QUICK), move |slot, _| {
+                slot.movie
+                    .as_ref()
+                    .map(|m| m.hits_at(x, y))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+        };
+        let items: Vec<String> = names.iter().map(|n| json_str(n)).collect();
+        self.hits = cstring(&format!("[{}]", items.join(",")));
+        self.hits.as_ptr()
     }
 
     fn load(&mut self, source: String, opts: PsanimOptions) -> i32 {
@@ -1008,6 +1030,27 @@ pub unsafe extern "C" fn psanim_unchanged(h: *mut PsanimMovie, time: f64) -> i32
     guard(0, || m.lock().unchanged(time))
 }
 
+/// The names of the hit regions (`hitregion` in the movie) of the frame
+/// [`psanim_pixels`] holds that contain the point (`x`, `y`), as a JSON
+/// array of strings, topmost (last tagged) first, each once: `["ok"]`.
+/// The point is in canvas units with y up, the space of the `mousex` and
+/// `mousey` signals (a host turns its click into it as it does its
+/// pointer). `[]` when none holds it, before the first render, after a
+/// failed one, for a poisoned movie or a busy worker, and for a null
+/// handle. It runs no PostScript and leaves the error strings alone. See
+/// `psanim::Movie::hits_at`. Valid until the next call to this function
+/// on the handle, or its close.
+///
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn psanim_hits(h: *mut PsanimMovie, x: f64, y: f64) -> *const c_char {
+    // SAFETY: the caller's contract.
+    unsafe { handle(h) }.map_or(c"[]".as_ptr(), |m| {
+        guard(c"[]".as_ptr(), || m.lock().hits(x, y))
+    })
+}
+
 /// Set the signal `name` for the frames rendered from now on.
 ///
 /// # Safety
@@ -1500,7 +1543,7 @@ fn set_voice_error(message: &str) {
 /// starting at the first sample, the same to the bit on every platform
 /// and in the browser build. `opts_json` is null, empty, or a JSON object
 /// (`{"Gain":0.5,"Pitch":660}`; keys `Gain`, `Pitch`, `Length`, `Pan`,
-/// `From`, `Hold`). Writes the sample count to `len` and returns a buffer
+/// `From`, `Hold`, `Seed`). Writes the sample count to `len` and returns a buffer
 /// to free with [`psanim_voice_free`]; null on an error (an unknown name, a
 /// bad option or rate), with `len` 0 and the reason in
 /// [`psanim_voice_error`]. Needs no handle and runs no PostScript.

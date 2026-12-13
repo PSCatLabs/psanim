@@ -76,7 +76,8 @@ COMMANDS
   sheet    Render several frames onto one labelled contact sheet PNG.
   render   Render the movie to .mp4, .webm, .gif, or a directory of PNGs; with
            --poster and --contact-sheet, write a still and a sheet in the same run.
-           The sounds a simulation's step makes (`sound`) are mixed into the film.
+           The sounds a simulation's step makes (`sound`) are mixed into the film
+           (--no-sounds leaves them out).
   bench    Time loading and rendering, per frame and on all cores.
   api      Print the animation vocabulary. `psanim api tween` shows one word.
   catalog  List the ready-made elements a movie can place as components.
@@ -110,11 +111,15 @@ SIZE AND TIMING
 INPUTS
   --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
                       text, or a literal [1 2 3], /name, << /K v >>, (text)
-  --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable)
+  --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable);
+                      a column headed `name$` is text for `textsignal`
+  --text NAME=VALUE   a text signal for `textsignal` (repeatable; wins over a CSV's)
   --audio FILE        a soundtrack to mux into an .mp4 (AAC), .webm (Opus),
                       ProRes (PCM) or FFV1 (FLAC)                           (render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
                       (default 0; negative skips into the file)            (render)
+  --no-sounds         leave out the sounds the movie makes (`sound`): the film
+                      has only --audio, if any                              (render)
 
 OUTPUT
   -o, --output PATH   where to write
@@ -618,10 +623,13 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             "count",
             "cols",
             "thumb",
+            "no-sounds",
         ],
     )?;
     let (path, source) = program(&c)?;
     let opts = c.options(Scale::Factor(1.0)).map_err(usage)?;
+    // The sounds the movie makes are counted, not made or mixed (#576).
+    let no_sounds = c.has("no-sounds");
     if c.has("poster-at") && !c.has("poster") {
         return Err(usage("--poster-at needs --poster FILE.png"));
     }
@@ -803,6 +811,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // (#475). Only a simulation or a persistent movie sounds; either renders
     // on this thread, in order.
     let mut sounds = mix::Mix::default();
+    sounds.muted = no_sounds;
     let place = {
         let (start, fps, tick_rate) = (first as f64 / meta.fps, meta.fps, meta.tick_rate);
         let persistent = meta.mode == psanim::Mode::Persistent;
@@ -879,21 +888,25 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
     // without, the video is finished as it was started, so a render with
     // no `sound` is the file it always was.
     let mut mixed = false;
-    if sounds.is_empty() || !with_sound {
+    if sounds.is_empty() || !with_sound || no_sounds {
         encoder.finish().map_err(Fail::Output)?;
     } else {
+        // Ctrl-C stops the decode and the mix too (#576).
         let bed = match &soundtrack {
-            Some(s) => Some(s.decode(mix::RATE).map_err(Fail::Output)?),
+            Some(s) => Some(
+                s.decode(mix::RATE, &interrupt::caught)
+                    .map_err(Fail::Output)?,
+            ),
             None => None,
         };
         let track = sounds
-            .render(total as f64 / meta.fps, bed)
+            .render(total as f64 / meta.fps, bed, &interrupt::caught)
             .map_err(Fail::Output)?;
         mixed = encoder
             .finish_with_mix(format, named.is_some(), &out, &track, mix::RATE)
             .map_err(Fail::Output)?;
     }
-    if !sounds.is_empty() && !mixed && !c.quiet {
+    if !sounds.is_empty() && !mixed && !no_sounds && !c.quiet {
         // Not an error: the pictures are still right.
         eprintln!(
             "warning: the movie made {} sound{} ({}), not in this {}: {}",
@@ -908,7 +921,7 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
             }
         );
     }
-    if sounds.dropped > 0 && !c.quiet {
+    if sounds.dropped > 0 && !no_sounds && !c.quiet {
         eprintln!(
             "warning: {} sounds were lost: the movie's ticks made more than {} between two frames",
             sounds.dropped,
@@ -1260,6 +1273,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // The text each frame draws, for the text checks: off-canvas, too
     // small, a character with no glyph.
     movie.set_text_check(true);
+    // Keys where a `keyframes` track stops dead (#227).
+    movie.set_key_check(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
     let count = if c.has("all") {
@@ -1954,6 +1969,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // Text the sampled frames drew: a character with no glyph, a string
     // cut off at an edge, type too small to read.
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
+    warnings.extend(movie.key_warnings());
     let printed = movie.take_printed();
     if c.json {
         outln!(

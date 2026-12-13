@@ -185,7 +185,8 @@ ok  cli::help) def
   bl (bar) strcat cvn /progress << /Params << /Times [ 0 5 100 { bl exch barwhen } for ] /Ease /linear
       /Color barcolor bl get >> >> instance
 } forall
-/runner /spinner << /Params << /Resolve ts tb sub /Color [0.4 0.85 0.55] >> >> instance
+% the release spins only while it goes out: from the Enter of ./deploy --prod to the banner
+/runner /spinner << /Params << /Resolve ts td sub /Color [0.4 0.85 0.55] >> >> instance
 
 % the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
 % that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
@@ -208,6 +209,12 @@ ok  cli::help) def
 
 % ---- the picture ------------------------------------------------------------------------
 /colx 830 def  /colw 425 def
+/rbox [colx 137 add 30 150 150] def                                % the release spinner's box
+/idletrack { % alpha : the spinner's faint track, still, in its box (the entry's 120-unit square)
+  gsave rbox 0 get 75 add rbox 1 get 75 add translate 150 120 div dup scale
+    1 1 1 setrgbcolor 0.15 mul setalpha 10 setlinewidth newpath 0 0 44 0 360 arc stroke
+  grestore
+} def
 /caption { % (TEXT) y
   /cy exch def /ct exch def
   /Helvetica-Bold findfont 15 scalefont setfont
@@ -223,14 +230,20 @@ ok  cli::help) def
      /Function << /FunctionType 2 /Domain [0 1] /C0 [0.04 0.1 0.06] /C1 [0.006 0.01 0.012] /N 0.7 >>
      /Extend [true true] >> shfill
 } def
-% the monitor's glow leaving the room when the release goes out
+% the monitor's glow leaving the room when the release goes out; it fades out in the gap before the
+% dashboard (x 760 to 824, in 32 strips), so it never crosses the scoreboard
 /pulse {
   0 1 2 { /k exch def
     now ts sub k 0.3 mul sub 1.8 div 0 1 clamp /u exch def
     u 0 gt u 1 lt and {
-      gsave 415 360 translate 1 0.8 scale 0.42 0.95 0.55 setrgbcolor
-      1 u sub 0.3 mul setalpha 7 u 5 mul sub setlinewidth
-      newpath 0 0 u /quad-out ease 570 mul 330 add 0 360 arc stroke grestore
+      0 1 32 { /pk exch def                                          % 0: left of the gap; 1..32: the gap
+        gsave
+          pk 0 eq { -10 -10 770 740 } { pk 1 sub 2 mul 760 add -10 2 740 } ifelse rectclip
+          415 360 translate 1 0.8 scale 0.42 0.95 0.55 setrgbcolor
+          1 u sub 0.3 mul 1 pk 0.5 sub 32 div 0 max sub mul setalpha 7 u 5 mul sub setlinewidth
+          newpath 0 0 u /quad-out ease 570 mul 330 add 0 360 arc stroke
+        grestore
+      } for
     } if
   } for
 } def
@@ -252,5 +265,7 @@ ok  cli::help) def
     << /Box [colx 215 colw 226] 320 172 glowroom /After /hold >> place
 
   (RELEASE) 188 caption
-  /runner << /At tb /Box [colx 137 add 30 150 150] /After /hold >> place
+  td td 0.3 add /quad-out tween /ru exch def                         % idle until the deploy, then it spins
+  ru 1 lt { 1 ru sub idletrack } if
+  ru 0 gt { { /runner << /At td /Box rbox /After /hold >> place } ru 1 lt { ru exch faded } { exec } ifelse } if
 } def

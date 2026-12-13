@@ -83,7 +83,7 @@ The panel has a Quit button. Other flags:
 | `--full-screen NAME` | Opens that widget full screen at launch ("Full screen" below). |
 | `--screen N` | With `--full-screen`: on the Nth display in `NSScreen.screens` (1, the default, is the display with the menu bar). |
 | `--full-screen-native` | Diagnostics. Renders full screen at the window's whole pixel size (at most 4096 a side), never lowered for slow frames. |
-| `--positions FILE` | Where desktop widgets' positions, sizes and locks are kept (default `~/Library/Application Support/psanim/desktop-widgets.json`). For trying a config without moving the widgets you use. |
+| `--positions FILE` | Where desktop widgets' positions, sizes and locks are kept (default `~/Library/Application Support/psanim/desktop-widgets.json`), and beside it, in `sound-muted.json`, the widgets muted from their menus. For trying a config without moving the widgets you use. |
 
 ## The config file
 
@@ -162,7 +162,7 @@ A feed:
 
 | Key | Meaning |
 |---|---|
-| `feed` | `clock`: local seconds since midnight, set before every frame. `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. `system`: the machine's `metric`, below. `audio`: sound, analyzed into the audio contract's signals ("The audio feed" below). `file`: a JSON-lines file another program appends to, tailed ("The agent visualizer" below). |
+| `feed` | `clock`: local seconds since midnight, set before every frame (`clock` and `weektime` are set anyway; this sets another name). `command`: `/bin/sh -c command`, its standard output is the value. `http`: a GET, the JSON value at `path` is the value. `system`: the machine's `metric`, below. `audio`: sound, analyzed into the audio contract's signals ("The audio feed" below). `file`: a JSON-lines file another program appends to, tailed ("The agent visualizer" below). |
 | `command`, `cwd` | The command line and its working directory. |
 | `url`, `path` | The endpoint (http or https only), and a key path into the answer: `runs.0.conclusion` (a number indexes an array; no path takes the whole body). Bodies over 1 MB are refused. |
 | `every` | Seconds between polls (default 60, a `system` feed 1; 1 to 86400, a `system` feed from 0.25). A poll still running when the next is due is not overlapped. |
@@ -241,8 +241,15 @@ widget that reads one, give each such feed `"record": false`. The engine keeps u
 readings a signal; the host gives a movie its 300-reading window again
 after ten times that many, which starts each track afresh at that size.
 
-The clock signal `clock` is always set, as the web element sets it; a
-`clock` feed under another name sets that name too.
+The wall clock's two signals are always set before every frame, as the
+web elements set them, from one reading of the time: `clock` (local
+seconds since midnight, with the fraction) and `weektime` (local seconds
+since Monday 00:00, what `weektime` reads outside a playlist and in a
+playlist's scenes with `/Clock /signal`). A `clock` feed under another
+name sets that name too, to `clock`'s value. A signal named `weektime`
+in the widget's `signals` replaces the wall clock's, from the start (no
+wall-clock value before its first reading), as a page's own `weektime`
+signal does on the web.
 
 A failed poll (a non-zero exit, a timeout, an HTTP error, text with no
 mapping) keeps the signal's last value, prints the reason to stderr, and
@@ -673,8 +680,8 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
 - **Moving.** Command-drag the widget. A plain drag moves it too when
   its movie does not use the pointer: the host asks the library what each
   frame read (`psanim_frame_reads`), and once a frame has read `mousex`,
-  `mousey`, `mousedown`, `hover` or the `click` event (or more than the
-  engine keeps track of), a plain click and drag are the movie's for as
+  `mousey`, `mousedown`, `hover`, the `click` event or a `hit.NAME` event
+  (or more than the engine keeps track of), a plain click and drag are the movie's for as
   long as the widget runs, and only a Command-drag moves it. Until a
   first frame is drawn the movie is assumed to use the pointer. A locked
   widget never moves.
@@ -743,7 +750,12 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   (the pointer in the movie's units, y up, clamped to the picture),
   `mousedown` (1 while the button is down) and `hover` (1 while the
   pointer is over it), and a press adds a `click` event at that moment's
-  movie time (`/click sinceevent`), the signals and event
+  movie time (`/click sinceevent`). The window then asks the library
+  which hit regions (`hitregion`) of the picture last drawn hold the press
+  (`psanim_hits`) and adds an event at the same time on the topmost's
+  track `hit.NAME` (`/hit.deploy sinceevent`, #655). Both are asked on the
+  widget's queue, so a frame already being drawn answers (at most a frame
+  later than the one shown). These are the signals and events
   `<psanim-widget>` gives (`docs/widgets.md`). On a looping movie a new
   round clears the events, as on the web. Keys are not passed: the window
   never takes the keyboard. The menu-bar item and its panel take no
@@ -873,10 +885,29 @@ and right in turn, each with a flash of its dot and of a wide bar.
   output's rate, with one `AVAudioSourceNode` that runs a `SoundMixer`.
   It starts with the feeds (unless muted) and stops with them (sleep, a
   lock), on **Mute Sound** (the menu-bar item's menu and the desktop
-  window's; for the session) and at quit. A change of output device
-  starts it again on the new one; with no output to start on, it tries
-  again every 3 s. It starts before the widget's audio feed, so the
-  output tap finds this process to leave out.
+  window's) and at quit. Stopping does not cut what sounds (#637): the
+  mixer glides the mix to exact silence over 10 ms, and the engine stops
+  once that has been heard (the render runs ahead of the ear; at most
+  0.3 s later); a quit and a change of output device still cut. A
+  change of output device starts it again on the new one; with no
+  output to start on, it tries
+  again every 3 s. Every widget's sound out starts before any widget's
+  feeds (at launch and on waking), so an output tap finds this process
+  to leave out (#580).
+- **Idle** (#580). 30 s after the last voice is over the engine pauses
+  (`AVAudioEngine.pause`), and the next sound starts it again;
+  `--stats` says `(idle)` meanwhile. A running output keeps a
+  `PreventUserIdleSystemSleep` assertion in `coreaudiod`; a paused
+  engine lets it go. The price is the start-up on the sound that wakes
+  it, which may start late (whole, as any late voice). `SoundIdle` in
+  `Sound.swift`.
+- **Mute Sound is remembered** (#580) across launches, by widget name,
+  in `sound-muted.json` beside the positions file
+  (`~/Library/Application Support/psanim/`, or beside `--positions
+  FILE`), written as the positions are (read again, merged and replaced
+  holding `sound-muted.json.lock`; an unreadable file is kept as
+  `sound-muted.json.bak`). A widget that starts muted says so once on
+  stderr; Mute Sound again turns it back on.
 - **Which surface sounds.** One a widget: the full-screen window if
   open, else the open panel, else the desktop window if not hidden. The
   menu bar's picture never does. Only that surface reads
@@ -921,8 +952,15 @@ and right in turn, each with a flash of its dot and of a wide bar.
   voice starts on its sample (the render's host time stamp, on
   `CACurrentMediaTime`'s clock as the audio feed's); one handed over
   late starts at once, whole. At most 32 voices sound at once (a new
-  one replaces the one furthest through), `Pan` is an equal-power law
-  (−3 dB a side at centre), and the mix is clipped to ±1.
+  one replaces the one furthest through, which fades out over 10 ms on
+  a smootherstep beside it, #637: cut, it clicked; one that has not
+  sounded yet is dropped), `Pan` is an equal-power law
+  (−3 dB a side at centre), and the mix is clipped to ±1. The mix's
+  gain is the config's `volume` from the first sample; a new one
+  (`setVolume`, which the app does not call yet) glides there over
+  10 ms on a smootherstep, from the gain it has, as the web host's
+  does, so it never steps (#628: a step at a buffer's edge is a click
+  on anything sounding).
 - **Feedback.** With `"source": "output"`, the tap leaves this process
   out (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, the
   process object from `kAudioHardwarePropertyTranslatePIDToProcessObject`)
@@ -933,7 +971,7 @@ and right in turn, each with a flash of its dot and of a wide bar.
   With `"osc": "127.0.0.1:57120"` every sound the sounding surface
   plays is also sent over UDP (Network.framework) as one OSC bundle,
   timetagged with the time it is scheduled for (before the lead), holding
-  `/psanim/sound name t gain pitch length pan from hold`: the layout and
+  `/psanim/sound name t gain pitch length pan from hold seed`: the layout and
   receiving examples are docs/audio.md, "OSC out". It works without
   `on` (then nothing plays here), starts and stops with the sound out
   (feeds, Mute Sound, quit), and a surface sounds while either runs. With
@@ -1001,8 +1039,20 @@ and right in turn, each with a flash of its dot and of a wide bar.
 - While the sound out ran (in a `--timer` run, which ignores lock and
   sleep), `coreaudiod` held a `PreventUserIdleSystemSleep` assertion for
   the speakers (`pmset -g assertions`). The app stops the engine with
-  the feeds on a lock, display sleep or system sleep, and on Mute Sound;
-  whether a running widget keeps an idle Mac awake was not checked.
+  the feeds on a lock, display sleep or system sleep, and on Mute Sound,
+  and pauses it when idle (above). A standalone probe (not the app: an
+  `AVAudioEngine` whose only source renders zeros, its main mixer at
+  volume 0, Mac mini speakers at 48 kHz, #580) saw the assertion while
+  it ran and none 3 s after `pause()` (nor 2 s after a later `stop()`), `start()` after a pause
+  take 26 ms on the calling thread and the first render come 36 ms
+  after the call (three tries each). The same probe found this
+  process's Core Audio process object (the one an output tap leaves
+  out) before it made any engine: asking for it is itself a call to
+  Core Audio. `swift test` pauses a `SoundOut` whose engine is in
+  offline manual rendering mode and wakes it with a sound
+  (`anIdleEnginePausesAndTheNextSoundWakesIt`); the app's idle pause
+  was not run with sound on (only the owner runs sound), and whether a widget keeps an idle Mac awake
+  through a whole idle-sleep timeout was not waited out.
 
 **The owner's check** (sound plays out loud, so a person runs it):
 
@@ -1014,6 +1064,9 @@ and right in turn, each with a flash of its dot and of a wide bar.
    second.
 2. Right-click it: **Mute Sound** silences it (`(stopped)` on stderr);
    again turns it back on. The menu-bar item's menu has the same item.
+   Mute it, quit (Control-C) and start it again: it starts muted, says
+   `sound muted (remembered; ...)` on stderr, and makes no sound until
+   Mute Sound is chosen again. Unmute it before going on.
 3. Open its panel from the menu: the panel sounds, the floating window
    no longer does (one tick a beat, not two). Full Screen: the same.
 4. The delay: film the screen and the speaker with a phone at 240 fps
@@ -1023,7 +1076,16 @@ and right in turn, each with a flash of its dot and of a wide bar.
    picture.
 5. Feedback: add `"signals": { "audio": { "feed": "audio", "source": "output" } }`
    to the widget, play music, and check that the ticks do not show as
-   onsets (`--stats` audio rows; a visualizer beside it).
+   onsets (`--stats` audio rows; a visualizer beside it). Then the same
+   with the sound out started after the tap: Mute Sound, quit, start it
+   again (it starts muted, the tap opens), unmute it, and check the ticks
+   still do not show as onsets.
+6. Idle (#580): with the metronome running, choose **Hide** in its
+   window's menu (no surface sounds then; the menu bar's never does).
+   30 s later `--stats` shows `(idle)` and
+   `pmset -g assertions | grep coreaudiod` prints nothing (with no other
+   app playing). **Show Hidden Widgets** in the menu-bar item's menu: the ticks
+   come back (the first may be a little late) and so does the assertion.
 
 ## How it works
 
@@ -1589,9 +1651,10 @@ Xcode; Swift Testing ships with them), one external display at scale
   to the ear and to a camera (the acoustic delay), Mute Sound, the panel
   taking over from the desktop window, a device change, and the tap
   leaving the app's own sounds out were none of them heard or seen. The
-  owner's steps are in "Sound out". Not built: `/Cues` (#194), an idle
-  stop of the engine (it holds a sleep assertion while it runs), the
-  mute remembered across launches.
+  owner's steps are in "Sound out". Not built: `/Cues` (#194). The idle
+  pause and the remembered mute (#580) are tested offline (the pause
+  and wake on an offline engine, the file), not run with sound on; a
+  remembered mute was seen at launch on an OSC-only widget.
 
 - **Seen in a real menu bar: nothing.** The menu bar was never looked at
   on an unlocked screen, so these are untested: the clock's legibility on

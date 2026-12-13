@@ -187,8 +187,13 @@
     /u u u mul 0.6 mul u 0.4 mul add def /v 1 u sub def
     /bx v v mul ox mul 2 u v mul mul ox mul add u u mul 180 mul add def
     /by v v mul oy mul 2 u v mul mul 112 mul add u u mul 88 mul add def
-    0.6 1 0.95 setrgbcolor 0.3 setalpha bx by 5.5 0 360 arc fill 1 setalpha
-    bx by ball
+    /pa 1 def                                             % the king's bounty pours out from behind him:
+    ox kx eq oy ky eq and {                               % hidden over him until he has nearly faded
+      /pa bx kx sub dup mul by ky sub sink add dup mul add sqrt kr sub 6 div 0 max 1 min
+        1 exch sub fade 2.5 mul 1 min mul 1 exch sub def } if
+    pa 0.01 gt {
+      0.6 1 0.95 setrgbcolor 0.3 pa mul setalpha bx by 5.5 0 360 arc fill
+      pa setalpha bx by ball 1 setalpha } if
   } forall
 } def
 
@@ -208,9 +213,16 @@
     Pockets { /p exch def
       p /Cup known {
         p /Cup get aload pop /y_ exch def /x_ exch def /i p /Index get def
-        x_ y_ World i worldpocketage 0.6 lt World i worldpocketcount 0 gt and p /Role get clam
-        1 setgray /Helvetica-Bold 6.5 selectfont p /Label get
-        dup stringwidth pop 2 div x_ exch sub y_ 5 add moveto show
+        /lit World i worldpocketage 0.6 lt World i worldpocketcount 0 gt and def
+        x_ y_ lit p /Role get clam
+        /Helvetica-Bold p /Label get length 1 gt { 7.5 } { 9 } ifelse selectfont   % as large as the shell holds,
+        p /Label get dup stringwidth pop 2 div x_ exch sub y_ 5.5 add moveto
+        lit { 0.3 0.12 0.08 setrgbcolor show } {                % dark on the lit shell's gold, else white
+          gsave dup false charpath                              % edged in the shell's own deep hue
+          p /Role get /start eq { 0.32 0.06 0.12 } { 0.04 0.18 0.26 } ifelse setrgbcolor
+          1.4 setlinewidth 1 setlinejoin stroke grestore
+          1 setgray show
+        } ifelse
       } if
       p /Role get /out eq { 0 0.02 0.03 setrgbcolor 124 109 52 8 3 rr fill } if
     } forall
@@ -233,9 +245,14 @@
 /kingname { level 2 mod 0 eq { (THE KRAKEN) } { (LANTERN KING) } ifelse } def
 
 /angler {                                                 % -> the Lantern King, an anglerfish (odd levels)
-  /sw sea 150 mul sin 4 mul def                           % the tail sways, about every 2.4 s
-  0.16 0.08 0.2 setrgbcolor                               % the tail and fins
-  newpath 20 0 moveto 38 sw add 14 lineto 34 sw add 0 lineto 38 sw add -14 lineto closepath fill
+  /sw sea 150 mul sin 14 mul 6 sub def                    % the tail swishes, about every 2.4 s, between the
+  /rp { /a_ exch def /y_ exch def /x_ exch def            % coral ring's pins: x y a -> the point turned by a,
+    x_ a_ cos mul y_ a_ sin mul sub x_ a_ sin mul y_ a_ cos mul add } def   % its root fixed in the body,
+  0.16 0.08 0.2 setrgbcolor                               % bending more towards the tips: the tail and fins
+  gsave 20 0 translate
+  newpath -6 7 moveto 6 6 sw 2 div rp 11 9 sw rp 16 12 sw rp curveto 12 0 sw rp lineto
+  16 -12 sw rp lineto 11 -9 sw rp 6 -6 sw 2 div rp -6 -7 curveto closepath fill
+  grestore
   newpath -4 18 moveto 0 30 10 30 16 18 curveto fill
   fl { 0.55 0.18 0.36 } { 0.3 0.14 0.32 } ifelse setrgbcolor     % the body, flushed when struck
   newpath 0 0 kr 0 360 arc fill
@@ -301,36 +318,36 @@
   0.3 0.04 0.08 setrgbcolor 0.8 setlinewidth               % where mantle meets head
   newpath -15 9 moveto -6 13 6 13 15 9 curveto stroke
   fl { 1 0.75 0.75 setrgbcolor 1.2 setlinewidth newpath 0 0 kr 0.5 add 0 360 arc stroke } if
-  [-8 8] { /ex exch def                                   % the eyes: a glow, gold, a bar of a pupil
+  [-8 8] { /ex exch def                                   % the eyes, wide open: a glow, gold, a slit of a pupil
     1 0.6 0.3 setrgbcolor 0.2 lg 0.3 mul add fade mul setalpha ex -1 7.5 0 360 arc fill fade setalpha
-    0.3 0.04 0.08 setrgbcolor ex -0.4 5.4 0 360 arc fill
-    1 0.82 0.35 setrgbcolor ex -1 4.4 0 360 arc fill
-    0.05 0.02 0.04 setrgbcolor ex 3 sub -1.8 6 1.6 rectfill
-    1 1 0.9 setrgbcolor ex 1.6 sub 0.6 0.9 0 360 arc fill } forall
-  0.3 0.04 0.08 setrgbcolor 1.4 setlinewidth               % brows, frowning
-  newpath -14 4.5 moveto -10 7.3 -6 7.3 -3 5 curveto stroke
-  newpath 14 4.5 moveto 10 7.3 6 7.3 3 5 curveto stroke
+    0.3 0.04 0.08 setrgbcolor ex -1 5.6 0 360 arc fill
+    1 0.82 0.35 setrgbcolor ex -1 4.6 0 360 arc fill
+    0.05 0.02 0.04 setrgbcolor gsave ex -1 translate 0.32 1 scale newpath 0 0 3.6 0 360 arc fill grestore
+    1 1 0.9 setrgbcolor ex 1.9 sub 1.1 1 0 360 arc fill } forall
+  0.3 0.04 0.08 setrgbcolor 1.4 setlinewidth 1 setlinecap   % brows, slanting down to a scowl, clear of the eyes
+  newpath -15 8.6 moveto -11 9.4 -6.5 8.6 -3 6.4 curveto stroke
+  newpath 15 8.6 moveto 11 9.4 6.5 8.6 3 6.4 curveto stroke
 } def
 
 /feature {                                                % m -> the king, his health and level
   pop
   king
-  gsave                                                   % the bar over him
-  0.02 0.05 0.08 setrgbcolor 92 340 116 20 5 rr fill
-  0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 92 340 116 20 5 rr stroke
+  gsave                                                   % the bar over him, high in the glass above the upper sea's pins
+  0.02 0.05 0.08 setrgbcolor 92 367 116 18 5 rr fill
+  0.32 0.72 0.68 setrgbcolor 0.8 setlinewidth 92 367 116 18 5 rr stroke
   /bt beatenT 0 ge { now beatenT sub } { -1 } ifelse def % his name, bright as he rises
   /Helvetica-Bold 8.5 selectfont                          % large and light on a dark edge, to read over the water
-  kingname dup stringwidth pop 2 div 150 exch sub 366.5 moveto
+  kingname dup stringwidth pop 2 div 150 exch sub 389.5 moveto
   gsave dup false charpath 0.01 0.03 0.05 setrgbcolor 2.2 setlinewidth 1 setlinejoin stroke grestore
   bt arrive ge { 1 0.85 0.55 } { 0.88 0.98 0.95 } ifelse setrgbcolor
   show
-  /Helvetica-Bold 7 selectfont 0.6 0.9 0.88 setrgbcolor 97 349 moveto (LV) show
-  /Helvetica-Bold 9 selectfont 108 348.5 moveto level 3 string cvs show
+  /Helvetica-Bold 7 selectfont 0.6 0.9 0.88 setrgbcolor 97 373.5 moveto (LV) show
+  /Helvetica-Bold 9 selectfont 108 373 moveto level 3 string cvs show
   /full health level 1 sub 12 mul add def
-  0.1 0.16 0.2 setrgbcolor 124 345 78 9 2 rr fill
+  0.1 0.16 0.2 setrgbcolor 124 371.5 78 9 2 rr fill
   hp 0 gt {
     sea hitT sub 0.15 lt { 1 1 1 } { frenzy { 1 0.55 0.3 } { 0.9 0.3 0.4 } ifelse } ifelse setrgbcolor
-    124 345 78 hp full div mul 2 max 9 2 rr fill } if
+    124 371.5 78 hp full div mul 2 max 9 2 rr fill } if
   frenzy beatenT 0 lt and {
     /Helvetica-Bold 8 selectfont sea 8 mul cvi 2 mod 0 eq { 1 0.7 0.35 } { 1 0.95 0.8 } ifelse setrgbcolor
     (FRENZY x2) dup stringwidth pop 2 div 150 exch sub 328 moveto show } if
@@ -376,7 +393,7 @@
   /Busy { pop beatenT 0 ge }
   /Palette <<
     /rail [0.45 0.75 0.78] /trim [0.95 0.55 0.45] /plain [0.25 0.45 0.5]
-    /socket [0.02 0.06 0.1] /bulb [0.15 0.42 0.55] /glint [0.75 0.95 1] /dim [0.06 0.18 0.24]
+    /socket [0.1 0.05 0.04] /bulb [0.6 0.3 0.2] /glint [1 0.82 0.65] /dim [0.3 0.12 0.08]
     /well [0.01 0.04 0.06] /screen [0.0 0.03 0.04] /digits [0.45 1 0.9] /warn [1 0.45 0.4]
     /track [0.06 0.16 0.2] /knob [0.2 0.38 0.42] /text [0.55 0.8 0.82] /alert [1 0.5 0.45]
     /grip [0.95 0.5 0.4] /gripheld [1 0.7 0.5] /strike [0.7 1 0.95]
@@ -385,6 +402,21 @@
            /ball { ball } /balls { balls } /pockets { pockets } /feature { feature } /overlay { overlay } >>
 >> pachinkonew def
 /bossi m /Pins get length m /Spinners get length add def
+% The header shows the jackpot's banner until the next king has risen at
+% `arrive` and the last of the bounty has landed, then the name again; the
+% jackpot itself (the lamps' chase) runs on.
+/libheader m /Skin get /header get def
+/bountyleft {                                             % m -> bool: a pearl of the king's bounty still to land
+  false 1 index /Flights get { dup 1 get kx eq exch 2 get ky eq and or } forall
+  exch /Pend get dup length 2 idiv { dup 0 get kx eq 1 index 1 get ky eq and 3 -1 roll or exch
+    dup length 2 sub 2 exch getinterval } repeat pop
+} def
+m /Skin get /header {
+  dup /jackpot pachinkomodetime arrive lt 1 index bountyleft or
+  { libheader } {
+    /Helvetica-Bold 11 selectfont dup /Palette get /trim get aload pop setrgbcolor
+    /Name get dup stringwidth pop 2 div 79 exch sub 89 moveto show } ifelse
+} put
 
 /step { m pachinkostep } def
 /scene { m pachinkoscene } def

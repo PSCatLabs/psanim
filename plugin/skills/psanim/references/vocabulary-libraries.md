@@ -136,7 +136,7 @@ Point the camera at a box: set the transformation so the whole box is in frame, 
 
 `-  visiblebox  box`
 
-The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated): test against it to skip drawing what is off screen.
+The part of the world the frame shows under the current transformation (the bounding box, if the view is rotated; inside `parallax`, the part of that layer): test against it to skip drawing what is off screen.
 
 ### `themes`
 
@@ -188,9 +188,9 @@ Fill the canvas (or the enclosing `within` box) with the theme's background colo
 
 ### `spotlight`
 
-`box-or-boxes amount  spotlight  -`
+`box-or-boxes amount-or-dict  spotlight  -`
 
-Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright.
+Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright. For a soft edge round the boxes give << /Amount a /Feather f >> (canvas units; /Ragged r and /Seed n as for `softclip`); overlapping boxes then join.
 
 ## pkmotion: entrances, exits, emphasis
 
@@ -254,7 +254,7 @@ A until t, B from t: A leaves by the motion (gone at t) and B enters by it. One 
 
 `-  motions  dict`
 
-Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.
+Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /feather (canvas units over which a wipe's edge fades: `<< /wipe [0 0 u 1] /feather 40 >>` is a soft wipe, gone at 0 and whole at 1) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.
 
 ### `motionnames`
 
@@ -654,13 +654,13 @@ Draw the axes, ticks, labels and grid of the current plot frame. opts: << /Draw 
 
 `[ v ... ] opts  bars  -`
 
-Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`.
+Columns across the plot frame, one per value, on the frame's y scale. opts: << /Grow u (bars rise one after another as u goes 0..1) /Stagger 0.6 /Ease /cubic-out (how each bar rises over its window: any `ease` name; /linear rises evenly, in step with a `barcues` glide; a curve that overshoots overshoots, and while one dips below 0, as /back-in does, the bar is not drawn) /Role /accent or /Roles [ ... ] /Dim [ i ... ] (draw these muted) /Accent [ i ... ] (draw all but these muted) /Gap 0.3 /Values true /Count false (true: labels count up with the bars; otherwise they show the true value) /Decimals 0 /Prefix () /Suffix () /Size s >>. To move between datasets, interpolate the values: `u A B between`.
 
 ### `barcues`
 
 `[ v ... ] opts  barcues  [ [ t /name opts ] ... ]`
 
-The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. A pure scene cannot sound, so a chart that sounds is a simulation whose `step` sounds each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).
+The sounds of `bars` rising, as a cue list: one cue a bar, its pitch its height, so with eyes shut the highest note is the tallest bar. opts: << /Time [t0 t1] (required: the seconds over which the bars' /Grow goes 0 to 1, evenly, as `/Grow t0 t1 ramp`) /Stagger 0.6 (as given to `bars`, so each cue starts as its bar does) /Range [lo hi] (the values heard; default the plot frame's y range) /Low 220 /Octaves 2 (the pitch at lo, and how far hi is above it: even steps of value are even steps of pitch) /Voice /glide (a glide from /Low up to the bar's pitch while it rises, landing as it lands; a rise under 0.02 s, the shortest glide, starts as its bar does and lands up to 0.02 s late; any other voice sounds as it lands) /Hold 0.45 (seconds a glide holds the note) /Gain 0.42 >>. Each cue is [t /name << /Pitch ... >>], a time and the operands of `sound`. Give `bars` /Ease /linear and each bar rises in step with its glide, even in value as the glide is even in pitch (when /Range starts at the bars' base, 0 for a frame whose y range starts at 0); /Count true makes its label count up with it. At most 64 values (`sound`'s limit a tick, were they all to start at once); a glide is at most 10 s, so a longer rise sounds its last 10 s, still landing as the bar lands. A pure scene cannot sound, so a chart that sounds is a simulation whose `step` sounds each cue on the tick it falls in: `/step { cues { aload pop 3 -1 roll steprate mul 1e-6 sub ceiling cvi frame eq { sound } { pop pop } ifelse } forall } def`. With the default /Stagger the bars' windows overlap; for one note at a time give n bars a /Stagger of at least (n-1)(1 + /Hold over the rise).
 
 ### `hbars`
 

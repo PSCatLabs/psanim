@@ -94,6 +94,30 @@ test("the player renders in a Worker and sends the pointer with each frame", asy
   assert.ok("mousey" in last.signals && "mousedown" in last.signals);
 });
 
+/** Run `f` with `new Date()` (no arguments) giving the local time `at`:
+ * the wall clock frozen, so a test of it cannot straddle midnight or a
+ * daylight-saving change. `Date.now` and every other use stay real (the
+ * waits time out on it). */
+async function frozenDate(at, f) {
+  const Real = globalThis.Date;
+  const fixed = at.getTime();
+  globalThis.Date = class extends Real {
+    constructor(...a) { if (a.length === 0) super(fixed); else super(...a); }
+  };
+  try { return await f(); } finally { globalThis.Date = Real; }
+}
+
+test("the player sets the wall clock's signals, clock and weektime, with each frame (#78)", async () => {
+  const { p, worker } = await player();
+  // Sunday 13 December 2026, half a second before midnight: the last moment of psanim's week.
+  const at = new Date(2026, 11, 13, 23, 59, 59, 500);
+  assert.equal(at.getDay(), 0);
+  await frozenDate(at, () => p.seek(1));
+  const { clock, weektime } = worker.frames.at(-1).signals;
+  assert.equal(clock, 86399.5);
+  assert.equal(weektime, 6 * 86400 + 86399.5);
+});
+
 test("what the program printed is a psanim-print event, setup and frames", async () => {
   const { p } = await player({}, (w) => {
     w.printed = (d) => (d.type === "open" ? "setup text" : `at ${d.at}\n`);

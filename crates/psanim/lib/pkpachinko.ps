@@ -122,8 +122,10 @@
           closepath .lit { fill } { 0.25 setalpha fill 1 setalpha } ifelse
           2 setlinewidth newpath .x 10 sub .y 16 add moveto .x 7 sub .y lineto .x 7 add .y lineto
           .x 10 add .y 16 add lineto stroke
-          /label .pc /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
-          dup stringwidth pop 2 div .x exch sub .y 3 add moveto show
+          /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
+          dup stringwidth pop dup 14 le {                                          % in the cup, if it fits
+            /label .pc 2 div .x exch sub .y 3 add moveto show
+          } { pop pop } ifelse                                                     % else .pkplates, later
         } if
         .p /Role get /out eq {                                                     % the drain
           /drain .pc .p /Box get aload pop pop 3 1 roll 1 add exch 4 add exch 3 -1 roll 8 sub 8 3 .pkrr fill
@@ -152,15 +154,20 @@
   } bind
   /nail {                                                    % x y age -> a brass nail, lit from the top left
     .pkd begin /.ag exch def /.ny exch def /.nx exch def
-    .ag 0.3 lt {                                             % struck: an amber glow that fades
-      /.g 1 .ag 0.3 div sub def
-      1 0.6 0.15 setrgbcolor 0.35 setalpha .nx .ny .g 4.5 mul 2.3 add 0 360 arc fill   % shrinking as it fades
-      1 0.8 0.3 setrgbcolor 0.75 setalpha .nx .ny .g 2 mul 2.3 add 0 360 arc fill 1 setalpha
+    .ag 0.3 lt {                                             % struck: a soft amber glow, feathered so
+      /.g 1 .ag 0.3 div sub def                              % it reads as light, not a ring or a coin,
+      1 0.68 0.25 setrgbcolor 0.2 .g mul setalpha            % brightest at the nail and falling off fast,
+      1 1 4 { .g 1.4 mul mul 2 add .nx .ny 3 -1 roll 0 360 arc fill } for   % shrinking as it fades
+      1 setalpha
     } if
     0.36 0.25 0.1 setrgbcolor .nx .ny 2.3 0 360 arc fill
     0.86 0.66 0.3 setrgbcolor .nx 0.25 sub .ny 0.25 add 1.75 0 360 arc fill
     1 0.95 0.75 setrgbcolor .nx 0.7 sub .ny 0.7 add 0.6 0 360 arc fill
-    .ag 0.3 lt { 1 0.8 0.35 setrgbcolor 1 .ag 0.3 div sub setalpha .nx .ny 1.6 0 360 arc fill 1 setalpha } if
+    .ag 0.3 lt {                                             % and the head itself white-hot
+      1 .ag 0.3 div sub setalpha
+      1 0.93 0.7 setrgbcolor .nx .ny 2 0 360 arc fill
+      1 1 0.95 setrgbcolor .nx .ny 1.1 0 360 arc fill 1 setalpha
+    } if
     end
   } bind
   /spinner {                                                 % x y angle age -> a windmill
@@ -275,6 +282,27 @@
   /overlay { pop } bind
 >> def
 /.pkslots [/cabinet /lamps /walls /pockets /pins /feature /balls /tray /counter /launcher /header /hammer /overlay] def
+
+% m .pkplates -    the default cup's label too wide for its floor, on a plate under the cup:
+% drawn after /balls, so the payouts that fly down out of the cup pass behind it
+/.pkplates {
+  begin
+    Pockets { /.p exch def
+      .p /Cup known {
+        .p /Cup get aload pop /.y exch def /.x exch def /.i .p /Index get def
+        /Helvetica-Bold .p /LabelSize 9 .pkget selectfont .p /Label get
+        dup stringwidth pop dup 14 gt {
+          /.lit World .i worldpocketage 0.6 lt World .i worldpocketcount 0 gt and def
+          /.w exch 5 add def
+          /screen .pc .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr fill
+          .lit { /lit } { .p /Role get /start eq { /start } { /cup } ifelse } ifelse .pc
+          0.8 setlinewidth .x .w 2 div sub .y 11.5 sub .w 10 2.5 .pkrr stroke
+          .lit { /lit } { /label } ifelse .pc .w 5 sub 2 div .x exch sub .y 9 sub moveto show
+        } { pop pop } ifelse
+      } if
+    } forall
+  end
+} bind def
 
 % -------------------------------------------------------------- the machine
 % spec pachinkonew m
@@ -592,7 +620,10 @@
 /pachinkoscene {
   /mousedown hassignal { /mousedown signal pop } if
   /click eventcount pop                                      % read here too: the Mac's desktop routes presses by reads
-  .pkslots { gsave 1 setlinejoin 1 setlinecap 1 index exch .pkslot grestore } forall
+  .pkslots { gsave 1 setlinejoin 1 setlinecap 2 copy .pkslot grestore
+    /balls eq { dup /Skin get /pockets get .pkskin /pockets get eq {         % the default cups' plates
+      gsave 1 setlinejoin 1 setlinecap dup .pkplates grestore } if } if
+  } forall
   pop
 } bind def
 

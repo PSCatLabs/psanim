@@ -38,9 +38,26 @@ fn strings(json: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Run `psanim check --json` on `source`; return the warnings.
+/// The start of the warning for code before `animation` that is slow
+/// (`PREAMBLE_WARN_SECONDS`, 50 ms of wall clock). A loaded runner crosses
+/// it on a preamble that takes well under a millisecond here (157 ms on
+/// macOS CI for a `storyboard` line, #617).
+const SLOW_PREAMBLE: &str = "the code before `animation` takes ";
+
+/// `check`'s warnings, but the slow-preamble one: a wall-clock limit, so no
+/// test here stands on it. `cli.rs` (`check_warns_about_a_slow_preamble`)
+/// and `engine.rs` test that warning; one that says the preamble prints
+/// ("prints", "prints and takes") is kept.
+fn warned(json: &serde_json::Value) -> Vec<String> {
+    strings(json, "warnings")
+        .into_iter()
+        .filter(|w| !w.starts_with(SLOW_PREAMBLE))
+        .collect()
+}
+
+/// Run `psanim check --json` on `source`; return its warnings (`warned`).
 fn check(name: &str, source: &str, extra: &[&str]) -> Vec<String> {
-    strings(&run(name, source, extra), "warnings")
+    warned(&run(name, source, extra))
 }
 
 /// Forty bars drifting steadily, so every tile of the frame changes a
@@ -174,7 +191,7 @@ fn a_blank_frame_at_a_beat_start_is_found_without_all() {
         "{json}"
     );
     // ... but the frames around the beat start are looked at.
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         warnings
             .iter()
@@ -192,7 +209,7 @@ fn a_blank_frame_at_a_beat_start_is_found_without_all() {
     );
     // A dip declared in /Cuts is not reported.
     let json = run("hole_cut", &HOLE.replace("CUTS", "/Cuts [1.1]"), &[]);
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         !warnings.iter().any(|w| w.contains("blank frame")),
         "{warnings:?}"
@@ -224,7 +241,7 @@ fn a_beat_window_does_not_cost_a_stateful_sample_its_pop() {
 fn a_declared_dip_is_clean_however_many_frames_are_sampled() {
     for extra in [&[][..], &["--all"][..], &["--count", "90"][..]] {
         let json = run("dip", &HOLE.replace("CUTS", "/Cuts [1.1]"), extra);
-        let warnings = strings(&json, "warnings");
+        let warnings = warned(&json);
         assert!(
             !warnings.iter().any(|w| w.contains("blank")),
             "{extra:?}: {warnings:?}"
@@ -239,7 +256,7 @@ fn a_beat_whose_drawing_meets_the_next_is_clean() {
         &HOLE.replace("now 0.02 lt not", "true").replace("CUTS", ""),
         &[],
     );
-    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    assert!(warned(&json).is_empty(), "{json}");
 }
 
 #[test]
@@ -424,7 +441,7 @@ fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
             let json = run(name, &src, flags);
             // The reel starts at 1 s, its second clip 3.1 s later.
             assert_eq!(json["reel_scan"]["clip_starts"], 1, "{json}");
-            let warnings = strings(&json, "warnings");
+            let warnings = warned(&json);
             assert!(
                 warnings
                     .iter()
@@ -439,14 +456,14 @@ fn a_blank_frame_at_a_reel_clip_start_is_found_without_all() {
         &src.replace("GAP", "0").replace("STEP", ""),
         &["--sweep", "0"],
     );
-    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    assert!(warned(&json).is_empty(), "{json}");
     // A dip declared in /Cuts is not reported.
     let json = run(
         "reel_dip",
         &src.replace("GAP", "0.05").replace("STEP", "/Cuts [4.1]"),
         &["--sweep", "0"],
     );
-    assert!(strings(&json, "warnings").is_empty(), "{json}");
+    assert!(warned(&json).is_empty(), "{json}");
 }
 
 /// Ten seconds at 10 frames a second. A reel of two clips, the first CLIP
@@ -488,7 +505,7 @@ fn blank_warnings(name: &str, src: &str, frame: u64) -> Vec<Vec<String>> {
                     .all(|s| s["frame"] != frame),
                 "{name}: {json}"
             );
-            strings(&json, "warnings")
+            warned(&json)
                 .into_iter()
                 .filter(|w| w.starts_with("blank frame"))
                 .collect()
@@ -625,6 +642,11 @@ fn a_declared_type_floor_and_bleed_quiet_the_text_checks() {
     );
     assert!(
         warnings.len() == 1 && warnings[0].contains("its /TypeFloor"),
+        "{warnings:?}"
+    );
+    // A declared floor may be a room's, well over 3%: the advice is the floor.
+    assert!(
+        warnings[0].contains("to the floor or over") && !warnings[0].contains("3%"),
         "{warnings:?}"
     );
     // A bleed elsewhere in the film does not excuse this one.
@@ -795,6 +817,87 @@ motions /push { pop << /dx 50 >> } put
 }
 
 #[test]
+fn a_turn_undone_by_an_outer_motion_leaves_the_box_as_it_was() {
+    // A label turned 45 degrees and back: its box is where it was drawn,
+    // well under the top edge, not the upright box of the upright box of
+    // the turned one, which reached past it to the mark there (#596).
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /cw { pop << /rotate 45 >> } put
+motions /ccw { pop << /rotate -45 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /ccw { 0.5 /cw { 220 282 moveto (Turn back) show } motion } motion
+  290 345 20 15 rectfill
+  now 100 mul 100 add 100 50 50 rectfill } def";
+    let warnings = check("turned_back", source, &[]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_new_page_device_forgets_where_motions_moved_text() {
+    // As `erasepage` does (#596): the label drawn after it, past the right
+    // edge, is not moved by the motion before it, whether the device stays
+    // or a `grestore` puts the old one back.
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /pull { pop << /dx -200 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /pull { 100 100 moveto (Gone) show } motion
+  DEVICE 1 setgray 0 0 640 360 rectfill
+  0 setgray /Helvetica findfont 30 scalefont setfont
+  560 300 moveto (Stays put) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    for (name, device) in [
+        ("device_set", "<< >> setpagedevice"),
+        ("device_restored", "gsave << >> setpagedevice grestore"),
+    ] {
+        let warnings = check(name, &source.replace("DEVICE", device), &[]);
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("(Stays put) runs past the right edge"),
+            "{name}: {warnings:?}"
+        );
+    }
+    // A motion under a device that `grestore` then takes back: the record
+    // it moved is gone (the prelude cannot see the restore), and its range
+    // runs past the shorter record now, so it moves nothing.
+    let restored_after = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /pull { pop << /dx -200 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  gsave << >> setpagedevice 1 setgray 0 0 640 360 rectfill
+  0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /pull { 100 100 moveto (Gone) show 100 150 moveto (Also gone) show } motion
+  grestore 1 setgray 0 0 640 360 rectfill
+  0 setgray /Helvetica findfont 30 scalefont setfont
+  560 300 moveto (Stays put) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("device_restored_after", restored_after, &[]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("(Stays put) runs past the right edge"),
+        "{warnings:?}"
+    );
+    // A new device inside an open motion: its body's text after it is
+    // still the motion's.
+    let inside = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /push { pop << /dx 50 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  100 100 moveto (First) show
+  0.5 /push { << >> setpagedevice 0 setgray /Helvetica findfont 30 scalefont setfont
+    470 300 moveto (Pushed off) show } motion
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("device_inside", inside, &[]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("(Pushed off) runs past the right edge"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn bad_type_floor_or_bleed_is_an_error() {
     let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -867,7 +970,7 @@ fn a_readout_that_changes_in_steps_is_a_note() {
         "{BUSY}/scene {{ bars 1 1 1 setrgbcolor frame 10 idiv 20 mul 300 add 172 12 12 rectfill }} def"
     );
     let json = run("readout", &source, &["--all"]);
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         !warnings.iter().any(|w| w.contains("abrupt")),
         "{warnings:?}"
@@ -899,7 +1002,7 @@ fn typing_moves_and_a_still_picture_does_not() {
             .all(|s| s["motion"].as_f64() == Some(0.0)),
         "the test needs samples that equal their next frame: {json}"
     );
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(
         !warnings.iter().any(|w| w.contains("nothing moves")),
         "{warnings:?}"
@@ -1038,7 +1141,7 @@ const BEAT_LOOP: &str = "
 #[test]
 fn a_join_like_the_beats_elsewhere_is_not_a_seam() {
     let json = run("beat_loop", BEAT_LOOP, &[]);
-    let warnings = strings(&json, "warnings");
+    let warnings = warned(&json);
     assert!(!warnings.iter().any(|w| w.contains("loop")), "{warnings:?}");
     // Eight seconds of 0.25 s steps: the join is one of them, and a note
     // says it was weighed against them.
@@ -1079,7 +1182,7 @@ fn a_fixed_sweep_covers_the_same_pairs_every_run() {
     assert_eq!(a["pop_scan"]["stretches"], 2, "{a}");
     assert_eq!(a["pop_scan"]["sized_by"], "flag");
     assert_eq!(a["pop_scan"]["pairs_judged"], b["pop_scan"]["pairs_judged"]);
-    assert_eq!(a["warnings"], b["warnings"]);
+    assert_eq!(warned(&a), warned(&b));
     // None at all is no "too slow" note: it was asked for.
     let z = run("sweep_none", src, &["--sweep", "0"]);
     assert!(
@@ -1148,12 +1251,10 @@ fn the_explainer_templates_check_clean() {
         assert_eq!(json["ok"], true, "{}: {json}", path.display());
         // The slow-preamble warning is a wall-clock limit (50 ms), which a
         // shared CI runner crosses on a preamble that takes 17 ms on a
-        // laptop (poem-basho, 99 ms on macos-latest, #2). Held here to ten
-        // times the limit instead; a preamble that prints still fails.
-        let warnings: Vec<String> = strings(&json, "warnings")
-            .into_iter()
-            .filter(|w| !w.starts_with("the code before `animation` takes "))
-            .collect();
+        // laptop (poem-basho, 99 ms on macos-latest, #2). `warned` leaves
+        // it out; held here to ten times the limit instead, and a preamble
+        // that prints still fails.
+        let warnings = warned(&json);
         assert!(warnings.is_empty(), "{}: {warnings:?}", path.display());
         let preamble = json["movie"]["preamble_ms"]
             .as_f64()
@@ -1164,4 +1265,112 @@ fn the_explainer_templates_check_clean() {
             path.display()
         );
     }
+}
+
+/// A square moved by keyframes, KEYS standing for the track.
+const KEYED: &str = "
+<< /Size [320 180] /Duration 2 /FPS 30 >> animation
+/scene { 1 setgray KEYS 40 20 20 rectfill } def
+";
+
+/// The warnings that say a key stops a motion dead.
+fn stops(name: &str, keys: &str) -> Vec<String> {
+    check(name, &KEYED.replace("KEYS", keys), &[])
+        .into_iter()
+        .filter(|w| w.contains("stops dead"))
+        .collect()
+}
+
+/// #227: a key reached still moving and left from rest, the motion going
+/// on the same way, is a warning naming the track, the key and both
+/// easings; `/stop` after the key marks it as meant.
+#[test]
+fn a_key_that_stops_a_motion_dead_is_warned_about_unless_marked() {
+    let hit = stops(
+        "stop_dead",
+        "[0 0  1 100 /quad-in  2 200 /sine-inout] keyframes",
+    );
+    assert_eq!(hit.len(), 1, "{hit:?}");
+    let w = &hit[0];
+    for part in [
+        "keyframes [0 0 1 100 /quad-in 2 200 /sine-inout]",
+        "the key at t=1 ",
+        "/quad-in, still moving",
+        "/sine-inout, from rest",
+        "near t=1.00s",
+        "`1 100 /quad-in /stop`",
+    ] {
+        assert!(w.contains(part), "{part}: {w}");
+    }
+    // Marked, the same track is not reported, and draws the same.
+    assert!(
+        stops(
+            "stop_marked",
+            "[0 0  1 100 /quad-in /stop  2 200 /sine-inout] keyframes"
+        )
+        .is_empty()
+    );
+    // A key with no easing takes the mark straight after its value.
+    assert!(
+        stops(
+            "stop_marked_linear",
+            "[0 0  1 100 /stop  2 200 /sine-inout] keyframes"
+        )
+        .is_empty()
+    );
+    // keyat is judged too.
+    let hit = stops("stop_keyat", "now [0 0  1 100  2 200 /cubic-inout] keyat");
+    assert_eq!(hit.len(), 1, "{hit:?}");
+    assert!(hit[0].starts_with("keyat ["), "{}", hit[0]);
+}
+
+/// What is not a stop: an -out departure carries the speed on, an -inout
+/// arrival is a pause, a turn back is a bounce, a hold is a jump, and an
+/// arrival too slow beside the departure cannot be seen.
+#[test]
+fn keys_that_carry_the_motion_or_pause_on_purpose_are_not_warned_about() {
+    for (name, keys) in [
+        ("carry", "[0 0  1 100 /quad-in  2 200 /quad-out] keyframes"),
+        (
+            "pause",
+            "[0 0  1 100 /sine-inout  2 200 /sine-inout] keyframes",
+        ),
+        ("turn", "[0 0  1 100  2 0 /sine-inout] keyframes"),
+        ("hold", "[0 0  1 100  2 200 /hold] keyframes"),
+        ("slow", "[0 0  1 10  2 200 /sine-inout] keyframes"),
+        (
+            "bounce",
+            "[0 0  1 100 /bounce-out  2 200 /cubic-inout] keyframes",
+        ),
+        (
+            "points",
+            "[0 [0 0]  1 [100 0] /cubic-in  2 [100 100] /cubic-inout] keyframes 0 get",
+        ),
+    ] {
+        let hit = stops(name, keys);
+        assert!(hit.is_empty(), "{name}: {hit:?}");
+    }
+}
+
+/// `/stop` before the easing is not a key's mark: it is an error that
+/// names the form.
+#[test]
+fn a_stop_mark_goes_after_the_easing() {
+    let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("stop_misplaced.ps");
+    std::fs::write(
+        &path,
+        KEYED.replace("KEYS", "[0 0  1 100 /stop /quad-in  2 200] keyframes"),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .arg("check")
+        .arg(&path)
+        .arg("--json")
+        .output()
+        .expect("psanim runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("/easing? /stop? time value"), "{text}");
 }

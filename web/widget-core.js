@@ -21,6 +21,25 @@ export function aspectParam(w, h) {
   return Math.round((w / h) * 1e6) / 1e6;
 }
 
+/** Local seconds since midnight, with the fraction: the `clock` signal,
+ * what the catalog clocks read with `/Signal /clock`. */
+export function secondsSinceMidnight(d = new Date()) {
+  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
+}
+
+/** Local seconds since Monday 00:00, with the fraction: the `weektime`
+ * signal, what `weektime` reads outside a playlist and inside one given
+ * `/Clock /signal` (Monday is day 0, as psanim counts). */
+export function secondsSinceMonday(d = new Date()) {
+  return ((d.getDay() + 6) % 7) * 86400 + secondsSinceMidnight(d);
+}
+
+/** The wall-clock signals both elements set before every frame:
+ * [["clock", s], ["weektime", s]], read from one `Date`. */
+export function clockSignals(d = new Date()) {
+  return [["clock", secondsSinceMidnight(d)], ["weektime", secondsSinceMonday(d)]];
+}
+
 /**
  * Open a widget's movie on `engine` and size `canvas` to it.
  * `o`: { text, entry, params, scale, want, wantHeight, box, shape }: the
@@ -107,6 +126,39 @@ export function pointerReadings(rec, at, x, y) {
   if (out.length) rec.last = { t: at, x, y };
   rec.prevAt = at;
   return out;
+}
+
+/** The event track a press on the hit region `name` adds to: `hit.NAME`,
+ * which the movie reads with `/hit.NAME sinceevent` (#655). */
+export function hitTrack(name) {
+  return `hit.${name}`;
+}
+
+/**
+ * A press at (`x`, `y`), canvas units with y up: the names of the hit
+ * regions (`hitregion`) of the last frame drawn that hold it, topmost
+ * first, and, when one does and `t` is given, an event at movie time `t`
+ * (the press's) on the topmost's track (`hitTrack`), added to the set
+ * `tracks` for `clearHits`. One call, so no frame can be drawn between the
+ * question and the event.
+ */
+export function pressAt(engine, x, y, t, tracks = null) {
+  const names = engine.hitsAt(x, y);
+  if (names.length && typeof t === "number") {
+    const track = hitTrack(names[0]);
+    engine.event(track, t);
+    tracks?.add(track);
+  }
+  return names;
+}
+
+/** Forget the events of every track in `tracks` (`pressAt`'s): a loop
+ * went round. Done where the presses are, in their order, so it takes
+ * every press made before the loop went round, whenever the page heard
+ * the answer, and none made after. */
+export function clearHits(engine, tracks) {
+  for (const track of tracks) engine.clearEvents(track);
+  tracks.clear();
 }
 
 /**

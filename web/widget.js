@@ -65,10 +65,16 @@
 //            without it. The page's first user gesture (a click or a key
 //            anywhere on it) starts the sound, as the browsers' autoplay
 //            rule wants; the sounds of frames before it are dropped.
+//   volume   the sounds' volume, 0 to 1 (default 0.6, the macOS host's);
+//            out of range is clamped, anything else is the default.
+//            Changing it changes the sounds playing too.
 //
 // Inputs, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
 //              catalog clocks read with /Signal /clock)
+//   weektime   local seconds since Monday 00:00, fractions included (what
+//              `weektime` reads outside a playlist, and in a playlist's
+//              scenes with /Clock /signal)
 //   mousex, mousey   pointer position in canvas units, y up
 //   mousedown  1 while a button is down over the widget
 //   hover      1 while the pointer is over the widget
@@ -90,6 +96,9 @@
 // until then, and stays false if the microphone is refused.
 // Events (tracks for `/name sinceevent` and `/name eventcount`)
 //   click      a press on the widget
+//   hit.NAME   a press on the widget's region NAME (`hitregion`), the
+//              topmost holding it, at the click's time; none when the
+//              press is on no region
 //   keydown    a key press while it had focus
 //   and any event the page adds with widget.event(name)
 // Sound (with the `sound` attribute)
@@ -97,6 +106,7 @@
 //              fetched and decoded once, played at the sound's /Gain and
 //              /Pan instead of the built-in voice of that name (or as a
 //              new name). A name in neither is silent, with a warning.
+//   widget.volume  the `volume` attribute, as a number (0 to 1)
 //   widget.soundStats  { played, dropped, afterPictureMeanMs,
 //              afterPictureMaxMs, jitterMeanMs, jitterMaxMs, baseLatency,
 //              outputLatency }, or null while sound is off
@@ -112,23 +122,44 @@
 // program printed, `phase` "setup" while it opened, else "frame" at movie
 // time `time`; a frame the engine slept through prints nothing) and
 // psanim-audio (detail: { state, message }: the feed's state, one of
-// waiting (for a gesture), starting, listening, denied, error, stopped).
+// waiting (for a gesture), starting, listening, denied, error, stopped)
+// and psanim-hit (detail: { name, x, y }: a press on a region the picture
+// shown named with `hitregion`, the topmost holding the point when they
+// overlap, at x, y in canvas units with y up, as mousex and mousey; none
+// when no region holds it).
 
 import { PsAnimError } from "./psanim.js";
-import { pointerReadings, fillsBox } from "./widget-core.js";
+import { pointerReadings, fillsBox, clockSignals } from "./widget-core.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 
 /** sound-out.js, loaded when a widget gets the `sound` attribute, so the
  * page's gesture finds it loaded (Safari starts sound only within it). */
 let soundModule = null;
-let contextLoaded = null; // audio-context.js, once loaded: a gesture can resume the context at once
 function soundOuts() {
-  // The context's module first, alone: it is tiny, so a gesture that comes
-  // while sound-out.js loads most likely finds it (and a page without
-  // sound never needs it).
-  import("./audio-context.js").then((m) => (contextLoaded = m), () => {});
   soundModule ??= import("./sound-out.js");
   return soundModule;
+}
+
+/** The page's AudioContext, made or resumed now, within a gesture, even
+ * while sound-out.js still loads: Safari starts a context only within one.
+ * It is kept where audio-context.js keeps it (its CONTEXT_SLOT, with the
+ * same options), so the sound out and the audio feed take this one; a page
+ * without sound never loads that module, so it is not imported here. */
+const CONTEXT_SLOT = Symbol.for("psanim.audioContext");
+const CONTEXT_OPTIONS = { latencyHint: "interactive" };
+function resumePageContext() {
+  try {
+    globalThis[CONTEXT_SLOT] ??= new AudioContext(CONTEXT_OPTIONS);
+    globalThis[CONTEXT_SLOT].resume().catch(() => {});
+  } catch { /* no Web Audio */ }
+}
+
+/** The `volume` attribute: 0 to 1, the default (VOLUME in sound-out.js, the
+ * macOS host's) when it is absent or not a number. */
+const DEFAULT_VOLUME = 0.6;
+function parseVolume(value) {
+  const v = value == null || String(value).trim() === "" ? NaN : Number(value);
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : DEFAULT_VOLUME;
 }
 
 /** Widgets whose sound waits for a gesture: a click or a key anywhere on
@@ -160,10 +191,8 @@ function audioFeeds() {
   return feedModule;
 }
 
-/** Local seconds since midnight, with the fraction. */
-export function secondsSinceMidnight(d = new Date()) {
-  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
-}
+// Kept here too: the package has exported it from psanim/widget since 0.2.
+export { secondsSinceMidnight, secondsSinceMonday } from "./widget-core.js";
 
 const css = `
 :host { display: inline-block; position: relative; line-height: 0; width: 300px; }
@@ -186,7 +215,7 @@ canvas { display: block; width: 100%; height: auto; }
 `;
 
 export class PsAnimWidget extends HTMLElement {
-  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound"];
+  static observedAttributes = ["src", "entry", "params", "audio", "scale", "fill", "sound", "volume"];
 
   constructor() {
     super();
@@ -251,7 +280,8 @@ export class PsAnimWidget extends HTMLElement {
     this.addEventListener("pointerdown", (e) => {
       this.pointer.down = 1;
       at(e);
-      this.event("click");
+      const t = this.#push("click");
+      this.#hit(this.pointer.x, this.pointer.y, t);
       this.#gesture();
     });
     this.addEventListener("pointerup", (e) => { this.pointer.down = 0; at(e); });
@@ -260,6 +290,23 @@ export class PsAnimWidget extends HTMLElement {
       this.event("keydown");
       this.#gesture();
     });
+  }
+
+  /** Ask which named regions (`hitregion`) of the picture shown hold a
+   * press at (`x`, `y`), canvas units, y up, made at movie time `t`; the
+   * engine adds the topmost's `hit.NAME` event at `t` as it answers (a
+   * loop's new round clears those with `clearHits`, in order with the
+   * presses), and the page is told with psanim-hit. The answer is dropped
+   * if another movie opened since. */
+  #hit(x, y, t) {
+    const driver = this.driver;
+    if (!this.meta || !driver) return;
+    const generation = this.generation;
+    driver.hits(x, y, t).then((names) => {
+      if (generation !== this.generation || driver !== this.driver || !names?.length) return;
+      this.dirty = true;
+      this.dispatchEvent(new CustomEvent("psanim-hit", { detail: { name: names[0], x, y } }));
+    }, () => {}); // a closed or stopped engine: no answer to give
   }
 
   /** A click or a key on the widget: the gesture that starts listening. */
@@ -425,6 +472,10 @@ export class PsAnimWidget extends HTMLElement {
       else this.#soundOn();
       return;
     }
+    if (name === "volume") {
+      this.soundOut?.setVolume(parseVolume(value));
+      return;
+    }
     if (name === "audio") {
       // A new source: listen to it at the next gesture (or now, if this
       // widget was listening already, the page having had its gesture).
@@ -528,6 +579,16 @@ export class PsAnimWidget extends HTMLElement {
     this.soundOut?.setFiles(this.soundFiles);
   }
 
+  /** The sounds' volume, 0 to 1: the `volume` attribute (default 0.6). */
+  get volume() {
+    return parseVolume(this.getAttribute("volume"));
+  }
+
+  set volume(v) {
+    if (v == null) this.removeAttribute("volume");
+    else this.setAttribute("volume", String(v));
+  }
+
   /** What the sound out has done (sound-out.js `report`), or null while
    * sound is off. */
   get soundStats() {
@@ -545,7 +606,7 @@ export class PsAnimWidget extends HTMLElement {
     awaitGesture(this.soundGesture, true);
     soundOuts().then(({ SoundOut }) => {
       if (want !== this.soundWant || this.soundOut || !this.isConnected || !this.hasAttribute("sound")) return;
-      this.soundOut = new SoundOut();
+      this.soundOut = new SoundOut({ volume: this.volume });
       this.soundOut.setFiles(this.soundFiles);
       this.soundEpoch++;
       this.soundDriver = null;
@@ -561,15 +622,15 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   /** From a gesture (or once the page has had one): let the context run.
-   * A gesture while sound-out.js still loads resumes the page's context
-   * there and then (Safari allows it only within the gesture), and the
-   * sound out starts on it once loaded. */
+   * A gesture while sound-out.js still loads makes or resumes the page's
+   * context there and then (Safari allows it only within the gesture), and
+   * the sound out starts on it once loaded. */
   #startSound() {
     const out = this.soundOut;
     if (!out) {
       if (this.soundWant && this.hasAttribute("sound")) {
         this.gestureEarly = true;
-        try { contextLoaded?.audioContext().resume().catch(() => {}); } catch { /* no Web Audio */ }
+        resumePageContext();
       }
       return;
     }
@@ -578,7 +639,13 @@ export class PsAnimWidget extends HTMLElement {
 
   /** Add an event now to the track the program reads with `/name sinceevent`. */
   event(name) {
-    if (!this.meta || !this.driver) return;
+    this.#push(name);
+  }
+
+  /** `event(name)`, giving the movie time it was added at (undefined when
+   * there is no movie to add it to). */
+  #push(name) {
+    if (!this.meta || !this.driver) return undefined;
     this.eventNames.add(name);
     // Wrap first, so clearing the last time round cannot take this event.
     const elapsed = this.#elapsed();
@@ -586,6 +653,7 @@ export class PsAnimWidget extends HTMLElement {
     this.#rollover(elapsed, t);
     this.driver.event(name, t);
     this.dirty = true;
+    return t;
   }
 
   /** The loop wrapped since the clock was last read, once or many times
@@ -596,6 +664,7 @@ export class PsAnimWidget extends HTMLElement {
     const round = this.#timeMode() === "loop" ? Math.floor(elapsed / this.meta.duration) : 0;
     if (this.lastRound != null && round !== this.lastRound) {
       for (const name of this.eventNames) this.driver.clear(name);
+      this.driver.clearHits();
       // A new round is a new picture even when the frame number is the
       // same (a one-frame loop): the clock signal and the events changed.
       this.dirty = true;
@@ -904,7 +973,7 @@ export class PsAnimWidget extends HTMLElement {
     // A movie with state exists only at its own ticks; a pure one at any time.
     const at = meta.mode === "pure" ? t : Math.floor(t * meta.fps + 1e-9) / meta.fps;
     const signals = [
-      ["clock", secondsSinceMidnight()],
+      ...clockSignals(),
       ["mousex", this.pointer.x],
       ["mousey", this.pointer.y],
       ["mousedown", this.pointer.down],

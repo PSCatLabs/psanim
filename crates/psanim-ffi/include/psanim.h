@@ -129,6 +129,15 @@ int32_t psanim_render(psanim_movie *h, double time);
  * first, then ask. */
 int32_t psanim_unchanged(psanim_movie *h, double time);
 
+/* The names of the hit regions (`hitregion` in the movie) of the picture
+ * psanim_pixels holds that contain the point (x, y), as a JSON array of
+ * strings, topmost first, each once: ["ok"]. The point is in canvas units
+ * with y up, the space of the mousex and mousey signals. "[]" when none
+ * does, before the first render, after a failed one, for a poisoned movie,
+ * a busy worker or a NULL handle. Runs no PostScript and leaves the error
+ * strings alone. Valid until the next call to it on the handle, or close. */
+const char *psanim_hits(psanim_movie *h, double x, double y);
+
 /* Inputs for the frames rendered from now on. */
 int32_t psanim_set_signal(psanim_movie *h, const char *name, double value);
 int32_t psanim_record_signal(psanim_movie *h, const char *name, double t, double value);
@@ -215,7 +224,7 @@ const char *psanim_catalog_source(const char *name);
  * sound starting at the first sample and the same to the bit on every
  * platform and in the browser build; `opts_json` is NULL, "" or a JSON
  * object ({"Gain":0.5,"Pitch":660}; keys Gain, Pitch, Length, Pan, From,
- * Hold). It writes the sample count to *len and returns a buffer to free
+ * Hold, Seed). It writes the sample count to *len and returns a buffer to free
  * with psanim_voice_free(buf, len), or NULL (and *len 0) on an error, whose
  * reason psanim_voice_error gives until the next psanim_voice on that
  * thread. Thread-safe. */

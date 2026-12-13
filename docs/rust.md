@@ -107,8 +107,9 @@ gives are in [audio.md](audio.md).
 
 Text goes as a text signal: `movie.set_text("now.playing", Some(title))`,
 read with `/now.playing (nothing playing) textsignal`, which gives the
-default until a host sets one (offline too) and after `set_text(name,
-None)`. It is cut to 256 bytes of UTF-8 at a character's boundary, and the
+default until one is set and after `set_text(name, None)`. Offline,
+`Signals::from_csv` reads a column headed `name$` as a text track, each
+text held until the next, and `set_text` replaces such a track. It is cut to 256 bytes of UTF-8 at a character's boundary, and the
 program only ever gets it as a string: nothing in it runs. A frame that
 reads it sleeps until it changes, as for a number. Text signals have names
 of their own: `/x signal` and `/x () textsignal` are two signals.
@@ -211,12 +212,25 @@ psanim_close(h);
   when nothing changes"). `Movie::last_frame_reads()` lists the reads;
   `psanim_frame_reads(h)` gives them as JSON (`time`, `signals`,
   `events`, `texts`, `complete`), empty when the last render drew nothing.
+- **Hit regions.** A program names shapes with `path /name hitregion`;
+  `psanim_hits(h, x, y)` (`Movie::hits_at` in Rust) gives the names of the
+  regions of the picture `psanim_pixels` holds that contain a point, as a
+  JSON array, topmost first (`["ok"]`, `[]` for none). The point is in
+  canvas units with y up, the space of the `mousex` and `mousey` signals,
+  so a host converts a click once for both. A frame's regions are the ones
+  its drawing tagged; a host that slept through frames asks the picture it
+  shows. The browser's `<psanim-widget>` turns a press into a `psanim-hit`
+  event (`docs/widgets-guide/web.md`, "Telling the page what was pressed").
+  To tell the program too, a host adds the press, after its `click`, to
+  the topmost name's track `hit.NAME` at the same time
+  (`psanim_event(h, "hit.ok", t)`; #655), as `<psanim-widget>` and the
+  macOS host do: the movie reads `/hit.ok sinceevent`.
 - **Sound.** A simulation's `step` (or a persistent movie's scene) says
   `/name opts sound`; the host makes the sound (`docs/audio.md`, "Sound
   out"). `Movie::take_sounds()` returns what the ticks said since the
   last call, oldest first: each `Sound` has the tick's time `t`, the
   `name`, the `opts` given (`/Gain`, `/Pitch`, `/Length`, `/Pan`, `/From`,
-  `/Hold`) and
+  `/Hold`, `/Seed`) and
   `catchup`, true for a tick run only to catch up (again after a seek
   back, or by the first or a backward frame to reach the frame one
   interval before it: `render --from`, a host that starts late), which a

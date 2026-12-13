@@ -1080,12 +1080,35 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // .textmovesforget: PSCat's text record is about to be erased
-    // (`erasepage` in the prelude): forget where motions moved it.
+    // (`erasepage` in the prelude), or was by a new page device
+    // (`setpagedevice`, #596): forget where motions moved it.
     // An open motion's body draws from the record's start again.
     reg(interp, ctx, ".textmovesforget", |_, ctx| {
         let mut c = ctx.borrow_mut();
         c.text_moves.clear();
         c.poses.iter_mut().for_each(|p| p.2 = 0);
+        Ok(())
+    });
+    // .hittag -> bool: whether `hitregion` (the prelude's, over PSCat's)
+    // may tag the current path now (#78). PSCat keeps a region where the
+    // path is in device space; while a motion moves its body's layer, or a
+    // plane projects the painting, the picture shows elsewhere, so nothing
+    // is tagged (a motion at rest opens no layer, and tags as usual). Nor
+    // in a persistent movie's scene, which runs once a tick, not once a
+    // frame: its regions would pile up over the ticks a frame catches up
+    // on, and be gone from a second frame at the same tick (its overlay,
+    // run each frame, tags). Every try is counted, so a `cachedlayer` body
+    // that tries is not kept.
+    reg(interp, ctx, ".hittag", |i, ctx| {
+        let mut c = ctx.borrow_mut();
+        let placed = c.poses.is_empty()
+            && c.planes.is_empty()
+            && !matches!(c.canvas, crate::ctx::Canvas::Kept);
+        // Counted even when refused: a `cachedlayer` first drawn inside a
+        // moving motion must not be kept, or at rest it would tag nothing.
+        c.hit_tags += 1;
+        drop(c);
+        i.push_bool(placed);
         Ok(())
     });
     reg(interp, ctx, ".motionend", |i, ctx| {
@@ -1127,7 +1150,26 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             // Room for the blur's fringe around the box (#418).
             let reach = raster::motion_reach(pose.blur * px, w, h);
             let wiped = pose.wipe != [0.0, 0.0, 1.0, 1.0];
-            let src = if wiped {
+            // A feathered wipe (#32) spreads its edges over the box widened
+            // by the feather, so the fade is wholly outside the drawing at
+            // 0 and at 1: the drawing is gone at the start and whole at
+            // the end, as at rest.
+            // Canvas units, scaled with a placed component as `softclip`'s.
+            let feather = if wiped {
+                pose.feather * px * ctx.borrow().unit_scale()
+            } else {
+                0.0
+            };
+            let src = if wiped && feather > 0.0 {
+                let g = feather / 2.0;
+                let (fw, fh) = (bw + feather, bh + feather);
+                (
+                    x0 - g + pose.wipe[0] * fw,
+                    y1 + g - pose.wipe[3] * fh,
+                    x0 - g + pose.wipe[2] * fw,
+                    y1 + g - pose.wipe[1] * fh,
+                )
+            } else if wiped {
                 (
                     x0 + pose.wipe[0] * bw,
                     y1 - pose.wipe[3] * bh,
@@ -1170,6 +1212,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                     opacity: pose.alpha,
                     src,
                     clip,
+                    feather,
                 },
             );
             // The text the body drew is where the layer put it (#447).

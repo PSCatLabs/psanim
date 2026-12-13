@@ -1,7 +1,7 @@
 %!PS
 % Poster: 15
-% A bar chart you can hear (#201, #479): each bar rises with a tone that
-% rises with it, then holds the bar's own note as it lands. Pitch is
+% A bar chart you can hear (#201, #479, #583): each bar rises evenly with a
+% tone that rises with it, then holds the bar's own note as it lands. Pitch is
 % height: two octaves over the axis, 220 Hz at 0 up to 880 Hz at 100, even
 % steps of pitch for even steps of value. With eyes shut, the highest note
 % is the tallest bar. The values are made up and unsorted, so the tallest
@@ -46,7 +46,8 @@ box [0 7] [0 100] plotframe
   ground
   box [0 7] [0 100] plotframe
   << /Draw 0 0.8 ramp /XNames names /YValues [0 25 50 75 100] /Size 20 >> plotaxes
-  values << /Grow t0 t1 ramp /Stagger stagger /Size 22 >> bars
+  % evenly, in step with each glide; the label counts up with the bar
+  values << /Grow t0 t1 ramp /Stagger stagger /Ease /linear /Count true /Size 22 >> bars
   % at the end the tallest turns gold and the rest dim, over half a second
   endt dup 0.5 add ramp { values << /Size 22 /Accent [ topi ] /Roles [ /accent2 ] >> bars } faded
   /fg ink /title 26 face

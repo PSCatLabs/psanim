@@ -28,16 +28,6 @@ struct Program {
     }
 }
 
-/// The signals for one frame: the feeds' values, then the clock (as
-/// `clock`, and under any other name a clock feed was given).
-func frameSignals(_ feeds: [String: Double], clockNames: [String], date: Date = Date()) -> [(String, Double)] {
-    let clock = secondsSinceMidnight(date)
-    var out = feeds.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
-    out.append(("clock", clock))
-    for n in clockNames where n != "clock" { out.append((n, clock)) }
-    return out
-}
-
 final class Surface {
     let kind: SurfaceKind
     let widget: WidgetConfig
@@ -159,13 +149,36 @@ final class Surface {
         pacer?.markDirty()
     }
 
+    /// A press on the movie now, at (`x`, `y`) in canvas units with y up
+    /// (`mousex`, `mousey`): a `click` event, and, when hit regions
+    /// (`hitregion`) of the picture last drawn hold the point, an event at
+    /// the same movie time on the topmost's track `hit.NAME` (#655). Asked
+    /// on the queue, after the event, so no frame comes between them; a
+    /// frame already in flight there answers instead of the one shown (at
+    /// most a frame later), as in a Worker on the web.
+    func press(x: Double, y: Double, elapsed: Double) {
+        guard !loading, let movie, let p = pacer else { return }
+        rollover(elapsed)
+        eventNames.insert("click")
+        let t = p.movieTime(elapsed)
+        queue.async {
+            movie.event("click", at: t)
+            // A loop's new round clears it (`rollover`, on this queue).
+            movie.pressHit(x: x, y: y, at: t)
+        }
+        pacer?.markDirty()
+    }
+
     /// A new loop round: the events of the last are in this one's future.
     private func rollover(_ elapsed: Double) {
         guard let movie, let p = pacer else { return }
         let r = p.round(elapsed)
         if let last = eventRound, last != r, !eventNames.isEmpty {
             let names = eventNames
-            queue.async { names.forEach { movie.clearEvents($0) } }
+            queue.async {
+                names.forEach { movie.clearEvents($0) }
+                movie.clearHits()
+            }
         }
         eventRound = r
     }
