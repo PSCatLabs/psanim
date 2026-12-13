@@ -275,8 +275,9 @@ final class AudioFeed {
     static let denied = "microphone access is off: System Settings > Privacy & Security > Microphone, for the app that started psanim-menubar"
 
     /// The system output tap without permission gives exact zeros and no
-    /// error (#466); so does an allowed tap with nothing playing.
-    static let silentOutput = "the system output has been exactly silent since it started: nothing is playing, or System Audio Recording is not allowed: System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only, for psanim-menubar.app or the app that started psanim-menubar (then quit and reopen it; hosts/macos/README.md)"
+    /// error (#466); an allowed tap with nothing playing is expected to as
+    /// well (not seen). The setting first: the panel wraps it.
+    static let silentOutput = "system output exactly silent since it started: allow System Audio Recording (System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only) for psanim-menubar.app or the app that started psanim-menubar, then reopen it; or nothing is playing"
 
     private var fileRate = 48_000.0
     /// The running stream's rate, for the waveform banks.
@@ -381,7 +382,7 @@ final class AudioFeed {
             // A sound heard in an earlier stream stays heard: the
             // permission does not change with the device.
             if watch {
-                if self.silence == nil { self.silence = SilenceWatch(rate: rate) } else { self.silence!.reset() }
+                if self.silence == nil { self.silence = SilenceWatch(rate: rate) } else { self.silence!.reset(rate: rate) }
             }
             self.analyzer = AudioAnalyzer(rate: rate, bands: bands)
             var c = AudioClock(rate: rate)

@@ -57,20 +57,28 @@ private func pushZeros(_ w: inout SilenceWatch, _ n: Int) -> [SilenceWatch.Chang
     var w = SilenceWatch(rate: 48_000, seconds: 5)
     #expect(pushZeros(&w, 500) == [.silent])
     // A device change restarts the tap and clears the feed's status.
-    w.reset()
+    w.reset(rate: 48_000)
     #expect(!w.reported && w.zeros == 0)
     #expect(pushZeros(&w, 499).isEmpty)
     #expect(w.push(zeros) == .silent)
     // Half way through a stream, then a restart: the count starts over.
     var v = SilenceWatch(rate: 48_000, seconds: 5)
     #expect(pushZeros(&v, 400).isEmpty)
-    v.reset()
+    v.reset(rate: 48_000)
     #expect(pushZeros(&v, 499).isEmpty)
     #expect(v.push(zeros) == .silent)
     // Once heard, a restart does not re-arm it.
     #expect(v.push(tone) == .sound)
-    v.reset()
+    v.reset(rate: 48_000)
     #expect(pushZeros(&v, 5000).isEmpty)
+}
+
+@Test func aNewStreamAtAnotherRateCountsItsOwnSeconds() {
+    var w = SilenceWatch(rate: 48_000, seconds: 5)
+    w.reset(rate: 96_000)
+    #expect(w.threshold == 480_000)
+    #expect(pushZeros(&w, 999).isEmpty)
+    #expect(w.push(zeros) == .silent)
 }
 
 @Test func anEmptyBufferChangesNothing() {

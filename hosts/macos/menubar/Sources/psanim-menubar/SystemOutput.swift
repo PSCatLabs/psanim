@@ -125,8 +125,9 @@ final class SystemOutputTap {
         // The default output clocks the aggregate (as the AudioCap sample
         // does), unless it has inputs of its own (a headset with a
         // microphone): their channels would come in the same buffers and
-        // be heard as output. Then the aggregate holds the tap alone (not
-        // run either way).
+        // be heard as output. Then the aggregate holds the tap alone (both
+        // run by the owner, #466: Bluetooth earbuds with a microphone and
+        // the Mac mini's speakers).
         let output = Self.defaultOutput()
         if let out = output, !out.hasInput {
             dict[kAudioAggregateDeviceMainSubDeviceKey] = out.uid

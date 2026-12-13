@@ -39,13 +39,13 @@ permission ("System output: what the spike found"): opened with `open`,
 the app is the one macOS asks about and records the grant for, not the
 terminal. Being signed ad hoc, its identity is its code hash, which
 changes with every build, so a grant may not survive a rebuild (expected,
-not tried): if the bars stop after a rebuild, turn the entry off and on
-again in the setting, or remove it with the minus button and open the app
-again. `build.sh test` checks the bundle (`plutil -lint`, the keys,
+not tried; what then helps, removing the entry and granting again, is not
+tried either). `build.sh test` checks the bundle (`plutil -lint`, the keys,
 `codesign --verify --strict`, the signing identifier) and runs its binary's
 `--render-once` self-test to `target/menubar-selftest-app/`. Nothing is
 installed: the bundle stays in `.build`; copying it elsewhere (not
-`/Applications` for a build that changes) works the same.
+`/Applications` for a build that changes) is expected to work the same
+(not tried).
 
 To run SwiftPM by hand, once `target/release/libpsanim_ffi.a` exists, do it
 from the repository root:
@@ -89,11 +89,12 @@ hosts/macos/menubar/.build/release/psanim-menubar hosts/macos/examples/widgets.j
 From the app bundle, for the system output feed's permission, open it
 with `open`, so that macOS counts the app, not the terminal, as the one
 asking. `open` starts it in `/`, so give absolute paths, and send its
-output somewhere to read it (`-W` waits until it quits; Quit is in the
-panel):
+output to a file to read it (`-W` waits until it quits; Quit is in the
+panel), and `tail -f` the file from another window (`--stderr "$(tty)"`,
+to the terminal itself, was not tried):
 
 ```sh
-open -W -n --stderr "$(tty)" hosts/macos/menubar/.build/release/psanim-menubar.app \
+open -W -n --stderr /tmp/psanim-menubar.log hosts/macos/menubar/.build/release/psanim-menubar.app \
   --args "$PWD/hosts/macos/examples/visualizer-output.json" --stats --open-panel visualizer
 ```
 
@@ -391,7 +392,7 @@ first sound comes.
   the setting is, and `--stats` adds `(exactly silent: no permission?)` to
   the audio part. The first sample that is not zero clears it, and from
   then on silence is only silence (an allowed tap with nothing playing is
-  exact zeros too). Below macOS 14.2 the feed says so in the panel and on
+  expected to be exact zeros too; not seen, the bars came to rest). Below macOS 14.2 the feed says so in the panel and on
   stderr. "System output: what the spike found" below has the owner's run
   and how to grant it.
 - **From a file** (`"file": "song.m4a"`, relative to the config file):
@@ -489,10 +490,10 @@ the manual grant below is the way that is known to work.
    the host again.
 
 Without the grant, after 5 s of exact zeros the host says so once on
-stderr and in the panel (`feed audio: the system output has been exactly
-silent since it started: ...`), and `--stats` shows `(exactly silent: no
-permission?)`. With nothing playing the same line shows even when the
-permission is there: play something, and it clears at the first sound.
+stderr and in the panel (`feed audio: system output exactly silent since
+it started: allow System Audio Recording ...`), and `--stats` shows
+`(exactly silent: no permission?)`. With nothing playing the same line is
+expected even when the permission is there: play something, and it clears at the first sound.
 
 One more unknown comes from clocking the aggregate by the default
 output device (as AudioCap does). The feed analyzes at the aggregate's
@@ -502,7 +503,8 @@ restarts when either changes; whether that ever happens was not seen.
 **What a person must check** (the bundle's prompt, #677):
 
 1. `hosts/macos/build.sh`, then, from the repository root:
-   `open -W -n --stderr "$(tty)" hosts/macos/menubar/.build/release/psanim-menubar.app --args "$PWD/hosts/macos/examples/visualizer-output.json" --stats --open-panel visualizer`
+   `open -W -n --stderr /tmp/psanim-menubar.log hosts/macos/menubar/.build/release/psanim-menubar.app --args "$PWD/hosts/macos/examples/visualizer-output.json" --stats --open-panel visualizer`,
+   with `tail -f /tmp/psanim-menubar.log` in another window
 2. Note the prompt: whether it comes, the app it names, the string it
    shows. Allow it. Play music: the bars should move, and `--stats`
    should show about 100 audio rows a second and no `exactly silent`.
@@ -1679,7 +1681,9 @@ Xcode; Swift Testing ships with them), one external display at scale
   self-test (108 files, as the bare binary), and so did the bundle
   opened by `open -W -n --stdout ... --stderr ... --args <absolute
   selftest.json> --render-once <dir>` (arguments passed, the files
-  written, the app quit), and `--args --help`. `SilenceWatch` was tested
+  written, the app quit), and `--args --help` (its usage printed; `open`
+  said "Unable to block on applications", the app having quit before it
+  could wait). `SilenceWatch` was tested
   with zero buffers and a quiet tone (`SilenceTests.swift`). No tap was
   started, so the prompt and the hint in a live run were not seen.
 
