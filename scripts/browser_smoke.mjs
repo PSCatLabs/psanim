@@ -679,6 +679,40 @@ async function untilBeats(page, done, from, beats, capMs) {
 }
 
 /**
+ * What happened between two of untilBeats's counts: played, dropped, and
+ * whether the frames came at under 20 a second (30 wanted), a stall of the
+ * machine. The frame after a stall runs the ticks it missed, and their
+ * sounds are stale, so the rule drops them, rightly (#649: an 8 s freeze of
+ * the page's main thread dropped 15 of the 16 beats in it, on either thread
+ * and in a persistent movie).
+ */
+function stall(from, to) {
+  const ms = to.at - from.at;
+  const d = { played: to.played - from.played, dropped: to.dropped - from.dropped, frames: to.frames - from.frames, slept: (to.slept ?? 0) - (from.slept ?? 0) };
+  d.stalled = (d.frames * 1000) / ms < 20;
+  d.text = `${d.played} played and ${d.dropped} dropped of ${d.played + d.dropped} offered in ${Math.round(ms)} ms ` +
+    `(${d.frames} frames, ${((d.frames * 1000) / ms).toFixed(1)} a second, ${d.slept} slept)`;
+  return d;
+}
+
+/** untilBeats for the first sound played past `from` (counts as untilBeats
+ * gives them): within 6 beats offered, or 6 more after each of up to two
+ * stalls that dropped them all. */
+async function untilFirstPlayed(page, from) {
+  const stalls = [];
+  for (;;) {
+    const r = await untilBeats(page, (s) => s.played >= 1, from.played + from.dropped, 6, 20000);
+    if (r.done || r.timedOut) return r;
+    const d = stall(from, r.stats);
+    if (!d.stalled || stalls.length === 2) {
+      return { ...r, why: r.why + (stalls.length ? `, after ${stalls.length} stalled (${stalls.join("; ")})` : "") + (d.stalled ? `, the last a stall too (${d.text})` : "") };
+    }
+    stalls.push(d.text);
+    from = r.stats;
+  }
+}
+
+/**
  * A widget that sounds (#477), in Playwright's Chromium only: headless, it
  * runs with --mute-audio, so nothing is heard. web/test/sound.html's
  * metronome clicks twice a second; a click on the page is the gesture that
@@ -703,7 +737,9 @@ async function untilBeats(page, done, from, beats, capMs) {
  * After the click the waits count beats, not seconds (#649): on a loaded
  * machine the frames, and a simulation's beats with them, come slower, and
  * a wait of 5 or 6 s failed a widget that had played every beat it was
- * offered. A wall-clock cap still fails a page that stalls outright.
+ * offered. A span of them that was a stall of the machine (`stall`) is
+ * not judged; the next is. A wall-clock cap still fails a page that offers
+ * no beats.
  */
 async function soundChecks(browser, url) {
   const out = [];
@@ -743,7 +779,8 @@ async function soundChecks(browser, url) {
           }));
         }, 50);
         addEventListener("pointerdown", () => {
-          window.smokeClick ??= { at: performance.now(), stats: document.getElementById("w")?.soundStats ?? null, activeBefore: !!window.smokeActiveBefore };
+          window.smokeClick ??= { at: performance.now(), stats: document.getElementById("w")?.soundStats ?? null,
+            frames: document.getElementById("w")?.framesDrawn ?? 0, slept: document.getElementById("w")?.framesSlept ?? 0, activeBefore: !!window.smokeActiveBefore };
         }, true);
         // Every frame's sounds as the sound out takes them (the module the
         // widget loads, by the same URL): the latest tick offered before the
@@ -796,9 +833,8 @@ async function soundChecks(browser, url) {
       // frames come slower, and the movie's beats with them (89 frames and
       // 5 beats in 6 s, all 5 played), so a wait in seconds failed a widget
       // that played every beat it was given.
-      const click = await page.evaluate(() => window.smokeClick?.stats ?? null);
-      const fromClick = click ? click.played + click.dropped : 0;
-      const start = await untilBeats(page, (s) => s.played >= 1, fromClick, 6, 30000);
+      const click = await page.evaluate(() => window.smokeClick);
+      const start = await untilFirstPlayed(page, { played: click.stats?.played ?? 0, dropped: click.stats?.dropped ?? 0, frames: click.frames, slept: click.slept, at: click.at });
       if (!start.done) {
         const r = await page.evaluate(() => ({ ...window.soundReport(), errors: window.smokeErrors }));
         // A browser with no audio output here: the OfflineAudioContext
@@ -812,26 +848,24 @@ async function soundChecks(browser, url) {
       const first = start.stats;
       // Then windows of 12 beats (6 s at the movie's pace), however long
       // they take: at most 2 dropped in one. A stall of the machine may drop
-      // more, rightly: a persistent movie's beats keep the clock's pace while
-      // its frames lag, so the rule drops them stale (69 of 79 in a 40 s
-      // stall at 4 frames a second, #649). A window with more dropped whose
-      // frames came at under 20 a second (30 wanted) is such a stall, and the
-      // next one is judged instead, up to three.
+      // more, rightly (`stall`; under load, once 69 of 79 in a 40 s window
+      // with 163 frames, #649): a window with more dropped that was a stall
+      // is not judged, the next one is, up to three.
       const windows = [];
       let from = first;
       let judged = null;
       for (let k = 0; k < 3 && !judged; k++) {
-        const w = await untilBeats(page, () => false, from.played + from.dropped, 12, 60000);
+        const w = await untilBeats(page, () => false, from.played + from.dropped, 12, 30000);
         if (w.timedOut) throw new Error(`after the first click played: ${w.why}`);
-        const ms = w.stats.at - from.at;
-        const d = { played: w.stats.played - from.played, dropped: w.stats.dropped - from.dropped, ms: Math.round(ms), frames: w.stats.frames - from.frames };
-        d.fps = (d.frames * 1000) / ms;
-        d.text = `${d.played} played and ${d.dropped} dropped of ${d.played + d.dropped} offered in ${d.ms} ms (${d.frames} frames, ${d.fps.toFixed(1)} a second)`;
+        const d = stall(from, w.stats);
         windows.push(d);
-        if (d.dropped <= 2 || d.fps >= 20) judged = d;
+        if (d.dropped <= 2 || !d.stalled) judged = d;
         from = w.stats;
       }
-      if (!judged) throw new Error(`after the first click played: three windows of 12 beats, each a stall that dropped more than 2: ${windows.map((d) => d.text).join("; ")}`);
+      if (!judged) {
+        const errors = await page.evaluate(() => window.smokeErrors);
+        throw new Error(`after the first click played: three windows of 12 beats, each a stall that dropped more than 2: ${windows.map((d) => d.text).join("; ")}; errors ${JSON.stringify(errors)}`);
+      }
       const span = (windows.length > 1 ? `after ${windows.length - 1} stalled (${windows.slice(0, -1).map((d) => d.text).join("; ")}), ` : "") + judged.text;
       if (judged.dropped > 2) throw new Error(`after the first click played: ${span}, more than 2 dropped`);
       if (judged.played < 8) throw new Error(`after the first click played: ${span}, not 8 or more played`);
@@ -966,9 +1000,11 @@ async function soundColdCheck(browser, url, name) {
     const state = await page.evaluate(() => document.getElementById("w").soundOut.ctx.state);
     if (audible) {
       if (state !== "running") throw new Error(`the context is ${state} after the click`);
-      // By beats, not seconds (#649): the sound out was made after the
-      // click, so all it was offered came after it.
-      const played = await untilBeats(page, (s) => s.played >= 1, 0, 6, 30000);
+      // By beats, not seconds (#649).
+      const played = await untilFirstPlayed(page, await page.evaluate(() => {
+        const w = document.getElementById("w");
+        return { played: w.soundStats?.played ?? 0, dropped: w.soundStats?.dropped ?? 0, frames: w.framesDrawn, slept: w.framesSlept, at: performance.now() };
+      }));
       if (!played.done) throw new Error(`nothing played after the one click: ${played.why} (${JSON.stringify(played.stats)})`);
       note += `, ${state} after; played from the one click`;
     } else {

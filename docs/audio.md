@@ -824,11 +824,12 @@ its waits count beats, not seconds (#649): on a loaded machine the frames
 come slower, and a simulation's beats with them (89 frames and 5 beats in
 6 s, every one played, failed the old 6 s wait), so it waits for the first
 sound played (within 6 beats offered) and then judges windows of 12
-beats, at most 2 dropped in one. A window that dropped more while its
-frames came at under 20 a second was a stall of the machine (a
-persistent movie's beats keep the clock's pace while its frames lag, and
-the rule drops them stale, rightly), so the next is judged instead, up to
-three; a page that offers no beats at all fails after a wall-clock cap. A
+beats, at most 2 dropped in one. The frame after a stall of the machine
+runs the ticks it missed and the rule drops their sounds stale, rightly
+(an 8 s freeze of the page's main thread dropped 15 of the 16 beats in
+it): a span whose frames came at under 20 a second is such a stall, and
+the next is judged instead, up to three. A page that offers no beats at
+all fails after a wall-clock cap (20 s for the first, 30 s a window). A
 first click that lands while `sound-out.js` and `audio-context.js` are
 still loading (the script holds both) makes the context within the click,
 and the metronome sounds from that one click, with no second (#579);
