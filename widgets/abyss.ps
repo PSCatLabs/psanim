@@ -402,11 +402,18 @@
            /ball { ball } /balls { balls } /pockets { pockets } /feature { feature } /overlay { overlay } >>
 >> pachinkonew def
 /bossi m /Pins get length m /Spinners get length add def
-% The header shows the jackpot's banner only until the next king rises at
-% `arrive`, then the name again; the jackpot itself (the lamps' chase) runs on.
+% The header shows the jackpot's banner until the next king has risen at
+% `arrive` and the last of the bounty has landed, then the name again; the
+% jackpot itself (the lamps' chase) runs on.
 /libheader m /Skin get /header get def
+/bountyleft {                                             % m -> bool: a pearl of the king's bounty still to land
+  false 1 index /Flights get { dup 1 get kx eq exch 2 get ky eq and or } forall
+  exch /Pend get dup length 2 idiv { dup 0 get kx eq 1 index 1 get ky eq and 3 -1 roll or exch
+    dup length 2 sub 2 exch getinterval } repeat pop
+} def
 m /Skin get /header {
-  dup /jackpot pachinkomodetime arrive lt { libheader } {
+  dup /jackpot pachinkomodetime arrive lt 1 index bountyleft or
+  { libheader } {
     /Helvetica-Bold 11 selectfont dup /Palette get /trim get aload pop setrgbcolor
     /Name get dup stringwidth pop 2 div 79 exch sub 89 moveto show } ifelse
 } put
