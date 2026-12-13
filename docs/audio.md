@@ -627,10 +627,12 @@ each a file's path, or `{"file": path, "gain": 0.8}` with the gain (0 to
 map.json` reads it (relative paths from the map's folder), the macOS
 host's widget config takes it as `"sound": {"sounds": ...}` (relative to
 the config), the page as `widget.sounds` (URLs). A name in the map is
-played from its file before a built-in voice of that name is. The file is
-played as one channel, the mean of its channels, its first 10 s, at the
-sound's `/Gain` and `/Pan`; its other options do not change it, so a
-piano is one file a note. In a render the sound map's files are read by
+played from its file before a built-in voice of that name is, at the
+sound's `/Gain` (times the entry's gain) and `/Pan`; its other options do
+not change it, so a piano is one file a note. `render` and the macOS host
+play a file as one channel, the mean of its channels, and only its first
+10 s; the page plays the file as the browser decodes it, every channel
+and its whole length. In a render the sound map's files are read by
 ffmpeg, so any format it reads works.
 
 Not built yet: the macOS host and the page scheduling `/Cues` (they play

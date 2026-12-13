@@ -838,7 +838,9 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         .add_cues(
             &meta.cues,
             first as f64 / meta.fps,
-            (first + total as u64) as f64 / meta.fps,
+            // Never past the movie's end, which `check` calls unheard,
+            // though the last frame may run over it.
+            ((first + total as u64) as f64 / meta.fps).min(meta.duration),
         )
         .map_err(|e| {
             let mut e = Error::new(psanim::Phase::Load, "sound", e);
