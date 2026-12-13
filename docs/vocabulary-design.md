@@ -364,10 +364,12 @@ time.
 - **The week loops without a cut (#83).** Rounds laid end to end from time
   0 do not divide a week, so the round under way at the wrap used to be cut
   off. A scheduled list whose loop is whole weeks now starts its rounds again
-  every week and fits the week's last round to the wrap: the scene whose
-  hand-over is the last to fit is held until that hand-over ends at the
-  wrap, and hands over to the week's first scene, whose clock is set to
-  where the first round has it. The first round is left exactly as it was
+  every week and fits the week's last round to the wrap: the last scene
+  whose hand-over fits with at least half its hold left is held until that
+  hand-over ends at the wrap, and hands over to the week's first scene,
+  whose clock is set to where the first round has it. Half a hold keeps a
+  scene from flashing past: fitting whichever scene's hand-over fits last
+  could leave it no hold at all, seen only inside its two transitions. The first round is left exactly as it was
   (it still has itself before it), so every round before the last of the
   week, and every film shorter than a week, is unchanged. Rejected:
   stretching every round of the week by a little (every frame of every

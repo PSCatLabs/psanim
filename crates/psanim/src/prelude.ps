@@ -1316,16 +1316,21 @@ end
   end
 } def
 % -  .plfit  -    in .plreel: fit the wrap round to pr-len. The scenes play as usual up to
-%   the last one whose hand-over still fits; its hold becomes what is left (less than its
-%   hold plus the next scene's hand-over), and the round ends with its hand-over. A round
-%   shorter than its first hand-over is that hand-over, sped up.
+%   the last one whose hand-over still fits with at least half its hold left; its hold
+%   becomes what is left, and the round ends with its hand-over. So no scene flashes past:
+%   the one fitted keeps from half its hold to its hold plus the next scene's hand-over and
+%   half its hold. If none keeps half, the last whose hand-over fits at all is fitted; a
+%   round shorter than its first hand-over is that hand-over, sped up.
 /.plfit {
-  /pr-a 0 def /pr-k -1 def /pr-ak 0 def
+  /pr-a 0 def /pr-k -1 def /pr-ak 0 def /pr-k0 -1 def /pr-ak0 0 def
   0 1 pr-act length 1 sub {
     /pr-i exch def
-    pr-a pr-o pr-i get add pr-len 1e-9 add le { /pr-k pr-i def /pr-ak pr-a def } if
+    pr-len pr-a sub pr-o pr-i get sub                  % the hold left if it is fitted
+    dup -1e-9 ge { /pr-k0 pr-i def /pr-ak0 pr-a def } if
+    pr-h pr-i get 2 div 1e-9 sub ge { /pr-k pr-i def /pr-ak pr-a def } if
     /pr-a pr-a pr-h pr-i get add pr-o pr-i get add def
   } for
+  pr-k 0 lt { /pr-k pr-k0 def /pr-ak pr-ak0 def } if
   pr-k 0 lt {
     /pr-act [ pr-act 0 get ] def /pr-h [ 0 ] def /pr-o [ pr-len ] def
   } {
@@ -1345,7 +1350,7 @@ end
       /sc-what get /pr-w exch def
       pr-j 1 sub -1 0 {
         /pr-i exch def
-        pr-sc pr-act pr-i get get /sc-what get pr-w eq {
+        pr-sc pr-act pr-i get get /sc-what get /pr-w load eq {
           % that entry's clock at its end: its start plus its whole clip
           pr-off pr-j
             pr-off pr-i get

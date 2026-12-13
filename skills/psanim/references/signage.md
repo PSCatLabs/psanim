@@ -189,9 +189,12 @@ playlist's own loop is a week (`componentduration`; `/Duration` in the
 options changes it), because the sets repeat weekly. At the week's wrap
 the rounds start again from `/Day` and `/Time`, and the week's last
 round is fitted to the wrap so that the loop has no cut: its scenes play
-as usual until the one whose hand-over is the last to fit, which is held
-until that hand-over ends exactly at the wrap (a few seconds more or
-less than its hold), and hands over to the week's first scene. A
+as usual up to the last one whose hand-over still fits with at least
+half its hold left, which is held until that hand-over ends exactly at
+the wrap, and hands over to the week's first scene. That scene keeps
+from half its hold to its hold plus the next scene's hand-over and half
+its hold, so nothing flashes past; a last round shorter than its first
+hand-over is that hand-over, sped up. A
 `/Duration` of whole weeks does the same every week; any other length
 cuts at the wrap. For a short film of a scheduled playlist, give the
 movie `/Duration` of the round (or `--duration`) and start it at a

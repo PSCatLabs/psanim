@@ -380,3 +380,56 @@ fn weektime_wraps_at_the_week() {
     assert_eq!(printed(&mut m, 0.5), "604799.5");
     assert_eq!(printed(&mut m, 2.0), "1.0");
 }
+
+/// A week from Monday 00:00 of a (3 + 1) and b (5 + 1), with c (`hc` + 1)
+/// only on Sundays: Monday to Saturday tile into 10 s rounds, and Sunday's
+/// rounds of 11 + `hc` leave the week's last round 86400 mod that long.
+fn sunday_week(hc: f64) -> Movie {
+    let src = format!(
+        "{}{}{}/show [ [3 /a] [1 /dissolve] [5 /b] [1 /dissolve] [{hc} /c << /Days /sun >>] [1 /dissolve] ] << >> playlist
+         << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+         /scene {{ /show << >> place }} def",
+        probe("a"),
+        probe("b"),
+        probe("c")
+    );
+    Movie::load(&src, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn the_weeks_last_round_is_fitted_to_the_wrap() {
+    const W: f64 = 604_800.0;
+    // A 12 s last round (c holds 6.25): a, then b, which keeps more than half
+    // its hold where c would keep 1 s of its 6.25; c is left out. b is on from
+    // 4 s in and holds 7 s, then hands over to Monday's a, whose clock at the
+    // wrap is a hand-over (1 s), as at time 0.
+    let mut m = sunday_week(6.25);
+    assert_eq!(printed(&mut m, W - 12.0 + 0.5), "[/a 1.5]");
+    assert_eq!(printed(&mut m, W - 3.0), "[/b 6.0]");
+    assert_eq!(printed(&mut m, W - 0.5), "[/b 8.5]\n[/a 0.5]");
+    assert_eq!(printed(&mut m, 0.5), "[/a 1.5]");
+    // 2 s (c holds 2): a cannot keep half its 3 s, and nothing else fits, so
+    // a holds what is left, 1 s, and hands over as usual.
+    let mut m = sunday_week(2.0);
+    assert_eq!(printed(&mut m, W - 1.5), "[/a 1.5]");
+    assert_eq!(printed(&mut m, W - 0.5), "[/a 2.5]\n[/a 0.5]");
+    // 0.75 s (c holds 1.25): shorter than a's hand-over, which is sped up to
+    // it; the incoming a still reaches its time-0 clock at the wrap.
+    let mut m = sunday_week(1.25);
+    assert_eq!(printed(&mut m, W - 0.25), "[/a 1.5]\n[/a 0.75]");
+    assert_eq!(printed(&mut m, 0.25), "[/a 1.25]");
+}
+
+#[test]
+fn a_procedure_scene_can_continue_too() {
+    // The same procedure object twice, and a lone procedure that continues
+    // nothing (it starts at 0).
+    let mut m = load(
+        "/p { [ /p now ] == } def
+         /show [ [2 /p load] [1 /dissolve] [2 { [ /q now ] == } << /Continue true >>] [1 /dissolve]
+                 [2 /p load << /Continue true >>] [1 /dissolve] ] << >> playlist
+         /scene { /show << >> place } def",
+    );
+    assert_eq!(printed(&mut m, 4.0), "[/q 2.0]");
+    assert_eq!(printed(&mut m, 7.0), "[/p 6.0]");
+}
