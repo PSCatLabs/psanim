@@ -4,10 +4,14 @@
 # the head, the ref the run was started on unless told otherwise), renders
 # every film, widget, menu-bar view and catalog element with both, and
 # compares them frame by frame: the identity check of
-# docs/merge-checklist.md, item 1, for an engine change, a PSCat move or a
-# toolchain move, without tying up a laptop. Run by hand only:
+# docs/merge-checklist.md, item 1, which says when to run it: every piece,
+# once on the final head, for an engine change, a PSCat move or a toolchain
+# move; `-f patterns=` with only the touched pieces for a film, widget,
+# visualizer, catalog element or pk library change; not at all for docs,
+# tests, CI or host code. Run by hand only:
 #
 #   gh workflow run compare.yml --ref <branch>                  # main against <branch>, every piece
+#   gh workflow run compare.yml --ref <branch> -f patterns="widgets/pachinko"  # one widget, with its menu-bar sizes
 #   gh workflow run compare.yml --ref <branch> -f quick=true    # the --quick screen
 #   gh workflow run compare.yml -f base=v0.2.0 -f head=main -f patterns="gallery/ catalog/"
 #
