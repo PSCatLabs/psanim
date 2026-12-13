@@ -227,11 +227,49 @@ private func firstSound(_ x: [Float], from: Int = 0) -> Int? {
     var (l, r) = mix(m, from: 0, seconds: 0.01, keep: [one])
     #expect(abs(r[0] - 0.125) < 1e-6)
     #expect(abs(l[0]) < 1e-6)
-    // Volume 0: exact silence.
+    // Volume 0: exact silence, once the 10 ms glide there is over.
     m.setVolume(0)
-    m.schedule(one, at: 0.01)
     (l, r) = mix(m, from: 0.01, seconds: 0.01, keep: [one])
+    m.schedule(one, at: 0.02)
+    (l, r) = mix(m, from: 0.02, seconds: 0.01, keep: [one])
     #expect(l.allSatisfy { $0 == 0 } && r.allSatisfy { $0 == 0 })
+    // A volume of 0 from the start is silent from the first sample.
+    let quiet = SoundMixer(rate: rate, volume: 0)
+    quiet.schedule(one, at: 0)
+    (l, r) = mix(quiet, from: 0, seconds: 0.01, keep: [one])
+    #expect(l.allSatisfy { $0 == 0 } && r.allSatisfy { $0 == 0 })
+}
+
+@Test func aChangeOfVolumeGlidesWithNoStep() {
+    // #628: a new volume used to apply as a step at the next buffer, a
+    // click on anything sounding. It glides over 10 ms on a smootherstep,
+    // from the gain it has, to exactly the new volume.
+    let steady = VoiceBuffer([Float](repeating: 0.5, count: 9600))
+    let m = SoundMixer(rate: rate, volume: 1)
+    m.schedule(steady, at: 0, pan: -1)
+    var (l, _) = mix(m, from: 0, seconds: 0.02, keep: [steady])
+    #expect(l.allSatisfy { $0 == 0.5 })
+    m.setVolume(0.2)
+    (l, _) = mix(m, from: 0.02, seconds: 0.03, block: 128, keep: [steady])
+    let ramp = Int((rate * SoundMixer.volumeRamp).rounded())
+    // Down, never below the new volume, in steps far smaller than the change.
+    for i in 1..<l.count { #expect(l[i] <= l[i - 1] && l[i] >= 0.1, "\(i): \(l[i - 1]) \(l[i])") }
+    let largest = (1..<ramp).map { l[$0 - 1] - l[$0] }.max()!
+    // A smootherstep is at most 1.875 times as steep as a straight ramp.
+    #expect(largest < 0.4 * 2 / Float(ramp), "largest step \(largest)")
+    // Smooth at both ends: the first and last steps are tiny.
+    #expect(0.5 - l[0] < 1e-6 && l[ramp - 2] - l[ramp - 1] < 1e-6)
+    // Then exactly the new volume.
+    #expect(l[(ramp - 1)...].allSatisfy { $0 == 0.5 * 0.2 }, "\(l[ramp - 1])")
+    // A change in the middle of a ramp starts from where the gain is.
+    m.setVolume(1)
+    (l, _) = mix(m, from: 0.05, seconds: 0.004, block: 64, keep: [steady])
+    let mid = l.last!
+    m.setVolume(0)
+    (l, _) = mix(m, from: 0.054, seconds: 0.03, block: 64, keep: [steady])
+    #expect(abs(l[0] - mid) < 0.01 && l[0] <= mid)
+    for i in 1..<l.count { #expect(l[i] <= l[i - 1], "\(i): \(l[i - 1]) \(l[i])") }
+    #expect(l[(ramp - 1)...].allSatisfy { $0 == 0 })
 }
 
 @Test func aLateVoicePlaysWholeAtOnce() {
