@@ -171,6 +171,14 @@ pub const MUSIC_SECTIONS: [(&str, f64, f64); 4] = [
     ("music", 34.0, 38.0),
 ];
 
+/// The music's silent lead-in, in seconds: its first beat (a kick at 0, a
+/// hat at 0.25 s) is left out, so the first sound is the kick at 0.5 s
+/// and frame 0 hears nothing (#485). Before it the first reading was a
+/// kick, so frame 0 drew a full spectrum and that kick was no beat (no
+/// rise over the second before). A whole beat, so every kick stays on the
+/// half-second grid and the sections keep their times.
+pub const MUSIC_LEAD_IN: f64 = 0.5;
+
 /// The music's tempo: a kick on every beat.
 pub const MUSIC_BPM: f64 = 120.0;
 
@@ -187,7 +195,7 @@ const CHORDS: [[f64; 3]; 4] = [
 
 /// Something with a pulse, at `rate`, [`MUSIC_SECTIONS`] long: a port of
 /// twiddle's `viz/signals.py` `Music` (its left channel): a kick on every
-/// beat at 120 bpm, a three-note pad that changes chord every two bars, a
+/// beat at 120 bpm (after a silent lead-in, [`MUSIC_LEAD_IN`]), a three-note pad that changes chord every two bars, a
 /// lead two octaves above the chord's top note swelling every four
 /// seconds, and a hat of noise on each off-beat. The noise comes from a
 /// fixed generator, so the sound is the same on every run.
@@ -226,6 +234,9 @@ pub fn music_stereo(rate: u32) -> (Vec<f32>, Vec<f32>) {
         .map(|i| {
             let t = i as f64 / rate as f64;
             let h = noise();
+            if t < MUSIC_LEAD_IN {
+                return (0.0, 0.0);
+            }
             let gain = match MUSIC_SECTIONS.iter().find(|s| t >= s.1 && t < s.2) {
                 Some(("quiet", _, _)) => QUIET_GAIN,
                 Some(("silence", _, _)) => return (0.0, 0.0),
@@ -267,7 +278,10 @@ pub const MUSIC_WAVE_EVERY: usize = 27;
 /// The music's signals as a `--signals` CSV in the contract's names, kept
 /// small for the repository: the reference producer's analysis (a Hann
 /// window of 4096 samples at 48 kHz, 16 bands) of the left channel at
-/// every third row, about 33 rows a second, values to three places, and
+/// every row, 100 a second as the analyzer and the hosts give them
+/// (#485: at every third row, 30 ms apart, the beat follower's tempo came
+/// out 0.505 s and its beats about 20 ms after the kicks), values to
+/// three places, and
 /// each onset on a row of its own at its own time (its other cells empty,
 /// so it is not rounded to a row). The waveform banks of both channels
 /// ([`wave_bank`]) come after the onset column, on every
@@ -282,8 +296,8 @@ pub fn music_csv() -> String {
     let a = analyze(&left, RATE, audio::DEFAULT_BANDS, Window::Hann, 4096);
     let n = audio::DEFAULT_BANDS;
     let mut out = String::from(
-        "# psanim visualizer fixture (#288): synthetic music, 0-22 s music, 22-28 s 24 dB down, 28-34 s silence, 34-38 s music.\n\
-         # Level and bands are the left channel's; the waveform banks (#289) are both channels', every 0.27 s.\n\
+        "# psanim visualizer fixture (#288): synthetic music, 0-0.5 s silence, 0.5-22 s music, 22-28 s 24 dB down, 28-34 s silence, 34-38 s music.\n\
+         # Level and bands are the left channel's, 100 rows a second; the waveform banks (#289) are both channels', every 0.27 s.\n\
          # Written by scripts/gen_music_fixture.sh from crates/psanim/tests/audio_fixture/mod.rs; do not edit.\n",
     );
     out.push_str("t,audio.level,audio.bands");
@@ -304,7 +318,7 @@ pub fn music_csv() -> String {
     };
     let mut onsets = a.onsets.iter().peekable();
     let blanks = ",".repeat(n + 2);
-    for (i, r) in a.rows.iter().enumerate().filter(|(i, _)| i % 3 == 0) {
+    for (i, r) in a.rows.iter().enumerate() {
         while let Some(&o) = onsets.next_if(|&&o| o < r.t - 1e-9) {
             out.push_str(&format!("{o:.2}{blanks},x\n"));
         }
