@@ -521,7 +521,7 @@ cbfont
         % a group: who has read it, an initial each as they do, in the order they did
         /f-rts f-m /ReadTs get def
         /f-nr f-rts length def
-        clistr 2 sub f-nr 17 mul sub /f-hx exch def
+        clistr 2 sub f-nr 20 mul sub /f-hx exch def
         /accent f-ar f-ao mul cca
         (Read by) dup stringwidth pop f-hx 3 sub exch sub f-sy moveto show
         0 1 f-nr 1 sub {
@@ -535,12 +535,12 @@ cbfont
           f-rts f-j get dup 0.4 add /back-out tween f-ao mul /f-s exch def
           f-s 0.02 gt {
             gsave
-              f-hx f-r 17 mul add 8.5 add f-sy 4 add translate f-s dup scale
+              f-hx f-r 20 mul add 10 add f-sy 4 add translate f-s dup scale
               cpcol cmembers f-j get get aload pop setrgbcolor f-ao setalpha
-              0 0 7.5 disc
+              0 0 9 disc
               1 1 1 setrgbcolor f-ao setalpha
-              /Helvetica-Bold findfont unicodefont 9 scalefont setfont
-              cpname cmembers f-j get get cinitial dup stringwidth pop 2 div neg -3.2 moveto show
+              /Helvetica-Bold findfont unicodefont 11 scalefont setfont
+              cpname cmembers f-j get get cinitial dup stringwidth pop 2 div neg -3.9 moveto show
             grestore
           } if
         } for
