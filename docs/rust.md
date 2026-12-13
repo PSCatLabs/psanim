@@ -221,6 +221,10 @@ psanim_close(h);
   its drawing tagged; a host that slept through frames asks the picture it
   shows. The browser's `<psanim-widget>` turns a press into a `psanim-hit`
   event (`docs/widgets-guide/web.md`, "Telling the page what was pressed").
+  To tell the program too, a host adds the press, after its `click`, to
+  the topmost name's track `hit.NAME` at the same time
+  (`psanim_event(h, "hit.ok", t)`; #655), as `<psanim-widget>` and the
+  macOS host do: the movie reads `/hit.ok sinceevent`.
 - **Sound.** A simulation's `step` (or a persistent movie's scene) says
   `/name opts sound`; the host makes the sound (`docs/audio.md`, "Sound
   out"). `Movie::take_sounds()` returns what the ticks said since the

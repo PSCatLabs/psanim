@@ -393,7 +393,12 @@ test("a press on a named region tells the page with psanim-hit; a press on none 
     await settle();
     w.fire("pointerdown", { clientX: 0.8, clientY: 0.3 });
     await settle();
-    assert.deepEqual(worker.hitAsks, [{ x: 20, y: 35 }, { x: 80, y: 35 }]);
+    // Each asks at the press's movie time, the click's (#655).
+    const clicks = worker.posted.filter((d) => d.type === "event" && d.name === "click");
+    assert.equal(clicks.length, 2);
+    assert.deepEqual(worker.hitAsks, [{ x: 20, y: 35, t: clicks[0].t }, { x: 80, y: 35, t: clicks[1].t }]);
+    assert.equal(typeof clicks[0].t, "number");
+
     const hits = w.listeners.filter((e) => e.type === "psanim-hit");
     assert.equal(hits.length, 1, "one press held a region");
     assert.deepEqual(hits[0].detail, { name: "ok", x: 20, y: 35 });
@@ -409,4 +414,66 @@ test("a press on a named region tells the page with psanim-hit; a press on none 
   } finally {
     w.disconnectedCallback();
   }
+});
+
+test("pressAt adds the topmost region's hit.NAME event at the press's time, in the same call (#655)", async () => {
+  const { pressAt, hitTrack } = await import("../widget-core.js");
+  const events = [];
+  const engine = {
+    hitsAt: (x, y) => (x < 50 ? ["ok", "panel"] : []),
+    event: (name, t) => events.push([name, t]),
+  };
+  assert.equal(hitTrack("ok"), "hit.ok");
+  assert.deepEqual(pressAt(engine, 20, 35, 1.25), ["ok", "panel"]);
+  assert.deepEqual(events, [["hit.ok", 1.25]]);
+  assert.deepEqual(pressAt(engine, 80, 35, 1.5), [], "a press on no region");
+  assert.deepEqual(pressAt(engine, 20, 35), ["ok", "panel"], "no time: a question only");
+  assert.deepEqual(events, [["hit.ok", 1.25]]);
+});
+
+test("a loop going round clears the hit.NAME tracks in order with the presses, whenever the answers come (#655)", async () => {
+  const { w, worker } = await widget(1, { time: "loop" });
+  try {
+    worker.hits = () => ["ok"];
+    await run(0, 0.2);
+    // Two presses on the same region either side of the loop going round,
+    // the first answered late (Codex, PR #657): the engine hears press,
+    // clearHits, press, in that order, and nothing clears after the
+    // answers, so the second press's event stays.
+    worker.holds = (d) => d.type === "hits";
+    await run(0.9, 0.95);
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    await run(1.05, 1.1);
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    worker.release();
+    await settle();
+    const order = worker.posted.map((d) => d.type === "event" ? d.name : d.type).filter((n) => n !== "clear");
+    assert.deepEqual(order, ["click", "clearHits", "click"]);
+    assert.equal(worker.hitAsks.length, 2);
+    assert.ok(worker.hitAsks[0].t > 0.85 && worker.hitAsks[1].t < 0.2, JSON.stringify(worker.hitAsks));
+    // No clear of a hit track from the page itself: the engine side does it.
+    assert.ok(!worker.posted.some((d) => d.type === "clear" && d.name.startsWith("hit.")));
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("clearHits forgets the hit.NAME tracks pressAt added, in order with the presses (#655)", async () => {
+  const { pressAt, clearHits } = await import("../widget-core.js");
+  const log = [];
+  const engine = {
+    hitsAt: () => ["ok"],
+    event: (name, t) => log.push(["event", name, t]),
+    clearEvents: (name) => log.push(["clear", name]),
+  };
+  const tracks = new Set();
+  pressAt(engine, 1, 1, 0.95, tracks);
+  clearHits(engine, tracks);
+  pressAt(engine, 1, 1, 0.05, tracks);
+  assert.deepEqual(log, [["event", "hit.ok", 0.95], ["clear", "hit.ok"], ["event", "hit.ok", 0.05]]);
+  assert.deepEqual([...tracks], ["hit.ok"], "the new round's track is kept for the next clear");
+  clearHits(engine, tracks);
+  assert.equal(tracks.size, 0);
 });

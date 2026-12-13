@@ -153,13 +153,18 @@ globalThis.Worker = class FakeWorker {
     this.answer = () => ({});
     this.hits = () => [];                       // the names a `hits` call answers
     this.hitAsks = [];
+    this.posted = [];                           // the events and clears, which have no answer
     this.holds = env.holds ?? (() => false);   // env.holds: for the next Workers made
     this.held = [];
     this.terminated = false;
     env.workers.push(this);
   }
   postMessage(d) {
-    if (d.id == null || this.terminated) return;
+    if (this.terminated) return;
+    if (d.id == null) {
+      if (d.type === "event" || d.type === "clear" || d.type === "clearHits") this.posted.push(d);
+      return;
+    }
     queueMicrotask(() => {
       if (this.terminated) return;
       this.onmessage?.({ data: { id: d.id, begun: true } });
@@ -171,7 +176,7 @@ globalThis.Worker = class FakeWorker {
         } else value = { meta: env.meta, scale: 1, printed: this.printed(d) };
       }
       if (d.type === "hits") {
-        this.hitAsks.push({ x: d.x, y: d.y });
+        this.hitAsks.push({ x: d.x, y: d.y, t: d.t });
         value = this.hits(d);
       }
       if (d.type === "frame") {

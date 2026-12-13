@@ -539,7 +539,7 @@ final class Desk: NSObject, NSWindowDelegate {
         pressToMovie = true
         pointer.down = 1
         setPointer(e)
-        surface.event("click", elapsed: CACurrentMediaTime() - widgetStart)
+        surface.press(x: pointer.x, y: pointer.y, elapsed: CACurrentMediaTime() - widgetStart)
         surface.markDirty()
     }
 

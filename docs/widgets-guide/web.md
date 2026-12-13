@@ -163,7 +163,9 @@ ci.event("deploy");
 The widget passes the pointer to its program on its own: `mousex` and
 `mousey` (where it is over the widget, in the program's units), `hover`,
 `mousedown`, and a `click` event the program reads with
-`/click sinceevent`; and `pointerx` and `pointery`, the pointer
+`/click sinceevent` (a click on a shape named with `hitregion` is also
+a `hit.NAME` event: "Telling the page what was pressed", below); and
+`pointerx` and `pointery`, the pointer
 anywhere on the page, which is how the eyes follow it. A key pressed
 while the widget has focus is a `keydown` event, and its code the signal
 `key`.
@@ -422,7 +424,7 @@ visualizer does which is the table in
 | `psanim-error` | The error, as the engine reports it, with `printed`: what the program printed before it failed. |
 | `psanim-print` | `{ text, phase, time }`: what the program printed with `print`, `=` or `==`. `phase` is `"setup"` while it opens, then `"frame"`, with the movie time; a frame the engine skipped prints nothing. |
 | `psanim-audio` | `{ state, message }` for a widget that listens: `waiting` (for a click), `starting`, `listening`, `denied` (the microphone was refused), `error` (with why), `stopped`. |
-| `psanim-hit` | `{ name, x, y }`: a press on a shape the program named with `hitregion` (below). `name` is the topmost region holding the point; `x`, `y` are where, in canvas units with y up, as `mousex` and `mousey`. A press on no region sends none. |
+| `psanim-hit` | `{ name, x, y }`: a press on a shape the program named with `hitregion` (below). `name` is the topmost region holding the point; `x`, `y` are where, in canvas units with y up, as `mousex` and `mousey`. A press on no region sends none. The program gets the same press as the event `hit.NAME`. |
 
 ```js
 const w = document.querySelector("psanim-widget");
@@ -458,6 +460,23 @@ w.addEventListener("psanim-hit", (e) => {
 });
 ```
 
+The program hears the press too. The widget adds an event on the track
+`hit.NAME` for the topmost region, at the movie time of the press's
+`click` event, so a widget can answer its own buttons with no code on
+the page (#655). A press on no region adds only `click`. Here each press
+on the button turns it from blue to orange and back:
+
+```postscript
+%!PS
+<< /Size [200 80] /Duration 1 >> animation
+/scene {
+  newpath 10 20 moveto 80 0 rlineto 0 40 rlineto -80 0 rlineto closepath
+  /deploy hitregion
+  /hit.deploy eventcount 2 mod 1 eq { 0.9 0.6 0.1 } { 0.2 0.4 0.8 } ifelse
+  setrgbcolor fill
+} def
+```
+
 A region is the frame's own: the engine forgets them as each frame
 starts, so a program tags them in every frame that shows them (a
 persistent movie, in its overlay: its scene, which runs once a tick,
@@ -465,7 +484,8 @@ tags none), and a widget asleep on an unchanged picture still answers
 for the picture it shows. A region is the whole path, whatever the clip;
 under `/MotionBlur` it is the last sample's. The widget asks the engine
 after the press, so a press made while the next frame is being drawn
-is answered by that frame's regions. While a motion is moving
+is answered by that frame's regions, and its `hit.NAME` event names
+that frame's region. While a motion is moving
 the shapes (an entrance under way) or inside `onplane`, `hitregion` tags
 nothing, as the shapes are not where they were drawn. The path need not
 be painted: an unpainted circle larger than a small dot makes a target a

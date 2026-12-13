@@ -85,7 +85,8 @@ export interface PsAnimWidgetEventMap {
   "psanim-print": CustomEvent<{ text: string; phase: "setup" | "frame"; time: number }>;
   "psanim-audio": CustomEvent<{ state: string; message: string }>;
   /** A press on a region the picture named with `hitregion` (the topmost
-   * where they overlap), at x, y in canvas units, y up. */
+   * where they overlap), at x, y in canvas units, y up. The program gets
+   * it as an event on the track `hit.NAME`. */
   "psanim-hit": CustomEvent<{ name: string; x: number; y: number }>;
 }
 

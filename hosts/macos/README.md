@@ -680,8 +680,8 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
 - **Moving.** Command-drag the widget. A plain drag moves it too when
   its movie does not use the pointer: the host asks the library what each
   frame read (`psanim_frame_reads`), and once a frame has read `mousex`,
-  `mousey`, `mousedown`, `hover` or the `click` event (or more than the
-  engine keeps track of), a plain click and drag are the movie's for as
+  `mousey`, `mousedown`, `hover`, the `click` event or a `hit.NAME` event
+  (or more than the engine keeps track of), a plain click and drag are the movie's for as
   long as the widget runs, and only a Command-drag moves it. Until a
   first frame is drawn the movie is assumed to use the pointer. A locked
   widget never moves.
@@ -750,7 +750,12 @@ block of `88:88`; 0.08 to 0.12 all work, and `0` hides them
   (the pointer in the movie's units, y up, clamped to the picture),
   `mousedown` (1 while the button is down) and `hover` (1 while the
   pointer is over it), and a press adds a `click` event at that moment's
-  movie time (`/click sinceevent`), the signals and event
+  movie time (`/click sinceevent`). The window then asks the library
+  which hit regions (`hitregion`) of the picture last drawn hold the press
+  (`psanim_hits`) and adds an event at the same time on the topmost's
+  track `hit.NAME` (`/hit.deploy sinceevent`, #655). Both are asked on the
+  widget's queue, so a frame already being drawn answers (at most a frame
+  later than the one shown). These are the signals and events
   `<psanim-widget>` gives (`docs/widgets.md`). On a looping movie a new
   round clears the events, as on the web. Keys are not passed: the window
   never takes the keyboard. The menu-bar item and its panel take no

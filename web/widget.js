@@ -96,6 +96,9 @@
 // until then, and stays false if the microphone is refused.
 // Events (tracks for `/name sinceevent` and `/name eventcount`)
 //   click      a press on the widget
+//   hit.NAME   a press on the widget's region NAME (`hitregion`), the
+//              topmost holding it, at the click's time; none when the
+//              press is on no region
 //   keydown    a key press while it had focus
 //   and any event the page adds with widget.event(name)
 // Sound (with the `sound` attribute)
@@ -277,8 +280,8 @@ export class PsAnimWidget extends HTMLElement {
     this.addEventListener("pointerdown", (e) => {
       this.pointer.down = 1;
       at(e);
-      this.event("click");
-      this.#hit(this.pointer.x, this.pointer.y);
+      const t = this.#push("click");
+      this.#hit(this.pointer.x, this.pointer.y, t);
       this.#gesture();
     });
     this.addEventListener("pointerup", (e) => { this.pointer.down = 0; at(e); });
@@ -290,14 +293,18 @@ export class PsAnimWidget extends HTMLElement {
   }
 
   /** Ask which named regions (`hitregion`) of the picture shown hold a
-   * press at (`x`, `y`), canvas units, y up, and tell the page the topmost
-   * with psanim-hit. The answer is dropped if another movie opened since. */
-  #hit(x, y) {
+   * press at (`x`, `y`), canvas units, y up, made at movie time `t`; the
+   * engine adds the topmost's `hit.NAME` event at `t` as it answers (a
+   * loop's new round clears those with `clearHits`, in order with the
+   * presses), and the page is told with psanim-hit. The answer is dropped
+   * if another movie opened since. */
+  #hit(x, y, t) {
     const driver = this.driver;
     if (!this.meta || !driver) return;
     const generation = this.generation;
-    driver.hits(x, y).then((names) => {
+    driver.hits(x, y, t).then((names) => {
       if (generation !== this.generation || driver !== this.driver || !names?.length) return;
+      this.dirty = true;
       this.dispatchEvent(new CustomEvent("psanim-hit", { detail: { name: names[0], x, y } }));
     }, () => {}); // a closed or stopped engine: no answer to give
   }
@@ -632,7 +639,13 @@ export class PsAnimWidget extends HTMLElement {
 
   /** Add an event now to the track the program reads with `/name sinceevent`. */
   event(name) {
-    if (!this.meta || !this.driver) return;
+    this.#push(name);
+  }
+
+  /** `event(name)`, giving the movie time it was added at (undefined when
+   * there is no movie to add it to). */
+  #push(name) {
+    if (!this.meta || !this.driver) return undefined;
     this.eventNames.add(name);
     // Wrap first, so clearing the last time round cannot take this event.
     const elapsed = this.#elapsed();
@@ -640,6 +653,7 @@ export class PsAnimWidget extends HTMLElement {
     this.#rollover(elapsed, t);
     this.driver.event(name, t);
     this.dirty = true;
+    return t;
   }
 
   /** The loop wrapped since the clock was last read, once or many times
@@ -650,6 +664,7 @@ export class PsAnimWidget extends HTMLElement {
     const round = this.#timeMode() === "loop" ? Math.floor(elapsed / this.meta.duration) : 0;
     if (this.lastRound != null && round !== this.lastRound) {
       for (const name of this.eventNames) this.driver.clear(name);
+      this.driver.clearHits();
       // A new round is a new picture even when the frame number is the
       // same (a one-frame loop): the clock signal and the events changed.
       this.dirty = true;
