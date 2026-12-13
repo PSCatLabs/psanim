@@ -1273,6 +1273,8 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // The text each frame draws, for the text checks: off-canvas, too
     // small, a character with no glyph.
     movie.set_text_check(true);
+    // Keys where a `keyframes` track stops dead (#227).
+    movie.set_key_check(true);
     let meta = movie.meta().clone();
     let (first, end) = range(&c, &meta)?;
     let count = if c.has("all") {
@@ -1967,6 +1969,7 @@ fn cmd_check(rest: &[String]) -> Result<(), Fail> {
     // Text the sampled frames drew: a character with no glyph, a string
     // cut off at an edge, type too small to read.
     warnings.extend(text::judge(&meta, &drawn_text, &movie.byte_text_fonts()));
+    warnings.extend(movie.key_warnings());
     let printed = movie.take_printed();
     if c.json {
         outln!(

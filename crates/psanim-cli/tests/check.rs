@@ -1261,3 +1261,107 @@ fn the_explainer_templates_check_clean() {
         );
     }
 }
+
+/// A square moved by keyframes, KEYS standing for the track.
+const KEYED: &str = "
+<< /Size [320 180] /Duration 2 /FPS 30 >> animation
+/scene { 1 setgray KEYS 40 20 20 rectfill } def
+";
+
+/// The warnings that say a key stops a motion dead.
+fn stops(name: &str, keys: &str) -> Vec<String> {
+    check(name, &KEYED.replace("KEYS", keys), &[])
+        .into_iter()
+        .filter(|w| w.contains("stops dead"))
+        .collect()
+}
+
+/// #227: a key reached still moving and left from rest, the motion going
+/// on the same way, is a warning naming the track, the key and both
+/// easings; `/stop` after the key marks it as meant.
+#[test]
+fn a_key_that_stops_a_motion_dead_is_warned_about_unless_marked() {
+    let hit = stops(
+        "stop_dead",
+        "[0 0  1 100 /quad-in  2 200 /sine-inout] keyframes",
+    );
+    assert_eq!(hit.len(), 1, "{hit:?}");
+    let w = &hit[0];
+    for part in [
+        "keyframes [0 0 1 100 /quad-in 2 200 /sine-inout]",
+        "the key at t=1 ",
+        "/quad-in, still moving",
+        "/sine-inout, from rest",
+        "near t=1.00s",
+        "`1 100 /quad-in /stop`",
+    ] {
+        assert!(w.contains(part), "{part}: {w}");
+    }
+    // Marked, the same track is not reported, and draws the same.
+    assert!(
+        stops(
+            "stop_marked",
+            "[0 0  1 100 /quad-in /stop  2 200 /sine-inout] keyframes"
+        )
+        .is_empty()
+    );
+    // A key with no easing takes the mark straight after its value.
+    assert!(
+        stops(
+            "stop_marked_linear",
+            "[0 0  1 100 /stop  2 200 /sine-inout] keyframes"
+        )
+        .is_empty()
+    );
+    // keyat is judged too.
+    let hit = stops("stop_keyat", "now [0 0  1 100  2 200 /cubic-inout] keyat");
+    assert_eq!(hit.len(), 1, "{hit:?}");
+    assert!(hit[0].starts_with("keyat ["), "{}", hit[0]);
+}
+
+/// What is not a stop: an -out departure carries the speed on, an -inout
+/// arrival is a pause, a turn back is a bounce, a hold is a jump, and an
+/// arrival too slow beside the departure cannot be seen.
+#[test]
+fn keys_that_carry_the_motion_or_pause_on_purpose_are_not_warned_about() {
+    for (name, keys) in [
+        ("carry", "[0 0  1 100 /quad-in  2 200 /quad-out] keyframes"),
+        (
+            "pause",
+            "[0 0  1 100 /sine-inout  2 200 /sine-inout] keyframes",
+        ),
+        ("turn", "[0 0  1 100  2 0 /sine-inout] keyframes"),
+        ("hold", "[0 0  1 100  2 200 /hold] keyframes"),
+        ("slow", "[0 0  1 10  2 200 /sine-inout] keyframes"),
+        (
+            "points",
+            "[0 [0 0]  1 [100 0] /cubic-in  2 [100 100] /cubic-inout] keyframes 0 get",
+        ),
+    ] {
+        let hit = stops(name, keys);
+        assert!(hit.is_empty(), "{name}: {hit:?}");
+    }
+}
+
+/// `/stop` before the easing is not a key's mark: it is an error that
+/// names the form.
+#[test]
+fn a_stop_mark_goes_after_the_easing() {
+    let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("stop_misplaced.ps");
+    std::fs::write(
+        &path,
+        KEYED.replace("KEYS", "[0 0  1 100 /stop /quad-in  2 200] keyframes"),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+        .arg("check")
+        .arg(&path)
+        .arg("--json")
+        .output()
+        .expect("psanim runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("/easing? /stop? time value"), "{text}");
+}

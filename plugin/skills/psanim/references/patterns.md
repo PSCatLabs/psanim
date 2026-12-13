@@ -573,8 +573,9 @@ The easing named after a key shapes the arrival only; the next key's
 easing shapes the departure. Where a motion should go on through a key,
 make them agree there: `/quad-in` into `/sine-inout` arrives at speed
 and leaves from rest, so the motion stops dead (`/quad-in` then
-`/quad-out` carries the speed through). `smoothkeys` passes through
-every key without stopping.
+`/quad-out` carries the speed through), and `check` warns. `smoothkeys`
+passes through every key without stopping. Mark a stop you mean with
+`/stop` after the key: `[0 0  1 100 /quad-in /stop  2 200 /sine-inout]`.
 
 ## Procedures that take time as a parameter
 

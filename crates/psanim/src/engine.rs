@@ -518,6 +518,9 @@ struct ByteFontText {
     no_glyph: bool,
 }
 
+/// The most keys [`Movie::key_warnings`] names one by one.
+const MAX_KEY_WARNINGS: usize = 5;
+
 /// The most fonts [`Movie::text_warnings`] names for UTF-8 shown in a byte font.
 const MAX_BYTE_FONTS: usize = 5;
 
@@ -1946,6 +1949,33 @@ impl Movie {
     /// [`Movie::reel_joins`]; off by default. Recording changes no pixels.
     pub fn set_join_check(&mut self, on: bool) {
         self.ctx.borrow_mut().record_joins = on;
+    }
+
+    /// Look for keys where a `keyframes` or `keyat` track stops dead, for
+    /// [`Movie::key_warnings`]; off by default. Looking changes no pixels.
+    pub fn set_key_check(&mut self, on: bool) {
+        self.ctx.borrow_mut().record_stops = on;
+    }
+
+    /// The keys where a track evaluated since [`Movie::set_key_check`] was
+    /// turned on stops dead (#227): reached still moving and left from
+    /// rest, the motion going on the same way, and not marked `/stop`. One
+    /// line each, said once however many frames evaluated the track.
+    pub fn key_warnings(&self) -> Vec<String> {
+        let c = self.ctx.borrow();
+        let mut out: Vec<String> = c
+            .key_stops
+            .iter()
+            .take(MAX_KEY_WARNINGS)
+            .map(crate::keystops::warning)
+            .collect();
+        if c.key_stops.len() > MAX_KEY_WARNINGS {
+            out.push(format!(
+                "and {} more keys where a track stops dead",
+                c.key_stops.len() - MAX_KEY_WARNINGS
+            ));
+        }
+        out
     }
 
     /// The film times, in seconds, at which a reel drawn by the frames
