@@ -179,6 +179,22 @@ test("a voice that gives way, and stop, fade out over 10 ms rather than cut; one
   assert.ok(mix.to, "the mix is connected while it fades");
   for (const v of playing) if (v.when < at) v.src.onended();
   assert.equal(mix.to, null, "and let go once every voice ended");
+  // Stop while a voice that gave way still fades (Codex, PR #640): the
+  // mix stays connected until that one ends too.
+  const burst = await running();
+  burst.ctx.createGain = () => automated(gain());
+  automated(burst.out.out);
+  burst.ctx.currentTime = 5;
+  burst.out.play(Array.from({ length: MAX_VOICES }, (_, i) => tick(0.5 + i / 1000)), { frameTime: 1, interval: 0.5, shown: 4 });
+  burst.out.play([tick(1)], { frameTime: 1, interval: 0.5, shown: 6 });   // later: replaces the first
+  const tail = burst.ctx.started[0];
+  assert.equal(burst.out.fading.size, 1);
+  const bmix = burst.out.out;
+  burst.out.stop();
+  for (const v of burst.ctx.started.slice(1)) if (v.src.onended && v.src.to) v.src.onended();
+  assert.ok(bmix.to, "connected while the voice that gave way still fades");
+  tail.src.onended();
+  assert.equal(bmix.to, null, "let go once it ended");
   // One that has not started yet gives way at once: nothing of it is heard.
   const later = await running();
   later.ctx.createGain = () => automated(gain());

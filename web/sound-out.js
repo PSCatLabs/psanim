@@ -134,6 +134,7 @@ export class SoundOut {
     this.voices = new Map();  // voice key -> AudioBuffer (what the engine sent)
     this.files = new Map();   // sound name -> URL (the `sounds` property)
     this.playing = [];        // [{ src, nodes, when }] oldest first
+    this.fading = new Set();  // voices that gave way, fading out (#637)
     this.warned = new Set();  // names already warned about
     this.stats = { played: 0, dropped: 0, afterSum: 0, afterMax: 0, jitterSum: 0, jitterMax: 0, jitterCount: 0 };
     this.logged = false;      // the latency was logged
@@ -357,10 +358,12 @@ export class SoundOut {
       this.#end(voice, true);
       return;
     }
-    voice.src.onended = () => this.#end(voice, false);
+    this.fading.add(voice);
+    voice.src.onended = () => { this.fading.delete(voice); this.#end(voice, false); };
     try {
       voice.src.stop(now + FADE);
     } catch {
+      this.fading.delete(voice);
       this.#end(voice, true);
     }
   }
@@ -411,18 +414,24 @@ export class SoundOut {
     // Those not started yet stop at once: nothing of them is heard.
     const sounding = voices.filter((v) => v.when < now);
     for (const v of voices) if (!(v.when < now)) this.#end(v, true);
-    if (out && sounding.length && this.running && fadeOut(out.gain, now)) {
-      let left = sounding.length;
+    // Those that gave way are still fading through the mix (Codex, PR
+    // #640): the mix stays connected until they end too. Their stop is
+    // already set, no later than the mix's fade ends.
+    const fading = [...this.fading];
+    this.fading.clear();
+    if (out && sounding.length + fading.length && this.running && fadeOut(out.gain, now)) {
+      let left = sounding.length + fading.length;
       const gone = (v) => {
         this.#end(v, false);
         if (--left === 0) { try { out.disconnect(); } catch { /* already */ } }
       };
+      for (const v of fading) v.src.onended = () => gone(v);
       for (const v of sounding) {
         v.src.onended = () => gone(v);
         try { v.src.stop(now + FADE); } catch { v.src.onended = null; gone(v); }
       }
     } else {
-      for (const v of sounding) this.#end(v, true);
+      for (const v of [...sounding, ...fading]) this.#end(v, true);
       try { out?.disconnect(); } catch { /* already */ }
     }
     this.out = null;
