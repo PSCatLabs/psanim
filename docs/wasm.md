@@ -247,8 +247,8 @@ WebKit 27.2 on a Mac; CI runs them in Chromium (its WebKit step runs the
 playground only). The two `fill` checks also passed in Safari 27.2 and
 Firefox 162.0 (the runs above). The visualizer page's check runs in
 Playwright's browsers only, so it was not run in Safari or Firefox, and
-neither was the playground's. Nor was the sound check (#477; `docs/audio.md`,
-"Sound out"), which the script gained after those runs.
+neither was the playground's. Nor were the sound checks (#477, #579;
+`docs/audio.md`, "Sound out"), which the script gained after those runs.
 
 Or drive the engine directly (`web/psanim.js`):
 

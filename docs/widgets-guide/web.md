@@ -264,7 +264,8 @@ the `sound` attribute; without it the widget is silent:
 - Browsers start sound only after a click or a key, so nothing sounds
   until the page's first one (anywhere on the page, not only on the
   widget); the sounds before it are dropped, not saved up. A click that
-  comes while the sound's scripts are still loading starts it too.
+  comes while the sound's scripts are still loading starts it too
+  (checked in Chromium and WebKit, not yet in Safari).
 - Each sound starts with the picture its tick drew, or up to one frame
   after it, never before; sounds of one frame keep their spacing. One
   that comes more than 0.25 s late (the frame drawn on waking, after the
@@ -469,7 +470,9 @@ inside the page, not heard. `scripts/browser_smoke.mjs` checks a
 frame's sounds to the sample in an `OfflineAudioContext` in Playwright's
 Chromium and WebKit, and in Chromium the metronome
 (`web/test/sound.html`) on the page's thread and in a Worker
-([Audio](../audio.md#sound-out-design-notes) has the numbers). **Not run:
+([Audio](../audio.md#sound-out-design-notes) has the numbers). In
+Chromium and WebKit it also checks a first click made while the sound's
+scripts are still loading, and the `volume` attribute (#579). **Not run:
 Firefox, Safari, and anyone listening.**
 
 The module needs WebAssembly SIMD (since #465, [wasm.md](../wasm.md)): a

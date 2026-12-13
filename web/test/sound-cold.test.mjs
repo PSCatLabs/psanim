@@ -79,7 +79,8 @@ test("the page's first gesture makes the context within it, before sound-out.js 
 test("volume: the attribute and the property set the widget's gain, now and after sound is turned off and on", async () => {
   const w = removable(new PsAnimWidget());
   w.connectedCallback();
-  assert.equal(w.volume, 0.6, "0.6 by default");
+  const { VOLUME } = await import("../sound-out.js");
+  assert.equal(w.volume, VOLUME, "sound-out.js's VOLUME (0.6) by default");
   w.setAttribute("volume", "0.25");
   assert.equal(w.volume, 0.25);
   w.setAttribute("sound", "");

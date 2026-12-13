@@ -4,7 +4,9 @@
 // re-adding the element; <psanim-widget fill>
 // giving its box's shape as Aspect and opening again when it is resized, and
 // the visualizer page (web/visualizers.html) doing the same with its stage
-// as the window changes (#435; Playwright's browsers only). And, with --playground,
+// as the window changes (#435; Playwright's browsers only); a widget that
+// sounds (#477, #579: Chromium muted, and WebKit with a silent movie, so
+// nothing is heard). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,
@@ -718,6 +720,10 @@ async function soundColdCheck(browser, url, name) {
     const same = await page.evaluate(() => document.getElementById("w").soundOut.ctx === globalThis[Symbol.for("psanim.audioContext")]);
     if (!same) throw new Error("the sound out took another context than the click made");
     let note = `context ${inClick.context} at the end of the click`;
+    // resume() settles a little after the click (WebKit reads "suspended"
+    // at its end): give it 2 s to run.
+    await page.waitForFunction(() => document.getElementById("w").soundOut.ctx.state === "running", null, { timeout: 2000 })
+      .catch(() => {});
     const state = await page.evaluate(() => document.getElementById("w").soundOut.ctx.state);
     if (audible) {
       if (state !== "running") throw new Error(`the context is ${state} after the click`);
@@ -726,9 +732,14 @@ async function soundColdCheck(browser, url, name) {
       if (!played) throw new Error(`nothing played after the one click (${JSON.stringify(await page.evaluate(() => document.getElementById("w").soundStats))})`);
       note += `, ${state} after; played from the one click`;
     } else {
-      note += `, ${state} after (silent: no sound word)`;
+      note += state === "running"
+        ? `, running after (silent: no sound word)`
+        : `, ${state} after: NOT VERIFIED that it runs (silent: no sound word)`;
     }
     // A new volume (while it plays, in Chromium): the gain glides to it.
+    // Chromium moves the reading of gain.value only while the node has
+    // sound to process, so between two clicks (half a second apart) it can
+    // read part way: polled, for up to 2 s.
     await page.evaluate(() => { document.getElementById("w").volume = 0.2; });
     let g1 = await gain();
     for (let i = 0; i < 20 && !near(g1, 0.2); i++) {
