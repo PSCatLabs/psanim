@@ -1041,6 +1041,18 @@ fn parallax_layers_follow_a_share_of_the_camera() {
     let words: Vec<&str> = out.split_whitespace().collect();
     assert_eq!(words[0], words[1], "{out}");
     assert_eq!(words[2..], ["7", "1", "true"], "{out}");
+    // A camera of its own in a layer, or a scoped one beside the layers,
+    // leaves the outer camera's layers working.
+    let v = nums(&eval_at(
+        "",
+        "gsave 300 60 2 0 camera
+           0.5 { gsave 100 60 1 0 camera grestore } parallax
+           gsave [ 0 0 50 30 ] lookat grestore
+           0 { visiblebox == } parallax
+         grestore",
+        0.0,
+    ));
+    assert_eq!(v, [0.0, 0.0, 200.0, 120.0]);
     // Anywhere but right under a camera it says so.
     for scene in [
         "0.5 { } parallax",
