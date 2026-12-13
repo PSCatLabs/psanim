@@ -527,6 +527,9 @@ fn glide(sr: f64, from: f64, to: f64, length: f64, hold: f64) -> Vec<f64> {
     // r = to/from, so the phase is from·len·(r^(t/len) − 1)/ln r; then
     // `to` held for /Hold, the phase running on with no jump (a jump
     // clicks). Quieter (0.4) while it rises when it holds after.
+    // Unlike the demo's straight ramps, the attack, the swell to full
+    // and the release each turn on a smootherstep (#622): a straight
+    // ramp's corner is a faint broadband tick, at each of its ends.
     let total = length + hold;
     let n = samples(sr, total);
     let r = to / from;
@@ -550,12 +553,11 @@ fn glide(sr: f64, from: f64, to: f64, length: f64, hold: f64) -> Vec<f64> {
                 from * length * (exp(lnr * t / length) - 1.0) / lnr
             };
             let amp = if hold > 0.0 {
-                let u = (t - length + 0.03) / 0.03;
-                0.4 + 0.6 * u.clamp(0.0, 1.0)
+                0.4 + 0.6 * smoother((t - length + 0.03) / 0.03)
             } else {
                 1.0
             };
-            amp * sin2pi(phase) * attack(i, sr, rise) * fade_out(i, n, release)
+            amp * sin2pi(phase) * smoother(attack(i, sr, rise)) * smoother(fade_out(i, n, release))
         })
         .collect()
 }
@@ -577,6 +579,14 @@ fn whoosh(sr: f64, pitch: f64, length: f64, seed: u64) -> Vec<f64> {
             bp.run(pink.run(noise.white())) * env * fade_out(i, n, release)
         })
         .collect()
+}
+
+/// Perlin's smootherstep: 0 to 1 as `u` goes 0 to 1 (clamped), with no
+/// corner at either end, in slope or in curvature. Only multiplies and
+/// adds, so every platform makes the same bits.
+fn smoother(u: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * u * (10.0 + u * (6.0 * u - 15.0))
 }
 
 /// 1 until the last `len` of `n` samples, then falling linearly to 0 at
@@ -1048,6 +1058,45 @@ mod tests {
         assert!(e(r#"{"Seed": 2147483648}"#).contains("/Seed"));
         // A seed for a voice with no noise is ignored, as /Pan is.
         assert!(render_json("tone", r#"{"Seed": -1}"#, 48000).is_ok());
+    }
+
+    #[test]
+    fn a_glide_has_no_corner_to_tick_at() {
+        // #622: a straight ramp's corner (the attack's end, the swell to
+        // full, the release) is a faint broadband tick. The fourth
+        // difference of a sine at f peaks at (2 sin(πf/sr))^4 of its
+        // amplitude; a corner's is many times that, a smooth turn's not.
+        for (rate, from, to, length, hold) in [
+            (48000, 220.0, 600.0, 0.9, 0.45),
+            (48000, 220.0, 440.0, 0.9, 0.0),
+            (44100, 880.0, 220.0, 0.5, 0.0),
+            (48000, 300.0, 1200.0, 0.05, 0.02),
+        ] {
+            let o = VoiceOptions {
+                from: Some(from),
+                pitch: Some(to),
+                length: Some(length),
+                hold: Some(hold),
+                ..Default::default()
+            };
+            let x: Vec<f64> = render("glide", &o, rate)
+                .unwrap()
+                .iter()
+                .map(|&v| f64::from(v))
+                .collect();
+            let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let top = from.max(to);
+            let bound = peak * (2.0 * (std::f64::consts::PI * top / f64::from(rate)).sin()).powi(4);
+            let worst = x
+                .windows(5)
+                .map(|w| (w[0] - 4.0 * w[1] + 6.0 * w[2] - 4.0 * w[3] + w[4]).abs())
+                .fold(0.0f64, f64::max);
+            assert!(
+                worst < 4.0 * bound,
+                "glide {from} to {to} Hz at {rate}: fourth difference {:.1} times a sine's",
+                worst / bound
+            );
+        }
     }
 
     #[test]
