@@ -1303,10 +1303,15 @@ end
           pr-sc pr-nxa 0 get get /pr-nd exch def
           pr-last pr-nd /sc-hold get add pr-nd /sc-dout get add pr-nd /sc-clip get
           % at the wrap, the week's first round starts its first scene's clock at its
-          % own last hand-over (it has itself before it), whatever this one's was
+          % own last hand-over (it has itself before it), whatever this one's was: the
+          % clip runs in that round's window, its clock and the loop `turns` closes over
           pr-wr {
-            pr-last pr-sc pr-nxa dup length 1 sub get get /sc-dout get sub
-            dup 0 ne { exch /delayed cvx 3 array astore cvx } { pop } ifelse
+            pr-sc pr-nxa dup length 1 sub get get /sc-dout get /pr-d0 exch def
+            pr-last pr-d0 ne {
+              [ /now cvx pr-last pr-d0 sub /sub cvx
+                pr-d0 pr-nd /sc-hold get add pr-nd /sc-dout get add
+                6 -1 roll /timewindow cvx ] cvx
+            } if
           } if
         } { pr-last 1 add { } } ifelse
         2 array astore

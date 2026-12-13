@@ -433,3 +433,32 @@ fn a_procedure_scene_can_continue_too() {
     assert_eq!(printed(&mut m, 4.0), "[/q 2.0]");
     assert_eq!(printed(&mut m, 7.0), "[/p 6.0]");
 }
+
+#[test]
+fn the_incoming_scenes_loop_matches_across_the_wrap() {
+    // Hand-overs of different lengths (1, 2 and 3 s; c only on Sundays): the
+    // week's last hand-over is not as long as the one Monday's a was given,
+    // yet a's `turns` angle, which closes over its window, runs on unbroken.
+    let src = "/a { [ /a 1 turns ] == } def /b { } def /c { } def
+        /show [ [3 /a] [1 /dissolve] [5 /b] [2 /dissolve] [0.5 /c << /Days /sun >>] [3 /dissolve] ] << >> playlist
+        << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+        /scene { /show << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let angle = |m: &mut Movie, t: f64| -> f64 {
+        let out = printed(m, t);
+        let line = out
+            .lines()
+            .rfind(|l| l.starts_with("[/a"))
+            .unwrap_or_else(|| panic!("{out}"));
+        line.trim_matches(|c| c == '[' || c == ']')
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let before = angle(&mut m, 604_800.0 - 0.01);
+    let after = angle(&mut m, 0.01);
+    // 0.02 s of a 6 s window is 1.2 degrees.
+    assert!((after - before - 1.2).abs() < 0.01, "{before} then {after}");
+}
