@@ -47,4 +47,8 @@ into the film's sound.
 On the rendered MP4: each glide starts on the frame its bar's first
 pixel shows, the held pitches are the values' 220·2^(v/50) to 0.1 Hz
 (745.1 Hz for Thursday's 88, the highest), and nothing sounds between
-one note and the next bar's rise.
+one note and the next bar's rise. Mid-rise, each bar's top is within 3.4
+units (mean 1.1 to 3.2) of the value its sounding pitch stands for, about one frame
+ahead (the render places a step's sound a frame after its tick); with
+`bars`' default cubic-out grow it ran a mean 9 to 29 units ahead, 37 at most
+(#583).
