@@ -171,8 +171,10 @@ drawing stays sharp while it scales (no soft `/zoom` or `/pop`), and under
 a rotation `/rise` rises along the drawing's own up. Offsets are then in
 the box's units, so under `2 2 scale` a `/slide-left` travels twice as
 far; `/blur` and a wipe's `/feather` stay in canvas units. A wipe or
-`/mask` is a clip; an opacity below 1 or a blur still draws the moving
-thing on a layer, so a fading motion costs what it did. Give the box
+`/mask` is a clip (a body's own clip, set without `gsave`, then lasts
+only to the motion's end, not past it as at rest); an opacity below 1, a
+blur or a feathered wipe still draws the moving thing on a layer, so a
+fading motion costs what it did. Give the box
 the drawing really has (a `showin` box, a node's box): the pivot and
 `/dxrel` are read from it, not measured. Build any path inside the
 braces (a path made before the motion stays where it was), and keep the

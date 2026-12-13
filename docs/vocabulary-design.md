@@ -80,7 +80,8 @@ given it (`<< /Motion /pop /Box b >>`) applies its pose as a change of
 coordinates in the box's own space. The drawing stays vector while it
 moves, and under a rotation it moves along its own axes, which a
 measured layer cannot (the painted box of turned text is not its box).
-Only an opacity below 1 or a blur still takes a layer. It is opt-in, not
+Only an opacity below 1, a blur or a feathered wipe (drawn with
+`softclip`) still takes a layer. It is opt-in, not
 chosen for the author: it does not match the placed layer pixel for
 pixel, and the box is the author's claim rather than a measurement. The
 spec takes a dictionary for it, as other words take one for what is

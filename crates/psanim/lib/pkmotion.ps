@@ -56,10 +56,12 @@
 % A motion given its box, << /Motion /name ... /Box [x y w h] >> (#37), is a
 % change of coordinates: the pose is applied in the box's own space (its
 % units, its axes), so the drawing stays vector while it moves and "up" is
-% the drawing's up under a rotation. A mask or a wipe is a clip; only a
-% pose with an opacity below 1 or a blur still takes a layer, at rest
-% (unmoved), for that alone. The body leaves the graphics state as it
-% would at rest: its own changes of coordinates stay, and its current
+% the drawing's up under a rotation. A mask or a wipe is a clip (a
+% feathered one a softclip, on layers); only a pose with an opacity below
+% 1 or a blur still takes a layer, at rest (unmoved), for that alone. The
+% body leaves the graphics state as it would at rest (but for a clip of
+% its own under a mask or wipe, which cliprestore ends with the motion's):
+% its own relative changes of coordinates stay, and its current
 % point is where it would be at rest. It starts from the current point,
 % moved with it, so `show` at the current point moves.
 % x y w h .vmrect -    a rectangle as the current path

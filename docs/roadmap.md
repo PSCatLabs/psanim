@@ -104,7 +104,7 @@ What psanim does not do today, stated plainly, and what would come next.
   about 1 to 1.5 ms per moving thing at 1280x720; 24 at once, 23 ms a
   frame). A motion given the drawing's box (`<< /Motion /pop /Box b >>`,
   #37) is a change of coordinates instead: sharp, with a layer only for
-  an opacity below 1 or a blur.
+  an opacity below 1, a blur or a feathered wipe.
 - A motion measures what was painted. Applied to something that covers
   the frame (a ground) it moves the frame. Motions move in screen
   directions whatever the transformation, unless given the drawing's box
