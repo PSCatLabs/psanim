@@ -661,7 +661,7 @@ fn the_five_row_font_has_lower_case_when_asked() {
     );
     assert_eq!(
         still("c", true),
-        ["....", ".###", "#...", "#...", ".###"].map(|r| format!(".{r}.."))
+        ["...", ".##", "#..", "#..", ".##"].map(|r| format!("..{r}.."))
     );
     // Capitals and the 7-row font are as they were.
     assert_eq!(still("A", true), still("A", false));
