@@ -185,7 +185,8 @@ ok  cli::help) def
   bl (bar) strcat cvn /progress << /Params << /Times [ 0 5 100 { bl exch barwhen } for ] /Ease /linear
       /Color barcolor bl get >> >> instance
 } forall
-/runner /spinner << /Params << /Resolve ts tb sub /Color [0.4 0.85 0.55] >> >> instance
+% the release spins only while it goes out: from the Enter of ./deploy --prod to the banner
+/runner /spinner << /Params << /Resolve ts td sub /Color [0.4 0.85 0.55] >> >> instance
 
 % the dots entry keeps 22 units of room above and beside its grid for the glow; this grows a box
 % that fitted the bare grid (cw by ch) so the grid stays where the box put it, at the same size
@@ -208,6 +209,12 @@ ok  cli::help) def
 
 % ---- the picture ------------------------------------------------------------------------
 /colx 830 def  /colw 425 def
+/rbox [colx 137 add 30 150 150] def                                % the release spinner's box
+/idletrack { % alpha : the spinner's faint track, still, in its box (the entry's 120-unit square)
+  gsave rbox 0 get 75 add rbox 1 get 75 add translate 150 120 div dup scale
+    1 1 1 setrgbcolor 0.15 mul setalpha 10 setlinewidth newpath 0 0 44 0 360 arc stroke
+  grestore
+} def
 /caption { % (TEXT) y
   /cy exch def /ct exch def
   /Helvetica-Bold findfont 15 scalefont setfont
@@ -252,5 +259,7 @@ ok  cli::help) def
     << /Box [colx 215 colw 226] 320 172 glowroom /After /hold >> place
 
   (RELEASE) 188 caption
-  /runner << /At tb /Box [colx 137 add 30 150 150] /After /hold >> place
+  td td 0.3 add /quad-out tween /ru exch def                         % idle until the deploy, then it spins
+  ru 1 lt { 1 ru sub idletrack } if
+  ru 0 gt { ru { /runner << /At td /Box rbox /After /hold >> place } faded } if
 } def
