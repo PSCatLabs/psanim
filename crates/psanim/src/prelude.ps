@@ -1294,6 +1294,11 @@ end
         pr-h pr-j get add pr-o pr-j get add
         pr-d /sc-clip get
         pr-off pr-j get dup 0 ne { neg exch /delayed cvx 3 array astore cvx } { pop } ifelse
+        % a fitted first scene keeps the window the round before previewed it in
+        pr-wr pr-j 0 eq and {
+          pr-din pr-d /sc-hold get add pr-d /sc-dout get add /pr-e0 exch def
+          1 index pr-e0 ne { [ /now cvx pr-e0 4 -1 roll /timewindow cvx ] cvx } if
+        } if
         2 array astore
         pr-o pr-j get 0 gt { pr-o pr-j get pr-d /sc-kout get 2 array astore } if
       } for

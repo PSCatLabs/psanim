@@ -462,3 +462,35 @@ fn the_incoming_scenes_loop_matches_across_the_wrap() {
     // 0.02 s of a 6 s window is 1.2 degrees.
     assert!((after - before - 1.2).abs() < 0.01, "{before} then {after}");
 }
+
+#[test]
+fn a_fitted_first_scene_keeps_the_window_it_was_previewed_in() {
+    // Holds 3, 5 and 2 (c only on Sundays), a second of dissolve after each:
+    // the week's last round starts at 604798 with a, fitted to 2 s. The round
+    // before previewed a in its whole 5 s window, so its angle runs on.
+    let src = "/a { [ /a 1 turns ] == } def /b { } def /c { } def
+        /show [ [3 /a] [1 /dissolve] [5 /b] [1 /dissolve] [2 /c << /Days /sun >>] [1 /dissolve] ] << >> playlist
+        << /Size [20 10] /Duration /show componentduration /FPS 1 >> animation
+        /scene { /show << >> place } def";
+    let mut m = Movie::load(src, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    let angle = |m: &mut Movie, t: f64| -> f64 {
+        let out = printed(m, t);
+        let line = out
+            .lines()
+            .rfind(|l| l.starts_with("[/a"))
+            .unwrap_or_else(|| panic!("{out}"));
+        line.trim_matches(|c| c == '[' || c == ']')
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let before = angle(&mut m, 604_798.0 - 0.01);
+    let after = angle(&mut m, 604_798.0 + 0.01);
+    // 0.02 s of a 5 s window is 1.44 degrees.
+    assert!(
+        (after - before - 1.44).abs() < 0.01,
+        "{before} then {after}"
+    );
+}
