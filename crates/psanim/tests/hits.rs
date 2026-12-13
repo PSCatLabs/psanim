@@ -250,3 +250,28 @@ fn a_persistent_movies_scene_tags_nothing() {
         assert!(m.hits_at(20.0, 20.0).is_empty(), "frame {k}");
     }
 }
+
+#[test]
+fn a_cached_layer_first_drawn_in_a_moving_motion_still_tags_at_rest() {
+    // Codex, PR #653: a refused tag must still keep the body from the cache.
+    let mut m = load(&movie(
+        100,
+        50,
+        "/pkmotion use",
+        "0.5 [/rise 0.8] { (chrome) { 10 10 40 20 rp /ok hitregion fill } cachedlayer } enters",
+    ));
+    m.render_at(0.8).unwrap();
+    m.render_at(2.5).unwrap();
+    assert_eq!(m.hits_at(20.0, 20.0), ["ok"]);
+}
+
+#[test]
+fn a_fractional_pixel_size_maps_as_pscat_does() {
+    // Codex, PR #653: 101 by 50 at 0.1 is 10 by 5 pixels, not 10.1 by 5.
+    let mut m = load_scaled(
+        &movie(101, 50, "", "80 10 10 30 rp /ok hitregion fill"),
+        0.1,
+    );
+    m.render_at(0.0).unwrap();
+    assert_eq!(m.hits_at(80.5, 25.0), ["ok"]);
+}

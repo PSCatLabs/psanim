@@ -1475,9 +1475,11 @@ impl Movie {
             return Vec::new();
         }
         let (w, h) = self.interp.canvas_size();
-        let px = x * f64::from(w) / f64::from(self.meta.width.max(1));
-        let py =
-            (f64::from(self.meta.height) - y) * f64::from(h) / f64::from(self.meta.height.max(1));
+        // PSCat's own base transform: the scale asked for, y flipped at the
+        // canvas's pixel height (the rounded size would miss by a pixel).
+        let scale = self.ctx.borrow().px_scale;
+        let px = x * scale;
+        let py = f64::from(h) - y * scale;
         if px < 0.0 || py < 0.0 || px >= f64::from(w) || py >= f64::from(h) {
             return Vec::new();
         }

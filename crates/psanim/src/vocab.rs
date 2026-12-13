@@ -1097,16 +1097,16 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // in a persistent movie's scene, which runs once a tick, not once a
     // frame: its regions would pile up over the ticks a frame catches up
     // on, and be gone from a second frame at the same tick (its overlay,
-    // run each frame, tags). A tag is counted, so a `cachedlayer` body
-    // that tags is not kept.
+    // run each frame, tags). Every try is counted, so a `cachedlayer` body
+    // that tries is not kept.
     reg(interp, ctx, ".hittag", |i, ctx| {
         let mut c = ctx.borrow_mut();
         let placed = c.poses.is_empty()
             && c.planes.is_empty()
             && !matches!(c.canvas, crate::ctx::Canvas::Kept);
-        if placed {
-            c.hit_tags += 1;
-        }
+        // Counted even when refused: a `cachedlayer` first drawn inside a
+        // moving motion must not be kept, or at rest it would tag nothing.
+        c.hit_tags += 1;
         drop(c);
         i.push_bool(placed);
         Ok(())
