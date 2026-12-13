@@ -50,7 +50,7 @@
 /Repeat true param dup type /booleantype ne { 0 ne } if /dorepeat exch def  % start the list again at the end
 /Cell null param dup null ne /hascell exch def /cellp exch def                                    % a procedure { col row -- level }: a pattern drawn under the text
 /text text0 null eq { hascell { () } { (PSANIM LED MATRIX) } ifelse } { text0 } ifelse def
-/Lower false param dup type /booleantype ne { 0 ne } if /lower exch def  % true: the 5-row font sets lower case as lower case (x-height 3 rows; a e o s and g j p q y take a row more above it, as the 7-row font's do), not as capitals
+/Lower false param dup type /booleantype ne { 0 ne } if /lower exch def  % true: the 5-row font sets lower case as lower case (x-height 3 rows; a c e o s and g j p q y take a row more above it, as the 7-row font's do), not as capitals
 /Font 0 param dup type /stringtype eq { dup 0 get 57 le { cvi } { cvn } ifelse } if dup type /nametype ne { cvi } if /fontov exch def % rows of the pixel font, 5 or 7 (0: by the grid), or a PSCat pixel face: /Diode7 or /Diode5
 /Clock [9 41] param aload pop cvi /cmin exch def cvi /chour exch def % the time /time shows when the sign starts: hour minute
 /ClockRate 4 param /crate exch def                                 % seconds for the /time clock to advance a minute
@@ -80,7 +80,7 @@ fontov type /nametype eq {
 /.lower5 [
   [ (a) (....) (.##.) (...#) (#.##) (.###) ]
   [ (b) (#..) (#..) (##.) (#.#) (##.) ]
-  [ (c) (...) (...) (.##) (#..) (.##) ]
+  [ (c) (....) (.###) (#...) (#...) (.###) ]
   [ (d) (..#) (..#) (.##) (#.#) (.##) ]
   [ (e) (...) (.#.) (###) (#..) (.##) ]
   [ (f) (.##) (#..) (##.) (#..) (#..) ]

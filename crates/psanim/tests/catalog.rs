@@ -654,10 +654,14 @@ fn the_five_row_font_has_lower_case_when_asked() {
         still("a", true),
         ["....", ".##.", "...#", "#.##", ".###"].map(|r| format!(".{r}.."))
     );
-    // a e o s are a row taller than the x-height; o is closed, not c.
+    // a c e o s are a row taller than the x-height; o is closed, not c; c is not e.
     assert_eq!(
         still("o", true),
         ["....", ".##.", "#..#", "#..#", ".##."].map(|r| format!(".{r}.."))
+    );
+    assert_eq!(
+        still("c", true),
+        ["....", ".###", "#...", "#...", ".###"].map(|r| format!(".{r}.."))
     );
     // Capitals and the 7-row font are as they were.
     assert_eq!(still("A", true), still("A", false));
