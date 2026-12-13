@@ -92,7 +92,7 @@ pub use error::{Error, Phase, TraceLine};
 pub use ops::TRANSITIONS;
 pub use param::{Param, ParamError};
 pub use reads::FrameReads;
-pub use signals::Signals;
+pub use signals::{Signals, TextTrack};
 pub use sound::{Sound, SoundOpts, Sounds};
 pub use vocab::{LIBRARIES, pixel_faces};
 

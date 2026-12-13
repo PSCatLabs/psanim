@@ -107,8 +107,9 @@ gives are in [audio.md](audio.md).
 
 Text goes as a text signal: `movie.set_text("now.playing", Some(title))`,
 read with `/now.playing (nothing playing) textsignal`, which gives the
-default until a host sets one (offline too) and after `set_text(name,
-None)`. It is cut to 256 bytes of UTF-8 at a character's boundary, and the
+default until one is set and after `set_text(name, None)`. Offline,
+`Signals::from_csv` reads a column headed `name$` as a text track, each
+text held until the next, and `set_text` replaces such a track. It is cut to 256 bytes of UTF-8 at a character's boundary, and the
 program only ever gets it as a string: nothing in it runs. A frame that
 reads it sleeps until it changes, as for a number. Text signals have names
 of their own: `/x signal` and `/x () textsignal` are two signals.

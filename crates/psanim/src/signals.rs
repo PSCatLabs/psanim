@@ -5,7 +5,8 @@
 //! file. An event track is a list of moments: beats, key presses, cues.
 //! A program reads them with `signal`, `sinceevent` and `eventcount`.
 //! A text signal is a short string a host sets (a name to show, a title
-//! now playing), read with `textsignal`: data, never run.
+//! now playing), read with `textsignal`: data, never run. A file can give
+//! one that changes with time, held from each of its times to the next.
 //!
 //! For an offline render the host loads them from data, so the render is
 //! reproducible. For a live host (the browser player) the host overwrites
@@ -68,6 +69,29 @@ impl Track {
     }
 }
 
+/// A text signal over time: `(time, text)` pairs in time order, each text
+/// held from its time until the next one's. Before the first there is no
+/// text, so `textsignal` gives its default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextTrack {
+    pub samples: Vec<(f64, String)>,
+}
+
+impl TextTrack {
+    /// A text signal that has one text at all times.
+    pub fn constant(text: &str) -> TextTrack {
+        TextTrack {
+            samples: vec![(f64::NEG_INFINITY, text.to_string())],
+        }
+    }
+
+    /// The text at time `t`: the latest sample at or before it, if any.
+    pub fn at(&self, t: f64) -> Option<&str> {
+        let i = self.samples.partition_point(|(st, _)| *st <= t);
+        i.checked_sub(1).map(|i| self.samples[i].1.as_str())
+    }
+}
+
 /// The signals and event tracks a movie can read, by name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Signals {
@@ -89,9 +113,10 @@ pub struct Signals {
     /// The `bandgains` band peaks so far; forgotten for a band whose
     /// readings change, and all of them when the level's do.
     pub(crate) peak_memo: crate::listen::PeakMemo,
-    /// The text signals, by name: each at most [`Signals::MAX_TEXT`] bytes
-    /// of UTF-8, read with `textsignal`.
-    pub texts: BTreeMap<String, String>,
+    /// The text signals, by name: each text at most [`Signals::MAX_TEXT`]
+    /// bytes of UTF-8, read with `textsignal`. A host's
+    /// [`Signals::set_text`] gives a constant; a CSV a track.
+    pub texts: BTreeMap<String, TextTrack>,
 }
 
 /// The oldest events of a live event track, no longer kept one by one.
@@ -117,6 +142,69 @@ fn prune<T>(v: &mut Vec<T>, cap: usize) -> std::vec::Drain<'_, T> {
 /// `audio.band.3`.
 pub fn bank_name(prefix: &str, k: usize) -> String {
     format!("{prefix}.{k}")
+}
+
+/// One cell of a CSV row, and whether it was quoted (`""` is the empty
+/// text, an empty bare cell is no value).
+struct Cell {
+    text: String,
+    quoted: bool,
+}
+
+impl Cell {
+    fn bare(text: &str) -> Cell {
+        Cell {
+            text: text.to_string(),
+            quoted: false,
+        }
+    }
+}
+
+/// Split a CSV row at its commas, a quoted cell (`"a, b"`, `""` for a quote
+/// inside) kept whole. Space around a cell is trimmed; inside the quotes it
+/// stays.
+fn split_quoted(line: &str) -> Result<Vec<Cell>, String> {
+    let mut cells = Vec::new();
+    let mut rest = line;
+    loop {
+        let lead = rest.trim_start();
+        if let Some(body) = lead.strip_prefix('"') {
+            let mut text = String::new();
+            let mut chars = body.char_indices();
+            let after = loop {
+                match chars.next() {
+                    None => return Err("a quoted cell has no closing quote".into()),
+                    Some((i, '"')) => {
+                        if body[i + 1..].starts_with('"') {
+                            text.push('"');
+                            chars.next();
+                        } else {
+                            break &body[i + 1..];
+                        }
+                    }
+                    Some((_, c)) => text.push(c),
+                }
+            };
+            cells.push(Cell { text, quoted: true });
+            let after = after.trim_start();
+            match after.strip_prefix(',') {
+                Some(r) => rest = r,
+                None if after.is_empty() => return Ok(cells),
+                None => return Err(format!("text after a quoted cell: '{after}'")),
+            }
+        } else {
+            match rest.split_once(',') {
+                Some((c, r)) => {
+                    cells.push(Cell::bare(c.trim()));
+                    rest = r;
+                }
+                None => {
+                    cells.push(Cell::bare(rest.trim()));
+                    return Ok(cells);
+                }
+            }
+        }
+    }
 }
 
 impl Signals {
@@ -316,11 +404,21 @@ impl Signals {
     /// Empty cells are skipped, so signals can be sampled at different
     /// times. A column whose header ends in `!` is an event track instead:
     /// every row with a non-empty cell in it is an event at that row's time.
+    /// A column whose header ends in `$` is a text signal: each non-empty
+    /// cell is its text from that row's time until the next one's (cut to
+    /// [`Signals::MAX_TEXT`] bytes), and before the first there is none.
+    /// In a file with a text column a cell may be quoted, `"Hello, world"`,
+    /// with `""` for a quote inside; `""` alone is the empty text. A file
+    /// with no text column is read as it always was: quotes mean nothing.
     ///
     /// ```
     /// let s = psanim::Signals::from_csv("t,level,beat!\n0,0.0,\n0.5,1.0,x\n1,0.5,\n").unwrap();
     /// assert_eq!(s.value("level", 0.25), Some(0.5));
     /// assert_eq!(s.last_event("beat", 0.75), (Some(0.25), 1));
+    /// let s = psanim::Signals::from_csv("t,title$\n1,Intro\n4,\"Act one, scene two\"\n").unwrap();
+    /// assert_eq!(s.text("title", 0.5), None);
+    /// assert_eq!(s.text("title", 2.0), Some("Intro"));
+    /// assert_eq!(s.text("title", 9.0), Some("Act one, scene two"));
     /// ```
     pub fn from_csv(text: &str) -> Result<Signals, String> {
         let mut lines = text
@@ -335,17 +433,33 @@ impl Signals {
         if header.len() < 2 {
             return Err("signal file needs a time column and at least one signal column".into());
         }
+        // Quotes mean something only in a file with a text column, so a file
+        // without one reads exactly as before text columns were added.
+        let quoted = header.iter().skip(1).any(|h| h.ends_with('$'));
         let mut out = Signals::default();
         for (n, line) in lines.enumerate() {
-            let cells: Vec<&str> = line.split(',').map(str::trim).collect();
+            let cells: Vec<Cell> = if quoted {
+                split_quoted(line).map_err(|e| format!("row {}: {e}", n + 2))?
+            } else {
+                line.split(',').map(|c| Cell::bare(c.trim())).collect()
+            };
             let t: f64 = cells[0]
+                .text
                 .parse()
-                .map_err(|_| format!("row {}: time '{}' is not a number", n + 2, cells[0]))?;
+                .map_err(|_| format!("row {}: time '{}' is not a number", n + 2, cells[0].text))?;
             for (name, cell) in header.iter().zip(&cells).skip(1) {
-                if cell.is_empty() {
+                // Empty is no value; `""` is the empty text in a text column.
+                if cell.text.is_empty() && !(cell.quoted && name.ends_with('$')) {
                     continue;
                 }
-                if let Some(event) = name.strip_suffix('!') {
+                let cell = &cell.text;
+                if let Some(text) = name.strip_suffix('$') {
+                    out.texts
+                        .entry(text.to_string())
+                        .or_default()
+                        .samples
+                        .push((t, Self::cut_text(cell).to_string()));
+                } else if let Some(event) = name.strip_suffix('!') {
                     out.events.entry(event.to_string()).or_default().push(t);
                 } else {
                     let v: f64 = cell.parse().map_err(|_| {
@@ -364,6 +478,10 @@ impl Signals {
         }
         for events in out.events.values_mut() {
             events.sort_by(f64::total_cmp);
+        }
+        for track in out.texts.values_mut() {
+            // Stable: of two texts at one time, the later row's holds.
+            track.samples.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
         Ok(out)
     }
@@ -384,15 +502,25 @@ impl Signals {
 
     /// Set the text signal `name` to `text` (cut to [`Signals::MAX_TEXT`]
     /// bytes), or with `None` forget it, so `textsignal` gives its default.
+    /// It replaces a track the signal had (from a CSV), as [`Signals::set`]
+    /// does for a number.
     pub fn set_text(&mut self, name: &str, text: Option<&str>) {
         match text {
             Some(t) => {
                 let t = Self::cut_text(t);
                 match self.texts.get_mut(name) {
-                    Some(old) if old == t => {}
-                    Some(old) => t.clone_into(old),
+                    // A live host sets its texts before every frame: no
+                    // allocation when one has not changed.
+                    Some(old)
+                        if old.samples.len() == 1 && old.samples[0].0 == f64::NEG_INFINITY =>
+                    {
+                        if old.samples[0].1 != t {
+                            t.clone_into(&mut old.samples[0].1);
+                        }
+                    }
+                    Some(old) => *old = TextTrack::constant(t),
                     None => {
-                        self.texts.insert(name.to_string(), t.to_string());
+                        self.texts.insert(name.to_string(), TextTrack::constant(t));
                     }
                 }
             }
@@ -402,9 +530,9 @@ impl Signals {
         }
     }
 
-    /// The text signal `name`, if the host set it.
-    pub fn text(&self, name: &str) -> Option<&str> {
-        self.texts.get(name).map(String::as_str)
+    /// The text signal `name` at time `t`, if it has one then.
+    pub fn text(&self, name: &str, t: f64) -> Option<&str> {
+        self.texts.get(name).and_then(|tr| tr.at(t))
     }
 
     /// Merge `other` into this set; its entries replace same-named ones.
@@ -527,27 +655,155 @@ mod tests {
     #[test]
     fn a_text_signal_is_cut_at_a_character_and_can_be_forgotten() {
         let mut s = Signals::default();
-        assert_eq!(s.text("agents.label.0"), None);
+        assert_eq!(s.text("agents.label.0", 0.0), None);
         s.set_text("agents.label.0", Some("Find the feed code"));
-        assert_eq!(s.text("agents.label.0"), Some("Find the feed code"));
+        assert_eq!(s.text("agents.label.0", -1e9), Some("Find the feed code"));
         // 255 bytes of ASCII and a two-byte letter: the letter would end
         // past the cap, so it goes whole.
         let long = format!("{}é and more", "a".repeat(255));
         s.set_text("t", Some(&long));
-        assert_eq!(s.text("t"), Some("a".repeat(255).as_str()));
+        assert_eq!(s.text("t", 0.0), Some("a".repeat(255).as_str()));
         let exact = "é".repeat(128);
         s.set_text("t", Some(&exact));
-        assert_eq!(s.text("t").map(str::len), Some(256));
+        assert_eq!(s.text("t", 0.0).map(str::len), Some(256));
         s.set_text("t", Some(""));
-        assert_eq!(s.text("t"), Some(""));
+        assert_eq!(s.text("t", 0.0), Some(""));
         s.set_text("t", None);
-        assert_eq!(s.text("t"), None);
+        assert_eq!(s.text("t", 0.0), None);
         // A merge carries texts, and a number of the same name is another signal.
         let mut other = Signals::default();
         other.set_text("x", Some("one"));
         s.set("x", 2.0);
         s.extend(other);
-        assert_eq!((s.text("x"), s.value("x", 0.0)), (Some("one"), Some(2.0)));
+        assert_eq!(
+            (s.text("x", 0.0), s.value("x", 0.0)),
+            (Some("one"), Some(2.0))
+        );
+    }
+
+    #[test]
+    fn a_csv_text_column_holds_each_text_until_the_next() {
+        let s = Signals::from_csv(
+            "t, level, title$, beat!\n\
+             2, 1, \"Act one, scene two\" , x\n\
+             0, 0, , \n\
+             1, , Intro,\n\
+             3, , \"\",\n\
+             4, , \"say \"\"hi\"\"\",\n\
+             5, , bare \"quotes\" stay,\n",
+        )
+        .unwrap();
+        // Before the first text there is none: `textsignal` gives its default.
+        assert_eq!(s.text("title", 0.5), None);
+        assert_eq!(s.text("title", 1.0), Some("Intro"));
+        assert_eq!(s.text("title", 2.5), Some("Act one, scene two"));
+        assert_eq!(s.text("title", 3.0), Some(""), "a quoted empty cell");
+        assert_eq!(s.text("title", 4.0), Some("say \"hi\""));
+        assert_eq!(s.text("title", 1e9), Some("bare \"quotes\" stay"));
+        // The other columns read as ever, the comma inside quotes no column.
+        assert_eq!(s.value("level", 1.5), Some(0.75));
+        assert_eq!(s.last_event("beat", 9.0), (Some(7.0), 1));
+        // A text is cut as a host's is.
+        let long = format!("t,x$\n0,{}é\n", "a".repeat(255));
+        let s = Signals::from_csv(&long).unwrap();
+        assert_eq!(s.text("x", 0.0).map(str::len), Some(255));
+        // A host's text replaces the file's track.
+        let mut s = Signals::from_csv("t,title$\n1,Intro\n").unwrap();
+        s.set_text("title", Some("Live"));
+        assert_eq!(s.text("title", 0.0), Some("Live"));
+        s.set_text("title", None);
+        assert_eq!(s.text("title", 5.0), None);
+        // Quotes that do not close, or text after them, name the row.
+        let e = Signals::from_csv("t,x$\n0,\"open\n").unwrap_err();
+        assert!(e.contains("row 2") && e.contains("closing quote"), "{e}");
+        let e = Signals::from_csv("t,x$\n0,a\n1,\"b\"c\n").unwrap_err();
+        assert!(e.contains("row 3") && e.contains("'c'"), "{e}");
+    }
+
+    /// The parser as it was before text columns: a file without one must
+    /// read exactly as it did, errors included.
+    fn from_csv_before_texts(text: &str) -> Result<Signals, String> {
+        let mut lines = text
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+        let header: Vec<&str> = lines
+            .next()
+            .ok_or("signal file is empty")?
+            .split(',')
+            .map(str::trim)
+            .collect();
+        if header.len() < 2 {
+            return Err("signal file needs a time column and at least one signal column".into());
+        }
+        let mut out = Signals::default();
+        for (n, line) in lines.enumerate() {
+            let cells: Vec<&str> = line.split(',').map(str::trim).collect();
+            let t: f64 = cells[0]
+                .parse()
+                .map_err(|_| format!("row {}: time '{}' is not a number", n + 2, cells[0]))?;
+            for (name, cell) in header.iter().zip(&cells).skip(1) {
+                if cell.is_empty() {
+                    continue;
+                }
+                if let Some(event) = name.strip_suffix('!') {
+                    out.events.entry(event.to_string()).or_default().push(t);
+                } else {
+                    let v: f64 = cell.parse().map_err(|_| {
+                        format!("row {}: '{cell}' in column '{name}' is not a number", n + 2)
+                    })?;
+                    out.tracks
+                        .entry(name.to_string())
+                        .or_default()
+                        .samples
+                        .push((t, v));
+                }
+            }
+        }
+        for track in out.tracks.values_mut() {
+            track.samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        for events in out.events.values_mut() {
+            events.sort_by(f64::total_cmp);
+        }
+        Ok(out)
+    }
+
+    #[test]
+    fn a_csv_without_a_text_column_reads_as_before() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let mut inputs: Vec<String> = [
+            "gallery/buildfarm/day.csv",
+            "gallery/catching-up/life-expectancy.csv",
+            "widgets/abyss-session.csv",
+            "widgets/pachinko-session.csv",
+            "widgets/visualizers/fixture/music.csv",
+        ]
+        .iter()
+        .map(|f| std::fs::read_to_string(format!("{root}/{f}")).unwrap())
+        .collect();
+        for odd in [
+            "",
+            "t\n0\n",
+            "t,a\n0,1\nx,2\n",
+            "t,a\n0,one\n",
+            "t, a, b\n2, 4,\n0, 0, 7\n# comment\n1, , 9\n",
+            // Quotes in a file with no text column mean nothing.
+            "t,beat!\n0,\"x,y\"\n1,\"\n",
+            "t,a\n0,\"1\"\n",
+            "t,a,b!\n0,1,\"\"\n\"1\",2,x\n",
+            "t,a\n0,1,2,3\n1\n",
+            "t,a$b,c!d\n0,1,x\n",
+        ] {
+            inputs.push(odd.to_string());
+        }
+        for text in &inputs {
+            assert_eq!(
+                Signals::from_csv(text),
+                from_csv_before_texts(text),
+                "{}",
+                &text[..text.len().min(80)]
+            );
+        }
     }
 
     #[test]
