@@ -119,7 +119,12 @@
     gsave
     kind /sweep eq { cd aload pop /xb exch def /xa exch def
       /x0 u0 xa xb between snap def /x1 u1 xa xb between snap def
-      x1 x0 gt { x0 0 x1 x0 sub 720 rectclip seed srand body } if } if
+      % the front is ragged, by a noise fixed to the paper: each sliver's
+      % straight edges are on whole pixels and every sliver of a stroke
+      % moves them alike, so the slivers still tile without a seam
+      x1 x0 gt { x0 12 sub 0 x1 x0 sub 24 add 720 rectclip
+        newpath x0 0 moveto x1 0 lineto x1 720 lineto x0 720 lineto closepath
+        << /Ragged 10 /Seed seed >> { seed srand body } softclip } if } if
     kind /soak eq { /npass cd 0 get def
       /pass u1 npass mul 0.5 add floor def
       pass u0 npass mul 0.5 add floor gt { seed pass cvi add srand body } if } if

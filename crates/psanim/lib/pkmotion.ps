@@ -20,8 +20,8 @@
 
 % Your own motions: a procedure that takes u and returns a dictionary with
 % any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's
-% own size) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] /mask bool
-% /pivot [fx fy].   motions /sink { 1 exch sub -30 mul /dy exch 2 array astore cvx exec ... } put
+% own size) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] /feather
+% (canvas units: a wipe's edge fades over it) /mask bool /pivot [fx fy].   motions /sink { 1 exch sub -30 mul /dy exch 2 array astore cvx exec ... } put
 /motions 16 dict def
 
 % - .motionclip -   note the clip in force, for the moving layer just

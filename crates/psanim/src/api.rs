@@ -557,6 +557,12 @@ pub const API: &[ApiEntry] = &[
     ),
     e(
         "layer",
+        "softclip",
+        "spec proc  softclip  -",
+        "Draw proc through the current path, as a clip would, but with a soft or ragged edge; the path is used up, as `fill` uses it. spec is a feather, the width in canvas units over which the edge goes from nothing to full (centred on the path), or << /Feather f /Ragged r /Seed n /Outside bool >>: /Ragged moves the edge by up to r canvas units by a noise fixed to the canvas (a brush or paper edge; with no feather it stays whole pixels, so slivers revealed one after another meet without a seam), /Outside keeps what lies outside the path instead. A feathered spotlight, a wash front, a vignette by hand. proc is drawn inside the clip in force. Not inside a PSCat begingroup (groupnesting): put the group inside proc.",
+    ),
+    e(
+        "layer",
         "glowing",
         "radius strength proc  glowing  -",
         "Draw proc with a halo of light. Try 8 1 for solid shapes, 24 1.6 for thin strokes. The radius is in canvas units whatever the CTM, like blurred's (`unitscale` converts). The halo stays inside the clip in force when it begins. Not inside a PSCat begingroup (groupnesting): put the group inside proc.",
@@ -697,7 +703,7 @@ pub const API: &[ApiEntry] = &[
         "reel",
         "reel",
         "[ [dur proc] [dur /transition] [dur proc] ... ]  reel  -",
-        "Play clips in order with transitions between them. A transition overlaps the end of the clip before it and the start of the clip after it, so it is no longer than either, and a clip lasts at least the transitions into and out of it together. Transitions: /cut /dissolve /dip /wipe-left /wipe-right /wipe-up /wipe-down /iris /push-left /push-right /zoom. Under /dissolve, the wipes and /iris the incoming clip is drawn over the outgoing one, which is not faded: each clip must paint its own ground (`ground`, `backdrop`), or what the incoming clip does not cover stays at full strength through the transition and vanishes at its end. /cut, /dip, /push-left, /push-right and /zoom also work with clips that draw only their own subject over whatever the scene drew before the reel.",
+        "Play clips in order with transitions between them. A transition overlaps the end of the clip before it and the start of the clip after it, so it is no longer than either, and a clip lasts at least the transitions into and out of it together. Transitions: /cut /dissolve /dip /wipe-left /wipe-right /wipe-up /wipe-down /softwipe-left /softwipe-right /softwipe-up /softwipe-down (the wipes with a feathered edge) /iris /push-left /push-right /zoom. Under /dissolve, the wipes and /iris the incoming clip is drawn over the outgoing one, which is not faded: each clip must paint its own ground (`ground`, `backdrop`), or what the incoming clip does not cover stays at full strength through the transition and vanishes at its end. /cut, /dip, /push-left, /push-right and /zoom also work with clips that draw only their own subject over whatever the scene drew before the reel.",
     ),
     e(
         "reel",
@@ -1327,8 +1333,8 @@ pub const API: &[ApiEntry] = &[
     e(
         "pkstage",
         "spotlight",
-        "box-or-boxes amount  spotlight  -",
-        "Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright.",
+        "box-or-boxes amount-or-dict  spotlight  -",
+        "Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright. For a soft edge round the boxes give << /Amount a /Feather f >> (canvas units; /Ragged r and /Seed n as for `softclip`); overlapping boxes then join.",
     ),
     e(
         "pkmotion",
@@ -1388,7 +1394,7 @@ pub const API: &[ApiEntry] = &[
         "pkmotion",
         "motions",
         "-  motions  dict",
-        "Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.",
+        "Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /feather (canvas units over which a wipe's edge fades: `<< /wipe [0 0 u 1] /feather 40 >>` is a soft wipe, gone at 0 and whole at 1) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.",
     ),
     e(
         "pkmotion",

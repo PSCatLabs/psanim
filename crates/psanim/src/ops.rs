@@ -851,6 +851,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     crate::physics::install(interp, ctx);
     crate::sound::install(interp, ctx);
     crate::layercache::install(interp, ctx);
+    crate::soft::install(interp, ctx);
     // --- declaration ----------------------------------------------------
     reg(interp, ctx, ".animation", |i, ctx| {
         let decl = i.pop_value()?;
@@ -2772,6 +2773,10 @@ pub const TRANSITIONS: &[&str] = &[
     "wipe-right",
     "wipe-up",
     "wipe-down",
+    "softwipe-left",
+    "softwipe-right",
+    "softwipe-up",
+    "softwipe-down",
     "iris",
     "push-left",
     "push-right",
