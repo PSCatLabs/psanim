@@ -111,7 +111,8 @@ INPUTS
   --param NAME=VALUE  a value for the program's `param` (repeatable): a number,
                       text, or a literal [1 2 3], /name, << /K v >>, (text)
   --signals FILE.csv  signals and events for `signal` / `sinceevent` (repeatable)
-  --audio FILE        a soundtrack to mux into an .mp4 (AAC) or .webm (Opus)  (render)
+  --audio FILE        a soundtrack to mux into an .mp4 (AAC), .webm (Opus),
+                      ProRes (PCM) or FFV1 (FLAC)                           (render)
   --audio-offset S    the movie time at which the soundtrack's first sample plays
                       (default 0; negative skips into the file)            (render)
 

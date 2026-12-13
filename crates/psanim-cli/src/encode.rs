@@ -50,7 +50,7 @@ impl Format {
             Some("webp") => Ok(Format::WebP),
             None => Ok(Format::PngSequence),
             Some(other) => Err(format!(
-                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, .apng, .webp, a directory name for a PNG sequence, or --format"
+                "cannot tell the output format from '.{other}': use .mp4, .webm, .gif, .apng, .webp, a directory name for a PNG sequence, or --format (ffv1 for an .mkv)"
             )),
         }
     }
@@ -169,7 +169,7 @@ pub struct GifStyle {
 pub const GIF_COLORS: std::ops::RangeInclusive<u32> = 2..=256;
 
 /// A way to dither a GIF's frames onto its palette: ffmpeg's paletteuse
-/// modes, all of them in ffmpeg 2.6 and later.
+/// modes but atkinson, which older ffmpegs lack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dither {
     None,
@@ -1335,11 +1335,6 @@ mod tests {
     /// keep alpha ask for a pixel format with alpha.
     #[test]
     fn the_new_formats_name_their_muxer_and_keep_alpha() {
-        let shape = FrameShape {
-            width: 63,
-            height: 47,
-            fps: 30.0,
-        };
         for (format, muxer, pix, alpha) in [
             (Format::WebMAlpha, "webm", "yuva420p", true),
             (Format::ProRes, "mov", "yuv422p10le", false),

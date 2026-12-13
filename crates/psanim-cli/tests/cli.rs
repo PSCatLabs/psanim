@@ -684,6 +684,25 @@ fn render_mixes_the_sounds_a_step_makes_once_each_where_they_play() {
     for (name, extra, want, catchup) in [
         ("clicks.mp4", &[][..], &[0.0, 0.75, 1.5, 2.25][..], 0),
         ("clicks.webm", &[][..], &[0.0, 0.75, 1.5, 2.25][..], 0),
+        // ProRes takes the mix as PCM, FFV1 as FLAC (#24).
+        (
+            "clicks.mov",
+            &["--format", "prores"][..],
+            &[0.0, 0.75, 1.5, 2.25][..],
+            0,
+        ),
+        (
+            "clicks.4444.mov",
+            &["--format", "prores4444"][..],
+            &[0.0, 0.75, 1.5, 2.25][..],
+            0,
+        ),
+        (
+            "clicks.mkv",
+            &["--format", "ffv1"][..],
+            &[0.0, 0.75, 1.5, 2.25][..],
+            0,
+        ),
         ("clicks_from.mp4", &["--from", "1"][..], &[0.5, 1.25][..], 2),
     ] {
         let (out, r) = render(name, extra);

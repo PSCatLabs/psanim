@@ -127,7 +127,7 @@ psanim render film.ps -o film.mp4 --poster poster.png --poster-at 12 \
 ### A soundtrack
 
 `render --audio FILE` muxes a sound file into the video: AAC in an MP4,
-Opus in a WebM. The input is any file ffmpeg can decode; WAV and Ogg
+Opus in a WebM, 16-bit PCM in ProRes, FLAC in FFV1. The input is any file ffmpeg can decode; WAV and Ogg
 Opus are the ones run. `ffprobe`, which comes with ffmpeg, reads its
 length before the render starts, so a file that holds no audio fails at
 once (exit 2; a missing ffprobe is exit 3, like a missing ffmpeg).
@@ -150,8 +150,8 @@ psanim render film.ps --audio song.wav --from 10 --to 20 -o part.mp4     # 10 s 
 - A GIF, APNG, WebP or a PNG sequence has no sound: `--audio` prints a
   warning and the frames are written anyway. ProRes takes it as 16-bit
   PCM, FFV1 as FLAC.
-- With `--json` the result has `"audio"`: the file, `"codec"` (`aac` or
-  `opus`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
+- With `--json` the result has `"audio"`: the file, `"codec"` (`aac`,
+  `opus`, `pcm_s16le` or `flac`), `"offset"`, `"start"` and `"seconds"` (the span, in movie
   time), the file's own `"source_seconds"`, and `"cut"` (whether it ran
   past the end and was faded). It is `null` without a soundtrack.
 
@@ -167,9 +167,9 @@ passes to the MP4 render; Fresh is the first.
 
 A simulation's `step` (or a persistent movie's scene) can say `sound`
 (`docs/audio.md`, "Sound out"): a ball lands, a pin is struck. `render`
-mixes those sounds into the film's sound, with no flag: an MP4 or WebM of
-a movie that sounds has a stereo track at 48 kHz (AAC or Opus, as for
-`--audio`). A movie that makes no sound renders exactly as before.
+mixes those sounds into the film's sound, with no flag: an MP4, WebM,
+ProRes or FFV1 of a movie that sounds has a stereo track at 48 kHz (the
+codec as for `--audio`). A movie that makes no sound renders exactly as before.
 
 ```postscript
 %!PS
@@ -321,7 +321,9 @@ and each frame is dithered onto it (`paletteuse`). Two options change
 that, for a GIF only (on another format they are a usage error, exit 2):
 
 - `--gif-colors N`: the palette's size, 2 to 256 (default 256). Fewer
-  colours make a smaller file and coarser gradients.
+  colours make coarser gradients, and with error diffusion not always a
+  smaller file (`taiji` below grows): pair a small palette with `bayer`
+  or `none`.
 - `--gif-dither D`: `sierra2_4a` (the default), `none`, `bayer` (an
   ordered pattern; `bayer:0` to `bayer:5` sets its scale, ffmpeg's
   default 2, 0 the strongest crosshatch), `floyd_steinberg`, `sierra2`,
@@ -340,9 +342,8 @@ pixel moves keeps most of its size. Measured with ffmpeg 9.0.2 on macOS,
 | `orrery` | 30.4 MB | 23.1 MB | 27.1 MB | 19.2 MB | 15.9 MB |
 | `taiji` | 7.3 MB | 8.6 MB | 7.2 MB | 5.4 MB | 4.5 MB |
 
-The gallery's GIFs run from 0.2 to 45 MB mostly because of how long a
-film is and how much of each frame moves, not the palette: these options
-take a third to a half off a large one, not a factor of ten. A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+On these two films the options took a third to a half off at most, not
+a factor of ten; the gallery keeps its GIF settings. A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other

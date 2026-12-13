@@ -1710,8 +1710,8 @@ fn start_render(server: &Arc<Server>, args: &Value) -> Result<Value, ToolError> 
         ]
         .concat(),
     )?;
-    let raw =
-        opt_str(args, "out_path")?.ok_or("start_render needs an out_path (.mp4, .webm or .gif)")?;
+    let raw = opt_str(args, "out_path")?
+        .ok_or("start_render needs an out_path (.mp4, .webm, .gif, .apng, .webp, .mov or .mkv)")?;
     let dest = confine_write(cfg, raw, &RENDER_EXTS)?;
     let format = opt_str(args, "format")?;
     match format {
