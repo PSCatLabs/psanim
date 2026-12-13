@@ -316,6 +316,70 @@ fn param_literals_are_values_and_bad_ones_usage_errors() {
     }
 }
 
+/// `--text NAME=VALUE` sets a text signal for render, check and sheet,
+/// over a `--signals` file's text column of the same name (#564).
+#[test]
+fn text_flag_and_csv_text_columns_reach_textsignal() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let ps = movie(
+        "text_flag",
+        &format!(
+            "{HEAD}/scene {{ /title (none) textsignal print (|) print
+                             /caption (none) textsignal print (;) print }} def"
+        ),
+    );
+    let csv = dir.join("text_flag.csv");
+    std::fs::write(
+        &csv,
+        "t,title$,caption$\n0,from the file,\"one, two\"\n0.5,,\"\"\n",
+    )
+    .unwrap();
+    for (command, frames) in [
+        ("render", &["--fps", "4"][..]),
+        ("sheet", &["--fps", "4", "--frame", "0,1,2,3"][..]),
+        ("check", &["--fps", "4"][..]),
+    ] {
+        let ext = if command == "render" { "gif" } else { "png" };
+        let out = Command::new(env!("CARGO_BIN_EXE_psanim"))
+            .arg(command)
+            .arg(&ps)
+            .args(frames)
+            .arg("--signals")
+            .arg(&csv)
+            .args(["--text", "title=Hello, world=1", "--json", "-o"])
+            .arg(dir.join(format!("text_flag_{command}.{ext}")))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let r: serde_json::Value = serde_json::from_str(text.lines().last().unwrap_or(""))
+            .unwrap_or_else(|e| panic!("{command}: {e}: {text}"));
+        assert_eq!(r["ok"], true, "{command}: {r}");
+        let printed = r["printed"].as_str().unwrap();
+        // The flag wins over the file's column; the file's other column
+        // changes at 0.5 s to the empty text.
+        assert!(
+            printed.contains("Hello, world=1|one, two;Hello, world=1|one, two;")
+                && printed.contains("Hello, world=1|;"),
+            "{command}: {printed}"
+        );
+        assert!(!printed.contains("from the file"), "{command}: {printed}");
+    }
+    // Without a name, or without `=`, it is a usage error.
+    for bad in ["=x", "title"] {
+        let (code, r, _) = run_raw(&[
+            "info".as_ref(),
+            ps.as_os_str(),
+            "--text".as_ref(),
+            bad.as_ref(),
+        ]);
+        assert_eq!(
+            (code, &r["error"]["kind"]),
+            (2, &serde_json::json!("usage")),
+            "{bad}: {r}"
+        );
+    }
+}
+
 #[test]
 fn a_seam_of_a_one_frame_movie_shows_that_frame() {
     let ps = movie(

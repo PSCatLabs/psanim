@@ -74,8 +74,16 @@ not UTF-8. Text that starts with one of those characters is written as a
 string: `--param 'Path=(/tmp/a.png)'`. A literal may be up to 1 MiB, nest
 32 deep and hold 100 000 values.
 `--signals FILE.csv` (repeatable) for `signal`, `sinceevent`,
-`eventcount`. The CSV's first column is time; other columns are signals;
-a header ending in `!` is an event track. `--audio FILE` and
+`eventcount` and `textsignal`. The CSV's first column is time; other
+columns are signals; a header ending in `!` is an event track; a header
+ending in `$` is a text signal, each cell's text held from its row's time
+until the next (before the first, `textsignal` gives its default). In a
+file with a text column a cell may be quoted, `"Act one, scene two"`,
+with `""` for a quote inside and `""` alone for the empty text; in a file
+without one, quotes are characters like any other. `--text NAME=VALUE`
+(repeatable) sets a text signal for the whole movie, over a CSV's of the
+same name: `--text 'now.playing=Maple Leaf Rag'`. A text is cut to 256
+bytes of UTF-8. `--audio FILE` and
 `--audio-offset S` give `render` a soundtrack ("A soundtrack", below).
 
 ## Output
