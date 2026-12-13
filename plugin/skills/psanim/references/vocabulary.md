@@ -6,7 +6,7 @@ Stack effects read left to right, topmost operand last, as in the PostScript Lan
 
 Easings (for `ease`, `tween`, `keyframes`): linear smooth smoother quad-in quad-out quad-inout cubic-in cubic-out cubic-inout quart-in quart-out quart-inout quint-in quint-out quint-inout sine-in sine-out sine-inout expo-in expo-out expo-inout circ-in circ-out circ-inout back-in back-out back-inout elastic-in elastic-out elastic-inout bounce-in bounce-out bounce-inout spring hold
 
-Transitions (for `reel` and `storyboard`): cut dissolve dip wipe-left wipe-right wipe-up wipe-down iris push-left push-right zoom
+Transitions (for `reel` and `storyboard`): cut dissolve dip wipe-left wipe-right wipe-up wipe-down softwipe-left softwipe-right softwipe-up softwipe-down iris push-left push-right zoom
 
 ## Declaring the movie
 
@@ -566,6 +566,12 @@ Draw proc as a group composited with a blend mode. Inside a PSCat begingroup, /n
 
 Draw proc out of focus, radius in canvas units whatever the CTM (multiply by `unitscale` for a blur that grows under a camera zoom). The blur stays inside the clip in force when it begins (a within box, a rectclip, any clip path). Not inside a PSCat begingroup (groupnesting): put the group inside proc.
 
+### `softclip`
+
+`spec proc  softclip  -`
+
+Draw proc through the current path, as a clip would, but with a soft or ragged edge; the path is used up, as `fill` uses it. spec is a feather, the width in canvas units over which the edge goes from nothing to full (centred on the path), or << /Feather f /Ragged r /Seed n /Outside bool >>: /Ragged moves the edge by up to r canvas units by a noise fixed to the canvas (a brush or paper edge; with no feather it stays whole pixels, so slivers revealed one after another meet without a seam), /Outside keeps what lies outside the path instead. A feathered spotlight, a wash front, a vignette by hand. proc is drawn inside the clip in force. Not inside a PSCat begingroup (groupnesting): put the group inside proc.
+
 ### `glowing`
 
 `radius strength proc  glowing  -`
@@ -780,7 +786,7 @@ A line diff as data: an array of [ /same|/del|/add (line) oldindex newindex ] ro
 
 `[ [dur proc] [dur /transition] [dur proc] ... ]  reel  -`
 
-Play clips in order with transitions between them. A transition overlaps the end of the clip before it and the start of the clip after it, so it is no longer than either, and a clip lasts at least the transitions into and out of it together. Transitions: /cut /dissolve /dip /wipe-left /wipe-right /wipe-up /wipe-down /iris /push-left /push-right /zoom. Under /dissolve, the wipes and /iris the incoming clip is drawn over the outgoing one, which is not faded: each clip must paint its own ground (`ground`, `backdrop`), or what the incoming clip does not cover stays at full strength through the transition and vanishes at its end. /cut, /dip, /push-left, /push-right and /zoom also work with clips that draw only their own subject over whatever the scene drew before the reel.
+Play clips in order with transitions between them. A transition overlaps the end of the clip before it and the start of the clip after it, so it is no longer than either, and a clip lasts at least the transitions into and out of it together. Transitions: /cut /dissolve /dip /wipe-left /wipe-right /wipe-up /wipe-down /softwipe-left /softwipe-right /softwipe-up /softwipe-down (the wipes with a feathered edge) /iris /push-left /push-right /zoom. Under /dissolve, the wipes and /iris the incoming clip is drawn over the outgoing one, which is not faded: each clip must paint its own ground (`ground`, `backdrop`), or what the incoming clip does not cover stays at full strength through the transition and vanishes at its end. /cut, /dip, /push-left, /push-right and /zoom also work with clips that draw only their own subject over whatever the scene drew before the reel.
 
 ### `reelduration`
 

@@ -201,6 +201,19 @@
 /blended { 3 1 roll .blendbegin { .groupfaded } { exec .layerend } ifelse } bind def % alpha /mode proc     ... with a blend mode
 /blurred { exch   .clipmask .blurbegin pop exec .layerend } bind def     % radius proc          draw proc out of focus
 /glowing { 3 1 roll .clipmask .glowbegin pop exec .layerend } bind def   % radius strength proc draw proc with a halo
+% spec proc softclip            draw proc through the current path (used up,
+%                               as `fill` uses it) with a soft edge: spec is
+%                               a feather in canvas units, or << /Feather f
+%                               /Ragged r /Seed n /Outside bool >>. /Ragged
+%                               moves the edge by up to r, by a noise fixed to
+%                               the canvas; /Outside keeps what lies outside
+%                               the path. The path is painted whatever clip is
+%                               in force; proc is drawn inside that clip (#32).
+/softclip {
+  exch .softbegin
+  gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
+  .softmask exec .softend
+} bind def
 % - unitscale s                 how many radius units (canvas units, or a placed
 %                               component's own) one unit of the current
 %                               coordinates spans: z under a camera of zoom z.
@@ -517,6 +530,40 @@
   6 -1 roll exec
   gsave rectclip exec grestore
 } bind def
+% A B u side .softwipe: A, then B through a feathered edge moving toward
+% side (/right /left /up /down), a tenth of the travel wide (#32). The edge
+% runs from a feather before the canvas to a feather past it. The mask is
+% painted on the canvas only, so while the edge is off it the mask is
+% faded in (k) or raised to whole (t) instead: no jump at either end.
+/.softwipe {
+  exch /smooth ease exch
+  8 dict begin
+    /.d exch def /.e exch def
+    /.l .d /right eq .d /left eq or { width } { height } ifelse def   % the travel
+    /.f .l 0.1 mul def
+    /.s .e .f 2 mul .l add mul .f sub def                             % the edge, from the start
+    /.k .s .f 2 div add .f 2 div 1 add div 0 1 clamp def               % on from a half feather off to 1 on
+    /.t .s .l 1 sub sub .f 2 div 1 add div 0 1 clamp def
+    /.s .s 1 .l 1 sub clamp def
+    .d /right eq { .f neg  .f neg  .s .f add  height .f 2 mul add } if
+    .d /left eq  { width .s sub  .f neg  .s .f add  height .f 2 mul add } if
+    .d /up eq    { .f neg  .f neg  width .f 2 mul add  .s .f add } if
+    .d /down eq  { .f neg  height .s sub  width .f 2 mul add  .s .f add } if
+    .f unitscale mul                                                  % softclip's feather is in canvas units
+    .k .t
+  end                                     % A B x y w h f k t
+  9 -1 roll exec                          % B x y w h f k t
+  exch 7 2 roll                           % B t k x y w h f
+  % softclip's own steps, with the mask painted at alpha k over a floor
+  % of t, so B is put down once whatever its own transparency
+  .softbegin                              % B t k x y w h
+  gsave initclip 1 setgray /Normal setblendmode
+    5 index setalpha clippath fill
+    newpath 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath
+    setalpha fill                         % B t
+  grestore newpath
+  pop .softmask exec .softend
+} bind def
 /transitions 16 dict def
 transitions begin
   /cut      { 0.5 lt { pop exec } { exch pop exec } ifelse } bind def
@@ -532,6 +579,11 @@ transitions begin
   /wipe-left  { /smooth ease width mul  dup width exch sub exch 0 exch height .wipe } bind def
   /wipe-up    { /smooth ease height mul 0 exch 0 exch width exch .wipe } bind def
   /wipe-down  { /smooth ease height mul dup height exch sub exch 0 3 1 roll width exch .wipe } bind def
+  % soft wipes: the same, through a feathered edge (#32).
+  /softwipe-right { /right .softwipe } bind def
+  /softwipe-left  { /left .softwipe } bind def
+  /softwipe-up    { /up .softwipe } bind def
+  /softwipe-down  { /down .softwipe } bind def
   % iris: B opens as a growing circle from the centre.
   /iris {
     /cubic-inout ease

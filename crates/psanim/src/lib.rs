@@ -79,6 +79,7 @@ mod reads;
 pub mod render;
 pub mod sheet;
 pub mod signals;
+mod soft;
 pub mod sound;
 pub mod terminal;
 mod vocab;

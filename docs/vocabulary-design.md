@@ -564,3 +564,36 @@ receive a dictionary to `begin` (the rule above); a skin as a list of
 draw calls the game orders itself (the order is where the default look
 lives, and a game that needs another can replace a slot); a reel strip
 of any number of reels (three is what the reach logic means).
+
+## Soft and ragged edges (added for #32)
+
+A clip cuts hard, and every reveal built on one (`spotlight`, the wipes,
+a wash shown behind a moving rectangle) read as a scanner. One native
+answers all of them: `spec proc softclip` paints the current path on a
+layer of its own (under `initclip`, so an outer clip is not feathered),
+keeps its coverage as a mask, softens it, and puts the body's layer down
+through it. The body runs as `blurred`'s does: operands taken first, no
+dictionary open, refused inside a PSCat group.
+
+- **Feather** is a blur of the mask (three box passes), so the ramp is
+  centred on the path: a half at the edge.
+- **Ragged** reads the mask at a displaced point rather than
+  thresholding it, so it is pointwise: masks that tile the canvas still
+  tile once each is moved. With no feather a mask of whole pixels stays
+  whole pixels, which is what lets a persistent canvas reveal a wash in
+  slivers (Heron) without a seam. A threshold would erase a thin sliver.
+- **The noise is fixed to the canvas** (integer hashing, plain
+  arithmetic, so native and wasm agree), and separable: the shift
+  across depends on the row only, the shift down on the column only. An
+  upright or level front then keeps its shape as it travels; a 2-D
+  noise made the edge crawl, which a blind review caught.
+- A motion's wipe does not need the mask: `/feather` is an analytic ramp
+  in the placement, over the box widened by the feather, so the wipe is
+  gone at 0 and whole at 1 and the rest pose is drawn directly as
+  before. `spotlight` takes a dictionary instead of a number for its
+  soft form, and the soft wipes are new transitions, so every existing
+  film renders byte for byte as it did.
+
+Rejected: new built-in motions (`motionnames` feeds a catalogue page laid
+out for the current count), and feathering the clip in force (it would
+feather the frame a film is clipped to as well).

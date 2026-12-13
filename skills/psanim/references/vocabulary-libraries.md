@@ -188,9 +188,9 @@ Fill the canvas (or the enclosing `within` box) with the theme's background colo
 
 ### `spotlight`
 
-`box-or-boxes amount  spotlight  -`
+`box-or-boxes amount-or-dict  spotlight  -`
 
-Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright.
+Wash everything drawn so far, except the box (or an array of boxes), toward the theme's ground colour by amount 0..1 (darker on a dark theme, paler on a light one): directs the eye to one part of a busy picture. Animate the amount; draw afterwards anything that should stay bright. For a soft edge round the boxes give << /Amount a /Feather f >> (canvas units; /Ragged r and /Seed n as for `softclip`); overlapping boxes then join.
 
 ## pkmotion: entrances, exits, emphasis
 
@@ -254,7 +254,7 @@ A until t, B from t: A leaves by the motion (gone at t) and B enters by it. One 
 
 `-  motions  dict`
 
-Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.
+Your own motions: put a procedure there that takes u and returns a dictionary of any of /dx /dy (canvas units) /dxrel /dyrel (multiples of the drawing's own width and height) /scale /sx /sy /rotate /alpha /blur /wipe [l b r t] (the part of its box shown) /feather (canvas units over which a wipe's edge fades: `<< /wipe [0 0 u 1] /feather 40 >>` is a soft wipe, gone at 0 and whole at 1) /mask (clip to its resting box) /pivot [fx fy]. Then use its name wherever a motion goes.
 
 ### `motionnames`
 

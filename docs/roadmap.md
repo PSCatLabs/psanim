@@ -163,8 +163,11 @@ agent with the report it came from (summarised in
    parts of one fraction move together); colour per term inside a run
    list (today a term is marked by drawing over its `runbox`); and
    pairing a term with two (one 3 becoming two halves).
-3. **Soft and ragged reveals**: a feathered or noisy edge for `spotlight`,
-   wipes and wash fronts, which now cut hard.
+3. **Soft and ragged reveals**: done in 0.3.0 (#32): `softclip`, a
+   motion's `/feather`, `spotlight`'s dictionary form and the
+   `/softwipe-*` transitions. Still missing: a front whose progress
+   varies along its length (a stroke, not a band), and a pooled, darker
+   wet edge.
 4. **Typography**: tracking as an option of `kinetic` and as a motion
    ("tracks out"); text fitted by cap height with the box it ends up in
    returned; a flow layout (stack lines top-down with gaps) so fitted
