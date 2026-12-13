@@ -444,22 +444,35 @@ test("a loop going round clears the hit.NAME tracks, even one whose answer came 
     // The next round clears every track used, hit.ok among them.
     await run(1.1, 1.2);
     assert.ok(worker.posted.some((d) => d.type === "clear" && d.name === "hit.ok"), "cleared as the loop went round");
-    // A press answered only after the loop went round: its event is cleared.
-    worker.posted.length = 0;
+    const clears = (name) => worker.posted.filter((d) => d.type === "clear" && d.name === name).length;
+    // A press answered only after the loop went round, on a region not
+    // pressed before: the round's clear did not know its track, so the
+    // answer clears it.
+    worker.hits = () => ["new"];
     worker.holds = (d) => d.type === "hits";
     w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
     await settle();
     await run(2.1, 2.2);
-    const before = worker.posted.filter((d) => d.type === "clear" && d.name === "hit.ok").length;
+    assert.equal(clears("hit.new"), 0);
     worker.release();
     await settle();
-    const after = worker.posted.filter((d) => d.type === "clear" && d.name === "hit.ok").length;
-    assert.equal(after, before + 1, "the late answer's track is cleared once more");
-    // One answered in the same round is not.
+    assert.equal(clears("hit.new"), 1, "the late answer's new track is cleared");
+    // The same on a track the widget had: the round's own clear, posted
+    // after the press, took its event, so the answer clears nothing more
+    // (a press in the new round may be on that track already).
+    worker.hits = () => ["ok"];
+    w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
+    await settle();
+    await run(3.1, 3.2);
+    const okBefore = clears("hit.ok");
+    worker.release();
+    await settle();
+    assert.equal(clears("hit.ok"), okBefore);
+    // One answered in the same round clears nothing either.
     worker.holds = () => false;
     w.fire("pointerdown", { clientX: 0.2, clientY: 0.3 });
     await settle();
-    assert.equal(worker.posted.filter((d) => d.type === "clear" && d.name === "hit.ok").length, after);
+    assert.equal(clears("hit.ok"), okBefore);
   } finally {
     w.disconnectedCallback();
   }

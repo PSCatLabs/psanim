@@ -305,12 +305,15 @@ export class PsAnimWidget extends HTMLElement {
     driver.hits(x, y, t).then((names) => {
       if (generation !== this.generation || driver !== this.driver || !names?.length) return;
       if (typeof t === "number") {
-        // The track is cleared with the others when the loop goes round;
-        // if it went round while the engine answered, this press's event is
-        // in the new round's future, so clear it now.
+        // The track is cleared with the others when the loop goes round.
+        // If it went round while the engine answered, this press's event is
+        // in the new round's future: a track the widget already had was
+        // cleared then, after the event (in order, in the engine); a new
+        // one was not, so clear it now.
         const track = hitTrack(names[0]);
+        const fresh = !this.eventNames.has(track);
         this.eventNames.add(track);
-        if (round !== this.lastRound) driver.clear(track);
+        if (fresh && round !== this.lastRound) driver.clear(track);
         this.dirty = true;
       }
       this.dispatchEvent(new CustomEvent("psanim-hit", { detail: { name: names[0], x, y } }));

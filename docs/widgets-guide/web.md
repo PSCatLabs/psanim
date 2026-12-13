@@ -163,7 +163,9 @@ ci.event("deploy");
 The widget passes the pointer to its program on its own: `mousex` and
 `mousey` (where it is over the widget, in the program's units), `hover`,
 `mousedown`, and a `click` event the program reads with
-`/click sinceevent`; and `pointerx` and `pointery`, the pointer
+`/click sinceevent` (a click on a shape named with `hitregion` is also
+a `hit.NAME` event: "Telling the page what was pressed", below); and
+`pointerx` and `pointery`, the pointer
 anywhere on the page, which is how the eyes follow it. A key pressed
 while the widget has focus is a `keydown` event, and its code the signal
 `key`.

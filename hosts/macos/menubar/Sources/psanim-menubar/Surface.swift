@@ -169,10 +169,12 @@ final class Surface {
             movie.event(track, at: t)
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
-                // Cleared with the others when the loop goes round; if it
-                // went round while the engine answered, now.
-                self.eventNames.insert(track)
-                if self.eventRound != round { self.queue.async { movie.clearEvents(track) } }
+                // Cleared with the others when the loop goes round. If it
+                // went round while the engine answered, a track already
+                // known was cleared then, after this event (the queue is
+                // serial); a new one was not, so clear it now.
+                let fresh = self.eventNames.insert(track).inserted
+                if fresh && self.eventRound != round { self.queue.async { movie.clearEvents(track) } }
                 self.markDirty()
             }
         }

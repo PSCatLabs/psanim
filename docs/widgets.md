@@ -300,8 +300,9 @@ page `psanim-hit` with the name (`widgets-guide/web.md`, "Telling the
 page what was pressed"; #78). The program hears it too: the same press
 adds an event on the track `hit.NAME` (`/hit.deploy sinceevent`), at the
 `click`'s time, for the topmost region only (#655), so a widget can
-react to its own buttons. The macOS host's desktop windows do both
-(`psanim_hits`, `rust.md`); other hosts ask the engine the same way.
+react to its own buttons. The macOS host's desktop windows add the
+`hit.NAME` event too (they have no page to tell); other hosts ask the
+engine the same way, with `psanim_hits` (`rust.md`).
 
 ## Time
 
