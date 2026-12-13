@@ -356,6 +356,68 @@ private func firstSound(_ x: [Float], from: Int = 0) -> Int? {
     #expect(mix(loud, from: 0, seconds: 0.001, keep: [b]).l[0] == 1)
 }
 
+@Test func aVoiceThatGivesWayFadesOut() {
+    // #637: the 33rd voice used to cut the oldest mid-sample, a click. It
+    // fades out over 10 ms on a smootherstep, to exactly 0, beside the new one.
+    let m = SoundMixer(rate: rate)
+    let dc = VoiceBuffer([Float](repeating: 0.01, count: 9600))
+    for _ in 0..<SoundMixer.maxVoices { m.schedule(dc, at: 0, pan: -1) }
+    var (l, r) = mix(m, from: 0, seconds: 0.02, keep: [dc])
+    #expect(abs(l.last! - 0.32) < 1e-5)
+    let before = l.last!
+    m.schedule(dc, at: 0.02, pan: 1)       // the new one, right only
+    (l, r) = mix(m, from: 0.02, seconds: 0.03, block: 128, keep: [dc])
+    l.insert(before, at: 0)                // the step into the buffer counts too
+    let ramp = Int((rate * SoundMixer.volumeRamp).rounded())
+    let after = l[(ramp + 1)...]
+    #expect(after.allSatisfy { abs($0 - after.first!) < 1e-6 } && abs(after.first! - 0.31) < 1e-5, "\(after.first!)")
+    for i in 1..<l.count { #expect(l[i] <= l[i - 1] + 1e-7, "\(i): \(l[i - 1]) \(l[i])") }
+    // Steps far smaller than the voice: a smootherstep is at most 1.875
+    // times as steep as a straight ramp.
+    let largest = (1...ramp + 1).map { l[$0 - 1] - l[$0] }.max()!
+    #expect(largest < 0.01 * 2 / Float(ramp), "largest step \(largest)")
+    #expect(l[0] - l[1] < 1e-6 && l[ramp - 1] - l[ramp] < 1e-6)
+    #expect(r.allSatisfy { abs($0 - 0.01) < 1e-6 })
+    #expect(m.voicesPlaying == SoundMixer.maxVoices)
+    // One that has not sounded yet gives way at once: there is nothing to cut.
+    let q = SoundMixer(rate: rate)
+    for _ in 0...SoundMixer.maxVoices { q.schedule(dc, at: 1, pan: -1) }
+    _ = mix(q, from: 0, seconds: 0.001, keep: [dc])
+    #expect(q.voicesPlaying == SoundMixer.maxVoices)
+    m.reset(); q.reset()
+    m.collect(); q.collect()
+    #expect(m.leakedBuffers == 0 && q.leakedBuffers == 0)
+}
+
+@Test func aMuteGlidesToExactSilenceAndSaysWhen() {
+    // #637: mute (Mute Sound, stop) glides the mix to 0 over 10 ms; the
+    // mixer says from when it is silent, and unmuted it glides back.
+    let steady = VoiceBuffer([Float](repeating: 0.5, count: 48000))
+    let m = SoundMixer(rate: rate, volume: 0.6)
+    m.schedule(steady, at: 0, pan: -1)
+    var (l, _) = mix(m, from: 0, seconds: 0.01, keep: [steady])
+    #expect(m.silentFrom == nil)
+    m.mute(true)
+    (l, _) = mix(m, from: 0.01, seconds: 0.03, block: 128, keep: [steady])
+    let ramp = Int((rate * SoundMixer.volumeRamp).rounded())
+    for i in 1..<l.count { #expect(l[i] <= l[i - 1], "\(i): \(l[i - 1]) \(l[i])") }
+    let largest = (1..<ramp).map { l[$0 - 1] - l[$0] }.max()!
+    #expect(largest < 0.3 * 2 / Float(ramp), "largest step \(largest)")
+    #expect(l[(ramp - 1)...].allSatisfy { $0 == 0 })
+    // Said at the next buffer: silent from the ramp's end.
+    let from = m.silentFrom
+    #expect(from.map { abs($0 - (0.01 + Double(ramp) / rate)) < 1e-9 } == true, "\(String(describing: from))")
+    m.mute(false)
+    (l, _) = mix(m, from: 0.04, seconds: 0.02, block: 128, keep: [steady])
+    for i in 1..<l.count { #expect(l[i] >= l[i - 1]) }
+    #expect(l.last! == Float(0.5) * Float(0.6))
+    #expect(m.silentFrom == nil)
+    // A volume of 0 is silent from the first sample, and says so.
+    let quiet = SoundMixer(rate: rate, volume: 0)
+    _ = mix(quiet, from: 3, seconds: 0.02, keep: [])
+    #expect(quiet.silentFrom == 3)
+}
+
 /// Frames shown at `fps` (each `jitter(k)` late), ticks at 60 a second,
 /// a sound every `every` ticks: the onsets in the mix.
 private func stream(fps: Double, every: Int, jitter: (Int) -> Double) -> [Double] {
@@ -557,6 +619,58 @@ private func muteURL() -> URL {
     #expect(MuteStore.beside(p).path == "/x/y/sound-muted.json")
     #expect(MuteStore.beside(PositionStore.defaultURL).path
         .hasSuffix("Library/Application Support/psanim/sound-muted.json"))
+}
+
+@MainActor @Test func stopFadesTheMixOutBeforeTheEngineStops() async throws {
+    // #637: stop (Mute Sound, sleep) used to stop the engine at once,
+    // cutting what sounded. It glides the mix to silence, then halts; a
+    // start meanwhile glides it back.
+    let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    let out = SoundOut(config: SoundConfig(on: true, volume: 1), files: [:], label: "stop",
+                       voice: { _, _, _ in .success([Float](repeating: 0.5, count: 48000)) },
+                       clock: { ts in (ts.pointee.mSampleTime / rate, true) }, lead: 0)
+    var made: [AVAudioEngine] = []
+    out.makeEngine = {
+        let e = AVAudioEngine()
+        try? e.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        made.append(e)
+        return e
+    }
+    defer { out.stop() }
+    #expect(out.start() == nil)
+    let engine = try #require(made.first)
+    let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512)!
+    func render(_ n: Int) throws -> [Float] {
+        var l: [Float] = []
+        while l.count < n {
+            #expect(try engine.renderOffline(512, to: buf) == .success)
+            l += UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength))
+        }
+        return l
+    }
+    out.play([(SoundEvent(t: 0, name: "tone", opts: ["Pan": -1]), 0)])
+    out.flush()
+    var l = try render(1024)
+    #expect(l.last! == 0.5)
+    // Stopped: not running at once, but the engine runs on until the
+    // glide to silence has been rendered.
+    out.stop()
+    #expect(!out.running && engine.isRunning)
+    out.play([(SoundEvent(t: 0, name: "tone"), 0.03)])   // refused while it fades
+    l = try render(1024)
+    let ramp = Int((rate * SoundMixer.volumeRamp).rounded())
+    for i in 1..<l.count { #expect(l[i] <= l[i - 1], "\(i): \(l[i - 1]) \(l[i])") }
+    #expect(l[0] > 0.49 && l[(ramp - 1)...].allSatisfy { $0 == 0 })
+    // Started again while it waits: running, and gliding back up.
+    #expect(out.start() == nil && out.running)
+    l = try render(1024)
+    #expect(l.last! == 0.5 && l[0] < 0.01)
+    #expect(made.count == 1)
+    // Stopped for good: halted once the silence is rendered.
+    out.stop()
+    _ = try render(1024)
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(!engine.isRunning && !out.running)
 }
 
 @MainActor @Test func anIdleEnginePausesAndTheNextSoundWakesIt() async throws {

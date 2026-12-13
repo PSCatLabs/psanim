@@ -703,7 +703,9 @@ same file.
   `stepsettled` sleep, after a stall or a reload, runs many ticks at
   once. A sound more than 0.25 s older than the frame (or than one
   frame interval, if that is longer) is dropped, and at most 32 voices
-  sound at once.
+  sound at once. Nothing that sounds is cut: a voice that gives way to
+  the 33rd, and the mix on Mute Sound or stop, fade out over 10 ms
+  (#637).
 - **One surface sounds.** A Mac widget draws on up to four surfaces
   (menu bar, desk, panel, full screen), each its own movie, so each
   would emit the same sounds. The one being used sounds; the menu bar's
@@ -762,7 +764,10 @@ started with `start(when)`:
   sound older than its frame by more than 0.25 s, or than `D` when that is
   longer, is dropped; so is a catch-up sound, uncounted. At most 32 sound
   at once: a new one stops the one that starts first (or is dropped, when
-  it would be that one).
+  it would be that one). The one that gives way fades out over 10 ms on
+  a smootherstep, and turning the sound off (`stop`) fades the whole mix
+  so, rather than cutting what sounds (#637: a cut is a click); one not
+  started yet just stops.
 - A frame's own step is stamped with the start of its tick: the frame at
   0.5 s of a 30 fps movie carries the sound of the tick at 0.4667 s. So
   in steady running at the movie's rate `tF - t` is one interval and the

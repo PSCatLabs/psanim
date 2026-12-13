@@ -880,8 +880,12 @@ and right in turn, each with a flash of its dot and of a wide bar.
   output's rate, with one `AVAudioSourceNode` that runs a `SoundMixer`.
   It starts with the feeds (unless muted) and stops with them (sleep, a
   lock), on **Mute Sound** (the menu-bar item's menu and the desktop
-  window's) and at quit. A change of output device
-  starts it again on the new one; with no output to start on, it tries
+  window's) and at quit. Stopping does not cut what sounds (#637): the
+  mixer glides the mix to exact silence over 10 ms, and the engine stops
+  once that has been heard (the render runs ahead of the ear; at most
+  0.25 s later); a quit and a change of output device still cut. A
+  change of output device starts it again on the new one; with no
+  output to start on, it tries
   again every 3 s. Every widget's sound out starts before any widget's
   feeds (at launch and on waking), so an output tap finds this process
   to leave out (#580).
@@ -943,7 +947,9 @@ and right in turn, each with a flash of its dot and of a wide bar.
   voice starts on its sample (the render's host time stamp, on
   `CACurrentMediaTime`'s clock as the audio feed's); one handed over
   late starts at once, whole. At most 32 voices sound at once (a new
-  one replaces the one furthest through), `Pan` is an equal-power law
+  one replaces the one furthest through, which fades out over 10 ms on
+  a smootherstep beside it, #637: cut, it clicked; one that has not
+  sounded yet is dropped), `Pan` is an equal-power law
   (−3 dB a side at centre), and the mix is clipped to ±1. The mix's
   gain is the config's `volume` from the first sample; a new one
   (`setVolume`, which the app does not call yet) glides there over
