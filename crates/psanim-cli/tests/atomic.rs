@@ -522,6 +522,30 @@ fn signal_and_wait(
     }
 }
 
+/// The pids of `parent`'s children, those whose command line matches
+/// `pattern` (a regex) when given. A listing that fails panics: it is
+/// never read as no children.
+#[cfg(unix)]
+fn children_of(parent: u32, pattern: Option<&str>) -> Vec<String> {
+    let mut pgrep = Command::new("pgrep");
+    pgrep.arg("-P").arg(parent.to_string());
+    if let Some(p) = pattern {
+        pgrep.arg("-f").arg(p);
+    }
+    let out = pgrep.output().unwrap();
+    // pgrep exits 1 when nothing matches.
+    assert!(
+        matches!(out.status.code(), Some(0 | 1)),
+        "pgrep failed ({}): {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
 /// `-o` a FIFO nobody reads: the write waits for a reader, and one Ctrl-C
 /// ends the wait and the run (#495). Before, the open blocked and only a
 /// second Ctrl-C ended it.
@@ -606,25 +630,40 @@ fn ctrl_c_ends_a_video_render_whose_ffmpeg_waits_on_a_fifo() {
             fifo.clone(),
         );
         let child = &mut reaped.0;
-        // ffmpeg starts at once and waits on the FIFO; psanim's frames are
+        // The encoder: psanim's one child, and the one that writes the
+        // FIFO (`ffmpeg -version`, an earlier child, is also the only one
+        // while it runs). Waited for, not slept for: a loaded machine has
+        // taken over 1.5 s to start psanim and get it there (#614).
+        let writes_fifo = format!("atomic-ffmpeg-fifo-{case}/v\\.gif");
+        let started = Instant::now();
+        let ffmpeg = loop {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{case}: it ended early"
+            );
+            let children = children_of(child.id(), None);
+            if children.len() == 1 && children_of(child.id(), Some(&writes_fifo)) == children {
+                break children[0].clone();
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{case}: no encoder after 60 s; psanim's children: {children:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // ffmpeg waits on the FIFO from the start; psanim's frames are
         // drawn in well under this, and it then waits too.
         std::thread::sleep(Duration::from_millis(1500));
         assert!(
             child.try_wait().unwrap().is_none(),
             "{case}: it ended early"
         );
-        // The encoder, the one child left (`ffmpeg -version` has ended).
-        let out = Command::new("pgrep")
-            .arg("-P")
-            .arg(child.id().to_string())
-            .output()
-            .unwrap();
-        let children: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-        assert_eq!(children.len(), 1, "{case}: psanim's children: {children:?}");
-        let ffmpeg = children[0].clone();
+        let children = children_of(child.id(), None);
+        assert_eq!(
+            children,
+            std::slice::from_ref(&ffmpeg),
+            "{case}: psanim's children"
+        );
         let status = signal_and_wait(child, "INT", &format!("render -o FIFO ({case})"));
         let mut said = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
