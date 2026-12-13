@@ -47,6 +47,7 @@ A phone conversation of text messages: bubbles in two colours with tails, bounci
 | /Clock | `(9:41)` | the status bar's time |
 | /Composer | `true` | show the field at the bottom where what I send is typed |
 | /Contact | `(Sam)` | the name in the header |
+| /Font | `/Helvetica` | the messages' typeface, in the bubbles and in the field they are typed in; the phone's own labels stay Helvetica |
 | /Frame | `true` | true: a phone around it (bezel, status bar, home bar); false: the screen alone |
 | /Header | `true` | show the contact's name bar |
 | /Hold | `2.5` | seconds to rest on the finished conversation |
@@ -232,6 +233,7 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Cols | `40` | characters across the paper (longer lines wrap) |
 | /Face | `null` | null: psanim's own 9-pin font (5 dots wide); /Pinpoint-Draft or /Pinpoint-NLQ: PSCat's 9-pin face (7 dots wide, the same pins); /Pinpoint-Sparse: PSCat's 5 dots wide, the same cell as psanim's; /Quality still chooses the passes |
 | /Feed | `0.14` | seconds a line feed takes |
+| /FeedOut | `0` | lines of blank paper fed out after the last tear, so the next page's fresh edge stands above the head in the held picture; 0 leaves only a sliver above the slot |
 | /Hold | `1.2` | seconds to rest at the end |
 | /Ink | `0.4` | 0 to 1: how uneven the ribbon is (dots paler in streaks); 0 is perfectly even |
 | /Page | `0` | the page /Sheet shows, from 0 |
@@ -243,7 +245,7 @@ A dot-matrix printer on tractor-feed paper: the head sweeps across laying down e
 | /Speed | `60` | characters a second while the head is printing |
 | /Start | `0.4` | seconds before the first movement |
 | /Tear | `/end` | /end (the last page tears off), /each (every page does as it fills) or /none |
-| /Text | `null` | what to print: a string with \n between lines, or an array of strings; a demo report if none and no /Banner |
+| /Text | `null` | what to print: a string with \n between lines, an array of strings, or a terminal session made with sessionplan (the screen as the session ends); a demo report if none and no /Banner |
 | /Top | `3` | blank lines fed before the first printed one |
 | /Window | `[720 640]` | the picture's size: width height |
 

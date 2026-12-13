@@ -128,6 +128,7 @@ cscript cplan 100 mul round 100 div /cend exch def /cmsgs exch def
 /Composer true param /ccomposer exch def % show the field at the bottom where what I send is typed
 /Receipts true param /creceipts exch def % Delivered, then Read, under my last message
 /Clock (9:41) param /cclock exch def    % the status bar's time
+/Font /Helvetica param dup type /stringtype eq { cvn } if /cfontn exch def % the messages' typeface, in the bubbles and in the field they are typed in; the phone's own labels stay Helvetica
 /pktype use
 
 % ---- colours -----------------------------------------------------------------
@@ -185,7 +186,7 @@ ctheme type /dicttype eq { ctheme { cth 3 1 roll put } forall } if
 % the rest, measured with the font: lines, size, gaps, tails
 % Text a person writes (messages, the contact's name) reads UTF-8: accents, other
 % scripts and colour emoji show as written.
-/cbfont { /Helvetica findfont unicodefont cfs scalefont setfont } bind def
+/cbfont { cfontn findfont unicodefont cfs scalefont setfont } bind def
 cbfont
 /cn cmsgs length def
 0 1 cn 1 sub {
@@ -400,7 +401,7 @@ cbfont
   cmsgs { dup /From get /me eq 1 index /Dots get not and 1 index /Typ get 0 gt and
           1 index /T0 get now le and 1 index /T1 get now gt and { /cp-msg exch def } { pop } ifelse } forall
   gsave [ cbez 14 add 8 add cp-y cp-w 16 sub 38 ] boxpath clip
-    /Helvetica findfont unicodefont 16 scalefont setfont
+    cfontn findfont unicodefont 16 scalefont setfont
     cp-msg null ne {
       cp-msg /Text get now cp-msg /T0 get sub cp-msg /T1 get cp-msg /T0 get sub 0.85 mul div 1 min typed /cp-s exch def
       /themText cc
