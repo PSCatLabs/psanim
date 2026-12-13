@@ -53,7 +53,7 @@ enum RenderOnce {
             var audioFailed = false
             let audio = analyzeAudio(w, in: config, until: elapsed, held: &signals, failed: &audioFailed)
             let clockNames = w.signals.filter { $0.value.feed == .clock }.map(\.key)
-            let frameSig = frameSignals(signals, clockNames: clockNames)
+            let frameSig = frameSignals(signals, clockNames: clockNames, declared: Array(w.signals.keys))
             var failed = audioFailed
             // The movie fed everything this widget's feeds gave by `elapsed`,
             // and drawn at that time.

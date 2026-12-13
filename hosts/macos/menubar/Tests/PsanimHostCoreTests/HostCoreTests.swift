@@ -192,8 +192,14 @@ private func processes(matching marker: String) -> String {
     let named = dict(frameSignals([:], clockNames: ["t"], date: wed, calendar: cal))
     #expect(named == ["clock": clock, "weektime": week, "t": clock])
     // A feed named weektime wins, as a page's own signal does on the web.
-    let fed = dict(frameSignals(["weektime": 3600], clockNames: [], date: wed, calendar: cal))
+    let fed = dict(frameSignals(["weektime": 3600], clockNames: [], declared: ["weektime"], date: wed, calendar: cal))
     #expect(fed["weektime"] == 3600)
+    // Declared but with no value yet (a first poll not back, or failed), or
+    // recorded (its readings go to the movie's track, not into `feeds`):
+    // the wall clock does not set it either.
+    let waiting = dict(frameSignals(["cpu": 0.5], clockNames: [], declared: ["cpu", "weektime"], date: wed, calendar: cal))
+    #expect(waiting["weektime"] == nil)
+    #expect(waiting["clock"] == clock)
 }
 
 // MARK: config

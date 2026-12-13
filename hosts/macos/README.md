@@ -246,9 +246,10 @@ web elements set them, from one reading of the time: `clock` (local
 seconds since midnight, with the fraction) and `weektime` (local seconds
 since Monday 00:00, what `weektime` reads outside a playlist and in a
 playlist's scenes with `/Clock /signal`). A `clock` feed under another
-name sets that name too, to `clock`'s value. A feed named `weektime`
-replaces the wall clock's, as a page's own `weektime` signal does on the
-web.
+name sets that name too, to `clock`'s value. A signal named `weektime`
+in the widget's `signals` replaces the wall clock's, from the start (no
+wall-clock value before its first reading), as a page's own `weektime`
+signal does on the web.
 
 A failed poll (a non-zero exit, a timeout, an HTTP error, text with no
 mapping) keeps the signal's last value, prints the reason to stderr, and

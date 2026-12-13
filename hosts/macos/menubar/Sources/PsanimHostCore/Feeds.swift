@@ -93,14 +93,16 @@ public func secondsSinceMonday(_ date: Date = Date(), calendar: Calendar = .curr
 
 /// The signals for one frame: the feeds' values, then the wall clock, read
 /// from one `date`: `clock` (and any other name a clock feed was given),
-/// and `weektime`, unless a feed is named `weektime` (as on the web, where
-/// a page's own `weektime` wins).
-public func frameSignals(_ feeds: [String: Double], clockNames: [String], date: Date = Date(),
-                         calendar: Calendar = .current) -> [(String, Double)] {
+/// and `weektime`, unless the widget declares a signal named `weektime`
+/// (`declared`: its config's signal names), as on the web, where a page's
+/// own `weektime` wins. Decided from the config, not the values: a feed
+/// with no value yet, or a recorded one (not in `feeds`), still owns it.
+public func frameSignals(_ feeds: [String: Double], clockNames: [String], declared: [String] = [],
+                         date: Date = Date(), calendar: Calendar = .current) -> [(String, Double)] {
     let clock = secondsSinceMidnight(date, calendar: calendar)
     var out = feeds.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     out.append(("clock", clock))
-    if feeds["weektime"] == nil, !clockNames.contains("weektime") {
+    if feeds["weektime"] == nil, !declared.contains("weektime"), !clockNames.contains("weektime") {
         out.append(("weektime", secondsSinceMonday(date, calendar: calendar)))
     }
     for n in clockNames where n != "clock" { out.append((n, clock)) }
