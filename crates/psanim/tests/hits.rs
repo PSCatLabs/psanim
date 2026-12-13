@@ -292,7 +292,10 @@ fn a_press_on_a_region_reaches_the_movie_as_its_hit_track() {
     let names = m.hits_at(20.0, 20.0);
     assert_eq!(names, ["go"]);
     m.push_event(&format!("hit.{}", names[0]), 1.2);
-    assert!(!m.unchanged_at(1.5), "the press wakes the frame that read hit.go");
+    assert!(
+        !m.unchanged_at(1.5),
+        "the press wakes the frame that read hit.go"
+    );
     let flashed = m.render_at(1.5).unwrap().premultiplied.to_vec();
     assert_ne!(before, flashed, "the button flashes");
     assert_eq!(m.hits_at(20.0, 20.0), ["go"]);
