@@ -708,9 +708,14 @@ cbfont
     /cfr [ cmsgs { cstate } forall ] def
     /coff ccur 16 add clistt clistb sub sub 0 max def
     /cy0 clistt coff add def
+    % someone is typing while their dots show: from when they start until the dots
+    % fade into the message (the first of them, if the next has already started)
     /ctyping false def
-    cmsgs { dup cthemq 1 index /Dots get and 1 index /T0 get now le and 1 index /T1 get now gt and
-            { /ctyping true def dup /From get /cwho exch def } if pop } forall
+    0 1 cn 1 sub {
+      /i exch def cmsgs i get
+      ctyping not 1 index cthemq and 1 index /Dots get and 1 index /T0 get now le and cfr i get 3 get 0.35 lt and
+        { /ctyping true def dup /From get /cwho exch def } if pop
+    } for
 
     gsave
       [ cbez clistb csw clistt clistb sub ] boxpath clip newpath

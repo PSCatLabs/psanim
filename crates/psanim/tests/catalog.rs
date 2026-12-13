@@ -1165,6 +1165,18 @@ fn chat_grows_my_message_in_whole_with_no_flash_of_its_tail() {
 }
 
 #[test]
+fn chat_header_names_a_typist_until_their_dots_turn_into_the_message() {
+    // Ana's message arrives at 2, the moment Ben starts typing. Her dots take a
+    // moment to fade into it, and the header names her until they have.
+    let p = "/Script [ [ /ana (ramen tonight?) << /At 2 /Typing 1 >> ] \
+             [ /ben (in) << /At 4 /Typing 2 >> ] ] /Hold 1";
+    // the header's rows, in the 200 x 400 frame
+    let header = |t: f64| chat_frame(p, t)[29 * 200 * 4..61 * 200 * 4].to_vec();
+    assert!(header(1.5) == header(2.1), "Ana, while her dots fade");
+    assert!(header(2.1) != header(2.4), "then Ben");
+}
+
+#[test]
 fn signal_entries_take_the_signal_name_as_text_and_value_entries_need_no_labels() {
     // As --param or the browser gives it: text, not a name.
     for entry in ["counter", "gauge", "stat"] {
