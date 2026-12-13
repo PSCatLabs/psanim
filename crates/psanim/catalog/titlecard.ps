@@ -43,11 +43,13 @@ known not { /tone /accent def } if
 known not { /enter /rise def } if
 align /w ne { /align /c def } if
 
-% the column the lines sit in, and the headline's size
-/colw cw0 align /c eq { 0.84 } { 0.8 } ifelse mul def
+% the column the lines sit in, and the headline's size: never wider than
+% the column, which leaves a safe margin either side
+/colw cw0 align /c eq { 0.78 } { 0.76 } ifelse mul def
 /colx align /c eq { cw0 colw sub 2 div } { cw0 0.1 mul } ifelse def
 /hs tsize 0 gt { tsize } { ch0 7 div } ifelse def
 /title hs face msg stringwidth pop dup colw gt { colw exch div hs mul /hs exch def } { pop } ifelse
+/title hs face /hw msg stringwidth pop def
 /ks hs 0.34 mul ch0 0.036 mul max def
 /ds hs 0.42 mul ch0 0.042 mul max def
 % the lines from the top: kicker, headline, rule, detail, centred down the card as a block
@@ -60,36 +62,40 @@ align /w ne { /align /c def } if
 /hbox [ colx ytop kicker length 0 gt { ks gap1 add sub } if hs sub colw hs ] def
 /ry hbox 1 get gap2 sub def
 /dbox [ colx ry gap2 sub ds sub colw ds ] def
-/rulew colw 0.22 mul hs 2.2 mul min def
+% the rule: a third of the headline's width, within bounds
+/rulew hw 0.32 mul hs 1.4 mul max colw 0.4 mul min def
 
-% t proc tc-line: one line, arriving at t and leaving at /Out
+% when each line arrives (kicker, headline, detail) and, with /Out, leaves:
+% the last to arrive leaves first
+/tin { stagger mul t0 add } def                         % i -> when line i arrives
+/toff { 0.12 mul tout exch sub } def                   % i -> when it is gone
+/ih kicker length 0 gt { 1 } { 0 } ifelse def           % the headline's index
+
+% i proc tc-line: line i, arriving and, with /Out, leaving
 /tc-line {
-  /ln-p exch def /ln-t exch def
-  tout 0 gt { ln-t tout enter enter /ln-p load onstage } { ln-t enter /ln-p load enters } ifelse
+  /ln-p exch def /ln-i exch def
+  tout 0 gt { ln-i tin ln-i toff enter enter /ln-p load onstage } { ln-i tin enter /ln-p load enters } ifelse
 } def
 
 /scene {
   ground? { ground } if
+  % the wash: a pulse of the tone that peaks as the headline lands
   flash 0 gt {
-    t0 t0 1.5 add ramp 1 exch sub flash mul 0.35 mul
+    ih tin 0.1 sub ih tin 0.2 add /quad-out tween
+    ih tin 0.2 add ih tin 0.75 add /quad-in tween sub flash mul 0.8 mul
     dup 0 gt { { tone ink 0 0 cw0 ch0 rectfill } faded } { pop } ifelse
   } if
-  /tc-k 0 def
-  kicker length 0 gt {
-    t0 { /title ks face tone ink kicker kbox align showin } tc-line
-    /tc-k 1 def
-  } if
-  t0 tc-k stagger mul add { /title hs face /fg ink msg hbox align showin } tc-line
-  % the rule: drawn out from the middle (or from the left), and back in as the card leaves
-  t0 tc-k 1 add stagger mul add dup 0.5 add /cubic-out tween
-  tout 0 gt { tout 0.5 sub tout 0.2 sub /cubic-in tween 1 exch sub mul } if
+  kicker length 0 gt { 0 { /title ks face tone ink kicker kbox align showin } tc-line } if
+  ih { /title hs face /fg ink msg hbox align showin } tc-line
+  % the rule: drawn out from the middle (or from the left) after the headline,
+  % and drawn back in just before it leaves
+  ih 1 add tin dup 0.5 add /cubic-out tween
+  tout 0 gt { ih toff 0.45 sub ih toff 0.2 sub /cubic-in tween 1 exch sub mul } if
   /ru exch def
   ru 0 gt {
     tone ink
     align /c eq { cw0 2 div rulew ru mul 2 div sub } { colx } ifelse
     ry hs 0.03 mul 2 max sub rulew ru mul hs 0.06 mul 3 max rectfill
   } if
-  detail length 0 gt {
-    t0 tc-k 2 add stagger mul add { /body ds face /muted ink detail dbox align showin } tc-line
-  } if
+  detail length 0 gt { ih 1 add { /body ds face /muted ink detail dbox align showin } tc-line } if
 } def

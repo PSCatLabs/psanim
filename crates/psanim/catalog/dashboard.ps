@@ -23,14 +23,20 @@
 >> animation
 /pkchart use
 
+% the demo's readings: base amp phase k -> 61 values that loop, a slow
+% swell with a ripple k times as fast
+/wave { /wk exch def /wp exch def /wa exch def /wb exch def
+  [ 0 1 60 { 60 div 360 mul wp add /a exch def a sin wa mul a wk mul sin wa 0.25 mul mul add wb add } for ] } def
 /demo [
   [/stat << /Title (Requests / s) /Short true /Decimals 1 >>]
-  [/gauge << /Title (Disk) >>]
+  [/gauge << /Title (Disk) /Values 62 6 40 2 wave >>]
   [/stat << /Title (p99 latency) /Unit (ms) /DownIsGood true /Thresholds [ /good 180 /warn 240 /bad ]
      /Values [ 0 1 60 { 60 div 360 mul /a exch def a sin 60 mul a 3 mul sin 25 mul add a 7 mul cos 10 mul add 150 add } for ] >>]
-  [/status << >>]
-  [/timeseries << >>]
-  [/horizon << >>]
+  [/status << /Unit (ms) /Labels [(api) (auth) (builds) (cache) (db)]
+     /Values [ 55 12 0 3 wave  48 10 70 3 wave  62 14 140 3 wave  80 18 210 3 wave  70 30 280 3 wave ] >>]
+  [/timeseries << /Title (Requests / s by service) /Range [0 2000] >>]
+  [/horizon << /Extent 100 /Thresholds [ /good 75 /warn 90 /bad ] /Unit (%)
+     /Values [ 0 1 5 { /r exch def 45 30 r 55 mul 3 wave } for ] >>]
 ] def
 /Panels demo param /panels exch def            % the panels, row by row from the top left: [/entry << params >>] or [/entry << params >> << place opts >>]
 /Cols 3 param /ncols exch def                  % panels across
