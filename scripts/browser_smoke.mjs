@@ -659,10 +659,10 @@ async function vizPageChecks(browser, url) {
  * started its context then, rightly (the page had had its gesture), and
  * counted a sound "before the click". The page reports itself instead, on
  * the console, and sound-out.js is held a second so that it loads after the
- * first frames: the click waits for a beat dropped with it loaded, on a page
- * with no activation and no context, played 0. After the click the widget
- * plays no more sounds than the beats since it (sounds dropped before the
- * gesture are not queued, sound-out.js).
+ * first frames: the click waits for four beats dropped with it loaded, on a
+ * page with no activation and no context, played 0. After the click the
+ * widget plays no more sounds than the beats since it: the four were not
+ * kept to play once the context ran (sound-out.js drops them).
  */
 async function soundChecks(browser, url) {
   const out = [];
@@ -684,6 +684,10 @@ async function soundChecks(browser, url) {
         const id = setInterval(() => {
           const w = document.getElementById("w");
           if (!w) return;
+          if (!window.smokeErrors) {
+            window.smokeErrors = [];
+            w.addEventListener("psanim-error", (e) => window.smokeErrors.push(String(e.detail?.message ?? e.detail)));
+          }
           if (window.smokeClick) {
             clearInterval(id);
             return;
@@ -705,13 +709,13 @@ async function soundChecks(browser, url) {
         if (!text.startsWith(TAG)) return;
         last = JSON.parse(text.slice(TAG.length));
         // Ready, or already wrong (checked below).
-        if ((last.frames > 5 && last.stats?.dropped >= 1) || last.active || last.context != null || last.stats?.played > 0) ready();
+        if ((last.frames > 5 && last.stats?.dropped >= 4) || last.active || last.context != null || last.stats?.played > 0) ready();
       });
       await page.goto(`${url}/web/test/sound.html?measure=1&thread=${thread}${persist ? "&persist=1" : ""}`);
       const t = setTimeout(() => ready("timeout"), 20000);
       const why = await readied;
       clearTimeout(t);
-      if (why === "timeout") throw new Error(`no beat with sound-out.js loaded in 20 s: ${JSON.stringify(last)}`);
+      if (why === "timeout") throw new Error(`no four beats with sound-out.js loaded in 20 s: ${JSON.stringify(last)}`);
       const before = last;
       if (before.active || before.context != null || before.stats.played !== 0) {
         throw new Error(`before the click: ${JSON.stringify(before)}`);
@@ -722,14 +726,15 @@ async function soundChecks(browser, url) {
       const running = await page.waitForFunction(() => document.getElementById("w").soundStats?.played >= 1, null, { timeout: 5000 })
         .then(() => true, () => false);
       if (!running) {
-        const r = await page.evaluate(() => window.soundReport());
+        const r = await page.evaluate(() => ({ ...window.soundReport(), frames: document.getElementById("w").framesDrawn,
+          slept: document.getElementById("w").framesSlept, errors: window.smokeErrors }));
         // A browser with no audio output here: the OfflineAudioContext
         // check above is then the only one of the rule.
         if (!/context running/.test(r.context)) {
           out.push({ name, ok: true, note: `NOT VERIFIED: the AudioContext did not run after the click (${r.context})` });
           continue;
         }
-        throw new Error(`nothing played after the click (${r.context}, ${JSON.stringify(r.stats)})`);
+        throw new Error(`nothing played after the click (${r.context}, ${JSON.stringify(r.stats)}; ${r.frames} frames drawn, ${r.slept} slept, ${r.flashes} beats printed; errors ${JSON.stringify(r.errors)})`);
       }
       const first = await page.evaluate(() => document.getElementById("w").soundStats);
       await page.waitForTimeout(6000);
@@ -747,7 +752,7 @@ async function soundChecks(browser, url) {
       if (s.dropped - first.dropped > 2) throw new Error(`dropped ${s.dropped - first.dropped} after the first click played`);
       if (!(s.afterPictureMaxMs <= 1000 / 30 + 0.5)) throw new Error(`a click started ${s.afterPictureMaxMs} ms after its picture`);
       const f = (x) => (x == null ? "-" : x.toFixed(1));
-      let note = `${s.played} played, ${s.dropped - first.dropped} dropped after the first, after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
+      let note = `${s.played} played (at most ${beats} beats since the click), ${s.dropped - first.dropped} dropped after the first, after its picture mean ${f(s.afterPictureMeanMs)} max ${f(s.afterPictureMaxMs)} ms, ` +
         `frame jitter mean ${f(s.jitterMeanMs)} max ${f(s.jitterMaxMs)} ms; ${r.context}`;
       // Each sound on the frame that painted its tick, as render places it
       // (#475): a simulation's tick is one tick old when its frame comes, a
