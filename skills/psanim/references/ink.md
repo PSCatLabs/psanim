@@ -236,8 +236,8 @@ is 0: how long the stroke takes, in seconds, more than 0`.
   is given 1 every frame, so the same whole stroke is built every frame
   for the part that shows. With `/Cache /myplan` it is built once and
   kept as pixels (`cachedlayer`, above), live, kept and in `paintall`
-  alike, so the last frame is still the board painted in one go. Evening
-  Harbour's frames got about three times cheaper. The cost: a stroke put down
+  alike, so the last frame is still the board painted in one go. On Evening
+  Harbour the mean frame went from 13.4 ms to 0.8 ms (`psanim bench`). The cost: a stroke put down
   from a layer rounds a few levels differently from one drawn straight
   on the canvas (a visible change to review, not a byte-identical one),
   and rand is where it was before the stroke's `/Paint`, not after.
