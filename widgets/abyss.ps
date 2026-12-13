@@ -245,10 +245,13 @@
 /kingname { level 2 mod 0 eq { (THE KRAKEN) } { (LANTERN KING) } ifelse } def
 
 /angler {                                                 % -> the Lantern King, an anglerfish (odd levels)
-  /sw sea 150 mul sin 14 mul 6 sub def                    % the tail swishes on its root, about every 2.4 s,
-  0.16 0.08 0.2 setrgbcolor                               % between the coral ring's pins: the tail and fins
-  gsave 20 0 translate sw rotate
-  newpath 0 3 moveto 16 12 lineto 12 0 lineto 16 -12 lineto 0 -3 lineto closepath fill
+  /sw sea 150 mul sin 14 mul 6 sub def                    % the tail swishes, about every 2.4 s, between the
+  /rp { /a_ exch def /y_ exch def /x_ exch def            % coral ring's pins: x y a -> the point turned by a,
+    x_ a_ cos mul y_ a_ sin mul sub x_ a_ sin mul y_ a_ cos mul add } def   % its root fixed in the body,
+  0.16 0.08 0.2 setrgbcolor                               % bending more towards the tips: the tail and fins
+  gsave 20 0 translate
+  newpath -6 7 moveto 6 6 sw 2 div rp 11 9 sw rp 16 12 sw rp curveto 12 0 sw rp lineto
+  16 -12 sw rp lineto 11 -9 sw rp 6 -6 sw 2 div rp -6 -7 curveto closepath fill
   grestore
   newpath -4 18 moveto 0 30 10 30 16 18 curveto fill
   fl { 0.55 0.18 0.36 } { 0.3 0.14 0.32 } ifelse setrgbcolor     % the body, flushed when struck
