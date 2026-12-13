@@ -130,7 +130,50 @@ fn push_motion(i: &mut Interp, ctx: &Shared, spec: &Spec, linear: f64) -> OpResu
     };
     i.push_real(u);
     i.push_name(&spec.name);
-    Ok(())
+    push_box(i, spec)
+}
+
+/// The spec's `/Box` (#37), or null: the motion is then placed as a layer.
+fn push_box(i: &mut Interp, spec: &Spec) -> OpResult {
+    i.push_value(&match spec.bbox {
+        Some(b) => Value::Array(b.iter().map(|v| Value::Real(*v)).collect()),
+        None => Value::Null,
+    })
+}
+
+/// The pose a motion's `.motionbegin` or `.motionpose` was given: a
+/// built-in's name at u, or the dictionary a program's own motion returned.
+fn pose_of(ctx: &Shared, what: &Value, u: f64) -> Result<Pose, PsError> {
+    let unit = {
+        let c = ctx.borrow();
+        c.width.min(c.height) / 100.0
+    };
+    match what {
+        Value::Name(n) => match motion::pose(n, u, unit) {
+            Some(p) => Ok(p),
+            None => fail(
+                ctx,
+                PsError::Rangecheck,
+                format!(
+                    "unknown motion /{n}. Known: {}. Define your own with `motions /{n} {{ ... }} put`.",
+                    motion::MOTIONS
+                        .iter()
+                        .map(|m| format!("/{}", m.name))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+            ),
+        },
+        Value::Dict(entries) => match Pose::from_dict(entries) {
+            Ok(p) => Ok(p),
+            Err(e) => fail(ctx, PsError::Rangecheck, e),
+        },
+        _ => fail(
+            ctx,
+            PsError::Typecheck,
+            "a motion in the `motions` dictionary takes u and returns a dictionary: { 1 exch sub -40 mul /dy exch << 3 1 roll >> }",
+        ),
+    }
 }
 
 fn split_text(bytes: &[u8]) -> String {
@@ -931,51 +974,18 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let t = ctx.borrow().scope().t;
         push_motion(i, ctx, &spec, (t - t0) / spec.dur)
     });
-    // u spec .motionspec -> u /name   u is used as given.
+    // u spec .motionspec -> u /name box|null   u is used as given.
     reg(interp, ctx, ".motionspec", |i, ctx| {
         let spec = spec_from(i, ctx)?;
         i.push_name(&spec.name);
-        Ok(())
+        push_box(i, &spec)
     });
     // u /name|dict .motionbegin -> code    0: draw nothing; 1: draw as it
     // is; 2: a layer is open and `.motionend` will place it.
     reg(interp, ctx, ".motionbegin", |i, ctx| {
         let what = i.pop_value()?;
         let u = i.pop_f64()?;
-        let unit = {
-            let c = ctx.borrow();
-            c.width.min(c.height) / 100.0
-        };
-        let pose = match &what {
-            Value::Name(n) => match motion::pose(n, u, unit) {
-                Some(p) => p,
-                None => {
-                    return fail(
-                        ctx,
-                        PsError::Rangecheck,
-                        format!(
-                            "unknown motion /{n}. Known: {}. Define your own with `motions /{n} {{ ... }} put`.",
-                            motion::MOTIONS
-                                .iter()
-                                .map(|m| format!("/{}", m.name))
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        ),
-                    );
-                }
-            },
-            Value::Dict(entries) => match Pose::from_dict(entries) {
-                Ok(p) => p,
-                Err(e) => return fail(ctx, PsError::Rangecheck, e),
-            },
-            _ => {
-                return fail(
-                    ctx,
-                    PsError::Typecheck,
-                    "a motion in the `motions` dictionary takes u and returns a dictionary: { 1 exch sub -40 mul /dy exch << 3 1 roll >> }",
-                );
-            }
-        };
+        let pose = pose_of(ctx, &what, u)?;
         let code = if pose.absent() {
             0
         } else if pose.at_rest() {
@@ -987,6 +997,63 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             2
         };
         i.push_int(code);
+        Ok(())
+    });
+    // u /name|dict box unitscale .motionpose -> 0 | 1 |
+    //     matrix mask|null wipe|null feather alpha blur 2
+    // A motion given its resting box (#37): 0 draws nothing, 1 draws it as
+    // it is, 2 moves it by a change of coordinates. `matrix` is the pose in
+    // the box's own space (offsets, pivot and the box-relative ones in its
+    // units, along its axes), `mask` the box to clip to before it, `wipe`
+    // the part of the box shown after it (widened by a feather, given in
+    // canvas units and turned into the box's by `unitscale`). `alpha` and
+    // `blur` are what still needs a layer; at 1 and 0 none is opened.
+    reg(interp, ctx, ".motionpose", |i, ctx| {
+        let us = i.pop_f64()?;
+        let b = match i.pop_value()? {
+            Value::Array(a) if a.len() == 4 => {
+                a.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()
+            }
+            _ => None,
+        };
+        let Some(&[x, y, w, h]) = b.as_deref() else {
+            return fail(ctx, PsError::Typecheck, "a motion's box is [x y w h]");
+        };
+        let what = i.pop_value()?;
+        let u = i.pop_f64()?;
+        let pose = pose_of(ctx, &what, u)?;
+        if pose.absent() {
+            i.push_int(0);
+            return Ok(());
+        }
+        if pose.at_rest() {
+            i.push_int(1);
+            return Ok(());
+        }
+        let bx = [x, y, w, h];
+        let nums = |v: &[f64]| Value::Array(v.iter().map(|n| Value::Real(*n)).collect());
+        // The feather as a layer's wipe takes it, in canvas units; the
+        // widening is in the box's own units.
+        let wiped = pose.wipe != [0.0, 0.0, 1.0, 1.0];
+        let feather = if wiped { pose.feather } else { 0.0 };
+        // The rectangle is drawn under the pose, which scales it; the
+        // feather stays in canvas units, so the padding grows as it shrinks.
+        let pad = |s: f64| {
+            let k = us * s.abs().max(1e-3);
+            if k.is_finite() && k > 1e-9 {
+                feather / k
+            } else {
+                0.0
+            }
+        };
+        let fu = [pad(pose.sx), pad(pose.sy)];
+        i.push_value(&nums(&pose.user_matrix(bx)))?;
+        i.push_value(&if pose.mask { nums(&bx) } else { Value::Null })?;
+        i.push_value(&pose.wipe_rect(bx, fu).map_or(Value::Null, |r| nums(&r)))?;
+        i.push_real(feather);
+        i.push_real(pose.alpha);
+        i.push_real(pose.blur);
+        i.push_int(2);
         Ok(())
     });
     // .motionclipbegin -> bool, with the clip as the current path in

@@ -105,10 +105,13 @@ What psanim does not do today, stated plainly, and what would come next.
   body on a layer and place that, so a large scale-up is soft while it
   moves, and each concurrent motion costs a canvas-sized layer (measured:
   about 1 to 1.5 ms per moving thing at 1280x720; 24 at once, 23 ms a
-  frame).
+  frame). A motion given the drawing's box (`<< /Motion /pop /Box b >>`,
+  #37) is a change of coordinates instead: sharp, with a layer only for
+  an opacity below 1, a blur or a feathered wipe.
 - A motion measures what was painted. Applied to something that covers
   the frame (a ground) it moves the frame. Motions move in screen
-  directions whatever the transformation.
+  directions whatever the transformation, unless given the drawing's box
+  (#37).
 - Text in a `face` font is UTF-8 with PSCat's fallback faces and colour
   emoji, but Korean, Japanese, Chinese, Thai, Arabic, the Indic scripts,
   Armenian, Georgian and Ethiopic have no face yet (each character draws
@@ -182,9 +185,9 @@ agent with the report it came from (summarised in
    (`tracer`, `lineat`), #105; cross-fading ticks (`plotaxes /Fade`).
 6. **Diagrams**: a layered layout for graphs given as data; a section
    header / lower-third word; labels along curved edges.
-7. **Motion**: vector motions when a pivot is given (no rasterization);
-   motion along the text's own axis under rotation. Done: per-contour
-   `morphpath` (#17).
+7. **Motion**: a vector path chosen without a box. Done: per-contour
+   `morphpath` (#17); vector motions, and motion along the drawing's own
+   axes, for a motion given the drawing's box (#37).
 8. **Diagnostics**. Done: a `stackleft` names the procedure that left
    the operands (#18); `check` warns on text held past the canvas's edge, on type
    below a legible size and on a character with no glyph, looks around each

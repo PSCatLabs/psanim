@@ -200,13 +200,13 @@ Load with `/pkmotion use`.
 
 `spec proc  entering  -`
 
-Draw proc arriving by a motion at the start of the current time scope. spec is /name, [/name seconds] or [/name seconds /easing]; motions: /fade /rise /fall /slide-left /slide-right /pop /grow /zoom /drop /focus /spin /flip /unfold /unroll /wipe-right /wipe-left /wipe-up /wipe-down /mask-up /mask-down /mask-right. The motion needs no anchor: the drawing is measured, so /pop scales it about its own centre. proc must contain everything it needs: operands left outside the braces stay on the stack while the thing is absent. Inside a `cascade` body, `def` the item and index first.
+Draw proc arriving by a motion at the start of the current time scope. spec is /name, [/name seconds], [/name seconds /easing] or << /Motion /name /Seconds s /Ease /easing /Box [x y w h] >>; with /Box, the drawing's resting box in the current coordinates, the pose is a change of coordinates in that box's own space instead of a moved layer: sharp while it scales, and moving along the drawing's own axes under a rotation (offsets in the box's units). Motions: /fade /rise /fall /slide-left /slide-right /pop /grow /zoom /drop /focus /spin /flip /unfold /unroll /wipe-right /wipe-left /wipe-up /wipe-down /mask-up /mask-down /mask-right. The motion needs no anchor: the drawing is measured, so /pop scales it about its own centre. proc must contain everything it needs: operands left outside the braces stay on the stack while the thing is absent. Inside a `cascade` body, `def` the item and index first.
 
 ### `leaving`
 
 `spec proc  leaving  -`
 
-Draw proc departing by a motion, run backward, over the last seconds of the current time scope (so the scope must have an end: inside `during`, `thenfor`, `inbeat`).
+Draw proc departing by a motion, run backward, over the last seconds of the current time scope (so the scope must have an end: inside `during`, `thenfor`, `inbeat`). A whole shot leaving: inside `inbeat`, wrap everything but `ground` in `[/fade 1] { ... } leaving`.
 
 ### `enters`
 

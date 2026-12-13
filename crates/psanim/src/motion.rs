@@ -133,6 +133,49 @@ impl Pose {
         }
         Ok(p)
     }
+
+    /// The pose as a change of coordinates for a drawing whose resting box
+    /// is `b` (`[x y w h]` in the current user space, #37): the PostScript
+    /// matrix to `concat` before drawing it. Offsets, the pivot and `dxrel`
+    /// / `dyrel` are in the box's own units, along its own axes.
+    pub fn user_matrix(&self, b: [f64; 4]) -> [f64; 6] {
+        let [x, y, w, h] = b;
+        let (pvx, pvy) = (x + self.pivot.0 * w, y + self.pivot.1 * h);
+        let (ox, oy) = (self.dx + self.dxrel * w, self.dy + self.dyrel * h);
+        let (sin, cos) = self.rot.to_radians().sin_cos();
+        let (a, bb, c, d) = (cos * self.sx, sin * self.sx, -sin * self.sy, cos * self.sy);
+        [
+            a,
+            bb,
+            c,
+            d,
+            pvx + ox - (a * pvx + c * pvy),
+            pvy + oy - (bb * pvx + d * pvy),
+        ]
+    }
+
+    /// The part of the box `b` a wipe shows, as `[x y w h]` in the box's
+    /// units, or `None` with no wipe. `feather` (`[along x, along y]`, in
+    /// the box's units) widens the box first, by all of it on each side:
+    /// `softclip`'s edge, which
+    /// draws it, reaches nearly a feather inside the path, so the edges that
+    /// stay still are whole and the moving one is wholly outside the drawing
+    /// at 0 and at 1.
+    pub fn wipe_rect(&self, b: [f64; 4], feather: [f64; 2]) -> Option<[f64; 4]> {
+        if self.wipe == [0.0, 0.0, 1.0, 1.0] {
+            return None;
+        }
+        let [x, y, w, h] = b;
+        let (gx, gy) = (feather[0].max(0.0), feather[1].max(0.0));
+        let (fw, fh) = (w + 2.0 * gx, h + 2.0 * gy);
+        let [l, bo, r, t] = self.wipe;
+        Some([
+            x - gx + l * fw,
+            y - gy + bo * fh,
+            (r - l) * fw,
+            (t - bo) * fh,
+        ])
+    }
 }
 
 /// What kind of thing a motion is, which decides its defaults.
@@ -474,8 +517,9 @@ pub fn pose(name: &str, u: f64, unit: f64) -> Option<Pose> {
     Some(p)
 }
 
-/// A motion as a program names it: `/pop`, `[/pop 0.8]` or
-/// `[/pop 0.8 /elastic-out]`.
+/// A motion as a program names it: `/pop`, `[/pop 0.8]`,
+/// `[/pop 0.8 /elastic-out]` or
+/// `<< /Motion /pop /Seconds 0.8 /Ease /elastic-out /Box [x y w h] >>`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub name: String,
@@ -483,12 +527,58 @@ pub struct Spec {
     /// `None`: the motion's own default.
     pub ease: Option<String>,
     pub kind: Kind,
+    /// The drawing's resting box in user space, from the dictionary form's
+    /// `/Box`: the pose is then a change of coordinates, not a placed layer
+    /// (#37).
+    pub bbox: Option<[f64; 4]>,
 }
 
 impl Spec {
     pub fn parse(v: &Value) -> Result<Spec, String> {
-        let usage = "a motion is /name, [/name seconds] or [/name seconds /easing]";
+        let usage = "a motion is /name, [/name seconds], [/name seconds /easing] or << /Motion /name /Seconds s /Ease /easing /Box [x y w h] >>";
+        let mut bbox = None;
         let (name, dur, ease) = match v {
+            Value::Dict(entries) => {
+                let (mut name, mut dur, mut ease) = (None, None, None);
+                for (k, v) in entries {
+                    match (k.as_str(), v) {
+                        ("Motion", Value::Name(n)) => name = Some(n.clone()),
+                        ("Seconds", d) if d.as_f64().is_some() => dur = d.as_f64(),
+                        ("Ease", Value::Name(e)) => ease = Some(e.clone()),
+                        ("Box", Value::Array(a)) if a.len() == 4 => {
+                            let b: Option<Vec<f64>> = a.iter().map(Value::as_f64).collect();
+                            match b.as_deref() {
+                                Some(&[x, y, w, h])
+                                    if [x, y, w, h].iter().all(|v| v.is_finite())
+                                        && w > 0.0
+                                        && h > 0.0 =>
+                                {
+                                    bbox = Some([x, y, w, h]);
+                                }
+                                _ => {
+                                    return Err(
+                                        "a motion's /Box is [x y w h], numbers, with w and h above 0".into(),
+                                    );
+                                }
+                            }
+                        }
+                        ("Motion" | "Seconds" | "Ease" | "Box", _) => {
+                            return Err(format!(
+                                "a motion's /{k} is the wrong type: << /Motion /name /Seconds s /Ease /easing /Box [x y w h] >>"
+                            ));
+                        }
+                        (other, _) => {
+                            return Err(format!(
+                                "a motion has no /{other}. Known: /Motion /Seconds /Ease /Box"
+                            ));
+                        }
+                    }
+                }
+                let Some(name) = name else {
+                    return Err("a motion's dictionary names it: << /Motion /rise ... >>".into());
+                };
+                (name, dur, ease)
+            }
             Value::Name(n) => (n.clone(), None, None),
             Value::Array(a) => {
                 let Some(Value::Name(n)) = a.first() else {
@@ -516,6 +606,7 @@ impl Spec {
             ease: ease.or(known.map(|m| m.ease.to_string())),
             kind: known.map_or(Entrance, |m| m.kind),
             name,
+            bbox,
         })
     }
 }
@@ -558,6 +649,50 @@ mod tests {
         // A program's own motion: unknown here, default timing.
         let s = Spec::parse(&Value::Name("mine".into())).unwrap();
         assert_eq!((s.dur, s.ease, s.kind), (0.5, None, Entrance));
+    }
+
+    #[test]
+    fn a_spec_dictionary_carries_the_box_and_the_pose_maps_in_its_space() {
+        let d = |e: Vec<(&str, Value)>| {
+            Value::Dict(e.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+        };
+        let b = Value::Array([10.0, 20.0, 40.0, 10.0].map(Value::Real).to_vec());
+        let s = Spec::parse(&d(vec![("Motion", Value::Name("pop".into())), ("Box", b)])).unwrap();
+        assert_eq!((s.dur, s.bbox), (0.5, Some([10.0, 20.0, 40.0, 10.0])));
+        let s = Spec::parse(&d(vec![("Motion", Value::Name("pop".into()))])).unwrap();
+        assert_eq!(s.bbox, None);
+        assert!(Spec::parse(&d(vec![("Seconds", Value::Real(1.0))])).is_err());
+        // At rest, the identity; a half scale about the centre keeps the
+        // centre where it is; a turn about the bottom-left corner keeps it.
+        let bx = [10.0, 20.0, 40.0, 10.0];
+        assert_eq!(REST.user_matrix(bx), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        let map =
+            |m: [f64; 6], x: f64, y: f64| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        let half = Pose {
+            sx: 0.5,
+            sy: 0.5,
+            ..REST
+        };
+        assert_eq!(map(half.user_matrix(bx), 30.0, 25.0), (30.0, 25.0));
+        let turn = Pose {
+            rot: 90.0,
+            pivot: (0.0, 0.0),
+            ..REST
+        };
+        let (x, y) = map(turn.user_matrix(bx), 50.0, 20.0);
+        assert!(
+            (x - 10.0).abs() < 1e-9 && (y - 60.0).abs() < 1e-9,
+            "{x} {y}"
+        );
+        let wipe = Pose {
+            wipe: [0.0, 0.0, 0.5, 1.0],
+            ..REST
+        };
+        assert_eq!(
+            wipe.wipe_rect(bx, [0.0, 0.0]),
+            Some([10.0, 20.0, 20.0, 10.0])
+        );
+        assert_eq!(REST.wipe_rect(bx, [4.0, 4.0]), None);
     }
 
     #[test]
