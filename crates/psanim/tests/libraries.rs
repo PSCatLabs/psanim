@@ -3756,7 +3756,10 @@ fn bars_ease_linear_rise_in_step_with_their_glides() {
     // #583: `/Ease /linear` grows each bar evenly, as its glide rises evenly
     // in pitch, so mid-rise the bar's top is the value of the pitch then
     // sounding. The default (cubic-out) runs ahead of it.
-    let linear = HEARD.replace("/Values false >> bars", "/Values false /Ease /linear >> bars");
+    let linear = HEARD.replace(
+        "/Values false >> bars",
+        "/Values false /Ease /linear >> bars",
+    );
     let mut m = Movie::load(&linear, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     let mut heard = Vec::new();
     for f in 0..150 {
