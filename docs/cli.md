@@ -372,7 +372,13 @@ pixel moves keeps most of its size. Measured with ffmpeg 9.0.2 on macOS,
 | `taiji` | 7.3 MB | 8.6 MB | 7.2 MB | 5.4 MB | 4.5 MB |
 
 On these two films the options took a third to a half off at most, not
-a factor of ten; the gallery keeps its GIF settings. A PNG sequence is `frame_00000.png`, `frame_00001.png`,
+a factor of ten. A gallery piece may set its own GIF's options with a
+`% Gif: colors=N dither=NAME` comment (either or both), which
+`scripts/build_gallery.sh` passes to its GIF render as `--gif-colors`
+and `--gif-dither`; a piece without one gets the default GIF, and none
+sets one yet (the published site builds no GIFs: `NOGIF=1`).
+
+A PNG sequence is `frame_00000.png`, `frame_00001.png`,
 ... in the directory; a render into a directory that already holds a
 longer sequence removes the old `frame_NNNNN.png` files past its own last
 frame once it succeeds, so the directory holds one render's frames. Other
