@@ -60,8 +60,8 @@
 % load about 2), the panel went from 1.85 to 2.05-2.11 ms a frame over the
 % fixture and from 2.42-2.45 to 2.78-2.79 ms over the rag's first minute
 % (medians). #566 adds a comparison of levels per beat of each window and
-% a few multiplies per bloom; it was not timed again (the machine's load
-% was about 160). The timing is of the engine, not of the macOS host.
+% a few multiplies per bloom; timed only with the machine's load at about
+% 160, too noisy to use (medians 2.2-2.4 ms old, 2.4-2.7 ms new). The timing is of the engine, not of the macOS host.
 % Silence is a still frame, and the host sleeps through it (the folder's
 % test checks it).
 % /Aspect (the panel's width over its height, 2 by default; a host's full
@@ -191,9 +191,10 @@ ifelse
   /wet 2.71828 bage 1.1 div neg exp def                 % wet, 1 to 0
   % old ink goes; a new drop lands over two frames, not one. A small drop
   % dries and goes sooner: a quiet note's dot lasts a little over 2 s, not
-  % 6 (#566), so it does not stay on the page as a speck through a silence
-  % (the clock stops 2.2 s into one, QuietFor). It is the clock that ages
-  % it, so nothing comes back when the sound does.
+  % 6 (#566), so a quiet passage's dots are gone when the clock stops 2.2 s
+  % into a silence (QuietFor; the fixture's last went 0.2 s before). A soft
+  % note in the last 2 s before a silence still holds. It is the clock that
+  % ages it, so nothing comes back when the sound does.
   /blife inklife 0.35 0.65 blv 0.5 div 1 min mul add mul def
   /fade 1 bage blife 0.3 mul blife smooth sub  bage 0.07 div 1 min mul def
   /bfull 2 blv 1.5 exp 30 mul add def            % its radius once spread
