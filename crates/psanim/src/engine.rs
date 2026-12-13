@@ -1928,30 +1928,45 @@ impl Movie {
     /// its font, size and box in canvas units. For a stateful or persistent
     /// movie it includes what the ticks run to reach the frame drew. Text
     /// drawn in a motion's layer is where the motion placed it (the upright
-    /// box around its moved box, its size scaled with it; a wipe or a mask
-    /// does not narrow it); text a
+    /// box around its box moved by every motion that placed it, nested ones
+    /// composed, its size scaled with it; a wipe or a mask does not narrow
+    /// it); text a
     /// `cachedlayer` put down from its keep is not listed.
     pub fn frame_text(&self) -> Vec<DrawnText> {
         // PSCat's device y runs down from the raster's own (rounded) height.
         let s = self.meta.scale;
         let ph = f64::from(self.meta.pixel_height);
         let mut shown = self.interp.shown_text().unwrap_or_default();
-        // Innermost motion first, as they ended.
+        // Each moved string's four corners, carried through every motion
+        // that placed it, innermost first (as they ended); the upright box
+        // is taken once, after the last, so an inner turn undone by an
+        // outer one does not leave the box enlarged (#596).
+        let mut corners: Vec<Option<[(f64, f64); 4]>> = vec![None; shown.len()];
         for mv in &self.ctx.borrow().text_moves {
+            // A range past the record's end was drawn before something
+            // cleared the record (a page device that `grestore` put
+            // back): stale, so it moves nothing.
+            if mv.to > shown.len() {
+                continue;
+            }
             let m = mv.m;
             let det = (m[0] * m[3] - m[1] * m[2]).abs();
-            let to = mv.to.min(shown.len());
-            for t in shown.get_mut(mv.from..to).unwrap_or_default() {
+            for (t, c) in shown[mv.from..mv.to]
+                .iter_mut()
+                .zip(&mut corners[mv.from..mv.to])
+            {
                 let [x0, y0, x1, y1] = t.bbox;
-                let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
-                    .map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
-                let lo =
-                    |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::INFINITY, f64::min);
-                let hi = |f: fn(&(f64, f64)) -> f64| {
-                    corners.iter().map(f).fold(f64::NEG_INFINITY, f64::max)
-                };
-                t.bbox = [lo(|c| c.0), lo(|c| c.1), hi(|c| c.0), hi(|c| c.1)];
+                let at = c.get_or_insert([(x0, y0), (x1, y0), (x0, y1), (x1, y1)]);
+                *at = at.map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));
                 t.size *= det.sqrt();
+            }
+        }
+        for (t, c) in shown.iter_mut().zip(corners) {
+            if let Some(c) = c {
+                let lo = |f: fn(&(f64, f64)) -> f64| c.iter().map(f).fold(f64::INFINITY, f64::min);
+                let hi =
+                    |f: fn(&(f64, f64)) -> f64| c.iter().map(f).fold(f64::NEG_INFINITY, f64::max);
+                t.bbox = [lo(|c| c.0), lo(|c| c.1), hi(|c| c.0), hi(|c| c.1)];
             }
         }
         shown

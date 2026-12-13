@@ -795,6 +795,67 @@ motions /push { pop << /dx 50 >> } put
 }
 
 #[test]
+fn a_turn_undone_by_an_outer_motion_leaves_the_box_as_it_was() {
+    // A label turned 45 degrees and back: its box is where it was drawn,
+    // well under the top edge, not the upright box of the upright box of
+    // the turned one, which reached past it to the mark there (#596).
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /cw { pop << /rotate 45 >> } put
+motions /ccw { pop << /rotate -45 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /ccw { 0.5 /cw { 220 282 moveto (Turn back) show } motion } motion
+  290 345 20 15 rectfill
+  now 100 mul 100 add 100 50 50 rectfill } def";
+    let warnings = check("turned_back", source, &[]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_new_page_device_forgets_where_motions_moved_text() {
+    // As `erasepage` does (#596): the label drawn after it, past the right
+    // edge, is not moved by the motion before it, whether the device stays
+    // or a `grestore` puts the old one back.
+    let source = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /pull { pop << /dx -200 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  0.5 /pull { 100 100 moveto (Gone) show } motion
+  DEVICE 1 setgray 0 0 640 360 rectfill
+  0 setgray /Helvetica findfont 30 scalefont setfont
+  560 300 moveto (Stays put) show
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    for (name, device) in [
+        ("device_set", "<< >> setpagedevice"),
+        ("device_restored", "gsave << >> setpagedevice grestore"),
+    ] {
+        let warnings = check(name, &source.replace("DEVICE", device), &[]);
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("(Stays put) runs past the right edge"),
+            "{name}: {warnings:?}"
+        );
+    }
+    // A new device inside an open motion: its body's text after it is
+    // still the motion's.
+    let inside = "
+/pkmotion use
+<< /Size [640 360] /Duration 2 /FPS 30 /Background [1 1 1] >> animation
+motions /push { pop << /dx 50 >> } put
+/scene { 0 setgray /Helvetica findfont 30 scalefont setfont
+  100 100 moveto (First) show
+  0.5 /push { << >> setpagedevice 0 setgray /Helvetica findfont 30 scalefont setfont
+    470 300 moveto (Pushed off) show } motion
+  now 100 mul 100 add 200 50 50 rectfill } def";
+    let warnings = check("device_inside", inside, &[]);
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("(Pushed off) runs past the right edge"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn bad_type_floor_or_bleed_is_an_error() {
     let dir = std::env::temp_dir().join(format!("psanim-check-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

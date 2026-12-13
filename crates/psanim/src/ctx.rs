@@ -158,9 +158,12 @@ pub(crate) struct Ctx {
     /// [`crate::Movie::frame_text`]: each the range of PSCat's text record
     /// (`from..to`) the motion's body drew and the placement's forward map
     /// of canvas pixels, innermost motion first. It lives as that record
-    /// does: cleared with it at a frame's start and by every `erasepage`
-    /// (the prelude's, the engine's own included), not by [`Ctx::begin`],
-    /// since a persistent movie's ticks add to one record. At most
+    /// does: cleared with it at a frame's start, by every `erasepage`
+    /// (the prelude's, the engine's own included) and by `setpagedevice`
+    /// (#596), not by [`Ctx::begin`], since a persistent movie's ticks add
+    /// to one record. A `grestore` or `restore` that puts back another page
+    /// device clears the record but not this: a range then past the
+    /// record's end is skipped, one inside it is not caught. At most
     /// [`MAX_TEXT_MOVES`].
     pub text_moves: Vec<TextMove>,
     /// The box whose rim `.motionclipbegin` is painting through the clip.

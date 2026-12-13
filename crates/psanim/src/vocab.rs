@@ -1080,7 +1080,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         Ok(())
     });
     // .textmovesforget: PSCat's text record is about to be erased
-    // (`erasepage` in the prelude): forget where motions moved it.
+    // (`erasepage` in the prelude), or was by a new page device
+    // (`setpagedevice`, #596): forget where motions moved it.
     // An open motion's body draws from the record's start again.
     reg(interp, ctx, ".textmovesforget", |_, ctx| {
         let mut c = ctx.borrow_mut();

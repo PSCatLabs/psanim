@@ -1343,6 +1343,10 @@ end
 % erase is not moved by a motion that came before it (#447).
 /.syserasepage systemdict /erasepage get def
 /erasepage { .textmovesforget .syserasepage } bind def
+% A new page device clears that text too (#596): forgotten after the
+% device is set, so a dictionary it refuses forgets nothing.
+/.syssetpagedevice systemdict /setpagedevice get def
+/setpagedevice { .syssetpagedevice .textmovesforget } bind def
 
 % The prelude's own words, as the libraries' will be when they load: a
 % component sees these whatever names the movie defines (see .mkinst).
