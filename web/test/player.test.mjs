@@ -101,11 +101,15 @@ test("the player sets the wall clock's signals, clock and weektime, with each fr
   const { clock, weektime } = worker.frames.at(-1).signals;
   const d = new Date(before);
   const midnight = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
-  assert.ok(clock >= midnight - 1 && clock < 86400, `clock ${clock}`);
+  assert.ok((clock >= midnight - 1 || d.getDate() !== new Date().getDate()) && clock < 86400, `clock ${clock}`);
   // The same moment, a whole number of days on from Monday 00:00.
+  // (Rounded before its range is checked: a Sunday's 6 can come out a hair over.)
   const days = (weektime - clock) / 86400;
-  assert.ok(Math.abs(days - Math.round(days)) < 1e-9 && days >= 0 && days <= 6, `weektime ${weektime}, clock ${clock}`);
-  assert.equal(Math.round(days), (d.getDay() + 6) % 7);
+  assert.ok(Math.abs(days - Math.round(days)) < 1e-9, `weektime ${weektime}, clock ${clock}`);
+  const day = Math.round(days);
+  // Read just before the frame: a frame drawn across midnight is a day on.
+  const after = new Date();
+  assert.ok(day === (d.getDay() + 6) % 7 || day === (after.getDay() + 6) % 7, `day ${day}`);
 });
 
 test("what the program printed is a psanim-print event, setup and frames", async () => {

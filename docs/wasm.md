@@ -338,8 +338,11 @@ and opens the clock with `{ params: { Signal: "clock" } }`.
 `<psanim-widget>` and `<psanim-player>` both set `clock` before every
 frame they draw, and `weektime` (local seconds since Monday 00:00, what
 `weektime` reads outside a playlist and in a playlist's scenes with
-`/Clock /signal`), so a clock or a scheduled playlist runs live in
-either. The player sets them only in the frames it draws: paused, a clock
+`/Clock /signal`), so a clock, and the clock tiles of a playlist's
+scenes, run live in either. The signal does not move a playlist's
+schedule: that still follows its `/Day` and `/Time` plus movie time, so
+a live schedule also needs the page to seek to the present
+([signage](../skills/psanim/references/signage.md)). The player sets them only in the frames it draws: paused, a clock
 shows the time of the last seek. Offline the same
 movie takes a start time instead, so a render is still a pure function of
 its own time.
