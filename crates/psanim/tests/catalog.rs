@@ -1080,6 +1080,68 @@ fn chat_sets_its_messages_in_the_font_it_is_given() {
 }
 
 #[test]
+fn chat_group_names_its_people_and_waits_for_each_to_read() {
+    // the same two messages as a two-person chat and as a group: the group adds a
+    // name and an initial, so it looks different
+    let two = "/Script [ [ /them (hi all) << /At 1 /Typing 0.5 >> ] [ /me (hey) << /At 2 /Typing 0.5 >> ] ] /Hold 1";
+    let group = "/Script [ [ /ana (hi all) << /At 1 /Typing 0.5 >> ] [ /me (hey) << /At 2 /Typing 0.5 >> ] ] /Hold 1";
+    assert!(chat_frame(two, 3.0) != chat_frame(group, 3.0));
+    // /People names a /them sender too, and turns the group look on
+    assert!(chat_frame(two, 3.0) != chat_frame(&format!("{two} /People << /them (Ana) >>"), 3.0));
+    assert!(
+        chat_frame(&format!("{group} /People << /ana (Ana) >>"), 3.0)
+            != chat_frame(&format!("{group} /People << /ana (Zed) >>"), 3.0)
+    );
+    // each person reads at the time given; the film lasts until the last of them
+    let reads = |r: &str| {
+        chat_duration(&format!(
+            "/Script [ [ /ana (hi) << /At 1 /Typing 0.5 >> ] [ /ben (yo) << /At 2 /Typing 0.5 >> ] \
+             [ /me (hey) << /At 3 /Typing 0.5 /Read {r} >> ] ] /Hold 0"
+        ))
+    };
+    assert!((reads("<< /ana 1 /ben 4 >>") - 7.8).abs() < 1e-9);
+    assert!((reads("<< /ana 1 /ben 2 >>") - 5.8).abs() < 1e-9);
+    assert!((reads("1") - 4.8).abs() < 1e-9);
+    // the second reader's initial appears after the first's
+    let p = "/Script [ [ /ana (hi) << /At 1 /Typing 0.5 >> ] [ /ben (yo) << /At 2 /Typing 0.5 >> ] \
+             [ /me (hey) << /At 3 /Typing 0.5 /Read << /ana 1 /ben 4 >> >> ] ] /Hold 1";
+    let one = chat_frame(p, 5.0);
+    assert!(one != chat_frame(p, 3.9), "the first reader");
+    assert!(one != chat_frame(p, 7.6), "the second reader");
+}
+
+#[test]
+fn chat_edits_and_deletes_a_message_after_it_arrives() {
+    let plain = "/Script [ [ /them (see you at eight) << /At 1 /Typing 0.5 >> ] ] /Hold 5";
+    let edited = "/Script [ [ /them (see you at eight) << /At 1 /Typing 0.5 /Edit (see you at nine instead) /EditAt 2 >> ] ] /Hold 5";
+    let deleted =
+        "/Script [ [ /them (see you at eight) << /At 1 /Typing 0.5 /Delete 2 >> ] ] /Hold 5";
+    // as sent, all three look the same; later the edit and the deletion show
+    assert!(chat_frame(plain, 2.0) == chat_frame(edited, 2.0));
+    assert!(chat_frame(plain, 2.0) == chat_frame(deleted, 2.0));
+    let late_e = chat_frame(edited, 4.0);
+    let late_d = chat_frame(deleted, 4.0);
+    assert!(late_e != chat_frame(plain, 4.0));
+    assert!(late_d != chat_frame(plain, 4.0));
+    assert!(late_e != late_d);
+    // the film waits for them: arrives at 1, changes at 3, and 0.8 to settle
+    assert!((chat_duration(&edited.replace("/Hold 5", "/Hold 0")) - 3.8).abs() < 1e-9);
+    assert!((chat_duration(&deleted.replace("/Hold 5", "/Hold 0")) - 3.8).abs() < 1e-9);
+}
+
+#[test]
+fn chat_shows_a_photo_card() {
+    let text = "/Script [ [ /them (the view) << /At 1 /Typing 0.5 >> ] ] /Hold 5";
+    let photo = "/Script [ [ /them (the view) << /At 1 /Typing 0.5 /Image true >> ] ] /Hold 5";
+    let bare = "/Script [ [ /them () << /At 1 /Typing 0.5 /Image true >> ] ] /Hold 5";
+    let f = chat_frame(photo, 3.0);
+    assert!(f != chat_frame(text, 3.0));
+    assert!(f != chat_frame(bare, 3.0));
+    let off = text.replace("/Typing 0.5", "/Typing 0.5 /Image false");
+    assert!(chat_frame(text, 3.0) == chat_frame(&off, 3.0));
+}
+
+#[test]
 fn signal_entries_take_the_signal_name_as_text_and_value_entries_need_no_labels() {
     // As --param or the browser gives it: text, not a name.
     for entry in ["counter", "gauge", "stat"] {

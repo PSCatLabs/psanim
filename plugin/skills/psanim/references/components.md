@@ -39,9 +39,9 @@ From the catalog of ready-made elements: give an entry's name.
 An entry takes its data the same way. The `chat` entry is a phone showing
 a conversation: its `/Script` is a list of `[ sender (text) when ]`, where
 the sender is `/me` or `/them` and `when` is a pause in seconds or a
-dictionary (`/Typing`, `/At`, `/Time`, `/React`, see
-`psanim catalog chat`). The length of the movie follows the script, so
-`componentduration` times the film around it.
+dictionary (`/Typing`, `/At`, `/Time`, `/React`, `/Edit`, `/Delete`,
+`/Image`, see `psanim catalog chat`). The length of the movie follows the
+script, so `componentduration` times the film around it.
 
 ```postscript
 %!PS
@@ -53,6 +53,26 @@ dictionary (`/Typing`, `/At`, `/Time`, `/React`, see
   [ /them (show me) 0.6 ]
 ] >> >> instance
 /scene { /talk << /Box [220 10 200 380] /After /hold >> place } def
+```
+
+A group chat names each person as a sender: their name goes over a run
+of their messages, their initial beside it, and under what I send an
+initial for each person who has read it. `/People` gives names and
+colours; `/Read` takes a time for each person.
+
+```postscript
+%!PS
+<< /Size [640 400] /Duration 14 /Background [0.9 0.92 0.96] >> animation
+/crew /chat << /Params << /Contact (Ramen crew) /Subtitle (Ana, Ben, Cleo)
+  /People << /ana (Ana) /ben << /Name (Ben) /Color [0.1 0.6 0.4] >> /cleo (Cleo) >>
+  /Script [
+    [ /ana (ramen tonight?) ]
+    [ /ben (in :thumbsup:) ]
+    [ /cleo (8, not before) << /Edit (7:30 works too) >> ]
+    [ /me (booked for 7:30) << /Read << /ana 1 /ben 2 /cleo 3 >> >> ]
+    [ /ben (wrong chat, sorry) << /Delete 1.5 >> ]
+  ] >> >> instance
+/scene { /crew << /Box [220 10 200 380] /After /hold >> place } def
 ```
 
 From a file: any movie is a component. The file keeps its declaration,
