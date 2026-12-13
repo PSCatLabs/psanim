@@ -153,3 +153,100 @@ fn a_stateful_movie_has_its_scenes_regions() {
     assert!(m.hits_at(15.0, 15.0).is_empty(), "it moved right");
     assert_eq!(m.hits_at(30.0, 15.0), ["ball"]);
 }
+
+/// A source of `w` by `h` with the path helper and `scene` as given.
+fn movie(w: u32, h: u32, setup: &str, scene: &str) -> String {
+    format!(
+        "<< /Size [{w} {h}] /Duration 4 /FPS 10 >> animation
+         /rp {{ 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath }} def
+         {setup}
+         /scene {{ {scene} }} def"
+    )
+}
+
+#[test]
+fn a_region_is_where_it_shows_under_the_words_that_move_or_scale_a_picture() {
+    // A component of 100 by 50 placed at half size in the lower left
+    // corner: its button at (10..50, 10..30) shows at (5..25, 5..15).
+    let mut m = load(&movie(
+        200,
+        100,
+        "/btn << /Size [100 50] /Scene { 10 10 40 20 rp /ok hitregion fill } >> component",
+        "/btn << /Box [0 0 50 25] >> place",
+    ));
+    m.render_at(0.5).unwrap();
+    assert_eq!(m.hits_at(15.0, 10.0), ["ok"], "a placed component");
+    assert!(m.hits_at(40.0, 25.0).is_empty());
+    // A camera that zooms 2x on (50, 25): (40, 15)..(60, 35) shows at
+    // (80, 30)..(120, 70).
+    let mut m = load(&movie(
+        200,
+        100,
+        "",
+        "gsave 50 25 2 0 camera 40 15 20 20 rp /ok hitregion fill grestore",
+    ));
+    m.render_at(0.5).unwrap();
+    assert_eq!(m.hits_at(100.0, 50.0), ["ok"], "under a camera");
+    assert!(m.hits_at(50.0, 25.0).is_empty());
+    // Layers composited where they are drawn: faded, blurred, a group.
+    for (what, wrap) in [
+        ("faded", "0.5 { BODY } faded"),
+        ("blurred", "2 { BODY } blurred"),
+        ("a group", "<< /Alpha 0.5 >> begingroup BODY endgroup"),
+    ] {
+        let mut m = load(&movie(
+            200,
+            100,
+            "",
+            &wrap.replace("BODY", "10 10 40 20 rp /ok hitregion fill"),
+        ));
+        m.render_at(0.5).unwrap();
+        assert_eq!(m.hits_at(20.0, 20.0), ["ok"], "{what}");
+    }
+}
+
+#[test]
+fn a_reel_transition_that_moves_its_clips_tags_where_they_show() {
+    // Clip a's button, then a push to b's: in the push, a's picture slides
+    // left, so the region is tagged where a's picture is.
+    let mut m = load(&movie(
+        200,
+        100,
+        "",
+        "[ [2 { 0 setgray 0 0 200 100 rectfill 1 setgray 80 40 40 20 rp /a hitregion fill }]
+           [1 /push-left]
+           [2 { 0 setgray 0 0 200 100 rectfill 1 setgray 80 40 40 20 rp /b hitregion fill }] ] reel",
+    ));
+    m.render_at(0.5).unwrap();
+    assert_eq!(m.hits_at(100.0, 50.0), ["a"]);
+    m.render_at(2.8).unwrap();
+    assert_eq!(m.hits_at(100.0, 50.0), ["b"]);
+    // Half way through the push: whatever is tagged holds the place a
+    // pixel of its own colour shows.
+    let frame = m.render_at(1.5).unwrap().to_rgba8();
+    let w = 200usize;
+    for x in (0..200).step_by(5) {
+        let y = 50usize;
+        let lit = frame[((100 - y) * w + x) * 4] > 128;
+        let hit = !m.hits_at(x as f64 + 0.5, y as f64).is_empty();
+        assert!(
+            !hit || lit,
+            "x {x}: a region where nothing of a button shows"
+        );
+    }
+}
+
+#[test]
+fn a_persistent_movies_scene_tags_nothing() {
+    // The scene runs once a tick, not once a frame: its regions would
+    // pile up over a catch-up and vanish on a second render of a tick.
+    let mut m = load(
+        "<< /Size [100 50] /Duration 2 /FPS 10 /Persist true >> animation
+         /rp { 4 2 roll moveto 1 index 0 rlineto 0 exch rlineto neg 0 rlineto closepath } def
+         /scene { frame 5 mul 10 20 20 rp /ball hitregion 0.5 setgray fill } def",
+    );
+    for k in [0, 0, 6, 6, 2] {
+        m.render_frame(k).unwrap();
+        assert!(m.hits_at(20.0, 20.0).is_empty(), "frame {k}");
+    }
+}

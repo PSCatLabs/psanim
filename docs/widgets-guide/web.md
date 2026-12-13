@@ -460,8 +460,9 @@ w.addEventListener("psanim-hit", (e) => {
 
 A region is the frame's own: the engine forgets them as each frame
 starts, so a program tags them in every frame that shows them (a
-persistent movie, in its overlay), and a widget asleep on an unchanged
-picture still answers for the picture it shows. While a motion is moving
+persistent movie, in its overlay: its scene, which runs once a tick,
+tags none), and a widget asleep on an unchanged picture still answers
+for the picture it shows. A region is the whole path, whatever the clip. While a motion is moving
 the shapes (an entrance under way) or inside `onplane`, `hitregion` tags
 nothing, as the shapes are not where they were drawn. The path need not
 be painted: an unpainted circle larger than a small dot makes a target a
