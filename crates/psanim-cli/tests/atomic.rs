@@ -153,6 +153,7 @@ fn a_video_replaces_the_old_file_and_leaves_no_temporary_file() {
             "v.alpha.webm",
             "v.apng",
             "v.gif",
+            "v.mkv",
             "v.mov",
             "v.mp4",
             "v.webm"
@@ -163,7 +164,7 @@ fn a_video_replaces_the_old_file_and_leaves_no_temporary_file() {
 /// The video formats, as an extension and the `--format` that names it
 /// when the extension does not; WebP is left out, since Homebrew's ffmpeg
 /// cannot write it.
-const VIDEO_FORMATS: [(&str, Option<&str>); 7] = [
+const VIDEO_FORMATS: [(&str, Option<&str>); 8] = [
     ("mp4", None),
     ("gif", None),
     ("webm", None),
@@ -171,6 +172,7 @@ const VIDEO_FORMATS: [(&str, Option<&str>); 7] = [
     ("mov", Some("prores")),
     ("4444.mov", Some("prores4444")),
     ("apng", None),
+    ("mkv", Some("ffv1")),
 ];
 
 /// `args`, with `--format F` after them when there is one.

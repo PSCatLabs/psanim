@@ -631,9 +631,39 @@ fn a_render_job_writes_the_file_and_a_cancelled_one_writes_nothing() {
         json!({"source": MOVIE, "out_path": "a.png"}),
     );
     assert!(msg.contains(".mp4"), "{msg}");
+    // `format` names what the extension does not, and must match it (#24).
+    for (args, says) in [
+        (json!({"out_path": "a.mkv"}), "needs format ffv1"),
+        (
+            json!({"out_path": "a.mp4", "format": "ffv1"}),
+            "writes a .mkv",
+        ),
+        (
+            json!({"out_path": "a.mov", "format": "h264"}),
+            "format must be one of",
+        ),
+        (
+            json!({"out_path": "a.gif", "gif_dither": "--json"}),
+            "gif_dither: '--json' is not a dither",
+        ),
+        (json!({"out_path": "a.gif", "gif_colors": 1}), "gif_colors"),
+    ] {
+        let mut args = args;
+        args["source"] = json!(MOVIE);
+        let msg = c.call_err("start_render", args);
+        assert!(msg.contains(says), "{msg}");
+    }
     let (t, _) = c.call_ok(
         "start_render",
-        json!({"source": MOVIE, "out_path": "films/a.gif"}),
+        json!({"source": MOVIE, "out_path": "films/a.mkv", "format": "ffv1"}),
+    );
+    let job = facts(&t)["job_id"].as_str().unwrap().to_string();
+    wait_for(&mut c, &job, "done");
+    let mkv = std::fs::read(ws.join("films").join("a.mkv")).unwrap();
+    assert_eq!(&mkv[..4], &[0x1a, 0x45, 0xdf, 0xa3], "not Matroska");
+    let (t, _) = c.call_ok(
+        "start_render",
+        json!({"source": MOVIE, "out_path": "films/a.gif", "gif_colors": 16, "gif_dither": "bayer:2"}),
     );
     let job = facts(&t)["job_id"].as_str().unwrap().to_string();
     wait_for(&mut c, &job, "done");

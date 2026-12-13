@@ -34,6 +34,8 @@ psanim render movie.ps -o movie.mp4    # 5. the film (also .webm, .gif, or a dir
                                        #    --audio track.wav muxes a soundtrack (docs/cli.md)
                                        #    --format webm-alpha|prores4444|apng keeps a
                                        #    /Background /transparent movie's alpha
+                                       #    --gif-colors 64 --gif-dither bayer:3 makes
+                                       #    a smaller GIF
 ```
 
 - `check` is cheap (milliseconds per frame) and catches most mistakes
