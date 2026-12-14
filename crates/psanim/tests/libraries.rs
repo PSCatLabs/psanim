@@ -885,6 +885,22 @@ fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
     ));
     let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
     assert_eq!(pixels(&mut m, 0.0), pixels(&mut plain, 0.0));
+    // A group the body left open ends on the layer thrown away, not on
+    // the page.
+    let mut m = load(&format!(
+        "{BLOCK} /scene {{ mark {{ 0.5 /pop {{ << >> begingroup 1 1 1 setrgbcolor 0 0 50 50 rectfill 1 0 div }} motion }} stopped pop cleartomark blk }} def"
+    ));
+    assert_eq!(pixels(&mut m, 0.0), pixels(&mut plain, 0.0));
+    // Text the body drew on the page before an effect inside it failed is
+    // still the frame's.
+    let mut m = load(
+        "/scene { /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto
+           mark { 1 /rise { (Shown) show 0.5 { (Gone) show 1 0 div } faded } motion } stopped pop cleartomark } def",
+    );
+    m.set_text_check(true);
+    m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+    let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+    assert_eq!(text, ["Shown"]);
     // Text drawn on the layer thrown away is not the frame's.
     let mut m = load(
         "/scene { /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto

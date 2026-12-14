@@ -1131,10 +1131,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // motion left open since `.motiondepth`: the poses, the soft clips and
     // the pending effects with their masks, and the layers, thrown away
     // (the canvas under them is current again, and the text drawn on them
-    // is not on the frame). n is how many transparency groups the body
-    // left open, for `endgroup`; then `.motiongsaves`.
+    // is not on the frame). After `.motiongroups`, before `.motiongsaves`.
     reg(interp, ctx, ".motionunwind", |i, ctx| {
-        let Some([layers, soft, pending, poses, text, _, groups, fades]) = depths(i)? else {
+        let Some([layers, soft, pending, poses, text, _, _, fades]) = depths(i)? else {
             return fail(
                 ctx,
                 PsError::Typecheck,
@@ -1167,19 +1166,41 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             put_spare(ctx, layer, [0, 0, w as usize, h as usize]);
             dropped = true;
         }
+        // The text drawn since the outermost layer thrown away began; what
+        // the body drew on the page before it stays.
+        let from = ctx
+            .borrow()
+            .layer_text
+            .get(layers)
+            .copied()
+            .unwrap_or(text)
+            .max(text);
         let to = i.shown_text_count();
-        if dropped && to > text {
+        if dropped && to > from {
             let moves = &mut ctx.borrow_mut().text_moves;
             if moves.len() < MAX_TEXT_MOVES {
                 moves.push(TextMove {
-                    from: text,
+                    from,
                     to,
                     m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
                     gone: true,
                 });
             }
         }
-        i.push_int(crate::groups::groups_open(i).saturating_sub(groups) as i64);
+        Ok(())
+    });
+    // [depths] .motiongroups -> n   how many transparency groups the body
+    // left open, for `endgroup`: first, while the layer they composite
+    // onto is still current, so their painting goes with it.
+    reg(interp, ctx, ".motiongroups", |i, ctx| {
+        let Some(d) = depths(i)? else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                ".motiongroups takes .motiondepth's array",
+            );
+        };
+        i.push_int(crate::groups::groups_open(i).saturating_sub(d[6]) as i64);
         Ok(())
     });
     // [depths] .motiongsaves -> n   how many `grestore`s take the graphics

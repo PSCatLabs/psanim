@@ -145,6 +145,12 @@ pub(crate) struct Ctx {
 
     /// Canvases set aside by `beginlayer`, outermost first.
     pub layers: Vec<Page>,
+    /// How many strings PSCat's text record held when each layer in
+    /// `layers` began (entry k for the layer drawn on over `layers[k]`):
+    /// kept in step by [`crate::ops::begin_layer`], which cuts it to
+    /// `layers`' length before it adds one. A failed motion body's thrown
+    /// away layers drew the text from there on (#37).
+    pub layer_text: Vec<usize>,
     /// What each open `faded`/`blended`/`blurred`/`glowing` will do when
     /// its body is done. Kept here, not on the operand stack, so the body
     /// runs with the caller's operands on top.
@@ -396,6 +402,7 @@ impl Ctx {
             soft: Vec::new(),
             fades: Vec::new(),
             poses: Vec::new(),
+            layer_text: Vec::new(),
             text_moves: Vec::new(),
             rim: None,
             hit_tags: 0,

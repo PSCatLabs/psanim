@@ -64,9 +64,12 @@
 %   after (the caller's own undoing) and stops again
 /.mguard {
   1 index null eq { pop pop exec } {
-    [ 3 1 roll 1 index /.motionunwind cvx { endgroup } /repeat cvx
-      6 -1 roll /.motiongsaves cvx { grestore } /repeat cvx 9 -1 roll /exec cvx /stop cvx ] cvx
-    [ 3 1 roll /stopped cvx exch /if cvx ] cvx exec
+    2 dict begin /mg-a exch def /mg-d exch def
+      [ exch /stopped cvx
+        [ mg-d /.motiongroups cvx { endgroup } /repeat cvx mg-d /.motionunwind cvx
+          mg-d /.motiongsaves cvx { grestore } /repeat cvx /mg-a load /exec cvx /stop cvx ] cvx
+        /if cvx ] cvx
+    end exec                         % the body runs with no dictionary open
   } ifelse
 } bind def
 
