@@ -293,7 +293,8 @@ alone) fall from 115 to 70. The 30 ms is the most it waits (#682): its
 beat counts from the first reading, at the onset or 10, 20 or 30 ms
 after it, that shows the accent, once that reading is in, so a loud
 accent (the fixture's first kick, and its first after the silence)
-counts on the onset's own frame. A beat the tempo places up to 10 ms
+counts on the onset's own frame. A look between two readings reads the
+later one too, so it counts from that reading's time. A beat the tempo places up to 10 ms
 (a flux step) after an onset counts at the onset, the beat heard; live,
 an onset that arrives after that moment leaves the beat where the tempo
 placed it. A host that sets `audio.level` (or a
