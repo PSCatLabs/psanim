@@ -1103,7 +1103,7 @@ fn wake_above(st: &Statics, balls: &mut [Ball], woke: &mut Vec<usize>, out: &mut
 
 /// Separate and bounce overlapping balls, found by sweeping along x. A
 /// sleeping ball struck hard wakes, and so does one resting on an awake
-/// ball that moves (#699); each that wakes goes in `woke`.
+/// ball that draws away from it (#699); each that wakes goes in `woke`.
 fn ball_contacts(
     st: &Statics,
     balls: &mut [Ball],
@@ -1127,8 +1127,6 @@ fn ball_contacts(
     let reach = 2.0 * r.radius;
     let near = (2.0 + WAKE_SLOP) * r.radius;
     let up = up(r);
-    // Moving: faster than a sleeping ball and than a resting contact.
-    let moving = r.sleep_speed.max(rest_speed);
     for oi in 0..n {
         let i = order[oi];
         for &j in &order[oi + 1..] {
@@ -1157,10 +1155,10 @@ fn ball_contacts(
             if d2 >= near * near {
                 continue;
             }
-            // A sleeping ball resting on an awake one that moves, or that
-            // draws away from it faster than a resting contact (a ball
-            // dropping slowly, under weak gravity), wakes: it was held up
-            // by that ball.
+            // A sleeping ball resting on an awake one that draws away from
+            // it faster than a resting contact wakes: it was held up by
+            // that ball. A ball moving past or under it, not away, leaves
+            // it asleep, so a heap poured onto settles as fast as before.
             if wi * wj == 0.0 {
                 // `(ox, oy)` points from the awake ball to the sleeping one.
                 let (s, a, ox, oy) = if wi == 0.0 {
@@ -1172,9 +1170,7 @@ fn ball_contacts(
                 let (vx, vy) = (balls[a].vx, balls[a].vy);
                 let d = d2.sqrt().max(f64::MIN_POSITIVE);
                 let away = -(vx * ox + vy * oy) / d;
-                if h > WAKE_SLOP * r.radius
-                    && (vx * vx + vy * vy >= moving * moving || away > rest_speed)
-                {
+                if h > WAKE_SLOP * r.radius && away > rest_speed {
                     balls[s].rest = 0.0;
                     woke.push(s);
                     if s == i {

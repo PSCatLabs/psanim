@@ -163,12 +163,11 @@ Balls that land in a box settle and fall asleep: they stop moving and
 cost almost nothing, and others rest on them, so a tray holds a heap
 without jitter. A ball struck harder than `/WakeSpeed` wakes. What a
 ball holds up falls when it goes: a sleeping ball wakes when the ball it
-rests on wakes, moves faster than `/SleepSpeed` or starts to drop away
-from it, and the sleeping balls touching a ball that a pocket or the
-bounds take out wake; each one woken wakes the sleeping balls resting on
-it in turn. A resting
-ball rolls: nothing holds it on a slope, and rolling slows it to rest on
-a floor in a second or two.
+rests on wakes or starts to drop away from it, and the sleeping balls
+touching a ball that a pocket or the bounds take out wake; each one
+woken wakes the sleeping balls resting on it in turn. A resting ball
+rolls: nothing holds it on a slope, and rolling slows it to rest on a
+floor in a second or two.
 
 A live board at rest can sleep: `stepsettled` (modes.md, "Sleeping at rest").
 
