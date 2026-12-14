@@ -87,8 +87,24 @@ pixel, and the box is the author's claim rather than a measurement. The
 spec takes a dictionary for it, as other words take one for what is
 optional, and the dictionary is a plain value like the array forms, so
 `staged`, `onstage` and the rest pass it on unchanged. One box is one
-drawing's: `kinetic` hands its spec to every glyph, so there the
-measured form is still the one to use.
+drawing's: `kinetic` hands its spec to every glyph, so there a spec with
+`/Vector true` makes a box for each unit from the ink of its outline.
+
+Without a box, `/Vector true` is the same change of coordinates for the
+poses that need no box: an offset only, along the canvas's axes, as the
+layer would move. A scale or a turn needs a pivot, and the pivot needs
+the box, which is known only by drawing the thing; drawing it twice, once
+to measure and once to show, would run the body's side effects twice
+(its text, its hit regions, its definitions), so those poses are placed
+as a layer, as without the key. It is opt-in for the same reason as
+`/Box`: a placed layer is resampled and the vector drawing is not.
+
+A motion's body may fail. When a `stopped` around the motion catches the
+error, the motion ends what it opened (its layers, its pose, its clip and
+change of coordinates, and the layers of effects inside the body) and
+stops again, so the `stopped` sees the same error. Only then: catching an
+error loses PSCat's record of where it happened, so an error nothing
+catches is left alone; it ends the frame, which drops it all.
 
 ### 3. Time is scripted or storyboarded, never tabulated
 

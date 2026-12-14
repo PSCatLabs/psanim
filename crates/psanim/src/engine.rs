@@ -2013,11 +2013,16 @@ impl Movie {
         // is taken once, after the last, so an inner turn undone by an
         // outer one does not leave the box enlarged (#596).
         let mut corners: Vec<Option<[(f64, f64); 4]>> = vec![None; shown.len()];
+        let mut gone = vec![false; shown.len()];
         for mv in &self.ctx.borrow().text_moves {
             // A range past the record's end was drawn before something
             // cleared the record (a page device that `grestore` put
             // back): stale, so it moves nothing.
             if mv.from >= mv.to || mv.to > shown.len() {
+                continue;
+            }
+            if mv.gone {
+                gone[mv.from..mv.to].fill(true);
                 continue;
             }
             let m = mv.m;
@@ -2042,7 +2047,9 @@ impl Movie {
         }
         shown
             .into_iter()
-            .map(|t| DrawnText {
+            .zip(gone)
+            .filter(|(_, g)| !g)
+            .map(|(t, _)| DrawnText {
                 size: t.size / s,
                 bbox: [
                     t.bbox[0] / s,

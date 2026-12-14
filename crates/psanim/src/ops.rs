@@ -713,7 +713,12 @@ pub(crate) fn begin_layer(i: &mut Interp, ctx: &Shared, who: &str, example: &str
     let (mut layer, dirty) = take_spare(ctx, w, h)?;
     raster::clear_area(layer.premultiplied_rgba8_mut(), w as usize, dirty);
     let below = i.swap_canvas(layer).map_err(|_| PsError::Rangecheck)?;
-    ctx.borrow_mut().layers.push(below);
+    let shown = i.shown_text_count();
+    let mut c = ctx.borrow_mut();
+    let n = c.layers.len();
+    c.layer_text.truncate(n);
+    c.layer_text.push(shown);
+    c.layers.push(below);
     Ok(())
 }
 

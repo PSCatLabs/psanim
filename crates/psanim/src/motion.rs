@@ -154,6 +154,21 @@ impl Pose {
         ]
     }
 
+    /// The pose moves the drawing only by an offset in canvas units: no
+    /// scale, turn, relative offset, mask or wipe, so it needs no box. A
+    /// `/Vector` motion (#37) is then a change of coordinates, with no
+    /// layer but for an opacity or a blur.
+    pub fn offset_only(&self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        near(self.dxrel, 0.0)
+            && near(self.dyrel, 0.0)
+            && near(self.sx, 1.0)
+            && near(self.sy, 1.0)
+            && near(self.rot, 0.0)
+            && !self.mask
+            && self.wipe == [0.0, 0.0, 1.0, 1.0]
+    }
+
     /// The part of the box `b` a wipe shows, as `[x y w h]` in the box's
     /// units, or `None` with no wipe. `feather` (`[along x, along y]`, in
     /// the box's units) widens the box first, by all of it on each side:
@@ -519,7 +534,7 @@ pub fn pose(name: &str, u: f64, unit: f64) -> Option<Pose> {
 
 /// A motion as a program names it: `/pop`, `[/pop 0.8]`,
 /// `[/pop 0.8 /elastic-out]` or
-/// `<< /Motion /pop /Seconds 0.8 /Ease /elastic-out /Box [x y w h] >>`.
+/// `<< /Motion /pop /Seconds 0.8 /Ease /elastic-out /Box [x y w h] /Vector true >>`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub name: String,
@@ -531,12 +546,16 @@ pub struct Spec {
     /// `/Box`: the pose is then a change of coordinates, not a placed layer
     /// (#37).
     pub bbox: Option<[f64; 4]>,
+    /// `/Vector true` without a `/Box` (#37): a pose that is only an
+    /// offset is a change of coordinates; any other is placed as a layer.
+    pub vector: bool,
 }
 
 impl Spec {
     pub fn parse(v: &Value) -> Result<Spec, String> {
-        let usage = "a motion is /name, [/name seconds], [/name seconds /easing] or << /Motion /name /Seconds s /Ease /easing /Box [x y w h] >>";
+        let usage = "a motion is /name, [/name seconds], [/name seconds /easing] or << /Motion /name /Seconds s /Ease /easing /Box [x y w h] /Vector true >>";
         let mut bbox = None;
+        let mut vector = false;
         let (name, dur, ease) = match v {
             Value::Dict(entries) => {
                 let (mut name, mut dur, mut ease) = (None, None, None);
@@ -562,14 +581,15 @@ impl Spec {
                                 }
                             }
                         }
-                        ("Motion" | "Seconds" | "Ease" | "Box", _) => {
+                        ("Vector", Value::Bool(b)) => vector = *b,
+                        ("Motion" | "Seconds" | "Ease" | "Box" | "Vector", _) => {
                             return Err(format!(
-                                "a motion's /{k} is the wrong type: << /Motion /name /Seconds s /Ease /easing /Box [x y w h] >>"
+                                "a motion's /{k} is the wrong type: << /Motion /name /Seconds s /Ease /easing /Box [x y w h] /Vector true >>"
                             ));
                         }
                         (other, _) => {
                             return Err(format!(
-                                "a motion has no /{other}. Known: /Motion /Seconds /Ease /Box"
+                                "a motion has no /{other}. Known: /Motion /Seconds /Ease /Box /Vector"
                             ));
                         }
                     }
@@ -607,6 +627,7 @@ impl Spec {
             kind: known.map_or(Entrance, |m| m.kind),
             name,
             bbox,
+            vector,
         })
     }
 }
@@ -660,7 +681,20 @@ mod tests {
         let s = Spec::parse(&d(vec![("Motion", Value::Name("pop".into())), ("Box", b)])).unwrap();
         assert_eq!((s.dur, s.bbox), (0.5, Some([10.0, 20.0, 40.0, 10.0])));
         let s = Spec::parse(&d(vec![("Motion", Value::Name("pop".into()))])).unwrap();
-        assert_eq!(s.bbox, None);
+        assert_eq!((s.bbox, s.vector), (None, false));
+        let s = Spec::parse(&d(vec![
+            ("Motion", Value::Name("rise".into())),
+            ("Vector", Value::Bool(true)),
+        ]))
+        .unwrap();
+        assert_eq!((s.bbox, s.vector), (None, true));
+        assert!(
+            Spec::parse(&d(vec![
+                ("Motion", Value::Name("rise".into())),
+                ("Vector", Value::Int(1)),
+            ]))
+            .is_err()
+        );
         assert!(Spec::parse(&d(vec![("Seconds", Value::Real(1.0))])).is_err());
         // At rest, the identity; a half scale about the centre keeps the
         // centre where it is; a turn about the bottom-left corner keeps it.
@@ -693,6 +727,39 @@ mod tests {
             Some([10.0, 20.0, 20.0, 10.0])
         );
         assert_eq!(REST.wipe_rect(bx, [4.0, 4.0]), None);
+    }
+
+    /// The built-ins a `/Vector` motion moves without a layer all the way
+    /// through (but for an opacity or blur): their poses are offsets only.
+    /// The docs list them (`stage.md`); a change here changes that list.
+    #[test]
+    fn the_offset_only_built_ins_are_the_documented_ones() {
+        let offset_only: Vec<&str> = MOTIONS
+            .iter()
+            .filter(|m| {
+                (0..=100).all(|k| {
+                    pose(m.name, f64::from(k) / 100.0, 7.2)
+                        .unwrap()
+                        .offset_only()
+                })
+            })
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(
+            offset_only,
+            [
+                "fade",
+                "rise",
+                "fall",
+                "slide-left",
+                "slide-right",
+                "drop",
+                "focus",
+                "shake",
+                "blink",
+                "dim"
+            ]
+        );
     }
 
     #[test]
