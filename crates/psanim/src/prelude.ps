@@ -142,9 +142,8 @@
 % - .motiondepth? [depths]|null    the stacks' depths when a `stopped` is
 %                                  running around this, else null
 /.motiondepth? {
-  false countexecstack 250 le { //.xbuf execstack } { countexecstack array execstack } ifelse {
-    //.stopop eq { pop true exit } if
-  } forall
+  false countexecstack 250 le { //.xbuf execstack } { countexecstack array execstack } ifelse
+  { //.stopop eq { pop true exit } if } forall
   { .motiondepth } { null } ifelse
 } bind def
 % The operators the guard's procedure is built from, as the prelude saw

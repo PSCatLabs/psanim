@@ -95,7 +95,10 @@ Every `begingroup` needs its `endgroup` in the same procedure: inside a
 layer's body (`faded`, `blurred`, a motion's), a group must close before
 the body ends (`groupnesting`), and a frame must not end with one open
 (`unclosedgroup`). An error caught with `stopped` does not close a group
-the failing code opened, any more than it closes a `gsave`.
+the failing code opened, any more than it closes a `gsave`, unless that
+code is the body of one of psanim's words (a motion, a time word such as
+`during`, a layer word such as `faded`, `within`): the word closes what
+its body left open before the `stopped` sees the error.
 
 ## `stackunderflow` in a combinator
 

@@ -918,11 +918,11 @@ fn a_grouped_fade_keeps_the_bodys_gsaves_whatever_the_body_sets() {
     );
 }
 
-/// A grouped fade whose body fails, caught by `stopped`: the fade is
-/// abandoned with its group open (a caught error closes no group). Once
-/// the program has closed what was left open, an enclosing fade is judged
-/// by its own group, not the abandoned one's, and no private state of the
-/// abandoned fade is left in the caller's graphics state.
+/// A grouped fade whose body fails, caught by `stopped`: the fade ends
+/// its group and the one the body left open before the `stopped` sees the
+/// error (#692). An enclosing fade is judged by its own group, not the
+/// abandoned one's, and no private state of the abandoned fade is left in
+/// the caller's graphics state.
 #[test]
 fn an_abandoned_grouped_fade_does_not_confuse_the_one_around_it() {
     frame(
@@ -931,7 +931,6 @@ fn an_abandoned_grouped_fade_does_not_confuse_the_one_around_it() {
         "<< >> begingroup \
            0.5 { \
              { 0.5 { << >> begingroup nosuchword } faded } stopped pop \
-             endgroup endgroup \
              1 0 0 setrgbcolor 0 0 64 48 rectfill \
            } faded \
          endgroup",
@@ -942,20 +941,17 @@ fn an_abandoned_grouped_fade_does_not_confuse_the_one_around_it() {
         "",
         "12 setflat << >> begingroup \
            { 0.5 { << >> begingroup nosuchword } faded } stopped pop \
-           endgroup endgroup \
            currentflat 12 ne { flatnessleaked } if \
          endgroup",
         3,
     );
-    // Left as it is, the abandoned group is still an open group at the
-    // end of the frame.
-    let e = error(
+    // Nothing is left open at the end of the frame.
+    frame(
         Mode::Pure,
         "",
         "<< >> begingroup { 0.5 { << >> begingroup nosuchword } faded } stopped pop endgroup",
         3,
     );
-    assert_eq!(e.kind, "unclosedgroup", "{e}");
 }
 
 /// A grouped fade runs its body as `exec` would, whatever the body is and

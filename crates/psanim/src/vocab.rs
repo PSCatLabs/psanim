@@ -1142,7 +1142,21 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // and the text drawn on them is not on the frame). After
     // `.motiongroups`, before `.motiongsaves`.
     reg(interp, ctx, ".motionunwind", |i, ctx| {
-        let Some([layers, soft, pending, poses, text, _, _, fades, scopes, views, _]) = depths(i)?
+        let Some(
+            [
+                layers,
+                soft,
+                pending,
+                poses,
+                text,
+                _,
+                _,
+                fades,
+                scopes,
+                views,
+                _,
+            ],
+        ) = depths(i)?
         else {
             return fail(
                 ctx,
