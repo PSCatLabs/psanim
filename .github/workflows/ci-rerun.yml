@@ -80,7 +80,7 @@ jobs:
           # ci.yml's install steps with a time limit and one retry: job name,
           # then its steps' names. (test-macos and test-windows have an
           # `ffmpeg` step too, from Homebrew and Chocolatey, untimed: not these.)
-          INSTALL_STEPS: '{"test": ["ffmpeg"], "wasm-smoke": ["Browsers and their system libraries"]}'
+          INSTALL_STEPS: '{"test": ["ffmpeg"], "wasm-smoke": ["Browsers and their system libraries", "ffmpeg"]}'
         run: |
           set -euo pipefail
           # Attempt 1 reruns for starved jobs and failed installs, attempt 2
