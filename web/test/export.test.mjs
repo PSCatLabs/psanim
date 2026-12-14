@@ -210,3 +210,14 @@ test("a WebM has its header, tracks, Colour, Opus's delay, every block and Cues"
   const pos = Number(view.getBigUint64(cueSeek[1].body[0]));
   assert.equal(webm[segStart + pos], 0x1c, "the SeekHead points at the Cues element");
 });
+
+test("a long film's tables are built without running out of a call's arguments", () => {
+  // An hour at 60 frames a second, each frame a byte.
+  const n = 216000;
+  const data = new Uint8Array([0]);
+  const frames = Array.from({ length: n }, (_, k) => ({ data, pts: k * 1000, duration: 1000, key: k % 120 === 0 }));
+  const mp4 = muxMp4({ video: { codec: "avc1.640032", width: 16, height: 16, timescale: 60000, description: new Uint8Array([1]), frames } });
+  assert.ok(mp4.length > 4 * n, "stsz holds every frame");
+  const webm = muxWebm({ video: { codec: "vp09.00.10.08", width: 16, height: 16, timescale: 60000, frames } });
+  assert.ok(webm.length > 4 * n);
+});

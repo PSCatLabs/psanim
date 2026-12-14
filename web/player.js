@@ -437,7 +437,7 @@ export class PsAnimPlayer extends HTMLElement {
    * "mp4" or "webm" (default: the first the browser can encode), `sound`
    * false to leave its sounds out, `onProgress(done, total)` after each
    * frame, `signal` an AbortSignal that stops it. In a Worker of its own
-   * where the browser has module Workers (unless `thread="main"`), with
+   * where the page can start one (unless `thread="main"`), with
    * no timeout: a frame takes what it takes. A promise of exportVideo's
    * result, `blob` the file.
    */
@@ -447,7 +447,17 @@ export class PsAnimPlayer extends HTMLElement {
     const url = this.getAttribute("wasm") ?? new URL("psanim.wasm", import.meta.url).href;
     const module = await compiled(url);
     signal?.throwIfAborted();
-    if (this.getAttribute("thread") === "main" || typeof Worker !== "function") {
+    let worker = null;
+    if (this.getAttribute("thread") !== "main" && typeof Worker === "function") {
+      // A page cannot start a Worker from another origin (a CDN): there,
+      // on the page's thread, as the elements' own engine.
+      try {
+        worker = new Worker(new URL("export-worker.js", import.meta.url), { type: "module" });
+      } catch {
+        worker = null;
+      }
+    }
+    if (!worker) {
       const { exportVideo } = await import("./export.js");
       const engine = new PsAnim(await WebAssembly.instantiate(module, {}));
       try {
@@ -456,7 +466,6 @@ export class PsAnimPlayer extends HTMLElement {
         engine.close();
       }
     }
-    const worker = new Worker(new URL("export-worker.js", import.meta.url), { type: "module" });
     try {
       return await new Promise((resolve, reject) => {
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true });

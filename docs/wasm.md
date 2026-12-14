@@ -220,7 +220,8 @@ result's `audio` is `null`. A sound map (`render --sounds`) has no
 counterpart here: only the built-in voices sound.
 
 The result is `{ blob, format, width, height, fps, frames, duration,
-video, audio, sounds }`. `signal` (an `AbortSignal`) stops it. WebCodecs needs a secure context (https, or
+video, audio, sounds }`, `sounds` being how many sounds the movie made (in
+the file unless `audio` is `null`). `signal` (an `AbortSignal`) stops it. WebCodecs needs a secure context (https, or
 `localhost`); elsewhere `exportFormats()` is `[]` and `exportVideo` throws.
 The muxers (`web/mux.js`) are written for this, about 300 lines, with no
 library: one H.264 or VP9 track and one AAC or Opus track, the whole file
@@ -234,20 +235,23 @@ same `exportVideo(engine, source, options)` (with `params`) and
 `exportFormats()`.
 
 What was run (13 December 2026, an Apple M4 laptop, macOS 27.2): `node
-scripts/browser_smoke.mjs chromium webkit`, whose export check exports a
-2 s movie of 161 by 91 units with a cue and a step's sound in each format
-the browser offers and reads the file back with ffprobe and ffmpeg. In
-Playwright's Chromium 159 and WebKit 27.2 both offered `mp4` (H.264 +
-AAC) and `webm` (VP9 + Opus), and every file had 60 frames at 162 by 92,
-2.000 s, BT.709 tags with limited range, a background pixel within 4 of
-its colour, a 48 kHz stereo track, and the click and the thud starting
-within 0.3 ms of where `psanim render`'s own MP4 and WebM of the movie
-start them (0.4998 s and 1.2003 s). The playground's button saved
-the pkphysics example as MP4 and WebM in both (180 frames, 300 by 420,
-6.000 s each by ffprobe). CI's `wasm-smoke` job runs the export check in
-Linux Chromium and WebKit. Not run: Safari itself, Chrome on Windows,
-Firefox (whose Playwright build does not start on this Mac), and an AAC
-encoder other than Apple's, whose priming may differ.
+scripts/browser_smoke.mjs --export-expect mp4+aac,webm+opus chromium
+webkit`, whose export check exports a 3 s movie of 161 by 91 units with
+two cues (one past the second key frame) and a step's sound, in each
+format the browser offers, and reads the file back with ffprobe and
+ffmpeg. In Playwright's Chromium 159 and WebKit 27.2 both offered `mp4`
+(H.264 + AAC) and `webm` (VP9 + Opus), and every file had 90 frames at
+162 by 92, 3.000 s, BT.709 tags with limited range, a background pixel
+within 4 of its colour, a 48 kHz stereo track, and the clicks and the
+thud starting within 0.3 ms of where `psanim render`'s own MP4 and WebM
+of the movie start them (0.4998 s and 1.2003 s; its decoded chroma for
+the background, 178 and 101, is the export's to the code value). The
+playground's button saved the pkphysics example as MP4 and WebM in both
+(180 frames, 300 by 420, 6.000 s each by ffprobe). Not run: Safari
+itself, Chrome on Windows, Firefox (whose Playwright build does not start
+on this Mac), and an AAC encoder other than Apple's, whose priming may
+differ. `--export-expect` names the formats a run requires; without it a
+format the browser does not offer is said as NOT VERIFIED.
 
 What was run for the player in a Worker (#6), the page served over
 HTTP, on an Apple M4 laptop. In Chrome 158 (through Playwright): a movie

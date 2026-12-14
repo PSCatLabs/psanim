@@ -16,7 +16,7 @@
       <psanim-player id="player" autoplay loop></psanim-player>
       <div class="out-head"><span class="status">Printed</span><button id="clear" type="button">Clear</button></div>
       <pre id="out" class="out" aria-label="What the program printed" aria-live="polite"></pre>
-      <p class="hint">What the program prints (<code>print</code>, <code>==</code>, <code>pstack</code>) appears above, from the setup and from each frame drawn. Errors appear over the canvas, with the frame, the command, a trace through your procedures and a hint. The engine runs in a Worker: a frame that takes over 5 s is stopped. <b>Save video</b> renders every frame at the movie's own size and rate, with its sounds, to an MP4 (H.264, AAC) or a WebM (VP9, Opus) in this page, with the browser's WebCodecs (tried in Chromium and Safari's WebKit). The page cannot read files, or make GIFs, ProRes and the rest: for those, <a href="guide/cli.html">install the CLI</a>.</p>
+      <p class="hint">What the program prints (<code>print</code>, <code>==</code>, <code>pstack</code>) appears above, from the setup and from each frame drawn. Errors appear over the canvas, with the frame, the command, a trace through your procedures and a hint. The engine runs in a Worker: a frame that takes over 5 s is stopped. <b>Save video</b> renders every frame at the movie's own size and rate, with its sounds, to an MP4 (H.264, AAC) or a WebM (VP9, Opus) in this page, with the browser's WebCodecs. The page cannot read files, or make GIFs, ProRes and the rest: for those, <a href="guide/cli.html">install the CLI</a>.</p>
     </div>
   </div>
 </section>
@@ -91,7 +91,9 @@
       a.download = `movie.${r.format}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-      status.textContent = `saved movie.${r.format}: ${r.width}×${r.height}, ${r.frames} frames${r.audio ? `, with sound (${r.sounds})` : ""}, ${(r.blob.size / 1e6).toFixed(1)} MB in ${((performance.now() - started) / 1000).toFixed(1)} s`;
+      const heard = !r.sounds ? "" : r.audio ? `, with its ${r.sounds} sound${r.sounds === 1 ? "" : "s"}`
+        : `, without its ${r.sounds} sound${r.sounds === 1 ? "" : "s"} (this browser cannot encode ${r.format === "mp4" ? "AAC: save a WebM for them" : "Opus"})`;
+      status.textContent = `saved movie.${r.format}: ${r.width}×${r.height}, ${r.frames} frames${heard}, ${(r.blob.size / 1e6).toFixed(1)} MB in ${((performance.now() - started) / 1000).toFixed(1)} s`;
     } catch (e) {
       status.textContent = `the video was not saved: ${e.message}`;
     } finally {

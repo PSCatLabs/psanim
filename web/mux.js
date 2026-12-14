@@ -79,6 +79,22 @@ function fullBox(type, version, flags, ...parts) {
 
 const MATRIX = bytes(u32(0x10000), u32(0), u32(0), u32(0), u32(0x10000), u32(0), u32(0), u32(0), u32(0x40000000));
 
+/** 32-bit big-endian numbers, in a loop (a long film's tables are too
+ * many for a call's arguments). */
+function u32s(values) {
+  const out = new Uint8Array(4 * values.length);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < values.length; i++) view.setUint32(4 * i, values[i] >>> 0);
+  return out;
+}
+
+/** The largest of `values`, in a loop. */
+function largest(values) {
+  let m = -Infinity;
+  for (const v of values) if (v > m) m = v;
+  return m;
+}
+
 /** Runs of equal values: [[count, value], ...]. */
 function runs(values) {
   const out = [];
@@ -127,19 +143,19 @@ function sampleTable(entry, frames, sync) {
   const r = runs(deltas);
   const parts = [
     fullBox("stsd", 0, 0, u32(1), entry),
-    fullBox("stts", 0, 0, u32(r.length), ...r.flatMap(([c, d]) => [u32(c), u32(d)])),
+    fullBox("stts", 0, 0, u32(r.length), u32s(r.flat())),
   ];
   if (offsets.some((o) => o !== 0)) {
     const c = runs(offsets);
-    parts.push(fullBox("ctts", 0, 0, u32(c.length), ...c.flatMap(([k, o]) => [u32(k), u32(o)])));
+    parts.push(fullBox("ctts", 0, 0, u32(c.length), u32s(c.flat())));
   }
   if (sync) {
     const keys = frames.flatMap((f, i) => (f.key ? [i + 1] : []));
-    if (keys.length < n) parts.push(fullBox("stss", 0, 0, u32(keys.length), ...keys.map(u32)));
+    if (keys.length < n) parts.push(fullBox("stss", 0, 0, u32(keys.length), u32s(keys)));
   }
   parts.push(fullBox("stsc", 0, 0, u32(1), u32(1), u32(n), u32(1)));
-  parts.push(fullBox("stsz", 0, 0, u32(0), u32(n), ...frames.map((f) => u32(f.data.length))));
-  const end = Math.max(...frames.map((f) => f.pts + f.duration));
+  parts.push(fullBox("stsz", 0, 0, u32(0), u32(n), u32s(frames.map((f) => f.data.length))));
+  const end = largest(frames.map((f) => f.pts + f.duration));
   return { parts, media: end - dts[0], first: sorted[0] - dts[0] };
 }
 
@@ -292,7 +308,7 @@ export function muxWebm({ video, audio = null }) {
   const ams = (t) => Math.round((t * 1000) / audio.rate);
   const header = el(0x1a45dfa3, uint(0x4286, 1), uint(0x42f7, 1), uint(0x42f2, 4), uint(0x42f3, 8),
     str(0x4282, "webm"), uint(0x4287, 4), uint(0x4285, 2));
-  const vEnd = Math.max(...video.frames.map((f) => vms(f.pts + f.duration)));
+  const vEnd = largest(video.frames.map((f) => vms(f.pts + f.duration)));
   const info = el(0x1549a966, uint(0x2ad7b1, 1000000), str(0x4d80, "psanim"), str(0x5741, "psanim"),
     float(0x4489, video.duration_ms ?? vEnd));
   const colour = el(0x55b0, uint(0x55b1, 1), uint(0x55b9, 1), uint(0x55ba, 1), uint(0x55bb, 1));

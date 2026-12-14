@@ -24,8 +24,9 @@
 // limited to -1 dBFS; a stereo track at 48 kHz. A movie that makes no sound
 // has no audio track, as from `render`.
 //
-// WebCodecs is in Chromium-based browsers and Safari (a secure context:
-// https or localhost). exportFormats() says what this one can do.
+// WebCodecs needs a secure context (https or localhost); run in
+// Playwright's Chromium 159 and WebKit 27.2 (docs/wasm.md, "Saving a
+// video"). exportFormats() says what this browser can do.
 
 import { voiceKey } from "./widget-core.js";
 import { muxMp4, muxWebm } from "./mux.js";
@@ -313,13 +314,15 @@ function fail(message) {
  * `onProgress(done, total)` after each frame, `signal` (an AbortSignal).
  * Returns { blob, format, width, height, fps, frames, duration, video,
  * audio, sounds }: `video` and `audio` the codecs (`audio` null when the
- * file has no sound), `sounds` how many sounds were mixed. The engine is
+ * file has no sound), `sounds` how many sounds the movie made (cues and a
+ * step's `sound`): in the file unless `audio` is null, when the browser
+ * could not encode the format's sound. The engine is
  * left with the movie open at scale 1. Throws PsAnimError when the program
  * fails, as engine.open and engine.render do.
  */
 export async function exportVideo(engine, source, { format, params = {}, sound = true, onProgress, signal } = {}) {
   if (typeof VideoEncoder !== "function") {
-    throw fail("this browser has no WebCodecs VideoEncoder (Chromium-based browsers and Safari have it, on https or localhost)");
+    throw fail("this browser has no WebCodecs VideoEncoder (it needs a secure context: https or localhost)");
   }
   if (format == null) {
     format = (await exportFormats())[0];
@@ -425,7 +428,7 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
   return {
     blob: new Blob([bytes], { type: FORMATS[format].type }),
     format, width: W, height: H, fps, frames, duration: seconds,
-    video: vConfig.codec, audio: audioCodec, sounds: audio ? placed.length : 0,
+    video: vConfig.codec, audio: audioCodec, sounds: sound ? placed.length : 0,
   };
 }
 

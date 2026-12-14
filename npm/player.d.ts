@@ -62,7 +62,7 @@ export interface ExportResult {
   video: string;
   /** "mp4a.40.2" or "opus"; null when the file has no sound. */
   audio: string | null;
-  /** How many sounds (cues and a step's `sound`) were mixed. */
+  /** How many sounds the movie made (cues and a step's `sound`): in the file unless `audio` is null. */
   sounds: number;
 }
 
