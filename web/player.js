@@ -38,6 +38,15 @@
 //                 `phase` "setup" while it opened (the code before
 //                 `animation` included), else "frame", at movie time `time`
 //
+// Saving a video
+//   player.exportVideo({ format, sound, onProgress, signal })
+//              renders the movie to an MP4 or a WebM in the page, with
+//              WebCodecs (export.js): every frame from its time, at the
+//              movie's own size and rate, its sounds mixed in, in a Worker
+//              of its own (the player plays on); a promise of
+//              { blob, format, audio, ... }. exportFormats() in export.js
+//              says which formats the browser can make.
+//
 // Signals, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
 //              catalog clocks read with /Signal /clock)
@@ -49,7 +58,7 @@
 // The wall clock moves on only in the frames it draws: playing, every
 // animation frame; paused, a clock shows the time of the last seek or draw.
 
-import { PsAnimError } from "./psanim.js";
+import { PsAnim, PsAnimError } from "./psanim.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
 import { clockSignals } from "./widget-core.js";
 
@@ -413,6 +422,51 @@ export class PsAnimPlayer extends HTMLElement {
     this.time = Math.max(0, Math.min(time, this.meta?.duration ?? 0));
     if (this.stopped) this.#open();   // the request waits for the open
     return this.#request();
+  }
+
+  /**
+   * Render the movie to a video file (export.js exportVideo): `format`
+   * "mp4" or "webm" (default: the first the browser can encode), `sound`
+   * false to leave its sounds out, `onProgress(done, total)` after each
+   * frame, `signal` an AbortSignal that stops it. In a Worker of its own
+   * where the browser has module Workers (unless `thread="main"`), with
+   * no timeout: a frame takes what it takes. A promise of exportVideo's
+   * result, `blob` the file.
+   */
+  async exportVideo({ format, sound = true, onProgress, signal } = {}) {
+    const text = this._source;
+    if (!text) throw new Error("the player has no program to export");
+    const url = this.getAttribute("wasm") ?? new URL("psanim.wasm", import.meta.url).href;
+    const module = await compiled(url);
+    signal?.throwIfAborted();
+    if (this.getAttribute("thread") === "main" || typeof Worker !== "function") {
+      const { exportVideo } = await import("./export.js");
+      const engine = new PsAnim(await WebAssembly.instantiate(module, {}));
+      try {
+        return await exportVideo(engine, text, { format, sound, onProgress, signal });
+      } finally {
+        engine.close();
+      }
+    }
+    const worker = new Worker(new URL("export-worker.js", import.meta.url), { type: "module" });
+    try {
+      return await new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        worker.onerror = (e) => {
+          e.preventDefault?.();
+          reject(new Error(`the export's worker failed: ${e.message || "it could not start"}`));
+        };
+        worker.onmessage = (m) => {
+          const r = m.data;
+          if (r.progress) onProgress?.(...r.progress);
+          else if (r.ok) resolve(r.value);
+          else reject(r.ps ? new PsAnimError(r.info, r.text) : new Error(r.text));
+        };
+        worker.postMessage({ module, text, format, sound });
+      });
+    } finally {
+      worker.terminate();
+    }
   }
 
   play() {

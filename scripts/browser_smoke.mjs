@@ -46,7 +46,8 @@
 // shows which check was running; the summary per browser follows at the end,
 // and only it decides the exit status.
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -485,6 +486,10 @@ function serve() {
     if (url.pathname === "/test.html") {
       res.writeHead(200, { "content-type": "text/html" });
       return res.end(page);
+    }
+    if (url.pathname === "/export.html") {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(EXPORT_PAGE);
     }
     if (url.pathname === "/prints.ps") {
       res.writeHead(200, { "content-type": "text/plain" });
@@ -1378,6 +1383,141 @@ w.source = ${JSON.stringify(WORDS_SOURCE)};
   return out;
 }
 
+// The export check (#7): a short movie, exported in the page with WebCodecs
+// (player.exportVideo, in its Worker), in each format the browser says it
+// can make, then read back here with ffprobe and ffmpeg: the frame count,
+// size, duration, codec and colour tags, a background pixel's colour, and
+// the sound: a stereo track whose cue (a click at 0.5 s, centred) and step
+// sound (a thud panned hard left, from tick 35, 7/6 s, heard a frame later)
+// start where `psanim render` places them (measured from its own render of
+// this movie: 0.4998 s and 1.2003 s, the threshold a few samples into each).
+const EXPORTED = `%!PS
+<< /Size [161 91] /Duration 2 /FPS 30 /StepRate 30 /Background [0.2 0.4 0.8]
+   /Cues [ [0.5 /click 0.8] ] >> animation
+/n 0 def
+/step { /n n 1 add def n 36 eq { /thud << /Gain 0.8 /Pan -1 >> sound } if } def
+/scene { 1 1 1 setrgbcolor now 40 mul 10 add 30 20 20 rectfill } def`;
+const EXPORT_PAGE = `<!doctype html><meta charset="utf-8"><title>psanim export smoke</title>
+<body><script type="module">
+import "/web/player.js";
+import { exportFormats } from "/web/export.js";
+const player = document.createElement("psanim-player");
+player.style.width = "320px";
+document.body.append(player);
+window.exportSmoke = async (program) => {
+  player.source = program;
+  const formats = await exportFormats();
+  const out = [];
+  for (const format of formats) {
+    const started = performance.now();
+    let progress = 0;
+    const r = await player.exportVideo({ format, onProgress: (done) => { progress = done; } });
+    const bytes = new Uint8Array(await r.blob.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    out.push({ format, type: r.blob.type, audio: r.audio, video: r.video, frames: r.frames, sounds: r.sounds,
+      progress, ms: Math.round(performance.now() - started), b64: btoa(bin) });
+  }
+  return out;
+};
+</script></body>`;
+
+/** What ffprobe says of `file`'s streams and format. */
+function probe(file) {
+  const out = execFileSync("ffprobe", ["-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", file]);
+  return JSON.parse(out.toString());
+}
+
+/** The first sample at or after `from` seconds louder than `level`, in each
+ * channel of `file`'s sound decoded to 48 kHz stereo: [left, right] seconds, or null. */
+function onsets(file, from, to, level = 0.02) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-f", "f32le", "-ac", "2", "-ar", "48000", "-"],
+    { maxBuffer: 1 << 28 });
+  const f = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
+  const found = [null, null];
+  for (let i = Math.round(from * 48000); i < Math.min(f.length / 2, Math.round(to * 48000)); i++) {
+    for (const c of [0, 1]) if (found[c] == null && Math.abs(f[2 * i + c]) > level) found[c] = i / 48000;
+  }
+  return found;
+}
+
+/** The RGB of one pixel of frame 0 of `file`, its YUV read as BT.709 limited range. */
+function pixel(file, x, y) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-frames:v", "1",
+    "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24", "-f", "rawvideo", "-"], { maxBuffer: 1 << 26 });
+  const w = 162;
+  return [...raw.subarray(3 * (y * w + x), 3 * (y * w + x) + 3)];
+}
+
+async function exportChecks(browser, url, name) {
+  const out = reporting();
+  let ffprobe = true;
+  try { execFileSync("ffprobe", ["-version"], { stdio: "ignore" }); } catch { ffprobe = false; }
+  await started("export: the page encodes the movie in each format it offers");
+  const page = await browser.newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push("page error: " + e.message));
+  let files;
+  try {
+    await page.goto(`${url}/export.html`);
+    files = await page.evaluate((p) => window.exportSmoke(p), EXPORTED);
+  } catch (e) {
+    out.push({ name: "export: the page encodes the movie in each format it offers", ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    await page.close();
+    return out;
+  }
+  await page.close();
+  out.push({ name: "export: the page encodes the movie in each format it offers", ok: files.length > 0 && problems.length === 0,
+    note: files.length ? files.map((f) => `${f.format} (${f.video}${f.audio ? ` + ${f.audio}` : ", no sound"}, ${f.ms} ms)`).join(", ") + (problems.length ? " | " + problems.join(" | ") : "")
+      : "no format: this browser has no WebCodecs encoder for H.264 or VP9" });
+  const dir = await mkdtemp(join(tmpdir(), "psanim-export-"));
+  for (const f of files) {
+    const check = `export: the ${f.format} file reads back as the movie, with its sounds (#7)`;
+    await started(check);
+    try {
+      const file = join(dir, `${name}.${f.format}`);
+      await writeFile(file, Buffer.from(f.b64, "base64"));
+      if (!ffprobe) throw new Error(`ffprobe is not installed, so ${file} was not read back`);
+      const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+      ok(f.progress === 60 && f.frames === 60, `progress said ${f.progress} of ${f.frames} frames, not 60`);
+      ok(f.type === (f.format === "mp4" ? "video/mp4" : "video/webm"), `the blob's type is ${f.type}`);
+      const p = probe(file);
+      const v = p.streams.find((s) => s.codec_type === "video");
+      const a = p.streams.find((s) => s.codec_type === "audio");
+      ok(v, "no video stream");
+      ok(v.codec_name === (f.format === "mp4" ? "h264" : "vp9"), `video codec ${v.codec_name}`);
+      ok(v.width === 162 && v.height === 92, `size ${v.width}x${v.height}, not 162x92 (161x91 padded to even)`);
+      ok(Number(v.nb_read_frames) === 60, `${v.nb_read_frames} frames, not 60`);
+      ok(v.pix_fmt === "yuv420p", `pixel format ${v.pix_fmt}`);
+      for (const k of ["color_space", "color_primaries", "color_transfer"]) ok(v[k] === "bt709", `${k} ${v[k]}, not bt709`);
+      ok(v.color_range === "tv", `color_range ${v.color_range}, not tv`);
+      const duration = Number(p.format.duration);
+      ok(Math.abs(duration - 2) < 0.05, `duration ${duration} s, not 2`);
+      const [r, g, b] = pixel(file, 4, 4);
+      // (`psanim render`'s MP4 reads 48 101 202 here: the codec's loss.)
+      ok(Math.abs(r - 51) <= 4 && Math.abs(g - 102) <= 4 && Math.abs(b - 204) <= 4, `the background reads ${r} ${g} ${b}, not 51 102 204 (within 4)`);
+      ok(f.audio, "the file has no sound: this browser could not encode it");
+      ok(a, "no audio stream");
+      ok(a.codec_name === (f.format === "mp4" ? "aac" : "opus"), `audio codec ${a.codec_name}`);
+      ok(Number(a.sample_rate) === 48000 && a.channels === 2, `audio ${a.sample_rate} Hz, ${a.channels} channels`);
+      ok(f.sounds === 2, `${f.sounds} sounds mixed, not 2`);
+      // The click, centred, at 0.5 s; the thud, hard left: the 36th tick (tick 35, 7/6 s), heard a frame later.
+      const [cl, cr] = onsets(file, 0.3, 0.8);
+      ok(cl != null && cr != null && Math.abs(cl - 0.5) < 0.002 && Math.abs(cr - 0.5) < 0.002,
+        `the click starts at ${cl} s (left) and ${cr} s (right), not 0.5 s`);
+      const [tl, tr] = onsets(file, 1.0, 1.6);
+      const want = 35 / 30 + 1 / 30;
+      ok(tl != null && Math.abs(tl - want) < 0.003, `the thud starts at ${tl} s on the left, not ${want.toFixed(4)} s`);
+      ok(tr == null, `the thud, panned hard left, sounds on the right at ${tr} s`);
+      out.push({ name: check, ok: true,
+        note: `${v.codec_name} ${v.width}x${v.height}, ${v.nb_read_frames} frames, ${duration.toFixed(3)} s, bt709/tv; ${a.codec_name} 48 kHz stereo; click at ${cl.toFixed(4)} s, thud at ${tl.toFixed(4)} s (left only)` });
+    } catch (e) {
+      out.push({ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    }
+  }
+  return out;
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -1427,6 +1567,7 @@ async function run(name, url) {
     if (playground) {
       r.results.push(...(await group("the playground checks (#457)", () => playgroundChecks(browser, url, name))));
     }
+    r.results.push(...(await group("the export checks (#7)", () => exportChecks(browser, url, name))));
     r.version = `${name} ${browser.version()}`;
     return r;
   } finally {
