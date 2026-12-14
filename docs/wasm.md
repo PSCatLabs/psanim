@@ -145,7 +145,8 @@ and `docs/RELEASING.md` says how it is published.
 error panel showing the engine's own message. Serve `psanim.js`,
 `drivers.js`, `widget-core.js`, `widget-worker.js` and `psanim.wasm`
 beside `player.js`: a page with only `player.js` and `psanim.js` does not
-load.
+load. Saving a video (below) also needs `export.js`, `export-worker.js`
+and `mux.js` there.
 
 The player renders in a Worker of its own where the browser has
 `OffscreenCanvas` and module Workers, so a heavy frame does not hold up
@@ -175,6 +176,102 @@ page's thread, as where Workers are missing; there only the step budget
 
 `player.draw()` and `player.seek(t)` return a promise of whether the
 frame drew. `<psanim-widget>` dispatches the same three events.
+
+## Saving a video
+
+`player.exportVideo()` renders the movie to a video file in the page,
+with the browser's WebCodecs encoders (#7): no CLI, no ffmpeg. The
+playground's **Save video** button calls it.
+
+```js
+const formats = await customElements.get("psanim-player").exportFormats(); // ["mp4", "webm"]
+const { blob, audio } = await player.exportVideo({
+  format: "mp4",                                   // or "webm"; default: the first of exportFormats()
+  onProgress: (done, total) => (bar.value = done / total),
+});
+```
+
+It renders what `psanim render` renders, not what the player showed:
+every frame `k` at `k / fps`, in order, on a fresh engine at the movie's
+own size (scale 1) and rate, with no signals set, in a Worker of its own
+(with `thread="main"`, or without Workers, on the page's thread), so the
+player plays on and no `timeout` applies. The frames are flattened onto
+the movie's `/Background`, padded by a pixel to even sizes as `render`
+pads them, and converted here to YUV 4:2:0, BT.709, limited range, which
+is what the file is tagged (primaries, transfer and matrix: an MP4's
+`colr` box, a WebM's `Colour`).
+
+| `format` | Video | Sound | `render`'s |
+|---|---|---|---|
+| `mp4` | H.264 (High) | AAC-LC, 192 kb/s | H.264, AAC 192 kb/s; BT.709 tags |
+| `webm` | VP9 (profile 0) | Opus, 128 kb/s | VP9, Opus 128 kb/s; matrix tagged smpte170m, as libvpx converts |
+
+The sound is `render`'s mix (`docs/cli.md`, "Sounds a movie makes"),
+ported line for line from `crates/psanim-cli/src/mix.rs` into
+`web/export.js` (its Node tests follow mix.rs's): the sounds a step makes,
+each one frame after its tick and never before the frame that shows it
+(catch-up ticks left out), and the `/Cues` in the film's span at their own
+times, made by the built-in voices (`engine.voice`, the native samples),
+panned, summed, faded at the end and limited to -1 dBFS, in stereo at
+48 kHz. A movie that makes no sound gets no audio track; `sound: false`
+leaves the sounds out. Where the browser cannot encode the format's sound
+(`AudioEncoder` missing or refusing the codec, or for AAC an encoder
+whose priming cannot be measured, below) the file has none, and the
+result's `audio` is `null`. A sound map (`render --sounds`) has no
+counterpart here: only the built-in voices sound.
+
+The result is `{ blob, format, width, height, fps, frames, duration,
+video, audio, sounds }`, `sounds` being how many sounds the movie made (in
+the file unless `audio` is `null`). `signal` (an `AbortSignal`) stops it. WebCodecs needs a secure context (https, or
+`localhost`); elsewhere `exportFormats()` is `[]` and `exportVideo` throws.
+The muxers (`web/mux.js`) are written for this, about 370 lines, with no
+library: one H.264 or VP9 track and one AAC or Opus track, the whole file
+built in memory, so a long film at a large size needs the memory its file
+takes. MP4: `moov` before `mdat`, an edit list skipping the AAC
+encoder's priming (without it a click mixed at 0.5 s decoded 44 ms late
+on macOS), which each encoder has its own of, so it is measured once a
+page: a burst of noise encoded, decoded with `AudioDecoder` and found
+again by cross-correlation (2112 samples, Apple's encoder's, in Chromium
+159 and WebKit 27.2 on macOS; where it cannot be measured the MP4 has no
+sound rather than sound at the wrong time); WebM:
+Opus's pre-skip as `CodecDelay`, a cluster at each key frame (one every
+2 s), and `Cues`. To use the engine directly, `web/export.js` exports the
+same `exportVideo(engine, source, options)` (with `params`) and
+`exportFormats()`.
+
+What was run (13 December 2026, an Apple M4 laptop, macOS 27.2): `node
+scripts/browser_smoke.mjs --export-expect mp4+aac,webm+opus chromium
+webkit`, whose export check exports a 3 s movie of 161 by 91 units with
+two cues (one past the second key frame) and a step's sound, in each
+format the browser offers, and reads the file back with ffprobe and
+ffmpeg. In Playwright's Chromium 159 and WebKit 27.2 both offered `mp4`
+(H.264 + AAC) and `webm` (VP9 + Opus), and every file had 90 frames at
+162 by 92, 3.000 s, BT.709 tags with limited range, a background (the
+mean of a block in frame 45) within 3 of its colour (YCbCr 101 178 101), a 48 kHz stereo track, and the clicks and the
+thud starting within 0.3 ms of where `psanim render`'s own MP4 and WebM
+of the movie start them (0.4998 s and 1.2003 s; its decoded chroma for
+the background, 178 and 101, is the export's to the code value). The
+playground's button saved the pkphysics example as MP4 and WebM in both
+(180 frames, 300 by 420, 6.000 s each by ffprobe). Not run: Safari
+itself, Chrome on Windows, Firefox (whose Playwright build does not start
+on this Mac), and an AAC encoder other than Apple's (whose priming the
+measurement is there to find). `--export-expect` names the formats a run requires; without it a
+format the browser does not offer is said as NOT VERIFIED.
+
+CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
+#691's runs: **Linux Chromium 159** offered `mp4` without sound (it has no
+AAC encoder) and `webm` with Opus, both right (background YCbCr 101 178
+101, the clicks at 0.4998 s and 2.4998 s, the thud at 1.2004 s);
+**Playwright's WebKit 27.2 on Linux** offered both with their sound, the
+MP4 right in every respect, its AAC encoder's priming measured as the
+onsets show (0.4999 s, 2.4999 s, 1.2003 s), but its **VP9 changes the
+colour**: a flat (51, 102, 204) sent as BT.709 I420 or as RGBA came back as
+YCbCr 102 180 107, which reads 62 100 210, and sent as I420 tagged BT.601,
+102 170 107; none of the three came back right, while its H.264 kept 101
+178 101 for every one. So the CI step passes `--export-colour-off webm`
+and the check says KNOWN OFF there; a WebM made in that browser has the
+wrong colour. Chromium's step requires `mp4,webm+opus`, WebKit's
+`mp4+aac,webm+opus`.
 
 What was run for the player in a Worker (#6), the page served over
 HTTP, on an Apple M4 laptop. In Chrome 158 (through Playwright): a movie
@@ -370,8 +467,9 @@ Native is about 1.5 to 2 times faster per thread and uses every core.
   (`timeout`); `PsAnim` used directly has none.
 - **Files.** A program can `run` PSCat's built-in libraries and nothing
   else: no images from disk, no font packs.
-- **Video export.** The page plays; it does not encode. (WebCodecs could;
-  not built.)
+- **Every video format.** `exportVideo` makes MP4 (H.264, AAC) and WebM
+  (VP9, Opus) only: no GIF, APNG, WebP, ProRes, alpha, `--crf` or sound
+  map, which are the CLI's.
 - **Stateful and persistent movies** play, but seeking backward replays
   from a checkpoint, and a long replay counts against the player's
   `timeout`: one that runs past it is stopped, and seeking there again

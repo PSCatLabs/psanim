@@ -326,3 +326,75 @@ test("the player's picture is an image named by its /Title, or by alt (#78)", as
   assert.equal(a("role"), null);
   assert.equal(a("aria-hidden"), "true");
 });
+
+test("exportVideo renders in a Worker of its own: the program, progress, the result, an error, a stop (#7)", async () => {
+  const posts = [];
+  const made = [];
+  const Fake = globalThis.Worker;
+  globalThis.Worker = class extends Fake {
+    constructor(url, o) {
+      super(url, o);
+      this.url = String(url);
+      made.push(this);
+    }
+    postMessage(d) {
+      if (d.type == null) posts.push(d);
+      else super.postMessage(d);
+    }
+  };
+  try {
+    const p = new PsAnimPlayer();
+    p.source = "% the movie";
+    await settle();
+    const progress = [];
+    const done = p.exportVideo({ format: "webm", onProgress: (k, n) => progress.push([k, n]) });
+    await until(() => posts.length === 1, "the program posted");
+    const w = made.at(-1);
+    assert.match(w.url, /export-worker\.js$/);
+    assert.equal(posts[0].text, "% the movie");
+    assert.equal(posts[0].format, "webm");
+    assert.equal(posts[0].sound, true);
+    assert.ok(posts[0].module, "the compiled module goes with it");
+    w.onmessage({ data: { progress: [1, 2] } });
+    w.onmessage({ data: { progress: [2, 2] } });
+    w.onmessage({ data: { ok: true, value: { format: "webm", audio: "opus" } } });
+    assert.deepEqual(await done, { format: "webm", audio: "opus" });
+    assert.deepEqual(progress, [[1, 2], [2, 2]]);
+    assert.ok(w.terminated, "the Worker is stopped when it is done");
+
+    const failed = p.exportVideo({ sound: false });
+    await until(() => posts.length === 2, "posted again");
+    assert.equal(posts[1].sound, false);
+    made.at(-1).onmessage({ data: { ok: false, ps: true, info: { kind: "undefined", message: "nosuchname" }, text: "nosuchname" } });
+    await assert.rejects(failed, (e) => e.name === "PsAnimError" && e.info.kind === "undefined");
+    assert.ok(made.at(-1).terminated);
+
+    const stop = new AbortController();
+    const stopped = p.exportVideo({ signal: stop.signal });
+    await until(() => posts.length === 3, "posted a third time");
+    stop.abort(new Error("stopped by the page"));
+    await assert.rejects(stopped, /stopped by the page/);
+    assert.ok(made.at(-1).terminated, "a stop ends the Worker");
+
+    // A Worker whose script never runs: the export goes on on the page's
+    // thread (Node has no VideoEncoder, so there it says so: the fallback
+    // was taken).
+    const fallback = p.exportVideo({});
+    await until(() => posts.length === 4, "posted a fourth time");
+    made.at(-1).onerror({ message: "blocked", preventDefault() {} });
+    await assert.rejects(fallback, /no WebCodecs VideoEncoder/);
+    assert.ok(made.at(-1).terminated);
+
+    // After the script ran, a Worker error is the export's error.
+    const broke = p.exportVideo({});
+    await until(() => posts.length === 5, "posted a fifth time");
+    made.at(-1).onmessage({ data: { started: true } });
+    made.at(-1).onerror({ message: "out of memory", preventDefault() {} });
+    await assert.rejects(broke, /export's worker failed: out of memory/);
+
+    const empty = new PsAnimPlayer();
+    await assert.rejects(empty.exportVideo(), /no program/);
+  } finally {
+    globalThis.Worker = Fake;
+  }
+});

@@ -12,6 +12,14 @@ export class PsAnimPlayer extends HTMLElement {
   seek(time: number): Promise<boolean>;
   play(): void;
   pause(): void;
+  /**
+   * Render the movie to an MP4 or a WebM in the page, with WebCodecs: every
+   * frame from its time, at the movie's own size and rate, its sounds mixed
+   * in, in a Worker of its own. Needs a secure context (https, localhost).
+   */
+  exportVideo(options?: ExportOptions): Promise<ExportResult>;
+  /** The formats exportVideo can make in this browser ([] without WebCodecs). */
+  static exportFormats(): Promise<ExportFormat[]>;
 
   addEventListener<K extends keyof PsAnimPlayerEventMap>(
     type: K,
@@ -23,6 +31,39 @@ export class PsAnimPlayer extends HTMLElement {
     listener: EventListenerOrEventListenerObject,
     options?: boolean | AddEventListenerOptions,
   ): void;
+}
+
+/** As `psanim render --format` names them: H.264 + AAC, or VP9 + Opus. */
+export type ExportFormat = "mp4" | "webm";
+
+export interface ExportOptions {
+  /** Default: the first PsAnimPlayer.exportFormats() gives. */
+  format?: ExportFormat;
+  /** false leaves the movie's sounds out (`render --no-sounds`). Default true. */
+  sound?: boolean;
+  /** Called after each frame is encoded. */
+  onProgress?: (done: number, total: number) => void;
+  /** Stops the export; the promise rejects with its reason. */
+  signal?: AbortSignal;
+}
+
+export interface ExportResult {
+  /** The file: video/mp4 or video/webm. */
+  blob: Blob;
+  format: ExportFormat;
+  /** Pixels, padded by one to even sizes. */
+  width: number;
+  height: number;
+  fps: number;
+  frames: number;
+  /** Seconds: frames / fps. */
+  duration: number;
+  /** The video codec, e.g. "avc1.64001e" or "vp09.00.10.08". */
+  video: string;
+  /** "mp4a.40.2" or "opus"; null when the file has no sound. */
+  audio: string | null;
+  /** How many sounds the movie made (cues and a step's `sound`): in the file unless `audio` is null. */
+  sounds: number;
 }
 
 export interface PsAnimPlayerEventMap {

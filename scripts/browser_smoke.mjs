@@ -9,7 +9,9 @@
 // nothing is heard); a click on a region a widget's movie named sending
 // psanim-hit (#78; Playwright's browsers only); a widget's name, words and
 // announcements for a screen reader (#78; Playwright's browsers, and the
-// accessibility tree itself in Chromium). And, with --playground,
+// accessibility tree itself in Chromium); a movie exported to MP4 and WebM in
+// the page (#7), read back with ffprobe and ffmpeg (in every run, the
+// --playground-only ones included; it needs both on the PATH). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,
@@ -24,6 +26,14 @@
 //   node scripts/browser_smoke.mjs --playground out/playground chromium
 //       adds the playground page's checks to the page checks (Playwright's
 //       browsers only); --playground-only runs just those
+//   --export-expect mp4+aac,webm+opus
+//       the export formats (with their sound; a bare mp4 or webm, with or
+//       without it) every browser of the run must offer; without it, one
+//       not offered is said as NOT VERIFIED
+//   --export-colour-off webm
+//       formats whose colour this run's browsers are known to change in
+//       their encoder (Playwright's WebKit on Linux, VP9): the check says
+//       so, KNOWN OFF, and does not fail on it
 //
 // The checks run inside the page and are posted back to this script, so any
 // browser that can open a URL can run them. Names:
@@ -46,7 +56,8 @@
 // shows which check was running; the summary per browser follows at the end,
 // and only it decides the exit status.
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -485,6 +496,10 @@ function serve() {
     if (url.pathname === "/test.html") {
       res.writeHead(200, { "content-type": "text/html" });
       return res.end(page);
+    }
+    if (url.pathname === "/export.html") {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(EXPORT_PAGE);
     }
     if (url.pathname === "/prints.ps") {
       res.writeHead(200, { "content-type": "text/plain" });
@@ -1378,6 +1393,184 @@ w.source = ${JSON.stringify(WORDS_SOURCE)};
   return out;
 }
 
+// The export check (#7): a short movie, exported in the page with WebCodecs
+// (player.exportVideo, in its Worker), in each format the browser says it
+// can make, then read back here with ffprobe and ffmpeg: the frame count,
+// size, duration, codec and colour tags, a background pixel's colour, and
+// the sound: a stereo track whose cues (clicks at 0.5 s and, past the second
+// key frame, 2.5 s, centred) and step sound (a thud panned hard left, from tick 35, 7/6 s, heard a frame later)
+// start where `psanim render` places them (measured from its own render of
+// this movie: 0.4998 s and 1.2003 s, the threshold a few samples into each).
+const EXPORTED = `%!PS
+<< /Size [161 91] /Duration 3 /FPS 30 /StepRate 30 /Background [0.2 0.4 0.8]
+   /Cues [ [0.5 /click 0.8] [2.5 /click 0.8] ] >> animation
+/n 0 def
+/step { /n n 1 add def n 36 eq { /thud << /Gain 0.8 /Pan -1 >> sound } if } def
+/scene { 1 1 1 setrgbcolor now 40 mul 10 add 30 20 20 rectfill } def`;
+const EXPORT_PAGE = `<!doctype html><meta charset="utf-8"><title>psanim export smoke</title>
+<body><script type="module">
+import "/web/player.js";
+import { exportFormats } from "/web/export.js";
+const player = document.createElement("psanim-player");
+player.style.width = "320px";
+document.body.append(player);
+window.exportSmoke = async (program) => {
+  player.source = program;
+  const formats = await exportFormats();
+  const out = [];
+  for (const format of formats) {
+    const started = performance.now();
+    let progress = 0;
+    const r = await player.exportVideo({ format, onProgress: (done) => { progress = done; } });
+    const bytes = new Uint8Array(await r.blob.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    out.push({ format, type: r.blob.type, audio: r.audio, video: r.video, frames: r.frames, sounds: r.sounds,
+      progress, ms: Math.round(performance.now() - started), b64: btoa(bin) });
+  }
+  return out;
+};
+</script></body>`;
+
+/** What ffprobe says of `file`'s streams and format. */
+function probe(file) {
+  const out = execFileSync("ffprobe", ["-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", file]);
+  return JSON.parse(out.toString());
+}
+
+/** The first sample at or after `from` seconds louder than `level`, in each
+ * channel of `file`'s sound decoded to 48 kHz stereo: [left, right] seconds, or null. */
+function onsets(file, from, to, level = 0.02) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-f", "f32le", "-ac", "2", "-ar", "48000", "-"],
+    { maxBuffer: 1 << 28 });
+  const f = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
+  const found = [null, null];
+  for (let i = Math.round(from * 48000); i < Math.min(f.length / 2, Math.round(to * 48000)); i++) {
+    for (const c of [0, 1]) if (found[c] == null && Math.abs(f[2 * i + c]) > level) found[c] = i / 48000;
+  }
+  return found;
+}
+
+/** The background's colour in frame 45 of `file` (162 by 92): the mean
+ * Y, Cb and Cr over a block of it (rows 2 to 19, columns 100 to 149, away
+ * from the square), and that read as BT.709 limited range, in RGB. A mean,
+ * not one pixel, so an encoder's quantizing of a block does not stand in
+ * for the colour matrix. */
+function background(file) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vf", "select=eq(n\\,45)", "-frames:v", "1",
+    "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], { maxBuffer: 1 << 26 });
+  const [w, h] = [162, 92];
+  let [y, u, v, n, m] = [0, 0, 0, 0, 0];
+  for (let r = 2; r < 20; r++) for (let c = 100; c < 150; c++) { y += raw[r * w + c]; n++; }
+  for (let r = 1; r < 10; r++) for (let c = 50; c < 75; c++) {
+    u += raw[w * h + r * (w / 2) + c];
+    v += raw[w * h + (w * h) / 4 + r * (w / 2) + c];
+    m++;
+  }
+  [y, u, v] = [y / n, u / m, v / m];
+  const yy = (y - 16) * 255 / 219, cb = (u - 128) * 255 / 224, cr = (v - 128) * 255 / 224;
+  const rgb = [yy + 1.5748 * cr, yy - 0.1873 * cb - 0.4681 * cr, yy + 1.8556 * cb].map(Math.round);
+  return { rgb, yuv: [y, u, v].map((x) => x.toFixed(1)).join(" ") };
+}
+
+// --export-expect LIST (mp4+aac,webm+opus): the formats, with their sound
+// (a bare "mp4": with or without it), each browser of the run must offer. A format the list names and the
+// browser does not offer, or offers without the sound, fails; without the
+// flag, it is said as NOT VERIFIED. A format offered is always read back.
+async function exportChecks(browser, url, name) {
+  const out = reporting();
+  let ffprobe = true;
+  try { execFileSync("ffprobe", ["-version"], { stdio: "ignore" }); } catch { ffprobe = false; }
+  await started("export: the page encodes the movie in each format it offers");
+  const page = await browser.newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push("page error: " + e.message));
+  let files;
+  try {
+    await page.goto(`${url}/export.html`);
+    files = await page.evaluate((p) => window.exportSmoke(p), EXPORTED);
+  } catch (e) {
+    out.push({ name: "export: the page encodes the movie in each format it offers", ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    await page.close();
+    return out;
+  }
+  await page.close();
+  const offered = files.map((f) => `${f.format}${f.audio ? "+" + (f.audio === "opus" ? "opus" : "aac") : ""}`);
+  // "mp4" asks for the format, with or without its sound; "mp4+aac" for both.
+  const missing = (exportExpect ?? []).filter((e) => !offered.some((o) => o === e || o.startsWith(e + "+")));
+  const unverified = exportExpect ? [] : ["mp4+aac", "webm+opus"].filter((e) => !offered.includes(e));
+  out.push({ name: "export: the page encodes the movie in each format it offers", ok: problems.length === 0 && missing.length === 0,
+    note: (files.length ? files.map((f) => `${f.format} (${f.video}${f.audio ? ` + ${f.audio}` : ", no sound"}, ${f.ms} ms)`).join(", ")
+      : "no format offered: this browser has no WebCodecs encoder for H.264 or VP9")
+      + (missing.length ? `; expected ${missing.join(", ")} (--export-expect), not offered` : "")
+      + (unverified.length ? `; ${unverified.join(", ")} NOT VERIFIED (not offered here)` : "")
+      + (problems.length ? " | " + problems.join(" | ") : "") });
+  const dir = await mkdtemp(join(tmpdir(), "psanim-export-"));
+  for (const f of files) {
+    const check = `export: the ${f.format} file reads back as the movie, with its sounds (#7)`;
+    await started(check);
+    try {
+      const file = join(dir, `${name}.${f.format}`);
+      await writeFile(file, Buffer.from(f.b64, "base64"));
+      if (!ffprobe) throw new Error(`ffprobe is not installed, so ${file} was not read back`);
+      const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+      ok(f.progress === 90 && f.frames === 90, `progress said ${f.progress} of ${f.frames} frames, not 90`);
+      ok(f.type === (f.format === "mp4" ? "video/mp4" : "video/webm"), `the blob's type is ${f.type}`);
+      const p = probe(file);
+      const v = p.streams.find((s) => s.codec_type === "video");
+      const a = p.streams.find((s) => s.codec_type === "audio");
+      ok(v, "no video stream");
+      ok(v.codec_name === (f.format === "mp4" ? "h264" : "vp9"), `video codec ${v.codec_name}`);
+      ok(v.width === 162 && v.height === 92, `size ${v.width}x${v.height}, not 162x92 (161x91 padded to even)`);
+      ok(Number(v.nb_read_frames) === 90, `${v.nb_read_frames} frames, not 90`);
+      ok(v.pix_fmt === "yuv420p", `pixel format ${v.pix_fmt}`);
+      for (const k of ["color_space", "color_primaries", "color_transfer"]) ok(v[k] === "bt709", `${k} ${v[k]}, not bt709`);
+      ok(v.color_range === "tv", `color_range ${v.color_range}, not tv`);
+      const duration = Number(p.format.duration);
+      ok(Math.abs(duration - 3) < 0.05, `duration ${duration} s, not 3`);
+      // (51, 102, 204) is Y 101, Cb 178, Cr 101 by BT.709 (by BT.601, as
+      // `render`'s WebM has it, Cr 98: read as BT.709 that is red 46).
+      const bg = background(file);
+      const [r, g, b] = bg.rgb;
+      const right = Math.abs(r - 51) <= 3 && Math.abs(g - 102) <= 3 && Math.abs(b - 204) <= 3;
+      // --export-colour-off: a browser whose encoder is known to change the
+      // colour of that format (Linux WebKit's VP9: no kind of frame tried came back right).
+      const knownOff = exportColourOff.includes(f.format);
+      ok(right || knownOff, `the background reads ${r} ${g} ${b} (YCbCr ${bg.yuv}), not 51 102 204 (within 3)`);
+      const colourNote = right ? (knownOff ? " (right now: drop --export-colour-off)" : "")
+        : ` (KNOWN OFF, --export-colour-off: reads ${r} ${g} ${b}, not 51 102 204)`;
+      const videoNote = `${v.codec_name} ${v.width}x${v.height}, ${v.nb_read_frames} frames, ${duration.toFixed(3)} s, bt709/tv, background YCbCr ${bg.yuv}${colourNote}`;
+      ok(f.sounds === 3, `the movie made ${f.sounds} sounds, not 3`);
+      if (!f.audio) {
+        ok(!a, "an audio stream, though the export said it has no sound");
+        const want = `${f.format}+${f.format === "mp4" ? "aac" : "opus"}`;
+        ok(!exportExpect?.includes(want), `no sound: this browser could not encode it, and --export-expect names ${want}`);
+        out.push({ name: check, ok: true, note: `${videoNote}; no sound (the browser could not encode it): sound NOT VERIFIED` });
+        continue;
+      }
+      ok(a, "no audio stream");
+      ok(a.codec_name === (f.format === "mp4" ? "aac" : "opus"), `audio codec ${a.codec_name}`);
+      ok(Number(a.sample_rate) === 48000 && a.channels === 2, `audio ${a.sample_rate} Hz, ${a.channels} channels`);
+      // The click, centred, at 0.5 s; the thud, hard left: the 36th tick (tick 35, 7/6 s), heard a frame later.
+      const [cl, cr] = onsets(file, 0.3, 0.8);
+      ok(cl != null && cr != null && Math.abs(cl - 0.5) < 0.002 && Math.abs(cr - 0.5) < 0.002,
+        `the click starts at ${cl} s (left) and ${cr} s (right), not 0.5 s`);
+      const [kl, kr] = onsets(file, 2.3, 2.8);
+      ok(kl != null && kr != null && Math.abs(kl - 2.5) < 0.002 && Math.abs(kr - 2.5) < 0.002,
+        `the second click, past the second key frame, starts at ${kl} s (left) and ${kr} s (right), not 2.5 s`);
+      const [tl, tr] = onsets(file, 1.0, 1.6);
+      const want = 35 / 30 + 1 / 30;
+      ok(tl != null && Math.abs(tl - want) < 0.003, `the thud starts at ${tl} s on the left, not ${want.toFixed(4)} s`);
+      ok(tr == null, `the thud, panned hard left, sounds on the right at ${tr} s`);
+      out.push({ name: check, ok: true,
+        note: `${videoNote}; ${a.codec_name} 48 kHz stereo; clicks at ${cl.toFixed(4)} and ${kl.toFixed(4)} s, thud at ${tl.toFixed(4)} s (left only)` });
+    } catch (e) {
+      out.push({ name: check, ok: false, note: String(e?.message ?? e).split("\n")[0] });
+    }
+  }
+  return out;
+}
+
 class NotRun extends Error {}
 
 async function run(name, url) {
@@ -1427,6 +1620,7 @@ async function run(name, url) {
     if (playground) {
       r.results.push(...(await group("the playground checks (#457)", () => playgroundChecks(browser, url, name))));
     }
+    r.results.push(...(await group("the export checks (#7)", () => exportChecks(browser, url, name))));
     r.version = `${name} ${browser.version()}`;
     return r;
   } finally {
@@ -1447,10 +1641,14 @@ async function exit(code) {
 const args = process.argv.slice(2);
 let playground = null;
 let playgroundOnly = false;
+let exportExpect = null;
+let exportColourOff = [];
 const wanted = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--playground") playground = resolve(args[++i] ?? "");
   else if (args[i] === "--playground-only") playgroundOnly = true;
+  else if (args[i] === "--export-expect") exportExpect = (args[++i] ?? "").split(",").filter(Boolean);
+  else if (args[i] === "--export-colour-off") exportColourOff = (args[++i] ?? "").split(",").filter(Boolean);
   else wanted.push(args[i]);
 }
 if (playgroundOnly && !playground) {
