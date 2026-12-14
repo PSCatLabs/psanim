@@ -168,10 +168,12 @@
   1 index null eq { pop pop exec } {
     5 dict begin
       /mg-a exch def /mg-d exch def /mg-p exch def /mg-x [ false ] def /o //.mgops cvlit def
-      % { { proc exec x 0 true put exit } loop } stopped
+      % { { [proc] 0 get exec x 0 true put exit } loop } stopped
       %   { d a .mgclean exec stop } { x 0 get {} { d a .mgclean exec exit } ifelse } ifelse
+      % The body is fetched and `exec`ed, so one that is an operator, a
+      % name or a string runs as `exec` runs it.
       [
-        [ [ /mg-p load o 0 get mg-x 0 true o 3 get o 2 get ] cvx o 1 get ] cvx o 4 get
+        [ [ /mg-p load 1 array astore 0 o 7 get o 0 get mg-x 0 true o 3 get o 2 get ] cvx o 1 get ] cvx o 4 get
         [ mg-d /mg-a load /.mgclean load o 0 get o 5 get ] cvx
         [ mg-x 0 o 7 get { } [ mg-d /mg-a load /.mgclean load o 0 get o 2 get ] cvx o 6 get ] cvx
         o 6 get
@@ -261,7 +263,8 @@
 } bind def
 % Each layer word below takes the stacks' depths first (`.motiondepth?`),
 % so that after an error a `stopped` catches its layer, group or soft clip
-% is ended (see "error-safe bodies" above).
+% is ended (see "error-safe bodies" above). With no `stopped` running it
+% runs as it always did, so an error's report shows the same operands.
 % [depths] proc dict .gfguard -   .groupfaded, error-safe: the caller's
 %   alpha and blend mode, which it sets to 1 and /Normal around
 %   `begingroup`, are put back
@@ -273,10 +276,26 @@
 } bind def
 % [depths] proc .lyguard -   run proc on the layer just begun, and end it
 /.lyguard { exch {} .mguard .layerend } bind def
-/faded   { .motiondepth? 3 1 roll exch   .fadebegin  { .gfguard } { .lyguard } ifelse } bind def   % alpha proc           draw proc as a group at one opacity
-/blended { .motiondepth? 4 1 roll 3 1 roll .blendbegin { .gfguard } { .lyguard } ifelse } bind def % alpha /mode proc     ... with a blend mode
-/blurred { .motiondepth? 3 1 roll exch   .clipmask .blurbegin pop .lyguard } bind def     % radius proc          draw proc out of focus
-/glowing { .motiondepth? 4 1 roll 3 1 roll .clipmask .glowbegin pop .lyguard } bind def   % radius strength proc draw proc with a halo
+/faded {                                                     % alpha proc           draw proc as a group at one opacity
+  .motiondepth? dup null eq { pop exch .fadebegin { .groupfaded } { exec .layerend } ifelse } {
+    3 1 roll exch .fadebegin { .gfguard } { .lyguard } ifelse
+  } ifelse
+} bind def
+/blended {                                                   % alpha /mode proc     ... with a blend mode
+  .motiondepth? dup null eq { pop 3 1 roll .blendbegin { .groupfaded } { exec .layerend } ifelse } {
+    4 1 roll 3 1 roll .blendbegin { .gfguard } { .lyguard } ifelse
+  } ifelse
+} bind def
+/blurred {                                                   % radius proc          draw proc out of focus
+  .motiondepth? dup null eq { pop exch .clipmask .blurbegin pop exec .layerend } {
+    3 1 roll exch .clipmask .blurbegin pop .lyguard
+  } ifelse
+} bind def
+/glowing {                                                   % radius strength proc draw proc with a halo
+  .motiondepth? dup null eq { pop 3 1 roll .clipmask .glowbegin pop exec .layerend } {
+    4 1 roll 3 1 roll .clipmask .glowbegin pop .lyguard
+  } ifelse
+} bind def
 % spec proc softclip            draw proc through the current path (used up,
 %                               as `fill` uses it) with a soft edge: spec is
 %                               a feather in canvas units, or << /Feather f
@@ -286,10 +305,15 @@
 %                               the path. The path is painted whatever clip is
 %                               in force; proc is drawn inside that clip (#32).
 /softclip {
-  .motiondepth? 3 1 roll
-  exch .softbegin
-  gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
-  .softmask exch {} .mguard .softend
+  .motiondepth? dup null eq {
+    pop exch .softbegin
+    gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
+    .softmask exec .softend
+  } {
+    3 1 roll exch .softbegin
+    gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
+    .softmask exch {} .mguard .softend
+  } ifelse
 } bind def
 % - unitscale s                 how many radius units (canvas units, or a placed
 %                               component's own) one unit of the current
@@ -370,13 +394,18 @@
   } if
 } bind def
 /cachedlayer {
-  .motiondepth? 3 1 roll
-  exch [ .cachestate ]
-  matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
-  .cachelook { pop pop } {
-    exch { .cachemiss } exch
-    dup null eq { null } { dup 10 get //.cacheundo //.mgops 0 get 3 array astore cvx } ifelse
-    .mguard
+  .motiondepth? dup null eq {
+    pop exch [ .cachestate ]
+    matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+    .cachelook { pop } { .cachemiss } ifelse
+  } {
+    3 1 roll exch [ .cachestate ]
+    matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+    .cachelook { pop pop } {
+      exch { .cachemiss } exch
+      dup 10 get //.cacheundo //.mgops 0 get 3 array astore cvx
+      .mguard
+    } ifelse
   } ifelse .cacheplace
 } bind def
 % procA procB u crossfade: A, with B over it at opacity u.
@@ -787,18 +816,19 @@ end
 %                     box's corner, drawing is clipped to it, and `width`
 %                     and `height` are the box's. A scene written against
 %                     width and height can be placed in any box.
+% ... .viewguard -   run the body of `within` or `fitted`, its view and
+%   gsave open; the depths are taken inside them, so after an error the
+%   unwinding stops there and the undoing closes them
+/.viewguard { .motiondepth? { .viewpop grestore } .mguard .viewpop grestore } bind def
 /within {
-  .motiondepth? 3 1 roll
   exch aload pop gsave
   4 2 roll translate
   2 copy 0 0 4 2 roll rectclip
-  .viewpush exch {} .mguard .viewpop
-  grestore
+  .viewpush .viewguard
 } bind def
 % box w h proc fitted   run proc, drawn for a canvas w by h, scaled to fit
 %                       the box and centred in it.
 /fitted {
-  .motiondepth? 5 1 roll
   8 dict begin
     /ft-p exch def /ft-h exch def /ft-w exch def
     aload pop /ft-bh exch def /ft-bw exch def /ft-by exch def /ft-bx exch def
@@ -811,7 +841,7 @@ end
     ft-w ft-h .viewpush
     /ft-p load
   end
-  exch {} .mguard .viewpop grestore
+  .viewguard
 } bind def
 
 % --- storyboards: named stretches of the film ------------------------------------------

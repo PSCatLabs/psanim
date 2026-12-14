@@ -483,11 +483,20 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         let same = i.pop_bool()?;
         let dicts = i.pop_int()?;
         let seed = i.pop_int()?;
-        let Some(d) = ctx.borrow_mut().layer_cache.drawing.pop() else {
+        // The body broke the contract: the drawing stays open, as a body
+        // that failed does, for `.cacheabort` (#692) or the next frame.
+        let Some(d) = ctx
+            .borrow()
+            .layer_cache
+            .drawing
+            .last()
+            .map(|d| (d.layers, d.depth, d.dicts))
+        else {
             return fail(ctx, PsError::Rangecheck, ".cacheend without .cachebegin");
         };
+        let (layers, depth, dicts0) = d;
         crate::ops::refuse_unclosed_inside(i, ctx, WHO)?;
-        if ctx.borrow().layers.len() != d.layers {
+        if ctx.borrow().layers.len() != layers {
             return fail(
                 ctx,
                 PsError::Rangecheck,
@@ -499,12 +508,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "cachedlayer's procedure must leave the {what} stack as it found it (it began with {before} and ended with {after}): a kept picture runs no procedure, so it could not do the same"
             )
         };
-        if i.operand_count() != d.depth {
-            let msg = unbalanced("operand", d.depth as i64, i.operand_count() as i64);
+        if i.operand_count() != depth {
+            let msg = unbalanced("operand", depth as i64, i.operand_count() as i64);
             return fail(ctx, PsError::Rangecheck, msg);
         }
-        if dicts != d.dicts {
-            let msg = unbalanced("dictionary", d.dicts, dicts);
+        if dicts != dicts0 {
+            let msg = unbalanced("dictionary", dicts0, dicts);
             return fail(ctx, PsError::Rangecheck, msg);
         }
         if !same {
@@ -514,6 +523,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 "cachedlayer's procedure must leave the same dictionaries on the dictionary stack as it found (it ended with as many, but not the same ones): a kept picture runs no procedure, so it could not do the same",
             );
         }
+        let Some(d) = ctx.borrow_mut().layer_cache.drawing.pop() else {
+            return fail(ctx, PsError::Rangecheck, ".cacheend without .cachebegin");
+        };
         let Some(below) = ctx.borrow_mut().layers.pop() else {
             return fail(ctx, PsError::Rangecheck, ".cacheend without its layer");
         };

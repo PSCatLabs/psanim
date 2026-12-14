@@ -1010,7 +1010,6 @@ fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
             ("stop", ""),
         ] {
             let w = word.replace("BODY", body);
-            eprintln!("CASE {w}");
             let got = eval_at(
                 "",
                 &outer(&format!(
@@ -1099,6 +1098,27 @@ fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
         let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
         assert_eq!(text, ["Kept"], "{w}");
     }
+    // A body that is not a procedure runs as `exec` runs it, under a
+    // guard too.
+    for scene in [
+        "/b { 1 1 1 setrgbcolor 0 0 9 9 rectfill } def 7 0.5 /b cvx faded ==",
+        "/b { 1 1 1 setrgbcolor 0 0 9 9 rectfill } def 7 { 0.5 /b cvx faded } stopped == ==",
+        "7 { 3 /newpath load blurred } stopped == ==",
+    ] {
+        let got = eval_at("", scene, 0.5);
+        assert!(
+            got.ends_with('7') && !got.contains("true"),
+            "{scene}: {got}"
+        );
+    }
+    // A cachedlayer body that breaks its contract (it leaves an operand)
+    // under a `stopped`: nothing of it is left open either.
+    let got = eval_at(
+        "",
+        &outer("mark { /k3 { 1 } cachedlayer } stopped == cleartomark"),
+        0.5,
+    );
+    assert_eq!(got, format!("true\n{start}"));
     // A cachedlayer that failed keeps nothing: the same key draws again,
     // and rand goes on as if the body had not run.
     let seq = eval_at(
@@ -1183,6 +1203,38 @@ fn a_motion_sees_a_stopped_around_it_and_no_other_plumbing() {
         assert_eq!(seen(&w), "-", "{w}");
         assert_eq!(seen(&format!("{{ {w} }} stopped pop")), "+", "{w}");
     }
+    // The probe's kept copy of the stack holds nothing from an earlier
+    // probe: once a `stopped` has ended, it is not seen.
+    assert_eq!(
+        seen("{ probe } stopped pop probe { probe } stopped pop probe"),
+        "+-+-"
+    );
+    // Deeper than the kept copy holds (a new array then).
+    let deep = "/deep { 1 sub dup 0 gt { deep } { pop probe } ifelse 0 pop } def";
+    assert_eq!(seen(&format!("{deep} 300 deep")), "-");
+    assert_eq!(
+        seen(&format!("{deep} {{ 300 deep }} stopped pop 300 deep")),
+        "+-"
+    );
+    // From frame to frame of one movie.
+    let mut m = load(
+        "/probe { .motiondepth? null eq { (-) print } { (+) print } ifelse } def
+                      /scene { { probe } stopped pop probe } def",
+    );
+    m.take_output();
+    for t in [0.0, 0.1, 0.2] {
+        m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.take_output(), "+-");
+    }
+    // The guard is built from operators, whatever a movie names them.
+    assert_eq!(
+        eval_at(
+            "",
+            "true /.mgops load { type /operatortype eq and } forall ==",
+            0.0
+        ),
+        "true"
+    );
     // And through all of them, a `stopped` around them.
     for scene in [
         "0 2 { probe } during",
