@@ -1088,7 +1088,8 @@ fn ball_contacts(
     } else {
         (0.0, 0.0)
     };
-    let slow2 = r.sleep_speed * r.sleep_speed;
+    // Moving: faster than a sleeping ball and than a resting contact.
+    let moving = r.sleep_speed.max(rest_speed);
     for oi in 0..n {
         let i = order[oi];
         for &j in &order[oi + 1..] {
@@ -1126,7 +1127,7 @@ fn ball_contacts(
                     (j, i, dx * up.0 + dy * up.1)
                 };
                 let (vx, vy) = (balls[a].vx, balls[a].vy);
-                if h > WAKE_SLOP * r.radius && vx * vx + vy * vy >= slow2 {
+                if h > WAKE_SLOP * r.radius && vx * vx + vy * vy >= moving * moving {
                     balls[s].rest = 0.0;
                     if s == i {
                         wi = 1.0;
