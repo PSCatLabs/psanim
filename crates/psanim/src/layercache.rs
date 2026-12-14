@@ -548,6 +548,32 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         i.push_int(d.seed);
         Ok(())
     });
+    // n .cacheabort save|null seed true | false: a body failed inside a
+    // `stopped` (#692): forget the drawings begun past n, keeping nothing,
+    // and hand back the save and the seed the outermost of them began with,
+    // for `srand` and `restore` as `.cacheend` would; false when none was
+    // begun. Its layer is `.motionunwind`'s to drop.
+    reg(interp, ctx, ".cacheabort", |i, ctx| {
+        let n = i.pop_int()?.max(0) as usize;
+        let mut c = ctx.borrow_mut();
+        let cache = &mut c.layer_cache;
+        cache.looked = None;
+        if cache.drawing.len() <= n {
+            drop(c);
+            i.push_bool(false);
+            return Ok(());
+        }
+        let first = cache.drawing.drain(n..).next();
+        drop(c);
+        let Some(d) = first else {
+            i.push_bool(false);
+            return Ok(());
+        };
+        i.push_value(d.save.as_ref().unwrap_or(&Value::Null))?;
+        i.push_int(d.seed);
+        i.push_bool(true);
+        Ok(())
+    });
     // .cacherect matrix true | false: where the raster to put down goes, as
     // a CTM mapping the unit square onto its box (device space, rows down).
     reg(interp, ctx, ".cacherect", |i, ctx| {

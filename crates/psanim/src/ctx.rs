@@ -675,6 +675,17 @@ impl Ctx {
         }
     }
 
+    /// How many time scopes are open, the movie's own included.
+    pub fn scopes_open(&self) -> usize {
+        self.scopes.len()
+    }
+
+    /// Close the time scopes opened past `n` (an error unwinding, #692);
+    /// the movie's own is never closed.
+    pub fn truncate_scopes(&mut self, n: usize) {
+        self.scopes.truncate(n.max(1));
+    }
+
     /// Replace the innermost time scope (a component's, once its length is known).
     pub fn replace_scope(&mut self, scope: TimeScope) {
         if let Some(s) = self.scopes.last_mut() {
