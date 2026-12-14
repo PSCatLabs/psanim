@@ -1132,46 +1132,90 @@ fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
 }
 
 /// The library words that run a caller's procedure and are not time,
-/// layer or motion words (those are `GUARDED_WORDS`): each with its setup
-/// and `BODY` for the caller's procedure, run at t = 0.5 (#700).
-const PROC_WORDS: [(&str, &str); 14] = [
-    ("", "{ BODY } inplot"),
-    ("", "0 0 moveto 90 50 lineto 1 4 { BODY } revealalong"),
-    ("", "0 0 moveto 90 50 lineto 0 1 4 { BODY } revealband"),
-    ("", "3 { pop BODY } around"),
-    ("", "0 0.8 0.2 { BODY } squashed"),
+/// layer or motion words (those are `GUARDED_WORDS`): each with its setup,
+/// `BODY` for the caller's procedure, and whether the word runs it inside
+/// a gsave or clip of its own; run at t = 0.5 (#700). A procedure carried
+/// in a dictionary (a skin slot, a paint stroke, a credits record) counts
+/// too, though the API's stack effects do not show it.
+const PROC_WORDS: [(&str, &str, bool); 19] = [
+    ("", "{ BODY } inplot", true),
+    ("", "0 0 moveto 90 50 lineto 1 4 { BODY } revealalong", true),
     (
         "",
-        "/Helvetica findfont 9 scalefont setfont 0 0 moveto (a b) { pop pop BODY } eachword",
+        "0 0 moveto 90 50 lineto 0 1 4 { BODY } revealband",
+        true,
     ),
+    ("", "3 { pop BODY } around", true),
+    ("", "0 0.8 0.2 { BODY } squashed", true),
     (
         "",
         "[ [/proc { BODY } 20] ] << /Box [0 0 200 120] /Speed 1 >> 60 creditsat",
+        true,
     ),
     (
-        "/w << >> worldnew def w 50 50 0 0 worldadd pop",
-        "w { pop pop BODY } worldballs",
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
     ),
     (
-        "/w << /Pins [[50 40 4]] >> worldnew def w 51 60 0 0 worldadd pop w 0.5 worldstep",
-        "w { pop pop pop BODY } worldevents",
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto } /Reveal 9 /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
     ),
-    ("", "0 10 [10 10 20 20] 8 { pop pop pop BODY } pachinkoreel"),
+    (
+        "/plan [ << /Kind /sweep /At 0 /For 2 /Across [6 154] /Paint { pop BODY } >> ] paintplan def",
+        "plan paintlive",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 0.2 /Path { 10 20 moveto 150 50 lineto BODY } /Paint { pop } >> ] paintplan def",
+        "plan paintall",
+        true,
+    ),
+    (
+        "/plan [ << /At 0 /For 2 /Path { 10 20 moveto 150 50 lineto BODY } /Paint { pop } >> ] paintplan def",
+        "plan painttip",
+        true,
+    ),
+    (
+        "",
+        "0 10 [10 10 20 20] 8 { pop pop pop BODY } pachinkoreel",
+        true,
+    ),
     (
         "/m << /Skin << /lamps { pop BODY } >> >> pachinkonew def",
         "m pachinkoscene",
+        true,
     ),
     (
         "/m << /Skin << /overlay { pop BODY } >> >> pachinkonew def",
         "m pachinkoscene",
+        true,
     ),
     (
         "/m << /Skin << /ball { pop pop BODY } >> >> pachinkonew def",
         "m pachinkoscene",
+        true,
     ),
     (
         "/m << /Pins [[150 200 2]] /Skin << /nail { pop pop pop BODY } >> >> pachinkonew def",
         "m pachinkoscene",
+        true,
+    ),
+    (
+        "",
+        "/Helvetica findfont 9 scalefont setfont 0 0 moveto (a b) { pop pop BODY } eachword",
+        false,
+    ),
+    (
+        "/w << >> worldnew def w 50 50 0 0 worldadd pop",
+        "w { pop pop BODY } worldballs",
+        false,
+    ),
+    (
+        "/w << /Pins [[50 40 4]] >> worldnew def w 51 60 0 0 worldadd pop w 0.5 worldstep",
+        "w { pop pop pop BODY } worldevents",
+        false,
     ),
 ];
 
@@ -1187,8 +1231,7 @@ fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_cl
                  .motiondepth == clippath pathbbox 4 array astore == newpath";
     let outer =
         |inner: &str| format!("gsave 3 4 translate 10 10 150 90 rectclip {inner} {probe} grestore");
-    for (k, (setup, word)) in PROC_WORDS.iter().enumerate() {
-        let own = k < 5 || word.contains("pachinko") || word.contains("creditsat");
+    for (setup, word, own) in PROC_WORDS {
         let start = eval_at(setup, &outer(""), 0.5);
         // A word with no gsave or clip of its own leaves what the
         // procedure opened before it failed, as the procedure alone
@@ -1228,10 +1271,12 @@ fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_cl
         if psanim::api::library_of(e.category).is_some() && e.stack.contains("proc") {
             let covered = PROC_WORDS
                 .iter()
-                .any(|(_, w)| w.split_whitespace().any(|t| t == e.name))
+                .any(|(_, w, _)| w.split_whitespace().any(|t| t == e.name))
                 || GUARDED_WORDS
                     .iter()
                     .any(|w| w.split_whitespace().any(|t| t == e.name))
+                // Built only of guarded words (`enters`, `leaves`,
+                // `faded`, `delayed`, `motion`), which are tested above.
                 || ["swapped", "echoed", "emphasized", "leaving", "staged"].contains(&e.name);
             assert!(
                 covered,
