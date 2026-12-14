@@ -1131,6 +1131,117 @@ fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
     assert_eq!(seq, format!("{plain}\ndrawn"));
 }
 
+/// The library words that run a caller's procedure and are not time,
+/// layer or motion words (those are `GUARDED_WORDS`): each with its setup
+/// and `BODY` for the caller's procedure, run at t = 0.5 (#700).
+const PROC_WORDS: [(&str, &str); 14] = [
+    ("", "{ BODY } inplot"),
+    ("", "0 0 moveto 90 50 lineto 1 4 { BODY } revealalong"),
+    ("", "0 0 moveto 90 50 lineto 0 1 4 { BODY } revealband"),
+    ("", "3 { pop BODY } around"),
+    ("", "0 0.8 0.2 { BODY } squashed"),
+    (
+        "",
+        "/Helvetica findfont 9 scalefont setfont 0 0 moveto (a b) { pop pop BODY } eachword",
+    ),
+    (
+        "",
+        "[ [/proc { BODY } 20] ] << /Box [0 0 200 120] /Speed 1 >> 60 creditsat",
+    ),
+    (
+        "/w << >> worldnew def w 50 50 0 0 worldadd pop",
+        "w { pop pop BODY } worldballs",
+    ),
+    (
+        "/w << /Pins [[50 40 4]] >> worldnew def w 51 60 0 0 worldadd pop w 0.5 worldstep",
+        "w { pop pop pop BODY } worldevents",
+    ),
+    ("", "0 10 [10 10 20 20] 8 { pop pop pop BODY } pachinkoreel"),
+    (
+        "/m << /Skin << /lamps { pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+    ),
+    (
+        "/m << /Skin << /overlay { pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+    ),
+    (
+        "/m << /Skin << /ball { pop pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+    ),
+    (
+        "/m << /Pins [[150 200 2]] /Skin << /nail { pop pop pop BODY } >> >> pachinkonew def",
+        "m pachinkoscene",
+    ),
+];
+
+/// An error a `stopped` catches in a caller's procedure that a library word
+/// runs leaves none of the word's gsaves or clips in force (#700): the
+/// clip, the matrix, the colour and the depth of every stack a body can
+/// leave open are the caller's afterwards. Every pk library word whose
+/// stack effect takes a procedure is in this table or in `GUARDED_WORDS`.
+#[test]
+fn an_error_a_stopped_catches_in_a_library_words_procedure_leaves_no_gsave_or_clip() {
+    let probe =
+        "[ now currentrgbcolor currentalpha matrix currentmatrix aload pop count countdictstack ] ==
+                 .motiondepth == clippath pathbbox 4 array astore == newpath";
+    let outer =
+        |inner: &str| format!("gsave 3 4 translate 10 10 150 90 rectclip {inner} {probe} grestore");
+    for (k, (setup, word)) in PROC_WORDS.iter().enumerate() {
+        let own = k < 5 || word.contains("pachinko") || word.contains("creditsat");
+        let start = eval_at(setup, &outer(""), 0.5);
+        // A word with no gsave or clip of its own leaves what the
+        // procedure opened before it failed, as the procedure alone
+        // would: those bodies are for the words that open their own.
+        let bodies: &[&str] = if own {
+            &[
+                "nonexistent",
+                "gsave 9 9 translate 0 0 1 1 rectclip 1 0 div",
+                "<< >> begingroup 2 2 scale 1 0 div",
+                "stop",
+            ]
+        } else {
+            &["nonexistent", "stop"]
+        };
+        for body in bodies {
+            let w = word.replace("BODY", body);
+            let got = eval_at(
+                setup,
+                &outer(&format!("mark {{ {w} }} stopped == cleartomark")),
+                0.5,
+            );
+            let (caught, state) = got.split_once('\n').unwrap_or((&got, ""));
+            assert_eq!(caught, "true", "{setup} {w}: the procedure ran and failed");
+            assert_eq!(state, start, "{w}");
+        }
+    }
+    // The issue's case: the reel's clip is gone after a caught error.
+    let got = eval_at(
+        "",
+        "mark { 0 10 [10 10 20 20] 8 { 1 0 div } pachinkoreel } stopped pop cleartomark
+         clippath pathbbox 4 array astore ==",
+        0.5,
+    );
+    assert_eq!(got, eval_at("", "clippath pathbbox 4 array astore ==", 0.5));
+    // Every library word that takes a procedure is covered.
+    for e in psanim::api::API {
+        if psanim::api::library_of(e.category).is_some() && e.stack.contains("proc") {
+            let covered = PROC_WORDS
+                .iter()
+                .any(|(_, w)| w.split_whitespace().any(|t| t == e.name))
+                || GUARDED_WORDS
+                    .iter()
+                    .any(|w| w.split_whitespace().any(|t| t == e.name))
+                || ["swapped", "echoed", "emphasized", "leaving", "staged"].contains(&e.name);
+            assert!(
+                covered,
+                "{} takes a procedure: add it to PROC_WORDS",
+                e.name
+            );
+        }
+    }
+}
+
 #[test]
 fn an_error_nothing_catches_in_a_time_or_layer_word_is_reported_from_the_body() {
     for word in GUARDED_WORDS {

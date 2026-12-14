@@ -620,7 +620,7 @@
 /pachinkoscene {
   /mousedown hassignal { /mousedown signal pop } if
   /click eventcount pop                                      % read here too: the Mac's desktop routes presses by reads
-  .pkslots { gsave 1 setlinejoin 1 setlinecap 2 copy .pkslot grestore
+  .pkslots { gsave 1 setlinejoin 1 setlinecap 2 copy { .pkslot } .motiondepth? { grestore } .mguard grestore
     /balls eq { dup /Skin get /pockets get .pkskin /pockets get eq {         % the default cups' plates
       gsave 1 setlinejoin 1 setlinecap dup .pkplates grestore } if } if
   } forall
@@ -683,8 +683,7 @@
       [ p_ floor cvi j_ add n_ mod n_ add n_ mod  x_  y_ j_ p_ p_ floor sub sub c_ mul add ] } for ]
   /pr_ load
   end
-  exch { aload pop 3 index exec } forall pop
-  grestore
+  { exch { aload pop 3 index exec } forall pop } .motiondepth? { grestore } .mguard grestore
 } bind def
 
 /.pkburstd 12 dict def

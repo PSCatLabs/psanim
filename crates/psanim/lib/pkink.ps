@@ -21,8 +21,7 @@
   gsave
     setlinewidth 1 setlinecap 1 setlinejoin
     0 exch trimpath strokepath clip newpath
-    exec
-  grestore
+    .motiondepth? { grestore } .mguard grestore
   newpath
 } bind def
 % u0 u1 width proc revealband -     like revealalong, for the stretch of the
@@ -34,15 +33,14 @@
   gsave
     setlinewidth 0 setlinecap 1 setlinejoin
     trimpath strokepath clip newpath
-    exec
-  grestore
+    .motiondepth? { grestore } .mguard grestore
   newpath
 } bind def
 % n proc around -      run proc n times, turned evenly about the origin,
 %                      with the copy's index on the stack
 /.aroundstep {           % i n proc
   gsave 3 1 roll 1 index exch 360 exch div mul rotate   % proc i   (rotated i*360/n)
-  exch exec grestore
+  exch .motiondepth? { grestore } .mguard grestore
 } bind def
 /around {
   1 index 1 sub 0 exch 1 exch           % n proc 0 1 n-1
