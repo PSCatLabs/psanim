@@ -88,8 +88,9 @@
 // read when asked, never announced. Only the words that changed are said
 // where that is clear (a new number between a label and its unit, a line
 // added). Words already announced are not announced again until the page
-// gives the widget an input (setSignal, setText, event, a press or a key),
-// so a looping movie says each change once. The words a movie shows until they
+// gives the widget an input (setSignal, setText, event, a press, or a key
+// other than Tab, a modifier or a chord with Ctrl, Alt or Meta), so a
+// looping movie says each change once, and a resize does not reset that. The words a movie shows until they
 // first hold that long are not announced. A movie whose characters are a picture (a split-flap board, an
 // odometer), a persistent movie, and one that draws no text give the name
 // only; `alt` gives words of the page's own. widget.shownText has them.
@@ -193,6 +194,8 @@ function parseVolume(value) {
  * the page starts them all (the context may run only after one). */
 const awaitingGesture = new Set(); // functions to call from the gesture
 const GESTURES = ["pointerdown", "keydown", "touchend"];
+/** Keys that are only modifiers (KeyboardEvent.key). */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn"]);
 function pageGesture() {
   for (const f of [...awaitingGesture]) f();
 }
@@ -271,7 +274,7 @@ export class PsAnimWidget extends HTMLElement {
     // The host's own role and name, as defaults a page's role and
     // aria-label attributes win over (where the browser has them).
     try { this.internals = this.attachInternals?.() ?? null; } catch { this.internals = null; }
-    this.words = { now: "", since: 0, shown: null, shownAt: -Infinity, said: null, timer: 0, heard: new Set() };
+    this.words = { now: "", since: 0, shown: null, shownAt: -Infinity, said: null, timer: 0, heard: new Set(), program: null };
     this.err = root.querySelector(".err");
     this.listenNote = root.querySelector(".listen");
     this.feed = null;               // the audio feed, once it listens (audio-feed.js)
@@ -406,10 +409,13 @@ export class PsAnimWidget extends HTMLElement {
     this.saidNote.textContent = "";
   }
 
-  /** A new movie: no words heard from it yet, and its first are not announced. */
-  #wordsAfresh() {
+  /** A movie opened: no words heard from it yet, and its first are not
+   * announced. The same program opened again (a new size, a reconnect)
+   * keeps what it has announced, so a resize does not say a loop again. */
+  #wordsAfresh(program) {
     this.#unsay();
-    this.words = { now: "", since: performance.now(), shown: null, shownAt: -Infinity, said: null, timer: 0, heard: new Set() };
+    const heard = program === this.words.program ? this.words.heard : new Set();
+    this.words = { now: "", since: performance.now(), shown: null, shownAt: -Infinity, said: null, timer: 0, heard, program };
     this.wordsNote.textContent = "";
   }
 
@@ -429,6 +435,7 @@ export class PsAnimWidget extends HTMLElement {
     this.addEventListener("pointerdown", (e) => {
       this.pointer.down = 1;
       at(e);
+      this.#inputChanged();
       const t = this.#push("click");
       this.#hit(this.pointer.x, this.pointer.y, t);
       this.#gesture();
@@ -436,7 +443,10 @@ export class PsAnimWidget extends HTMLElement {
     this.addEventListener("pointerup", (e) => { this.pointer.down = 0; at(e); });
     this.addEventListener("keydown", (e) => {
       this.pointer.key = e.keyCode || 0;
-      this.event("keydown");
+      // A key that may change what the movie shows: not Tab moving the
+      // focus through, a modifier, or a screen reader's own command.
+      if (!(e.key === "Tab" || MODIFIERS.has(e.key) || e.ctrlKey || e.altKey || e.metaKey)) this.#inputChanged();
+      this.#push("keydown");
       this.#gesture();
     });
   }
@@ -829,6 +839,7 @@ export class PsAnimWidget extends HTMLElement {
 
   /** Add an event now to the track the program reads with `/name sinceevent`. */
   event(name) {
+    this.#inputChanged();
     this.#push(name);
   }
 
@@ -837,7 +848,6 @@ export class PsAnimWidget extends HTMLElement {
   #push(name) {
     if (!this.meta || !this.driver) return undefined;
     this.eventNames.add(name);
-    this.#inputChanged();
     // Wrap first, so clearing the last time round cannot take this event.
     const elapsed = this.#elapsed();
     const t = this.#movieTime(elapsed);
@@ -977,7 +987,7 @@ export class PsAnimWidget extends HTMLElement {
       this.canvas.style.aspectRatio = `${this.meta.pixel_width} / ${this.meta.pixel_height}`;
       this.#layout();
       this.#label();
-      this.#wordsAfresh();
+      this.#wordsAfresh(JSON.stringify([this._entry ?? null, text, this.params]));
       this.err.textContent = "";
       this.t0 ??= performance.now();   // a reopen keeps the widget's clock
       this.lastFrame = -1;

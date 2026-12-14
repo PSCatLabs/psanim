@@ -541,7 +541,7 @@ async function announcements(w, from, to, said) {
 }
 
 test("a looping movie announces each change of its words once, not on every loop (#688)", async () => {
-  const { w, worker } = await widget(6, { time: "run" }, { loop: true });
+  const { w, worker } = await widget(6, { time: "loop" });
   try {
     // A credits roll: "Cast", then a name joins it, then "Crew", each held
     // two seconds, round and round.
@@ -552,6 +552,18 @@ test("a looping movie announces each change of its words once, not on every loop
     await announcements(w, 6, 20, said);
     assert.equal(said.length, 2, `nothing again on later rounds: ${JSON.stringify(said)}`);
     assert.equal(w.wordsNote.textContent.length > 0, true, "still read when asked");
+    // Tabbing through, a screen reader's own keys, and the same movie
+    // opened again at a new size do not make it say the round again.
+    w.fire("keydown", { key: "Tab", keyCode: 9 });
+    w.fire("keydown", { key: "ArrowRight", keyCode: 39, ctrlKey: true, altKey: true });
+    w.setAttribute("scale", "3");
+    await settle();
+    await announcements(w, 20, 32, said);
+    assert.equal(said.length, 2, `nothing after Tab or a reopen: ${JSON.stringify(said)}`);
+    // A key the movie may answer is an input: the next round is said again.
+    w.fire("keydown", { key: " ", keyCode: 32 });
+    await announcements(w, 32, 44, said);
+    assert.ok(said.length > 2, `said again after a key: ${JSON.stringify(said)}`);
   } finally {
     w.disconnectedCallback();
   }

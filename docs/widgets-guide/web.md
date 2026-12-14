@@ -535,10 +535,12 @@ A widget tells a screen reader what it shows, with nothing to set up:
   words.
 - **A loop says each change once.** Words the widget has already shown
   long enough to announce are not announced again until the page gives it
-  an input: `setSignal`, `setText` or `event` with something new, a press
-  or a key. A credits roll or a chat that loops is announced on its first
-  round only, while a status the page sets from "failed" back to "passed"
-  says "passed" again. Opening another movie starts afresh.
+  an input: `setSignal`, `setText` or `event` with something new, a press,
+  or a key (not Tab, a modifier, or a chord with Ctrl, Alt or Meta, which
+  is how screen readers take their own commands). A credits roll or a chat
+  that loops is announced on its first round only, while a status the page
+  sets from "failed" back to "passed" says "passed" again. Opening another
+  movie starts afresh; the same one opened again at a new size does not.
 
 Some pictures have characters but no words to read. A split-flap board or
 an odometer draws each character on its own, overprinted and clipped to
