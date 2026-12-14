@@ -246,8 +246,8 @@ two cues (one past the second key frame) and a step's sound, in each
 format the browser offers, and reads the file back with ffprobe and
 ffmpeg. In Playwright's Chromium 159 and WebKit 27.2 both offered `mp4`
 (H.264 + AAC) and `webm` (VP9 + Opus), and every file had 90 frames at
-162 by 92, 3.000 s, BT.709 tags with limited range, a background pixel
-within 4 of its colour, a 48 kHz stereo track, and the clicks and the
+162 by 92, 3.000 s, BT.709 tags with limited range, a background (the
+mean of a block in frame 45) within 3 of its colour (YCbCr 101 178 101), a 48 kHz stereo track, and the clicks and the
 thud starting within 0.3 ms of where `psanim render`'s own MP4 and WebM
 of the movie start them (0.4998 s and 1.2003 s; its decoded chroma for
 the background, 178 and 101, is the export's to the code value). The
@@ -261,15 +261,16 @@ format the browser does not offer is said as NOT VERIFIED.
 CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
 #691's runs: **Linux Chromium 159** offered `mp4` without sound (it has no
 AAC encoder) and `webm` with Opus, both right (background YCbCr 101 178
-101, the clicks at 0.4998 s and 2.4998 s, the thud at 1.2004 s); **Linux
-WebKit** (WebKitGTK, its encoders GStreamer's) offered both with their
-sound, the MP4 right in every respect, its AAC encoder's priming measured
-as the onsets show (0.4999 s, 2.4999 s, 1.2003 s), but its **VP9 changes
-the colour**: a flat (51, 102, 204), sent as BT.709 I420, BT.601 I420 or
-RGBA, came back as YCbCr 102 180 107, which reads 62 100 210, while its
-H.264 kept 101 178 101. That is the browser's encoder, not the frame it is
-given, so the CI step passes `--export-colour-off webm` and the check says
-KNOWN OFF there. Chromium's step requires `mp4,webm+opus`, WebKit's
+101, the clicks at 0.4998 s and 2.4998 s, the thud at 1.2004 s);
+**Playwright's WebKit 27.2 on Linux** offered both with their sound, the
+MP4 right in every respect, its AAC encoder's priming measured as the
+onsets show (0.4999 s, 2.4999 s, 1.2003 s), but its **VP9 changes the
+colour**: a flat (51, 102, 204) sent as BT.709 I420 or as RGBA came back as
+YCbCr 102 180 107, which reads 62 100 210, and sent as I420 tagged BT.601,
+102 170 107; none of the three came back right, while its H.264 kept 101
+178 101 for every one. So the CI step passes `--export-colour-off webm`
+and the check says KNOWN OFF there; a WebM made in that browser has the
+wrong colour. Chromium's step requires `mp4,webm+opus`, WebKit's
 `mp4+aac,webm+opus`.
 
 What was run for the player in a Worker (#6), the page served over

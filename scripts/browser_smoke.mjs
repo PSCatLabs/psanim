@@ -32,8 +32,8 @@
 //       not offered is said as NOT VERIFIED
 //   --export-colour-off webm
 //       formats whose colour this run's browsers are known to change in
-//       their encoder (Linux WebKit's VP9): the check says so, KNOWN OFF,
-//       and does not fail on it
+//       their encoder (Playwright's WebKit on Linux, VP9): the check says
+//       so, KNOWN OFF, and does not fail on it
 //
 // The checks run inside the page and are posted back to this script, so any
 // browser that can open a URL can run them. Names:
@@ -1534,7 +1534,7 @@ async function exportChecks(browser, url, name) {
       const [r, g, b] = bg.rgb;
       const right = Math.abs(r - 51) <= 3 && Math.abs(g - 102) <= 3 && Math.abs(b - 204) <= 3;
       // --export-colour-off: a browser whose encoder is known to change the
-      // colour of that format whatever frame it is given (Linux WebKit's VP9).
+      // colour of that format (Linux WebKit's VP9: no kind of frame tried came back right).
       const knownOff = exportColourOff.includes(f.format);
       ok(right || knownOff, `the background reads ${r} ${g} ${b} (YCbCr ${bg.yuv}), not 51 102 204 (within 3)`);
       const colourNote = right ? (knownOff ? " (right now: drop --export-colour-off)" : "")

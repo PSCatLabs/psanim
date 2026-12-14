@@ -434,11 +434,11 @@ jobs:
         run: node scripts/browser_smoke.mjs --playground out/playground --export-expect mp4,webm+opus chromium
       # Playwright's WebKit may give the page no pixels of a Worker's canvas:
       # the script then says NOT VERIFIED for a frame it cannot read.
-      # Its VP9 encoder (WebKitGTK's, through GStreamer) changes the colour
-      # whatever frame it is given: a flat (51, 102, 204), sent as BT.709
-      # I420, BT.601 I420 or RGBA, comes back as YCbCr 102 180 107, which
-      # reads 62 100 210 (#691's probe; its H.264 keeps 101 178 101), so
-      # --export-colour-off says so rather than failing on it.
+      # Its VP9 encoder changes the colour: a flat (51, 102, 204) sent as
+      # BT.709 I420 or RGBA comes back as YCbCr 102 180 107 (it reads 62 100
+      # 210), and as I420 tagged BT.601, 102 170 107; none comes back right
+      # (#691's probe; its H.264 keeps 101 178 101 for each). So
+      # --export-colour-off says KNOWN OFF rather than failing on it.
       - name: Playground in headless WebKit
         timeout-minutes: 5
         run: node scripts/browser_smoke.mjs --playground out/playground --playground-only --export-expect mp4+aac,webm+opus --export-colour-off webm webkit
