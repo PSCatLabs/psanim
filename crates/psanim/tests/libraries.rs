@@ -818,7 +818,14 @@ fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
                  clippath pathbbox 4 array astore == newpath";
     let soft = "motions /soft { << exch /u exch >> begin << /wipe [0 0 u 1] /feather 6 /dy 1 u sub 9 mul >> end } put
                 motions /dn { pop << /dy 10 >> } put";
-    let start = eval_at(soft, &format!("20 30 moveto {probe}"), 0.0);
+    // Inside an outer gsave, clip and layer of the caller's, which an
+    // unwinding that went too far would end.
+    let outer = |inner: &str| {
+        format!(
+            "gsave 3 4 translate 10 10 150 90 rectclip 0.9 {{ 20 30 moveto {inner} {probe} }} faded grestore"
+        )
+    };
+    let start = eval_at(soft, &outer(""), 0.0);
     for spec in [
         "/dn",
         "/pop",
@@ -837,28 +844,40 @@ fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
             "0.5 /rise { 0.5 /pop { 1 0 div } motion } motion",
             "0.5 { 0.5 { 1 0 div } blurred } faded",
             "0 0 10 10 rectpath 4 { 1 0 div } softclip",
+            "<< >> begingroup 1 0 div",
             "stop",
         ] {
             let run = |u: &str| {
                 eval_at(
                     soft,
-                    &format!(
-                        "20 30 moveto mark {{ {u} {spec} {{ {body} }} motion }} stopped pop cleartomark {probe}"
-                    ),
+                    &outer(&format!(
+                        "mark {{ {u} {spec} {{ {body} }} motion }} stopped pop cleartomark"
+                    )),
                     0.0,
                 )
             };
-            // As the same error at rest leaves it: the body's own changes
-            // stay (only one body makes any). A gsave it left open is
+            // Moving or at rest, the same: the body's own changes stay
+            // (only one body makes any); a gsave or group it left open is
             // closed, and so are the layers of `faded`, `blurred` and
-            // `softclip` inside it, which at rest stay open.
-            let expected = if body.starts_with("1 0 0") {
-                run("1")
-            } else {
-                start.clone()
-            };
-            assert_eq!(run("0.5"), expected, "{spec} {{ {body} }}");
+            // `softclip` inside it.
+            let rest = run("1");
+            if !body.starts_with("1 0 0") {
+                assert_eq!(rest, start, "{spec} {{ {body} }} at rest");
+            }
+            assert_eq!(run("0.5"), rest, "{spec} {{ {body} }}");
         }
+    }
+    // On the scope's clock too. (`enters`, `onstage` and the other words
+    // that shift the clock with `after` or `during` leave the shifted
+    // scope behind: the time words are not error-safe yet.)
+    let now = eval_at("", "now ==", 0.3);
+    for scene in ["/rise { 1 0 div } entering", "/rise { 1 0 div } leaving"] {
+        let got = eval_at(
+            "",
+            &format!("mark {{ {scene} }} stopped pop cleartomark now =="),
+            0.3,
+        );
+        assert_eq!(got, now, "{scene}");
     }
     // What is drawn after it lands on the page, and the frame is whole.
     let mut m = load(&format!(
@@ -924,6 +943,16 @@ fn a_motion_sees_a_stopped_around_it_and_no_other_plumbing() {
         "-"
     );
     assert_eq!(seen("0.5 /pop { probe } motion"), "-");
+    // And through all of them, a `stopped` around them.
+    for scene in [
+        "0 2 { probe } during",
+        "[10 10 100 50] { probe } within",
+        "/c << /Box [20 10 100 60] >> place",
+        "[ [2 { probe }] [0.2 /wipe-right] [2 { probe }] ] reel",
+        "0.5 /pop { probe } motion",
+    ] {
+        assert_eq!(seen(&format!("{{ {scene} }} stopped pop")), "+", "{scene}");
+    }
 }
 
 // --- time: scripts, storyboards, cascades -----------------------------------

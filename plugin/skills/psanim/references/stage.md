@@ -177,8 +177,9 @@ blur or a feathered wipe still draws the moving thing on a layer, so a
 fading motion costs what it did. Give the box
 the drawing really has (a `showin` box, a node's box): the pivot and
 `/dxrel` are read from it, not measured. Build any path inside the
-braces (a path made before the motion stays where it was), and keep the
-measured form for `kinetic`, which gives one spec to every glyph. At
+braces (a path made before the motion stays where it was), and give
+`kinetic`, which hands one spec to every glyph, `/Vector true` instead
+(below): it makes each glyph's box itself. At
 rest the drawing is exactly as without a motion, as always.
 
 **Sharp without a box.** `/Vector true` (and no `/Box`) keeps a motion
@@ -186,7 +187,11 @@ that only moves the drawing sharp: a pose that is only an offset is a
 change of coordinates, along the canvas's axes as the layer moves, with a
 layer only for an opacity below 1 or a blur. The built-ins that are
 offsets all the way through are `/fade /rise /fall /slide-left
-/slide-right /drop /focus /shake /blink /dim`. Any other pose (a scale,
+/slide-right /drop /focus /shake /blink /dim`; it pays for the ones that
+move (`/rise /fall /slide-left /slide-right /drop /shake`) once they are
+opaque, when no layer is left (about a tenth of the layer's cost), and
+gains nothing for `/fade /focus /blink /dim`, which only change opacity
+or blur. Any other pose (a scale,
 a turn, a mask, a wipe) needs the drawing's box, so it is measured and
 placed as a layer, as without `/Vector`. In `kinetic` it does more:
 each glyph, word or line gets its own `/Box`, the ink box of its
@@ -204,8 +209,12 @@ ground /title 40 face /fg ink
 **An error in a moving body.** An error inside a motion's braces that a
 `stopped` around the motion catches leaves no layer, pose, clip or change
 of coordinates of the motion's open; a `gsave` the body left open is
-closed. The body's own changes (a colour, a translate) stay, as at rest.
-An error nothing catches is reported from the body's own lines, as ever.
+closed, and so is a transparency group, and the layers of `faded`,
+`blurred` or `softclip` inside the body; the same at rest. The body's own
+changes (a colour, a translate) stay. `enters`, `leaves`, `onstage` and
+the other words that shift the clock leave the shifted clock behind: put
+the `stopped` inside their braces, around the motion. An error nothing
+catches is reported from the body's own lines, as ever.
 
 ```postscript
 ground /title 36 face /fg ink

@@ -144,6 +144,21 @@ fn push_box(i: &mut Interp, spec: &Spec) -> OpResult {
     })
 }
 
+/// `.motiondepth`'s array, popped.
+fn depths(i: &mut Interp) -> Result<Option<[usize; 8]>, PsError> {
+    Ok(match i.pop_value()? {
+        Value::Array(a) if a.len() == 8 => {
+            let mut d = [0; 8];
+            for (k, v) in a.iter().enumerate() {
+                let Some(n) = v.as_f64() else { return Ok(None) };
+                d[k] = n.max(0.0) as usize;
+            }
+            Some(d)
+        }
+        _ => None,
+    })
+}
+
 /// The pose a motion's `.motionbegin` or `.motionpose` was given: a
 /// built-in's name at u, or the dictionary a program's own motion returned.
 fn pose_of(ctx: &Shared, what: &Value, u: f64) -> Result<Pose, PsError> {
@@ -1090,7 +1105,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         }
         Ok(())
     });
-    // .motiondepth -> [layers soft pending poses text gsaves]   how deep the
+    // .motiondepth -> [layers soft pending poses text gsaves groups fades]   how deep the
     // stacks a motion's body can leave open are, taken before it begins:
     // `.motionunwind` goes back to it when the body fails inside a
     // `stopped` (#37).
@@ -1104,6 +1119,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 c.poses.len(),
                 i.shown_text_count(),
                 i.gsave_depth(),
+                crate::groups::groups_open(i),
+                c.fades.len(),
             ]
         };
         i.push_value(&Value::Array(
@@ -1114,17 +1131,10 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     // motion left open since `.motiondepth`: the poses, the soft clips and
     // the pending effects with their masks, and the layers, thrown away
     // (the canvas under them is current again, and the text drawn on them
-    // is not on the frame). n is how many `grestore`s take the graphics
-    // state back to where the motion began.
+    // is not on the frame). n is how many transparency groups the body
+    // left open, for `endgroup`; then `.motiongsaves`.
     reg(interp, ctx, ".motionunwind", |i, ctx| {
-        let d = match i.pop_value()? {
-            Value::Array(a) if a.len() == 6 => a
-                .iter()
-                .map(|v| v.as_f64().map(|n| n.max(0.0) as usize))
-                .collect::<Option<Vec<usize>>>(),
-            _ => None,
-        };
-        let Some(&[layers, soft, pending, poses, text, gsaves]) = d.as_deref() else {
+        let Some([layers, soft, pending, poses, text, _, groups, fades]) = depths(i)? else {
             return fail(
                 ctx,
                 PsError::Typecheck,
@@ -1134,6 +1144,7 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         {
             let mut c = ctx.borrow_mut();
             c.poses.truncate(poses);
+            c.fades.truncate(fades);
             c.rim = None;
             while c.soft.len() > soft {
                 if let Some(m) = c.soft.pop().and_then(|s| s.mask) {
@@ -1168,7 +1179,20 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 });
             }
         }
-        i.push_int(i.gsave_depth().saturating_sub(gsaves) as i64);
+        i.push_int(crate::groups::groups_open(i).saturating_sub(groups) as i64);
+        Ok(())
+    });
+    // [depths] .motiongsaves -> n   how many `grestore`s take the graphics
+    // state back to where the motion began.
+    reg(interp, ctx, ".motiongsaves", |i, ctx| {
+        let Some(d) = depths(i)? else {
+            return fail(
+                ctx,
+                PsError::Typecheck,
+                ".motiongsaves takes .motiondepth's array",
+            );
+        };
+        i.push_int(i.gsave_depth().saturating_sub(d[5]) as i64);
         Ok(())
     });
     // .motionclipbegin -> bool, with the clip as the current path in

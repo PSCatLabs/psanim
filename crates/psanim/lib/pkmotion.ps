@@ -60,10 +60,12 @@
   { .motiondepth } { null } ifelse
 } bind def
 % proc [depths]|null after .mguard -   run proc; with depths, an error in it
-%   unwinds to them, runs after (the caller's own undoing) and stops again
+%   unwinds to them (ending the groups and gsaves the body left open), runs
+%   after (the caller's own undoing) and stops again
 /.mguard {
   1 index null eq { pop pop exec } {
-    [ 3 1 roll /.motionunwind cvx { grestore } /repeat cvx 4 -1 roll /exec cvx /stop cvx ] cvx
+    [ 3 1 roll 1 index /.motionunwind cvx { endgroup } /repeat cvx
+      6 -1 roll /.motiongsaves cvx { grestore } /repeat cvx 9 -1 roll /exec cvx /stop cvx ] cvx
     [ 3 1 roll /stopped cvx exch /if cvx ] cvx exec
   } ifelse
 } bind def
@@ -74,7 +76,7 @@
   .motiondepth? 3 1 roll
   .motionbegin
   dup 0 eq { pop pop pop } {
-    1 eq { pop exec } { .motionclip {} .mguard .motionend } ifelse
+    1 eq { {} .mguard } { .motionclip {} .mguard .motionend } ifelse
   } ifelse
 } bind def
 
@@ -145,7 +147,7 @@
   dup motions exch known { motions exch get 1 index exch exec } if
   .motionvector
   dup 0 eq { pop pop } {
-  dup 1 eq { pop exec } {
+  dup 1 eq { pop .motiondepth? {} .mguard } {
   dup 3 eq { pop .domotion } {
     pop 4 2 roll idtransform matrix translate 3 1 roll
     null null 0 5 -2 roll .vmotionplay
@@ -160,7 +162,7 @@
     dup motions exch known { motions exch get 1 index exch exec } if
     3 -1 roll unitscale .motionpose
     dup 0 eq { pop pop } {
-      1 eq { exec } { .vmotionplay } ifelse
+      1 eq { .motiondepth? {} .mguard } { .vmotionplay } ifelse
     } ifelse
   } ifelse } ifelse
 } bind def
