@@ -303,9 +303,9 @@ engine.open("<< /Size [64 36] /Duration 6 /FPS 30 >> animation /pktype use " +
 const typed = [0, 0.5, 1.5, 2, 3, 4.5, 6].map((t) => { engine.render(t); return engine.takePrinted(); });
 assert.deepEqual(typed, ["|", "g|", "git |", "git pi|", "git p|", "git push origin main|", "git push origin main|"],
   "typing a line, slip and all, as the native engine types it");
-// pkaudio: beats from a recorded signal, as the native engine finds them (11 beats and a
-// tempo near 120 bpm by 6 s, from a pulse every half second: the same data, as a --signals
-// CSV, gave exactly this natively).
+// pkaudio: beats from a recorded signal, as the native engine finds them (12 beats and a
+// tempo near 120 bpm by 6 s, from a pulse every half second, the 12th the onset at 6 s
+// itself (#682): the same data, as a --signals CSV, gave exactly this natively).
 engine.open("<< /Size [64 36] /Duration 8 /FPS 10 /Background [0 0 0] >> animation /pkaudio use " +
   "/scene { audiobeats =only ( ) print audioquiet { 1 } { 0 } ifelse =only ( ) print audiotempo round cvi =only " +
   "0 0 64 36 rectfill } def");
@@ -319,7 +319,7 @@ for (let k = 0; k <= 160; k++) {
 engine.render(3);
 assert.match(engine.takePrinted(), /^\d+ 0 /, "a pulse every half second is not quiet");
 engine.render(6);
-assert.equal(engine.takePrinted(), "11 0 120", "pkaudio follows the tempo as the native engine does");
+assert.equal(engine.takePrinted(), "12 0 120", "pkaudio follows the tempo as the native engine does");
 engine.open("<< /Size [64 36] /Duration 8 /FPS 10 >> animation /pkaudio use /scene { audioquiet { 1 } { 0 } ifelse =only 0 0 64 36 rectfill } def");
 for (let k = 0; k <= 80; k++) { engine.recordSignal("audio.level", k * 0.1, 0); engine.recordSignalBank("audio.band", k * 0.1, [0, 0, 0, 0]); }
 engine.render(6);
