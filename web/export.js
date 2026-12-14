@@ -13,7 +13,8 @@
 // is the one the file says it is), and encoded:
 //
 //   format   video   audio   as `psanim render --format` names them
-//   mp4      H.264   AAC     (where the browser cannot encode AAC, no sound: `audio` says)
+//   mp4      H.264   AAC     (no sound where the browser cannot encode AAC or its
+//                             priming cannot be measured: `audio` says)
 //   webm     VP9     Opus
 //
 // The sound is `render`'s mix (crates/psanim-cli/src/mix.rs, ported here):
@@ -414,7 +415,9 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
   let audioCodec = null;
   if (sound && placed.length) {
     const aConfig = audioConfig(format);
-    if (typeof AudioEncoder === "function" && (await supported(AudioEncoder, aConfig))) {
+    // AAC's priming is the encoder's own: measured, or no sound.
+    const priming = format === "mp4" && typeof AudioEncoder === "function" ? await aacPriming(aConfig) : 0;
+    if (typeof AudioEncoder === "function" && priming != null && (await supported(AudioEncoder, aConfig))) {
       // Each waveform made once for its name and options, the cache bounded
       // as mix.rs bounds it: past CACHE_SAMPLES it starts again, so a step
       // whose pitch never repeats costs time, not memory.
@@ -436,7 +439,7 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
         return s;
       };
       const track = mix(placed, seconds, samples);
-      audio = await encodeAudio(track, aConfig, check);
+      audio = await encodeAudio(track, aConfig, check, priming);
       audioCodec = aConfig.codec;
     }
   }
@@ -450,7 +453,7 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
 
 /** Encode interleaved stereo `track` (RATE) with `config`; the muxer's
  * audio: { codec, rate, channels, description, delay, frames }. */
-async function encodeAudio(track, config, check) {
+async function encodeAudio(track, config, check, priming) {
   const chunks = [];
   let description = null;
   let error = null;
@@ -485,7 +488,7 @@ async function encodeAudio(track, config, check) {
   if (error) throw error;
   const opus = config.codec === "opus";
   // Opus says its pre-skip in its header (OpusHead, bytes 10 and 11).
-  const delay = opus && description?.length >= 12 ? description[10] | (description[11] << 8) : opus ? 312 : AAC_PRIMING;
+  const delay = opus && description?.length >= 12 ? description[10] | (description[11] << 8) : opus ? 312 : priming;
   const toSamples = (us) => Math.round((us * RATE) / 1e6);
   // An AAC frame is 1024 samples, whatever the microseconds round to.
   const frames = !opus ? chunks.map((c, i) => ({ data: c.data, pts: i * 1024, duration: 1024 })) : chunks.map((c, i) => {
@@ -499,8 +502,87 @@ async function encodeAudio(track, config, check) {
   };
 }
 
-/** AAC's priming: the samples an AAC encoder puts before the sound, which
- * the MP4's edit list skips. 2112 is Apple's AAC encoder's (AudioToolbox),
- * what Chromium and Safari use on macOS: measured there, a click mixed at
- * 0.5 s decoded 2112 samples late without the edit. */
-const AAC_PRIMING = 2112;
+let primingMeasured = null;
+
+/**
+ * The AAC encoder's priming: the samples it puts before the sound, which
+ * the MP4's edit list skips. Each encoder has its own (Apple's, which
+ * Chromium and Safari use on macOS, 2112), so it is measured, once a page:
+ * a burst of noise 0.05 s in is encoded with `config`, decoded with
+ * WebCodecs' AudioDecoder (which leaves the priming in: it has no edit
+ * list to read), and found again by cross-correlation; the lag is the
+ * priming. Null when it cannot be measured (no AudioDecoder, a decode that
+ * fails, or no clear match): the MP4 then has no sound, not sound at the
+ * wrong time. Measured 2112 in Chromium 159 and WebKit 27.2 on macOS.
+ */
+function aacPriming(config) {
+  primingMeasured ??= measurePriming(config).catch(() => null);
+  return primingMeasured;
+}
+
+async function measurePriming(config) {
+  if (typeof AudioDecoder !== "function") return null;
+  const n = 12000;
+  const [from, to] = [2400, 7200];
+  const src = new Float32Array(n);
+  let seed = 1;
+  for (let i = from; i < to; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    src[i] = (seed / 2147483648 - 0.5) * 0.8;
+  }
+  const interleaved = new Float32Array(2 * n);
+  for (let i = 0; i < n; i++) interleaved[2 * i] = interleaved[2 * i + 1] = src[i];
+  const chunks = [];
+  let decoderConfig = null;
+  const encoder = new AudioEncoder({
+    output: (c, m) => {
+      chunks.push(c);
+      if (m?.decoderConfig) decoderConfig ??= m.decoderConfig;
+    },
+    error: () => {},
+  });
+  encoder.configure(config);
+  const data = new AudioData({ format: "f32", sampleRate: RATE, numberOfFrames: n, numberOfChannels: 2, timestamp: 0, data: interleaved });
+  encoder.encode(data);
+  data.close();
+  await encoder.flush();
+  encoder.close();
+  if (!decoderConfig || !chunks.length) return null;
+  const parts = [];
+  let failed = false;
+  const decoder = new AudioDecoder({
+    output: (d) => {
+      const f = new Float32Array(d.numberOfFrames);
+      d.copyTo(f, { planeIndex: 0, format: "f32-planar" });
+      parts.push(f);
+      d.close();
+    },
+    error: () => { failed = true; },
+  });
+  decoder.configure(decoderConfig);
+  for (const c of chunks) decoder.decode(c);
+  await decoder.flush();
+  decoder.close();
+  if (failed) return null;
+  const total = parts.reduce((k, f) => k + f.length, 0);
+  const decoded = new Float32Array(total);
+  let at = 0;
+  for (const f of parts) {
+    decoded.set(f, at);
+    at += f.length;
+  }
+  let energy = 0;
+  for (let i = from; i < to; i++) energy += src[i] * src[i];
+  let best = -Infinity;
+  let lag = 0;
+  for (let k = 0; k + to <= total && k < 8192; k++) {
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += src[i] * decoded[i + k];
+    if (sum > best) {
+      best = sum;
+      lag = k;
+    }
+  }
+  // A clear match carries most of the burst's energy (the codec loses a little).
+  return best > 0.5 * energy ? lag : null;
+}

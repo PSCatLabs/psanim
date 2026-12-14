@@ -215,7 +215,8 @@ times, made by the built-in voices (`engine.voice`, the native samples),
 panned, summed, faded at the end and limited to -1 dBFS, in stereo at
 48 kHz. A movie that makes no sound gets no audio track; `sound: false`
 leaves the sounds out. Where the browser cannot encode the format's sound
-(`AudioEncoder` missing or refusing the codec) the file has none, and the
+(`AudioEncoder` missing or refusing the codec, or for AAC an encoder
+whose priming cannot be measured, below) the file has none, and the
 result's `audio` is `null`. A sound map (`render --sounds`) has no
 counterpart here: only the built-in voices sound.
 
@@ -223,12 +224,16 @@ The result is `{ blob, format, width, height, fps, frames, duration,
 video, audio, sounds }`, `sounds` being how many sounds the movie made (in
 the file unless `audio` is `null`). `signal` (an `AbortSignal`) stops it. WebCodecs needs a secure context (https, or
 `localhost`); elsewhere `exportFormats()` is `[]` and `exportVideo` throws.
-The muxers (`web/mux.js`) are written for this, about 300 lines, with no
+The muxers (`web/mux.js`) are written for this, about 370 lines, with no
 library: one H.264 or VP9 track and one AAC or Opus track, the whole file
 built in memory, so a long film at a large size needs the memory its file
-takes. MP4: `moov` before `mdat`, an edit list skipping AAC's 2112 samples
-of priming (Apple's encoder's, which Chromium and Safari use on macOS:
-measured, without it a click mixed at 0.5 s decoded 44 ms late); WebM:
+takes. MP4: `moov` before `mdat`, an edit list skipping the AAC
+encoder's priming (without it a click mixed at 0.5 s decoded 44 ms late
+on macOS), which each encoder has its own of, so it is measured once a
+page: a burst of noise encoded, decoded with `AudioDecoder` and found
+again by cross-correlation (2112 samples, Apple's encoder's, in Chromium
+159 and WebKit 27.2 on macOS; where it cannot be measured the MP4 has no
+sound rather than sound at the wrong time); WebM:
 Opus's pre-skip as `CodecDelay`, a cluster at each key frame (one every
 2 s), and `Cues`. To use the engine directly, `web/export.js` exports the
 same `exportVideo(engine, source, options)` (with `params`) and
@@ -249,8 +254,8 @@ the background, 178 and 101, is the export's to the code value). The
 playground's button saved the pkphysics example as MP4 and WebM in both
 (180 frames, 300 by 420, 6.000 s each by ffprobe). Not run: Safari
 itself, Chrome on Windows, Firefox (whose Playwright build does not start
-on this Mac), and an AAC encoder other than Apple's, whose priming may
-differ. `--export-expect` names the formats a run requires; without it a
+on this Mac), and an AAC encoder other than Apple's (whose priming the
+measurement is there to find). `--export-expect` names the formats a run requires; without it a
 format the browser does not offer is said as NOT VERIFIED.
 
 What was run for the player in a Worker (#6), the page served over
