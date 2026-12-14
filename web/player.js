@@ -457,33 +457,42 @@ export class PsAnimPlayer extends HTMLElement {
         worker = null;
       }
     }
-    if (!worker) {
+    const onPage = async () => {
       const { exportVideo } = await import("./export.js");
       const engine = new PsAnim(await WebAssembly.instantiate(module, {}));
       try {
         return await exportVideo(engine, text, { format, sound, onProgress, signal });
       } finally {
-        engine.close();
+        try { engine.close(); } catch { /* the export's own error, if any, is the one to show */ }
       }
-    }
+    };
+    if (!worker) return onPage();
+    let started = false;
     try {
-      return await new Promise((resolve, reject) => {
+      const r = await new Promise((resolve, reject) => {
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
         worker.onerror = (e) => {
           e.preventDefault?.();
-          reject(new Error(`the export's worker failed: ${e.message || "it could not start"}`));
+          // A Worker that never ran its script (a policy that blocks it, a
+          // module Worker the browser lacks): on the page's thread instead.
+          if (!started) resolve({ fallback: true });
+          else reject(new Error(`the export's worker failed: ${e.message || "it stopped"}`));
         };
         worker.onmessage = (m) => {
           const r = m.data;
-          if (r.progress) onProgress?.(...r.progress);
-          else if (r.ok) resolve(r.value);
+          if (r.started) started = true;
+          else if (r.progress) onProgress?.(...r.progress);
+          else if (r.ok) resolve({ value: r.value });
           else reject(r.ps ? new PsAnimError(r.info, r.text) : new Error(r.text));
         };
         worker.postMessage({ module, text, format, sound });
       });
+      if (!r.fallback) return r.value;
     } finally {
       worker.terminate();
     }
+    signal?.throwIfAborted();
+    return onPage();
   }
 
   play() {

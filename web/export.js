@@ -45,6 +45,9 @@ const CEILING = Math.fround(0.8912509381337456);
 const ATTACK = 0.005;
 const RELEASE = 0.05;
 const FADE = 0.05;
+/** The most voice samples the export keeps made at once (64 MB), as mix.rs
+ * CACHE_SAMPLES. */
+const CACHE_SAMPLES = 16 << 20;
 /** A key frame every this many seconds. */
 const KEY_EVERY = 2;
 
@@ -412,12 +415,25 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
   if (sound && placed.length) {
     const aConfig = audioConfig(format);
     if (typeof AudioEncoder === "function" && (await supported(AudioEncoder, aConfig))) {
+      // Each waveform made once for its name and options, the cache bounded
+      // as mix.rs bounds it: past CACHE_SAMPLES it starts again, so a step
+      // whose pitch never repeats costs time, not memory.
       const made = new Map();
+      let held = 0;
       const samples = (name, opts) => {
         const o = Object.fromEntries(Object.entries(opts).filter(([key]) => key !== "Gain" && key !== "Pan"));
         const key = voiceKey(name, o);
-        if (!made.has(key)) made.set(key, engine.voice(name, o, RATE));
-        return made.get(key);
+        let s = made.get(key);
+        if (!s) {
+          s = engine.voice(name, o, RATE);
+          if (held + s.length > CACHE_SAMPLES) {
+            made.clear();
+            held = 0;
+          }
+          held += s.length;
+          made.set(key, s);
+        }
+        return s;
       };
       const track = mix(placed, seconds, samples);
       audio = await encodeAudio(track, aConfig, check);

@@ -376,6 +376,22 @@ test("exportVideo renders in a Worker of its own: the program, progress, the res
     await assert.rejects(stopped, /stopped by the page/);
     assert.ok(made.at(-1).terminated, "a stop ends the Worker");
 
+    // A Worker whose script never runs: the export goes on on the page's
+    // thread (Node has no VideoEncoder, so there it says so: the fallback
+    // was taken).
+    const fallback = p.exportVideo({});
+    await until(() => posts.length === 4, "posted a fourth time");
+    made.at(-1).onerror({ message: "blocked", preventDefault() {} });
+    await assert.rejects(fallback, /no WebCodecs VideoEncoder/);
+    assert.ok(made.at(-1).terminated);
+
+    // After the script ran, a Worker error is the export's error.
+    const broke = p.exportVideo({});
+    await until(() => posts.length === 5, "posted a fifth time");
+    made.at(-1).onmessage({ data: { started: true } });
+    made.at(-1).onerror({ message: "out of memory", preventDefault() {} });
+    await assert.rejects(broke, /export's worker failed: out of memory/);
+
     const empty = new PsAnimPlayer();
     await assert.rejects(empty.exportVideo(), /no program/);
   } finally {

@@ -4,6 +4,7 @@
 //
 // The page posts { module, text, format, sound, params } (a compiled
 // psanim.wasm and the program) and gets back
+//   { started: true }             first, so the page knows the script ran
 //   { progress: [done, total] }   after each frame
 //   { ok: true, value }           exportVideo's result (the blob included)
 //   { ok: false, info, text, ps } the error: a PsAnimError's info when `ps`
@@ -13,6 +14,7 @@ import { exportVideo } from "./export.js";
 
 self.onmessage = async (m) => {
   const d = m.data;
+  self.postMessage({ started: true });
   try {
     const engine = new PsAnim(await WebAssembly.instantiate(d.module, {}));
     const value = await exportVideo(engine, d.text, {
