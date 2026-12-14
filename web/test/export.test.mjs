@@ -221,3 +221,46 @@ test("a long film's tables are built without running out of a call's arguments",
   const webm = muxWebm({ video: { codec: "vp09.00.10.08", width: 16, height: 16, timescale: 60000, frames } });
   assert.ok(webm.length > 4 * n);
 });
+
+// exportFormats' order (#696): the formats whose sound the browser can
+// encode first, so exportVideo's default carries it where one can. The
+// encoders are stubs: `video` and `audio` list the codecs each accepts.
+async function formatsWith({ video, audio }) {
+  const saved = { VideoEncoder: globalThis.VideoEncoder, AudioEncoder: globalThis.AudioEncoder };
+  const stub = (codecs) => class {
+    static async isConfigSupported(config) {
+      return { supported: codecs.some((c) => config.codec.startsWith(c)), config };
+    }
+  };
+  if (video) globalThis.VideoEncoder = stub(video);
+  else delete globalThis.VideoEncoder;
+  if (audio) globalThis.AudioEncoder = stub(audio);
+  else delete globalThis.AudioEncoder;
+  try {
+    const { exportFormats } = await import("../export.js");
+    return await exportFormats();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  }
+}
+
+test("exportFormats lists the formats that carry the sound first (#696)", async () => {
+  const both = ["avc1", "vp09"];
+  // Both carry their sound (macOS Chromium, WebKit): mp4 first, as before.
+  assert.deepEqual(await formatsWith({ video: both, audio: ["mp4a", "opus"] }), ["mp4", "webm"]);
+  // No AAC encoder (Linux Chromium): webm, with its Opus, first.
+  assert.deepEqual(await formatsWith({ video: both, audio: ["opus"] }), ["webm", "mp4"]);
+  // Only AAC: mp4 first.
+  assert.deepEqual(await formatsWith({ video: both, audio: ["mp4a"] }), ["mp4", "webm"]);
+  // No AudioEncoder, or one that takes neither: neither carries it, so the order stays.
+  assert.deepEqual(await formatsWith({ video: both }), ["mp4", "webm"]);
+  assert.deepEqual(await formatsWith({ video: both, audio: [] }), ["mp4", "webm"]);
+  // A format whose video the browser cannot encode is not offered, sound or not.
+  assert.deepEqual(await formatsWith({ video: ["vp09"], audio: ["mp4a", "opus"] }), ["webm"]);
+  assert.deepEqual(await formatsWith({ video: ["avc1"], audio: ["opus"] }), ["mp4"]);
+  // No WebCodecs: nothing.
+  assert.deepEqual(await formatsWith({ audio: ["mp4a", "opus"] }), []);
+});

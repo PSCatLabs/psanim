@@ -428,10 +428,12 @@ jobs:
       # them too. What each browser here offered on the first runs is
       # required: this Chromium has no AAC encoder, so its MP4 has no sound
       # (#691's first run: mp4 without sound, webm with Opus; WebKit both
-      # with their sound).
+      # with their sound). The list is in the order exportFormats() must
+      # give: those that carry the sound first, so here webm, the default
+      # (#696).
       - name: Page checks and playground in headless Chromium
         timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground --export-expect mp4,webm+opus chromium
+        run: node scripts/browser_smoke.mjs --playground out/playground --export-expect webm+opus,mp4 chromium
       # Playwright's WebKit may give the page no pixels of a Worker's canvas:
       # the script then says NOT VERIFIED for a frame it cannot read.
       # Its VP9 encoder changes the colour: a flat (51, 102, 204) sent as
