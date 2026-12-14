@@ -30,6 +30,10 @@
 //       the export formats (with their sound; a bare mp4 or webm, with or
 //       without it) every browser of the run must offer; without it, one
 //       not offered is said as NOT VERIFIED
+//   --export-colour-off webm
+//       formats whose colour this run's browsers are known to change in
+//       their encoder (Linux WebKit's VP9): the check says so, KNOWN OFF,
+//       and does not fail on it
 //
 // The checks run inside the page and are posted back to this script, so any
 // browser that can open a URL can run them. Names:
@@ -1410,40 +1414,6 @@ import { exportFormats } from "/web/export.js";
 const player = document.createElement("psanim-player");
 player.style.width = "320px";
 document.body.append(player);
-import { muxWebm, muxMp4 } from "/web/mux.js";
-import { toI420 } from "/web/export.js";
-// TEMPORARY diagnostic (#7): one flat frame of (51, 102, 204), VP9 and H.264, as frames of each kind.
-window.colourProbe = async () => {
-  const W = 64, H = 32;
-  const rgba = new Uint8ClampedArray(W * H * 4);
-  for (let i = 0; i < W * H; i++) rgba.set([51, 102, 204, 255], 4 * i);
-  const yuv = toI420(rgba, W, H, W, H, [0, 0, 0]);
-  const cs709 = { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false };
-  const cs601 = { primaries: "smpte170m", transfer: "smpte170m", matrix: "smpte170m", fullRange: false };
-  const variants = {
-    "i420-709": () => new VideoFrame(yuv, { format: "I420", codedWidth: W, codedHeight: H, timestamp: 0, colorSpace: cs709 }),
-    "i420-none": () => new VideoFrame(yuv, { format: "I420", codedWidth: W, codedHeight: H, timestamp: 0 }),
-    "i420-601": () => new VideoFrame(yuv, { format: "I420", codedWidth: W, codedHeight: H, timestamp: 0, colorSpace: cs601 }),
-    "rgba": () => new VideoFrame(rgba, { format: "RGBA", codedWidth: W, codedHeight: H, timestamp: 0 }),
-  };
-  const out = [];
-  for (const codec of ["vp09.00.10.08", "avc1.64001e"]) for (const [name, make] of Object.entries(variants)) {
-    try {
-      const frames = []; let description = null; let cs = null;
-      const enc = new VideoEncoder({ output: (c, m) => { const d = new Uint8Array(c.byteLength); c.copyTo(d); frames.push({ data: d, pts: 0, duration: 1000, key: true }); if (m?.decoderConfig) { cs = m.decoderConfig.colorSpace; if (m.decoderConfig.description) description = new Uint8Array(m.decoderConfig.description.buffer ?? m.decoderConfig.description); } }, error: (e) => out.push({ codec, name, err: e.message }) });
-      const cfg = { codec, width: W, height: H, bitrate: 1e6, framerate: 30 };
-      if (codec.startsWith("avc1")) cfg.avc = { format: "avc" };
-      enc.configure(cfg);
-      const f = make(); enc.encode(f, { keyFrame: true }); f.close();
-      await enc.flush(); enc.close();
-      const video = { codec, width: W, height: H, timescale: 30000, description, frames };
-      const bytes = codec.startsWith("vp09") ? muxWebm({ video }) : muxMp4({ video });
-      let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      out.push({ codec, name, cs, b64: btoa(bin) });
-    } catch (e) { out.push({ codec, name, err: String(e?.message ?? e) }); }
-  }
-  return out;
-};
 window.exportSmoke = async (program) => {
   player.source = program;
   const formats = await exportFormats();
@@ -1524,21 +1494,6 @@ async function exportChecks(browser, url, name) {
     await page.close();
     return out;
   }
-  // TEMPORARY diagnostic (#7)
-  try {
-    const page2 = await browser.newPage();
-    await page2.goto(`${url}/export.html`);
-    const probes = await page2.evaluate(() => window.colourProbe());
-    await page2.close();
-    const dir2 = await mkdtemp(join(tmpdir(), "psanim-colour-"));
-    for (const p of probes) {
-      if (p.err) { console.log(`COLOURPROBE ${name} ${p.codec} ${p.name} error ${p.err}`); continue; }
-      const f = join(dir2, `${p.codec}-${p.name}.${p.codec.startsWith("vp09") ? "webm" : "mp4"}`);
-      await writeFile(f, Buffer.from(p.b64, "base64"));
-      const raw = execFileSync("ffmpeg", ["-v", "error", "-i", f, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]);
-      console.log(`COLOURPROBE ${name} ${p.codec} ${p.name} encoder-cs ${JSON.stringify(p.cs)} yuv ${raw[64 * 10 + 10]} ${raw[64 * 32 + 32 * 5 + 5]} ${raw[64 * 32 + 16 * 32 + 32 * 5 + 5]}`);
-    }
-  } catch (e) { console.log(`COLOURPROBE ${name} failed ${e.message}`); }
   await page.close();
   const offered = files.map((f) => `${f.format}${f.audio ? "+" + (f.audio === "opus" ? "opus" : "aac") : ""}`);
   // "mp4" asks for the format, with or without its sound; "mp4+aac" for both.
@@ -1577,9 +1532,14 @@ async function exportChecks(browser, url, name) {
       // `render`'s WebM has it, Cr 98: read as BT.709 that is red 46).
       const bg = background(file);
       const [r, g, b] = bg.rgb;
-      ok(Math.abs(r - 51) <= 3 && Math.abs(g - 102) <= 3 && Math.abs(b - 204) <= 3,
-        `the background reads ${r} ${g} ${b} (YCbCr ${bg.yuv}), not 51 102 204 (within 3)`);
-      const videoNote = `${v.codec_name} ${v.width}x${v.height}, ${v.nb_read_frames} frames, ${duration.toFixed(3)} s, bt709/tv, background YCbCr ${bg.yuv}`;
+      const right = Math.abs(r - 51) <= 3 && Math.abs(g - 102) <= 3 && Math.abs(b - 204) <= 3;
+      // --export-colour-off: a browser whose encoder is known to change the
+      // colour of that format whatever frame it is given (Linux WebKit's VP9).
+      const knownOff = exportColourOff.includes(f.format);
+      ok(right || knownOff, `the background reads ${r} ${g} ${b} (YCbCr ${bg.yuv}), not 51 102 204 (within 3)`);
+      const colourNote = right ? (knownOff ? " (right now: drop --export-colour-off)" : "")
+        : ` (KNOWN OFF, --export-colour-off: reads ${r} ${g} ${b}, not 51 102 204)`;
+      const videoNote = `${v.codec_name} ${v.width}x${v.height}, ${v.nb_read_frames} frames, ${duration.toFixed(3)} s, bt709/tv, background YCbCr ${bg.yuv}${colourNote}`;
       ok(f.sounds === 3, `the movie made ${f.sounds} sounds, not 3`);
       if (!f.audio) {
         ok(!a, "an audio stream, though the export said it has no sound");
@@ -1682,11 +1642,13 @@ const args = process.argv.slice(2);
 let playground = null;
 let playgroundOnly = false;
 let exportExpect = null;
+let exportColourOff = [];
 const wanted = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--playground") playground = resolve(args[++i] ?? "");
   else if (args[i] === "--playground-only") playgroundOnly = true;
   else if (args[i] === "--export-expect") exportExpect = (args[++i] ?? "").split(",").filter(Boolean);
+  else if (args[i] === "--export-colour-off") exportColourOff = (args[++i] ?? "").split(",").filter(Boolean);
   else wanted.push(args[i]);
 }
 if (playgroundOnly && !playground) {

@@ -258,6 +258,20 @@ on this Mac), and an AAC encoder other than Apple's (whose priming the
 measurement is there to find). `--export-expect` names the formats a run requires; without it a
 format the browser does not offer is said as NOT VERIFIED.
 
+CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
+#691's runs: **Linux Chromium 159** offered `mp4` without sound (it has no
+AAC encoder) and `webm` with Opus, both right (background YCbCr 101 178
+101, the clicks at 0.4998 s and 2.4998 s, the thud at 1.2004 s); **Linux
+WebKit** (WebKitGTK, its encoders GStreamer's) offered both with their
+sound, the MP4 right in every respect, its AAC encoder's priming measured
+as the onsets show (0.4999 s, 2.4999 s, 1.2003 s), but its **VP9 changes
+the colour**: a flat (51, 102, 204), sent as BT.709 I420, BT.601 I420 or
+RGBA, came back as YCbCr 102 180 107, which reads 62 100 210, while its
+H.264 kept 101 178 101. That is the browser's encoder, not the frame it is
+given, so the CI step passes `--export-colour-off webm` and the check says
+KNOWN OFF there. Chromium's step requires `mp4,webm+opus`, WebKit's
+`mp4+aac,webm+opus`.
+
 What was run for the player in a Worker (#6), the page served over
 HTTP, on an Apple M4 laptop. In Chrome 158 (through Playwright): a movie
 whose frames past 2 s take about 2 s, with `timeout="800"`, played from
