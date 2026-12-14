@@ -110,8 +110,9 @@ public struct AudioRow: Equatable, Sendable {
 }
 
 /// What a stretch of sound gave: rows, and onsets as the sample index
-/// their 10 ms frame starts at. An onset is given one frame after its own
-/// (the rule compares it with the next frame's flux).
+/// their 10 ms frame starts at, or the frame before when the sound started
+/// there (docs/audio.md, "Onsets"). An onset is given one frame after its
+/// own (the rule compares it with the next frame's flux).
 public struct AudioOutput: Equatable, Sendable {
     public var rows: [AudioRow] = []
     public var onsets: [Int] = []
@@ -151,6 +152,12 @@ public struct AudioAnalyzer {
     /// The flux of the newest frames, the last of them not yet decided.
     private var fluxes: [Double] = []
     private var lastOnset: Double?
+    /// The onset bands' amplitudes of the newest frames, oldest first, the
+    /// first of them frame `onsetAmpsFrom`: an onset is timed from them
+    /// (#682). Silence before the first frame.
+    private var onsetAmps: [[Double]] = []
+    private var onsetAmpsFrom = 0
+    private var lastStamp: Double?
     // The onset DFT's scratch, kept between frames.
     private var fre: [Double], fim: [Double], fore: [Double], foim: [Double]
     // The DFT's scratch, kept between rows.
@@ -241,12 +248,19 @@ public struct AudioAnalyzer {
         onsetDFT.forward(&fre, &fim, &fore, &foim)
         let norm = Double(m) * onsetSumW2
         var rise = 0.0
+        var amps = [Double](repeating: 0, count: AudioContract.onsetBands)
         for (k, bs) in onsetBins.enumerated() {
             var p = 0.0
             for (b, w) in bs { p += w * (fore[b] * fore[b] + foim[b] * foim[b]) }
-            let v = AudioContract.scale(2 * (p / norm).squareRoot())
+            amps[k] = 2 * (p / norm).squareRoot()
+            let v = AudioContract.scale(amps[k])
             rise += max(0, v - onsetBefore[k])
             onsetBefore[k] = v
+        }
+        onsetAmps.append(amps)
+        if onsetAmps.count > 4 {
+            onsetAmps.removeFirst()
+            onsetAmpsFrom += 1
         }
         let flux = rise / Double(AudioContract.onsetBands)
         decide(next: flux, into: &out)
@@ -268,14 +282,49 @@ public struct AudioAnalyzer {
         let before = fluxes[max(0, c - AudioContract.onsetMeanFrames)..<c]
         let mean = before.reduce(0, +) / Double(AudioContract.onsetMeanFrames)
         let held = fluxes[max(0, c - AudioContract.onsetHoldFrames)..<c].allSatisfy { f >= $0 }
-        let start = (frameIndex - 1) * frame
+        let i = frameIndex - 1
+        let start = i * frame
         let t = Double(start) / rate
         if f >= AudioContract.onsetFloor + AudioContract.onsetRatio * mean, held, f > next,
            lastOnset.map({ t - $0 >= AudioContract.minOnsetGap - 1e-9 }) ?? true
         {
-            out.onsets.append(start)
+            let stamp = onsetTime(frame: i, start: start)
+            out.onsets.append(stamp)
             lastOnset = t
+            lastStamp = Double(stamp) / rate
         }
+    }
+
+    /// The onset bands of frame `j` (silence before the first).
+    private func amps(_ j: Int) -> [Double] {
+        j < onsetAmpsFrom
+            ? [Double](repeating: 0, count: AudioContract.onsetBands)
+            : onsetAmps[j - onsetAmpsFrom]
+    }
+
+    /// How much frame `now` of onset bands rose since `before`: the mean
+    /// over the bands of each one's rise (a fall counts 0), every
+    /// amplitude divided by `by` before it is scaled.
+    private static func rise(_ now: [Double], _ before: [Double], by: Double) -> Double {
+        var r = 0.0
+        for k in 0..<AudioContract.onsetBands {
+            r += max(0, AudioContract.scale(now[k] / by) - AudioContract.scale(before[k] / by))
+        }
+        return r / Double(AudioContract.onsetBands)
+    }
+
+    /// When the sound of the onset at frame `i` (starting at sample
+    /// `start`) started (docs/audio.md, "Onsets"; #682): the frame before
+    /// when it rose more than frame `i`, both read from frame `i`'s loudest
+    /// band, and it stays the gap after the onset before; else frame `i`.
+    private func onsetTime(frame i: Int, start: Int) -> Int {
+        let e = start - frame
+        if i < 1 { return start }
+        if let s = lastStamp, Double(e) / rate - s < AudioContract.minOnsetGap - 1e-9 { return start }
+        let now = amps(i), before = amps(i - 1)
+        let loudest = now.max() ?? 0
+        guard loudest > 0 else { return start }
+        return Self.rise(before, amps(i - 2), by: loudest) > Self.rise(now, before, by: loudest) ? e : start
     }
 
     private mutating func rows(into out: inout AudioOutput) {

@@ -237,6 +237,27 @@ private func stereoWAV(_ left: [Float], _ right: [Float], rate: Int) -> Data {
     for (g, w) in zip(got, noteTimes) { #expect(abs(g - w) <= onsetTolerance, "onset at \(g) for the note at \(w)") }
 }
 
+/// An onset is timed from the start of its sound, loud or quiet (#682):
+/// kicks (a falling sine, as the fixture's) on 10 ms frames, 0 to 30 dB
+/// down. On the one scale a quiet kick's first frame was cut off at the
+/// floor, and its onset came a frame late.
+@Test func anOnsetIsTimedFromItsSoundLoudOrQuiet() {
+    let rate = 48_000.0
+    for db in [0.0, -10, -20, -30] {
+        var s = [Float](repeating: 0, count: Int(rate) * 3)
+        for t0 in [0.5, 1.0, 1.5, 2.0] {
+            let from = Int((t0 * rate).rounded())
+            for j in 0..<Int(rate * 0.4) {
+                let t = Double(j) / rate
+                let phase = 50 * t + 90 * (1 - exp(-60 * t)) / 60
+                s[from + j] += Float(0.6 * pow(10, db / 20) * exp(-t * 36) * sin(2 * Double.pi * phase))
+            }
+        }
+        let got = stream(s, rate: rate).onsets.map { Double($0) / rate }
+        #expect(got == [0.5, 1, 1.5, 2], "\(db) dB: \(got)")
+    }
+}
+
 /// The reference producer's CSV (Hann 4096, the same rules): every row and
 /// onset agrees. The WAV is 16-bit, the reference read the samples before
 /// they were rounded, so values may differ in the last digits.

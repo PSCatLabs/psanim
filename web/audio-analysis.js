@@ -31,6 +31,8 @@ export const WAVE_FLOOR = 0.001;
 /** The widest bin a producer may use: a 4096-sample window's at 48 kHz,
  * narrower than the lowest of 16 bands (40 to 58 Hz). */
 export const WIDEST_BIN_HZ = 48000 / 4096;
+/** The onset bands of the silence before a sound. */
+const SILENT_BANDS = new Float64Array(ONSET_BANDS);
 
 /** A level from an amplitude (that of a sine with the same power; 1 is
  * full scale): 0 at the floor and below, 1 at full scale, linear in dB. */
@@ -153,12 +155,28 @@ class FFT {
 /** The level of each band: the power of its bins, as a sine's amplitude,
  * on the one scale. */
 function bandLevels(bins, re, im, norm, out) {
+  bandAmplitudes(bins, re, im, norm, out);
+  for (let k = 0; k < bins.length; k++) out[k] = scale(out[k]);
+  return out;
+}
+
+/** Each band's amplitude (that of a sine of its power), not yet scaled. */
+function bandAmplitudes(bins, re, im, norm, out) {
   for (let k = 0; k < bins.length; k++) {
     let p = 0;
     for (const [b, w] of bins[k]) p += w * (re[b] * re[b] + im[b] * im[b]);
-    out[k] = scale(2 * Math.sqrt(p / norm));
+    out[k] = 2 * Math.sqrt(p / norm);
   }
   return out;
+}
+
+/** How much a frame of onset bands rose since the one before: the mean
+ * over the bands of each one's rise (a fall counts 0), every amplitude
+ * divided by `by` before it is scaled. */
+function onsetRise(now, before, by) {
+  let rise = 0;
+  for (let k = 0; k < ONSET_BANDS; k++) rise += Math.max(0, scale(now[k] / by) - scale(before[k] / by));
+  return rise / ONSET_BANDS;
 }
 
 /**
@@ -169,7 +187,8 @@ function bandLevels(bins, re, im, norm, out) {
  * `push` and `finish` return { rows: [{ centre, level, bands }], onsets:
  * [index, ...] }: a row's `centre` is the stream index (samples from the
  * first pushed) its window is centred on, an onset's index the start of
- * its 10 ms frame. An onset is given one frame after its own.
+ * its 10 ms frame, or of the frame before when its sound started there
+ * (docs/audio.md, "Onsets"). An onset is given one frame after its own.
  */
 export class AudioAnalyzer {
   constructor(rate, bands = DEFAULT_BANDS) {
@@ -193,6 +212,12 @@ export class AudioAnalyzer {
     this.onsetNow = new Float64Array(ONSET_BANDS);
     this.fluxes = [];
     this.lastOnset = null;
+    // The onset bands' amplitudes of the newest frames, oldest first, the
+    // first of them frame `onsetAmpsFrom`: an onset is timed from them
+    // (#682). Silence before the first frame.
+    this.onsetAmps = [];
+    this.onsetAmpsFrom = 0;
+    this.lastStamp = null;
     // Samples kept, from stream index `bufferStart` (negative at first: the
     // zeros before the sound); `buffer[0..count)` holds them.
     this.buffer = new Float64Array(8 * n);
@@ -275,7 +300,13 @@ export class AudioAnalyzer {
       fim[j] = 0;
     }
     this.onsetFFT.forward(fre, fim);
-    bandLevels(this.onsetBins, fre, fim, m * this.onsetSumW2, this.onsetNow);
+    const amps = bandAmplitudes(this.onsetBins, fre, fim, m * this.onsetSumW2, new Float64Array(ONSET_BANDS));
+    for (let k = 0; k < ONSET_BANDS; k++) this.onsetNow[k] = scale(amps[k]);
+    this.onsetAmps.push(amps);
+    if (this.onsetAmps.length > 4) {
+      this.onsetAmps.shift();
+      this.onsetAmpsFrom += 1;
+    }
     let rise = 0;
     for (let k = 0; k < ONSET_BANDS; k++) {
       rise += Math.max(0, this.onsetNow[k] - this.onsetBefore[k]);
@@ -301,13 +332,34 @@ export class AudioAnalyzer {
     const mean = sum / ONSET_MEAN_FRAMES;
     let held = true;
     for (let j = Math.max(0, c - ONSET_HOLD_FRAMES); j < c; j++) if (!(f >= fl[j])) held = false;
-    const start = (this.frameIndex - 1) * this.frame;
+    const i = this.frameIndex - 1, start = i * this.frame;
     const t = start / this.rate;
     if (f >= ONSET_FLOOR + ONSET_RATIO * mean && held && f > next &&
         (this.lastOnset == null || t - this.lastOnset >= MIN_ONSET_GAP - 1e-9)) {
-      out.onsets.push(start);
+      const stamp = this.#onsetTime(i, start);
+      out.onsets.push(stamp);
       this.lastOnset = t;
+      this.lastStamp = stamp / this.rate;
     }
+  }
+
+  /** The onset bands of frame `j` (silence before the first). */
+  #amps(j) {
+    return j < this.onsetAmpsFrom ? SILENT_BANDS : this.onsetAmps[j - this.onsetAmpsFrom];
+  }
+
+  /** When the sound of the onset at frame `i` (starting at sample `start`)
+   * started (docs/audio.md, "Onsets"; #682): the frame before when it rose
+   * more than frame `i`, both read from frame `i`'s loudest band, and it
+   * stays the gap after the onset before; else frame `i`. */
+  #onsetTime(i, start) {
+    const e = start - this.frame;
+    if (i < 1 || (this.lastStamp != null && e / this.rate - this.lastStamp < MIN_ONSET_GAP - 1e-9)) return start;
+    const now = this.#amps(i), before = this.#amps(i - 1);
+    let loudest = 0;
+    for (let k = 0; k < ONSET_BANDS; k++) loudest = Math.max(loudest, now[k]);
+    if (!(loudest > 0)) return start;
+    return onsetRise(before, this.#amps(i - 2), loudest) > onsetRise(now, before, loudest) ? e : start;
   }
 
   #rows(out) {
