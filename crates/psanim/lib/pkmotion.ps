@@ -50,6 +50,8 @@
 % of coordinates and stops again, so the `stopped` sees the same error.
 % Only then: an error nothing catches ends the frame, which drops it all,
 % and its report keeps the body's own lines, which catching would lose.
+% At rest the body runs bare, as it always did (an `exit` in it still
+% leaves a loop around the motion): the motion has nothing open then.
 /.stopop systemdict /stopped get def
 % - .motiondepth? [depths]|null    the stacks' depths when a `stopped` is
 %                                  running around this, else null
@@ -79,7 +81,7 @@
   .motiondepth? 3 1 roll
   .motionbegin
   dup 0 eq { pop pop pop } {
-    1 eq { {} .mguard } { .motionclip {} .mguard .motionend } ifelse
+    1 eq { pop exec } { .motionclip {} .mguard .motionend } ifelse
   } ifelse
 } bind def
 
@@ -150,7 +152,7 @@
   dup motions exch known { motions exch get 1 index exch exec } if
   .motionvector
   dup 0 eq { pop pop } {
-  dup 1 eq { pop .motiondepth? {} .mguard } {
+  dup 1 eq { pop exec } {
   dup 3 eq { pop .domotion } {
     pop 4 2 roll idtransform matrix translate 3 1 roll
     null null 0 5 -2 roll .vmotionplay
@@ -165,7 +167,7 @@
     dup motions exch known { motions exch get 1 index exch exec } if
     3 -1 roll unitscale .motionpose
     dup 0 eq { pop pop } {
-      1 eq { .motiondepth? {} .mguard } { .vmotionplay } ifelse
+      1 eq { exec } { .vmotionplay } ifelse
     } ifelse
   } ifelse } ifelse
 } bind def

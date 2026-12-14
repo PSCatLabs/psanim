@@ -856,17 +856,27 @@ fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
                     0.0,
                 )
             };
-            // Moving or at rest, the same: the body's own changes stay
-            // (only one body makes any); a gsave or group it left open is
-            // closed, and so are the layers of `faded`, `blurred` and
-            // `softclip` inside it.
-            let rest = run("1");
-            if !body.starts_with("1 0 0") {
-                assert_eq!(rest, start, "{spec} {{ {body} }} at rest");
-            }
-            assert_eq!(run("0.5"), rest, "{spec} {{ {body} }}");
+            // The body's own changes stay, as at rest (only one body makes
+            // any); a gsave or group it left open is closed, and so are the
+            // layers of `faded`, `blurred` and `softclip` inside it. (At
+            // rest the body runs bare: those stay open, as they always did.)
+            let expected = if body.starts_with("1 0 0") {
+                run("1")
+            } else {
+                start.clone()
+            };
+            assert_eq!(run("0.5"), expected, "{spec} {{ {body} }}");
         }
     }
+    // At rest the body runs bare: an `exit` in it leaves the loop around.
+    assert_eq!(
+        eval_at(
+            "",
+            "{ 3 { 1 /rise { exit } motion } repeat (DONE) print } stopped ==",
+            0.0
+        ),
+        "DONEfalse"
+    );
     // On the scope's clock too. (`enters`, `onstage` and the other words
     // that shift the clock with `after` or `during` leave the shifted
     // scope behind: the time words are not error-safe yet.)
@@ -895,7 +905,7 @@ fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
     // still the frame's.
     let mut m = load(
         "/scene { /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto
-           mark { 1 /rise { (Shown) show 0.5 { (Gone) show 1 0 div } faded } motion } stopped pop cleartomark } def",
+           mark { 0.8 << /Motion /rise /Vector true >> { (Shown) show 0.5 { (Gone) show 1 0 div } faded } motion } stopped pop cleartomark } def",
     );
     m.set_text_check(true);
     m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));

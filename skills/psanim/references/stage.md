@@ -210,8 +210,9 @@ ground /title 40 face /fg ink
 `stopped` around the motion catches leaves no layer, pose, clip or change
 of coordinates of the motion's open; a `gsave` the body left open is
 closed, and so is a transparency group, and the layers of `faded`,
-`blurred` or `softclip` inside the body; the same at rest. The body's own
-changes (a colour, a translate) stay. `enters`, `leaves`, `onstage` and
+`blurred` or `softclip` inside the body. The body's own changes (a
+colour, a translate) stay. At rest the body runs bare, as it always did:
+the motion has nothing open then. `enters`, `leaves`, `onstage` and
 the other words that shift the clock leave the shifted clock behind: put
 the `stopped` inside their braces, around the motion. An error nothing
 catches is reported from the body's own lines, as ever.
