@@ -1157,16 +1157,24 @@ fn ball_contacts(
             if d2 >= near * near {
                 continue;
             }
-            // A sleeping ball resting on an awake one that moves wakes: it
-            // was held up by that ball.
+            // A sleeping ball resting on an awake one that moves, or that
+            // draws away from it faster than a resting contact (a ball
+            // dropping slowly, under weak gravity), wakes: it was held up
+            // by that ball.
             if wi * wj == 0.0 {
-                let (s, a, h) = if wi == 0.0 {
-                    (i, j, -(dx * up.0 + dy * up.1))
+                // `(ox, oy)` points from the awake ball to the sleeping one.
+                let (s, a, ox, oy) = if wi == 0.0 {
+                    (i, j, -dx, -dy)
                 } else {
-                    (j, i, dx * up.0 + dy * up.1)
+                    (j, i, dx, dy)
                 };
+                let h = ox * up.0 + oy * up.1;
                 let (vx, vy) = (balls[a].vx, balls[a].vy);
-                if h > WAKE_SLOP * r.radius && vx * vx + vy * vy >= moving * moving {
+                let d = d2.sqrt().max(f64::MIN_POSITIVE);
+                let away = -(vx * ox + vy * oy) / d;
+                if h > WAKE_SLOP * r.radius
+                    && (vx * vx + vy * vy >= moving * moving || away > rest_speed)
+                {
                     balls[s].rest = 0.0;
                     woke.push(s);
                     if s == i {
@@ -1700,6 +1708,13 @@ mod tests {
                         .any(|c| c.y < b.y - 1.0 && (c.x - b.x).hypot(c.y - b.y) < 10.5);
                 assert!(held, "{n} {rules:?}: in mid-air: {b:?} in {balls:?}");
             }
+            // And all sleep again.
+            for b in &balls {
+                assert!(
+                    b.rest >= st.rules.sleep_time,
+                    "{n} {rules:?}: asleep: {b:?}"
+                );
+            }
             let far = balls.iter().find(|b| b.id == 99).unwrap();
             assert!(far.rest >= st.rules.sleep_time, "{n}: asleep: {far:?}");
             assert_eq!(far.x, -150.0, "{n}: unmoved: {far:?}");
@@ -1738,6 +1753,30 @@ mod tests {
                 "pocket {pocket}: fell: {top:?}"
             );
         }
+    }
+
+    /// A sleeping ball on an awake one that starts to drop from rest falls
+    /// with it, though under weak gravity and a high `/SleepSpeed` the one
+    /// under it is still slow when they part.
+    #[test]
+    fn a_sleeping_ball_falls_with_a_ball_dropping_from_under_it() {
+        let st = Statics::from_spec(&spec(vec![
+            (
+                "Walls",
+                Value::Array(vec![nums(&[-200.0, -100.0, 400.0, -100.0])]),
+            ),
+            ("Gravity", nums(&[0.0, -100.0])),
+            ("SleepSpeed", Value::Real(40.0)),
+        ]))
+        .unwrap();
+        let mut top = ball(50.0, 15.0, 0.0, 0.0, 1);
+        top.rest = st.rules.sleep_time;
+        let mut balls = vec![ball(50.0, 5.0, 0.0, 0.0, 0), top];
+        let (mut lag, mut t) = (0.0, 0.0);
+        for _ in 0..60 {
+            step(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
+        }
+        assert!(balls[1].y < 5.0, "fell: {:?}", balls[1]);
     }
 
     #[test]
