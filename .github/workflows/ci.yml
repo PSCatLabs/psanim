@@ -425,15 +425,18 @@ jobs:
       # 30 runs of the playground there, 3 read a frame back blank (#462).
       # The page checks include the export checks (#7): a movie exported to
       # MP4 and WebM in the page, read back with ffprobe; the WebKit step runs
-      # them too.
+      # them too. What each browser here offered on the first runs is
+      # required: this Chromium has no AAC encoder, so its MP4 has no sound
+      # (#691's first run: mp4 without sound, webm with Opus; WebKit both
+      # with their sound).
       - name: Page checks and playground in headless Chromium
         timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground chromium
+        run: node scripts/browser_smoke.mjs --playground out/playground --export-expect mp4,webm+opus chromium
       # Playwright's WebKit may give the page no pixels of a Worker's canvas:
       # the script then says NOT VERIFIED for a frame it cannot read.
       - name: Playground in headless WebKit
         timeout-minutes: 5
-        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only webkit
+        run: node scripts/browser_smoke.mjs --playground out/playground --playground-only --export-expect mp4+aac,webm+opus webkit
 
   # The oldest Rust the README promises (#244): `cargo check` of the whole
   # workspace on the toolchain `rust-version` names in the workspace

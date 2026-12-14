@@ -27,8 +27,9 @@
 //       adds the playground page's checks to the page checks (Playwright's
 //       browsers only); --playground-only runs just those
 //   --export-expect mp4+aac,webm+opus
-//       the export formats (with their sound) every browser of the run
-//       must offer; without it, one not offered is said as NOT VERIFIED
+//       the export formats (with their sound; a bare mp4 or webm, with or
+//       without it) every browser of the run must offer; without it, one
+//       not offered is said as NOT VERIFIED
 //
 // The checks run inside the page and are posted back to this script, so any
 // browser that can open a URL can run them. Names:
@@ -1446,16 +1447,30 @@ function onsets(file, from, to, level = 0.02) {
   return found;
 }
 
-/** The RGB of one pixel of frame 0 of `file`, its YUV read as BT.709 limited range. */
-function pixel(file, x, y) {
-  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-frames:v", "1",
-    "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24", "-f", "rawvideo", "-"], { maxBuffer: 1 << 26 });
-  const w = 162;
-  return [...raw.subarray(3 * (y * w + x), 3 * (y * w + x) + 3)];
+/** The background's colour in frame 45 of `file` (162 by 92): the mean
+ * Y, Cb and Cr over a block of it (rows 2 to 19, columns 100 to 149, away
+ * from the square), and that read as BT.709 limited range, in RGB. A mean,
+ * not one pixel, so an encoder's quantizing of a block does not stand in
+ * for the colour matrix. */
+function background(file) {
+  const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vf", "select=eq(n\\,45)", "-frames:v", "1",
+    "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], { maxBuffer: 1 << 26 });
+  const [w, h] = [162, 92];
+  let [y, u, v, n, m] = [0, 0, 0, 0, 0];
+  for (let r = 2; r < 20; r++) for (let c = 100; c < 150; c++) { y += raw[r * w + c]; n++; }
+  for (let r = 1; r < 10; r++) for (let c = 50; c < 75; c++) {
+    u += raw[w * h + r * (w / 2) + c];
+    v += raw[w * h + (w * h) / 4 + r * (w / 2) + c];
+    m++;
+  }
+  [y, u, v] = [y / n, u / m, v / m];
+  const yy = (y - 16) * 255 / 219, cb = (u - 128) * 255 / 224, cr = (v - 128) * 255 / 224;
+  const rgb = [yy + 1.5748 * cr, yy - 0.1873 * cb - 0.4681 * cr, yy + 1.8556 * cb].map(Math.round);
+  return { rgb, yuv: [y, u, v].map((x) => x.toFixed(1)).join(" ") };
 }
 
-// --export-expect LIST (mp4+aac,webm+opus): the formats, with their sound,
-// each browser of the run must offer. A format the list names and the
+// --export-expect LIST (mp4+aac,webm+opus): the formats, with their sound
+// (a bare "mp4": with or without it), each browser of the run must offer. A format the list names and the
 // browser does not offer, or offers without the sound, fails; without the
 // flag, it is said as NOT VERIFIED. A format offered is always read back.
 async function exportChecks(browser, url, name) {
@@ -1477,7 +1492,8 @@ async function exportChecks(browser, url, name) {
   }
   await page.close();
   const offered = files.map((f) => `${f.format}${f.audio ? "+" + (f.audio === "opus" ? "opus" : "aac") : ""}`);
-  const missing = (exportExpect ?? []).filter((e) => !offered.includes(e));
+  // "mp4" asks for the format, with or without its sound; "mp4+aac" for both.
+  const missing = (exportExpect ?? []).filter((e) => !offered.some((o) => o === e || o.startsWith(e + "+")));
   const unverified = exportExpect ? [] : ["mp4+aac", "webm+opus"].filter((e) => !offered.includes(e));
   out.push({ name: "export: the page encodes the movie in each format it offers", ok: problems.length === 0 && missing.length === 0,
     note: (files.length ? files.map((f) => `${f.format} (${f.video}${f.audio ? ` + ${f.audio}` : ", no sound"}, ${f.ms} ms)`).join(", ")
@@ -1508,10 +1524,13 @@ async function exportChecks(browser, url, name) {
       ok(v.color_range === "tv", `color_range ${v.color_range}, not tv`);
       const duration = Number(p.format.duration);
       ok(Math.abs(duration - 3) < 0.05, `duration ${duration} s, not 3`);
-      const [r, g, b] = pixel(file, 4, 4);
-      // (`psanim render`'s MP4 reads 48 101 202 here: the codec's loss.)
-      ok(Math.abs(r - 51) <= 4 && Math.abs(g - 102) <= 4 && Math.abs(b - 204) <= 4, `the background reads ${r} ${g} ${b}, not 51 102 204 (within 4)`);
-      const videoNote = `${v.codec_name} ${v.width}x${v.height}, ${v.nb_read_frames} frames, ${duration.toFixed(3)} s, bt709/tv`;
+      // (51, 102, 204) is Y 101, Cb 178, Cr 101 by BT.709 (by BT.601, as
+      // `render`'s WebM has it, Cr 98: read as BT.709 that is red 46).
+      const bg = background(file);
+      const [r, g, b] = bg.rgb;
+      ok(Math.abs(r - 51) <= 3 && Math.abs(g - 102) <= 3 && Math.abs(b - 204) <= 3,
+        `the background reads ${r} ${g} ${b} (YCbCr ${bg.yuv}), not 51 102 204 (within 3)`);
+      const videoNote = `${v.codec_name} ${v.width}x${v.height}, ${v.nb_read_frames} frames, ${duration.toFixed(3)} s, bt709/tv, background YCbCr ${bg.yuv}`;
       ok(f.sounds === 3, `the movie made ${f.sounds} sounds, not 3`);
       if (!f.audio) {
         ok(!a, "an audio stream, though the export said it has no sound");
