@@ -4,7 +4,8 @@
 //   <psanim-player src="hello.ps" autoplay loop></psanim-player>
 //
 // Serve psanim.js, drivers.js, widget-core.js, widget-worker.js and
-// psanim.wasm beside this file.
+// psanim.wasm beside this file, and for exportVideo export.js,
+// export-worker.js and mux.js.
 //
 // Attributes
 //   src      URL of a .ps program; or set the text with `player.source = "..."`
@@ -44,7 +45,7 @@
 //              WebCodecs (export.js): every frame from its time, at the
 //              movie's own size and rate, its sounds mixed in, in a Worker
 //              of its own (the player plays on); a promise of
-//              { blob, format, audio, ... }. exportFormats() in export.js
+//              { blob, format, audio, ... }. PsAnimPlayer.exportFormats()
 //              says which formats the browser can make.
 //
 // Signals, set before every frame it draws
@@ -81,6 +82,13 @@ input[type=range] { flex: 1; accent-color: #ffc94d; min-width: 60px; }
 
 export class PsAnimPlayer extends HTMLElement {
   static observedAttributes = ["src", "alt"];
+
+  /** The formats exportVideo can make in this browser: "mp4", "webm",
+   * both, or none ([] where there is no WebCodecs). */
+  static async exportFormats() {
+    const { exportFormats } = await import("./export.js");
+    return exportFormats();
+  }
 
   constructor() {
     super();

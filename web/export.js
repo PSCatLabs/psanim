@@ -161,14 +161,19 @@ export function mix(placed, seconds, samples, rate = RATE) {
 
 // ---- the pictures ----
 
+let rgbScratch = new Uint8Array(0);
+
 /**
  * Straight RGBA `rgba` (`w` by `h`) flattened onto `matte` ([r, g, b],
  * 0 to 255) and converted to I420, BT.709 limited range, `W` by `H` (even;
  * the extra column and row are black, as `render`'s pad). Returns `out`.
  */
 export function toI420(rgba, w, h, W, H, matte, out = new Uint8Array((W * H * 3) / 2)) {
-  // Flattened RGB, W by H, black past the picture.
-  const rgb = new Uint8Array(W * H * 3);
+  // Flattened RGB, W by H, black past the picture (kept between frames).
+  if (rgbScratch.length !== W * H * 3) rgbScratch = new Uint8Array(W * H * 3);
+  const rgb = rgbScratch;
+  if (w < W) for (let y = 0; y < H; y++) rgb.fill(0, 3 * (y * W + w), 3 * (y * W + W));
+  if (h < H) rgb.fill(0, 3 * h * W);
   const mul255 = (a, b) => {
     const t = a * b + 128;
     return (t + (t >> 8)) >> 8;
@@ -252,7 +257,7 @@ const FORMATS = {
   // Bits a pixel a frame: about what `render`'s CRF 16 (H.264) and CRF 28
   // (VP9) spend on a movie's flat colour and sharp edges, a little over.
   mp4: { video: avcCodec, audio: "mp4a.40.2", audioBitrate: 192000, bpp: 0.25, type: "video/mp4" },
-  webm: { video: vp9Codec, audio: "opus", audioBitrate: 128000, bpp: 0.15, type: "video/webm" },
+  webm: { video: vp9Codec, audio: "opus", audioBitrate: 128000, bpp: 0.2, type: "video/webm" },
 };
 
 function videoConfig(format, w, h, fps) {
@@ -316,8 +321,11 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
   if (typeof VideoEncoder !== "function") {
     throw fail("this browser has no WebCodecs VideoEncoder (Chromium-based browsers and Safari have it, on https or localhost)");
   }
-  format ??= (await exportFormats())[0];
-  if (!FORMATS[format]) throw fail(`no export format ${JSON.stringify(format)}: mp4 or webm`);
+  if (format == null) {
+    format = (await exportFormats())[0];
+    if (!format) throw fail("this browser cannot encode H.264 or VP9 with WebCodecs");
+  }
+  if (!Object.hasOwn(FORMATS, format)) throw fail(`no export format ${JSON.stringify(format)}: mp4 or webm`);
   const meta = engine.open(source, { scale: 1, params });
   engine.takePrinted();
   const w = meta.pixel_width;

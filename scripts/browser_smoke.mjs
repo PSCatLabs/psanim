@@ -9,7 +9,9 @@
 // nothing is heard); a click on a region a widget's movie named sending
 // psanim-hit (#78; Playwright's browsers only); a widget's name, words and
 // announcements for a screen reader (#78; Playwright's browsers, and the
-// accessibility tree itself in Chromium). And, with --playground,
+// accessibility tree itself in Chromium); a movie exported to MP4 and WebM in
+// the page (#7), read back with ffprobe and ffmpeg (in every run, the
+// --playground-only ones included; it needs both on the PATH). And, with --playground,
 // the playground page loading each library example (#457). CI's `wasm-smoke`
 // job runs the page checks and the playground in Playwright's headless
 // Chromium, and the playground alone in its WebKit (#462; not Firefox,

@@ -410,12 +410,22 @@ jobs:
       - name: Browsers and their system libraries
         timeout-minutes: 20
         run: bash scripts/ci_install_playwright.sh chromium webkit
+      # ffprobe and ffmpeg read back the video the export checks make in each
+      # browser (#7). The same script, limit and retry as `test`'s step, and
+      # ci-rerun.yml reruns a run whose only failure is this step's time limit
+      # or missing apt sources: keep the step's name.
+      - name: ffmpeg
+        timeout-minutes: 15
+        run: bash scripts/ci_install_ffmpeg.sh
       # One browser per run of the script, so a browser that does not start
       # (NOT RUN, exit 2) fails its step. Chromium also runs the page checks,
       # timed ones included (#462: in 30 runs on this runner the slow frame
       # stopped after 301 to 304 ms against a 250 to 3000 ms window, and the
       # longest animation-frame gap was 17 ms against 400). Not Firefox: in
       # 30 runs of the playground there, 3 read a frame back blank (#462).
+      # The page checks include the export checks (#7): a movie exported to
+      # MP4 and WebM in the page, read back with ffprobe; the WebKit step runs
+      # them too.
       - name: Page checks and playground in headless Chromium
         timeout-minutes: 5
         run: node scripts/browser_smoke.mjs --playground out/playground chromium
