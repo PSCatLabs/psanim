@@ -170,11 +170,22 @@ threshold, the constants in `psanim::audio`:
   frames before the sound count 0); at least the flux of each of the 6
   frames before it (`audio::ONSET_HOLD_FRAMES`, so a kick whose pitch
   falls is one onset, not two); more than the next frame's (none after
-  the last); and at least 50 ms after the last onset. Its time is the
-  frame's start.
+  the last); and at least 50 ms after the last onset frame.
+- **Time** (#682). An onset's time is its frame's start, or the frame
+  before's when that frame rose more than the onset frame itself, both
+  read 60 dB down from the onset frame's loudest band (each band's
+  amplitude divided by that band's before it is put on the one scale),
+  and the frame before is at least 50 ms after the last onset's time.
+  The one scale stops at −60 dB: the first frame of a quiet sound's rise
+  (only its last 10 ms in the window, under the window's tail) is cut off
+  there, so its flux peaks a frame later. On the fixture's music 24 dB
+  down every kick and hat was 10 ms late, and every one by 20 dB down;
+  timed from their own loudest band they are on their frames from 6 dB up
+  to 30 dB down. Which frames are onsets does not change.
 
 A producer decides a frame one frame after it ends, so live an onset is
-known about 20 ms after the sound starts. A sound that stops abruptly
+known 20 ms after its time, or 30 ms when it is timed from the frame
+before. A sound that stops abruptly
 (a tone cut off mid-wave) clicks, and the click is an onset.
 
 The rule before #315 was a level rule (a frame 18 dB above the quietest
@@ -282,7 +293,8 @@ alone) fall from 115 to 70. The 30 ms is the most it waits (#682): its
 beat counts from the first reading, at the onset or 10, 20 or 30 ms
 after it, that shows the accent, once that reading is in, so a loud
 accent (the fixture's first kick, and its first after the silence)
-counts on the onset's own frame. A beat the tempo places up to 10 ms
+counts on the onset's own frame. A look between two readings reads the
+later one too, so it counts from that reading's time. A beat the tempo places up to 10 ms
 (a flux step) after an onset counts at the onset, the beat heard; live,
 an onset that arrives after that moment leaves the beat where the tempo
 placed it. A host that sets `audio.level` (or a

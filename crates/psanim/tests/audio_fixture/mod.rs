@@ -533,12 +533,11 @@ fn band_bins(edges: &[f64], bin_hz: f64, size: usize) -> Vec<Vec<(usize, f64)>> 
         .collect()
 }
 
-/// The onset rule (`docs/audio.md`, "Onsets"): the flux of each 10 ms
-/// frame, the mean over [`audio::ONSET_BANDS`] bands of how much each
-/// band's level rose since the frame before, from a Hann window of
-/// [`audio::onset_window`] samples ending at the frame's end (zeros before
-/// the sound, and silence before the first frame).
-pub fn onset_flux(samples: &[f32], rate: u32) -> Vec<f64> {
+/// The onset rule's bands (`docs/audio.md`, "Onsets") for each 10 ms
+/// frame: the amplitude of each of [`audio::ONSET_BANDS`] bands, from a
+/// Hann window of [`audio::onset_window`] samples ending at the frame's
+/// end (zeros before the sound).
+pub fn onset_bands(samples: &[f32], rate: u32) -> Vec<[f64; audio::ONSET_BANDS]> {
     let hop = (rate as f64 / audio::ROWS_PER_SECOND) as usize;
     let size = audio::onset_window(rate as f64);
     let w = Window::Hann.weights(size);
@@ -547,8 +546,7 @@ pub fn onset_flux(samples: &[f32], rate: u32) -> Vec<f64> {
     let bins = band_bins(&edges, rate as f64 / size as f64, size);
     let frames = samples.len().div_ceil(hop);
     let (mut re, mut im) = (vec![0.0; size], vec![0.0; size]);
-    let mut before = [0.0; audio::ONSET_BANDS];
-    let mut flux = Vec::with_capacity(frames);
+    let mut out = Vec::with_capacity(frames);
     for i in 0..frames {
         let end = ((i + 1) * hop) as i64;
         for j in 0..size {
@@ -562,28 +560,52 @@ pub fn onset_flux(samples: &[f32], rate: u32) -> Vec<f64> {
             im[j] = 0.0;
         }
         fft(&mut re, &mut im);
-        let mut rise = 0.0;
+        let mut a = [0.0; audio::ONSET_BANDS];
         for (k, bs) in bins.iter().enumerate() {
             let p: f64 = bs
                 .iter()
                 .map(|&(b, w)| w * (re[b] * re[b] + im[b] * im[b]))
                 .sum();
-            let v = audio::scale(2.0 * (p / (size as f64 * sum_w2)).sqrt());
-            rise += (v - before[k]).max(0.0);
-            before[k] = v;
+            a[k] = 2.0 * (p / (size as f64 * sum_w2)).sqrt();
         }
-        flux.push(rise / audio::ONSET_BANDS as f64);
+        out.push(a);
     }
-    flux
+    out
 }
 
-/// The onsets in a frame's flux ([`onset_flux`]): frame `i` is an onset,
-/// at its start (`i` × 10 ms), when its flux is at least
+/// The rise of frame `j` of `bands` ([`onset_bands`]) since the frame
+/// before (silence before the first): the mean over the bands of how much
+/// each band's level rose, a fall counting 0, each amplitude divided by
+/// `by` before [`audio::scale`].
+pub fn rise(bands: &[[f64; audio::ONSET_BANDS]], j: usize, by: f64) -> f64 {
+    let quiet = [0.0; audio::ONSET_BANDS];
+    let before = if j == 0 { &quiet } else { &bands[j - 1] };
+    bands[j]
+        .iter()
+        .zip(before)
+        .map(|(&a, &b)| (audio::scale(a / by) - audio::scale(b / by)).max(0.0))
+        .sum::<f64>()
+        / audio::ONSET_BANDS as f64
+}
+
+/// The flux of each frame of `bands`: its rise on the one scale.
+pub fn flux_of_bands(bands: &[[f64; audio::ONSET_BANDS]]) -> Vec<f64> {
+    (0..bands.len()).map(|j| rise(bands, j, 1.0)).collect()
+}
+
+/// The onset rule's flux of each 10 ms frame of a sound:
+/// [`flux_of_bands`] of its [`onset_bands`].
+pub fn onset_flux(samples: &[f32], rate: u32) -> Vec<f64> {
+    flux_of_bands(&onset_bands(samples, rate))
+}
+
+/// The frames that are onsets, by their flux ([`onset_flux`]), at their
+/// start (`i` × 10 ms): frame `i` is one when its flux is at least
 /// [`audio::ONSET_FLOOR`] plus [`audio::ONSET_RATIO`] times the mean of
 /// the [`audio::ONSET_MEAN_FRAMES`] frames before it (zeros before the
 /// first), at least that of each of the [`audio::ONSET_HOLD_FRAMES`]
 /// frames before it, more than the next frame's (none after the last),
-/// and at least [`audio::MIN_ONSET_GAP`] after the last onset.
+/// and at least [`audio::MIN_ONSET_GAP`] after the last such frame.
 pub fn onsets_of_flux(flux: &[f64]) -> Vec<f64> {
     let mut onsets: Vec<f64> = Vec::new();
     for (i, &f) in flux.iter().enumerate() {
@@ -607,10 +629,36 @@ pub fn onsets_of_flux(flux: &[f64]) -> Vec<f64> {
     onsets
 }
 
-/// The onsets of a sound at `rate`, in seconds: [`onsets_of_flux`] of its
-/// [`onset_flux`].
+/// When each onset frame's sound started (#682): the frame before it when
+/// that frame rose more than the onset frame itself, both read 60 dB down
+/// from the onset frame's loudest band (each amplitude divided by it before
+/// [`audio::scale`]), and it stays [`audio::MIN_ONSET_GAP`] after the
+/// onset before; else the onset frame. Read on the one scale, the first
+/// frame of a quiet sound's rise is cut off at the floor, so its peak
+/// comes a frame late; read from its own loudest band, it does not, at any
+/// level.
+pub fn onset_times(bands: &[[f64; audio::ONSET_BANDS]], frames: &[f64]) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::with_capacity(frames.len());
+    for &t in frames {
+        let i = (t * audio::ROWS_PER_SECOND).round() as usize;
+        let loudest = bands[i].iter().copied().fold(0.0, f64::max);
+        let e = (i as f64 - 1.0) / audio::ROWS_PER_SECOND;
+        let walk = i >= 1
+            && loudest > 0.0
+            && out
+                .last()
+                .is_none_or(|&o| e - o >= audio::MIN_ONSET_GAP - 1e-9)
+            && rise(bands, i - 1, loudest) > rise(bands, i, loudest);
+        out.push(if walk { e } else { t });
+    }
+    out
+}
+
+/// The onsets of a sound at `rate`, in seconds: the frames
+/// [`onsets_of_flux`] finds, at [`onset_times`].
 pub fn onsets(samples: &[f32], rate: u32) -> Vec<f64> {
-    onsets_of_flux(&onset_flux(samples, rate))
+    let bands = onset_bands(samples, rate);
+    onset_times(&bands, &onsets_of_flux(&flux_of_bands(&bands)))
 }
 
 /// The reference producer: rows every 10 ms, each from a window of

@@ -485,8 +485,10 @@ impl Scan {
     /// after it, and the beat counts from the first of those times by
     /// which the readings show the accent (once the newest reading and the
     /// clock reach it): an accent the onset's own reading shows counts at
-    /// the onset, one that needs the whole wait counts at its end. The
-    /// beats found are those of the whole wait either way.
+    /// the onset, one that needs the whole wait counts at its end. A look
+    /// between two readings counts from the later reading's time, since it
+    /// reads that reading too. The beats found are those of the whole wait
+    /// either way.
     fn accent(&self, level: Option<&Track>, t: f64, g: f64) -> Option<Option<f64>> {
         let gap = self.beats.last().is_none_or(|b| t - b.0 >= self.rule.gap);
         let Some(track) = level else {
@@ -514,12 +516,21 @@ impl Scan {
         let mut peak = 0.0f64;
         for k in 0..=3 {
             let u = t + k as f64 * ACCENT_WITHIN / 3.0;
-            if newest < u || g < u {
+            if newest < u {
+                return None;
+            }
+            // A time between two readings reads the one after it too, so
+            // what it shows is known only from that reading's time: the
+            // beat counts from there, not from `u` (#682). (A nanosecond
+            // of slack, so a reading at `u` that sums a hair off is `u`'s.)
+            let r = &track.samples;
+            let from = r[r.partition_point(|x| x.0 < u - 1e-9)].0.max(u);
+            if g < from {
                 return None;
             }
             peak = peak.max(track.at(u));
             if peak >= self.rule.level && peak - before >= ACCENT_RISE {
-                return Some(Some(u));
+                return Some(Some(from));
             }
         }
         Some(None)
@@ -1394,6 +1405,34 @@ mod tests {
         }
         once.push_event(audio::ONSET, 1.0);
         assert_eq!(beats(&once, RULE, 2.0).count, 0);
+    }
+
+    /// An onset between two readings: the look at it reads the reading
+    /// after it, so its beat counts from that reading's time (#682), live
+    /// and offline alike.
+    #[test]
+    fn an_accent_between_readings_counts_from_the_reading_it_reads() {
+        // Readings every 30 ms: 0.1 up to 0.99, 0.9 from 1.02. The onset
+        // at 1.0 reads 0.37 there, an accent, but only from 1.02.
+        let mut s = Signals::default();
+        for k in 0..=70 {
+            let t = k as f64 * 0.03;
+            s.record(audio::LEVEL, t, if t < 1.0 { 0.1 } else { 0.9 });
+        }
+        s.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&s, RULE, 1.01).count, 0);
+        assert_eq!(beats(&s, RULE, 1.02).count, 1);
+        assert_eq!(beats(&s, RULE, 1.02).last, Some(1.0));
+        let once = s.clone();
+        assert_eq!(beats(&once, RULE, 2.0).count, 1);
+        assert_eq!(beats(&once, RULE, 1.01).count, 0);
+        // Live: the reading at 1.02 not in yet, nothing counts.
+        let mut live = Signals::default();
+        for k in 0..=33 {
+            live.record(audio::LEVEL, k as f64 * 0.03, 0.1);
+        }
+        live.push_event(audio::ONSET, 1.0);
+        assert_eq!(beats(&live, RULE, 1.01).count, 0);
     }
 
     #[test]
