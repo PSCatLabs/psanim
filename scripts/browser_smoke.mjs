@@ -28,8 +28,9 @@
 //       browsers only); --playground-only runs just those
 //   --export-expect mp4+aac,webm+opus
 //       the export formats (with their sound; a bare mp4 or webm, with or
-//       without it) every browser of the run must offer; without it, one
-//       not offered is said as NOT VERIFIED
+//       without it) every browser of the run must offer, in this order
+//       (exportFormats() lists those that carry the sound first, #696);
+//       without it, one not offered is said as NOT VERIFIED
 //   --export-colour-off webm
 //       formats whose colour this run's browsers are known to change in
 //       their encoder (Playwright's WebKit on Linux, VP9): the check says
@@ -1418,14 +1419,15 @@ window.exportSmoke = async (program) => {
   player.source = program;
   const formats = await exportFormats();
   const out = [];
-  for (const format of formats) {
+  for (const [i, format] of formats.entries()) {
     const started = performance.now();
     let progress = 0;
-    const r = await player.exportVideo({ format, onProgress: (done) => { progress = done; } });
+    // The first without a format: exportVideo's default, which must be the first offered (#696).
+    const r = await player.exportVideo({ format: i === 0 ? undefined : format, onProgress: (done) => { progress = done; } });
     const bytes = new Uint8Array(await r.blob.arrayBuffer());
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    out.push({ format, type: r.blob.type, audio: r.audio, video: r.video, frames: r.frames, sounds: r.sounds,
+    out.push({ format: r.format, listed: format, asked: i === 0 ? "default" : format, type: r.blob.type, audio: r.audio, video: r.video, frames: r.frames, sounds: r.sounds,
       progress, ms: Math.round(performance.now() - started), b64: btoa(bin) });
   }
   return out;
@@ -1474,9 +1476,12 @@ function background(file) {
 }
 
 // --export-expect LIST (mp4+aac,webm+opus): the formats, with their sound
-// (a bare "mp4": with or without it), each browser of the run must offer. A format the list names and the
-// browser does not offer, or offers without the sound, fails; without the
-// flag, it is said as NOT VERIFIED. A format offered is always read back.
+// (a bare "mp4": with or without it), each browser of the run must offer,
+// in the list's order (exportFormats()'s, those that carry the sound first:
+// #696). A format the list names and the browser does not offer, or offers
+// without the sound, or in another order, fails; without the flag, it is
+// said as NOT VERIFIED. A format offered is always read back. The first is
+// exported with no format named, so it is exportVideo's default.
 async function exportChecks(browser, url, name) {
   const out = reporting();
   let ffprobe = true;
@@ -1499,10 +1504,17 @@ async function exportChecks(browser, url, name) {
   // "mp4" asks for the format, with or without its sound; "mp4+aac" for both.
   const missing = (exportExpect ?? []).filter((e) => !offered.some((o) => o === e || o.startsWith(e + "+")));
   const unverified = exportExpect ? [] : ["mp4+aac", "webm+opus"].filter((e) => !offered.includes(e));
-  out.push({ name: "export: the page encodes the movie in each format it offers", ok: problems.length === 0 && missing.length === 0,
+  const named = (exportExpect ?? []).map((e) => e.split("+")[0]);
+  const order = offered.map((o) => o.split("+")[0]).filter((f) => named.includes(f));
+  const misordered = missing.length === 0 && order.join() !== named.join();
+  // The default export (the first, asked with no format) is the first format offered.
+  const defaultWrong = files.length > 0 && files[0].asked === "default" && files[0].format !== files[0].listed;
+  out.push({ name: "export: the page encodes the movie in each format it offers", ok: problems.length === 0 && missing.length === 0 && !misordered && !defaultWrong,
     note: (files.length ? files.map((f) => `${f.format} (${f.video}${f.audio ? ` + ${f.audio}` : ", no sound"}, ${f.ms} ms)`).join(", ")
       : "no format offered: this browser has no WebCodecs encoder for H.264 or VP9")
       + (missing.length ? `; expected ${missing.join(", ")} (--export-expect), not offered` : "")
+      + (misordered ? `; offered in the order ${order.join(", ")}, not ${named.join(", ")} (--export-expect)` : "")
+      + (defaultWrong ? `; the default export was ${files[0].format}, not the first offered, ${files[0].listed}` : "")
       + (unverified.length ? `; ${unverified.join(", ")} NOT VERIFIED (not offered here)` : "")
       + (problems.length ? " | " + problems.join(" | ") : "") });
   const dir = await mkdtemp(join(tmpdir(), "psanim-export-"));

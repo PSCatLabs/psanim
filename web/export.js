@@ -2,7 +2,8 @@
 // (#7): no CLI, no ffmpeg.
 //
 //   import { exportVideo, exportFormats } from "./export.js";
-//   await exportFormats();                    // ["mp4", "webm"]: what this browser can encode
+//   await exportFormats();                    // ["mp4", "webm"]: what this browser can encode,
+//                                             // those that can carry the sound first
 //   const { blob } = await exportVideo(engine, source, { format: "mp4" });
 //
 // Each frame is rendered from its time, k / fps for every frame k of the
@@ -27,7 +28,10 @@
 //
 // WebCodecs needs a secure context (https or localhost); run in
 // Playwright's Chromium 159 and WebKit 27.2 (docs/wasm.md, "Saving a
-// video"). exportFormats() says what this browser can do.
+// video"). exportFormats() says what this browser can do: the formats it
+// can encode the sound of first (#696), so that the default, the first, is
+// one with sound where there is one (Linux Chromium has no AAC encoder:
+// there it is ["webm", "mp4"]).
 
 import { voiceKey } from "./widget-core.js";
 import { muxMp4, muxWebm } from "./mux.js";
@@ -292,15 +296,31 @@ async function supported(Encoder, config) {
   }
 }
 
-/** The formats this browser can encode a movie to, "mp4" and "webm"
- * (each with its video codec at 640 by 360, 30 fps; an MP4's sound needs AAC too, which exportVideo checks itself). [] where there is no WebCodecs. */
+/** Whether this browser's AudioEncoder takes `format`'s sound (AAC for an
+ * MP4, Opus for a WebM). An MP4's sound needs its encoder's priming
+ * measured too, which exportVideo does, once a page, when it has sound to
+ * encode; this does not (it would encode and decode a burst of noise to
+ * answer): where the priming cannot be measured, an MP4 counted here as
+ * carrying its sound is saved without it. */
+async function carriesSound(format) {
+  return typeof AudioEncoder === "function" && supported(AudioEncoder, audioConfig(format));
+}
+
+/** The formats this browser can encode a movie to, "mp4" and "webm" (each
+ * with its video codec at 640 by 360, 30 fps), those whose sound it can
+ * encode too first (#696), "mp4" before "webm" otherwise: ["mp4", "webm"]
+ * where both carry their sound, ["webm", "mp4"] where only a WebM does (no
+ * AAC encoder, as in Chromium on Linux). [] where there is no WebCodecs.
+ * exportVideo's default is the first. */
 export async function exportFormats() {
   if (typeof VideoEncoder !== "function") return [];
-  const out = [];
+  const withSound = [];
+  const without = [];
   for (const format of Object.keys(FORMATS)) {
-    if (await supported(VideoEncoder, videoConfig(format, 640, 360, 30))) out.push(format);
+    if (!(await supported(VideoEncoder, videoConfig(format, 640, 360, 30)))) continue;
+    ((await carriesSound(format)) ? withSound : without).push(format);
   }
-  return out;
+  return [...withSound, ...without];
 }
 
 /** An error of the export's own (not the program's). */
@@ -313,7 +333,7 @@ function fail(message) {
 /**
  * Render the movie `source` on `engine` (a PsAnim) to a video file.
  * Options: `format` ("mp4" or "webm"; default the first exportFormats()
- * gives), `params` (the program's parameters, as engine.open takes them),
+ * gives: one that can carry the sound where this browser has one), `params` (the program's parameters, as engine.open takes them),
  * `sound` (false: leave the sounds out, as `render --no-sounds`),
  * `onProgress(done, total)` after each frame, `signal` (an AbortSignal).
  * Returns { blob, format, width, height, fps, frames, duration, video,
@@ -416,8 +436,8 @@ export async function exportVideo(engine, source, { format, params = {}, sound =
   if (sound && placed.length) {
     const aConfig = audioConfig(format);
     // AAC's priming is the encoder's own: measured, or no sound.
-    const priming = format === "mp4" && typeof AudioEncoder === "function" ? await aacPriming(aConfig) : 0;
-    if (typeof AudioEncoder === "function" && priming != null && (await supported(AudioEncoder, aConfig))) {
+    const priming = !(await carriesSound(format)) ? null : format === "mp4" ? await aacPriming(aConfig) : 0;
+    if (priming != null) {
       // Each waveform made once for its name and options, the cache bounded
       // as mix.rs bounds it: past CACHE_SAMPLES it starts again, so a step
       // whose pitch never repeats costs time, not memory.

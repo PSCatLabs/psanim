@@ -46,7 +46,8 @@
 //              movie's own size and rate, its sounds mixed in, in a Worker
 //              of its own (the player plays on); a promise of
 //              { blob, format, audio, ... }. PsAnimPlayer.exportFormats()
-//              says which formats the browser can make.
+//              says which formats the browser can make, those that can
+//              carry the sound first.
 //
 // Signals, set before every frame it draws
 //   clock      local seconds since midnight, fractions included (what the
@@ -84,7 +85,10 @@ export class PsAnimPlayer extends HTMLElement {
   static observedAttributes = ["src", "alt"];
 
   /** The formats exportVideo can make in this browser: "mp4", "webm",
-   * both, or none ([] where there is no WebCodecs). */
+   * both, or none ([] where there is no WebCodecs); those whose sound the
+   * browser can encode first, so the first, exportVideo's default, carries
+   * the sound where one can (["webm", "mp4"] in Chromium on Linux, which
+   * has no AAC encoder). */
   static async exportFormats() {
     const { exportFormats } = await import("./export.js");
     return exportFormats();

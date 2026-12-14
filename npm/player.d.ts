@@ -18,7 +18,12 @@ export class PsAnimPlayer extends HTMLElement {
    * in, in a Worker of its own. Needs a secure context (https, localhost).
    */
   exportVideo(options?: ExportOptions): Promise<ExportResult>;
-  /** The formats exportVideo can make in this browser ([] without WebCodecs). */
+  /**
+   * The formats exportVideo can make in this browser ([] without WebCodecs),
+   * those whose sound it can encode first: ["webm", "mp4"] where only a
+   * WebM carries the sound (Chromium on Linux has no AAC encoder),
+   * ["mp4", "webm"] otherwise.
+   */
   static exportFormats(): Promise<ExportFormat[]>;
 
   addEventListener<K extends keyof PsAnimPlayerEventMap>(
@@ -37,7 +42,7 @@ export class PsAnimPlayer extends HTMLElement {
 export type ExportFormat = "mp4" | "webm";
 
 export interface ExportOptions {
-  /** Default: the first PsAnimPlayer.exportFormats() gives. */
+  /** Default: the first PsAnimPlayer.exportFormats() gives (one that carries the sound, where one can). */
   format?: ExportFormat;
   /** false leaves the movie's sounds out (`render --no-sounds`). Default true. */
   sound?: boolean;

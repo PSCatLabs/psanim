@@ -224,6 +224,17 @@ The result is `{ blob, format, width, height, fps, frames, duration,
 video, audio, sounds }`, `sounds` being how many sounds the movie made (in
 the file unless `audio` is `null`). `signal` (an `AbortSignal`) stops it. WebCodecs needs a secure context (https, or
 `localhost`); elsewhere `exportFormats()` is `[]` and `exportVideo` throws.
+
+`exportFormats()` lists the formats whose video the browser can encode,
+those whose sound it can encode too first (#696): an MP4 needs an
+`AudioEncoder` that takes AAC, a WebM one that takes Opus; otherwise `mp4`
+before `webm`. So it is `["mp4", "webm"]` where both carry their sound,
+and `["webm", "mp4"]` where only a WebM can (Chromium on Linux has no AAC
+encoder), and the default format, the first, is one with sound wherever
+the browser has one; the playground's format menu starts on it too. A
+page that names a `format` gets that format, with or without its sound.
+The order asks the encoder only: an MP4 whose AAC priming cannot be
+measured (below) is listed as carrying its sound and saved without it.
 The muxers (`web/mux.js`) are written for this, about 370 lines, with no
 library: one H.264 or VP9 track and one AAC or Opus track, the whole file
 built in memory, so a long film at a large size needs the memory its file
@@ -255,8 +266,10 @@ playground's button saved the pkphysics example as MP4 and WebM in both
 (180 frames, 300 by 420, 6.000 s each by ffprobe). Not run: Safari
 itself, Chrome on Windows, Firefox (whose Playwright build does not start
 on this Mac), and an AAC encoder other than Apple's (whose priming the
-measurement is there to find). `--export-expect` names the formats a run requires; without it a
-format the browser does not offer is said as NOT VERIFIED.
+measurement is there to find). `--export-expect` names the formats a run requires, in the order
+`exportFormats()` must give them (the check exports the first with no
+`format`, so it is the default); without it a format the browser does
+not offer is said as NOT VERIFIED.
 
 CI's `wasm-smoke` job (Ubuntu, Playwright 1.65.2) runs the same check, on
 #691's runs: **Linux Chromium 159** offered `mp4` without sound (it has no
@@ -270,8 +283,8 @@ YCbCr 102 180 107, which reads 62 100 210, and sent as I420 tagged BT.601,
 102 170 107; none of the three came back right, while its H.264 kept 101
 178 101 for every one. So the CI step passes `--export-colour-off webm`
 and the check says KNOWN OFF there; a WebM made in that browser has the
-wrong colour. Chromium's step requires `mp4,webm+opus`, WebKit's
-`mp4+aac,webm+opus`.
+wrong colour. Chromium's step requires `webm+opus,mp4` (the WebM, which
+carries the sound, first: #696), WebKit's `mp4+aac,webm+opus`.
 
 What was run for the player in a Worker (#6), the page served over
 HTTP, on an Apple M4 laptop. In Chrome 158 (through Playwright): a movie
