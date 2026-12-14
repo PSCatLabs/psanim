@@ -102,9 +102,18 @@ final class Surface {
     /// goes up (or the engine sleeps through it: its time is still shown),
     /// while `soundOn`. Not called for a movie without cues.
     var onCues: (([(SoundEvent, Double)]) -> Void)?
-    /// Which cues each frame takes (`CueSchedule`); afresh whenever this
-    /// surface is not the one sounding.
+    /// Which of this movie's cues each frame takes (`CueSchedule`).
     private var cueSchedule = CueSchedule()
+    /// Where taking them has got to: the widget's, shared by all its
+    /// surfaces (#684), so the one that takes over sounding goes on from
+    /// the last one's reach and no cue is taken twice. The widget resets
+    /// it while none sounds.
+    var cueCursor = CueCursorBox()
+    /// The cues the frame being drawn took, until it goes up (or is
+    /// dropped: they play then all the same, since the shared cursor has
+    /// moved past them and no other surface will take them, #684).
+    private var pendingCues: (id: Int, cues: [(SoundEvent, Double)], at: Double)?
+    private var cueFrames = 0
 
     var surfaceConfig: SurfaceConfig { kind == .menubar ? widget.menubar : widget.panel }
 
@@ -297,13 +306,17 @@ final class Surface {
         // clock: a loop's rounds end to end, so each round plays them again.
         let d = p.timing.duration
         let cuePlace = p.mode == .loop && d > 0 ? Double(p.round(elapsed)) * d + at : at
-        var cuesTaken: [(SoundEvent, Double)] = []
-        if !soundOn {
-            cueSchedule.reset()
-        } else if !cueSchedule.isEmpty {
-            cuesTaken = cueSchedule.take(position: cuePlace, interval: 1 / p.fps, loop: p.mode == .loop)
+        releaseCues()   // a dropped frame's, if its completion has not come
+        var cueID: Int?
+        if soundOn, !cueSchedule.isEmpty {
+            let cues = cueSchedule.take(position: cuePlace, interval: 1 / p.fps, loop: p.mode == .loop,
+                                        cursor: &cueCursor.cursor)
+            if !cues.isEmpty {
+                cueFrames += 1
+                cueID = cueFrames
+                pendingCues = (cueFrames, cues, cuePlace)
+            }
         }
-        let cues = cuesTaken
         // Recorded readings at their times on the movie's clock (the
         // widget's clock through the time mode: `run` keeps them in order),
         // and `sampletime`, the newest one's, for a window that moves only
@@ -372,10 +385,11 @@ final class Surface {
             // signals it read changed): sleep through it.
             if showingFrame && movie.unchanged(at: at) {
                 DispatchQueue.main.async {
-                    guard let self, gen == self.generation else { return }
+                    guard let self else { return }
+                    if let cueID { self.releaseCues(cueID) }
+                    guard gen == self.generation else { return }
                     self.inflight = false
                     self.framesSlept += 1
-                    self.playCues(cues, at: cuePlace)
                 }
                 return
             }
@@ -406,7 +420,11 @@ final class Surface {
                 result = .failure(MovieError(kind: "error", message: "\(error)"))
             }
             DispatchQueue.main.async {
-                guard let self, gen == self.generation else { return }
+                guard let self else { return }
+                // The frame's cues, after its sounds when it is up; when it
+                // failed or was dropped (a reload, closed), all the same.
+                defer { if let cueID { self.releaseCues(cueID) } }
+                guard gen == self.generation else { return }
                 self.inflight = false
                 switch result {
                 case .success(let (frame, img)):
@@ -433,7 +451,6 @@ final class Surface {
                     // Its sounds, timed from now: the picture is up (every
                     // frame, for the timing stats, with sounds or none).
                     if self.soundOn { self.onSounds?(sounds, at, interval, tickInterval) }
-                    self.playCues(cues, at: cuePlace)
                 case .failure(let e):
                     if e.kind == "timeout" || poisoned {
                         // Dropped, and closed on the queue, not here.
@@ -447,12 +464,16 @@ final class Surface {
         }
     }
 
-    /// The cues a frame took, each at its host time from now: the frame
-    /// (at unwrapped place `u`) is up.
-    private func playCues(_ cues: [(SoundEvent, Double)], at u: Double) {
-        guard !cues.isEmpty, soundOn else { return }
+    /// The cues a frame took (frame `id`, else whichever is pending), each
+    /// at its host time from now: the frame (at unwrapped place `u`) is up,
+    /// or will not be. Played even if another surface has taken over
+    /// sounding since the frame took them: the shared cursor has moved past
+    /// them, so the new one will not (#684).
+    private func releaseCues(_ id: Int? = nil) {
+        guard let p = pendingCues, id == nil || p.id == id else { return }
+        pendingCues = nil
         let shown = CACurrentMediaTime()
-        onCues?(cues.map { ($0.0, CueSchedule.playTime(at: $0.1, position: u, shown: shown)) })
+        onCues?(p.cues.map { ($0.0, CueSchedule.playTime(at: $0.1, position: p.at, shown: shown)) })
     }
 
     /// The mean milliseconds per frame drawn since the last call (render,
@@ -466,10 +487,17 @@ final class Surface {
     }
 
     func close() {
+        releaseCues()
         generation += 1
         inflight = false
         let m = movie
         movie = nil
         queue.async { m?.close() }
     }
+}
+
+/// A widget's one `CueCursor`, shared by reference among its surfaces
+/// (#684).
+final class CueCursorBox {
+    var cursor = CueCursor()
 }

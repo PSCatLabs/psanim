@@ -786,6 +786,49 @@ private func jsNumber(_ x: Double) -> String {
     #expect(CueSchedule.playTime(at: 0.9, position: 1, shown: 10) == 10, "a cue the frame is past plays with it")
 }
 
+@Test func aSurfaceTakingOverSoundingDoesNotTakeACueAgain() {
+    // #684: a 1 s loop with a cue at 0.25. The desktop window's frame at
+    // 0.2 (10 a second) takes it; the panel opens and its first frame, at
+    // 0.21, must not take it again (it would play twice, locally and over
+    // OSC). The widget's surfaces share one cursor, each its own schedule.
+    let cues = [SoundEvent(t: 0.25, name: "tick")]
+    let desk = CueSchedule(cues: cues, duration: 1)
+    let panel = CueSchedule(cues: cues, duration: 1)
+    let names = { (got: [(SoundEvent, Double)]) in got.map { "\($0.0.name)@\($0.1)" } }
+
+    // Before: each surface with its own cursor, the panel's afresh.
+    var deskOwn = desk, panelOwn = panel
+    #expect(names(deskOwn.take(position: 0.2, interval: 0.1, loop: true)) == ["tick@0.25"])
+    #expect(names(panelOwn.take(position: 0.21, interval: 0.1, loop: true)) == ["tick@0.25"],
+            "the duplicate the shared cursor removes")
+
+    var shared = CueCursor()
+    var taken: [String] = []
+    for u in [0.0, 0.1, 0.2] { taken += names(desk.take(position: u, interval: 0.1, loop: true, cursor: &shared)) }
+    #expect(taken == ["tick@0.25"])
+    // The panel takes over: nothing at 0.21, and the next round's once.
+    for u in [0.21, 0.31, 0.41, 0.91, 1.01, 1.11, 1.21] {
+        taken += names(panel.take(position: u, interval: 0.1, loop: true, cursor: &shared))
+    }
+    #expect(taken == ["tick@0.25", "tick@1.25"])
+    // Back to the desktop window (the panel closed), then a frame a little
+    // behind the panel's last (a surface at a lower rate): neither retakes.
+    #expect(desk.take(position: 1.3, interval: 0.1, loop: true, cursor: &shared).isEmpty)
+    var behind = CueCursor()
+    #expect(names(desk.take(position: 0.2, interval: 0.1, loop: true, cursor: &behind)) == ["tick@0.25"])
+    #expect(panel.take(position: 0.15, interval: 0.15, loop: true, cursor: &behind).isEmpty,
+            "a step back of less than an interval goes on from the last reach")
+    // A schedule's own cursor and a shared one are the same rule.
+    var own = CueSchedule(cues: cues, duration: 1)
+    var c = CueCursor()
+    for u in stride(from: 0.0, through: 2.0, by: 0.1) {
+        #expect(names(own.take(position: u, interval: 0.1, loop: true))
+            == names(desk.take(position: u, interval: 0.1, loop: true, cursor: &c)))
+    }
+    c.reset()
+    #expect(c == CueCursor())
+}
+
 @Test func cuesParseFromTheMeta() throws {
     let json = #"{"cues": [{"t": 0.5, "name": "thud", "opts": {"Gain": 0.8}}, {"t": 1, "name": "", "opts": {}}, {"name": "x"}]}"#
     let m = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]

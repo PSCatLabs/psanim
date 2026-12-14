@@ -112,9 +112,11 @@ export const MAX_CUES_A_FRAME = 64;
  * takes the cues from where the last one's reach ended up to one interval
  * past its own time, so each cue is taken once, by the frame before it
  * (or the frame on it), and plays at `cueTime`. A frame at the same time
- * as the last (drawn again) takes none. Taken afresh, from the frame's own
- * time on (a cue at that time included), at the first frame, after a step
- * back (a new round of `time`, a seek) and after a step forward of more
+ * as the last (drawn again) takes none, and so does one a little behind it
+ * (less than an interval), except for cues past the last one's reach.
+ * Taken afresh, from the frame's own time on (a cue at that time
+ * included), at the first frame, after a step back of an interval or more
+ * (a new round of `time`, a seek) and after a step forward of more
  * than one interval and 0.25 s (a frame over 0.25 s late: a widget waking,
  * a stall; a frame only a little late takes the cues it passed, so a
  * slow movie's ordinary jitter loses none): cues already past
@@ -150,7 +152,10 @@ export class CueSchedule {
     if (!Number.isFinite(u) || !this.cues.length) return [];
     let from = this.upTo;
     let closed = false;
-    if (this.last == null || u < this.last || u - this.last > d + STALE_AFTER) {
+    // A frame a little behind the last (less than an interval: another
+    // surface's) goes on from the last one's reach, as the host's do (#684).
+    const behind = u < this.last && u <= this.last - d;
+    if (this.last == null || behind || u - this.last > d + STALE_AFTER) {
       from = u;
       closed = true;
       this.upTo = u;
