@@ -107,7 +107,9 @@ What psanim does not do today, stated plainly, and what would come next.
   about 1 to 1.5 ms per moving thing at 1280x720; 24 at once, 23 ms a
   frame). A motion given the drawing's box (`<< /Motion /pop /Box b >>`,
   #37) is a change of coordinates instead: sharp, with a layer only for
-  an opacity below 1, a blur or a feathered wipe.
+  an opacity below 1, a blur or a feathered wipe; so is one given
+  `/Vector true` whose pose is only an offset, and each glyph of a
+  `kinetic` given it.
 - A motion measures what was painted. Applied to something that covers
   the frame (a ground) it moves the frame. Motions move in screen
   directions whatever the transformation, unless given the drawing's box
@@ -185,9 +187,11 @@ agent with the report it came from (summarised in
    (`tracer`, `lineat`), #105; cross-fading ticks (`plotaxes /Fade`).
 6. **Diagrams**: a layered layout for graphs given as data; a section
    header / lower-third word; labels along curved edges.
-7. **Motion**: a vector path chosen without a box. Done: per-contour
-   `morphpath` (#17); vector motions, and motion along the drawing's own
-   axes, for a motion given the drawing's box (#37).
+7. **Motion**: a vector scale or turn without a box, and the drawing's
+   own axes on the layer path. Done: per-contour `morphpath` (#17);
+   vector motions, and motion along the drawing's own axes, for a motion
+   given the drawing's box, a `/Vector` offset without one, and a box for
+   each unit of `kinetic` (#37).
 8. **Diagnostics**. Done: a `stackleft` names the procedure that left
    the operands (#18); `check` warns on text held past the canvas's edge, on type
    below a legible size and on a character with no glyph, looks around each
