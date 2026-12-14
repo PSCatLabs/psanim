@@ -162,9 +162,10 @@ back.
 Balls that land in a box settle and fall asleep: they stop moving and
 cost almost nothing, and others rest on them, so a tray holds a heap
 without jitter. A ball struck harder than `/WakeSpeed` wakes. A
-sleeping ball resting on one that moves at `/SleepSpeed` or more, or that
-a pocket or the bounds take out, wakes too, so what a ball held up falls
-when it goes, a stack from the bottom up. A resting
+sleeping ball resting on one that wakes, that moves (faster than
+`/SleepSpeed` and than a resting contact), or that a pocket or the bounds
+take out wakes too, and so do the sleeping balls resting on it: what a
+ball held up falls when it goes. A resting
 ball rolls: nothing holds it on a slope, and rolling slows it to rest on
 a floor in a second or two.
 

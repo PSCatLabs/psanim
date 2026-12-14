@@ -746,6 +746,7 @@ fn fixed_step<E>(
     let mut touched = vec![false; balls.len()];
     let mut from: Vec<(f64, f64)> = Vec::with_capacity(balls.len());
     let mut gone_at: Vec<(f64, f64)> = Vec::new();
+    let mut woke: Vec<usize> = Vec::new();
     for _ in 0..pieces {
         let before = out.work;
         from.clear();
@@ -778,7 +779,8 @@ fn fixed_step<E>(
                 }
             }
             if pass < PASSES {
-                ball_contacts(st, balls, &mut order, &mut touched, &feel, out);
+                ball_contacts(st, balls, &mut order, &mut touched, &feel, &mut woke, out);
+                wake_above(st, balls, &mut woke, out);
             }
         }
         // However hard a heap pushed, no centre crosses a wall in a piece:
@@ -860,7 +862,7 @@ fn fixed_step<E>(
         balls.truncate(keep);
         touched.truncate(keep);
         from.truncate(keep);
-        wake_touching(st, balls, &mut gone_at, out);
+        wake_touching(st, balls, &mut gone_at, &mut woke, out);
         // Sleep: slow and touching for long enough.
         let slow2 = r.sleep_speed * r.sleep_speed;
         for (k, b) in balls.iter_mut().enumerate() {
@@ -1037,35 +1039,78 @@ fn statics_contacts(
     touched
 }
 
+/// Up, against gravity; none without it.
+fn up(r: &Rules) -> (f64, f64) {
+    let g = (r.gravity.0 * r.gravity.0 + r.gravity.1 * r.gravity.1).sqrt();
+    if g > 0.0 {
+        (-r.gravity.0 / g, -r.gravity.1 / g)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
 /// Wake every sleeping ball that touches a place in `gone`, where a ball
-/// was taken out: what it held up must fall (#699). Those resting on a
-/// ball that wakes here wake in turn as it falls (`ball_contacts`).
-/// Empties `gone`.
-fn wake_touching(st: &Statics, balls: &mut [Ball], gone: &mut Vec<(f64, f64)>, out: &mut Outcome) {
+/// was taken out, then those above them (`wake_above`): what it held up
+/// must fall (#699). Empties `gone`.
+fn wake_touching(
+    st: &Statics,
+    balls: &mut [Ball],
+    gone: &mut Vec<(f64, f64)>,
+    woke: &mut Vec<usize>,
+    out: &mut Outcome,
+) {
     let r = &st.rules;
     let near = (2.0 + WAKE_SLOP) * r.radius;
     for &(x, y) in gone.iter() {
         out.work += balls.len() as u64;
-        for b in balls.iter_mut() {
+        for (k, b) in balls.iter_mut().enumerate() {
             if b.rest >= r.sleep_time && (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) < near * near
             {
                 b.rest = 0.0;
+                woke.push(k);
             }
         }
     }
     gone.clear();
+    wake_above(st, balls, woke, out);
+}
+
+/// Wake the sleeping balls resting on the balls `woke` names, those
+/// resting on them, and so on up: a stack whose foot wakes wakes whole,
+/// whatever the gravity and `/SleepSpeed` (#699). Empties `woke`.
+fn wake_above(st: &Statics, balls: &mut [Ball], woke: &mut Vec<usize>, out: &mut Outcome) {
+    let r = &st.rules;
+    let near = (2.0 + WAKE_SLOP) * r.radius;
+    let up = up(r);
+    let mut k = 0;
+    while k < woke.len() {
+        let (x, y) = (balls[woke[k]].x, balls[woke[k]].y);
+        k += 1;
+        out.work += balls.len() as u64;
+        for (q, b) in balls.iter_mut().enumerate() {
+            let (dx, dy) = (b.x - x, b.y - y);
+            if b.rest >= r.sleep_time
+                && dx * dx + dy * dy < near * near
+                && dx * up.0 + dy * up.1 > WAKE_SLOP * r.radius
+            {
+                b.rest = 0.0;
+                woke.push(q);
+            }
+        }
+    }
+    woke.clear();
 }
 
 /// Separate and bounce overlapping balls, found by sweeping along x. A
 /// sleeping ball struck hard wakes, and so does one resting on an awake
-/// ball that moves (#699): a stack knocked from under wakes from the
-/// bottom up, each ball as the one under it falls away.
+/// ball that moves (#699); each that wakes goes in `woke`.
 fn ball_contacts(
     st: &Statics,
     balls: &mut [Ball],
     order: &mut Vec<usize>,
     touched: &mut [bool],
     feel: &Feel,
+    woke: &mut Vec<usize>,
     out: &mut Outcome,
 ) {
     let Feel {
@@ -1081,13 +1126,7 @@ fn ball_contacts(
     order.sort_by(|&a, &b| balls[a].x.total_cmp(&balls[b].x).then(a.cmp(&b)));
     let reach = 2.0 * r.radius;
     let near = (2.0 + WAKE_SLOP) * r.radius;
-    // Up, against gravity; none without it.
-    let g = (r.gravity.0 * r.gravity.0 + r.gravity.1 * r.gravity.1).sqrt();
-    let up = if g > 0.0 {
-        (-r.gravity.0 / g, -r.gravity.1 / g)
-    } else {
-        (0.0, 0.0)
-    };
+    let up = up(r);
     // Moving: faster than a sleeping ball and than a resting contact.
     let moving = r.sleep_speed.max(rest_speed);
     for oi in 0..n {
@@ -1129,6 +1168,7 @@ fn ball_contacts(
                 let (vx, vy) = (balls[a].vx, balls[a].vy);
                 if h > WAKE_SLOP * r.radius && vx * vx + vy * vy >= moving * moving {
                     balls[s].rest = 0.0;
+                    woke.push(s);
                     if s == i {
                         wi = 1.0;
                     } else {
@@ -1153,10 +1193,12 @@ fn ball_contacts(
             if approach >= r.wake_speed {
                 if wi == 0.0 {
                     balls[i].rest = 0.0;
+                    woke.push(i);
                     wi = 1.0;
                 }
                 if wj == 0.0 {
                     balls[j].rest = 0.0;
+                    woke.push(j);
                     wj = 1.0;
                 }
             }
@@ -1610,19 +1652,21 @@ mod tests {
     }
 
     /// A floor, a stack of `n` balls on it at x = 50 and a lone ball far
-    /// to the left, settled by the solver until all are asleep.
-    fn settled_stack(n: usize) -> (Statics, Vec<Ball>) {
-        let st = Statics::from_spec(&spec(vec![(
+    /// to the left, under `rules`, settled by the solver until all are
+    /// asleep.
+    fn settled_stack(n: usize, rules: &[(&str, Value)]) -> (Statics, Vec<Ball>) {
+        let mut entries = vec![(
             "Walls",
             Value::Array(vec![nums(&[-200.0, 0.0, 400.0, 0.0])]),
-        )]))
-        .unwrap();
+        )];
+        entries.extend(rules.iter().cloned());
+        let st = Statics::from_spec(&spec(entries)).unwrap();
         let mut balls: Vec<Ball> = (0..n)
             .map(|k| ball(50.0, 5.0 + 10.5 * k as f64, 0.0, 0.0, k as i64))
             .collect();
         balls.push(ball(-150.0, 5.0, 0.0, 0.0, 99));
         let (mut lag, mut t) = (0.0, 0.0);
-        for _ in 0..120 {
+        for _ in 0..240 {
             step(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
         }
         for b in &balls {
@@ -1633,21 +1677,28 @@ mod tests {
 
     /// A ball knocked out from under a sleeping stack wakes the stack: what
     /// it held up falls (#699: before, the top balls stayed in mid-air). A
-    /// sleeping ball out of reach sleeps on.
+    /// sleeping ball out of reach sleeps on. Under weak gravity, or with
+    /// a high `/SleepSpeed`, too.
     #[test]
     fn a_stack_struck_at_its_foot_falls() {
-        for n in [2, 3] {
-            let (st, mut balls) = settled_stack(n);
+        let weak = [("Gravity", nums(&[0.0, -100.0]))];
+        let lazy = [("SleepSpeed", Value::Real(40.0))];
+        for (n, rules) in [(2, &[][..]), (3, &[][..]), (3, &weak[..]), (3, &lazy[..])] {
+            let (st, mut balls) = settled_stack(n, rules);
             balls.push(ball(30.0, 5.0, 300.0, 0.0, 50));
             let (mut lag, mut t) = (0.0, 0.0);
-            for _ in 0..120 {
+            for _ in 0..240 {
                 step(&st, &mut balls, &mut lag, &mut t, 1.0 / 60.0);
             }
             let foot = balls.iter().find(|b| b.id == 0).unwrap();
-            assert!(foot.x > 70.0, "{n}: knocked away: {foot:?}");
-            for k in 1..n as i64 {
-                let b = balls.iter().find(|b| b.id == k).unwrap();
-                assert!(b.y < 5.0 + 10.5 * k as f64 - 3.0, "{n}: fell: {b:?}");
+            assert!(foot.x > 70.0, "{n} {rules:?}: knocked away: {foot:?}");
+            // Each ball lies on the floor or on a ball below it.
+            for b in &balls {
+                let held = b.y < 5.5
+                    || balls
+                        .iter()
+                        .any(|c| c.y < b.y - 1.0 && (c.x - b.x).hypot(c.y - b.y) < 10.5);
+                assert!(held, "{n} {rules:?}: in mid-air: {b:?} in {balls:?}");
             }
             let far = balls.iter().find(|b| b.id == 99).unwrap();
             assert!(far.rest >= st.rules.sleep_time, "{n}: asleep: {far:?}");
