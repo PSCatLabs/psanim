@@ -121,21 +121,85 @@
   .compst /n get 0 gt { .companimation } { .animation { quit } if } ifelse
 } bind def
 
+% --- error-safe bodies -------------------------------------------------------
+% An error in a body that a `stopped` around the word catches leaves
+% nothing of the word's open (#37, #692): a time word puts the clock back, a
+% layer word ends its layer, a motion its poses, layers and change of
+% coordinates; the gsaves, transparency groups, layers, soft clips, time
+% scopes and views the body itself left open are ended too. The word then
+% stops again, so the `stopped` sees the same error. An `exit` in the body
+% that leaves the word ends the same things, then leaves the loop around it.
+% Only when a `stopped` is running: an error nothing catches ends the frame,
+% which drops it all, and its report keeps the body's own lines, which
+% catching would lose (PSCat records the backtrace only for an error nothing
+% catches). Without a `stopped`, the body runs bare.
+%
+% The probe reads the execution stack for `stopped`, the operator itself,
+% held literally (`cvlit`) so the scan pushes it to compare. It copies the
+% stack into a kept array (no allocation), or a new one past its size.
+/.stopop systemdict /stopped get cvlit def
+/.xbuf 250 array def
+% - .motiondepth? [depths]|null    the stacks' depths when a `stopped` is
+%                                  running around this, else null
+/.motiondepth? {
+  false countexecstack 250 le { //.xbuf execstack } { countexecstack array execstack } ifelse
+  { //.stopop eq { pop true exit } if } forall
+  { .motiondepth } { null } ifelse
+} bind def
+% The operators the guard's procedure is built from, as the prelude saw
+% them: nothing a movie defines changes them.
+/.mgops { exec loop exit put stopped stop ifelse get } bind def
+% [depths] undo .mgclean -   end what the body left open since depths (its
+%   groups first, while the layer they composite onto is current; then the
+%   layers, poses, soft clips, scopes and views; then the gsaves), and run
+%   undo, the caller's own undoing
+/.mgclean {
+  exch dup .motiongroups { endgroup } repeat
+  dup .motionunwind .motiongsaves { grestore } repeat
+  exec
+} bind def
+% proc [depths]|null undo .mguard -   run proc; with depths, an error in it
+%   unwinds to them, runs undo and stops again, and an `exit` from it
+%   unwinds the same and exits again (a loop inside the `stopped` catches
+%   it, and a flag the body's normal end sets tells the two ends apart).
+%   The body runs with nothing of the guard's on the operand or dictionary
+%   stacks.
+/.mguard {
+  1 index null eq { pop pop exec } {
+    5 dict begin
+      /mg-a exch def /mg-d exch def /mg-p exch def /mg-x [ false ] def /o //.mgops cvlit def
+      % { { [proc] 0 get exec x 0 true put exit } loop } stopped
+      %   { d a .mgclean exec stop } { x 0 get {} { d a .mgclean exec exit } ifelse } ifelse
+      % The body is fetched and `exec`ed, so one that is an operator, a
+      % name or a string runs as `exec` runs it.
+      [
+        [ [ /mg-p load 1 array astore 0 o 7 get o 0 get mg-x 0 true o 3 get o 2 get ] cvx o 1 get ] cvx o 4 get
+        [ mg-d /mg-a load /.mgclean load o 0 get o 5 get ] cvx
+        [ mg-x 0 o 7 get { } [ mg-d /mg-a load /.mgclean load o 0 get o 2 get ] cvx o 6 get ] cvx
+        o 6 get
+      ] cvx
+    end
+    exec                               % the body runs with no dictionary open
+  } ifelse
+} bind def
+
 % --- time scopes -----------------------------------------------------------
 % Time is part of the state a drawing procedure runs in, like the CTM. Each
 % combinator runs `proc` with `now` and `progress` re-based, then puts the
-% clock back.
-/during     { .during     { exec .timepop } if } bind def  % a b proc     live for a <= now < b; inside, now runs 0..b-a
-/after      { .after      { exec .timepop } if } bind def  % a proc       live for now >= a; inside, now starts at 0
-/before     { .before     { exec .timepop } if } bind def  % b proc       live for now < b
-/delayed    { .delayed    exec .timepop } bind def         % d proc       now is d seconds earlier inside
-/timescaled { .timescaled exec .timepop } bind def         % k proc       now runs k times as fast inside
-/looped     { .looped     exec .timepop } bind def         % p proc       now wraps every p seconds
-/pingpong   { .pingpong   exec .timepop } bind def         % p proc       now runs 0..p..0..p
-/attime     { .attime     exec .timepop } bind def         % t proc       now is frozen at t
-/timewindow { .timewindow exec .timepop } bind def         % t dur proc   now is t, in a window dur long
-/reversed   { .reversed   exec .timepop } bind def         % proc         now runs backward through the window
-/globally   { .globally   exec .timepop } bind def         % proc         now is the movie time again, whatever scopes are open
+% clock back: after an error a `stopped` catches too (see above).
+% proc .timed -   run proc in the time scope just opened, and close it
+/.timed { .motiondepth? { .timepop } .mguard .timepop } bind def
+/during     { .during     { .timed } if } bind def  % a b proc     live for a <= now < b; inside, now runs 0..b-a
+/after      { .after      { .timed } if } bind def  % a proc       live for now >= a; inside, now starts at 0
+/before     { .before     { .timed } if } bind def  % b proc       live for now < b
+/delayed    { .delayed    .timed } bind def         % d proc       now is d seconds earlier inside
+/timescaled { .timescaled .timed } bind def         % k proc       now runs k times as fast inside
+/looped     { .looped     .timed } bind def         % p proc       now wraps every p seconds
+/pingpong   { .pingpong   .timed } bind def         % p proc       now runs 0..p..0..p
+/attime     { .attime     .timed } bind def         % t proc       now is frozen at t
+/timewindow { .timewindow .timed } bind def         % t dur proc   now is t, in a window dur long
+/reversed   { .reversed   .timed } bind def         % proc         now runs backward through the window
+/globally   { .globally   .timed } bind def         % proc         now is the movie time again, whatever scopes are open
 /daytime    {                                              % start /sig|null  time of day, 0..86400
   dup type /stringtype eq { cvn } if                  % a --param gives text
   dup null eq { pop parseclock globaltime add } { exch pop signal } ifelse
@@ -144,7 +208,7 @@
 % i gap proc staggered: item i of a row starts gap seconds after item i-1.
 /staggered  { 3 1 roll mul exch delayed } bind def
 % [ dur proc dur proc ... ] sequence: play the procs one after another.
-/sequence   { .sequence   { exec .timepop } if } bind def
+/sequence   { .sequence   { .timed } if } bind def
 
 % --- layers ------------------------------------------------------------------
 % The body of each runs with the caller's operands on top: the opacity,
@@ -197,10 +261,41 @@
   setgstate
   .groupfadedone
 } bind def
-/faded   { exch   .fadebegin  { .groupfaded } { exec .layerend } ifelse } bind def   % alpha proc           draw proc as a group at one opacity
-/blended { 3 1 roll .blendbegin { .groupfaded } { exec .layerend } ifelse } bind def % alpha /mode proc     ... with a blend mode
-/blurred { exch   .clipmask .blurbegin pop exec .layerend } bind def     % radius proc          draw proc out of focus
-/glowing { 3 1 roll .clipmask .glowbegin pop exec .layerend } bind def   % radius strength proc draw proc with a halo
+% Each layer word below takes the stacks' depths first (`.motiondepth?`),
+% so that after an error a `stopped` catches its layer, group or soft clip
+% is ended (see "error-safe bodies" above). With no `stopped` running it
+% runs as it always did, so an error's report shows the same operands.
+% [depths] proc dict .gfguard -   .groupfaded, error-safe: the caller's
+%   alpha and blend mode, which it sets to 1 and /Normal around
+%   `begingroup`, are put back
+/.gfsetab { setblendmode setalpha } bind def
+/.gfguard {
+  3 -1 roll { .groupfaded } exch
+  currentalpha currentblendmode //.gfsetab //.mgops 0 get 4 array astore cvx
+  .mguard
+} bind def
+% [depths] proc .lyguard -   run proc on the layer just begun, and end it
+/.lyguard { exch {} .mguard .layerend } bind def
+/faded {                                                     % alpha proc           draw proc as a group at one opacity
+  .motiondepth? dup null eq { pop exch .fadebegin { .groupfaded } { exec .layerend } ifelse } {
+    3 1 roll exch .fadebegin { .gfguard } { .lyguard } ifelse
+  } ifelse
+} bind def
+/blended {                                                   % alpha /mode proc     ... with a blend mode
+  .motiondepth? dup null eq { pop 3 1 roll .blendbegin { .groupfaded } { exec .layerend } ifelse } {
+    4 1 roll 3 1 roll .blendbegin { .gfguard } { .lyguard } ifelse
+  } ifelse
+} bind def
+/blurred {                                                   % radius proc          draw proc out of focus
+  .motiondepth? dup null eq { pop exch .clipmask .blurbegin pop exec .layerend } {
+    3 1 roll exch .clipmask .blurbegin pop .lyguard
+  } ifelse
+} bind def
+/glowing {                                                   % radius strength proc draw proc with a halo
+  .motiondepth? dup null eq { pop 3 1 roll .clipmask .glowbegin pop exec .layerend } {
+    4 1 roll 3 1 roll .clipmask .glowbegin pop .lyguard
+  } ifelse
+} bind def
 % spec proc softclip            draw proc through the current path (used up,
 %                               as `fill` uses it) with a soft edge: spec is
 %                               a feather in canvas units, or << /Feather f
@@ -210,9 +305,15 @@
 %                               the path. The path is painted whatever clip is
 %                               in force; proc is drawn inside that clip (#32).
 /softclip {
-  exch .softbegin
-  gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
-  .softmask exec .softend
+  .motiondepth? dup null eq {
+    pop exch .softbegin
+    gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
+    .softmask exec .softend
+  } {
+    3 1 roll exch .softbegin
+    gsave initclip 1 setgray 1 setalpha /Normal setblendmode fill grestore newpath
+    .softmask exch {} .mguard .softend
+  } ifelse
 } bind def
 % - unitscale s                 how many radius units (canvas units, or a placed
 %                               component's own) one unit of the current
@@ -280,10 +381,32 @@
 /.cacheplace {
   .cacherect { gsave setmatrix 1 setalpha /Normal setblendmode .cachedraw grestore } if
 } bind def
+% n .cacheundo -   a body that failed: forget its drawing, put rand back
+%   and restore its save (#692). The error's report in $error is kept
+%   across the restore, which would put back an older one.
+/.cacheundo {
+  .cacheabort {
+    exch dup null eq { pop pop } {
+      exch srand
+      mark $error { } forall counttomark 2 add -1 roll restore
+      counttomark 2 idiv { $error 3 1 roll put } repeat pop
+    } ifelse
+  } if
+} bind def
 /cachedlayer {
-  exch [ .cachestate ]
-  matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
-  .cachelook { pop } { .cachemiss } ifelse .cacheplace
+  .motiondepth? dup null eq {
+    pop exch [ .cachestate ]
+    matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+    .cachelook { pop } { .cachemiss } ifelse
+  } {
+    3 1 roll exch [ .cachestate ]
+    matrix currentmatrix currentrgbcolor currentalpha currentblendmode currentlinewidth
+    .cachelook { pop pop } {
+      exch { .cachemiss } exch
+      dup 10 get //.cacheundo //.mgops 0 get 3 array astore cvx
+      .mguard
+    } ifelse
+  } ifelse .cacheplace
 } bind def
 % procA procB u crossfade: A, with B over it at opacity u.
 /crossfade {
@@ -631,7 +754,7 @@ end
 /reel {
   .reel
   dup 0 eq { pop } {
-    1 eq { exec .timepop } {
+    1 eq { .timed } {
       % kind u tB dB procB tA dA procA
       .clipproc                       % kind u tB dB procB A'
       4 1 roll .clipproc              % kind u A' B'
@@ -693,12 +816,15 @@ end
 %                     box's corner, drawing is clipped to it, and `width`
 %                     and `height` are the box's. A scene written against
 %                     width and height can be placed in any box.
+% ... .viewguard -   run the body of `within` or `fitted`, its view and
+%   gsave open; the depths are taken inside them, so after an error the
+%   unwinding stops there and the undoing closes them
+/.viewguard { .motiondepth? { .viewpop grestore } .mguard .viewpop grestore } bind def
 /within {
   exch aload pop gsave
   4 2 roll translate
   2 copy 0 0 4 2 roll rectclip
-  .viewpush exec .viewpop
-  grestore
+  .viewpush .viewguard
 } bind def
 % box w h proc fitted   run proc, drawn for a canvas w by h, scaled to fit
 %                       the box and centred in it.
@@ -715,7 +841,7 @@ end
     ft-w ft-h .viewpush
     /ft-p load
   end
-  exec .viewpop grestore
+  .viewguard
 } bind def
 
 % --- storyboards: named stretches of the film ------------------------------------------

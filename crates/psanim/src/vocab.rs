@@ -144,11 +144,14 @@ fn push_box(i: &mut Interp, spec: &Spec) -> OpResult {
     })
 }
 
+/// How many stacks `.motiondepth` measures.
+const DEPTHS: usize = 11;
+
 /// `.motiondepth`'s array, popped.
-fn depths(i: &mut Interp) -> Result<Option<[usize; 8]>, PsError> {
+fn depths(i: &mut Interp) -> Result<Option<[usize; DEPTHS]>, PsError> {
     Ok(match i.pop_value()? {
-        Value::Array(a) if a.len() == 8 => {
-            let mut d = [0; 8];
+        Value::Array(a) if a.len() == DEPTHS => {
+            let mut d = [0; DEPTHS];
             for (k, v) in a.iter().enumerate() {
                 let Some(n) = v.as_f64() else { return Ok(None) };
                 d[k] = n.max(0.0) as usize;
@@ -1105,10 +1108,12 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
         }
         Ok(())
     });
-    // .motiondepth -> [layers soft pending poses text gsaves groups fades]   how deep the
-    // stacks a motion's body can leave open are, taken before it begins:
-    // `.motionunwind` goes back to it when the body fails inside a
-    // `stopped` (#37).
+    // .motiondepth -> [layers soft pending poses text gsaves groups fades
+    //                 scopes views drawings]   how deep the stacks a body
+    // can leave open are, taken before it begins: `.motionunwind` goes back
+    // to it when the body fails inside a `stopped` (#37), in a motion, a
+    // time word or a layer word (#692). `drawings` (cachedlayer's) is for
+    // `.cacheabort`.
     reg(interp, ctx, ".motiondepth", |i, ctx| {
         let d = {
             let c = ctx.borrow();
@@ -1121,6 +1126,9 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
                 i.gsave_depth(),
                 crate::groups::groups_open(i),
                 c.fades.len(),
+                c.scopes_open(),
+                c.views.len(),
+                c.layer_cache.drawing.len(),
             ]
         };
         i.push_value(&Value::Array(
@@ -1129,11 +1137,27 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
     });
     // [depths] .motionunwind -> n   end what the failed body and the
     // motion left open since `.motiondepth`: the poses, the soft clips and
-    // the pending effects with their masks, and the layers, thrown away
-    // (the canvas under them is current again, and the text drawn on them
-    // is not on the frame). After `.motiongroups`, before `.motiongsaves`.
+    // the pending effects with their masks, the time scopes and views,
+    // and the layers, thrown away (the canvas under them is current again,
+    // and the text drawn on them is not on the frame). After
+    // `.motiongroups`, before `.motiongsaves`.
     reg(interp, ctx, ".motionunwind", |i, ctx| {
-        let Some([layers, soft, pending, poses, text, _, _, fades]) = depths(i)? else {
+        let Some(
+            [
+                layers,
+                soft,
+                pending,
+                poses,
+                text,
+                _,
+                _,
+                fades,
+                scopes,
+                views,
+                _,
+            ],
+        ) = depths(i)?
+        else {
             return fail(
                 ctx,
                 PsError::Typecheck,
@@ -1144,6 +1168,8 @@ pub(crate) fn install(interp: &mut Interp, ctx: &Shared) {
             let mut c = ctx.borrow_mut();
             c.poses.truncate(poses);
             c.fades.truncate(fades);
+            c.truncate_scopes(scopes);
+            c.views.truncate(views);
             c.rim = None;
             while c.soft.len() > soft {
                 if let Some(m) = c.soft.pop().and_then(|s| s.mask) {

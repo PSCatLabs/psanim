@@ -45,35 +45,13 @@
   } if
 } bind def
 
-% An error in a moving body that a `stopped` around the motion catches
-% leaves nothing open (#37): the motion ends its layers, poses and change
-% of coordinates and stops again, so the `stopped` sees the same error.
-% Only then: an error nothing catches ends the frame, which drops it all,
-% and its report keeps the body's own lines, which catching would lose.
-% At rest the body runs bare, as it always did (an `exit` in it still
-% leaves a loop around the motion): the motion has nothing open then.
-/.stopop systemdict /stopped get def
-% - .motiondepth? [depths]|null    the stacks' depths when a `stopped` is
-%                                  running around this, else null
-/.motiondepth? {
-  false countexecstack array execstack {
-    /.stopop load eq { pop true exit } if
-  } forall
-  { .motiondepth } { null } ifelse
-} bind def
-% proc [depths]|null after .mguard -   run proc; with depths, an error in it
-%   unwinds to them (ending the groups and gsaves the body left open), runs
-%   after (the caller's own undoing) and stops again
-/.mguard {
-  1 index null eq { pop pop exec } {
-    2 dict begin /mg-a exch def /mg-d exch def
-      [ exch /stopped cvx
-        [ mg-d /.motiongroups cvx { endgroup } /repeat cvx mg-d /.motionunwind cvx
-          mg-d /.motiongsaves cvx { grestore } /repeat cvx /mg-a load /exec cvx /stop cvx ] cvx
-        /if cvx ] cvx
-    end exec                         % the body runs with no dictionary open
-  } ifelse
-} bind def
+% An error in a body that a `stopped` around the motion catches leaves
+% nothing open (#37, #692): the motion ends its layers, poses and change
+% of coordinates and stops again, so the `stopped` sees the same error; an
+% `exit` in the body ends them and leaves the loop around. Only then: an
+% error nothing catches ends the frame, which drops it all, and its report
+% keeps the body's own lines. `.motiondepth?` and `.mguard` are the
+% prelude's, shared with the time and layer words.
 
 % proc u /name|dict .domotion      measured and placed as a layer
 /.domotion {
@@ -81,7 +59,7 @@
   .motiondepth? 3 1 roll
   .motionbegin
   dup 0 eq { pop pop pop } {
-    1 eq { pop exec } { .motionclip {} .mguard .motionend } ifelse
+    1 eq { {} .mguard } { .motionclip {} .mguard .motionend } ifelse
   } ifelse
 } bind def
 
@@ -152,7 +130,7 @@
   dup motions exch known { motions exch get 1 index exch exec } if
   .motionvector
   dup 0 eq { pop pop } {
-  dup 1 eq { pop exec } {
+  dup 1 eq { pop .motiondepth? {} .mguard } {
   dup 3 eq { pop .domotion } {
     pop 4 2 roll idtransform matrix translate 3 1 roll
     null null 0 5 -2 roll .vmotionplay
@@ -167,7 +145,7 @@
     dup motions exch known { motions exch get 1 index exch exec } if
     3 -1 roll unitscale .motionpose
     dup 0 eq { pop pop } {
-      1 eq { exec } { .vmotionplay } ifelse
+      1 eq { .motiondepth? {} .mguard } { .vmotionplay } ifelse
     } ifelse
   } ifelse } ifelse
 } bind def

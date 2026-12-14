@@ -858,30 +858,46 @@ fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
             };
             // The body's own changes stay, as at rest (only one body makes
             // any); a gsave or group it left open is closed, and so are the
-            // layers of `faded`, `blurred` and `softclip` inside it. (At
-            // rest the body runs bare: those stay open, as they always did.)
+            // layers of `faded`, `blurred` and `softclip` inside it, moving
+            // and at rest (#692).
             let expected = if body.starts_with("1 0 0") {
-                run("1")
+                eval_at(
+                    soft,
+                    &outer(&format!(
+                        "1 {spec} {{ {} }} motion",
+                        body.replace(" 1 0 div", "")
+                    )),
+                    0.0,
+                )
             } else {
                 start.clone()
             };
             assert_eq!(run("0.5"), expected, "{spec} {{ {body} }}");
+            assert_eq!(run("1"), expected, "at rest: {spec} {{ {body} }}");
         }
     }
-    // At rest the body runs bare: an `exit` in it leaves the loop around.
-    assert_eq!(
-        eval_at(
-            "",
-            "{ 3 { 1 /rise { exit } motion } repeat (DONE) print } stopped ==",
-            0.0
-        ),
-        "DONEfalse"
-    );
-    // On the scope's clock too. (`enters`, `onstage` and the other words
-    // that shift the clock with `after` or `during` leave the shifted
-    // scope behind: the time words are not error-safe yet.)
+    // An `exit` in the body leaves the loop around, at rest and moving.
+    for u in ["1", "0.5"] {
+        assert_eq!(
+            eval_at(
+                "",
+                &format!(
+                    "{{ 3 {{ {u} /rise {{ exit }} motion }} repeat (DONE) print }} stopped =="
+                ),
+                0.0
+            ),
+            "DONEfalse"
+        );
+    }
+    // On the scope's clock too, and through the words that shift it (#692).
     let now = eval_at("", "now ==", 0.3);
-    for scene in ["/rise { 1 0 div } entering", "/rise { 1 0 div } leaving"] {
+    for scene in [
+        "/rise { 1 0 div } entering",
+        "/rise { 1 0 div } leaving",
+        "0.1 /rise { 1 0 div } enters",
+        "3 /rise { 1 0 div } leaves",
+        "0.1 3 /rise /fade { 1 0 div } onstage",
+    ] {
         let got = eval_at(
             "",
             &format!("mark {{ {scene} }} stopped pop cleartomark now =="),
@@ -921,6 +937,219 @@ fn an_error_a_stopped_catches_in_a_moving_body_leaves_nothing_open() {
     m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
     let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
     assert_eq!(text, ["Kept"]);
+}
+
+/// The time, layer and scope words, each with `BODY` for its body, and
+/// set to run it at t = 0.5 (#692).
+const GUARDED_WORDS: [&str; 30] = [
+    "0 4 { BODY } during",
+    "0 { BODY } after",
+    "9 { BODY } before",
+    "0.2 { BODY } delayed",
+    "1 0.1 { BODY } staggered",
+    "2 { BODY } timescaled",
+    "1 { BODY } looped",
+    "1 { BODY } pingpong",
+    "0.1 { BODY } attime",
+    "0.1 1 { BODY } timewindow",
+    "{ BODY } reversed",
+    "{ BODY } globally",
+    "[ 9 { BODY } ] sequence",
+    "[ [9 { BODY }] ] reel",
+    "0.5 { BODY } faded",
+    "0.5 /multiply { BODY } blended",
+    "3 { BODY } blurred",
+    "3 1 { BODY } glowing",
+    "0 0 moveto 50 0 lineto 50 50 lineto closepath 4 { BODY } softclip",
+    "/k { BODY } cachedlayer",
+    "[10 10 80 60] { BODY } within",
+    "[10 10 80 60] 100 100 { BODY } fitted",
+    "1 /rise { BODY } motion",
+    "1 << /Motion /pop /Box [20 20 40 20] >> { BODY } motion",
+    "1 << /Motion /rise /Vector true >> { BODY } motion",
+    "0 /rise { BODY } enters",
+    "9 /rise { BODY } leaves",
+    "0 9 /rise /fade { BODY } onstage",
+    "/rise { BODY } entering",
+    "1 0.1 { 0 /rise { BODY } enters } staggered",
+];
+
+#[test]
+fn an_error_a_stopped_catches_in_a_time_or_layer_word_leaves_nothing_open() {
+    // The clock, the view, the colour, alpha, matrix and clip, and the
+    // depth of every stack a body can leave open: layers, soft clips,
+    // pending effects, poses, text, gsaves, groups, fades, time scopes,
+    // views and cachedlayer drawings.
+    let probe =
+        "[ now width height currentrgbcolor currentalpha matrix currentmatrix aload pop count ] ==
+                 .motiondepth == clippath pathbbox 4 array astore == newpath";
+    // Inside an outer gsave, clip and layer of the caller's, which an
+    // unwinding that went too far would end.
+    let outer = |inner: &str| {
+        format!(
+            "gsave 3 4 translate 10 10 150 90 rectclip 0.9 {{ {inner} {probe} }} faded grestore"
+        )
+    };
+    let start = eval_at("", &outer(""), 0.5);
+    for word in GUARDED_WORDS {
+        for (body, error) in [
+            ("nonexistent", "/undefined"),
+            (
+                "gsave 9 9 translate 0 0 1 1 rectclip 1 0 div",
+                "/undefinedresult",
+            ),
+            ("0.5 { 0.5 { 1 0 div } blurred } faded", "/undefinedresult"),
+            ("0 9 { 0 { 1 0 div } after } during", "/undefinedresult"),
+            ("/k2 { 1 0 div } cachedlayer", "/undefinedresult"),
+            ("[0 0 5 5] { 1 0 div } within", "/undefinedresult"),
+            ("<< >> begingroup 1 0 div", "/undefinedresult"),
+            (
+                "1 0 0 setrgbcolor 5 0 translate 1 0 div",
+                "/undefinedresult",
+            ),
+            ("stop", ""),
+        ] {
+            let w = word.replace("BODY", body);
+            let got = eval_at(
+                "",
+                &outer(&format!(
+                    "mark {{ {w} }} stopped == cleartomark $error /errorname known {{ $error /errorname get }} {{ null }} ifelse =="
+                )),
+                0.5,
+            );
+            let (caught, rest) = got.split_once('\n').unwrap_or((&got, ""));
+            assert_eq!(caught, "true", "{w}");
+            let (name, state) = rest.split_once('\n').unwrap_or((rest, ""));
+            if !error.is_empty() {
+                assert_eq!(name, error, "{w}: the `stopped` saw another error");
+            }
+            // The body's own changes stay, as when it runs to its end;
+            // anything it or the word left open is closed.
+            let expected = if body.starts_with("1 0 0") {
+                let clean = word.replace("BODY", "1 0 0 setrgbcolor 5 0 translate");
+                eval_at("", &outer(&clean), 0.5)
+            } else {
+                start.clone()
+            };
+            assert_eq!(state, expected, "{w}");
+        }
+        // An `exit` in the body still leaves the loop around the word when
+        // a `stopped` is running, and what the word opened is closed.
+        let w = word.replace("BODY", "exit");
+        assert_eq!(
+            eval_at(
+                "",
+                &format!("{{ 3 {{ {w} }} repeat (DONE) print }} stopped =="),
+                0.5
+            ),
+            "DONEfalse",
+            "{w}"
+        );
+        let got = eval_at(
+            "",
+            &outer(&format!(
+                "mark {{ 3 {{ {w} }} repeat }} stopped pop cleartomark"
+            )),
+            0.5,
+        );
+        assert_eq!(got, start, "{w}: after an exit");
+    }
+    // `faded` on its group path (inside a transparency group): the
+    // caller's alpha and blend mode, which it sets around `begingroup`,
+    // are put back.
+    let group = |inner: &str| {
+        eval_at(
+            "",
+            &format!(
+                "<< >> begingroup 0.7 setalpha /Multiply setblendmode {inner}
+                 [ currentalpha currentblendmode ] == .motiondepth == endgroup"
+            ),
+            0.5,
+        )
+    };
+    let before = group("");
+    for scene in [
+        "mark { 0.5 { 1 0 div } faded } stopped pop cleartomark",
+        "mark { 0.5 /screen { 1 0 div } blended } stopped pop cleartomark",
+        "mark { 0.5 { << >> begingroup gsave 1 0 div } faded } stopped pop cleartomark",
+    ] {
+        assert_eq!(group(scene), before, "{scene}");
+    }
+    // What is drawn after a failed layer word lands on the page, and the
+    // frame is whole; text drawn on its layer is not the frame's.
+    let mut plain = load(&format!("{BLOCK} /scene {{ blk }} def"));
+    for word in [
+        "0.5 { BODY } faded",
+        "3 { BODY } blurred",
+        "/k { BODY } cachedlayer",
+    ] {
+        let w = word.replace("BODY", "1 1 1 setrgbcolor 0 0 50 50 rectfill 1 0 div");
+        let mut m = load(&format!(
+            "{BLOCK} /scene {{ mark {{ {w} }} stopped pop cleartomark blk }} def"
+        ));
+        assert_eq!(pixels(&mut m, 0.0), pixels(&mut plain, 0.0), "{w}");
+        let w = word.replace("BODY", "(Gone) show 1 0 div");
+        let mut m = load(&format!(
+            "/scene {{ /Helvetica findfont 20 scalefont setfont 1 1 1 setrgbcolor 20 20 moveto
+               mark {{ {w} }} stopped pop cleartomark 20 60 moveto (Kept) show }} def"
+        ));
+        m.set_text_check(true);
+        m.render_at(0.0).unwrap_or_else(|e| panic!("{e}"));
+        let text: Vec<String> = m.frame_text().into_iter().map(|t| t.text).collect();
+        assert_eq!(text, ["Kept"], "{w}");
+    }
+    // A body that is not a procedure runs as `exec` runs it, under a
+    // guard too.
+    for scene in [
+        "/b { 1 1 1 setrgbcolor 0 0 9 9 rectfill } def 7 0.5 /b cvx faded ==",
+        "/b { 1 1 1 setrgbcolor 0 0 9 9 rectfill } def 7 { 0.5 /b cvx faded } stopped == ==",
+        "7 { 3 /newpath load blurred } stopped == ==",
+    ] {
+        let got = eval_at("", scene, 0.5);
+        assert!(
+            got.ends_with('7') && !got.contains("true"),
+            "{scene}: {got}"
+        );
+    }
+    // A cachedlayer body that breaks its contract (it leaves an operand)
+    // under a `stopped`: nothing of it is left open either.
+    let got = eval_at(
+        "",
+        &outer("mark { /k3 { 1 } cachedlayer } stopped == cleartomark"),
+        0.5,
+    );
+    assert_eq!(got, format!("true\n{start}"));
+    // A cachedlayer that failed keeps nothing: the same key draws again,
+    // and rand goes on as if the body had not run.
+    let seq = eval_at(
+        "",
+        "5 srand mark { /k { rand pop 1 0 div } cachedlayer } stopped pop cleartomark rand ==
+         /k { 1 1 1 setrgbcolor 0 0 9 9 rectfill } cachedlayer (drawn) print",
+        0.0,
+    );
+    let plain = eval_at("", "5 srand rand ==", 0.0);
+    assert_eq!(seq, format!("{plain}\ndrawn"));
+}
+
+#[test]
+fn an_error_nothing_catches_in_a_time_or_layer_word_is_reported_from_the_body() {
+    for word in GUARDED_WORDS {
+        let w = word.replace("BODY", "10 10 40 40 rectfill oops");
+        let mut m = load(&format!("/oops {{ 1 0 div }} def /scene {{ {w} }} def"));
+        let e = m.render_at(0.5).map(|_| ()).expect_err(word);
+        assert_eq!(e.kind, "undefinedresult", "{w}: {e}");
+        assert_eq!(
+            e.backtrace[0].procedure.as_deref(),
+            Some("oops"),
+            "{w}: {e}"
+        );
+        let names: Vec<_> = e
+            .backtrace
+            .iter()
+            .filter_map(|l| l.procedure.as_deref())
+            .collect();
+        assert!(!names.iter().any(|n| n.starts_with(".m")), "{w}: {names:?}");
+    }
 }
 
 #[test]
@@ -969,6 +1198,43 @@ fn a_motion_sees_a_stopped_around_it_and_no_other_plumbing() {
         "-"
     );
     assert_eq!(seen("0.5 /pop { probe } motion"), "-");
+    for word in GUARDED_WORDS {
+        let w = word.replace("BODY", "probe");
+        assert_eq!(seen(&w), "-", "{w}");
+        assert_eq!(seen(&format!("{{ {w} }} stopped pop")), "+", "{w}");
+    }
+    // The probe's kept copy of the stack holds nothing from an earlier
+    // probe: once a `stopped` has ended, it is not seen.
+    assert_eq!(
+        seen("{ probe } stopped pop probe { probe } stopped pop probe"),
+        "+-+-"
+    );
+    // Deeper than the kept copy holds (a new array then).
+    let deep = "/deep { 1 sub dup 0 gt { deep } { pop probe } ifelse 0 pop } def";
+    assert_eq!(seen(&format!("{deep} 300 deep")), "-");
+    assert_eq!(
+        seen(&format!("{deep} {{ 300 deep }} stopped pop 300 deep")),
+        "+-"
+    );
+    // From frame to frame of one movie.
+    let mut m = load(
+        "/probe { .motiondepth? null eq { (-) print } { (+) print } ifelse } def
+                      /scene { { probe } stopped pop probe } def",
+    );
+    m.take_output();
+    for t in [0.0, 0.1, 0.2] {
+        m.render_at(t).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(m.take_output(), "+-");
+    }
+    // The guard is built from operators, whatever a movie names them.
+    assert_eq!(
+        eval_at(
+            "",
+            "true /.mgops load { type /operatortype eq and } forall ==",
+            0.0
+        ),
+        "true"
+    );
     // And through all of them, a `stopped` around them.
     for scene in [
         "0 2 { probe } during",
