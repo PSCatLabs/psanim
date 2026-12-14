@@ -104,6 +104,24 @@ test("a steady sine reads its level in its band, at the rates a device gives", (
   }
 });
 
+test("an onset is timed from the start of its sound, loud or quiet (#682)", () => {
+  // Kicks (a falling sine, as the fixture's) on 10 ms frames, 0 to 30 dB
+  // down: on the one scale a quiet kick's first frame was cut off at the
+  // floor, and its onset came a frame late.
+  const rate = 48000;
+  for (const db of [0, -10, -20, -30]) {
+    const s = new Float32Array(rate * 3);
+    for (const t0 of [0.5, 1.0, 1.5, 2.0]) {
+      const from = Math.round(t0 * rate);
+      for (let j = 0; j < rate * 0.4; j++) {
+        const t = j / rate, phase = 50 * t + (90 * (1 - Math.exp(-60 * t))) / 60;
+        s[from + j] += 0.6 * 10 ** (db / 20) * Math.exp(-t * 36) * Math.sin(2 * Math.PI * phase);
+      }
+    }
+    assert.deepEqual(stream(s, rate).onsets.map((i) => i / rate), [0.5, 1, 1.5, 2], `${db} dB`);
+  }
+});
+
 test("how the samples are chunked changes nothing", () => {
   const s = concat(tone(48000, 440, 0.3, 0.7), new Float32Array(9000), tone(48000, 2000, 0.8, 0.3));
   const whole = new AudioAnalyzer(48000);
