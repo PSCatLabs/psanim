@@ -30,8 +30,7 @@
     1 fg-s sqrt div fg-s scale
     /fg-p load
   end
-  exec
-  grestore
+  .motiondepth? { grestore } .mguard grestore
 } bind def
 
 % x y angle len r limb ex ey

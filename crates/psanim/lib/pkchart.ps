@@ -384,7 +384,7 @@
 
 % proc inplot -        run proc clipped to the plot frame: for lines whose
 %                      data leaves the range (always, when the range is animated)
-/inplot { gsave newpath plotbox boxpath clip newpath exec grestore } bind def
+/inplot { gsave newpath plotbox boxpath clip newpath .motiondepth? { grestore } .mguard grestore } bind def
 % << /Y v (or /X v) /Label (text) /Draw u /Dash true /Role /muted /Size s >> plotrule -
 %                      a reference line across the frame at a data value
 /plotrule {

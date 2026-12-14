@@ -603,6 +603,9 @@ in.
   caller's procedure says. The library's own temporaries live in the
   machine or in private dictionaries, never in the movie's, and a hook
   that fails leaves the dictionary stack as the caller had it (tested).
+  A skin slot or a reel's procedure that fails under a `stopped` leaves
+  none of the library's gsaves or clips in force, which holds for every
+  library word that runs a caller's procedure (#700, tested).
 - **It reads the clock and draws,** which the other libraries do not
   (decision 10). A game loop is a `step` movie's whole program: `now`,
   `frame` and `dt` are the game's time, and a machine is not placed under
