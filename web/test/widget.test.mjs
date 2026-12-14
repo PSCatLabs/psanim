@@ -529,6 +529,112 @@ test("the words a frame draws are given to a screen reader; a change is announce
   }
 });
 
+/** Run from `from` to `to` s, noting each new announcement as [t, words]. */
+async function announcements(w, from, to, said) {
+  let last = w.saidNote.textContent;
+  for (let t = from; t <= to + 1e-9; t += 1 / 60) {
+    await run(t, t);
+    if (w.saidNote.textContent && w.saidNote.textContent !== last) said.push([+t.toFixed(2), w.saidNote.textContent]);
+    last = w.saidNote.textContent;
+  }
+  return said;
+}
+
+test("a looping movie announces each change of its words once, not on every loop (#688)", async () => {
+  const { w, worker } = await widget(6, { time: "loop" });
+  try {
+    // A credits roll: "Cast", then a name joins it, then "Crew", each held
+    // two seconds, round and round.
+    worker.answer = (f) => ({ text: f.at < 2 ? "Cast" : f.at < 4 ? "Cast Mara Quillfeather" : "Crew Fenwick Alder" });
+    const said = await announcements(w, 0, 6, []);
+    assert.deepEqual(said.map((s) => s[1]), ["Mara Quillfeather", "Crew Fenwick Alder"],
+      "the first round: what changed, the first words not announced");
+    await announcements(w, 6, 20, said);
+    assert.equal(said.length, 2, `nothing again on later rounds: ${JSON.stringify(said)}`);
+    assert.equal(w.wordsNote.textContent.length > 0, true, "still read when asked");
+    // Tabbing through, a screen reader's own keys, and the same movie
+    // opened again at a new size do not make it say the round again.
+    w.fire("keydown", { key: "Tab", keyCode: 9 });
+    w.fire("keydown", { key: "ArrowRight", keyCode: 39, ctrlKey: true, altKey: true });
+    w.setAttribute("scale", "3");
+    await settle();
+    await announcements(w, 20, 32, said);
+    assert.equal(said.length, 2, `nothing after Tab or a reopen: ${JSON.stringify(said)}`);
+    // A key the movie may answer is an input: the next round is said again.
+    w.fire("keydown", { key: " ", keyCode: 32 });
+    await announcements(w, 32, 44, said);
+    assert.ok(said.length > 2, `said again after a key: ${JSON.stringify(said)}`);
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("words the page sets back are announced again: an input forgets what was heard (#688)", async () => {
+  const { w, worker } = await widget(100, { time: "run" });
+  try {
+    let status = "build passed";
+    worker.answer = () => ({ text: status });
+    const set = (s) => { status = s; w.setText("status", s); };
+    const said = await announcements(w, 0, 3, []);
+    set("build failed");
+    await announcements(w, 3, 6, said);
+    set("build passed");
+    await announcements(w, 6, 9, said);
+    assert.deepEqual(said.map((s) => s[1]), ["failed", "passed"]);
+    // The same through a signal and through an event.
+    status = "build failed";
+    w.setSignal("n", 1);
+    await announcements(w, 9, 12, said);
+    status = "build passed";
+    w.event("tick");
+    await announcements(w, 12, 15, said);
+    assert.deepEqual(said.map((s) => s[1]), ["failed", "passed", "failed", "passed"]);
+    // With no input since, words heard since the last one are not
+    // announced again: "passed" was, "failed" (not since the event) is.
+    status = "build failed";
+    await announcements(w, 15, 18, said);
+    status = "build passed";
+    await announcements(w, 18, 21, said);
+    status = "build failed";
+    await announcements(w, 21, 24, said);
+    assert.deepEqual(said.map((s) => s[1]), ["failed", "passed", "failed", "passed", "failed"]);
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("an announcement the same as the one still there says all the words, so it is heard (#688)", async () => {
+  const { w, worker } = await widget(100, { time: "run" });
+  try {
+    let words = "a 1";
+    worker.answer = () => ({ text: words });
+    const said = await announcements(w, 0, 3, []);
+    words = "a 3";
+    w.setText("t", words);
+    await announcements(w, 3, 6, said);
+    words = "a 3 3";
+    w.setText("t", words);
+    await announcements(w, 6, 9, said);
+    assert.deepEqual(said.map((s) => s[1]), ["3", "a 3 3"]);
+  } finally {
+    w.disconnectedCallback();
+  }
+});
+
+test("changedWords: the part that changed where that is clear, else all of it (#688)", async () => {
+  const { changedWords } = await import("../widget-core.js");
+  assert.equal(changedWords("CPU 67 %", "CPU 70 %"), "70", "between what stayed");
+  assert.equal(changedWords("Requests / s 3,180 7.0%", "Requests / s 3,200 7.1%"), "3,200 7.1%", "at the end");
+  assert.equal(changedWords("Cast", "Cast Mara Quillfeather"), "Mara Quillfeather", "added at the end");
+  assert.equal(changedWords("hi there Sam online 9:41", "hi there ramen at 7? Sam online 9:41"), "ramen at 7?", "added between");
+  assert.equal(changedWords("Cast Mara Tobias", "Mara Tobias Crew"), "Crew", "scrolled on");
+  assert.equal(changedWords("7 passed 1 failed", "7 passed"), "7 passed", "only taken away: all");
+  assert.equal(changedWords("Thanks for watching", "The End"), "The End", "nothing shared: all");
+  assert.equal(changedWords("a b", "a b c"), "c");
+  assert.equal(changedWords("", "a b"), "a b");
+  assert.equal(changedWords("a b", "b"), "b", "a scroll that brought nothing new: all");
+});
+
 test("drawFrame sends a frame's words only when they change (#78)", async () => {
   const { drawFrame, openMovie } = await import("../widget-core.js");
   let words = "a";
