@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/psanim", "crates/psanim-cli", "crates/psanim-wasm", "crates/psanim-ffi"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0-rc.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.88"
@@ -17,7 +17,7 @@ pscat = { version = "0.8.0", default-features = false }
 # The engine, for the other members. The version is exact, so a
 # published psanim-cli X.Y.Z builds against psanim X.Y.Z and no other;
 # scripts/release.sh moves it with the workspace version.
-psanim = { path = "crates/psanim", version = "=0.2.0" }
+psanim = { path = "crates/psanim", version = "=0.3.0-rc.1" }
 
 [profile.release]
 opt-level = 3

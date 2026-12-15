@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "psanim",
-  "version": "0.3.0",
+  "version": "0.3.0-rc.1",
   "description": "Animation as code: write PostScript movies, check them, look at contact sheets and render MP4, WebM or GIF with the psanim engine. The psanim agent skill plus the psanim MCP server. Uses your installed psanim, or downloads the prebuilt one from the project's GitHub releases on first start (macOS on Apple silicon, Linux x86_64).",
   "author": {
     "name": "Jerome Banks",
