@@ -85,7 +85,7 @@ and `Unlit 0.1` draws the segments that are off as a faint hint (0 hides
 them). The other clocks in the catalog, `clock-analog`, `clock-ledsign`
 and `clock-morph`, take `Signal`, `Theme` and `Panel` too, but not all
 of the rest: `clock-analog` has no `Seconds` or `Unlit` (its `Second`
-picks the second hand: `/tick`, `/sweep` or `/none`), and in
+picks the second hand: `"tick"`, `"sweep"` or `"none"`), and in
 `clock-morph`, which has no unlit segments, `Unlit` dims the colons
 only with `Blink 1`. `psanim catalog NAME` prints one's source, its
 parameters at the top.

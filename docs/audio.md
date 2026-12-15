@@ -745,10 +745,10 @@ corner to tick at.
 
 The options are a JSON object with these keys, each a number: `Gain` 0
 to 1, `Pitch` and `From` 20 Hz to 20 kHz and below 0.45 of the sample
-rate, whichever is lower (19,845 Hz at 44.1 kHz, 20 kHz at 48 kHz; a
-`thud` starts at 1.8 × `Pitch`, which must also be below 0.45 of the
-rate, so its `Pitch` stays under 0.25 of it), `Length` 0.02 to 10 s, `Hold` 0 to 10 s (`Length` plus `Hold` at
-most 10), `Seed` a whole number 0 to 2147483647. `Pan` is accepted and
+rate (under 19,845 Hz at 44.1 kHz; at 48 kHz, 20 kHz is the limit; a
+`thud` starts at 1.8 × `Pitch`, which must be below 0.45 of the rate
+too, so its `Pitch` stays under 0.25 of it), `Length` 0.02 to 10 s,
+`Hold` 0 to 10 s (`Length` plus `Hold` at most 10), `Seed` a whole number 0 to 2147483647. `Pan` is accepted and
 ignored: where a sound sits is the host's mix. A key a voice does not read is ignored, whatever its
 value, so a host can pass a movie's options on as they are; a key not
 in that list, a value out of range for a key the voice reads, an
