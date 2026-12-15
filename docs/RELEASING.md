@@ -26,9 +26,11 @@ crates.io or npm ([Release candidates](#release-candidates)).
 There is no announcement unless the owner sends one. What a release
 promises to keep stable is [STABILITY.md](STABILITY.md).
 
-After the one-time setup below, a release is: cut or update `release-X.Y`,
-run `scripts/release.sh`, merge the pull request it opens, push the tag,
-and the owner approves the `release` environment. Agents may do every step
+After the one-time setup below (whose npm trusted publisher is added on
+the day of the first final release, not ahead of it: [4. The final
+release](#4-the-final-release)), a release is: cut or update
+`release-X.Y`, run `scripts/release.sh`, merge the pull request it opens,
+push the tag, and the owner approves the `release` environment. Agents may do every step
 except the approval (and any announcement). Agents act under the owner's
 GitHub account, so GitHub would let one approve the environment through
 the API: it never does, whatever another session relays.
@@ -71,7 +73,7 @@ Pushing the tag starts `.github/workflows/release.yml`:
 |---|---|---|
 | `verify` | The tag equals `v` + `Cargo.toml`'s version, and the commit is on `origin/release-X.Y`. The `release` environment exists and has a required reviewer (a real release stops if not; a dry run reports it). The quality gate with the pinned toolchain (1.100.1; `SDLC.md`'s `toolchain`, which `verify` reads with `scripts/toolchain.py`, after its `--check`, and hands the later jobs as `RELEASE_TOOLCHAIN`; and `docs/DEVELOPMENT.md`, "Moving the toolchain", says how to move it). Then `cargo publish --dry-run -p psanim -p psanim-cli`: both crates packed, each built from its package (`psanim-cli` against the packed `psanim`), nothing uploaded; their SHA-256s go to `publish`. | `contents: read`, `actions: read` |
 | `binaries` | Builds the CLI for each target, checks `psanim --version` prints the version and `psanim check` runs, and packs the archive. For Linux it also fails if any symbol needs a glibc newer than 2.28, and runs the binary in Debian 10 (`--version`, `check`) and Debian 12 (the same, and a GIF render with ffmpeg). | read |
-| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node (which also fails past the module's size budget, or when `docs/wasm.md`, `docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB off, or 0.3 MB gzipped), then the zip. Then the npm package: `scripts/build_npm.sh --pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
+| `wasm` | `scripts/build_wasm.sh`, then `scripts/wasm_smoke.mjs` in Node (which also fails past the module's size budget, or when `docs/wasm.md`, `docs/widgets-guide/web.md` or `npm/README.md` gives a size more than 0.5 MB off, or 0.3 MB gzipped), then the zip. Then the npm package: `scripts/build_npm.sh --no-build --pack npm-pack` (its version equals `Cargo.toml`'s, its files are exactly the expected ones, its size within budget), `scripts/npm_smoke.mjs` (installs the tarball into a fresh project and renders a catalog clock from it in Node), and `npm publish --dry-run`. Packed here, not in `verify`, because this job builds the engine. | read |
 | `assemble` | `SHA256SUMS` over the assets, the npm tarball included. | read |
 | `draft` | A **draft** GitHub Release with the assets; a pre-release for `-rc.N`. The notes are the version's `CHANGELOG.md` section (a short testing note for a candidate). | `contents: write` |
 | `publish` | Runs in the **`release` environment**, so it waits for the owner. Downloads the draft, checks every asset against `SHA256SUMS`, publishes the npm package (below), makes the release public, then publishes `psanim` and `psanim-cli` to crates.io ([below](#cratesio)). For a release candidate it only checks the assets and makes the draft a public pre-release ([Release candidates](#release-candidates)). | `contents: write`, `id-token: write` (npm and crates.io trusted publishing; no candidate step asks for a token) |
@@ -193,6 +195,13 @@ The same, without the suffix: `scripts/release.sh X.Y.0` writes the
 `CHANGELOG.md` section (edit its wording in the pull request), the merge
 is tagged `vX.Y.0`, the owner approves. The release becomes "latest" and
 the site deploys from the tag.
+
+The first final release only: before approving it, while `publish` waits,
+the owner adds npm's trusted publisher and closes npm's other ways in
+([The npm package](#the-npm-package), "One-time setup", steps 4 and 5;
+the configuration expires unless it publishes within 2 days), and checks
+that crates.io's `CARGO_REGISTRY_TOKEN` has not expired
+([crates.io](#cratesio), "One-time setup", step 2).
 
 ### 5. Bring the release forward to main
 
@@ -373,7 +382,7 @@ declarations and a README. `scripts/build_npm.sh` stages it flat in
 `out/npm/package` (the files of `npm/` and `web/`, with the licences and
 PSCat's notices) and `--pack DIR` writes `DIR/<name>-X.Y.Z.tgz`. About
 7.6 MB packed and 17.7 MB unpacked (7.2 MiB and 16.9 MiB): `scripts/build_npm.sh
---no-build --pack` at `511e12d` (10 December 2026; Rust 1.100.1, Node 24,
+--no-build --pack DIR` at `511e12d` (10 December 2026; Rust 1.100.1, Node 24,
 npm 11.9 on macOS) wrote 7,561,596 bytes packed and 17,674,355 unpacked, 25
 files, and the `wasm-smoke` job on Linux 7,561,636 and 17,673,522 at
 `c9c8b1e`. No release's tarball has been measured: 0.2.0 shipped no npm
@@ -411,6 +420,10 @@ and the tarball is still on the release, installable with
 
 ### One-time setup (owner)
 
+Steps 1 to 3 can be done any time before the first final release; steps 4
+and 5 belong on the day of that release, because **a new trusted-publisher
+configuration expires unless its first publish succeeds within 2 days**.
+
 1. **An npm account with two-factor authentication** (and, for a scoped
    name, the organisation).
 2. **Bootstrap the package, once.** npm attaches a trusted publisher only to a
@@ -437,22 +450,45 @@ and the tarball is still on the release, installable with
    (Use the same `name` as `npm/package.json`.) npm may refuse a name too
    close to an existing package; if it does, that is the reason to choose the
    scoped name.
-3. **Add the trusted publisher**: npmjs.com, the package, Settings, Trusted
-   Publisher, GitHub Actions: organisation or user `PSCatLabs`, repository
-   `psanim`, workflow filename `release.yml`, environment `release`. Under
-   "Publishing access", choose "Require two-factor authentication and disallow
-   tokens", so the trusted publisher is the only way in.
-4. **Turn the npm stage on**, after the `release` environment exists (One-time
-   setup, step 1) and step 3 is done:
+3. **Turn the npm stage on**, after the `release` environment exists (One-time
+   setup, step 1):
 
    ```sh
    gh variable set NPM_PUBLISH_ENABLED --body true -R PSCatLabs/psanim
    ```
 
-The first final release after that publishes through the workflow, at the owner's
-approval of the `release` environment like everything else. Then check
-`npm view <name> dist-tags` (`latest` is the release; candidates never
-appear) and that the package's npm page shows the provenance badge.
+   This is safe ahead of step 4: a release candidate never reaches the npm
+   step, and a final release's `publish` job waits for the owner's approval.
+
+On the day of the first final release, once the `vX.Y.0` tag's run has
+built the draft and `publish` is waiting for approval, and before approving
+it:
+
+4. **Add the trusted publisher**: npmjs.com, the package, Settings, Trusted
+   Publisher, GitHub Actions: organisation or user `PSCatLabs`, repository
+   `psanim`, workflow filename `release.yml`, environment `release`. Under
+   **"Allowed actions (optional)"** tick direct `npm publish`: `npm stage
+   publish` is always allowed, and only it is unless this is ticked, but
+   `release.yml` runs `npm publish`. npm does not check the configuration
+   when it is saved; a mistake shows at the publish. `npm/package.json`'s
+   `repository.url` must name the repository exactly (it does:
+   `git+https://github.com/PSCatLabs/psanim.git`), and trusted publishing
+   needs npm 11.5.1 or newer on Node 22.14.0 or newer (`release.yml` uses
+   Node 24).
+5. **Close the other ways in**: on the same Settings page, under
+   "Publishing access", choose "Require two-factor authentication and
+   disallow tokens", so the trusted publisher is the only way in.
+
+Then approve the `release` environment: the release publishes through the
+workflow like everything else. Check `npm view <name> dist-tags` (`latest`
+is the release; candidates never appear) and that the package's npm page
+shows the provenance badge.
+
+If the npm step fails (an option not ticked, a field mistyped), it fails
+before the release goes public and before crates.io: fix the configuration
+and use "Re-run failed jobs" on the same run. If 2 days pass without a
+successful publish, the configuration has expired: add it again (step 4)
+and re-run.
 
 A bad npm version is never unpublished: `npm deprecate <name>@X.Y.Z "use
 X.Y.Z+1 (reason)"` and ship the fix as the next version, as for a release
@@ -554,11 +590,17 @@ environment, can read it.
 
 ### One-time setup (owner)
 
+Steps 1 to 3 can be done any time before the first final release; step 4
+is that release, and steps 5 and 6 follow it.
+
 1. **A crates.io account** (log in with GitHub at crates.io) with a
    verified email address; crates.io refuses a publish without one.
 2. **A token for the first publish.** crates.io, Account Settings, API
-   Tokens, New Token: name `psanim release bootstrap`, an expiry a few days
-   out, scope `publish-new` and `publish-update`, crates `psanim` and
+   Tokens, New Token: name `psanim release bootstrap`, an expiry date that
+   covers the planned day of the first final release with a few days to
+   spare (made before the first candidate, it must outlive the candidates
+   too; if the release slips past it, make a new token and set the secret
+   again), scope `publish-new` and `publish-update`, crates `psanim` and
    `psanim-cli` (the pattern `psanim*` would also match). Store it in the
    `release` environment, not as a repository secret:
 

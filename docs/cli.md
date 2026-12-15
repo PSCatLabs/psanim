@@ -24,7 +24,7 @@ working directory.
 | `voice` | Writes a built-in voice, the sound `sound` makes, to a WAV file; with no name, lists the voices ("`psanim voice`", below). |
 | `mcp` | Serves `check`, `sheet`, `frame`, `api` and render jobs as MCP tools on stdin and stdout, for agents; the plugin starts it (`plugin/README.md`, which lists the tools and the sandbox). `psanim mcp --help` lists its limits. |
 
-Every command takes `--json` for a machine-readable result on stdout.
+Every command except `mcp` (and `help`) takes `--json` for a machine-readable result on stdout.
 Errors are JSON too in that mode, with `"ok": false`. The result is
 written as the command ends, so a caller reads stdout as it comes, or
 sends it to a file: one that waits for psanim to exit before it reads a
