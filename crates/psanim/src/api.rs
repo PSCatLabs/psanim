@@ -926,7 +926,7 @@ pub const API: &[ApiEntry] = &[
         "space",
         "use",
         "/library  use  -",
-        "Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel /pkaudio /pkphysics /pkpachinko. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api --lib pkmotion` lists one's words.",
+        "Load one of psanim's libraries, once: /pkstage /pkmotion /pktype /pkdiagram /pkcode /pkchart /pkink /pkfigure /pkpixel /pkaudio /pkphysics /pkpachinko. Call it in setup, after `animation`. A library loads the ones it needs. `psanim api --libs` lists them; `psanim api pkmotion` lists one's words.",
     ),
     e(
         "story",

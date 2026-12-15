@@ -82,8 +82,13 @@ larger view a click opens, shows the seconds in amber.
 and no menu-bar item; `"desktop"` would put it below them, on the
 desktop. `Panel 0` draws the digits on nothing, so only the digits show,
 and `Unlit 0.1` draws the segments that are off as a faint hint (0 hides
-them). The other clocks in the catalog take the same parameters:
-`clock-analog`, `clock-ledsign`, `clock-morph`.
+them). The other clocks in the catalog, `clock-analog`, `clock-ledsign`
+and `clock-morph`, take `Signal`, `Theme` and `Panel` too, but not all
+of the rest: `clock-analog` has no `Seconds` or `Unlit` (its `Second`
+picks the second hand: `"tick"`, `"sweep"` or `"none"`), and in
+`clock-morph`, which has no unlit segments, `Unlit` dims the colons
+only with `Blink 1`. `psanim catalog NAME` prints one's source, its
+parameters at the top.
 
 ### A GitHub build light
 
@@ -311,7 +316,7 @@ a desktop window that is covered makes no sound.
 | `cwd` | For `command`: the folder to run it in. |
 | `url` | For `http`: the web address (http or https) to fetch JSON from. |
 | `path` | For `http`: which value in the JSON, such as `runs.0.conclusion` (a number picks from a list, counting from 0). |
-| `every` | Seconds between runs or fetches (default 60; 1 for `system`, which can go down to 0.25). |
+| `every` | Seconds between runs or fetches, or between looks at a `file` feed's file (default 60, at least 1; for `system` 1, at least 0.25; for `file` 0.5, at least 0.1; at most 86400). |
 | `timeout` | Seconds one run or fetch may take before it is stopped (default: `every`, between 1 and 30). |
 | `map` | Words to numbers: `{ "success": 0, "failure": 100 }` (below). |
 | `default` | The number for a word the map does not have. Without it, such a word is an error. |
@@ -323,7 +328,7 @@ a desktop window that is covered makes no sound.
 | `bands` | For `audio`: how many bars of frequencies (default 16, 1 to 64). |
 | `play` | For `audio` with a `file`: `false` keeps it silent (default `true`). |
 | `loop` | For `audio` with a `file`: `false` stops at its end (default `true`: it starts again). |
-| `record` | `true` keeps every reading with its time, so the widget can draw the recent past (a graph); `false` keeps only the latest. Default `true` for `system` and `audio`, `false` for the others. |
+| `record` | `true` keeps every reading with its time, so the widget can draw the recent past (a graph); `false` keeps only the latest. Default `true` for `system` and `audio`, `false` for the others. An `audio` feed is always recorded (`false` is an error); a `clock` or `file` feed never is (`true` is an error). |
 
 ## The feeds
 
@@ -432,7 +437,10 @@ the widget can draw a graph of the last minute. That only works if the
 widget's clock keeps counting, so such a widget gets `"time": "run"`
 whatever it asks for (the app says so in Terminal when it starts). To
 loop or hold a widget that reads a `system` feed, give each of those
-feeds `"record": false`; it then sees only the latest reading.
+feeds `"record": false`; it then sees only the latest reading. An
+`audio` feed is always recorded, and a `file` feed's events are stamped
+with the widget's clock, so a widget with either gets `"time": "run"`
+too.
 
 ## Settings for the app
 

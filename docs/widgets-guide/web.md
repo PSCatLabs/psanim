@@ -176,8 +176,8 @@ The page can listen for clicks on the element as on any other:
 document.getElementById("ci").addEventListener("click", () => console.log("clicked"));
 ```
 
-The widget cannot yet tell the page which part of its picture was
-clicked.
+To learn which part of the picture was pressed, listen for
+`psanim-hit` instead ("Telling the page what was pressed", below).
 
 ### 6. Time
 

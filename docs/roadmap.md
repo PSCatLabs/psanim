@@ -15,8 +15,9 @@ What psanim does not do today, stated plainly, and what would come next.
 - Layers are raster. `faded`, `blurred` and `glowing` work on pixels at
   output resolution, which is right for video and means there is no
   vector (SVG or PDF) export of a frame that uses them.
-- Video is 4:2:0 through ffmpeg. No alpha video, no
-  ProRes or image-sequence formats other than PNG.
+- MP4 and WebM are 4:2:0 through ffmpeg. Alpha video is `webm-alpha`,
+  `prores4444` or `ffv1`, opaque ProRes `prores` (`docs/cli.md`, "Alpha,
+  ProRes, APNG and WebP"). The only image sequence is PNG.
 - The canvas is at most 8000 pixels a side (PSCat's limit).
 
 **Model**

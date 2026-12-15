@@ -744,9 +744,11 @@ corner to tick at.
 | `whoosh` | `/Gain` `/Pitch` `/Length` `/Seed` | pink noise in two octaves around /Pitch (900 Hz) swelling for /Length (0.5 s), for something moving |
 
 The options are a JSON object with these keys, each a number: `Gain` 0
-to 1, `Pitch` and `From` 20 Hz up to just under half the rate (0.45 of
-it), `Length` 0.02 to 10 s, `Hold` 0 to 10 s (`Length` plus `Hold` at
-most 10), `Seed` a whole number 0 to 2147483647. `Pan` is accepted and
+to 1, `Pitch` and `From` 20 Hz to 20 kHz and below 0.45 of the sample
+rate (under 19,845 Hz at 44.1 kHz; at 48 kHz, 20 kHz is the limit; a
+`thud` starts at 1.8 × `Pitch`, which must be below 0.45 of the rate
+too, so its `Pitch` stays under 0.25 of it), `Length` 0.02 to 10 s,
+`Hold` 0 to 10 s (`Length` plus `Hold` at most 10), `Seed` a whole number 0 to 2147483647. `Pan` is accepted and
 ignored: where a sound sits is the host's mix. A key a voice does not read is ignored, whatever its
 value, so a host can pass a movie's options on as they are; a key not
 in that list, a value out of range for a key the voice reads, an
@@ -848,8 +850,8 @@ same file.
   A persistent movie's tick paints the frame at its own time, so its
   sound comes one tick sooner, `shown(F) + max(0, t + D - tick - tF)`
   with `tick` one tick (`1 / tick_rate`), as `render` places it (#475):
-  with frames drawn at the tick rate, on the frame it paints. The browser follows this (#477); the
-  macOS host plays it a tick later for now.
+  with frames drawn at the tick rate, on the frame it paints. The browser (#477) and the
+  macOS host follow this.
   The spacing between sounds is exact to the tick within one frame's
   batch. Across frames it moves with any jitter in when frames are
   shown, unless the host keeps a smoothed offset from movie time to its
