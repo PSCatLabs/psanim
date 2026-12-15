@@ -1,0 +1,109 @@
+% avatar.ps — a parametric avatar rig in PostScript.
+%
+% A character is a program. The rig is a parameter dict P that a
+% driver fills in once per frame from a metadata stream (visemes +
+% emotion targets); the character procedure reads P and draws.
+% Any character that honours the same parameters can be driven by
+% the same stream, so appearance is arbitrary and deterministic:
+% no image model, no GPU, identical frames on every machine.
+%
+% Parameters (all numbers):
+%   mouth   0..1    openness (viseme / speech envelope)
+%   smile  -1..1    frown .. smile (mouth curvature + corner lift)
+%   brow   -1..1    lowered/stern .. raised/curious
+%   lid     0..1    eyelid openness (blinks live here)
+%   gazeX  -1..1    gaze direction, horizontal
+%   gazeY  -1..1    gaze direction, vertical
+%   tilt    deg     head tilt
+%
+% The driver owns easing: visemes move fast (~60 ms), emotions
+% ease slowly (~350 ms). The character owns idle life: bob and
+% breathing are procedural, from `now`, so the avatar never freezes
+% between events.
+
+/P <<
+  /mouth 0 /smile 0.4 /brow 0 /lid 1 /gazeX 0 /gazeY 0 /tilt 0
+>> def
+
+% oval: r g b cx cy rx ry -> filled ellipse
+/oval {
+  /ry exch def /rx exch def /cy exch def /cx exch def
+  setrgbcolor
+  gsave cx cy translate rx ry scale 0 0 1 0 360 arc fill grestore
+} bind def
+
+% drawjolly: draw the character from P at time `now`.
+% Canvas is 1280x720, character centred on x=640.
+% Another character is another procedure with the same contract.
+/drawjolly {
+  /mouth P /mouth get def
+  /smile P /smile get def
+  /brow  P /brow  get def
+  /lid   P /lid   get def
+  /gx    P /gazeX get def
+  /gy    P /gazeY get def
+  /tilt  P /tilt  get def
+
+  % idle life: gentle bob + breathing, periodic in 4 s
+  /bob    now 90 mul sin 7 mul def
+  /breath now 90 mul sin 0.012 mul 1 add def
+
+  % halo behind the sitter
+  0.45 0.36 0.20 640 470 215 195 oval
+  % ground shadow
+  0.10 0.08 0.06 640 128 170 bob 0.8 mul sub 20 oval
+
+  gsave
+    640 320 translate breath breath scale tilt rotate -640 -320 translate
+    0 bob translate
+
+    % body and head: cream; face: pale
+    0.90 0.83 0.66 640 300 150 165 oval
+    0.91 0.84 0.67 640 480 128 118 oval
+    0.99 0.94 0.82 640 468 96 80 oval
+
+    % blush cheeks, warmer as the smile grows
+    0.95 0.62 smile 0.08 mul sub 0.58 smile 0.06 mul sub
+      548 452 18 11 oval
+    0.95 0.62 smile 0.08 mul sub 0.58 smile 0.06 mul sub
+      732 452 18 11 oval
+
+    % brows: height from brow, inner ends angle against it
+    0.35 0.27 0.18 setrgbcolor
+    7 setlinewidth 1 setlinecap
+    /by 534 brow 10 mul add def
+    /bang brow 9 mul def
+    newpath 584 by bang sub moveto 620 by bang add lineto stroke
+    newpath 696 by bang sub moveto 660 by bang add lineto stroke
+
+    % eyes: glossy black ovals, squashed by lid, shifted by gaze
+    /ex gx 7 mul def
+    /ey gy 5 mul def
+    0.05 0.05 0.06 602 ex add 500 ey add 13 18 lid mul oval
+    0.05 0.05 0.06 678 ex add 500 ey add 13 18 lid mul oval
+    lid 0.5 gt {
+      1 1 1 606 ex add 506 ey add 4 5 lid mul oval
+      1 1 1 682 ex add 506 ey add 4 5 lid mul oval
+    } if
+
+    % mouth: a lens whose depth is smile + openness.
+    % depth > 0 curves down (smile / open), depth < 0 bulges up
+    % (frown); corners lift with the smile; width follows both.
+    /mw 26 smile 8 mul add mouth 5 mul add def
+    /depth 5 smile 11 mul add mouth 34 mul add def
+    /lift smile 5 mul def
+    0.45 0.16 0.14 setrgbcolor
+    gsave
+      640 446 translate
+      newpath
+      mw neg lift moveto
+      mw -0.45 mul lift depth sub
+      mw 0.45 mul lift depth sub
+      mw lift curveto
+      mw 0.45 mul lift depth 0.22 mul sub
+      mw -0.45 mul lift depth 0.22 mul sub
+      mw neg lift curveto
+      closepath fill
+    grestore
+  grestore
+} bind def
