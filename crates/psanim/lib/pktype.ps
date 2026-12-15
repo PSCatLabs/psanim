@@ -1202,7 +1202,7 @@ end
 /.cr-draw {
   {
     dup 0 get /p eq {
-      gsave dup 3 get setalpha dup 1 get 1 index 2 get translate 4 get exec grestore
+      gsave dup 3 get setalpha dup 1 get 1 index 2 get translate 4 get .motiondepth? { grestore } .mguard grestore
     } {
       10 dict begin
         aload pop /dr-al exch def /dr-ink exch def /dr-role exch def /dr-size exch def

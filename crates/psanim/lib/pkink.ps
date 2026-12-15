@@ -21,8 +21,7 @@
   gsave
     setlinewidth 1 setlinecap 1 setlinejoin
     0 exch trimpath strokepath clip newpath
-    exec
-  grestore
+    .motiondepth? { grestore } .mguard grestore
   newpath
 } bind def
 % u0 u1 width proc revealband -     like revealalong, for the stretch of the
@@ -34,15 +33,14 @@
   gsave
     setlinewidth 0 setlinecap 1 setlinejoin
     trimpath strokepath clip newpath
-    exec
-  grestore
+    .motiondepth? { grestore } .mguard grestore
   newpath
 } bind def
 % n proc around -      run proc n times, turned evenly about the origin,
 %                      with the copy's index on the stack
 /.aroundstep {           % i n proc
   gsave 3 1 roll 1 index exch 360 exch div mul rotate   % proc i   (rotated i*360/n)
-  exch exec grestore
+  exch .motiondepth? { grestore } .mguard grestore
 } bind def
 /around {
   1 index 1 sub 0 exch 1 exch           % n proc 0 1 n-1
@@ -151,6 +149,11 @@
 % d k u pass .paintdraw -     draw stroke k as far as u (a soak: its pass)
 /.paintdraw {
   .paintsettle gsave
+  { .paintdrawn } .motiondepth? { grestore } .mguard grestore
+} bind def
+% d k u pass .paintdrawn -     .paintdraw's body, in its gsave: the guard
+%   closes what a failing /Path or /Paint left open, and the gsave
+/.paintdrawn {
   3 index /Kind get
   dup /soak eq { pop
     3 index exch .paintseed pop
@@ -177,7 +180,6 @@
       2 index -1 .paintseed pop .paintpaint pop pop
     } ifelse
   } ifelse } ifelse
-  grestore
 } bind def
 % plan n .paintunit -     lay unit n (a whole stroke, or a pass of a soak)
 /.paintunit {
@@ -220,9 +222,9 @@
     .paintease
     1 index /Kind get /along eq {
       gsave
-        1 index -1 .paintseed pop newpath 1 index 3 index .paintpath pop pop
-        pathpoint
-      grestore                                  % plan s d x y a
+        { 1 index -1 .paintseed pop newpath 1 index 3 index .paintpath pop pop
+          pathpoint }
+      .motiondepth? { grestore } .mguard grestore  % plan s d x y a
     } {
       1 index /Across get aload pop 1 index sub 3 -1 roll mul add
       1 index /Axis get /x eq { height 2 div 0 } { width 2 div exch 90 } ifelse

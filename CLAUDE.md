@@ -47,7 +47,11 @@ current state lives"). Never commit a status or handoff note.
   (pkphysics's step, which keeps no state between calls).
   `docs/vocabulary-design.md` says why they are shaped as they are.
   Library words that run a caller's procedure must not leave a
-  dictionary open around it.
+  dictionary open around it, nor leave their gsave or clip in force when
+  it fails under a `stopped`: run it through the prelude's `.mguard`
+  (`.motiondepth? { grestore } .mguard grestore`), and add the word to
+  `PROC_WORDS` in `tests/libraries.rs` (by hand for a procedure carried
+  in a dictionary, a skin or a stroke, which the API check cannot see).
 - **Fresh-agent runs** need a binary that does not change under them:
   copy `target/release/psanim` to `out/bin/psanim` and point them there.
 - **Docs are tested**: every `postscript` fence in `skills/` and `docs/`
