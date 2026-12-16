@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "psanim"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "pscat",
  "serde_json",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "psanim-cli"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "libc",
  "psanim",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "psanim-ffi"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "psanim",
  "psanim-ffi",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "psanim-wasm"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 dependencies = [
  "psanim",
  "serde_json",
