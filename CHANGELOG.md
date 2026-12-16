@@ -20,7 +20,7 @@ or issue to read for the detail.
   `<<`** (#75, #249). In 0.2.0 these were plain text. Now
   `--param 'Caption=[SALE] today'` and `--param Path=/tmp/a.png` exit 2
   with an error naming the fix, `--param Palette=/dusk` is the name
-  `/dusk`, and `--param '(Preview)'` loses its parentheses. To pass such
+  `/dusk`, and `--param 'Caption=(Preview)'` loses its parentheses. To pass such
   text, give it as a PostScript string, `--param 'Caption=([SALE] today)'`,
   or start it with another character. `docs/cli.md` ("Inputs") has the
   rule. Before 1.0 a minor release may change the CLI; this is the one
@@ -77,10 +77,12 @@ or issue to read for the detail.
 
 ### Widgets and hosts
 
-- The macOS host: desktop and floating widgets, a free-resize window that
-  passes its shape to the movie, a system feed (CPU, memory, network,
-  battery), hit regions, and sound out, with about 10x less CPU for a
-  menu-bar frame in a layer (#185, #203, #273, #344, #388, #476, #655).
+- The macOS host: a full-screen window for any widget, a free-resize window
+  that passes its shape to the movie, hit regions, and sound out, with
+  about 10x less CPU for a menu-bar frame in a layer (#273, #344, #388,
+  #476, #655).
+- An Eyes widget whose pupils follow the pointer anywhere, with
+  `pointerx`, `pointery` and `steadyfor` (#215, #250).
 - The browser: `<psanim-player>` and `<psanim-widget>` run a movie in a
   Worker with a time budget, play its sounds with Web Audio, report hits
   and give a screen reader the picture's words. A page can **export a movie
@@ -102,7 +104,9 @@ or issue to read for the detail.
 - `check` finds more: no-glyph text, text cut off, small type, blank
   frames at beat starts, where a keyframes key stops a motion dead,
   and the procedure that left operands on the stack (#18, #227, #442).
-  `bench --from/--to` times one stretch of a movie (#260).
+  `bench --from/--to` times one stretch of a movie (#260). `render
+  --poster` and `--contact-sheet` write a poster and a contact sheet in
+  the same run as the video (#403, #412).
 - `--param` also takes arrays, names and dictionaries, and JSON params
   (#75, #249). `api NAME --json` prints only what the name picks (#259).
 
@@ -113,8 +117,6 @@ or issue to read for the detail.
 - A sleeping ball in `pkphysics` falls when the ball under it goes
   (#699); the beat and onset rules count from the first reading that
   shows them (#682, #687, #693). The rest of #699 is for 0.4.0.
-- The Linux CLI is built against glibc 2.28 and run in Debian 10 and 12
-  before release (#245).
 
 ### Gallery, site and documentation
 
