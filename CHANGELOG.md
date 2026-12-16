@@ -8,267 +8,130 @@ section covers its candidates.
 
 ## [0.3.0] - 2026-12-16
 
-### Features and changes
+The 0.3 release is about sound, live visualizers and widgets. A movie can
+now make sound and listen to it, the engine ships a set of music
+visualizers, and the macOS host and the browser player run widgets for
+real. Everything below is a summary: each item names the pull request
+or issue to read for the detail.
 
-- pkphysics: a sleeping ball falls when the ball under it goes (#699) (#706)
-- Library words leave no gsave or clip in force when a caller's procedure fails (#700) (#707)
-- Browser export: list the formats that carry sound first (#696) (#697)
-- Error-safe time words, layer words, cachedlayer, within/fitted and at-rest motion bodies (#692) (#694)
-- Onsets timed from the start of their sound at any level; accents between readings count from the reading (#682) (#693)
-- Browser: export a movie to MP4 or WebM in the page with WebCodecs, sound included (#7) (#691)
-- pkmotion: /Vector motions without a box, error-safe motion bodies, a box per glyph for kinetic (#37, partial) (#690)
-- Beat rule: an accent counts from the first reading that shows it; a followed beat just after an onset counts there (#682) (#687)
-- Widgets: a looping movie announces each change once, and only the words that changed (#688) (#689)
-- macOS host: one cue cursor per widget, so a surface takeover plays no cue twice (#684) (#686)
-- Widgets: a screen reader gets the picture's name, the words it draws, and their changes (#78, partial) (#683)
-- Hosts play /Cues (web on the audio clock, macOS), sounds="map.json", render probes step-only map files (#194) (#680)
-- Visualizers' fixture: 100 rows a second, a silent lead-in, waveform banks at five places (#485 sound items) (#681)
-- macOS host: psanim-menubar.app so System Audio Recording asks; report an exactly silent system output (#677, #466) (#679)
-- Catalog: /titlecard (#81, partial) (#678)
-- cachedlayer in Heron and Evening Harbour: paintplan /Cache (about 10-16x faster) (#394) (#675)
-- /Cues in the declaration and render --sounds map.json (#194, first slice) (#676)
-- pkmotion: motions given their box move by a change of coordinates, in the drawing's own axes (#37, partial) (#672)
-- odometer: real motion blur along the wheel instead of the ghosted overlay (#82, partial) (#610)
-- morphpath: morph shapes with several contours (resampleeach; alignpath pairs contours) (#17) (#673)
-- Playlists: the week loops without a cut, /Continue for a repeated scene, a room's type floor (#83) (#671)
-- parallax: layers nearer or farther than the world under the camera (#15) (#669)
-- Soft and ragged edges: softclip, motion /feather, soft spotlight, soft wipes; Heron's wash fronts (#32) (#670)
-- Catalog: /dancers and /dashboard (#81, partial) (#667)
-- check: warn where a keyframes key stops a motion dead; /stop marks a meant stop (#227) (#665)
-- Abyss polish: a swishing tail, VICTORY until the bounty lands, the bounty from behind the king, wide-open Kraken eyes, the level panel off the pins (#536) (#666)
-- pipeline: failure cross and skipped state; chat: typing header, words fit a widening bubble, fade under the header (#660, partial) (#663)
-- build_gallery: a piece sets its GIF palette with "% Gif: colors=N dither=NAME" (#559) (#664)
-- browser_smoke.mjs: print each check's start and result as it happens (#661) (#662)
-- Hit regions: a press tells the movie as hit.NAME; the macOS host asks psanim_hits (#655, partial) (#657)
-- Browser smoke: the cold sound check runs nothing of Playwright's before its click; sound waits counted in beats past stalls; flush before exit (#649) (#659)
-- pipeline /Layout /vertical; chat: no tail flash on grow-in, header follows the visible dots (#82, partial) (#658)
-- chat: group chats, per-person read receipts, edits, deletes and photo cards (#82, partial) (#656)
-- Hit regions: hitregion, Movie::hits_at, psanim_hits, and psanim-hit from <psanim-widget> (#78, partial) (#653)
-- Pachinko reviewer polish: a white-hot hit glow, Abyss's labels on lit shells, START's plate over the payout (#652) (#654)
-- Pachinko polish: a menu-bar cabinet, Abyss's copper lamps, pocket labels at 1x, a soft hit glow (#362) (#651)
-- Ink: colour against beats as loud, clean dried hues, no specks after a quiet passage, fewer dark stacks (#566, partial) (#650)
-- Browser smoke: nothing of Playwright's in the page before the sound check's click (#645) (#648)
-- Ship It: RELEASE spinner idles until the deploy; success pulse fades before the dashboard (#560, partial) (#647)
-- psanim mcp: a texts argument for text signals, as render --text NAME=VALUE (#643) (#644)
-- ledmatrix /Lower: c four rows, beside the new o (#641) (#642)
-- Voice corners after #628: chime's smooth attack; the mixers fade a voice that gives way, and stop (#637) (#640)
-- Text signals from the command line: --text NAME=VALUE, and name$ text columns in --signals CSVs (#564) (#638)
-- ledmatrix /Lower: redraw a, e, o and k in the 5-row lower case (#557) (#639)
-- Drop the *.ps diff attribute: GitHub ignores it and diffs .ps as binary by extension (#488) (#636)
-- Voice corners after #622: tone's ramps, a smooth end ramp, the macOS mixer's volume glide (#628) (#633)
-- Encode: MP4 converts to BT.709 explicitly; two atomic.rs tests drain child output (#631) (#632)
-- Voices after #569: /Seed in the OSC message; a seeded click or pluck no louder than seed 0 (#625) (#627)
-- WebM colour tags, MCP start_render no_sounds, --json readers drain (#629) (#630)
-- mix test from #569 passes the new stop argument (main red after #623) (#626)
-- glide: smooth attack, swell and release, so no ramp corner ticks (#622) (#624)
-- Render mix follow-ups: Ctrl-C during the decode and mix, render --no-sounds, BT.709 primaries and transfer tags (#576) (#623)
-- Voices: /Seed for the noise voices; a high pluck documented as a burst (#569) (#621)
-- Two timing-sensitive tests: FIFO Ctrl-C checks where it landed, check ignores the slow-preamble warning (#617) (#620)
-- bars /Ease (grow evenly with a barcues glide); barcues never cues before its bar (#583) (#619)
-- macOS sound: pause an idle engine, remember Mute Sound, start sound before feeds (#580) (#618)
-- Flaky FIFO Ctrl-C render test: wait for the encoder, not 1.5 s from psanim's start (#614) (#616)
-- Web sound: the AudioContext made within the first gesture while the scripts load; a volume attribute (#579) (#615)
-- weektime follow-ups: freeze Date in the clock tests, the macOS host sets weektime, signage README (#611) (#613)
-- check: compose nested motions' placements per string; a new page device forgets where motions moved text (#596) (#609)
-- <psanim-player> sets clock and weektime; <psanim-widget> sets weektime too (#78, partial) (#608)
-- render: ffmpeg in a Job Object on Windows, so a launcher's real ffmpeg dies too; record the declined #495 items (#606)
-- tunnel menu bar at 1x: no edge bars, no moire inner rings (#584) (#604)
-- Catalog options: dotmatrix prints a terminal session and /FeedOut, chat /Font (#82, partial) (#603)
-- render: GIF palette and dither options, lossless FFV1, sound in ProRes/FFV1, more start_render formats (#24) (#602)
-- mcp on Windows: refuse a call whose child cannot be put in a Job Object (#585) (#598)
-- Make a_closed_stdout_ends_the_run_quietly deterministic (#594) (#597)
-- check: /TypeFloor by spans of seconds; text a motion moves is judged where it is placed (#447, partial) (#591)
-- ci.yml and release.yml read the toolchain pin; PR film reuse confirmed (#454) (#592)
-- Tunnel past 2:1: laid out as a 2:1 panel as wide, top and bottom cut off, so the rings reach the sides (#435) (#590)
-- Pachinko page plays the machines' sounds; session films unmuted; macOS pachinko examples sound (#586) (#589)
-- Visualizers: pin bars' showcase caption clear of its words; #485 findings (#485, partial) (#588)
-- Re-measure scope's label and the widgets.md bench table over the #482 fixture (#558) (#587)
-- Flaky Windows mcp time-limit test: retry with a longer limit when it fires before ffmpeg is seen (#572) (#582)
-- Sound out: OSC out from the macOS host, every sound as a timetagged /psanim/sound bundle (#478) (#581)
-- Sound out: pkpachinko's sounds and a bar chart you can hear (barcues) (#479) (#578)
-- Sound out in the page: <psanim-widget sound> plays a widget's sounds with Web Audio (#477) (#575)
-- Sound out: the live host places a sound by render's rule (#476) (#577)
-- macOS host: sound out, a widget plays its movie's sounds (#476) (#574)
-- Sound out: render mixes the sounds a movie's step makes; psanim voice (#475) (#573)
-- Showcase: one caption rule for every solo; harmonograph, tunnel, ink and fade-out label fixes (#450) (#570)
-- Sound out: a `sound` word for a simulation's step, drained by every host (#473) (#562)
-- unitscale: the current unit in blur and glow radius units (#77) (#568)
-- Built-in voices: one deterministic synth for render and every host (#474) (#561)
-- Ink: colour each bloom against the 15 beats before it, so drum-heavy music still varies (#483) (#565)
-- Text signals: textsignal, psanim_set_text, setText (#427, plumbing) (#556)
-- Visualizer fixture: the kick is a bass drum, so the quiet passage keeps its bass (#467) (#482)
-- Mark *.ps as diffable (#488): did not fix GitHub's binary diff in tests; owner decision (#489)
-- render --format: webm-alpha, prores4444, prores, apng, webp (#24, partial) (#554)
-- Ship It / Builds Passed: /Times on testdots and progress, per-stage pipeline times, chip timing, no dashboard overlap (#222) (#550)
-- Catalog options: fire /Color /Outline, terminal /PowerOff, crawl /End, ledmatrix /Lower /Overflow (#82) (#553)
-- ci-rerun: wait for job conclusions, rerun the no-Ubuntu-apt-sources failure, a second rerun for starved jobs (#551) (#552)
-- cellsteps: charge from the operands alone, so a budget passes or fails the same frames in any order (#93) (#544)
-- pets: ease into and out of the parade's linked line instead of snapping (#540) (#543)
-- Browser engine: build with wasm SIMD (7-18% off a pachinko frame); profile, tray and #363's target as measured (#465) (#542)
-- render: --format for an -o with no extension (/dev/null); one Ctrl-C ends a render whose ffmpeg waits (#539) (#541)
-- pets: the parade closes up and turns at the stage's edges instead of walking off them (#530) (#538)
-- Atomic output follow-ups (#495): Ctrl-C stops a FIFO write, the partly-moved sequence message, SIGHUP and Windows Ctrl-Break tests (#537)
-- Abyss polish: a legible king's name, the Kraken's arms off the pins, a rise clear of confetti, bosses that sway (#532) (#534)
-- Visualizers polish from the #519 reviews: tunnel loudness and kick, neon's return, lasers dot, showcase cuts; --quick sees first frames (#530) (#533)
-- Abyss: the next king rises soon after a win; a distinct level-2 boss (the Kraken); Abyss on the site and in the macOS examples (#391) (#526)
-- pkaudio: a sound at the first reading is an onset beat; audiopattern counts from the first beat; the 30 ms accent wait stays (#519) (#525)
-- Starfall: a launch whip, a comet of stardust behind a fast ball (#390) (#524)
-- scope: the gain label holds with hysteresis, so a steady passage keeps one label (#518) (#522)
-- Compare renders: a manual workflow that builds base and head and runs compare_renders.sh over shards (#501) (#521)
-- check: look around clip and beat starts near a beat start and near the range's ends (#512) (#520)
-- compare_renders.sh: a failing catalog listing FAILS the element, not "absent" (#513) (#517)
-- Widget fill passes its box's shape as Aspect on resize; visualizer page fills its stage; tunnel centred past 2:1 (#435, partial) (#516)
-- CLI Ctrl-C and staged outputs: Windows retry, stdin read, FIFO frame (#510) (#514)
-- Monitor gaps: widen an earlier gap for a feed that is silent across it (#511) (#515)
-- waterfall and ridgelines: outer columns, brighter labels, a calmer birth (#468, partial) (#508)
-- check: look around reel clip starts, ignore text a window cuts before the edge; dotmatrix panel labels at 12 (#447) (#507)
-- engine_id.py: string-aware test-module cut, comment-free self-hash, stop on a CLI build script (#454) (#505)
-- Browser CI follow-ups (#462): pin Node, the Playwright pin procedure, more browsers (#503)
-- Agent visualizer second pass: settled stops, a check-mark cue, timeline lanes (#427) (#504)
-- compare_renders.sh: --quick, --stop-after, --decode-limit, --diff-dir; menu-bar views, host widgets, catalog elements; % Signals: in widgets (#452) (#499)
-- Monitor: draw the readings before a gap as their own part (#411) (#500)
-- CLI: Ctrl-C stops a render cleanly, PNG sequences staged whole, outputs flushed before the rename (#449) (#497)
-- check: typing between samples moves; wasm-smoke asserts a size budget and the docs' size (#458) (#496)
-- Fresh: IS blurs out as NOTHING undraws, never left alone (#433) (#494)
-- Sleep: the analog and morphing clocks draw only while they move (signalclamp) (#420) (#492)
-- Chalk Proof: hatching without corner stubs, ghost loop clear of the result box (#424) (#486)
-- work-issue skill: mark scripts/pr_merge.sh and other pscat-only scripts as pscat's (#410) (#487)
-- Tunnel panel eases in from the rest over 0.3 s; twiddle's drowsy eyes over 0.3 s (#471) (#484)
-- Visualizers: bars, scope and synthwave polish (#438) (#481)
-- Spike #201: cue sounds and data sonification, a demo and the design for sound out (#480)
-- ridgelines and waterfall: the #429 follow-ups (birth, composition, frame 0; 64 columns, ruler, edge) (#461) (#472)
-- Tunnel panel full from the first sound, no ring swap on return; twiddle's drowsy eyes ease in (#432) (#470)
-- macOS host: the audio feed hears what the Mac plays ("source": "output"), via a Core Audio process tap; spike write-up (#199) (#469)
-- Pachinko in Chrome: frame time with 30 balls, scripts/bench_chrome.mjs (#392) (#464)
-- Visualizers: scope's label holds at a quiet flip on the grid; bars' name at the top in the showcase; stale docs (#438) (#463)
-- check: printing by a component's setup is not the preamble printing; Turing makes its instances once (#90) (#459)
-- Visualizers: ridgelines without its title and with tapered ridge ends; waterfall's rows at 1/24 s (#429) (#455)
-- Browser build: smoke-test the pk libraries in wasm, playground examples, size recorded (#41) (#451)
-- scripts/compare_renders.sh: every film and widget, two binaries, frame by frame (#434) (#437)
-- CLI: write -o outputs atomically (temp file beside the target, then rename) (#441) (#446)
-- check: warn on no-glyph text, text cut off, small type, blank frames at beat starts; declare intended crops and miniatures (#442)
-- Visualizers fill any screen shape: showcase, harmonograph, orrery, ink and fractal (#387) (#440)
-- Visualizers: synthwave's stars behind the mountains, bars' caps and level label, scope's steady gain label (#430) (#436)
-- macOS desktop: a free-resize window passes its shape to visualizers as Aspect (#388) (#431)
-- Motion blur: the source box holds the kernel's whole reach below a third of a pixel (#418) (#426)
-- Visualizers: tunnel panel holds its own rings through the quiet; twiddle's menu-bar eyes close over the hold; z timing comment (#384) (#428)
-- Visualizers: synthwave's edge strokes, scope's flat trace, bars' unexplained dot (#385) (#425)
-- Agent visualizer: Claude Code agents starting and finishing, from hooks (#177, first pass) (#423)
-- Windows: C smoke test, Job Object for MCP cancel, symlink-free build, launcher tests (#393) (#421)
-- Sleep follow-ups: clocks sleep between visible changes, coarse scopes, exact reads, spare pages (#181) (#422)
-- Chalk Proof: Q.E.D. mark, grainy hatching inside the lines, straight tilted square (#396) (#419)
-- pkaudio: audiorise rises from the moment the sound restarts, for any d (#383) (#416)
-- macOS host: gaps after a lock, reading timestamps, a time limit on system readings, fmtrate, 32-bit network counters (#186) (#414)
-- cachedlayer: check which dictionaries are on the stack, not only how many; say check's timings are uncached (#395) (#413)
-- Browser smoke test for the player in real browsers; Safari 27.2 run (#6) (#409)
-- Re-copy the work-issue and sdlcify skills from PSCat 416b9341; ci-ok in CLAUDE.md and pitfalls (#240) (#408)
-- pktype: displayed formulas as run terms ([/tex ...]), run lists in showin/placetext/fitface/node, Quadratic Formula film (#31) (#280)
-- macOS host: a non-template menu-bar frame in a layer, about 10x less CPU (#273) (#401)
-- cellsteps: a render's threads share the generations' checkpoints; a cold seek over the cap says so (#94) (#400)
-- cachedlayer: a stroke's raster kept across frames; Chalk Proof about 8x faster (#171) (#382)
-- Visualizers fill any screen shape: /Aspect and pkaudio's vizsize; the Mac full screen and the browser page pass the screen's (#352) (#380)
-- pkpachinko: a skinnable pachinko toolkit; Starfall rebuilt on it; Abyss, a second game (#363) (#379)
-- Visualizers: orrery swell lifted by bandgains and a calmer drift; ridgelines without a hop at the quiet (#329) (#378)
-- pkaudio: windphase and audiorise words; no step at audioquiet in scope, goniometer, tunnel and twiddle menu bars (#351) (#377)
-- Depend on PSCat 0.8.0 from crates.io (folds in #187): PNGs without text chunks, pixel-face UTF-8 warning, packageable psanim crate (#374)
-- Plugin for Claude Code and Codex: psanim mcp server, the skill, marketplaces (#370) (#375)
-- Publish the browser engine as an npm package: psanim (#205) (#373)
-- Visualizers: a showcase that plays them all; place /After /run; per-component audio rules (#365) (#366)
-- Pachinko polish: brass nails in a designed layout, amber glow, payouts from the pocket, longer finale, fuller tray, hammer, labels (#362) (#364)
-- Pachinko widget on pkphysics: launch knob, pins, 3-reel slot, jackpot pour (#311) (#361)
-- Engine: a settled step sleeps (stepsettled); run-mode checkpoints past the duration are bounded (#358) (#360)
-- pkphysics: sensor pockets, pocket entry tested along each move, worldremove and worldpocketclear (#359)
-- pkphysics: balls that bounce off pins and walls, rest and drop into pockets (a native step, worlds in step state) (#354)
-- Browser audio: widgets on one file: URL share its element and decode, whatever the band count (#346) (#355)
-- Visualizers full screen in the browser: a page with a picker and a song (#308) (#350)
-- Visualizers: tunnel drops rings from before a silence, lasers rise on return, motion eases to a stop at audioquiet (#345) (#349)
-- Engine: placing a still component is not a read of the clock, so a widget that places one sleeps (#319) (#348)
-- signalat: read a signal at a given movie time (#340) (#347)
-- Visualizer: fractal, Julia sets and mandalas morphing with the music (#298) (#339)
-- pkaudio: no beat where nothing sounds; heldbetween, audiorule, producer tempo, beat read summary (#330) (#342)
-- macOS host: a full-screen window for any widget, with a capped render size (#309) (#344)
-- Widgets listen in the browser: an audio feed from the microphone, a file or a page's element (#198) (#343)
-- Visualizer polish: bars on beats, lasers fade out, ridgelines taper, orrery comets arc (#329) (#341)
-- Visualizer: ink, each beat drops a bloom that spreads, feathers and dries (#303) (#338)
-- Visualizer: neon, a word in neon tubes that plays the music (#306) (#337)
-- Visualizer: fire, the Doom fire fed by the spectrum and every beat (#294) (#336)
-- Visualizer: pets, twiddle's troupe of six cartoon animals dancing (#296) (#334)
-- pkaudio: bandgains lift the quiet bands; spectrum and ridgelines adopt it (#328) (#335)
-- Visualizer: orrery, the bands as planets (#304) (#331)
-- Visualizer: murmuration, a flock that breathes with the music (#305) (#333)
-- Visualizer: starfield, warp speed set by the energy and kicked by beats (#295) (#332)
-- pkaudio: audiophase, audiotempo, audiobeattime, quietsince; the visualizers move to them (#315, part 2) (#327)
-- Audio contract: onsets by spectral flux; pkaudio's beats follow the tempo (#315, part 1) (#326)
-- Visualizer: spectrum, cava-style bars with gravity, held caps and a reflection (#290) (#324)
-- Visualizer: waterfall, a spectrogram falling down the screen (#293) (#323)
-- Visualizer: harmonograph, a pendulum figure tuned by the music (#307) (#325)
-- Visualizer: ridgelines, the spectrum's recent past as stacked ridges (#302) (#322)
-- Visualizer: goniometer, a stereo phase scope (#292) (#321)
-- Visualizer: scope, an oscilloscope with a phosphor glow (#291) (#320)
-- Visualizer: Twiddle, the gallery film's mascot, dancing live (#297) (#317)
-- Audio contract: waveform banks audio.wave.l/r (scope, goniometer) (#318)
-- Visualizer: synthwave, an outrun horizon (#300) (#316)
-- Visualizer: tunnel, a warp tunnel of rings (#301) (#314)
-- Visualizer: lasers, a club laser show (#299) (#313)
-- Visualizers: foundation (folder, fixture, run script, pkaudio) (#312)
-- Files loaded with run bind none of psanim's operators: mathkit's \sqrt bar is full length (#283) (#284)
-- Engine: a frame stopped by its budget no longer breaks the frames after it (#276) (#278)
-- Widgets user guide: four pages on the docs site (Mac, config, web, writing your own) (#204) (#275)
-- macOS host: where a menu-bar frame's time goes (AppKit's status-item replicant), with the measurements (#273) (#274)
-- pkmotion: a moving layer stays inside the clip it began under (#233) (#266)
-- macOS host: an audio feed (microphone or file) to the audio contract, and visualizer.ps (#176) (#272)
-- macOS host: lock the positions file around read-merge-write so two hosts keep each other's changes (#232) (#270)
-- Trailer: square cut framed closer with legible captions, the hook fits, a dip into Huzzah; readtext names itself on a wrong operand (#268)
-- check: name the procedure that left operands on the stack (#18) (#264)
-- Browser player in a Worker, with a time budget and printed output (#6) (#263)
-- Trailer: a source beat, a watercolour beside its whole program (and readtext) (#262)
-- bench: --from and --to time one stretch of a movie (#260)
-- Audio contract: signal names, bands and scale, signalbank, one bank call per host API, live bounds, fixture (#190) (#261)
-- Eyes widget: pupils follow the pointer anywhere, blinks, 8 styles; pointerx/pointery and steadyfor (#215) (#250)
-- Catalog fire and spinner pick their style from a fixed list; a host's name is never run (#253) (#257)
-- api NAME --json prints only what the name picks, not the whole vocabulary (#259)
-- CLI: a closed stdout ends the run quietly (exit 141) instead of panicking (#256)
-- render --audio: mux a soundtrack into MP4 and WebM; Fresh gets a generated beat (#191) (#251)
-- Array, name and dictionary parameters from the host: --param literals, JSON params (#75) (#249)
-- components.md: drive the worked example's test dots from the screen, not their own clock (#221) (#248)
+### Breaking
 
-### Gallery and site
+- **`--param` reads a literal when the value starts with `[`, `/`, `(` or
+  `<<`** (#75, #249). In 0.2.0 these were plain text. Now
+  `--param 'Caption=[SALE] today'` and `--param Path=/tmp/a.png` exit 2
+  with an error naming the fix, `--param Palette=/dusk` is the name
+  `/dusk`, and `--param '(Preview)'` loses its parentheses. To pass such
+  text, give it as a PostScript string, `--param 'Caption=([SALE] today)'`,
+  or start it with another character. `docs/cli.md` ("Inputs") has the
+  rule. Before 1.0 a minor release may change the CLI; this is the one
+  intended break.
 
-- Gallery: port the second gallery's hand-built helpers to the words added after them (#548)
-- Gallery cache: key each film by the compiled-in sources it read (#506) (#509)
-- Gallery: check beside a one-threaded film's render; --sweep lifts the beat look's time limit (#417) (#502)
-- Pages: pin the Rust toolchain to SDLC.md's, so a new stable doesn't re-render every film (#456)
-- Pages: a finer engine id, an allowlist of what can reach a film (#151) (#448)
-- Pages: widgets/ starts a Pages build; showcase names a centred solo under its picture; docs (#443) (#444)
-- Gallery: poster and contact sheet in the video's run (render --poster, --contact-sheet) (#403) (#412)
-- Pages: render the films on up to four runners at once (#151) (#399)
-- Site: a playable pachinko page, the signage film at lunchtime with every scene's code, Cloudflare Web Analytics on every page (#367, #368, #369) (#372)
-- Site: Visualizers in the top nav; stop tracking __pycache__; visualizers page cap rises again (#353) (#356)
-- Pages: render gallery films side by side and publish per-film render times (#151, part 1) (#255)
+### Sound
 
-### Documentation
+- **Sound out.** A `sound` word lets a simulation's step make sounds;
+  `psanim voice` and the built-in voices are one deterministic synth for
+  render and every host. `render` mixes them into MP4, WebM, ProRes and
+  FFV1 (`--no-sounds` to leave them out), and `/Cues` in the declaration
+  plus `render --sounds map.json` places sounds by a map file (#473-#479,
+  #561, #573-#581, #194).
+- **Sound in** (the audio contract): signals, bands and waveform banks, onsets
+  by spectral flux, tempo-following beats, `pkaudio` words for phase,
+  tempo and quiet. The macOS host listens to a microphone, a file or what
+  the Mac plays (a Core Audio process tap, `psanim-menubar.app`); the
+  browser listens to the microphone, a file or a page's element (#176,
+  #190, #198, #199, #315, #343, #469, #679).
+- `render --audio` muxes a soundtrack into MP4 and WebM (#191).
+- Text signals: `--text NAME=VALUE`, `name$` columns in `--signals` CSVs,
+  `textsignal`, `psanim_set_text` and `setText` (#427, #564, #638, #643).
 
-- Docs: 11 claims from the 0.3.0 review; npm trusted publisher on release day (#709, #702) (#712)
-- Docs: record the Safari 27.2 and Firefox 162.0 runs of the browser smoke (#6) (#593)
-- Docs: measured wasm and npm sizes; neon's buzz waits 2 s after a silence (#498, #530) (#535)
-- Docs site: long inline code wraps at phone width, so no page scrolls sideways (#277) (#279)
+### Visualizers
+
+- A showcase of live, music-driven visualizers that fill any screen
+  shape: scope, goniometer, spectrum, waterfall, ridgelines, harmonograph,
+  synthwave, tunnel, lasers, starfield, murmuration, orrery, fire, neon,
+  ink, pets, Twiddle, fractal, and an agent visualizer for Claude Code
+  hooks (#287, #290-#307, #423). Run them full screen on the Mac or in
+  the browser page with a picker (#309, #344, #350).
+- **Pachinko.** `pkphysics` (balls, pins, walls, pockets, a native step) and
+  `pkpachinko`, a skinnable toolkit with two games, Starfall and Abyss
+  (#311, #354, #359, #363, #379, #391, #699).
+
+### Libraries and the language
+
+- `pkmotion`: motions given their box, `/Vector` motions without one,
+  error-safe motion bodies, `softclip`, `/feather` and soft wipes, a
+  moving layer stays inside its clip, parallax, `morphpath` for shapes
+  with several contours (#15, #17, #32, #37, #233).
+- `cachedlayer` keeps a stroke's raster across frames (Chalk Proof about
+  8x faster, Heron and Evening Harbour 10-16x), and the engine sleeps when
+  a settled step or a still component repeats frames (#171, #358, #394).
+- `pktype` displayed formulas, `unitscale`, `signalat`, `odometer` motion
+  blur along the wheel, playlists that loop without a cut (#31, #77, #83,
+  #340).
+- New catalog entries and options: `/titlecard`, `/dancers`, `/dashboard`,
+  chat with group chats and read receipts, `pipeline`, `ledmatrix` lower
+  case, `dotmatrix`, `fire`, `terminal`, `crawl` (#81, #82).
+- Library words leave no `gsave` or clip open when a caller's procedure
+  fails (#700). Files loaded with `run` bind none of psanim's operators
+  (#283).
+
+### Widgets and hosts
+
+- The macOS host: desktop and floating widgets, a free-resize window that
+  passes its shape to the movie, a system feed (CPU, memory, network,
+  battery), hit regions, and sound out, with about 10x less CPU for a
+  menu-bar frame in a layer (#185, #203, #273, #344, #388, #476, #655).
+- The browser: `<psanim-player>` and `<psanim-widget>` run a movie in a
+  Worker with a time budget, play its sounds with Web Audio, report hits
+  and give a screen reader the picture's words. A page can **export a movie
+  to MP4 or WebM with WebCodecs, sound included**, listing the formats
+  that carry sound first (#6, #7, #78, #263, #575, #691, #697).
+- `psanim mcp` and a plugin for Claude Code and Codex (#370, #375).
+- The browser engine is an npm package, `psanim`, and the CLI and
+  library are crates, `psanim` and `psanim-cli`, both built on PSCat
+  0.8.0 from crates.io (#4, #205, #374).
+
+### Command line
+
+- `render --format` gains `webm-alpha`, `prores4444`, `prores`, `apng`
+  and `webp`; GIF palette and dither options; lossless FFV1; BT.709
+  colour tags (#24, #554, #602, #623).
+- Outputs are written atomically (a temporary file beside the target,
+  then a rename), Ctrl-C stops a render cleanly and a closed stdout ends
+  the run quietly with exit 141 (#256, #441, #449, #497).
+- `check` finds more: no-glyph text, text cut off, small type, blank
+  frames at beat starts, where a keyframes key stops a motion dead,
+  and the procedure that left operands on the stack (#18, #227, #442).
+  `bench --from/--to` times one stretch of a movie (#260).
+- `--param` also takes arrays, names and dictionaries, and JSON params
+  (#75, #249). `api NAME --json` prints only what the name picks (#259).
+
+### Fixes
+
+- A frame stopped by its budget no longer breaks the frames after it
+  (#276); PNGs carry no text chunks (#374).
+- A sleeping ball in `pkphysics` falls when the ball under it goes
+  (#699); the beat and onset rules count from the first reading that
+  shows them (#682, #687, #693). The rest of #699 is for 0.4.0.
+- The Linux CLI is built against glibc 2.28 and run in Debian 10 and 12
+  before release (#245).
+
+### Gallery, site and documentation
+
+- The docs site has a widgets user guide (the Mac, configuration, the web,
+  writing your own), a Visualizers page, a playable pachinko page and a
+  gallery that renders films side by side with per-film times (#151,
+  #204, #353, #367).
+- The browser player was run in Safari 27.2 and Firefox 162.0 (#6, #593).
 
 ### Build, CI and release
 
-- CI installs: mend a runner with no Ubuntu apt sources before the retry (#567) (#571)
-- CI: time-limit and retry the Playwright browser install; ci-rerun reruns a timed-out install once (#547) (#549)
-- CI: run the test binaries side by side with cargo-nextest (#528) (#531)
-- CI: cache_hygiene.py fails on a failed delete; apt ffmpeg under a time limit with one retry (#527) (#529)
-- CI: rerun a run once when a job never got a runner; prune dead cache entries; measurements (#237) (#523)
-- CI: key push runs by commit SHA so a merge's run is never replaced (#490) (#493)
-- CI: test the playground's library examples natively and in headless Chromium (#457) (#460)
-- CI: msrv job checks the workspace on the declared rust-version (#244) (#415)
-- Release policy: STABILITY.md and release candidates as in PSCat (no registry publish for -rc) (#402) (#404)
-- CI: one aggregate required check, ci-ok, as in PSCat (#397) (#398)
-- CI: clippy and the test suite on macOS and Windows; fix the ffmpeg 9.1 AAC hang and Windows paths (#2) (#381)
-- Release: publish psanim and psanim-cli to crates.io from the tag workflow; STABILITY.md, README install (#4) (#376)
-- CI: run the wasm smoke test in a path-filtered wasm-smoke job (#252) (#269)
-- Release: build the Linux CLI against glibc 2.28 and run it in Debian 10 and 12 (#245)
+- One required check, `ci-ok`; clippy and tests on macOS and Windows; a
+  `msrv` job; a wasm smoke test; render comparisons between two binaries
+  (#244, #252, #381, #397, #437).
+- Releases follow `docs/RELEASING.md`: release candidates, `STABILITY.md`,
+  and publication to crates.io and npm from the tag workflow (#4, #376,
+  #402).
 
 ## [0.2.0] - 2026-12-04
 
