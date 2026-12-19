@@ -223,17 +223,26 @@ simulation's `sound`) are the widget's: the player does not play them.
 `exportVideo` does not use the soundtrack or the signals yet: it renders
 the movie with no signals and its own sounds only.
 
-`web/test/player-audio.html` is a page to see and hear it: a click track
-and its signals, both made in the page, a picture that flashes on each
-click, and a cue between the first two clicks. `scripts/browser_smoke.mjs`
-drives it in Playwright's Chromium (CI's) with a trusted click on play:
-`autoplay` waits for the button; after it the film's time and the
-sound's `currentTime`, read together every 40 ms, stay within 0.06 s,
-through a scrub to the middle, a play from there and two loops; a sound
-at double speed takes the film with it; the signals reach the frames;
-and the cue plays each loop. Headless Chromium plays nothing aloud, so
-that the picture and the sound are together to the ear is a person's
-check, not yet made.
+`web/test/player-audio.html` is a page to see and hear it: a click track,
+its signals and a cue's file, all made in the page, a picture that
+flashes on each click, and two cues each loop, a built-in chime and a
+file from the `sounds` map. `scripts/browser_smoke.mjs` drives it on the
+page's thread and in a Worker, with a trusted click on play: `autoplay`
+waits for the button; after it the film's time and the sound's
+`currentTime`, read together every 40 ms, stay within 0.06 s, and the
+frame drawn (its bar, read off the canvas) within 0.15 s of the sound,
+through a scrub to the middle, a play from there and two loops; both cues
+play each loop and none is dropped; the signals reach the frames; the
+film follows the sound at double speed and holds when the sound element
+is paused under it. On 19 December 2026 it passed in Playwright 1.65.2's
+headless Chromium 159 and WebKit 27.2 on a Mac. The frame drawn trailed
+the sound by about 2 ms on the page's thread and 31 ms in a Worker
+(Chromium; in WebKit only on the page's thread, since it gives the page
+no pixels of a Worker's canvas), and Playwright's WebKit played on at
+its own rate whatever `playbackRate` said. CI runs it in Chromium (its
+WebKit step runs the playground only); it was not run in Firefox or
+Safari. Headless browsers play nothing aloud, so whether the picture and
+the sound are together to the ear is a person's check, not yet made.
 
 ## Saving a video
 

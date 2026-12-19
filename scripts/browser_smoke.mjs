@@ -1742,6 +1742,7 @@ async function playerAudioChecks(browser, url, browserName, thread) {
       return `${s.round} loops, ${r.n} readings apart by at most ${(r.worst * 1000).toFixed(1)} ms${drawnNote(r)}; ${played} cues played, none dropped`;
     });
     await step("the film follows the sound at another rate, and waits when the sound is paused under it; pause stops both", async () => {
+      let sped = true;
       const r = await page.evaluate(async () => {
         const { player } = window.playerAudio;
         const a = player.audioElement;
@@ -1760,7 +1761,11 @@ async function playerAudioChecks(browser, url, browserName, thread) {
         await a.play();
         return { rate, held };
       });
-      ok(Math.abs(r.rate.film - r.rate.sound) < 0.06 && Math.abs(r.rate.sound - r.rate.wall) > 0.2,
+      // Playwright's WebKit plays on at its own rate, whatever playbackRate
+      // says: there the film is still held to the sound, and the pause
+      // below is what shows the film follows it.
+      sped = Math.abs(r.rate.sound - r.rate.wall) > 0.2;
+      ok(Math.abs(r.rate.film - r.rate.sound) < 0.06 && (sped || browserName !== "chromium"),
         `film moved ${r.rate.film.toFixed(3)} s, sound ${r.rate.sound.toFixed(3)} s, in ${r.rate.wall.toFixed(3)} s at double speed`);
       ok(r.held.playing && Math.abs(r.held.moved) < 0.01, `with the sound paused under it the film moved ${r.held.moved.toFixed(3)} s`);
       await page.click("psanim-player .play");   // now the pause button
@@ -1768,7 +1773,8 @@ async function playerAudioChecks(browser, url, browserName, thread) {
       await page.waitForTimeout(300);
       const b = await state();
       ok(!b.playing && b.paused && b.time === a.time && Math.abs(b.sound - a.sound) < 0.01, `after pause: ${JSON.stringify(a)} then ${JSON.stringify(b)}`);
-      return `at double speed ${r.rate.film.toFixed(2)} s of film and ${r.rate.sound.toFixed(2)} s of sound in ${r.rate.wall.toFixed(2)} s; ` +
+      return `at double speed ${r.rate.film.toFixed(2)} s of film and ${r.rate.sound.toFixed(2)} s of sound in ${r.rate.wall.toFixed(2)} s` +
+        `${sped ? "" : " (this browser's sound kept its own rate: another rate NOT VERIFIED here)"}; ` +
         `the sound paused under it, the film held; paused at ${b.time.toFixed(3)} s`;
     });
     if (problems.length) out.push({ name: name("no errors in the page"), ok: false, note: problems.join(" | ") });
