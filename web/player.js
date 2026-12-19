@@ -493,8 +493,11 @@ export class PsAnimPlayer extends HTMLElement {
       const u = this.round * meta.duration + at;
       let from = u;
       let step = this.lastU != null && u > this.lastU ? u - this.lastU : 0;
-      // The first frame since play or a seek takes from where it started.
-      if (this.lastU == null && this.playFrom != null && u >= this.playFrom && u - this.playFrom < 0.5) {
+      // The first frame since play or a seek takes from where it started,
+      // unless it came later than CueSchedule's stale limit (0.25 s): then,
+      // as for any late frame, from its own time (Codex, PR #718: from
+      // further back the next frame took the same cues again).
+      if (this.lastU == null && this.playFrom != null && u >= this.playFrom && u - this.playFrom <= 0.25) {
         from = this.playFrom;
         step = u - from + 1 / meta.fps;
       }

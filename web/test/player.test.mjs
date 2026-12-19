@@ -566,3 +566,28 @@ test("signals changed while the engine opens: it opens again with them (Codex, P
     env.holds = undefined;
   }
 });
+
+test("the cues from where play starts are taken once, a first frame early or late (Codex, PR #718)", async () => {
+  const { SoundOut } = await import("../sound-out.js");
+  for (const [first, cueAt] of [[16, 0], [300, 0.32]]) {
+    const { p, worker } = await player();
+    p.meta = { ...p.meta, fps: 30, cues: [{ t: cueAt, name: "tick", opts: {} }] };
+    const out = new SoundOut();
+    Object.defineProperty(out, "running", { get: () => true });
+    const played = [];
+    out.request = () => null;
+    out.playCues = (cues) => played.push(...cues.map((c) => c.at));
+    p.soundOut = out;
+    p.play();
+    tickAfter(first);
+    await settle();
+    tickAfter(16);
+    await settle();
+    tickAfter(16);
+    await settle();
+    assert.ok(worker.frames.length >= 3);
+    assert.deepEqual(played, [cueAt], `first frame ${first} ms after play`);
+    p.pause();
+    p.soundOut = null;
+  }
+});
