@@ -396,6 +396,15 @@ jobs:
           # to npm (`publish` skips and refuses it).
           tag=latest
           case "$VERSION" in *-*) tag=next ;; esac
+          # After a release, main carries the released version until the
+          # next one is cut, and npm refuses a dry run over a published
+          # version. Off a tag, that is expected: say so and skip. On a
+          # tag it stays an error.
+          if [ "$GITHUB_REF_TYPE" != tag ] &&
+             [ "$(npm view "psanim@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "::notice::psanim@$VERSION is already on npm; the dry run is for a version not yet published, so it is skipped off a tag"
+            exit 0
+          fi
           # ./ on the path: npm reads `dir/file.tgz` as GitHub owner/repo.
           npm publish --dry-run --access public --tag "$tag" ./npm-pack/*.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
