@@ -400,9 +400,10 @@ jobs:
           # next one is cut, and npm refuses a dry run over a published
           # version. Off a tag, that is expected: say so and skip. On a
           # tag it stays an error.
+          name=$(node -p 'require("./npm/package.json").name')
           if [ "$GITHUB_REF_TYPE" != tag ] &&
-             [ "$(npm view "psanim@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
-            echo "::notice::psanim@$VERSION is already on npm; the dry run is for a version not yet published, so it is skipped off a tag"
+             [ "$(npm view "$name@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "::notice::$name@$VERSION is already on npm; the dry run is for a version not yet published, so it is skipped off a tag"
             exit 0
           fi
           # ./ on the path: npm reads `dir/file.tgz` as GitHub owner/repo.
