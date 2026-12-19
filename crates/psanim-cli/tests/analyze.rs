@@ -250,13 +250,7 @@ fn bad_options_are_usage_errors() {
     // to it.
     let alias = d.join("sub").join("..").join("x.wav");
     std::fs::create_dir_all(d.join("sub")).unwrap();
-    let mut aliases = vec![alias];
-    #[cfg(unix)]
-    {
-        let link = d.join("link.csv");
-        std::os::unix::fs::symlink(&wav, &link).unwrap();
-        aliases.push(link);
-    }
+    let aliases: Vec<PathBuf> = std::iter::once(alias).chain(link_to(&wav, &d)).collect();
     for a in &aliases {
         let (code, _, err) = run(
             &cache,
@@ -300,6 +294,21 @@ fn bad_options_are_usage_errors() {
     assert_eq!(v["output"], d.join("x.csv").to_str().unwrap());
     assert_eq!(v["decoder"], "wav");
     assert!(d.join("x.csv").is_file());
+}
+
+/// A symbolic link to `file` in `dir`, where links are made (Unix).
+fn link_to(file: &Path, dir: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        let link = dir.join("link.csv");
+        std::os::unix::fs::symlink(file, &link).unwrap();
+        Some(link)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, dir);
+        None
+    }
 }
 
 /// What a movie reads at `at` with `args`: the onsets so far and the level.
