@@ -168,6 +168,7 @@ export class PsAnimPlayer extends HTMLElement {
     this.audioWarned = false;
     this.round = 0;          // the loops played since the movie opened: the cues' unwrapped clock
     this.lastU = null;       // the unwrapped time of the last frame asked for while playing
+    this.cueGeneration = 0;  // moves on when the cues start afresh: a frame's cues from before are dropped
     this.signalsLoad = null; // the `signals` fetch: a promise of { text } or { error }
     this.signalsRequest = 0;
     this.soundOut = null;    // the cues' sound out (sound-out.js), with `sound` or `audio`
@@ -335,12 +336,13 @@ export class PsAnimPlayer extends HTMLElement {
     if (this.inflight) this.#dropDriver();
     let opening = null;
     let driver = null;
+    let pending = null;
     try {
       // The `signals` file first: the movie opens with them (its setup may
       // read them), or not at all.
       // A newer `signals` while it waited is waited for in its place.
       let signals = null;
-      let pending = this.signalsLoad;
+      pending = this.signalsLoad;
       while (pending) {
         const r = await pending;
         if (generation !== this.generation) return;
@@ -380,6 +382,13 @@ export class PsAnimPlayer extends HTMLElement {
       const opened = await guard(opening, driver, this.#timeout(), "opening the movie", "the player");
       if (this.inflight === opening) this.inflight = null;
       if (generation !== this.generation) return;
+      // `signals` changed while the engine opened (Codex, PR #718): open
+      // again with the new ones (a play asked for carries over).
+      if (this.signalsLoad !== pending) {
+        this.opening = null;
+        this.#open();
+        return;
+      }
       this.meta = opened.meta;
       this.canvas.style.aspectRatio = `${this.meta.pixel_width} / ${this.meta.pixel_height}`;
       this.#label();
@@ -485,6 +494,7 @@ export class PsAnimPlayer extends HTMLElement {
       cues = out.takeCues(meta.cues, meta.duration, u, Math.max(1 / meta.fps, Math.min(step, 0.5)), this.#loops());
     }
     const sound = out?.request(this.soundEpoch, cues) ?? null;
+    const cueGeneration = this.cueGeneration;
     const frame = driver.frame(at, signals, [], null, [], sound);
     this.inflight = frame;
     guard(frame, driver, this.#timeout(), `the frame at ${at.toFixed(2)} s`, "the player")
@@ -495,7 +505,7 @@ export class PsAnimPlayer extends HTMLElement {
         if (generation !== this.generation) return false;
         // The cues it took, each at its own time against the clock as it
         // is now (a slow frame does not put them late against the sound).
-        if (cues && out === this.soundOut && this.playing) {
+        if (cues && out === this.soundOut && this.playing && cueGeneration === this.cueGeneration) {
           out.playCues(cues, { position: this.round * meta.duration + this.time });
         }
         if (!r.slept) {
@@ -543,6 +553,11 @@ export class PsAnimPlayer extends HTMLElement {
   seek(time) {
     this.time = Math.max(0, Math.min(time, this.meta?.duration ?? 0));
     this.#forgetCues();   // the cues skipped over are not played
+    if (this.playing) {
+      // Nor those already scheduled from where it was (Codex, PR #718).
+      this.#silence();
+      this.#gesture();
+    }
     if (this.audio && this.#audioTo(this.time) && this.playing) this.#audioPlay();
     if (this.stopped) this.#open();   // the request waits for the open
     return this.#request();
@@ -665,13 +680,7 @@ export class PsAnimPlayer extends HTMLElement {
     this.playAfterOpen = false;
     this.audio?.pause();
     this.#forgetCues();
-    // The cues already scheduled stop with it (the sound out fades out and
-    // lets the context go); play starts it again, and the engine sends the
-    // voices again for the new epoch.
-    if (this.soundOut?.running) {
-      this.soundOut.stop();
-      this.soundEpoch++;
-    }
+    this.#silence();   // the cues already scheduled stop with it
     this.#icon();
   }
 
@@ -689,7 +698,17 @@ export class PsAnimPlayer extends HTMLElement {
    * new movie (sound-out.js CueSchedule). */
   #forgetCues() {
     this.lastU = null;
+    this.cueGeneration++;
     this.soundOut?.cueSchedule?.reset();
+  }
+
+  /** Stop the cues already scheduled (the sound out fades out and lets
+   * the context go); the next play or seek starts it again, and the engine
+   * sends the voices again for the new epoch. */
+  #silence() {
+    if (!this.soundOut?.running) return;
+    this.soundOut.stop();
+    this.soundEpoch++;
   }
 
   // The soundtrack (`audio`).

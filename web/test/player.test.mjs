@@ -541,3 +541,28 @@ test("signals changed while the open waits: it opens with the newest, once (#197
   assert.equal(env.workers.length, before + 1);
   assert.deepEqual(worker.opens.map((o) => o.signals), ["t,level\n0,9\n"]);
 });
+
+test("signals changed while the engine opens: it opens again with them (Codex, PR #718)", async () => {
+  env.now = 0;
+  env.meta = { duration: 4, fps: 10, loop: false, mode: "pure", width: 100, height: 50, pixel_width: 100, pixel_height: 50 };
+  env.fetches.set("one.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,1\n" }));
+  env.fetches.set("two.csv", () => ({ ok: true, status: 200, text: async () => "t,level\n0,2\n" }));
+  env.holds = (d) => d.type === "open";
+  try {
+    const p = new PsAnimPlayer();
+    p.setAttribute("signals", "one.csv");
+    const before = env.workers.length;
+    p.source = "% a movie";
+    await until(() => env.workers.length > before && env.workers.at(-1).held.length === 1, "the open is under way");
+    const worker = env.workers.at(-1);
+    p.setAttribute("signals", "two.csv");
+    await settle();
+    env.holds = () => false;
+    worker.holds = () => false;
+    worker.release();
+    await until(() => p.meta && worker.opens.length === 2, "opened again");
+    assert.deepEqual(worker.opens.map((o) => o.signals), ["t,level\n0,1\n", "t,level\n0,2\n"]);
+  } finally {
+    env.holds = undefined;
+  }
+});
