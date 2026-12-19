@@ -35,7 +35,8 @@ COPY = ["scripts/engine_id.py", "scripts/build_gallery.sh", "Cargo.toml", "Cargo
         "crates/psanim/lib", "crates/psanim/catalog", "widgets/visualizers",
         "crates/psanim-cli/Cargo.toml", "crates/psanim-cli/src",
         # The other members' manifests: the script reads which packages are members.
-        "crates/psanim-wasm/Cargo.toml", "crates/psanim-ffi/Cargo.toml"]
+        "crates/psanim-wasm/Cargo.toml", "crates/psanim-ffi/Cargo.toml",
+        "hosts/linux/Cargo.toml"]
 FILMS = {"sign": ["catalog:dotmatrix", "lib:pkpixel"], "camp": ["catalog:fire"]}
 OUTPUTS = ["{n}.mp4", "poster.png", "sheet.png", "info.json", "check.json", "render.json", "{n}.ps"]
 
