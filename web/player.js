@@ -23,6 +23,32 @@
 //   alt      the picture's name for a screen reader, instead of the movie's
 //            /Title (which names it otherwise, its /Description describing
 //            it); alt="" marks it decorative
+//   audio    URL of the film's soundtrack, a file the browser's <audio>
+//            plays (player.audioElement). Its clock drives the film: the
+//            time drawn is the sound's currentTime, so a sound that waits
+//            to load, or plays faster, takes the picture with it; past
+//            the sound's end (a sound shorter than the film) the frame
+//            clock carries the film on. Play, pause, a seek, the scrubber
+//            and a loop's return move both. No autoplay with it (the
+//            `autoplay` attribute is passed over): the play button starts
+//            both, as the browsers' autoplay rule wants. Not
+//            <psanim-widget>'s `audio`, which listens to a sound for
+//            signals: here the movie hears it through `signals`.
+//   signals  URL of a signals CSV (what `psanim render --signals` reads and
+//            `psanim analyze` writes): its signals and events, read at
+//            movie time, the setup included. The movie opens once it has
+//            them; one that cannot be fetched or read is the player's
+//            error. Changed, the movie opens again with the new ones.
+//   sound    play the movie's /Cues (sounds at times it declares, #194)
+//            with Web Audio, each at its own time, again at each loop:
+//            the built-in voices, or the files of the `sounds` map. On
+//            with `audio` too. The play button starts it; while paused, or
+//            scrubbing, no cue plays.
+//   sounds   the URL of a sound map (JSON, the shape `psanim render
+//            --sounds` takes: a name to a file, or to { "file", "gain" }),
+//            fetched relative to the page, its files relative to the map;
+//            as <psanim-widget>'s. Loaded, it replaces the `sounds`
+//            property; removed, it empties it.
 //
 // The element renders with the real engine, compiled to WebAssembly: the
 // frame on screen is computed at the time on the scrubber. One frame is
@@ -59,10 +85,26 @@
 //              (canvas units, y up; mousedown 0 or 1)
 // The wall clock moves on only in the frames it draws: playing, every
 // animation frame; paused, a clock shows the time of the last seek or draw.
+//
+// Sound (with `audio`, `sound` or `sounds`)
+//   player.audioElement  the soundtrack's <audio> element (not in the
+//              page), or null without `audio`: its volume, say, is the
+//              page's to set
+//   player.sounds = { name: URL | { file, gain } }  the cues' sound files
+//              (`sounds` above)
+//   player.soundStats  what the cues' sound out has done (as
+//              <psanim-widget>'s), or null while it is off
 
 import { PsAnim, PsAnimError } from "./psanim.js";
 import { compiled, timedOut, guard, newDriver } from "./drivers.js";
-import { clockSignals } from "./widget-core.js";
+import { clockSignals, resumePageContext, soundMapFrom } from "./widget-core.js";
+
+/** sound-out.js, loaded when a player gets `sound` or `audio`. */
+let soundModule = null;
+function soundOuts() {
+  soundModule ??= import("./sound-out.js");
+  return soundModule;
+}
 
 const css = `
 :host { display: block; position: relative; background: #0b0d12; color: #e8e6df;
@@ -82,7 +124,7 @@ input[type=range] { flex: 1; accent-color: #ffc94d; min-width: 60px; }
 `;
 
 export class PsAnimPlayer extends HTMLElement {
-  static observedAttributes = ["src", "alt"];
+  static observedAttributes = ["src", "alt", "audio", "signals", "sound", "sounds"];
 
   /** The formats exportVideo can make in this browser: "mp4", "webm",
    * both, or none ([] where there is no WebCodecs); those whose sound the
@@ -122,6 +164,18 @@ export class PsAnimPlayer extends HTMLElement {
     this.inflight = null;    // the open or frame the engine is on, if any
     this.waiting = [];       // draw requests for the next frame
     this.stopped = false;    // a timeout stopped the engine: a seek, play or source starts another
+    this.audio = null;       // the soundtrack's <audio> (the `audio` attribute)
+    this.audioWarned = false;
+    this.round = 0;          // the loops played since the movie opened: the cues' unwrapped clock
+    this.lastU = null;       // the unwrapped time of the last frame asked for while playing
+    this.signalsLoad = null; // the `signals` fetch: a promise of { text } or { error }
+    this.signalsRequest = 0;
+    this.soundOut = null;    // the cues' sound out (sound-out.js), with `sound` or `audio`
+    this.soundFiles = {};    // the `sounds` property
+    this.soundMapRequest = 0;
+    this.soundEpoch = 0;     // which voices the page holds (widget-core.js voicesFor)
+    this.soundDriver = null; // the engine those voices came from
+    this.soundWant = 0;      // which turning on is current
 
     this.playButton.addEventListener("click", () => (this.playing ? this.pause() : this.play()));
     this.slider.addEventListener("input", () => {
@@ -161,6 +215,14 @@ export class PsAnimPlayer extends HTMLElement {
       this.#label();
       return;
     }
+    if (name === "audio") {
+      this.#setAudio(value);
+      this.#soundCheck();
+      return;
+    }
+    if (name === "sound") return this.#soundCheck();
+    if (name === "sounds") return this.#loadSoundMap(value);
+    if (name === "signals") return this.#loadSignals(value);
     if (name === "src" && value) {
       // A later src or source supersedes this fetch: only the newest
       // request may load its movie, whatever order the responses come in.
@@ -177,6 +239,7 @@ export class PsAnimPlayer extends HTMLElement {
   }
 
   connectedCallback() {
+    this.#soundCheck();
     // Moved in the document: disconnect stopped the engine, so open again
     // (the time is kept).
     if (!this.driver && this._source != null && this.opening == null) this.#open();
@@ -184,6 +247,7 @@ export class PsAnimPlayer extends HTMLElement {
 
   disconnectedCallback() {
     this.pause();
+    this.#soundOff();
     ++this.generation;   // an open still under way must not finish detached
     this.opening = null;
     this.#dropDriver();
@@ -252,7 +316,7 @@ export class PsAnimPlayer extends HTMLElement {
     // Detached (a src fetch that came back after removal, or a program set
     // before the element is put in a page): connectedCallback opens it.
     if (!this.isConnected) {
-      if (fromSource && this.hasAttribute("autoplay")) this.playAfterOpen = true;
+      if (fromSource && this.#autoplays()) this.playAfterOpen = true;
       return;
     }
     const generation = ++this.generation;
@@ -261,16 +325,27 @@ export class PsAnimPlayer extends HTMLElement {
     // timeout or a move in the document (which would only meet the same
     // slow frame again).
     // Kept on the element so that a pause while it opens cancels it.
-    this.playAfterOpen = this.playing || this.playAfterOpen || (fromSource && this.hasAttribute("autoplay"));
+    this.playAfterOpen = this.playing || this.playAfterOpen || (fromSource && this.#autoplays());
     this.stopped = false;
     // No frames while it opens: one asked for now is drawn after the open,
     // at the new movie's time.
     this.opening = generation;
     this.playing = false;
+    this.audio?.pause();   // the soundtrack waits for the film (play() after the open starts both)
     if (this.inflight) this.#dropDriver();
     let opening = null;
     let driver = null;
     try {
+      // The `signals` file first: the movie opens with them (its setup may
+      // read them), or not at all.
+      let signals = null;
+      const pending = this.signalsLoad;
+      if (pending) {
+        const r = await pending;
+        if (generation !== this.generation) return;
+        if (r.error) throw r.error;
+        signals = r.text;
+      }
       if (!this.driver) {
         const url = this.getAttribute("wasm") ?? new URL("psanim.wasm", import.meta.url).href;
         const module = await compiled(url);
@@ -293,7 +368,7 @@ export class PsAnimPlayer extends HTMLElement {
       // Fit the element: at most one device pixel per CSS pixel times dpr.
       const dpr = Math.min(devicePixelRatio || 1, 2);
       opening = driver.open({
-        text, scale: scale > 0 ? scale : null, want: (this.clientWidth || 0) * dpr, maxScale: dpr,
+        text, scale: scale > 0 ? scale : null, want: (this.clientWidth || 0) * dpr, maxScale: dpr, signals,
       });
       this.inflight = opening;
       const opened = await guard(opening, driver, this.#timeout(), "opening the movie", "the player");
@@ -304,6 +379,8 @@ export class PsAnimPlayer extends HTMLElement {
       this.#label();
       this.err.textContent = "";
       this.time = Math.min(this.time, this.meta.duration);
+      this.round = 0;
+      this.#forgetCues();
       this.opening = null;
       this.dispatchEvent(new CustomEvent("psanim-load", { detail: this.meta }));
       this.#printed(opened.printed, "setup");
@@ -383,11 +460,38 @@ export class PsAnimPlayer extends HTMLElement {
       ...clockSignals(),
       ["mousex", this.pointer.x], ["mousey", this.pointer.y], ["mousedown", this.pointer.down],
     ];
-    const frame = driver.frame(at, signals, []);
+    // Playing, with sound on: the movie's cues due before the next frame
+    // (sound-out.js CueSchedule), on the unwrapped clock (a loop's rounds
+    // end to end, so each round plays them again). The interval is the
+    // step since the last frame asked for (a slow movie's frames come
+    // further apart), at least one frame and at most half a second.
+    const out = this.soundOut;
+    if (out && this.soundDriver !== driver) {
+      out.clearVoices();   // a new engine sends the voices again
+      this.soundEpoch++;
+      this.soundDriver = driver;
+    }
+    let cues = null;
+    if (out && this.playing && meta.cues?.length) {
+      const u = this.round * meta.duration + at;
+      const step = this.lastU != null && u > this.lastU ? u - this.lastU : 0;
+      this.lastU = u;
+      cues = out.takeCues(meta.cues, meta.duration, u, Math.max(1 / meta.fps, Math.min(step, 0.5)), this.#loops());
+    }
+    const sound = out?.request(this.soundEpoch, cues) ?? null;
+    const frame = driver.frame(at, signals, [], null, [], sound);
     this.inflight = frame;
     guard(frame, driver, this.#timeout(), `the frame at ${at.toFixed(2)} s`, "the player")
       .then((r) => {
+        // The voices first, whatever became of the frame: the engine counts
+        // them as sent.
+        if (r.voices && out === this.soundOut && r.voices.epoch === this.soundEpoch) out.addVoices(r.voices);
         if (generation !== this.generation) return false;
+        // The cues it took, each at its own time against the clock as it
+        // is now (a slow frame does not put them late against the sound).
+        if (cues && out === this.soundOut && this.playing) {
+          out.playCues(cues, { position: this.round * meta.duration + this.time });
+        }
         if (!r.slept) {
           this.frameMs = r.ms;
           this.err.textContent = "";
@@ -432,6 +536,8 @@ export class PsAnimPlayer extends HTMLElement {
    * timeout this starts a new engine and draws the time once it is open. */
   seek(time) {
     this.time = Math.max(0, Math.min(time, this.meta?.duration ?? 0));
+    this.#forgetCues();   // the cues skipped over are not played
+    if (this.audio && this.#audioTo(this.time) && this.playing) this.#audioPlay();
     if (this.stopped) this.#open();   // the request waits for the open
     return this.#request();
   }
@@ -501,6 +607,9 @@ export class PsAnimPlayer extends HTMLElement {
 
   play() {
     if (this.playing) return;
+    // Called from a click (the play button, or the page's own): the sound
+    // may start now, as the browsers' autoplay rule wants.
+    this.#gesture();
     if (this.stopped) {
       this.playAfterOpen = true;
       this.#open();
@@ -510,15 +619,26 @@ export class PsAnimPlayer extends HTMLElement {
     if (this.time >= this.meta.duration - 1e-3) this.time = 0;
     this.playing = true;
     this.#icon();
+    this.#forgetCues();
+    if (this.audio && this.#audioTo(this.time)) this.#audioPlay();
     this.lastTick = performance.now();
     const loop = (this.loop = (this.loop ?? 0) + 1);
     const tick = (now) => {
       if (!this.playing || loop !== this.loop) return;
-      this.time += (now - this.lastTick) / 1000;
+      const a = this.audio;
+      if (a && this.#audioDrives()) {
+        // The soundtrack's clock is the film's.
+        this.time = a.currentTime;
+      } else {
+        this.time += (now - this.lastTick) / 1000;
+      }
       this.lastTick = now;
       if (this.time >= this.meta.duration) {
-        if (this.hasAttribute("loop") || this.meta.loop) {
+        if (this.#loops()) {
           this.time %= this.meta.duration;
+          this.round++;
+          // The sound goes round with it (or, past its end, plays again).
+          if (a && this.#audioTo(this.time)) this.#audioPlay();
         } else {
           this.time = this.meta.duration;
           this.#request();
@@ -537,7 +657,218 @@ export class PsAnimPlayer extends HTMLElement {
   pause() {
     this.playing = false;
     this.playAfterOpen = false;
+    this.audio?.pause();
+    this.#forgetCues();
     this.#icon();
+  }
+
+  /** Whether the movie goes round at its end. */
+  #loops() {
+    return this.hasAttribute("loop") || !!this.meta?.loop;
+  }
+
+  /** `autoplay`, unless a soundtrack waits for the play button. */
+  #autoplays() {
+    return this.hasAttribute("autoplay") && !this.hasAttribute("audio");
+  }
+
+  /** The cues start afresh from the next frame: after a seek, a pause, a
+   * new movie (sound-out.js CueSchedule). */
+  #forgetCues() {
+    this.lastU = null;
+    this.soundOut?.cueSchedule?.reset();
+  }
+
+  // The soundtrack (`audio`).
+
+  #setAudio(value) {
+    const old = this.audio;
+    if (old) {
+      if (this.playing) this.pause();
+      old.pause();
+      old.removeAttribute("src");
+      try { old.load(); } catch { /* nothing to drop */ }
+      this.audio = null;
+    }
+    if (!value) return;
+    const a = document.createElement("audio");
+    a.preload = "auto";
+    try { a.src = new URL(value, document.baseURI).href; } catch { a.src = value; }
+    this.audio = a;
+    this.audioWarned = false;
+    a.addEventListener("error", () => this.#audioWarn(`cannot play ${value}: ${a.error?.message || `media error ${a.error?.code}`}`));
+  }
+
+  /** The soundtrack's length in seconds (Infinity until it is known). */
+  #audioLength() {
+    const d = this.audio?.duration;
+    return Number.isFinite(d) ? d : Infinity;
+  }
+
+  /** Whether the soundtrack's clock is the film's now: it plays (or waits
+   * to), has not ended, and the film is not past its end. */
+  #audioDrives() {
+    const a = this.audio;
+    return !!a && !a.error && !a.ended && this.time < this.#audioLength();
+  }
+
+  /** Put the soundtrack at film time `t`; false when the sound has no `t`
+   * (past its end: the frame clock carries the film there) or failed. */
+  #audioTo(t) {
+    const a = this.audio;
+    if (!a || a.error) return false;
+    const len = this.#audioLength();
+    if (t >= len) {
+      a.pause();
+      return false;
+    }
+    if (a.ended || Math.abs(a.currentTime - t) > 0.005) a.currentTime = t;
+    return true;
+  }
+
+  #audioPlay() {
+    const a = this.audio;
+    let p;
+    try {
+      p = a.play();
+    } catch (e) {
+      p = Promise.reject(e);
+    }
+    Promise.resolve(p).catch((e) => {
+      if (a !== this.audio) return;
+      // Refused without a gesture: the film waits for the play button too.
+      if (e?.name === "NotAllowedError") {
+        if (this.playing) this.pause();
+        this.#audioWarn("the browser starts the sound only from a click: press play");
+      } else if (e?.name !== "AbortError") {
+        this.#audioWarn(`cannot play ${this.getAttribute("audio")}: ${e?.message ?? e}`);
+      }
+    });
+  }
+
+  #audioWarn(message) {
+    if (this.audioWarned) return;
+    this.audioWarned = true;
+    console.warn(`psanim-player: ${message}`);
+  }
+
+  // The signals file (`signals`).
+
+  /** Fetch the `signals` file; the movie opens again with it (an open
+   * waits for it). Only the newest request counts. */
+  #loadSignals(value) {
+    const request = ++this.signalsRequest;
+    if (!value) {
+      this.signalsLoad = null;
+    } else {
+      let url = value;
+      try { url = new URL(value, document.baseURI).href; } catch { /* as given */ }
+      this.signalsLoad = fetch(url)
+        .then((r) => {
+          if (!r.ok) throw new Error(`cannot fetch the signals ${value}: ${r.status}`);
+          return r.text();
+        })
+        .then((text) => ({ text }), (e) => ({ error: e instanceof Error ? e : new Error(String(e)) }));
+    }
+    const load = this.signalsLoad;
+    Promise.resolve(load).then(() => {
+      // An open under way waits for this one itself.
+      if (request !== this.signalsRequest || this._source == null || this.opening != null || !this.isConnected) return;
+      this.#open();
+    });
+  }
+
+  // The cues' sound (`sound`, `sounds`; on with `audio`).
+
+  #soundWanted() {
+    return this.hasAttribute("sound") || this.hasAttribute("audio");
+  }
+
+  #soundCheck() {
+    if (this.#soundWanted() && this.isConnected) this.#soundOn();
+    else this.#soundOff();
+  }
+
+  #soundOn() {
+    if (this.soundOut) return;
+    const want = ++this.soundWant;
+    soundOuts().then(({ SoundOut }) => {
+      if (want !== this.soundWant || this.soundOut || !this.isConnected || !this.#soundWanted()) return;
+      this.soundOut = new SoundOut({ warn: (m) => console.warn(m.replace(/^psanim-widget/, "psanim-player")) });
+      this.soundOut.setFiles(this.soundFiles);
+      this.soundEpoch++;
+      this.soundDriver = null;
+      if (this.playing) this.#gesture();
+    }).catch((e) => console.warn(`psanim-player: no sound: ${e?.message ?? e}`));
+  }
+
+  #soundOff() {
+    this.soundWant++;
+    this.soundOut?.stop();
+    this.soundOut = null;
+  }
+
+  /** From the play button (a user gesture): let the page's sound run. */
+  #gesture() {
+    if (!this.#soundWanted()) return;
+    resumePageContext();
+    try {
+      if (this.soundOut && !this.soundOut.running) this.soundOut.start();
+    } catch (e) {
+      console.warn(`psanim-player: no sound: ${e?.message ?? e}`);   // no Web Audio
+    }
+  }
+
+  /** The soundtrack's <audio> element, or null without `audio`. */
+  get audioElement() {
+    return this.audio;
+  }
+
+  /** The `sounds` map: a sound's name to a sound file's URL, or to
+   * `{ file: URL, gain }`. */
+  get sounds() {
+    return { ...this.soundFiles };
+  }
+
+  set sounds(map) {
+    if (map != null && typeof map !== "object") throw new TypeError("sounds is an object of names to URLs");
+    ++this.soundMapRequest;   // a map the attribute is still fetching is superseded
+    this.#setSoundFiles(map);
+  }
+
+  #setSoundFiles(map) {
+    this.soundFiles = { ...(map ?? {}) };
+    this.soundOut?.setFiles(this.soundFiles);
+  }
+
+  /** The `sounds` attribute, as <psanim-widget>'s: only the newest
+   * request is kept; one that fails is a warning, and the map before it
+   * stays. */
+  async #loadSoundMap(value) {
+    const request = ++this.soundMapRequest;
+    if (!value) {
+      this.#setSoundFiles({});
+      return;
+    }
+    try {
+      const url = new URL(value, globalThis.document?.baseURI).href;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${r.status}`);
+      const map = await r.json();
+      if (request !== this.soundMapRequest) return;
+      if (map == null || typeof map !== "object" || Array.isArray(map)) {
+        throw new Error("it is not a JSON object of names");
+      }
+      this.#setSoundFiles(soundMapFrom(map, url));
+    } catch (e) {
+      if (request === this.soundMapRequest) console.warn(`psanim-player: sounds="${value}": ${e?.message ?? e}`);
+    }
+  }
+
+  /** What the cues' sound out has done (sound-out.js `report`), or null
+   * while it is off. */
+  get soundStats() {
+    return this.soundOut?.report() ?? null;
   }
 }
 

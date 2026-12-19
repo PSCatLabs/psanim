@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>psanim: a player with a soundtrack</title>
+<!--
+  One <psanim-player audio signals loop> (#197), to see and hear a film
+  driven by its soundtrack's clock. Build the engine (scripts/build_wasm.sh),
+  serve the repository's root (python3 -m http.server 8000) and open
+    http://localhost:8000/web/test/player-audio.html
+  then press play. The soundtrack (made here, in the page) is a click
+  every half second, the first of each two seconds louder; the signals are
+  what `psanim analyze` would give for it (audio.level, decaying from each
+  click, and the audio.beat events), made here too. The picture flashes
+  white on each click, the bar crosses once a loop, and the count is the
+  beats so far. The movie's one cue, a chime a quarter second in, plays
+  between the first two clicks of each loop (`sound`, with Web Audio).
+  Picture and sound should be together after a play, a scrub to the
+  middle, a pause and a play, and each loop. Query: thread=main|worker
+  (default worker), autoplay=1 (the attribute, which a soundtrack passes
+  over). scripts/browser_smoke.mjs drives it in Chromium through
+  window.playerAudio.
+-->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 2em; background: #111; color: #ddd; }
+  psanim-player { width: 480px; }
+  pre { white-space: pre-wrap; }
+</style>
+<p>Press play: the picture flashes on each click.</p>
+<div id="here"></div>
+<pre id="out"></pre>
+<script type="module">
+import "../player.js";
+
+const RATE = 48000;
+const LENGTH = 2;                    // seconds: the film's length too
+const BEATS = [0, 0.5, 1, 1.5];
+
+/** A mono 16-bit WAV of `seconds`, a click (a 2 kHz burst, 8 ms, decaying)
+ * at each of `beats`, the first louder. */
+function soundtrack(seconds, beats) {
+  const n = Math.round(seconds * RATE);
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  for (const [k, b] of beats.entries()) {
+    const at = Math.round(b * RATE);
+    const amp = k === 0 ? 0.9 : 0.5;
+    for (let i = 0; i < 0.008 * RATE && at + i < n; i++) {
+      const s = amp * Math.sin(2 * Math.PI * 2000 * i / RATE) * Math.exp(-i / (0.002 * RATE));
+      v.setInt16(44 + (at + i) * 2, Math.round(s * 32767), true);
+    }
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+/** The signals CSV for it, at 100 rows a second: the level decaying from
+ * each click over 80 ms, and the beats as events. */
+function signals(seconds, beats) {
+  const rows = ["t,audio.level,audio.beat!"];
+  for (let i = 0; i <= seconds * 100; i++) {
+    const t = i / 100;
+    const last = beats.filter((b) => b <= t + 1e-9).at(-1);
+    const level = last == null ? 0 : Math.exp(-(t - last) / 0.08);
+    const beat = beats.some((b) => Math.abs(b - t) < 1e-9) ? "x" : "";
+    rows.push(`${t.toFixed(2)},${level.toFixed(4)},${beat}`);
+  }
+  return new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
+}
+
+const FILM = `%!PS
+<< /Size [320 180] /Duration ${LENGTH} /FPS 30 /Title (Clicks)
+   /Cues [ [0.25 /chime 0.4] ] >> animation
+/scene {
+  /audio.level signal dup dup setrgbcolor 0 0 320 180 rectfill
+  0.9 0.3 0.2 setrgbcolor now ${LENGTH} div 300 mul 10 add 20 20 20 rectfill
+  0.2 0.5 0.9 setrgbcolor /Helvetica 40 selectfont 140 100 moveto
+  /audio.beat eventcount 4 string cvs show
+} def`;
+
+const q = new URLSearchParams(location.search);
+const wav = URL.createObjectURL(soundtrack(LENGTH, BEATS));
+const csv = URL.createObjectURL(signals(LENGTH, BEATS));
+const player = document.createElement("psanim-player");
+player.setAttribute("thread", q.get("thread") ?? "worker");
+if (q.get("autoplay") === "1") player.setAttribute("autoplay", "");
+player.setAttribute("loop", "");
+player.setAttribute("audio", wav);
+player.setAttribute("signals", csv);
+const loaded = new Promise((r) => player.addEventListener("psanim-load", r, { once: true }));
+document.getElementById("here").append(player);
+player.source = FILM;
+window.playerAudio = { player, loaded, film: FILM, beats: BEATS, length: LENGTH };
+
+const out = document.getElementById("out");
+setInterval(() => {
+  const a = player.audioElement;
+  out.textContent = `film ${player.time.toFixed(3)} s, sound ${a?.currentTime.toFixed(3)} s` +
+    `${a?.paused ? " (paused)" : ""}, loops ${player.round}\ncues ${JSON.stringify(player.soundStats)}`;
+}, 100);
+</script>

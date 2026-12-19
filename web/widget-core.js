@@ -308,3 +308,34 @@ export function voicesFor(engine, sounds, sound) {
   }
   return { epoch, rate, reset, list, warnings };
 }
+
+/** A sound map read from `base` (the `sounds` attribute's URL): each
+ * entry's file resolved relative to it, as `psanim render --sounds`
+ * resolves a map's paths from its folder. An entry of another shape is
+ * kept as it is, for `setFiles` to leave out with a warning. */
+export function soundMapFrom(map, base) {
+  const at = (f) => {
+    try { return new URL(f, base).href; } catch { return f; }
+  };
+  const out = {};
+  for (const [name, v] of Object.entries(map)) {
+    if (typeof v === "string") out[name] = at(v);
+    else if (v && typeof v === "object" && typeof v.file === "string") out[name] = { ...v, file: at(v.file) };
+    else out[name] = v;
+  }
+  return out;
+}
+
+/** The page's AudioContext, made or resumed now, within a gesture, even
+ * while sound-out.js still loads: Safari starts a context only within one.
+ * It is kept where audio-context.js keeps it (its CONTEXT_SLOT, with the
+ * same options), so the sound out and the audio feed take this one; a page
+ * without sound never loads that module, so it is not imported here. */
+const CONTEXT_SLOT = Symbol.for("psanim.audioContext");
+const CONTEXT_OPTIONS = { latencyHint: "interactive" };
+export function resumePageContext() {
+  try {
+    globalThis[CONTEXT_SLOT] ??= new AudioContext(CONTEXT_OPTIONS);
+    globalThis[CONTEXT_SLOT].resume().catch(() => {});
+  } catch { /* no Web Audio */ }
+}
