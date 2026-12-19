@@ -19,6 +19,7 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -468,6 +469,37 @@ def audio_of(src):
     found = re.findall(r"^% *Audio: *(\S+)", src.read_text(), re.M)
     return found[0] if found else None
 
+# A soundtrack's credit (#195): "% Audio-Title:", "% Audio-Artist:", "% Audio-Licence:" and
+# "% Audio-Source:" lines, passed to psanim as the flag each names.
+CREDIT_KEYS = ["Title", "Artist", "Licence", "Source"]
+
+def audio_credit_args(src):
+    """The --audio-* credit flags a piece's "% Audio-KEY: value" lines give, as a list."""
+    text, args = src.read_text(), []
+    for k in CREDIT_KEYS:
+        m = re.search(r"^% *Audio-" + k + r": *(.+?) *$", text, re.M)
+        if m:
+            args += [f"--audio-{k.lower()}", m.group(1)]
+    return args
+
+def credit_html(credit):
+    """The credit shown beside a film: what the music is, whose, its licence, where it is from."""
+    if not credit or not any(credit.values()):
+        return ""
+    what = ""
+    if credit.get("title"):
+        what = f"“{html.escape(credit['title'])}”"
+    if credit.get("artist"):
+        what += (" by " if what else "By ") + html.escape(credit["artist"])
+    parts = [what] if what else []
+    if credit.get("licence"):
+        parts.append(html.escape(credit["licence"]))
+    if credit.get("source"):
+        src = credit["source"]
+        parts.append(f'<a href="{html.escape(src)}">source</a>' if re.match(r"https?://", src)
+                     else html.escape(src))
+    return '<p class="credit">Music: ' + ", ".join(parts) + "</p>"
+
 def read_roots_of(src):
     """The directories a piece that places other pieces may read, relative to it: "% ReadRoot: .." lines."""
     return re.findall(r"^% *ReadRoot: *(\S+)", src.read_text(), re.M)
@@ -479,7 +511,14 @@ def piece_info(src):
         cmd += ["--signals", str(src.parent / f)]
     for r in read_roots_of(src):
         cmd += ["--read-root", str((src.parent / r).resolve())]
-    return json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)["movie"]
+    audio = audio_of(src)
+    if audio:
+        cmd += ["--audio", str(src.parent / audio)] + audio_credit_args(src)
+    got = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+    movie = got["movie"]
+    # The soundtrack's credit, as `info --audio` gives it: its lines over the file's own tags.
+    movie["soundtrack_credit"] = (got.get("soundtrack") or {}).get("credit")
+    return movie
 
 def gallery_pieces():
     pieces = []
@@ -535,7 +574,9 @@ def render_cmd(p):
     audio = audio_of(p["src"])
     return (f"psanim render gallery/{n}/{n}.ps" + "".join(f" --signals gallery/{n}/{f}" for f in sigs)
             + "".join(f" --read-root {r}" for r in roots)
-            + (f" --audio gallery/{n}/{audio}" if audio else "") + f" -o {n}.mp4")
+            + (f" --audio gallery/{n}/{audio}" if audio else "")
+            + "".join(f" {shlex.quote(a)}" for a in (audio_credit_args(p["src"]) if audio else []))
+            + f" -o {n}.mp4")
 
 def build_gallery():
     pieces = gallery_pieces()
@@ -571,7 +612,7 @@ def build_gallery():
         others = ("" if not files else '\n<p class="links">Its other files: ' + " · ".join(
             source_link("gallery.html", f"gallery/{n}/{f}", f"gallery/{n}/{f}", text=html.escape(f)) for f in files) + "</p>")
         cards.append(f"""<article class="piece" id="{n}">
-<div class="media">{media}</div>
+<div class="media">{media}{credit_html((info or {}).get("soundtrack_credit"))}</div>
 <div class="about">
 <h2>{html.escape(title)}</h2>
 <p class="lede">{html.escape(desc)}</p>

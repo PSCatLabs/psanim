@@ -54,7 +54,10 @@ standard library, no samples, the same WAV every run): a kick on every beat,
 which the metronome squares in the footer show; a clap on beats 2 and 4; a
 hat on the off-beats; a bass note per bar under the bar-line flash; and a
 crash on each cut between shots, which all fall on bar or half-bar lines.
-The film names it with `% Audio: fresh.ogg`, so the gallery's MP4 carries it.
+The film names it with `% Audio: fresh.ogg`, so the gallery's MP4 carries it,
+and its credit with `% Audio-Title:`, `% Audio-Artist:`, `% Audio-Licence:` and
+`% Audio-Source:` lines, which the MP4 carries as metadata and the gallery page
+shows under the film (`docs/cli.md`, "Loudness, level and credit").
 To make it again:
 
 ```sh
