@@ -218,6 +218,7 @@ dependencies = [
  "psanim",
  "pscat",
  "serde_json",
+ "sha2",
  "windows-sys",
 ]
 
