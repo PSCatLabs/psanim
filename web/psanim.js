@@ -92,7 +92,7 @@ export class PsAnim {
    * text: `{ Signal: "clock", Theme: "amber", Grid: [65, 5] }`. Nothing in
    * a value is run. A value that cannot be read throws PsAnimError.
    * `signals` is the text of a signals CSV (what `psanim render --signals`
-   * reads and `psanim analyze` writes: a `t` column, then one per signal,
+   * reads and `psanim analyze` (#192) writes: a `t` column, then one per signal,
    * `name!` an event track, `name$` a text track), read at movie time by
    * `signal`, `sinceevent` and the rest, the setup included; one that
    * cannot be read throws PsAnimError (kind "signals"). A signal set later

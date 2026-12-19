@@ -144,7 +144,7 @@ pub unsafe extern "C" fn pa_param_json(
 }
 
 /// Give the next [`pa_load`] the signals and events of a signals CSV
-/// (what `psanim render --signals` reads, and `psanim analyze` writes: a
+/// (what `psanim render --signals` reads, and `psanim analyze` (#192) writes: a
 /// `t` column, then a column per signal, `name!` an event track, `name$` a
 /// text track), read at movie time by `signal`, `sinceevent` and the
 /// rest, in setup too. They apply to one load and are then cleared, as the

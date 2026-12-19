@@ -203,7 +203,7 @@ to a sound for the audio contract's signals: here the movie hears its
 soundtrack through `signals`.
 
 `signals` names a signals CSV, the format `psanim render --signals`
-reads and `psanim analyze` writes (`docs/audio.md`), so a film reads the
+reads and `psanim analyze` (#192) writes (`docs/audio.md`), so a film reads the
 same `audio.level`, bands and `audio.beat` events in the page as in a
 render. The movie opens once the file is fetched (its setup may read
 them), and again when the attribute changes; one that cannot be fetched
@@ -212,7 +212,7 @@ pointer, the clock) keep their own names. The engine takes the file as
 text: `engine.open(source, { signals: csvText })`, below
 (`pa_load_signals` in the module).
 
-The movie's `/Cues` (`docs/audio.md`, "Sound cues") play with `sound`,
+The movie's `/Cues` (`docs/audio.md`, "Cues") play with `sound`,
 or with `audio`: each with Web Audio at its own time against the film's
 clock, again at each loop, from the built-in voices or the files of a
 `sounds` map (the shape `psanim render --sounds` takes), as in
@@ -489,7 +489,7 @@ that, or one that is not JSON, makes `open` throw a `PsAnimError` of
 kind `param`, and the parameters given before it are dropped.
 
 `signals` is the text of a signals CSV, the format `psanim render
---signals` reads and `psanim analyze` writes: a `t` column, then one per
+--signals` reads and `psanim analyze` (#192) writes: a `t` column, then one per
 signal, `name!` an event track, `name$` a text track. The program reads
 them at movie time with `signal`, `sinceevent` and the rest, its setup
 included. They are for that open only (the module's `pa_load_signals`

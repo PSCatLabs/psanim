@@ -35,7 +35,7 @@
 //            <psanim-widget>'s `audio`, which listens to a sound for
 //            signals: here the movie hears it through `signals`.
 //   signals  URL of a signals CSV (what `psanim render --signals` reads and
-//            `psanim analyze` writes): its signals and events, read at
+//            `psanim analyze` (#192) writes): its signals and events, read at
 //            movie time, the setup included. The movie opens once it has
 //            them; one that cannot be fetched or read is the player's
 //            error. Changed, the movie opens again with the new ones.

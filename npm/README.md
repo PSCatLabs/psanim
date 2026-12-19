@@ -48,8 +48,8 @@ The page must be served over HTTP (not opened as a file).
 of a `.ps` program of your own), `params` (JSON), `time`, `fps`,
 `scale`, `thread` and `audio`; `<psanim-player>` takes `src`, `autoplay`,
 `loop`, `scale` and `thread`, and for a film with sound `audio` (a
-soundtrack whose clock drives the film), `signals` (a signals CSV from
-`psanim analyze`) and `sounds` (a sound map for its cues). Both dispatch `psanim-load`, `psanim-error`
+soundtrack whose clock drives the film), `signals` (a signals CSV, the format
+`psanim render --signals` reads) and `sounds` (a sound map for its cues). Both dispatch `psanim-load`, `psanim-error`
 and `psanim-print`. `player.exportVideo({ format: "mp4" })` saves the movie
 as an MP4 or a WebM, with its sounds, using the browser's WebCodecs
 (`PsAnimPlayer.exportFormats()` says which it can make). Every attribute, signal and event is in the guides:
