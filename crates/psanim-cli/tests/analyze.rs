@@ -271,6 +271,12 @@ fn bad_options_are_usage_errors() {
     }
     let (code, _, err) = run(&cache, &[os("analyze"), d.join("none.wav").as_os_str()]);
     assert_eq!(code, 2, "{err}");
+    // A WAV file whose data chunk is empty: no audio.
+    let empty = d.join("empty.wav");
+    std::fs::write(&empty, fx::wav(&[], fx::RATE)).unwrap();
+    let (code, _, err) = run(&cache, &[os("analyze"), empty.as_os_str()]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("no samples"), "{err}");
     // A WAV file with no data chunk.
     let broken = d.join("broken.wav");
     let bytes = fx::wav(&[0.5; 4800], fx::RATE);
@@ -370,6 +376,13 @@ fn audio_loads_the_sidecar_or_the_cache_and_follows_the_offset() {
     with.extend([os("--signals"), band1.as_os_str()]);
     let (_, level, _) = read_at(&none, &movie, "1.1", &with);
     assert_eq!(level, -1.0, "no audio.level: the analysis was not read");
+    assert!(!none.exists());
+    // A waveform bank alone counts too.
+    let wave = d.join("wave.csv");
+    std::fs::write(&wave, "t,audio.wave.l.3\n0,0.5\n").unwrap();
+    let mut with = audio.to_vec();
+    with.extend([os("--signals"), wave.as_os_str()]);
+    assert_eq!(read_at(&none, &movie, "1.1", &with).1, -1.0);
     assert!(!none.exists());
     // --signals that give audio.* win: nothing is analysed or read.
     let given = d.join("given.csv");

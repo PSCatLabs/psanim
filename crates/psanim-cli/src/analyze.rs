@@ -748,6 +748,12 @@ pub fn analyze_file(
     stopped: &(dyn Fn() -> bool + Sync),
 ) -> Result<Made, Failure> {
     let sound = decode(path, bytes, stopped)?;
+    if sound.samples.is_empty() {
+        return Err(Failure::File(format!(
+            "{} holds no samples",
+            path.display()
+        )));
+    }
     let a = analyze(&sound.samples, sound.rate, o, stopped)
         .ok_or_else(|| Failure::Machine(INTERRUPTED.into()))?;
     let header = Header {
@@ -947,7 +953,12 @@ pub fn has_audio(signals: &Signals) -> bool {
         .any(|n| signals.value(n, 0.0).is_some())
         // Any member of the bank, not only the first: a bank has at most
         // `Signals::bank_cap` members.
-        || (0..1024).any(|k| signals.value(&psanim::signals::bank_name(audio::BAND, k), 0.0).is_some())
+        || [audio::BAND, audio::WAVE_LEFT, audio::WAVE_RIGHT].iter().any(|bank| {
+            (0..1024).any(|k| {
+                let name = psanim::signals::bank_name(bank, k);
+                signals.value(&name, 0.0).is_some()
+            })
+        })
         || [audio::ONSET, audio::BEAT]
             .iter()
             .any(|n| signals.last_event(n, f64::MAX).1 > 0)
