@@ -124,6 +124,7 @@ figure.diagram figcaption { color: var(--faint); font-size: 13.5px; margin-top: 
 .piece:first-of-type { border-top: 0; }
 .piece video { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: #05060a; display: block; }
 .piece .missing { aspect-ratio: 16/9; display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 10px; color: var(--faint); font-size: 14px; }
+.piece .credit { margin: 8px 2px 0; font-size: 13px; color: var(--dim); }
 .piece h2 { font: italic 600 32px/1.1 var(--serif); margin: 0 0 8px; }
 .piece .lede { font-size: 16px; margin: 0 0 14px; }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 14px; font-size: 13.5px; }
