@@ -1084,11 +1084,10 @@ fn cmd_render(rest: &[String]) -> Result<(), Fail> {
         && (c.json || loudness.is_some())
         && std::fs::metadata(&out).is_ok_and(|m| m.is_file())
     {
+        // The film is in place by now, and right: a measure that fails
+        // (or Ctrl-C during it) leaves it there, its loudness untold.
         match loudness::measure_file(&out, &interrupt::caught) {
             Ok(m) => Some(m),
-            // Asked for: a film whose loudness cannot be told is a failure.
-            Err(e) if loudness.is_some() || interrupt::caught() => return Err(Fail::Output(e)),
-            // Only `--json`'s report: the film is still right.
             Err(e) => {
                 if !c.quiet {
                     eprintln!("warning: the film's loudness was not measured: {e}");

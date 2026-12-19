@@ -217,8 +217,9 @@ psanim info film.ps --audio song.ogg                                   # prints 
   `"true_peak_dbtp"` and `"range_lu"`, with `"target_lufs"` (`null`
   without `--loudness`) and, when it normalized, the mix `"before"`,
   `loudnorm`'s last `"mode"` (`linear` or `dynamic`) and how many
-  `"passes"`. It is `null` for a film with no sound, or one written in
-  place (a FIFO). The lossy encoders move the peak: Fresh, asked for
+  `"passes"`. It is `null` for a film with no sound, one written in
+  place (a FIFO), or one whose measure failed (a warning says why; the
+  film is written by then and stays). The lossy encoders move the peak: Fresh, asked for
   -14, measured -14.1 LUFS with a true peak of -0.9 dBTP in FFV1 (FLAC,
   lossless) and -0.1 dBTP in its MP4 (AAC).
 - **The credit**: `--audio-title`, `--audio-artist`, `--audio-licence`
